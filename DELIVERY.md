@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r52.
+Follows engineering standard r53.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 
@@ -110,6 +110,48 @@ WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs fo
 - The [application browser config](playwright.application.config.ts) uses `@tablet` for 820 px coverage. Add `@tablet-only` for cases exclusive to that viewport. See the [verification guide](docs/verification.md) for synthetic journeys.
 - The application config selects the public site in the English and Arabic owner fixture lanes and the Meta transition reviews in the signed-operator lane. Playwright `--list` discovers those cases without fixture files. When running the operator lane, supply the signed storage state and set `WASALX_E2E_REUSE_SERVER=1`. Identity runs require a loopback origin and synthetic credentials, and recovery cases also require the SMTP journal. Execution reports missing prerequisites as errors.
 - Never quarantine, skip, retry, or weaken tests to get green. CI's critical-path review covers deleted tests, lost assertions, new skips, and weakened test settings.
+
+## Critical journeys (r54)
+
+The table follows QA's risk order. Each ID has one canonical Playwright declaration with `tag: ["@critical", "@J01"]` using its own ID. Add existing viewport tags after the ID. A declaration can run in multiple locale, role, or viewport variants. The hosted guard caps the catalogue at 25 and checks that its IDs match the Playwright tags. [QA decision](https://github.com/WasalX/wasalx-platform/issues/1443#issuecomment-7525925404)
+
+The locales in the table describe the target coverage as QA consolidates the cases. Each approved role and viewport runs in both locales with a 60-second cap per execution. Verify the concrete outputs, including saved records, audit rows, downloaded bytes, and exact IDs.
+
+| ID | Name | What it covers | Locales |
+| --- | --- | --- | --- |
+| J01 | Signed session and tenant boundary | Switch signed workspaces, revoke the session, and deny cross-tenant routes and API access. Keep `/platform/auth/error` in the signed Node evidence. | EN, AR |
+| J02 | Native MFA sign-in | Verify the Keycloak callback and portal session, reject wrong and expired codes and disallowed callbacks, and cover sign-in with appearance JavaScript disabled. | EN, AR |
+| J03 | Password recovery | Read one password-reset message from the SMTP journal, redeem its link, and sign in with the new password. | EN, AR |
+| J04 | Legal hold and deletion | Reject an invalid confirmation and an active hold, release the exact hold, and verify the final job status and the records deleted. | EN, AR |
+| J05 | Privacy export and receipt recovery | Recover the original receipt after a lost response with one write, then compare the scoped export bytes and redaction. | EN, AR |
+| J07 | Inbox draft isolation and sign-out | Keep each draft in its tenant and conversation across reload, then verify sign-out clears the draft and revokes the session. | EN, AR |
+| J08 | Reply and attachment recovery | Recover a stale send with one reply in the exact thread, verify downloaded bytes, and deny an out-of-scope upload. | EN, AR |
+| J09 | Zammad handoff | Correlate one browser retry with the simulated provider event and read back the exact Zammad ticket, article, and queue. | EN, AR |
+| J11 | Meta deletion receipt review | Record one signed decision and audit event. Verify receipt status, safe invalid and expired responses, and query privacy in an anonymous browser context. | EN, AR |
+| J13 | Scoped support access | Request and approve access with step-up, then cancel or revoke it and verify the stored scope, audit, and denial of the revoked entitlement. | EN, AR |
+| J06 | Redacted audit and CSV export | Page to the exact event, verify actors and local timestamps derived from UTC, and parse the redacted CSV. | EN, AR |
+| J14 | Workspace membership and invitations | Queue, resend, or revoke an invitation, verify one membership and audit event after redemption, and exercise callback and revocation races. | EN, AR |
+| J12 | Group history and invite-link rotation | Verify a scoped history grant and revocation, rotate one link, and keep it concealed through a scope change or sign-out. | EN, AR |
+| J25 | Data-service step-up and credential recovery | Return to Connections after privileged verification and verify the saved credential revision and readiness after recovery. | EN, AR |
+| J10 | Delivery retry and final disposition | Recover the original intent after a conflict or lost response and verify the final state, a single dispatch, and the exact case link. | EN, AR |
+| J18 | Meta number authorization and activation | Bind the callback to the exact attempt, recover a lost response without replay, and enable receiving after current checks. | EN, AR |
+| J19 | Meta account change | Verify approved terms and funding intent, read back the exact held or settled revision, and prove one provider action. | EN, AR |
+| J20 | Signed Meta transition review | Review the scoped plan at its exact revision, reconcile the original request key, and clear evidence when authority is revoked. | EN, AR |
+| J17 | Simulated linked-device lifecycle | Verify provider readiness, QR expiry and late acknowledgment, and typed confirmation before disconnect. | EN, AR |
+| J21 | Exact cost and statement export | Verify the account, UTC period, money and unknown quantities, then compare scoped UTF-8 CSV rows and statement amounts. | EN, AR |
+| J15 | Workspace provisioning and suspension | Verify accepted and rejected operations, saved workspace and suspension state after a stale revision, and workspace isolation. | EN, AR |
+| J16 | Worker drain and reactivation | Use the current worker version and verify the drain and reactivation states and one audit entry per accepted action. | EN, AR |
+| J22 | Versioned client routing activation | Cancel a draft activation, refresh a stale version, and verify the active and retired rows, audit, and exact client route. | EN, AR |
+| J23 | Ticket workflow publication and binding | Read back the pinned version and fixed handoff, then verify that a simulated ticket event uses those IDs. | EN, AR |
+| J24 | Immutable rule rollback | Recover one cloned draft, copy the exact retired revision on rollback, and verify the active rule and audit. | EN, AR |
+
+### Always-run PR checks
+
+`changes`, `workflow-lint`, `privacy`, `ci-gate`, `Collection`, `Lint`, `Typecheck`, `Unit 1/2`, and `Unit 2/2` stay on the PR path under their existing rules, including the fast contracts for controlled time, network fakes, and isolated global state. The always-run list moves to `.github/ci-settings.json` in r54 step 16. [r54 plan](https://github.com/WasalX/wasalx-platform/issues/1443#issuecomment-7520208562)
+
+### Separate guards
+
+The public SSR and navigation guard, the signed Node tenant and platform suites, native identity compatibility, and the pinned Zammad compatibility browser job keep their existing selection rules and run outside the 25 journeys. Measure each browser phase against the 60-second cap and split or speed up any phase that exceeds it. [QA decision](https://github.com/WasalX/wasalx-platform/issues/1443#issuecomment-7525925404)
 
 ## Privacy checks
 

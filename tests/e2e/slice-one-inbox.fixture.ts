@@ -669,7 +669,7 @@ export function registerSliceOneInboxJourneys(
       expect(await readFile(await download.path())).toEqual(fixture.persistedBytes);
     });
 
-    test("recovers a stale 409 send and saves exactly one message", { tag: "@tablet" }, async ({
+    test("recovers a stale 409 send and saves exactly one message", { tag: ["@critical", "@J08", "@tablet"] }, async ({
       page,
     }) => {
       const fixture = await installInbox(page, (path, status) =>
@@ -808,7 +808,7 @@ export function registerSliceOneInboxJourneys(
       expect(fixture.history.slice(1)).toEqual([article("2", kept, "Agent")]);
     });
 
-    test("keeps an unsent reply to its own conversation and workspace", async ({
+    test("keeps an unsent reply to its own conversation and workspace", { tag: ["@critical", "@J07"] }, async ({
       page,
     }) => {
       const fixture = await installInbox(page, (path, status) =>

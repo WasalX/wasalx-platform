@@ -321,7 +321,7 @@ export function registerSliceFourJourneys(
   }
 
   if (role === "tenant_admin") {
-    test("slice 4 plugin credential recovery and qualification use the saved revision", async ({
+    test("slice 4 plugin credential recovery and qualification use the saved revision", { tag: ["@critical", "@J25"] }, async ({
       page,
     }) => {
       await page.clock.install({ time: clockTime });
@@ -683,7 +683,7 @@ export function registerSliceFourJourneys(
   }
 
   if (role === "supervisor") {
-    test("slice 4 delivery detail and retry recover without changing the request identity", async ({
+    test("slice 4 delivery detail and retry recover without changing the request identity", { tag: ["@critical", "@J10"] }, async ({
       page,
     }) => {
       await open(page, "deliveries");

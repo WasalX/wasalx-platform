@@ -380,6 +380,7 @@ export function registerGroupInviteJourneys(
 
     inviteTest(
       "reset cancels safely and reconciles one operation before confirming replacement",
+      { tag: ["@critical", "@J12"] },
       async ({ invitePage: page }, info) => {
         const requests = await observeInviteRequests(page);
         await simulateCapability(page, 200, {

@@ -424,7 +424,7 @@ export function registerSliceOneAdminAndAccessJourneys(
     );
   });
 
-  test("publishes and binds tenant administrator ticket-event versions", async ({
+  test("publishes and binds tenant administrator ticket-event versions", { tag: ["@critical", "@J23"] }, async ({
     page,
   }, testInfo) => {
     await page.clock.setFixedTime(now);

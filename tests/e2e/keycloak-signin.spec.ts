@@ -318,7 +318,7 @@ test('native sign-in remains usable without appearance JavaScript', async ({ bro
 
 for (const locale of ['en', 'ar']) {
   for (const width of [1440, 390]) {
-    test(`${locale} ${width}px: the native OTP form creates an identity session`, async ({ page }) => {
+    test(`${locale} ${width}px: the native OTP form creates an identity session`, { tag: ['@critical', '@J02'] }, async ({ page }) => {
       const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
       const state = `otp-${locale}-${width}`;
       const actor = fixtures[state];
@@ -364,7 +364,7 @@ for (const locale of ['en', 'ar']) {
 test.describe(() => {
   test.beforeAll(requireRecoveryJournal);
 
-  test('native password recovery delivers one reset link and signs in with the new password', async ({ page }) => {
+  test('native password recovery delivers one reset link and signs in with the new password', { tag: ['@critical', '@J03'] }, async ({ page }) => {
     await assertRecovery(page, 'en', 1440, 'recovery');
   });
 

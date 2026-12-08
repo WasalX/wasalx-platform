@@ -104,7 +104,7 @@ async function fixture(page:Page){
     }};
 }
 
-test('Account change uses four deliberate actions and recovers the exact saved operation without replay',async({page},testInfo)=>{
+test('Account change uses four deliberate actions and recovers the exact saved operation without replay', { tag: ['@critical', '@J19'] }, async({page},testInfo)=>{
   const f=await fixture(page);
   await page.goto(`/app?view=connections&connection=${connection}`);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
   await expect(section(page).getByRole('heading',{name:copy('execution.title'),exact:true})).toBeVisible();

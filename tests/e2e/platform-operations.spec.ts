@@ -155,7 +155,7 @@ test("tenant search retries a failed cursor and reaches workspace 201 without du
   ]);
 });
 
-test("workspace creation enforces name limits and distinguishes accepted and rejected writes", async ({
+test("workspace creation enforces name limits and distinguishes accepted and rejected writes", { tag: ["@critical", "@J15"] }, async ({
   page,
 }) => {
   const writes: unknown[] = [];
@@ -268,7 +268,7 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
 
 test(
   "worker drain and reactivate send current versions and keep a rejected write open",
-  { tag: "@tablet" },
+  { tag: ["@critical", "@J16", "@tablet"] },
   async ({ page }) => {
     const overviewResponse = await page.request.get(
       `${api}/operations/overview`,
@@ -415,7 +415,7 @@ test("a support creation conflict directs the operator to review existing access
   );
 });
 
-test("a support cancellation conflict reloads the open request", async ({
+test("a support cancellation conflict reloads the open request", { tag: ["@critical", "@J13"] }, async ({
   page,
 }) => {
   const overviewResponse = await page.request.get(`${api}/operations/overview`);

@@ -493,7 +493,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         await expect(save).toBeDisabled();
       });
 
-      test("rejects wrong deletion confirmation and blocks deletion under an active legal hold", async ({
+      test("rejects wrong deletion confirmation and blocks deletion under an active legal hold", { tag: ["@critical", "@J04"] }, async ({
         page,
       }, info) => {
         const reference = `PRIVACY-HOLD-${info.project.name}`;
@@ -668,7 +668,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
     }
 
     if (canExport) {
-      test("recovers a lost export response with the original receipt and a single write", async ({
+      test("recovers a lost export response with the original receipt and a single write", { tag: ["@critical", "@J05"] }, async ({
         page,
       }, info) => {
         const reference = `PRIVACY-EXPORT-${info.project.name}`;

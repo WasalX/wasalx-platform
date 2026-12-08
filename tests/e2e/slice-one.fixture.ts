@@ -347,7 +347,7 @@ export function registerSliceOneJourneys(
       });
     });
 
-    test("creates and simulates a draft, then activates only after refreshing a stale revision", { tag: "@tablet" }, async ({
+    test("creates and simulates a draft, then activates only after refreshing a stale revision", { tag: ["@critical", "@J22", "@tablet"] }, async ({
       page,
     }, testInfo) => {
       try {

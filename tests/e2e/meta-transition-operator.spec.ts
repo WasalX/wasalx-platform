@@ -631,7 +631,7 @@ test("operator records three explicit local reviews and independently selected m
 
 test(
   "operator lost-response recovery keeps exact intent through reload, mismatched proof and deliberate resolution",
-  { tag: "@tablet" },
+  { tag: ["@critical", "@J20", "@tablet"] },
   async ({ page }, info) => {
     const x = await setup(page),
       h = x.h;

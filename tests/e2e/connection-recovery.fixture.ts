@@ -1040,11 +1040,11 @@ export function registerConnectionTabletJourneys(
     await verifyConnectionsProviderPickerForcedColors(page, locale, open);
   });
 
-  test("tablet Meta signup recovers the same attempt after an uncertain response", tablet, async ({ page }, testInfo) => {
+  test("tablet Meta signup recovers the same attempt after an uncertain response", { tag: ["@critical", "@J18", ...tablet.tag] }, async ({ page }, testInfo) => {
     await metaSignupJourney(page, locale, role, testInfo);
   });
 
-  test("tablet linked-device details show QR, request a pairing code, and require typed disconnect", tablet, async ({ page }) => {
+  test("tablet linked-device details show QR, request a pairing code, and require typed disconnect", { tag: ["@critical", "@J17", ...tablet.tag] }, async ({ page }) => {
     const issuedAt = new Date("2026-01-01T00:00:00Z");
     await page.clock.setFixedTime(issuedAt);
     const disconnects: unknown[] = [];

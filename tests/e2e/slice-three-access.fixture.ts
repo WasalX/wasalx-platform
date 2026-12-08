@@ -134,7 +134,7 @@ export function registerSliceThreeAccessJourneys(
   if (role === "tenant_owner") return;
   const t = createTranslator(getMessages(locale));
 
-  test("a tenant API 401 removes workspace data and offers localized recovery", async ({
+  test("a tenant API 401 removes workspace data and offers localized recovery", { tag: ["@critical", "@J01"] }, async ({
     page,
   }) => {
     await open(page, "connections");

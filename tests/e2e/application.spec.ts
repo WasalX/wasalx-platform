@@ -52,10 +52,10 @@ registerPrivacySettingsJourneys("en", role);
 registerAuditPagingJourney("en", role);
 registerUnavailableDeletionReceipt("en", role);
 if (role === "tenant_owner") registerOperationsScreenshots("en");
-test("Audit uses localized workspace actions and truthful actors with permitted CSV export", { tag: "@tablet" }, async ({ page }, testInfo) => {
+test("Audit uses localized workspace actions and truthful actors with permitted CSV export", { tag: ["@critical", "@J06", "@tablet"] }, async ({ page }, testInfo) => {
   await auditWorkspaceJourney(page, "en", role, testInfo);
 });
-test("retryable human handoff has a fenced operator retry without resume or close", async ({ page }) => {
+test("retryable human handoff has a fenced operator retry without resume or close", { tag: ["@critical", "@J09"] }, async ({ page }) => {
   await handoffRetryJourney(page, "en", role);
 });
 
@@ -1873,7 +1873,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expect(page.getByRole("heading", { level: 1, name: "Operational overview" })).toBeVisible();
 });
 
-(role === "tenant_owner" ? test : test.skip)("owner completes team, support, privacy, and audit governance workflows", async ({ page }, testInfo) => {
+(role === "tenant_owner" ? test : test.skip)("owner completes team, support, privacy, and audit governance workflows", { tag: ["@critical", "@J14"] }, async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop");
 
   await open(page, "team");

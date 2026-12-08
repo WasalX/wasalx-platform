@@ -43,11 +43,12 @@ for (const scenario of [
     title:
       "reconciles a lost response with the original decision and no duplicate write",
     result: 502,
+    tag: ["@critical", "@J11", "@tablet"],
   },
 ] as const) {
   test(
     `Meta deletion review ${scenario.title}`,
-    { tag: scenario.result === 502 ? "@tablet" : [] },
+    { tag: scenario.result === 502 ? [...scenario.tag] : [] },
     async ({ page }) => {
       const origin = new URL(platformUrl!).origin;
       await page

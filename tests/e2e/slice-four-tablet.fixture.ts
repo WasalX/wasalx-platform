@@ -268,7 +268,7 @@ export function registerSliceFourTabletJourneys(
 
     test(
       "tablet rule rollback copies the retired version and records its audit event",
-      tablet,
+      { tag: ["@critical", "@J24", ...tablet.tag] },
       async ({ page }) => {
         const readRules = () => read<RuleSet[]>(page, ruleSets);
         const before = await readRules();
