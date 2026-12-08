@@ -1194,7 +1194,7 @@ test("SSR fails the build when a lazy import resolves outside the project", asyn
       'import { lazy } from "react";\nconst View = lazy(() => import("./View"));\n',
       `${lazyRoot}/app/c.tsx`,
     ),
-    /Cannot resolve lazy import "\.\/View" in app\/c\.tsx inside the project lazyRoot\./u,
+    /Cannot resolve lazy import "\.\/View" in app\/c\.tsx inside the project root\./u,
   );
 });
 
