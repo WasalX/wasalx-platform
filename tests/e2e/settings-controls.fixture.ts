@@ -214,10 +214,11 @@ function registerDeletionConfirmationJourney(
       }),
     });
     const retry = { name: t("tenant.privacy.action.retry"), exact: true };
-    // The synthetic DELETE request for case 10381 is blocked by a legal hold, so the owner may retry it.
+    // The synthetic support-case deletion is blocked by a legal hold, so the owner may retry it.
     const blocked = requests
       .getByRole("row")
-      .filter({ hasText: "10381" })
+      .filter({ hasText: t("tenant.privacy.request.delete") })
+      .filter({ hasText: t("tenant.privacy.scope.case") })
       .filter({ has: page.getByRole("button", retry) });
     await expect(blocked).toHaveCount(1);
     const rows = await requests.locator("tbody tr").count();
