@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -10,6 +10,7 @@ import {
   textDirection,
 } from "../lib/i18n/locales.ts";
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
+import { interpolateMessage } from "../lib/i18n/translate.ts";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 import { arabicMessages, englishMessages } from "../lib/i18n/messages/index.ts";
 import {
@@ -18,9 +19,22 @@ import {
   controlLocator,
   exercisedControl,
   matchControl,
+  mayMatchLink,
 } from "./ui-controls.mjs";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
+// Locale catalogues that test sources import directly, keyed by module path.
+const catalogRoot = new URL("../lib/i18n/messages/", import.meta.url);
+const catalogModules = new Map(
+  await Promise.all(
+    readdirSync(catalogRoot, { recursive: true })
+      .filter((file) => /^[a-z]+\/[\w-]+\.ts$/u.test(file))
+      .map(async (file) => [
+        "lib/i18n/messages/" + file.replace(/(?:\/index)?\.ts$/u, ""),
+        { ...(await import(new URL(file, catalogRoot))) },
+      ]),
+  ),
+);
 const parse = (file, text) =>
   ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
 function property(node, name) {
@@ -49,6 +63,196 @@ const unknownContainers = new WeakSet();
 const messagesFunction = Object.freeze({});
 const localeReaders = new Set([messagesFunction, languageTag, textDirection]);
 const navigationResponse = Object.freeze({});
+const translatorFactory = Object.freeze({});
+const translators = new WeakSet();
+
+function translator(dictionary) {
+  const translate = (key, values = {}) =>
+    typeof key === "string" &&
+    Object.hasOwn(dictionary, key) &&
+    typeof dictionary[key] === "string" &&
+    values &&
+    typeof values === "object" &&
+    Object.values(values).every((entry) =>
+      ["string", "number"].includes(typeof entry),
+    )
+      ? interpolateMessage(dictionary[key], values)
+      : undefined;
+  translators.add(translate);
+  return translate;
+}
+
+// A call chain that builds a locator, even from an unresolved selector.
+function locatorChain(node) {
+  node = unwrap(node);
+  return Boolean(
+    node &&
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    locatorBuilders.has(node.expression.name.text),
+  );
+}
+
+// Playwright pages, locators and callbacks can reach a page.
+const pageValue = (result) =>
+  typeof result === "symbol" ||
+  Boolean(functionValue(result)) ||
+  (result !== null && typeof result === "object" && "locator" in result);
+
+function originOf(node, scope) {
+  const result = value(node, scope);
+  if (typeof result === "symbol") return result;
+  if (typeof result?.origin === "symbol") return result.origin;
+}
+
+function functionValue(helper) {
+  const declaration =
+    helper?.kind === ts.SyntaxKind.FunctionDeclaration
+      ? helper
+      : helper?.callback;
+  if (declaration?.body) return declaration;
+}
+
+const locatorBuilders = new Set([
+  "getByRole",
+  "getByLabel",
+  "getByTestId",
+  "getByPlaceholder",
+  "getByTitle",
+  "getByText",
+  "getByAltText",
+  "locator",
+  "frameLocator",
+  "filter",
+  "first",
+  "last",
+  "nth",
+  "and",
+  "or",
+]);
+
+// Calls that build a locator or a string never act on the page.
+const pureMethods = new Set([
+  ...[...locatorBuilders].filter((method) => method !== "filter"),
+  "at",
+  "endsWith",
+  "includes",
+  "join",
+  "padStart",
+  "replace",
+  "replaceAll",
+  "slice",
+  "split",
+  "startsWith",
+  "toLowerCase",
+  "toString",
+  "toUpperCase",
+  "trim",
+]);
+
+function returnedExpression(declaration) {
+  const { body } = declaration;
+  if (
+    !body ||
+    declaration.asteriskToken ||
+    declaration.modifiers?.some(
+      (modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword,
+    )
+  )
+    return;
+  if (!ts.isBlock(body)) return body;
+  const [statement] = body.statements;
+  if (body.statements.length === 1 && ts.isReturnStatement(statement))
+    return statement.expression;
+}
+
+// A helper is pure when its only statement returns an expression without page effects.
+function pureHelper(helper, scope, seen = new Set()) {
+  if (translators.has(helper) || localeReaders.has(helper)) return true;
+  if (helper === translatorFactory) return true;
+  const declaration = functionValue(helper);
+  const body = declaration && returnedExpression(declaration);
+  if (!body || seen.has(declaration)) return false;
+  seen.add(declaration);
+  const closure = helperScope(helper, scope);
+  let pure = Boolean(closure);
+  const check = (node) => {
+    if (!pure || isFunction(node)) return;
+    if (
+      ts.isAwaitExpression(node) ||
+      ts.isYieldExpression(node) ||
+      ts.isNewExpression(node) ||
+      ts.isDeleteExpression(node) ||
+      ts.isTaggedTemplateExpression(node) ||
+      (ts.isBinaryExpression(node) &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) ||
+      ((ts.isPrefixUnaryExpression(node) ||
+        ts.isPostfixUnaryExpression(node)) &&
+        [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(
+          node.operator,
+        ))
+    ) {
+      pure = false;
+      return;
+    }
+    if (
+      ts.isCallExpression(node) &&
+      !(
+        ts.isPropertyAccessExpression(node.expression) &&
+        pureMethods.has(node.expression.name.text)
+      ) &&
+      !pureHelper(value(node.expression, closure), closure, seen)
+    ) {
+      pure = false;
+      return;
+    }
+    ts.forEachChild(node, check);
+  };
+  check(body);
+  seen.delete(declaration);
+  return pure;
+}
+
+function helperScope(helper, scope) {
+  return (
+    helper.closure ??
+    scope.get("@moduleScope")?.(functionValue(helper).getSourceFile())
+  );
+}
+
+const activeHelpers = new Set();
+
+// Evaluates a pure helper's returned value or locator for the given call.
+function helperResult(helper, call, scope) {
+  const declaration = functionValue(helper);
+  const body = declaration && returnedExpression(declaration);
+  if (
+    !body ||
+    activeHelpers.has(declaration) ||
+    call.arguments.some(ts.isSpreadElement) ||
+    !pureHelper(helper, scope)
+  )
+    return;
+  const frame = new Scope(helperScope(helper, scope), true);
+  for (const [index, parameter] of declaration.parameters.entries()) {
+    if (parameter.dotDotDotToken) return;
+    const argument = call.arguments[index];
+    const result = argument
+      ? (value(argument, scope) ??
+        controlLocator(argument, scope, value, originOf))
+      : parameter.initializer && value(parameter.initializer, frame);
+    writeBinding(frame, parameter.name, result, true);
+  }
+  activeHelpers.add(declaration);
+  try {
+    return (
+      value(body, frame) ?? controlLocator(unwrap(body), frame, value, originOf)
+    );
+  } finally {
+    activeHelpers.delete(declaration);
+  }
+}
 
 function invalidateContainer(value) {
   if (isRecord(value) || Array.isArray(value)) unknownContainers.add(value);
@@ -213,6 +417,18 @@ function value(node, bindings) {
         return bindings.get("@messages")?.[locale];
       if (supportedLocales.includes(locale)) return reader(locale);
     }
+    const args = node.arguments.map((argument) =>
+      ts.isSpreadElement(argument) ? undefined : value(argument, bindings),
+    );
+    if (args.every((argument) => argument !== undefined)) {
+      if (reader === translatorFactory && args.length === 1)
+        return args[0] && typeof args[0] === "object"
+          ? translator(args[0])
+          : undefined;
+      if (translators.has(reader)) return reader(...args);
+    }
+    const result = helperResult(reader, node, bindings);
+    if (result !== undefined) return result;
   }
   return knownValue(bindings.get(node.getText()));
 }
@@ -369,7 +585,9 @@ const navigationMethods = new Set([
   "waitForNavigation",
   "dispatchEvent",
   "evaluate",
+  "evaluateAll",
   "evaluateHandle",
+  "waitForFunction",
   "submit",
   "dragTo",
   "dragAndDrop",
@@ -421,6 +639,7 @@ const routeNeutralMethods = new Set([
   "waitForResponse",
   "addCookies",
   "screenshot",
+  "viewportSize",
 ]);
 function awaited(node) {
   let expression = node;
@@ -458,6 +677,66 @@ function readsBrowserLanguage(args) {
     ts.isStringLiteralLike(split.arguments[0])
   );
 }
+
+// Application modules cannot reach a test page unless a call passes one.
+const appExport = Object.freeze({});
+const builtinNamespaces = new Set([
+  "Array",
+  "Date",
+  "Intl",
+  "JSON",
+  "Math",
+  "Number",
+  "Object",
+  "String",
+]);
+// Array and string methods whose result is again plain data.
+const dataMethods = new Set([
+  "concat",
+  "filter",
+  "flat",
+  "flatMap",
+  "map",
+  "slice",
+  "split",
+  "toLowerCase",
+  "toUpperCase",
+  "trim",
+]);
+const browserMethods = new Set([
+  "$eval",
+  "$$eval",
+  "addInitScript",
+  "evaluate",
+  "evaluateAll",
+  "evaluateHandle",
+  "waitForFunction",
+]);
+
+const listenerMethods = new Set([
+  "addListener",
+  "exposeBinding",
+  "exposeFunction",
+  "on",
+  "once",
+  "route",
+]);
+
+// A page script that never names navigation leaves the route in place.
+function readOnly(call) {
+  const script = call.arguments.find(isFunction);
+  return (
+    isFunction(script) &&
+    !/\b(?:assign|click|dispatchEvent|history|href|location|navigate|open|reload|replace|requestSubmit|submit)\b/u.test(
+      script.getText(),
+    )
+  );
+}
+
+// Statement results: control leaves the function on every path, or on some paths.
+const exits = "exits";
+const mayExit = "may exit";
+const possibleExit = (results) => (results.some(Boolean) ? mayExit : undefined);
 
 const parallelCalls = new Set([
   "Promise.all",
@@ -595,6 +874,7 @@ function collectEvidence(
   record,
 ) {
   const active = new Set();
+  const callResults = new Map();
   const modules = new Map();
   const fixturePage = Symbol("Playwright page");
   const fixtures = Object.assign(Object.create(null), { page: fixturePage });
@@ -604,6 +884,7 @@ function collectEvidence(
     ["process.env.WASALX_E2E_ROLE", role],
     ["process.env.WASALX_E2E_LOCALE", locale],
     ["@messages", messages],
+    ["@moduleScope", (sourceFile) => moduleScope(sourceFile)],
     [
       "process.env.WASALX_E2E_PLATFORM_URL",
       project.platformUrl && platformOrigin + project.platformUrl,
@@ -622,19 +903,15 @@ function collectEvidence(
         arabicMessages: messages.ar,
       },
     ],
+    ["lib/i18n/translate", { createTranslator: translatorFactory }],
     ["lib/i18n/messages/en/tenant", { englishTenantMessages }],
     ["lib/i18n/messages/ar/tenant", { arabicTenantMessages }],
   ]);
 
-  function originOf(node, scope) {
-    const result = value(node, scope);
-    if (typeof result === "symbol") return result;
-    if (typeof result?.origin === "symbol") return result.origin;
-  }
-
   function expressionValue(node, scope) {
     const expression = unwrap(node);
     if (!expression) return;
+    if (callResults.has(expression)) return callResults.get(expression);
     if (
       ts.isCallExpression(expression) &&
       propertyAccess(expression, "newPage") &&
@@ -688,7 +965,11 @@ function collectEvidence(
             specifier === "@playwright/test"
               ? playwrightBindings.get(imported)
               : specifier.startsWith(".")
-                ? i18nImports.get(importedModule)?.[imported]
+                ? ((i18nImports.get(importedModule) ??
+                    catalogModules.get(importedModule))?.[imported] ??
+                  (/^(?:app|lib|packages)\//u.test(importedModule)
+                    ? appExport
+                    : undefined))
                 : undefined,
           );
         }
@@ -701,8 +982,10 @@ function collectEvidence(
     return scope;
   }
 
+  // Returns each value the call returned; undefined marks an unknown return.
   function callback(node, args, scope, state, proven) {
     const frame = new Scope(scope, true);
+    frame.returns = [];
     for (const [index, parameter] of node.parameters.entries())
       writeBinding(
         frame,
@@ -712,20 +995,17 @@ function collectEvidence(
       );
     hoistVars(node.body, frame);
     visit(node.body, frame, state, proven);
-  }
-
-  function functionValue(helper) {
-    const declaration =
-      helper?.kind === ts.SyntaxKind.FunctionDeclaration
-        ? helper
-        : helper?.callback;
-    if (declaration?.body) return declaration;
+    if (!ts.isBlock(node.body))
+      frame.returns.push(
+        proven ? expressionValue(node.body, frame) : undefined,
+      );
+    return frame.returns;
   }
 
   function callHelper(helper, declaration, args, state, proven) {
     if (active.has(declaration)) return false;
     active.add(declaration);
-    callback(
+    const returns = callback(
       declaration,
       args,
       helper.closure ?? moduleScope(declaration.getSourceFile()),
@@ -733,7 +1013,7 @@ function collectEvidence(
       proven,
     );
     active.delete(declaration);
-    return true;
+    return returns;
   }
 
   function statements(nodes, scope, state, proven) {
@@ -749,18 +1029,18 @@ function collectEvidence(
       )
         scope.bindings.set(node.name.text, { callback: node, closure: scope });
     }
+    let exit;
     for (const node of nodes) {
       if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) {
         visit(node.expression, scope, state, proven);
-        return;
+        if (ts.isReturnStatement(node))
+          scope.varScope?.returns?.push(
+            proven ? expressionValue(node.expression, scope) : undefined,
+          );
+        return proven ? exits : mayExit;
       }
-      if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) return;
-      if (
-        ts.isIfStatement(node) &&
-        ts.isReturnStatement(node.thenStatement) &&
-        value(node.expression, scope) === true
-      )
-        return;
+      if (ts.isBreakStatement(node) || ts.isContinueStatement(node))
+        return exit;
       const call = ts.isExpressionStatement(node) && unwrap(node.expression);
       if (
         proven &&
@@ -770,12 +1050,20 @@ function collectEvidence(
         isPlaywrightBinding(scope, "test") &&
         (!call.arguments.length || value(call.arguments[0], scope) !== false)
       )
-        return;
-      visit(node, scope, state, proven);
+        return exits;
+      const result = visit(node, scope, state, proven);
+      if (result === exits) return exits;
+      // Statements after a possible return run only on some paths.
+      if (result === mayExit) {
+        exit = mayExit;
+        proven = false;
+      }
     }
+    return exit;
   }
 
   function visitCall(node, scope, state, proven) {
+    callResults.delete(node);
     let target = unwrap(node.expression);
     if (ts.isConditionalExpression(target)) {
       const condition = value(target.condition, scope);
@@ -837,10 +1125,19 @@ function collectEvidence(
       readsBrowserLanguage(node.arguments)
     )
       return;
-    for (const arg of argumentsAtCall) {
+    // Listeners run later, so they neither use nor change the current route.
+    const listener = listenerMethods.has(method);
+    // Page scripts run in the browser; evaluate itself is checked below.
+    for (const arg of browserMethods.has(method) ? [] : argumentsAtCall) {
       const declaration = functionValue(arg);
-      if (declaration && !callHelper(arg, declaration, undefined, state, false))
-        state.pages.clear();
+      const callbackState = listener
+        ? { ...state, pages: new Map(state.pages) }
+        : state;
+      if (
+        declaration &&
+        !callHelper(arg, declaration, undefined, callbackState, false)
+      )
+        callbackState.pages.clear();
     }
     const receiverValue = value(receiver, scope);
     if (
@@ -887,21 +1184,37 @@ function collectEvidence(
     const action =
       proven && awaited(node) && exercisedControl(node, scope, value, originOf);
     const destination = action && state.pages.get(action.origin);
-    if (destination && state.viewport)
-      record(state.viewport, destination, action);
+    const control =
+      destination && state.viewport
+        ? record(state.viewport, destination, action)
+        : undefined;
     const locatorPage =
       originOf(receiver, scope) ??
       controlLocator(receiver, scope, value, originOf)?.origin;
     if (locatorPage && navigationMethods.has(method)) {
-      state.pages.delete(locatorPage);
+      // Only links change the page route; other controls act in place.
+      if (!(
+        control?.staysOnRoute ||
+        (browserMethods.has(method) && readOnly(node))
+      ))
+        state.pages.delete(locatorPage);
       return;
     }
     const helper = value(target, scope);
     if (
       action ||
-      (locatorPage && routeNeutralMethods.has(method)) ||
+      pureMethods.has(method) ||
+      // API requests share cookies with the page but never navigate it.
+      (receiver &&
+        ts.isPropertyAccessExpression(receiver) &&
+        receiver.name.text === "request" &&
+        typeof value(receiver.expression, scope) === "symbol") ||
+      ((locatorPage || locatorChain(receiver)) &&
+        routeNeutralMethods.has(method)) ||
+      listener ||
       (localeReaders.has(helper) &&
         supportedLocales.includes(argumentsAtCall[0])) ||
+      (!unresolvedSpread && pureHelper(helper, scope)) ||
       (isPlaywrightBinding(scope, "expect") && expectUtilities.has(name)) ||
       (assertionMethods.has(method) && assertionReceiver(receiver, scope)) ||
       (neutralBuiltins.has(name) && !scope.has(name.split(".")[0])) ||
@@ -917,23 +1230,91 @@ function collectEvidence(
       const async = declaration.modifiers?.some(
         (modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword,
       );
-      const tracked =
-        !unresolvedSpread && !helper.closure && (!async || awaited(node));
-      if (
-        callHelper(
-          helper,
-          declaration,
-          unresolvedSpread ? undefined : argumentsAtCall,
-          state,
-          proven && tracked,
-        ) &&
-        tracked
-      )
+      // A call that completes before the next statement runs in order with it.
+      const complete = !unresolvedSpread && (!async || awaited(node));
+      const returns = callHelper(
+        helper,
+        declaration,
+        unresolvedSpread ? undefined : argumentsAtCall,
+        state,
+        proven && complete,
+      );
+      if (returns && complete) {
+        if (returns.length === 1 && returns[0] !== undefined)
+          callResults.set(node, returns[0]);
         return;
+      }
     }
-    // An unmodeled call can navigate even when it takes no page argument.
     argumentsAtCall.forEach(invalidateContainer);
-    state.pages.clear();
+    // A method of known data navigates only through a page or locator it is given.
+    // Its callback arguments were already visited above.
+    const knownData =
+      (receiverValue !== undefined &&
+        receiverValue !== null &&
+        !pageValue(receiverValue)) ||
+      dataNode(receiver, scope) ||
+      helper === appExport;
+    if (
+      declaration ||
+      !knownData ||
+      node.arguments.some(
+        (argument) => !isFunction(argument) && reachesPage(argument, scope),
+      )
+    )
+      state.pages.clear();
+  }
+
+  // Strings, arrays, records and builtin namespaces, even with unknown contents.
+  function dataNode(node, scope) {
+    node = unwrap(node);
+    if (!node) return false;
+    if (
+      ts.isStringLiteralLike(node) ||
+      ts.isTemplateExpression(node) ||
+      ts.isArrayLiteralExpression(node) ||
+      ts.isObjectLiteralExpression(node)
+    )
+      return true;
+    if (ts.isIdentifier(node)) {
+      if (!scope.has(node.text)) return builtinNamespaces.has(node.text);
+      const raw = scope.get(node.text);
+      return typeof raw === "string" || Array.isArray(raw) || isRecord(raw);
+    }
+    return (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      dataMethods.has(node.expression.name.text) &&
+      dataNode(node.expression.expression, scope)
+    );
+  }
+
+  function reachesPage(node, scope) {
+    node = unwrap(node);
+    while (
+      node &&
+      (ts.isPropertyAccessExpression(node) ||
+        ts.isElementAccessExpression(node) ||
+        ts.isCallExpression(node))
+    ) {
+      if (pageValue(expressionValue(node, scope))) return true;
+      node = unwrap(node.expression);
+    }
+    if (!node) return false;
+    if (isFunction(node) || ts.isSpreadElement(node)) return true;
+    if (ts.isIdentifier(node)) return pageValue(value(node, scope));
+    if (ts.isArrayLiteralExpression(node))
+      return node.elements.some((entry) => reachesPage(entry, scope));
+    if (ts.isObjectLiteralExpression(node))
+      return node.properties.some((entry) =>
+        ts.isPropertyAssignment(entry)
+          ? reachesPage(entry.initializer, scope)
+          : ts.isShorthandPropertyAssignment(entry)
+            ? reachesPage(entry.name, scope)
+            : ts.isSpreadAssignment(entry)
+              ? reachesPage(entry.expression, scope)
+              : true,
+      );
+    return false;
   }
 
   function visit(node, scope, state, proven = true) {
@@ -945,15 +1326,15 @@ function collectEvidence(
       ts.isImportDeclaration(node)
     )
       return;
-    if (ts.isBlock(node) || ts.isSourceFile(node)) {
-      statements(
+    if (ts.isReturnStatement(node) || ts.isThrowStatement(node))
+      return statements([node], scope, state, proven);
+    if (ts.isBlock(node) || ts.isSourceFile(node))
+      return statements(
         node.statements,
         ts.isBlock(node) ? new Scope(scope) : scope,
         state,
         proven,
       );
-      return;
-    }
     if (ts.isVariableDeclaration(node)) {
       const varDeclaration = isVar(node.parent);
       if (varDeclaration && !node.initializer) return;
@@ -1025,11 +1406,12 @@ function collectEvidence(
       const condition = value(conditionNode, scope);
       const yes = node.thenStatement ?? node.whenTrue;
       const no = node.elseStatement ?? node.whenFalse;
-      if (!proven || condition === undefined) {
-        visit(yes, new Scope(scope), state, false);
-        visit(no, new Scope(scope), state, false);
-      } else visit(condition ? yes : no, new Scope(scope), state, true);
-      return;
+      if (proven && condition !== undefined)
+        return visit(condition ? yes : no, new Scope(scope), state, true);
+      return possibleExit([
+        visit(yes, new Scope(scope), state, false),
+        visit(no, new Scope(scope), state, false),
+      ]);
     }
     if (ts.isForOfStatement(node) || ts.isForInStatement(node)) {
       visit(node.expression, scope, state, proven);
@@ -1045,6 +1427,7 @@ function collectEvidence(
       const target = declaration
         ? node.initializer.declarations[0].name
         : node.initializer;
+      const results = [];
       for (const item of items ?? [undefined]) {
         const frame = new Scope(scope);
         writeBinding(
@@ -1053,9 +1436,11 @@ function collectEvidence(
           proven ? item : undefined,
           declaration,
         );
-        visit(node.statement, frame, state, proven && items !== undefined);
+        results.push(
+          visit(node.statement, frame, state, proven && items !== undefined),
+        );
       }
-      return;
+      return possibleExit(results);
     }
     if (
       ts.isForStatement(node) ||
@@ -1063,22 +1448,27 @@ function collectEvidence(
       ts.isDoStatement(node)
     ) {
       const frame = new Scope(scope);
-      ts.forEachChild(node, (child) => visit(child, frame, state, false));
-      return;
+      const results = [];
+      ts.forEachChild(node, (child) => {
+        results.push(visit(child, frame, state, false));
+      });
+      return possibleExit(results);
     }
     if (ts.isSwitchStatement(node)) {
       visit(node.expression, scope, state, proven);
-      for (const clause of node.caseBlock.clauses) {
-        const frame = new Scope(scope);
-        if (ts.isCaseClause(clause))
-          visit(clause.expression, frame, state, false);
-        statements(clause.statements, frame, state, false);
-      }
-      return;
+      return possibleExit(
+        node.caseBlock.clauses.map((clause) => {
+          const frame = new Scope(scope);
+          if (ts.isCaseClause(clause))
+            visit(clause.expression, frame, state, false);
+          return statements(clause.statements, frame, state, false);
+        }),
+      );
     }
     if (ts.isTryStatement(node)) {
       const { tryBlock, catchClause, finallyBlock } = node;
-      visit(tryBlock, scope, state, proven && !catchClause);
+      const results = [visit(tryBlock, scope, state, proven && !catchClause)];
+      if (results[0] === exits && !catchClause) results.push(exits);
       if (catchClause) {
         const frame = new Scope(scope);
         if (catchClause.variableDeclaration)
@@ -1088,17 +1478,28 @@ function collectEvidence(
             undefined,
             true,
           );
-        visit(catchClause.block, frame, state, false);
+        results.push(visit(catchClause.block, frame, state, false));
       }
       // A finally block also runs when the try or catch exits partway through.
-      visit(finallyBlock, scope, state, Boolean(catchClause && proven));
-      return;
+      const final = visit(
+        finallyBlock,
+        scope,
+        state,
+        Boolean(catchClause && proven),
+      );
+      return final === exits || results.at(-1) === exits
+        ? exits
+        : possibleExit([...results, final]);
     }
     if (ts.isCallExpression(node)) {
       visitCall(node, scope, state, proven);
       return;
     }
-    ts.forEachChild(node, (child) => visit(child, scope, state, proven));
+    const results = [];
+    ts.forEachChild(node, (child) => {
+      results.push(visit(child, scope, state, proven));
+    });
+    return possibleExit(results);
   }
 
   const source = sources.get(file).ast;
@@ -1315,7 +1716,12 @@ export function uiCoverage({
                       if (entries.some(({ source }) => source === match.source))
                         controls[viewport].add(screen + " " + match.source);
                     }
-                  return;
+                  return {
+                    staysOnRoute: !mayMatchLink(
+                      inventory.stories.get(story) ?? [],
+                      locator,
+                    ),
+                  };
                 }
                 const route = screens.includes(path)
                   ? path
@@ -1328,6 +1734,12 @@ export function uiCoverage({
                     locator,
                   );
                   if (match) controls[viewport].add(route + " " + match.source);
+                  return {
+                    staysOnRoute: !mayMatchLink(
+                      inventory.routes.get(route) ?? [],
+                      locator,
+                    ),
+                  };
                 }
               },
             );
@@ -1395,7 +1807,7 @@ function controlReport(screens, rows, inventory) {
     "",
     "Controls are source declarations reachable from an app page or its layouts. Repeated records from one JSX declaration count once per route. The denominator includes conditional controls across roles, viewports and page states.",
     "",
-    "A Playwright action counts when exactly one control can match on a known route or Storybook story. An unresolved control that could match blocks credit. Actions that may navigate clear the route until a known URL is established. Story actions can credit the same app control in the visual fixture profile.",
+    "A Playwright action counts when exactly one control definitely matches on a known route or Storybook story. Controls whose name, role or attributes come from data or spread props neither earn nor block credit. Actions on links and calls that may navigate clear the route until a known URL is established; other control actions keep it. Story actions can credit the same app control in the visual fixture profile.",
     "",
     "| Role | Viewport | Covered/total | " +
       screens.map((route) => `\`${route}\``).join(" | ") +
