@@ -72,12 +72,12 @@ test("trusted HTTPS proxy preserves tenant and platform login without trusting f
     try {
       await pollFor(async () => {
         assert.equal(proxy.exitCode, null, output);
-        return (await fetch(`${endpoint}/invitations/accept`).catch(() => null))?.status === 200;
+        return (await fetch(`${endpoint}/invitations/accept`, { signal: AbortSignal.timeout(1_000) }).catch(() => null))?.status === 200;
       }, "Proxy did not become ready", 30_000, 100);
     } catch (error) { throw new Error("Proxy readiness failed. " + output, { cause: error }); }
     for (const [path, identity] of [["/auth/login", "https://identity.example.test"], ["/platform/auth/login", "https://platform-identity.example.test"]]) {
       for (const host of ["example.test", "evil.example", "evil.example, example.test"]) {
-        const response = await fetch(`${endpoint}${path}`, { redirect: "manual", headers: {
+        const response = await fetch(`${endpoint}${path}`, { redirect: "manual", signal: AbortSignal.timeout(10_000), headers: {
           "x-forwarded-proto": "https", "x-forwarded-host": host,
         } });
         assert.equal(response.status, 307);
@@ -107,7 +107,7 @@ test("production portal responses enforce the browser security boundary without 
   ];
 
   for (const [path, status, location] of cases) {
-    const response = await fetch(`${origin}${path}`, { redirect: "manual" });
+    const response = await fetch(`${origin}${path}`, { redirect: "manual", signal: AbortSignal.timeout(10_000) });
     assert.equal(response.status, status, path);
     if (location) {
       const redirect = new URL(response.headers.get("location"), origin);
@@ -132,7 +132,8 @@ test("Meta signup proxy rejects unauthenticated reads and mutations without expo
   for (const [method, suffix] of [["GET", "capabilities"], ["GET", "attempts"], ["POST", "attempts"],
     ["GET", `attempts/${attempt}`], ...["exchange", "discover", "select", "cancel"].map(action => ["POST", `attempts/${attempt}/${action}`])]) {
     const response = await fetch(`${origin}/api/connections/meta/signup/${suffix}`, {
-      method, ...(method === "POST" ? { headers: { "content-type": "application/json", origin }, body: "{}" } : {}),
+      method, signal: AbortSignal.timeout(10_000),
+      ...(method === "POST" ? { headers: { "content-type": "application/json", origin }, body: "{}" } : {}),
     });
     assert.equal(response.status, 401, `${method} ${suffix}`);
     assert.match(response.headers.get("cache-control"), /no-store/u);
@@ -151,13 +152,13 @@ test("Node portal lazily loads every closed ingress route without Worker binding
     ["POST", "/internal/v1/zammad/retry"],
   ]) {
     const response = await fetch(`${origin}${path}`, {
-      method,
+      method, signal: AbortSignal.timeout(10_000),
       ...(method === "POST" ? { headers: { "content-type": "application/json" }, body: "{}" } : {}),
     });
     assert.equal(response.status, 404, `${method} ${path}`);
     assert.match((await response.json()).error, /ingress is not exposed by the portal/u);
   }
-  assert.equal((await fetch(`${origin}/invitations/accept`)).status, 200);
+  assert.equal((await fetch(`${origin}/invitations/accept`, { signal: AbortSignal.timeout(10_000) })).status, 200);
 });
 
 async function waitForServer() {
@@ -165,7 +166,7 @@ async function waitForServer() {
     await pollFor(async () => {
       if (serverExit) throw new Error(`Production server exited before readiness (${JSON.stringify(serverExit)}).`);
       try {
-        return (await fetch(`${origin}/invitations/accept`)).status === 200;
+        return (await fetch(`${origin}/invitations/accept`, { signal: AbortSignal.timeout(1_000) })).status === 200;
       } catch (error) {
         if (error instanceof Error) serverOutput += `\n${error.message}`;
         return false;
