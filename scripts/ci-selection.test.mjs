@@ -11,7 +11,56 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { planSelection } from "./ci-selection.mjs";
+import * as selector from "./ci-selection.mjs";
+
+const { planSelection } = selector;
+
+test("the #1455 diff selects the critical cost journey at 390 px", () => {
+  const cwd = new URL("../", import.meta.url);
+  const tracked = new Set(
+    execFileSync("git", ["ls-files", "-z"], { cwd, encoding: "utf8" })
+      .split("\0")
+      .filter(Boolean),
+  );
+  const changes = [
+    "DESIGN.md",
+    "app/ClientRouting.tsx",
+    "app/MetaCostStatements.tsx",
+    "app/MetaCostUsage.module.css",
+    "app/MetaCostUsage.tsx",
+    "app/globals.css",
+    "docs/verification.md",
+    "tests/design-system-governance.test.mjs",
+    "tests/e2e/meta-cost-captures.fixture.ts",
+    "tests/e2e/operations-screenshots.fixture.ts",
+  ].map((file) => ({ file, status: "M" }));
+  const plan = selector.planChangedFiles(changes, tracked);
+  assert.equal(plan.full, false, plan.reason);
+  const phoneShards = plan.tier3.browser.include.filter(
+    (row) => row.suite === "application" &&
+      row.project === "mobile-390" && row.role === "tenant_admin",
+  );
+  for (const locale of ["en", "ar"]) {
+    assert(phoneShards.some(({ locale: language, journeys }) =>
+      language === locale && journeys.includes("J21")), locale);
+  }
+  assert(plan.tier3.browser.include.some(({ journeys }) => journeys.includes("J22")));
+  assert(!plan.tier3.browser.include.some(({ suite }) => suite === "identity"));
+  assert.deepEqual(plan.tier3.postgres.include, [{ scenarios: [], smoke: true }]);
+});
+
+test("uncertain changes select every PR scenario and critical tag", () => {
+  const complete = planSelection("pull_request", "").tier3;
+  assert.equal(complete.postgres.include.length, 2);
+  assert.equal(complete.postgres.include.filter(({ smoke }) => smoke).length, 1);
+  assert.equal(new Set(complete.browser.include.flatMap(({ journeys }) =>
+    journeys)).size, 25);
+  for (const file of [".github/workflows/ci.yml", "pnpm-lock.yaml", "unknown.file"]) {
+    const plan = selector.planChangedFiles([{ file, status: "M" }], new Set());
+    assert.equal(plan.full, true, file);
+    assert.deepEqual(plan.tier3, complete, file);
+  }
+});
 
 function git(cwd, ...args) {
   return execFileSync(
