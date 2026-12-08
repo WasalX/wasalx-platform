@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import { sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
 import { parse } from "yaml";
 
 const root = new URL("../", import.meta.url);
-const read = (path) => readFile(new URL(path, root), "utf8");
+const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
 
 function marketingIconPaths(source) {
   const file = ts.createSourceFile("MarketingIcon.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -192,7 +193,7 @@ test("a rejected Settings field's focus outline uses the danger token: no screen
   const hasId = (selector) => /#[A-Za-z_-]/u.test(selector.replace(/"[^"]*"|'[^']*'/gu, ""));
   const name = ({ path, selector }) => `${path}: ${selector}`;
   // The Settings fieldset rule (specificity 0,2,3) is the one that kept a rejected field's outline accent-coloured.
-  assert.ok(screens.some(({ selector }) => selector === ".settings-form > fieldset > label > :is(input, select, textarea):focus-visible"), "the Settings field focus rule is checked");
+  assert.ok(screens.some(({ selector }) => selector === ".settings-form>fieldset>label>:is(input,select,textarea):focus-visible"), "the Settings field focus rule is checked");
   assert.deepEqual(shared.filter(({ selector }) => !hasId(selector)).map(({ selector }) => selector), [], "every shared aria-invalid selector has ID specificity");
   assert.ok(shared.some(({ selector, declarations }) => selector.endsWith(":focus") && declarations.includes("outline:2px solid var(--danger)")), "the focus outline uses the danger token");
   assert.deepEqual(screens.filter(({ selector }) => hasId(selector)).map(name), [], "no screen field rule reaches ID specificity, so none outranks the shared rule");
@@ -482,7 +483,7 @@ test("Workflows and Client routing fields share one field style at body size (is
 test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 822", async () => {
   const [tokens, cases, globals] = await Promise.all(["app/design-system/tokens.css", "app/CaseLifecycle.module.css", "app/globals.css"].map(read));
   const arabic = tokens.match(/\[lang="ar"\] \{([^}]+)/u)[1];
-  assert.match(arabic, /--wx-font-sans: "Noto Sans Arabic", var\(--font-geist-sans, "Geist Sans"\), ui-sans-serif, system-ui, sans-serif;/u, "Latin text in Arabic pages uses Geist, not the system font");
+  assert.match(arabic, /--wx-font-sans:\s+"Noto Sans Arabic",\s+var\(--font-geist-sans, "Geist Sans"\),\s+ui-sans-serif,\s+system-ui,\s+sans-serif;/u, "Latin text in Arabic pages uses Geist, not the system font");
   const resolved = cases.match(/\.resolved \{([^}]+)\}/u)[1];
   assert.match(resolved, /color: var\(--success\);/u, "Resolved uses the success tone, as tenant-ui maps it; violet is for interaction only");
   assert.doesNotMatch(resolved, /accent/u);
@@ -491,16 +492,16 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
   assert.doesNotMatch(phone, /\.breadcrumb>[^{]*\{[^}]*display:none/u, "the workspace name stays in the button's accessible name (WCAG 2.5.3)");
   assert.match(phone, /\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*border-bottom:2px solid transparent;[^}]*white-space:nowrap/u, "the phone Settings menu is a one-line tab strip");
   assert.doesNotMatch(globals, /\.settings-nav[^{]*\{display:grid/u, "no Settings menu grid on phones");
-  assert.match(globals, /\.workspace-switcher b,\.profile b,\.system-health b \{[^}]*overflow:hidden; text-overflow:ellipsis; white-space:nowrap; \}/u, "the signed-in name is one line ending in an ellipsis (issue 1014)");
-  assert.doesNotMatch(globals, /\.profile b \{[^}]*(?:line-clamp|white-space:normal|overflow-wrap:anywhere)/u, "no rule wraps the signed-in name mid-name (issue 1014)");
-  assert.match(globals, /\.sidebar nav em \{[^}]*min-inline-size:calc\(var\(--wx-font-size-1\) \+ 2 \* var\(--wx-space-1\)\);[^}]*line-height:1;/u, "the Connections count is at least as wide as it is tall");
+  assert.match(globals, /\.workspace-switcher b,\.profile b,\.system-health b\{[^}]*overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/u, "the signed-in name is one line ending in an ellipsis (issue 1014)");
+  assert.doesNotMatch(globals, /\.profile b\{[^}]*(?:line-clamp|white-space:normal|overflow-wrap:anywhere)/u, "no rule wraps the signed-in name mid-name (issue 1014)");
+  assert.match(globals, /\.sidebar nav em\{[^}]*min-inline-size:calc\(var\(--wx-font-size-1\) \+ 2 \* var\(--wx-space-1\)\);[^}]*line-height:1[;}]/u, "the Connections count is at least as wide as it is tall");
   assert.match(globals, /\.input-prefix\{display:flex;align-items:center;/u);
   assert.match(globals, /\.settings-fields \.input-prefix input\{height:34px;border:0\}/u, "the slug input has no border inside its group");
 });
 
 test("Client routing keeps code fields left-to-right, fields at the field height and card actions in one row (issue 820)", async () => {
   const [globals, routing, fixture] = await Promise.all(["app/globals.css", "app/ClientRouting.tsx", "lib/fixture-data.ts"].map(read));
-  const fields = "input:not([type=checkbox],[type=radio],[type=file]),select";
+  const fields = 'input:not([type="checkbox"],[type="radio"],[type="file"]),select';
   const selector = `.bot-automation :where(${fields}),.routing-workspace :where(${fields}){`;
   const start = globals.indexOf(selector);
   assert.ok(start >= 0, "Workflows and Client routing single-line fields share one fixed-height rule");
@@ -595,15 +596,15 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
       }
     }
   }
-  const fields = "input:not([type=checkbox],[type=radio],[type=file],[type=hidden]),select";
+  const fields = 'input:not([type="checkbox"],[type="radio"],[type="file"],[type="hidden"]),select';
   assert.ok(globals.includes(`:where(.modal,.wx-ticket-create,.wx-group-modal,.settings-form,.meta-group-form,.meta-credential-grid,.privacy-policy-fields) :where(${fields}){block-size:var(--wx-control-height)}`), "dialog, settings and privacy policy fields share one fixed-height rule, so Arabic line height cannot grow them");
-  assert.ok(sheets.get("app/platform/PlatformConsole.module.css").some((rule) => rule.selectors.join(",") === `.dialog .formGrid :is(${fields})` && /block-size: var\(--wx-control-height\)/u.test(rule.body)), "platform console dialog fields keep the control height, so Arabic line height cannot grow them");
+  assert.ok(sheets.get("app/platform/PlatformConsole.module.css").some((rule) => rule.selectors.join(",") === `.dialog .formGrid :is(${fields})` && /block-size:var\(--wx-control-height\)/u.test(rule.body)), "platform console dialog fields keep the control height, so Arabic line height cannot grow them");
   const costRules = cssRules(await read("app/MetaCostUsage.module.css"));
   for (const selector of [".filters select", ".fieldset select"]) {
     assert.ok(costRules.some((rule) => rule.selectors.includes(selector) && /block-size:var\(--wx-control-height\)/u.test(rule.body)), `Meta cost ${selector} keeps the control height, so Arabic line height cannot grow it`);
   }
-  const fieldset = globals.match(/\.settings-form > fieldset \{([^}]*)\}/u)?.[1] ?? "";
-  assert.match(fieldset, /border: 0;/u, "settings fieldsets draw no browser border for the legend to cut into");
+  const fieldset = globals.match(/\.settings-form>fieldset\{([^}]*)\}/u)?.[1] ?? "";
+  assert.match(fieldset, /border:0(?:;|$)/u, "settings fieldsets draw no browser border for the legend to cut into");
   // Card groups (bot editor cards, .provider-options, .rule-command-config, .settings-role-grid) keep their border and are not listed.
   for (const [file, selector] of [["app/globals.css", ".meta-template-preparation fieldset"], ["app/MetaCostUsage.module.css", ".fieldset"], ["app/platform/PlatformConsole.module.css", ".routingFields"], ["app/platform/PlatformConsole.module.css", ".routingFields fieldset"], ["app/NativeRoutingSync.module.css", ".policy"], ["app/GroupInbox.css", ".wx-group fieldset"]]) {
     const bodies = cssRules(await read(file)).filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body);
@@ -611,11 +612,11 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
     for (const body of bodies) assert.doesNotMatch(body, /border:\s*1px/u, `${selector} in ${file} draws no border; its legend is a title above the fields`);
     assert.ok(bodies.some((body) => /border:\s*0/u.test(body)), `${selector} in ${file} removes the browser fieldset border`);
   }
-  const settingsFields = globals.match(/\.settings-form > fieldset > label > :is\(input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\), select, textarea\) \{([^}]*)\}/u)?.[1] ?? "";
-  assert.match(settingsFields, /padding: var\(--wx-space-2\) var\(--wx-space-3\);/u, "settings fields leave room for text inside the control height");
+  const settingsFields = globals.match(/\.settings-form>fieldset>label>:is\(input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\),select,textarea\)\{([^}]*)\}/u)?.[1] ?? "";
+  assert.match(settingsFields, /padding:var\(--wx-space-2\) var\(--wx-space-3\)(?:;|$)/u, "settings fields leave room for text inside the control height");
   const teams = await read("app/SupportTeams.tsx");
   assert.match(teams, /className=\{\s*`panel-heading \$\{styles\.accessHeading\}`\s*\}\s*>\s*<div>\s*<h3\s+id="team-grants-heading"\s*>/u, "Member access uses the panel heading pattern");
-  assert.match(globals, /\.panel-heading :is\(h2,h3\) \{/u, "panel headings share one title size");
+  assert.match(globals, /\.panel-heading :is\(h2,h3\)\{/u, "panel headings share one title size");
 });
 
 test("List-pane filter fields keep the control height in Arabic (issue 1133)", async () => {
@@ -656,18 +657,18 @@ test("the platform console keeps the primary, full-value, heading and Arabic tra
   const css = await read("app/platform/PlatformConsole.module.css");
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.trim().split(",").map((part) => part.trim()), body }));
   const rule = (selector) => rules.filter((entry) => entry.selectors.includes(selector)).map((entry) => entry.body).join(";");
-  assert.match(rule(".primaryButton"), /border-color: var\(--wx-color-accent-solid\); background: var\(--wx-color-accent-solid\); color: var\(--wx-color-on-solid\);/u, "primary actions use the violet primary");
-  assert.match(rule(".primaryButton:hover"), /border-color: var\(--wx-color-accent-solid-hover\); background: var\(--wx-color-accent-solid-hover\);/u, "primary actions use the violet hover");
-  assert.doesNotMatch(css, /background: var\(--wx-color-text\)/u, "no action uses the old text-colour fill");
-  assert.doesNotMatch(css, /text-overflow: ellipsis/u, "no value is clipped; long values wrap");
-  for (const selector of [".workerKey", ".scopeCard b", ".workerList small"]) assert.match(rule(selector), /overflow-wrap: anywhere/u, `${selector} wraps so the whole value shows`);
-  assert.match(rule(".hero h1"), /font-size: var\(--wx-font-size-6\)/u, "the hero heading uses the page-heading size");
-  assert.ok(rules.filter((entry) => entry.selectors.some((selector) => /\bh[1-3]$/u.test(selector))).every((entry) => !/font-size: var\(--wx-font-size-[7-9]\)/u.test(entry.body)), "no heading exceeds the page-heading size");
-  const reset = css.match(/\[lang="ar"\] :is\(([^)]*)\) \{ letter-spacing: normal; \}/u);
+  assert.match(rule(".primaryButton"), /border-color:var\(--wx-color-accent-solid\);background:var\(--wx-color-accent-solid\);color:var\(--wx-color-on-solid\)(?:;|$)/u, "primary actions use the violet primary");
+  assert.match(rule(".primaryButton:hover"), /border-color:var\(--wx-color-accent-solid-hover\);background:var\(--wx-color-accent-solid-hover\)(?:;|$)/u, "primary actions use the violet hover");
+  assert.doesNotMatch(css, /background:var\(--wx-color-text\)/u, "no action uses the old text-colour fill");
+  assert.doesNotMatch(css, /text-overflow:ellipsis/u, "no value is clipped; long values wrap");
+  for (const selector of [".workerKey", ".scopeCard b", ".workerList small"]) assert.match(rule(selector), /overflow-wrap:anywhere/u, `${selector} wraps so the whole value shows`);
+  assert.match(rule(".hero h1"), /font-size:var\(--wx-font-size-6\)/u, "the hero heading uses the page-heading size");
+  assert.ok(rules.filter((entry) => entry.selectors.some((selector) => /\bh[1-3]$/u.test(selector))).every((entry) => !/font-size:var\(--wx-font-size-[7-9]\)/u.test(entry.body)), "no heading exceeds the page-heading size");
+  const reset = css.match(/\[lang="ar"\] :is\(([^)]*)\)\{letter-spacing:normal\}/u);
   assert.ok(reset, "Arabic has one letter-spacing reset");
   const resetSelectors = reset[1].split(",");
   for (const { selectors, body } of rules) {
-    if (!/letter-spacing: (?!normal)/u.test(body)) continue;
+    if (!/letter-spacing:(?!normal)/u.test(body)) continue;
     for (const selector of selectors) assert.ok(resetSelectors.includes(selector), `${selector} is tracked, so Arabic resets it`);
   }
 });
@@ -699,7 +700,7 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
 
   const fixedHeightSelects = [
     ["app/globals.css", ".modal select"],
-    ["app/globals.css", ".settings-form > fieldset > label > select:not([multiple]):not([size])"],
+    ["app/globals.css", ".settings-form>fieldset>label>select:not([multiple]):not([size])"],
     ["app/globals.css", ".meta-group-form select"],
     ["app/globals.css", ".group-config-grid select"],
     ["app/globals.css", ".review-reprocess-form select"],
@@ -802,24 +803,24 @@ test("mobile form grids avoid RTL overflow, disclosures share focus rings, switc
   assert.match(globals, /\.bot-form-grid fieldset>legend\{max-inline-size:100%;overflow-wrap:anywhere\}/u);
   assert.match(globals, /\.bot-form-grid,\.bot-node-fields,\.bot-choice-row,\.bot-action-inputs>div\{grid-template-columns:minmax\(0,1fr\)\}/u);
   assert.match(globals, /\.routing-simulator-fields,\.routing-editor-grid,\.routing-source-list dl\{grid-template-columns:minmax\(0,1fr\)\}/u);
-  assert.match(globals, /\.rule-command-input>\*\{min-inline-size:0\}@media\(max-width:640px\)\{\.rule-command-input\{grid-template-columns:minmax\(0,1fr\)\}/u);
+  assert.match(globals, /\.rule-command-input>\*\{min-inline-size:0\}\n@media\(max-width:640px\)\{\.rule-command-input\{grid-template-columns:minmax\(0,1fr\)\}/u);
   assert.match(globals, /\.settings-fields\{grid-template-columns:minmax\(0,1fr\);/u);
   assert.match(globals, /\.privacy-policy-fields,\.privacy-dialog-fields,\.privacy-confirm-facts,\.privacy-detail-facts,\.privacy-detail-summary dl\{grid-template-columns:minmax\(0,1fr\)\}/u);
-  assert.match(platformConsole, /\.formGrid,\.usageSummary,\.detailGrid\s*\{\s*grid-template-columns:\s*minmax\(0,1fr\);/u);
+  assert.match(platformConsole, /\.formGrid,\.usageSummary,\.detailGrid\s*\{grid-template-columns:\s*minmax\(0,1fr\)[;}]/u);
 
   // #1253: <summary>, links, and focusable targets share the 2 px accent and Highlight :focus-visible ring in primitives.css.
   assert.match(primitives, /:where\(a\[href\], summary, \[tabindex\]:not\(\[tabindex="-1"\]\)\):focus-visible,\s*:where\(button, input, select, textarea\):focus-visible\s*\{\s*outline:\s*2px solid var\(--wx-color-accent\);\s*outline-offset:\s*2px;\s*\}/u);
   assert.match(primitives, /@media \(forced-colors: active\)\s*\{\s*:where\(a\[href\], summary, \[tabindex\]:not\(\[tabindex="-1"\]\)\):focus-visible,\s*:where\(button, input, select, textarea\):focus-visible\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
 
   // #1254: .switch track, thumb, checked, disabled and focus states stay visible in forced-colors mode, and drawn radios revert cleanly.
-  const forcedGlobals = globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ?? "";
+  const forcedGlobals = [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ?? "";
   assert.ok(forcedGlobals, "app/globals.css defines a forced-colors block for switches and disclosure focus");
-  assert.match(forcedGlobals, /\.switch\s*\{[^}]*forced-color-adjust:\s*none;[^}]*border:\s*1px solid ButtonBorder;[^}]*background:\s*Canvas;/u);
-  assert.match(forcedGlobals, /\.switch span\s*\{[^}]*border:\s*1px solid ButtonText;[^}]*background:\s*ButtonText;/u);
-  assert.match(forcedGlobals, /\.switch\.on\s*\{[^}]*border-color:\s*Highlight;[^}]*background:\s*Highlight;/u);
-  assert.match(forcedGlobals, /\.switch\.on span\s*\{[^}]*border-color:\s*HighlightText;[^}]*background:\s*HighlightText;/u);
-  assert.match(forcedGlobals, /\.switch:disabled\s*\{[^}]*border-color:\s*GrayText;/u);
-  assert.match(forcedGlobals, /\.switch:focus-visible,\s*\.workspace-select summary:focus-visible\s*\{[^}]*outline:\s*2px solid Highlight;/u);
+  assert.match(forcedGlobals, /\.switch\s*\{[^}]*forced-color-adjust:\s*none;[^}]*border:\s*1px solid ButtonBorder;[^}]*background:\s*Canvas[;}]/u);
+  assert.match(forcedGlobals, /\.switch span\s*\{[^}]*border:\s*1px solid ButtonText;[^}]*background:\s*ButtonText[;}]/u);
+  assert.match(forcedGlobals, /\.switch\.on\s*\{[^}]*border-color:\s*Highlight;[^}]*background:\s*Highlight[;}]/u);
+  assert.match(forcedGlobals, /\.switch\.on span\s*\{[^}]*border-color:\s*HighlightText;[^}]*background:\s*HighlightText[;}]/u);
+  assert.match(forcedGlobals, /\.switch:disabled\s*\{[^}]*border-color:\s*GrayText[;}]/u);
+  assert.match(forcedGlobals, /\.switch:focus-visible,\s*\.workspace-select summary:focus-visible\s*\{[^}]*outline:\s*2px solid Highlight[;}]/u);
   assert.match(metaSignup, /@media \(forced-colors: active\)\s*\{\s*\.choice input\[type="radio"\]\s*\{\s*appearance:\s*auto;\s*\}\s*\}/u);
 
   // #1255: WCAG 2.5.8 >= 24x24 px desktop target floor (and coarse-pointer 44 px rules) for disclosures, modal close buttons, and topbar breadcrumb.
@@ -828,10 +829,10 @@ test("mobile form grids avoid RTL overflow, disclosures share focus rings, switc
   assert.match(globals, /\.bot-conversation-list summary\{[^}]*min-inline-size:24px;min-block-size:24px;padding-block:var\(--wx-space-1\)/u);
   assert.match(globals, /\.modal-head>button\{min-inline-size:24px;min-block-size:24px;flex:0 0 auto;/u);
   assert.match(globals, /\.toast-dismiss\{min-inline-size:24px;min-block-size:24px;/u);
-  assert.match(globals, /\.breadcrumb\s*\{\s*min-inline-size:24px;\s*min-block-size:24px;/u);
+  assert.match(globals, /\.breadcrumb\s*\{min-inline-size:24px;\s*min-block-size:24px[;}]/u);
   assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}/u);
-  assert.match(globals, /@media \(any-pointer: coarse\)\s*\{\s*\.breadcrumb\s*\{\s*min-inline-size:\s*44px;\s*\}\s*\}/u);
-  assert.match(platformConsole, /\.dialog header>button,\.drawer header>button\s*\{\s*min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*flex:\s*0 0 auto;/u);
+  assert.match(globals, /@media\(any-pointer:coarse\)\s*\{\.breadcrumb\s*\{min-inline-size:\s*44px\}\}/u);
+  assert.match(platformConsole, /\.dialog header>button,\.drawer header>button\s*\{min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*flex:\s*0 0 auto[;}]/u);
 });
 
 test("active tabs, navigation items and selected controls remain distinguishable with distinct focus rings in forced colors (issue 214)", async () => {
@@ -844,36 +845,36 @@ test("active tabs, navigation items and selected controls remain distinguishable
   ].map(read));
 
   const forcedBlock = (css, label) => {
-    const block = [...css.matchAll(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/gu)].map((match) => match[1]).join("\n");
+    const block = [...css.matchAll(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}|^@media\(forced-colors:active\)\{(.*)\}$/gmu)].map((match) => match[1] ?? match[2]).join("\n");
     assert.ok(block, `${label} defines a @media (forced-colors: active) block`);
     return block;
   };
 
   const forcedGlobals = forcedBlock(globals, "app/globals.css");
-  assert.match(forcedGlobals, /\.tabs button,\s*\.settings-nav:not\(\.settings-skeleton-nav\) button\s*\{\s*border-block-end-color:\s*transparent;\s*padding-inline:\s*var\(--wx-space-2\);\s*\}/u);
-  const activeRule = forcedGlobals.match(/([^{}]+)\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u)?.[1] ?? "";
+  assert.match(forcedGlobals, /\.tabs button,\s*\.settings-nav:not\(\.settings-skeleton-nav\) button\s*\{border-block-end-color:\s*transparent;\s*padding-inline:\s*var\(--wx-space-2\)\}/u);
+  const activeRule = forcedGlobals.match(/([^{}]+)\{forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u)?.[1] ?? "";
   for (const selector of [
-    '.tabs button:is(.active, [aria-selected="true"], [aria-pressed="true"])',
-    '.sidebar nav :is(button, a):is(.active, [aria-current="page"])',
-    '.settings-nav:not(.settings-skeleton-nav) button:is(.active, [aria-selected="true"])',
-    '.delivery-workspace-switch button:is(.active, [aria-pressed="true"])',
+    '.tabs button:is(.active,[aria-selected="true"],[aria-pressed="true"])',
+    '.sidebar nav :is(button,a):is(.active,[aria-current="page"])',
+    '.settings-nav:not(.settings-skeleton-nav) button:is(.active,[aria-selected="true"])',
+    '.delivery-workspace-switch button:is(.active,[aria-pressed="true"])',
     '.connection-detail-auth-methods .button[aria-pressed="true"]',
     '.sidebar-pin[aria-pressed="true"]',
     '.workspace-options button[aria-current="true"]',
-    '.routing-combobox-options > button[aria-selected="true"]',
-    '.bot-version-list > div:last-child > button:is(.selected, [aria-pressed="true"])',
+    '.routing-combobox-options>button[aria-selected="true"]',
+    '.bot-version-list>div:last-child>button:is(.selected,[aria-pressed="true"])',
   ]) {
     assert.ok(activeRule.includes(selector), `app/globals.css forced-colors active rule includes ${selector}`);
   }
-  assert.match(forcedGlobals, /\.tabs button:is\(\.active,\s*\[aria-selected="true"\],\s*\[aria-pressed="true"\]\)\s*\{\s*border-block-end:\s*2px solid Highlight;\s*\}/u);
-  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\) \.nav-icon[^{]*\{\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\) em[^{]*\{\s*border:\s*1px solid HighlightText;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedGlobals, /\.tabs button:is\(\.active,\s*\[aria-selected="true"\],\s*\[aria-pressed="true"\]\):focus-visible[^{]*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;\s*\}/u);
-  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\):focus-visible[^{]*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
+  assert.match(forcedGlobals, /\.tabs button:is\(\.active,\s*\[aria-selected="true"\],\s*\[aria-pressed="true"\]\)\s*\{border-block-end:\s*2px solid Highlight\}/u);
+  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\) \.nav-icon[^{]*\{color:\s*HighlightText\}/u);
+  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\) em[^{]*\{border:\s*1px solid HighlightText;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u);
+  assert.match(forcedGlobals, /\.tabs button:is\(\.active,\s*\[aria-selected="true"\],\s*\[aria-pressed="true"\]\):focus-visible[^{]*\{outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px\}/u);
+  assert.match(forcedGlobals, /\.sidebar nav :is\(button,\s*a\):is\(\.active,\s*\[aria-current="page"\]\):focus-visible[^{]*\{outline:\s*2px solid Highlight;\s*outline-offset:\s*2px\}/u);
 
   const forcedPlatform = forcedBlock(platformConsole, "app/platform/PlatformConsole.module.css");
-  assert.match(forcedPlatform, /\.navigation a\[aria-current="page"\]\s*\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedPlatform, /\.navigation a\[aria-current="page"\]:focus-visible\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
+  assert.match(forcedPlatform, /\.navigation a\[aria-current="page"\]\s*\{forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u);
+  assert.match(forcedPlatform, /\.navigation a\[aria-current="page"\]:focus-visible\s*\{outline:\s*2px solid Highlight;\s*outline-offset:\s*2px\}/u);
 
   const forcedGroupInbox = forcedBlock(groupInbox, "app/GroupInbox.css");
   assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
@@ -885,11 +886,11 @@ test("active tabs, navigation items and selected controls remain distinguishable
   assert.match(forcedSupportTeams, /\.list button\[aria-current="true"\]:focus-visible\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
 
   const forcedMarketing = forcedBlock(marketing, "app/marketing.css");
-  assert.match(forcedMarketing, /\.inbox-row\[aria-pressed="true"\]\s*\{\s*border-color:\s*Highlight;\s*\}/u);
-  assert.match(forcedMarketing, /\.inbox-status\s*\{\s*border:\s*1px solid CanvasText;\s*\}/u);
-  assert.match(forcedMarketing, /\.inbox-views button\s*\{\s*border-block-end-color:\s*transparent;\s*\}/u);
-  assert.match(forcedMarketing, /\.inbox-views button\[aria-pressed="true"\],\s*\.inbox-sender-switch button\[aria-pressed="true"\],\s*\.inbox-related-filters button\[aria-pressed="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedMarketing, /:is\(\.inbox-views,\s*\.inbox-sender-switch,\s*\.inbox-related-filters\) button\[aria-pressed="true"\]:focus-visible\s*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;\s*\}/u);
+  assert.match(forcedMarketing, /\.inbox-row\[aria-pressed="true"\]\s*\{border-color:\s*Highlight\}/u);
+  assert.match(forcedMarketing, /\.inbox-status\s*\{border:\s*1px solid CanvasText\}/u);
+  assert.match(forcedMarketing, /\.inbox-views button\s*\{border-block-end-color:\s*transparent\}/u);
+  assert.match(forcedMarketing, /\.inbox-views button\[aria-pressed="true"\],\s*\.inbox-sender-switch button\[aria-pressed="true"\],\s*\.inbox-related-filters button\[aria-pressed="true"\]\s*\{forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u);
+  assert.match(forcedMarketing, /:is\(\.inbox-views,\s*\.inbox-sender-switch,\s*\.inbox-related-filters\) button\[aria-pressed="true"\]:focus-visible\s*\{outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px\}/u);
 });
 
 test("Slice 2 connections and Meta panels keep live-region, control sizing, Arabic digits, forced-colors, RTL and ARIA invariants (issue 214)", async () => {
@@ -992,11 +993,11 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   assert.match(metaTransition, /formatNumber\(view\.impact\.externalPhoneCount,\s*locale\)/u);
 
   // M5: Provider card selection and focus remain visible in forced-colors mode.
-  const forcedGlobals = globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ?? "";
-  assert.match(forcedGlobals, /\.provider-options > label:has\(input:checked\)\s*\{\s*forced-color-adjust:\s*none;\s*border-color:\s*Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedGlobals, /\.provider-options > label:has\(input:checked\) :is\(small, em, i\)\s*\{\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedGlobals, /\.provider-options > label:has\(input:checked\) \.provider-big\s*\{\s*border:\s*1px solid HighlightText;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedGlobals, /\.provider-options > label:has\(input:focus-visible\)\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
+  const forcedGlobals = [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ?? "";
+  assert.match(forcedGlobals, /\.provider-options>label:has\(input:checked\)\s*\{forced-color-adjust:\s*none;\s*border-color:\s*Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u);
+  assert.match(forcedGlobals, /\.provider-options>label:has\(input:checked\) :is\(small,em,i\)\s*\{color:\s*HighlightText\}/u);
+  assert.match(forcedGlobals, /\.provider-options>label:has\(input:checked\) \.provider-big\s*\{border:\s*1px solid HighlightText;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u);
+  assert.match(forcedGlobals, /\.provider-options>label:has\(input:focus-visible\)\s*\{outline:\s*2px solid Highlight;\s*outline-offset:\s*2px\}/u);
 
   // M6: RTL dir="ltr" on JSON/ASCII inputs and not around localized cost fallback copy.
   assert.match(connectionDetail, /<textarea[^>]*className="connection-detail-challenge"[^>]*dir="ltr"/u);
