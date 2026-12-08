@@ -256,21 +256,22 @@ test("Connect number CTA moves out of the global topbar into Connections and Ove
     /<Connections[\s\S]*?onConnect=\{canConfigure \? \(\) => setConnectionModal\(true\) : undefined\}[\s\S]*?canConfigure=\{canConfigure\}/u,
   );
 
+  const connectionsView = await read("app/Connections.tsx");
   const overviewStart = app.indexOf("function Overview(");
   const healthStart = app.indexOf("function Health(", overviewStart);
-  const connectionsStart = app.indexOf("function Connections(", healthStart);
+  const connectionsStart = connectionsView.indexOf("export function Connections(");
   assert.ok(
     overviewStart > 0 &&
       healthStart > overviewStart &&
-      connectionsStart > healthStart,
+      connectionsStart > 0,
   );
   const overview = app.slice(overviewStart, healthStart);
-  const connections = app.slice(connectionsStart);
+  const connections = connectionsView.slice(connectionsStart);
 
   // Connections view header renders Connect number gated on canConfigure && onConnect.
   assert.match(
     connections,
-    /<section className="panel table-panel connections-panel" aria-labelledby="messaging-connections-title">\s*<div className="panel-heading">[\s\S]*?\{canConfigure && onConnect \? \(\s*<button\s+className="button primary icon-action connect-number-action"\s+type="button"\s+aria-label=\{t\("tenant\.connections\.connect"\)\}\s+title=\{t\("tenant\.connections\.connect"\)\}\s+onClick=\{onConnect\}\s*>\s*<MarketingIcon name="plus" \/>\s*<span className="connect-number-action-label">\{t\("tenant\.connections\.connect"\)\}<\/span>\s*<\/button>\s*\) : null\}\s*<\/div>/u,
+    /<section\s+className="panel table-panel connections-panel"\s+aria-labelledby="messaging-connections-title"\s*>\s*<div className="panel-heading">[\s\S]*?\{canConfigure && onConnect \? \(\s*<button\s+className="button primary icon-action connect-number-action"\s+type="button"\s+aria-label=\{t\("tenant\.connections\.connect"\)\}\s+title=\{t\("tenant\.connections\.connect"\)\}\s+onClick=\{onConnect\}\s*>\s*<MarketingIcon name="plus" \/>\s*<span className="connect-number-action-label">\s*\{t\("tenant\.connections\.connect"\)\}\s*<\/span>\s*<\/button>\s*\) : null\}\s*<\/div>/u,
   );
 
   // Overview renders Connect number only in the 0/0 empty setup panel when canConfigure is true.
