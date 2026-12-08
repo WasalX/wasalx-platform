@@ -19,6 +19,11 @@ REPOSITORY = "example/fixture"
 REPO = "repos/" + REPOSITORY
 REVIEWER = 357558349
 HEAD, OLD = "a" * 40, "b" * 40
+GO = f"VERDICT: GO {HEAD}\nFindings: none"
+FINDINGS = (
+    r"GO verdict in comment 5 must state `Findings: none`; "
+    r"a GO cannot carry findings \(#1470\)"
+)
 NUMBER, RUN, GATE = 104, 9001, 77
 PULL = f"{REPO}/pulls/{NUMBER}"
 QUERY = f"event=pull_request&head_sha={HEAD}&per_page=100"
@@ -27,7 +32,7 @@ JOBS = f"{REPO}/actions/runs/{RUN}/jobs?filter=latest&per_page=100"
 RERUN = f"{REPO}/actions/jobs/{GATE}/rerun"
 
 
-def event(body=f"VERDICT: GO {HEAD}", author=REVIEWER, action="created", pr=True):
+def event(body=GO, author=REVIEWER, action="created", pr=True):
     issue = {"number": NUMBER, **({"pull_request": {"url": PULL}} if pr else {})}
     return {
         "action": action,
@@ -55,7 +60,7 @@ def job(name, conclusion, job_id=1):
 class VerdictRerunTest(unittest.TestCase):
     def rerun(
         self,
-        body=f"VERDICT: GO {HEAD}",
+        body=GO,
         author=REVIEWER,
         action="created",
         pr=True,
@@ -102,7 +107,7 @@ class VerdictRerunTest(unittest.TestCase):
 
     def test_go_on_current_head_reruns_only_the_failed_gate(self):
         result, calls = self.rerun(
-            body=f"VERDICT: GO {HEAD}\n\nReviewed the full diff.",
+            body=f"{GO}\n\nReviewed the full diff.",
             runs=[run(1, run_id=1), run(2), run(3, sha=OLD, run_id=3)],
         )
         self.assertEqual(
@@ -131,9 +136,28 @@ class VerdictRerunTest(unittest.TestCase):
 
     def test_stale_head_is_ignored(self):
         calls = self.assert_skipped(
-            f"GO names {OLD} but PR #{NUMBER} head is {HEAD}", body=f"VERDICT: GO {OLD}"
+            f"GO names {OLD} but PR #{NUMBER} head is {HEAD}",
+            body=f"VERDICT: GO {OLD}\nFindings: none",
         )
         self.assertEqual(calls, [(PULL,)])
+
+    def test_go_must_state_findings_none(self):
+        for body in (
+            f"VERDICT: GO {HEAD}",
+            f"VERDICT: GO {HEAD}\nFindings: 1. rename the helper",
+            f"{GO}\nFindings: none",
+            f"{GO}\nFindings: 2 nits",
+            f"VERDICT: GO {HEAD}\nfindings: none",
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(self.assert_skipped(FINDINGS, body=body), [])
+        result, _ = self.rerun(body=f"VERDICT: GO {HEAD}\n  Findings: none  ")
+        self.assertIn(f"job {GATE} of run {RUN}", result)
+
+    def test_findings_rule_comes_from_the_ci_gate_verifier(self):
+        self.assertEqual(Path(verdict.review.__file__).name, "critical-review.py")
+        with self.assertRaisesRegex(ValueError, FINDINGS):
+            verdict.review.require_findings_none(f"VERDICT: GO {HEAD}", 5)
 
     def test_no_go_is_ignored(self):
         calls = self.assert_skipped("single", body=f"VERDICT: NO_GO {HEAD}")

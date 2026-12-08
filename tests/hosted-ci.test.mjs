@@ -2935,7 +2935,7 @@ test("a reviewer GO re-runs ci-gate from the default branch with job-scoped writ
   // No ref: a comment event checks out the default branch, never PR code.
   assert.deepEqual(checkout.with, {
     "persist-credentials": false,
-    "sparse-checkout": ".github/critical-paths.json\n.github/verdict-rerun.py\n",
+    "sparse-checkout": ".github/critical-paths.json\n.github/critical-review.py\n.github/verdict-rerun.py\n",
     "sparse-checkout-cone-mode": false,
   });
   assert.deepEqual(rerun.env, { GH_TOKEN: "${{ github.token }}" });
@@ -3002,8 +3002,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const changed = { filename, status: "modified" };
   const docs = { filename: "README.md", status: "modified" };
   const verdict = (body, id = reviewer) => ({ id: 1, user: { id }, body });
-  const go = verdict("VERDICT: GO " + head);
-  const priorGo = verdict("VERDICT: GO " + reviewed);
+  const bareGo = verdict("VERDICT: GO " + head);
+  const go = verdict(bareGo.body + "\nFindings: none");
+  const priorGo = verdict("VERDICT: GO " + reviewed + "\n\nFindings: none");
   const noGo = verdict("VERDICT: NO_GO " + reviewed);
   const file = (sha, mode = "100644") => ({ path: filename, type: "blob", mode, sha });
   const tree = (sha, entries) => ({ sha, tree: entries, truncated: false });
@@ -3071,6 +3072,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const missing = /needs a VERDICT: GO/u;
   const stale = /changed critical paths/u;
   const malformed = /malformed verdict/u;
+  const findings = /GO verdict in comment 1 must state `Findings: none`; a GO cannot carry findings \(#1470\)/u;
   const apiError = /Critical review gate failed/u;
   const moved = /no longer matches the event's head or target branch/u;
   const testFile = "tests/fixture.test.mjs";
@@ -3139,6 +3141,16 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["newer untrusted verdict is ignored", { comments: [[go], [verdict(noGo.body, reviewer + 1)]] }],
     ["an abbreviated SHA fails over an older GO", { comments: [[go], [verdict("VERDICT: GO abc")]], expected: malformed }],
     ["two verdict lines in one comment", { comments: [[verdict(go.body + "\n" + noGo.body)]], expected: malformed }],
+    ["GO without Findings: none", { comments: [[bareGo]], expected: findings }],
+    ["GO listing a finding", { comments: [[verdict(bareGo.body + "\nFindings: 1. rename the helper")]], expected: findings }],
+    ["GO with Findings: none twice", { comments: [[verdict(go.body + "\nFindings: none")]], expected: findings }],
+    ["GO with Findings: none and another findings line", { comments: [[verdict(go.body + "\nFindings: 2 nits")]], expected: findings }],
+    ["GO with a lowercase findings line", { comments: [[verdict(bareGo.body + "\nfindings: none")]], expected: findings }],
+    ["GO with an indented Findings: none line", { comments: [[verdict(bareGo.body + "\n  Findings: none  ")]] }],
+    ["newer valid GO supersedes an older GO without Findings: none", { comments: [[bareGo], [go]] }],
+    ["newer GO without Findings: none fails over an older valid GO", { comments: [[go], [bareGo]], expected: findings }],
+    ["NO_GO listing findings is still a NO_GO", { comments: [[verdict(noGo.body + "\nFindings: 1. rename the helper")]], expected: /NO_GO/u }],
+    ["NO_GO with Findings: none is still a NO_GO", { comments: [[verdict(noGo.body + "\nFindings: none")]], expected: /NO_GO/u }],
     ["a change after a GO", { comments: [[priorGo]], earlier: [file(otherBlob)], expected: stale }],
     ["a file mode change after a GO", { comments: [[priorGo]], earlier: [file(blob, "100755")], expected: stale }],
     ["a deletion after a GO", { comments: [[priorGo]], current: [], earlier: [file(blob)], expected: stale }],
