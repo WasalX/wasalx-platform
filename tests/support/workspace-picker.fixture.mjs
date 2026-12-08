@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 
 // Only the picker responses and the switch destination are intercepted. The shell
 // uses a copy of the disposable harness session in a separate browser context.
@@ -109,7 +110,7 @@ export async function assertWorkspacePicker(
             await expect(stale).toBeVisible();
             await more.focus();
             await expect(more).toBeFocused();
-            await more.press("Enter");
+            await pressWhenReady(more, "Enter", { alreadyFocused: true });
             // Hold the fresh response so the discarded choices and closed access gate can be observed.
             await expect(
               shell.and(page.locator('[data-shell-validation="checking"]')),
@@ -248,7 +249,7 @@ export async function assertWorkspacePicker(
           assert.equal(pageCount, 0);
           await expect(more).toBeVisible();
           await more.focus();
-          await more.press("Enter");
+          await pressWhenReady(more, "Enter", { alreadyFocused: true });
           await expect(status).toHaveText(
             locale === "en"
               ? "Couldn’t load more workspaces. Try again."
@@ -298,7 +299,7 @@ export async function assertWorkspacePicker(
           assert.equal(pageCount, 3);
           await nextOption.press("Escape");
           await expect(details.locator("summary")).toBeFocused();
-          await details.locator("summary").press("Enter");
+          await pressWhenReady(details.locator("summary"), "Enter", { alreadyFocused: true });
           await nextOption.click();
           await expect(page).toHaveTitle("Switched");
           assert.equal(switches, 1);

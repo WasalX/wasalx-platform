@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import cosignPin from "../scripts/release/cosign-pin.json" with { type: "json" };
 import { assertLocalRegistry, hostedIssuer, localRegistryReference, verifyHostedImages } from "../scripts/release/installer-hosted-images.mjs";
 import { artifactPath, preimagePath, preserveReplacement, readBoundArtifacts, sha256 } from "../scripts/release/installer-artifacts.mjs";
-import { assertReviewedMigrations, createCandidatePlan, executeStage, run } from "../scripts/release/installer-stages.mjs";
+import { admissionProgress, assertReviewedMigrations, createCandidatePlan, executeStage, run } from "../scripts/release/installer-stages.mjs";
 import { localRegistryOverlay } from "../scripts/release/installer-stack.mjs";
 
 const catalog = JSON.parse(await readFile(new URL("../release/installer-images.json", import.meta.url)));
@@ -205,6 +205,25 @@ async function fixture(t, { withMigrations = false } = {}) {
   await preserveReplacement(context); calls.length = 0;
   return { context, inventory, configs, manifests, statements, signatures, details, calls, save };
 }
+
+test("hosted admission names each fixed step before it starts", async t => {
+  const f = await fixture(t);
+  const steps = [];
+  assert.equal(await executeStage("admit-hosted", { ...f.context, progress: step => steps.push(step) }), 0);
+  assert.deepEqual(steps, [...f.context.plan.map(({ id }) => `image:${id}`), "dependencies", "preimage"]);
+  // The nightly diagnostics copy only step names of this shape.
+  assert.ok(steps.every(step => /^[a-z0-9:-]+$/u.test(step)), steps.join(" "));
+  const lines = [];
+  let now = 5;
+  const progress = admissionProgress({ write: line => lines.push(line) }, () => now);
+  progress("image:portal");
+  now = 1234.6;
+  progress("dependencies");
+  assert.deepEqual(lines, [
+    "hosted admission step=image:portal started at=0ms\n",
+    "hosted admission step=dependencies started at=1230ms\n",
+  ]);
+});
 
 test("hosted main identity is admitted with containerd manifest IDs and a distinct bound receipt", async t => {
   const f = await fixture(t);

@@ -134,7 +134,8 @@ phase() {
     /^exact stack verification reason: check=([a-z0-9-]+|installer-stack\.mjs:[0-9]+) reason=[[:print:]]{1,180}$/p;
     /^flock: cannot open lock file \/tmp\/wasalx-compose-stage\.lock: [[:print:]]+$/p;
     /^unrecreatable fields: \[("[a-zA-Z0-9_.-]+"(,|\]))+$/p;
-    /^hosted bundle staging reason: [[:print:]]+$/p' "${output[@]}" >> "$diagnostics/installer.log"
+    /^hosted bundle staging reason: [[:print:]]+$/p;
+    /^hosted admission step=[a-z0-9:-]+ started at=[0-9]+ms$/p' "${output[@]}" >> "$diagnostics/installer.log"
   if [[ "$name" == bundles ]]; then
     sed -nE '/^hosted bundle staging timing: route=(token|manifests|referrers|blobs) requests=[0-9]+ total_ms=[0-9]+ p95_ms=[0-9]+ max_ms=[0-9]+ http_404=[0-9]+ http_429=[0-9]+ transport_errors=[0-9]+$/p' \
       "${output[@]}" | tee -a "$diagnostics/installer.log"
@@ -155,6 +156,10 @@ phase() {
       /^exact stack verification reason: check=([a-z0-9-]+|installer-stack\.mjs:[0-9]+) reason=[[:print:]]{1,180}$/p;
       /^flock: cannot open lock file \/tmp\/wasalx-compose-stage\.lock: [[:print:]]+$/p;
       /^hosted bundle staging reason: [[:print:]]+$/p' "${output[@]}" | tail -n 1)
+    # Only a cut-off names the admission step it reached; any other exit keeps the stderr tail.
+    if [[ -z "$reason" ]] && (( status == 124 )); then
+      reason=$(sed -nE '/^hosted admission step=[a-z0-9:-]+ started at=[0-9]+ms$/p' "${output[@]}" | tail -n 1)
+    fi
     if [[ -z "$reason" && -s "${output[1]}" ]]; then
       reason=$(node --input-type=module -e '
         import { readFileSync } from "node:fs";
@@ -163,6 +168,15 @@ phase() {
       ' < "${output[1]}" 2>/dev/null) || reason=
     fi
     if (( status == 124 )); then
+      # Keep where the cut-off stage was: its last stderr lines, with credentials and rehearsal secrets removed.
+      tail -n 20 "${output[1]}" | node --input-type=module -e '
+        import { existsSync, readFileSync } from "node:fs";
+        import { parseEnv } from "node:util";
+        import { redactDiagnosticLog } from "./scripts/release/installer-stages.mjs";
+        const files = process.argv.slice(1).filter(file => existsSync(file));
+        const settings = [process.env, ...files.map(file => parseEnv(readFileSync(file, "utf8")))].flatMap(Object.entries);
+        process.stdout.write(redactDiagnosticLog(readFileSync(0, "utf8"), settings));
+      ' "$full_env" "$held_env" > "$diagnostics/$name-deadline.log" 2>/dev/null || rm -f "$diagnostics/$name-deadline.log"
       reason="stage exceeded its $limit deadline${reason:+ ($reason)}"
     fi
     failure "$status" "$command ($name)" "${reason:-child exited with status $status (no diagnostic on stderr)}"

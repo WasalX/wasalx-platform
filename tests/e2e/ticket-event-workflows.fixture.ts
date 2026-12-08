@@ -1,4 +1,5 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
 import { parseTicketEventFlow } from "../../packages/core/src/ticket-event-flow.ts";
@@ -113,7 +114,7 @@ export async function ticketEventWorkflowJourney(page: Page, testInfo: TestInfo,
   const writesBeforeEnter = writes.length;
   const sampleReference = draft.getByRole("group", { name: t("variable.case.reference"), exact: true }).getByRole("textbox", { name: t("preview.value"), exact: true });
   await expect(sampleReference).toHaveJSProperty("form", null);
-  await sampleReference.press("Enter");
+  await pressWhenReady(sampleReference, "Enter");
   expect(writes).toHaveLength(writesBeforeEnter);
   await draft.getByRole("button", { name: t("workspace.save"), exact: true }).click();
   await expect(draft).toHaveCount(0);

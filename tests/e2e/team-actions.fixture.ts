@@ -1,4 +1,4 @@
-import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   expect,
   test,
@@ -1220,14 +1220,14 @@ export function registerTeamActionJourneys(
       await email.evaluate((input) => (input as HTMLInputElement).validity.valueMissing),
     ).toBe(true);
     await expect(send).toBeDisabled();
-    await email.press("Enter");
+    await pressWhenReady(email, "Enter");
 
     await email.fill("not-an-email");
     expect(
       await email.evaluate((input) => (input as HTMLInputElement).validity.typeMismatch),
     ).toBe(true);
     await expect(send).toBeDisabled();
-    await email.press("Enter");
+    await pressWhenReady(email, "Enter");
     await expect(dialog).toBeVisible();
     expect(writes).toHaveLength(0);
 
