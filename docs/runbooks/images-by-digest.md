@@ -63,16 +63,20 @@ retries Docker's missing-manifest error for the exact published digest with the
 same 10 and 20 second backoff, with a 20-second timeout per read.
 The Prometheus publication build has seven minutes for all build attempts and
 backoff. Cosign signing and attestation each allow two 28-second attempts with
-2 seconds of backoff for a transient failure, inside the one-minute budget.
+2 seconds of backoff for a transient failure.
 Each attempt streams Cosign's standard output and error with a UTC timestamp
-on every line, and withholds any Actions OIDC response body. Two seconds
-before an attempt's 28-second deadline, the publisher sends `SIGQUIT`, so the
-Go runtime prints every goroutine stack and names the blocked Fulcio, TSA,
-Rekor or registry call. It kills Cosign at the deadline if it is still running.
-One `Cosign deadline phase:` line then names the last phase Cosign printed:
-before `Signing artifact` (identity token or key setup), after it (Fulcio, TSA
-or Rekor), or after `Pushing signature to:` (registry write). The deadline,
-the retry and the budget stay the same. The step's measured sample is in the
+on every line and withholds any Actions OIDC response body. At the 28-second
+deadline, the publisher sends `SIGQUIT` to a process that is still running so
+the Go runtime can print its goroutine stacks. If Cosign is still running after
+the one-second grace, the publisher kills it. Both attempts, including their
+grace periods and backoff, share the one-minute budget. An exit observed before
+the signal uses Cosign's real exit status and output.
+The `Cosign deadline phase` line reports the last phase Cosign printed. For
+`sign`, the phases are identity token or key setup before `Signing artifact`,
+Fulcio, TSA or Rekor after that marker, and the registry write after
+`Pushing signature to:`. For `attest`, `Signing artifact` can mean a Sigstore
+call or a registry write because Cosign v3.1.4 prints no push marker for that
+command. The step's measured sample is in the
 [CI timing sample](../../.github/ci-timings.json) (`image_publication_signing`).
 The Prometheus build and publish steps also share a deadline starting
 at the first job step. The deadline allows 505 seconds for work and five seconds

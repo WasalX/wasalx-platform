@@ -52,13 +52,8 @@ TERMINAL = re.compile(
     r"did not complete successfully: exit code)\b",
     re.IGNORECASE,
 )
-# Cosign prints these lines before its Sigstore calls and before its registry write.
-# Later phases come first so the last phase reached wins.
-COSIGN_PHASES = (
-    (re.compile(r"\bPushing [^:\n]+ to:"), "registry write"),
-    (re.compile(r"\bSigning artifact\b"), "Fulcio, TSA or Rekor"),
-)
-COSIGN_FIRST_PHASE = 'before "Signing artifact" (identity token or key setup)'
+COSIGN_SIGN_PUSH = re.compile(r"\bPushing signature to:")
+COSIGN_SIGNING = re.compile(r"\bSigning artifact\b")
 
 
 def last_diagnostic(stderr):
@@ -140,54 +135,63 @@ def run_with_live_stderr(command, *, stdout, timeout):
     return result
 
 
-def cosign_phase(output):
+def cosign_phase(action, output):
     text = (output or b"").decode("utf-8", errors="replace")
-    for marker, call in COSIGN_PHASES:
-        reached = list(marker.finditer(text))
-        if reached:
-            return f'after "{reached[-1][0]}" ({call})'
-    return COSIGN_FIRST_PHASE
+    if action == "sign" and COSIGN_SIGN_PUSH.search(text):
+        return 'after "Pushing signature to:" (registry write)'
+    if COSIGN_SIGNING.search(text):
+        if action == "attest":
+            return "after Signing artifact (Sigstore or registry write; attest prints no push marker)"
+        return 'after "Signing artifact" (Fulcio, TSA or Rekor)'
+    return 'before "Signing artifact" (identity token or key setup)'
 
 
-def run_with_stack_dump(command, *, timeout, grace):
-    """Run cosign with timestamped output; at its deadline, get Go stacks before the kill.
-
-    SIGQUIT goes out grace seconds before the deadline, so the stacks fit inside it.
-    The Go runtime then prints every goroutine stack, naming the blocked call.
-    """
-    quit_at = max(timeout - grace, 0)
-    quit_offset = killed = None
+def run_with_stack_dump(command, *, timeout, grace, deadline):
+    """Stream timestamped Cosign output and request Go stacks at the attempt deadline."""
+    quit_offset = None
+    killed = False
     with relayed_output(stamp=True) as (writer, captured):
         process = subprocess.Popen(command, stdout=writer, stderr=writer)
+        quit_at = time.monotonic() + timeout
+        kill_at = quit_at + grace
+        if deadline is not None:
+            quit_at = min(quit_at, deadline)
+            kill_at = min(kill_at, deadline)
         try:
-            returncode = process.wait(timeout=quit_at)
+            returncode = process.wait(timeout=max(0, quit_at - time.monotonic()))
         except subprocess.TimeoutExpired:
-            quit_offset = os.fstat(writer.fileno()).st_size
-            process.send_signal(signal.SIGQUIT)
-            try:
-                returncode = process.wait(timeout=timeout - quit_at)
-                killed = False
-            except subprocess.TimeoutExpired:
-                process.kill()
-                returncode = process.wait()
-                killed = True
+            if process.poll() is None:
+                quit_offset = os.fstat(writer.fileno()).st_size
+                process.send_signal(signal.SIGQUIT)
+            # POSIX send_signal also polls, so it may have seen an exit during the race.
+            if process.returncode is not None:
+                returncode = process.returncode
+                quit_offset = None
+            else:
+                grace_remaining = max(0, kill_at - time.monotonic())
+                try:
+                    returncode = process.wait(timeout=grace_remaining)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    returncode = process.wait()
+                    killed = True
     output = bytes(captured)
+    if returncode == 0:
+        return subprocess.CompletedProcess(command, 0, stderr=output)
     if quit_offset is not None:
         # Classify the attempt on what cosign printed before the stack dump.
         before = output[:quit_offset]
         outcome = (
-            "was killed at the deadline" if killed else f"exited with status {returncode}"
+            f"was killed after a {grace_remaining:.3g} s grace" if killed
+            else f"exited with status {returncode}"
         )
         print(
-            f"{utc_stamp()} Cosign deadline phase: {cosign_phase(before)}. "
-            f"{' '.join(command[:2])} got SIGQUIT {timeout - quit_at:g} s before "
-            f"its {timeout:g} s deadline and {outcome}.",
+            f"{utc_stamp()} Cosign deadline phase: {cosign_phase(command[1], before)}. "
+            f"{' '.join(command[:2])} got SIGQUIT at its {timeout:g} s deadline and {outcome}.",
             file=sys.stderr,
         )
         raise subprocess.TimeoutExpired(command, timeout, stderr=before)
-    if returncode:
-        raise subprocess.CalledProcessError(returncode, command, stderr=output)
-    return subprocess.CompletedProcess(command, 0, stderr=output)
+    raise subprocess.CalledProcessError(returncode, command, stderr=output)
 
 
 def registry_output(
@@ -225,7 +229,7 @@ def registry_output(
             stdout = subprocess.PIPE if capture_stdout else None
             if stack_dump_grace is not None:
                 result = run_with_stack_dump(
-                    command, timeout=attempt_timeout, grace=stack_dump_grace
+                    command, timeout=attempt_timeout, grace=stack_dump_grace, deadline=deadline
                 )
             elif stream_stderr:
                 result = run_with_live_stderr(command, stdout=stdout, timeout=attempt_timeout)
