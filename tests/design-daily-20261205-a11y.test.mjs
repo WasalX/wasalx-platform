@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { sourceText } from "./helpers/css-source.mjs";
 
 const root = new URL("../", import.meta.url);
-const read = (path) => readFile(new URL(path, root), "utf8");
+const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
 
 test("live regions are not wrapped in aria-busy", async () => {
   const [routingSync, transitionOperator] = await Promise.all([
@@ -37,20 +38,20 @@ test("MetaTransitionOperator uses gap and control tokens", async () => {
   );
   assert.match(
     css,
-    /\.transitionFields :is\(input:not\(\[type="checkbox"\]\), select\), \.transitionSelect select \{[^}]*block-size: var\(--wx-control-height\);[^}]*padding: 0 var\(--wx-space-3\);/u,
+    /\.transitionFields :is\(input:not\(\[type="checkbox"\]\),select\),\.transitionSelect select\{[^}]*block-size:var\(--wx-control-height\);[^}]*padding:0 var\(--wx-space-3\)[;}]/u,
   );
   assert.match(
     css,
-    /\.transitionFields input:not\(\[type="checkbox"\]\), \.transitionFields select, \.transitionFields textarea, \.transitionSelect select \{[^}]*border-radius: var\(--wx-radius-control\);/u,
+    /\.transitionFields input:not\(\[type="checkbox"\]\),\.transitionFields select,\.transitionFields textarea,\.transitionSelect select\{[^}]*border-radius:var\(--wx-radius-control\)[;}]/u,
   );
   assert.match(
     css,
-    /\.transitionFields input:focus-visible, \.transitionFields select:focus-visible, \.transitionFields textarea:focus-visible, \.transitionSelect select:focus-visible \{[^}]*outline: 2px solid var\(--wx-color-accent\);/u,
+    /\.transitionFields input:focus-visible,\.transitionFields select:focus-visible,\.transitionFields textarea:focus-visible,\.transitionSelect select:focus-visible\{[^}]*outline:2px solid var\(--wx-color-accent\)[;}]/u,
   );
   assert.doesNotMatch(css, /outline:\s*2px solid currentColor/u);
   assert.match(
     css,
-    /@media \(forced-colors: active\) \{\s*\.transitionFields input:focus-visible, \.transitionFields select:focus-visible, \.transitionFields textarea:focus-visible, \.transitionSelect select:focus-visible \{ outline-color: Highlight; \}\s*\}/u,
+    /@media\(forced-colors:active\)\{\.transitionFields input:focus-visible,\.transitionFields select:focus-visible,\.transitionFields textarea:focus-visible,\.transitionSelect select:focus-visible\{outline-color:Highlight\}\}/u,
   );
 });
 
@@ -58,15 +59,15 @@ test("deletionForm scopes touch height to coarse pointers", async () => {
   const css = await read("app/platform/PlatformConsole.module.css");
   assert.match(
     css,
-    /\.deletionForm :is\(select, input, button\) \{[^}]*min-block-size: var\(--wx-control-height\);/u,
+    /\.deletionForm :is\(select,input,button\)\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u,
   );
   assert.match(
     css,
-    /\.deletionForm :is\(input:not\(\[type="file"\]\), select\) \{[^}]*block-size: var\(--wx-control-height\);[^}]*padding-block: 0;/u,
+    /\.deletionForm :is\(input:not\(\[type="file"\]\),select\)\{[^}]*block-size:var\(--wx-control-height\);[^}]*padding-block:0[;}]/u,
   );
   assert.match(
     css,
-    /@media \(any-pointer: coarse\) \{\s*\.deletionForm :is\(select, input, button\) \{ min-block-size: 2\.75rem; \}\s*\}/u,
+    /@media\(any-pointer:coarse\)\{\.deletionForm :is\(select,input,button\)\{min-block-size:2\.75rem\}\}/u,
   );
 });
 
@@ -76,23 +77,23 @@ test("TicketEventEditor uses desktop and coarse sizing", async () => {
   assert.doesNotMatch(css, /font-size:\s*var\(--wx-font-size-4\)/u);
   assert.match(
     css,
-    /\.ticket-event-editor :is\(input, select, textarea\) \{[^}]*font-size: var\(--wx-font-size-3\);/u,
+    /\.ticket-event-editor :is\(input,select,textarea\)\{[^}]*font-size:var\(--wx-font-size-3\)[;}]/u,
   );
   assert.match(
     css,
-    /\.ticket-event-editor :is\(input:not\(\[type="checkbox"\], \[type="radio"\], \[type="file"\]\), select\) \{[^}]*block-size: var\(--wx-control-height\);[^}]*padding-block: 0;/u,
+    /\.ticket-event-editor :is\(input:not\(\[type="checkbox"\],\[type="radio"\],\[type="file"\]\),select\)\{[^}]*block-size:var\(--wx-control-height\);[^}]*padding-block:0[;}]/u,
   );
   assert.match(
     css,
-    /\.ticket-event-editor :is\(button, summary\) \{[^}]*min-block-size: var\(--wx-control-height\);/u,
+    /\.ticket-event-editor :is\(button,summary\)\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u,
   );
   assert.match(
     css,
-    /\.ticket-event-editor label\.ticket-event-check \{[^}]*min-block-size: var\(--wx-control-height\);/u,
+    /\.ticket-event-editor label\.ticket-event-check\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u,
   );
   assert.match(
     css,
-    /@media \(any-pointer: coarse\) \{[\s\S]*min-block-size: 44px;[\s\S]*\}/u,
+    /@media\(any-pointer:coarse\)\{[\s\S]*min-block-size:44px[;}][\s\S]*\}/u,
   );
 });
 
@@ -179,9 +180,9 @@ test("Inbox renders empty-list access/load alerts inside the list pane without s
   );
   assert.match(
     css,
-    /\.inlineFeedback \{ flex-direction: column; align-items: flex-start; gap: var\(--wx-space-3\); margin: var\(--wx-space-4\); \}/u,
+    /\.inlineFeedback\{flex-direction:column;align-items:flex-start;gap:var\(--wx-space-3\);margin:var\(--wx-space-4\)\}/u,
   );
-  assert.match(css, /\.inlineFeedback p \{ margin: 0; \}/u);
+  assert.match(css, /\.inlineFeedback p\{margin:0\}/u);
 });
 
 test("TicketEventEditor localizes step-index dropdown labels with formatNumber (#214)", async () => {
@@ -319,21 +320,21 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
   // WCAG 2.5.8 desktop target floor (>= 24x24 px) and coarse-pointer 44 px floor via any-pointer: coarse.
   assert.match(
     css,
-    /\.operatorCard button,\.textButton \{[^}]*min-inline-size: 24px;[^}]*min-block-size: 24px;/u,
+    /\.operatorCard button,\.textButton\{[^}]*min-inline-size:24px;[^}]*min-block-size:24px[;}]/u,
   );
-  assert.match(css, /\.operatorCard button \{ display: inline-grid; place-items: center; \}/u);
+  assert.match(css, /\.operatorCard button\{display:inline-grid;place-items:center\}/u);
   assert.match(
     css,
-    /\.textButton \{ display: inline-flex; align-items: center; justify-content: center; padding-inline: var\(--wx-space-1\); \}/u,
+    /\.textButton\{display:inline-flex;align-items:center;justify-content:center;padding-inline:var\(--wx-space-1\)\}/u,
   );
-  assert.doesNotMatch(css, /@media \(pointer: coarse\)/u);
-  const coarseMatches = [...css.matchAll(/@media \(any-pointer: coarse\) \{([\s\S]*?)\n\}/gu)];
-  const mainCoarseMatch = coarseMatches.find((match) => match[1].includes("min-block-size: 44px;"));
+  assert.doesNotMatch(css, /@media\(pointer:coarse\)/u);
+  const coarseMatches = [...css.matchAll(/^@media\(any-pointer:coarse\)\{(.*)\}$/gmu)];
+  const mainCoarseMatch = coarseMatches.find((match) => /min-block-size:44px[;}]/u.test(match[1]));
   assert.ok(mainCoarseMatch, "PlatformConsole.module.css defines a 44 px @media (any-pointer: coarse) block");
   const coarseBlock = mainCoarseMatch[1];
   assert.match(
     coarseBlock,
-    /\.operatorCard button,\.rowActions button,\.textButton,\.themeButton,\.localeSwitcher button,\.dialog header>button,\.drawer header>button \{ min-inline-size: 44px; min-block-size: 44px; \}/u,
+    /\.operatorCard button,\.rowActions button,\.textButton,\.themeButton,\.localeSwitcher button,\.dialog header>button,\.drawer header>button\{min-inline-size:44px;min-block-size:44px\}/u,
   );
   for (const selector of [
     ".primaryButton",
@@ -349,16 +350,16 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
   ]) {
     assert.ok(coarseBlock.includes(selector), `PlatformConsole coarse-pointer rule includes ${selector}`);
   }
-  assert.match(coarseBlock, /min-block-size: 44px;/u);
+  assert.match(coarseBlock, /min-block-size:44px[;}]/u);
   const routingCheckboxBaseIndex = css.lastIndexOf(
-    '.routingFields label:has(input[type="checkbox"]) { flex-direction: row; align-items: center; min-block-size: var(--wx-control-height); }',
+    '.routingFields label:has(input[type="checkbox"]){flex-direction:row;align-items:center;min-block-size:var(--wx-control-height)}',
   );
   assert.ok(routingCheckboxBaseIndex >= 0, "PlatformConsole defines the base routing checkbox label height rule");
   assert.ok(
     mainCoarseMatch.index > routingCheckboxBaseIndex,
     "PlatformConsole coarse-pointer 44 px block follows base routing checkbox label rule so it is not overwritten",
   );
-  const deletionBaseIndex = css.lastIndexOf('.deletionForm :is(input:not([type="file"]), select)');
+  const deletionBaseIndex = css.lastIndexOf('.deletionForm :is(input:not([type="file"]),select)');
   assert.ok(deletionBaseIndex >= 0, "PlatformConsole defines base deletionForm control rules");
   assert.ok(
     mainCoarseMatch.index > deletionBaseIndex,
@@ -385,30 +386,30 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
   );
   assert.match(
     css,
-    /\.deletionActions \{ display: flex; flex-wrap: wrap; align-items: center; gap: var\(--wx-space-2\); \}/u,
+    /\.deletionActions\{display:flex;flex-wrap:wrap;align-items:center;gap:var\(--wx-space-2\)\}/u,
   );
   assert.match(
     css,
-    /@media \(max-width: 48rem\) \{[\s\S]*\.deletionActions \{ flex-direction: column; align-items: stretch; \}[\s\S]*\}/u,
+    /@media\(max-width:48rem\)\{[\s\S]*\.deletionActions\{flex-direction:column;align-items:stretch\}[\s\S]*\}/u,
   );
 
   // WCAG 1.4.11 forced-colors visibility for progress bars, status/live/scope dots, and dialogs/drawers.
-  const forcedBlocks = [...css.matchAll(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/gu)]
+  const forcedBlocks = [...css.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)]
     .map((match) => match[1])
     .join("\n");
   assert.match(
     forcedBlocks,
-    /\.progress > span \{ forced-color-adjust: none; border: 1px solid CanvasText; background: Canvas; \}/u,
+    /\.progress>span\{forced-color-adjust:none;border:1px solid CanvasText;background:Canvas\}/u,
   );
   assert.match(
     forcedBlocks,
-    /\.progress i \{ forced-color-adjust: none; background: Highlight; \}/u,
+    /\.progress i\{forced-color-adjust:none;background:Highlight\}/u,
   );
   assert.match(
     forcedBlocks,
-    /\.scopeDot, \.liveDot, \.status i \{ forced-color-adjust: none; border: 1px solid CanvasText; background: CanvasText; box-shadow: none; \}/u,
+    /\.scopeDot,\.liveDot,\.status i\{forced-color-adjust:none;border:1px solid CanvasText;background:CanvasText;box-shadow:none\}/u,
   );
-  assert.match(forcedBlocks, /\.dialog, \.drawer \{ border-color: CanvasText; box-shadow: none; \}/u);
+  assert.match(forcedBlocks, /\.dialog,\.drawer\{border-color:CanvasText;box-shadow:none\}/u);
 
   // PlatformBoundary.module.css aligns .primaryButton and .authPage with DESIGN.md tokens and coarse sizing.
   assert.doesNotMatch(boundaryCss, /background:\s*var\(--wx-color-text\)/u);
@@ -476,7 +477,7 @@ test("shell targets, desktop sidebar density, forced-colors inactive tabs, and m
   );
   assert.match(
     globals,
-    /@media \(any-pointer: coarse\) \{ \.settings-nav:not\(\.settings-skeleton-nav\) button \{ min-inline-size: 44px; \} \}/u,
+    /@media\(any-pointer:coarse\)\{\.settings-nav:not\(\.settings-skeleton-nav\) button\{min-inline-size:44px\}\}/u,
   );
 
   // A7: .search input fills the full control block size rather than measuring 18 px.
@@ -492,15 +493,15 @@ test("shell targets, desktop sidebar density, forced-colors inactive tabs, and m
   );
   assert.match(
     globals,
-    /\.sidebar nav :is\(button,a\) \{ height:32px; flex-shrink:0;/u,
+    /\.sidebar nav :is\(button,a\)\{height:32px;flex-shrink:0[;}]/u,
   );
 
   // A8a: forced-colors removes stray 2 px bottom borders from inactive tabs while preserving active Highlight.
   const forcedGlobals =
-    globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ?? "";
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ?? "";
   assert.match(
     forcedGlobals,
-    /\.tabs button:not\(\.active\):not\(\[aria-selected="true"\]\):not\(\[aria-pressed="true"\]\),\s*\.settings-nav:not\(\.settings-skeleton-nav\) button:not\(\.active\):not\(\[aria-selected="true"\]\)\s*\{\s*border-block-end-width:\s*0;\s*\}/u,
+    /\.tabs button:not\(\.active\):not\(\[aria-selected="true"\]\):not\(\[aria-pressed="true"\]\),\s*\.settings-nav:not\(\.settings-skeleton-nav\) button:not\(\.active\):not\(\[aria-selected="true"\]\)\s*\{border-block-end-width:\s*0\}/u,
   );
 });
 

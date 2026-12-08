@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 
 const root = new URL("../", import.meta.url);
-const read = (path) => readFile(new URL(path, root), "utf8");
+const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 // Prettier may wrap a long entry onto the next line, so allow any whitespace after the colon.
 const dictionaryEntry = (key, copy) => new RegExp(`${escapeRegExp(JSON.stringify(key))}:\\s*${escapeRegExp(JSON.stringify(copy))}`, "u");
@@ -287,7 +288,7 @@ test("primary navigation exposes bypass and current-page semantics", async () =>
   assertDictionaryCopy(messages, "tenant.accessibility.skipToContent", "Skip to main content");
   assert.match(source, /<main\s+id="main-content"\s+tabIndex=\{\s*-1\s*\}\s+inert=\{\s*mobileNavigationOpen\s*\|\|\s*undefined\s*\}\s*>/u);
   assert.match(source, /aria-current=\{view === id \? "page" : undefined\}/u);
-  assert.match(styles, /\.skip-link:focus \{ transform:none; \}/u);
+  assert.match(styles, /\.skip-link:focus\{transform:none\}/u);
   assert.match(styles, /\.audit-row small\{display:block;margin-block-start:var\(--wx-space-1\)\}/u);
 });
 
@@ -312,7 +313,7 @@ test("tenant shell fails closed on expiry and adapts its persisted sidebar witho
   assert.match(source, /localStorage\.setItem\(SIDEBAR_PIN_KEY, String\(next\)\)/u);
   assert.match(source, /aria-pressed=\{sidebarPinned\}/u);
   assert.match(source, /title=\{t\(key\)\}/u);
-  assert.match(styles, /@media \(min-width:761px\) and \(max-width:1000px\).*--sidebar-effective-width:72px/u);
+  assert.match(styles, /@media\(min-width:761px\) and \(max-width:1000px\).*--sidebar-effective-width:72px/u);
   assert.match(styles, /@media\(max-width:760px\).*\.sidebar-pin\{display:none\}.*\.nav-label\{display:inline\}/u);
   for (const dictionary of [english, arabic]) {
     assert.match(dictionary, /"tenant\.session\.expiredTitle":/u);
@@ -777,9 +778,9 @@ test("tenant identity and provider visuals stay bidi-safe and token-driven", asy
 
 test("dense operational tables are contained inside their own mobile scrollers", async () => {
   const css = await read("app/globals.css");
-  assert.match(css, /\.content \{[^}]*width:100%;[^}]*min-width:0;[^}]*overflow-x:clip;/u);
-  assert.match(css, /\.content>\* \{ min-width:0; max-width:100%; \}/u);
-  assert.match(css, /\.panel \{ min-width:0; max-width:100%;/u);
+  assert.match(css, /\.content\{[^}]*width:100%;[^}]*min-width:0;[^}]*overflow-x:clip[;}]/u);
+  assert.match(css, /\.content>\*\{min-width:0;max-width:100%\}/u);
+  assert.match(css, /\.panel\{min-width:0;max-width:100%[;}]/u);
   assert.match(css, /\.table-scroll\{position:relative;width:100%;min-width:0;max-width:100%;overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain\}/u);
   assert.match(css, /\.table-scroll:focus-visible\{/u);
   assert.match(css, /\.table-scroll-cue\{/u);
@@ -1090,7 +1091,7 @@ test("decorative arrows follow the reading direction and stay hidden from screen
     read("app/BotAutomation.tsx"),
     read("app/platform/MetaTransitionOperator.tsx"),
   ]);
-  assert.match(styles, /\.reading-arrow\{display:inline-block;vertical-align:-\.125em\}\.reading-arrow svg\{display:block;inline-size:1em;block-size:1em\}\[dir="rtl"\] \.reading-arrow svg\{transform:scaleX\(-1\)\}/u);
+  assert.match(styles, /\.reading-arrow\{display:inline-block;vertical-align:-\.125em\}\n\.reading-arrow svg\{display:block;inline-size:1em;block-size:1em\}\n\[dir="rtl"\] \.reading-arrow svg\{transform:scaleX\(-1\)\}/u);
   for (const source of sources) {
     // Arrows are the icon set's drawn arrow (#326), never a text character that changes with the font.
     assert.doesNotMatch(source, /[\u2190\u2192]/u, "no text arrows");

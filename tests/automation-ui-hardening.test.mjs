@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { sourceText } from "./helpers/css-source.mjs";
 
-const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
+const read = async (path) => sourceText(path, await readFile(new URL(`../${path}`, import.meta.url), "utf8"));
 
 test("workflow editing protects recovery drafts and manages operator focus", async () => {
   const [bot, canvas] = await Promise.all([

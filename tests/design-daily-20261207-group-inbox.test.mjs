@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { sourceText } from "./helpers/css-source.mjs";
 
 const root = new URL("../", import.meta.url);
-const read = (path) => readFile(new URL(path, root), "utf8");
+const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
 
 test("GroupInbox empty states, selects, and modal use DESIGN.md tokens (#1310)", async () => {
   const css = await read("app/GroupInbox.css");
@@ -139,19 +140,19 @@ test("Managed Groups checkboxes keep >= 24 px fine and >= 44 px coarse targets w
   );
 
   const forcedGlobals =
-    globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ??
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
     "";
   assert.match(
     forcedGlobals,
-    /\.select-column input \{ forced-color-adjust: none; \}/u,
+    /\.select-column input\{forced-color-adjust:none\}/u,
   );
   assert.match(
     forcedGlobals,
-    /\.select-column input:checked::before \{ border-color: Highlight; background: Highlight; \}/u,
+    /\.select-column input:checked::before\{border-color:Highlight;background:Highlight\}/u,
   );
   assert.match(
     forcedGlobals,
-    /\.select-column input:focus-visible \{ outline: 2px solid Highlight; outline-offset: 2px; \}/u,
+    /\.select-column input:focus-visible\{outline:2px solid Highlight;outline-offset:2px\}/u,
   );
 });
 
@@ -212,10 +213,10 @@ test("Groups filter select stacks full-width on mobile and keeps logical RTL che
   );
 
   const forcedGlobals =
-    globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ??
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
     "";
-  assert.match(forcedGlobals, /\.filter-select::after \{ display: none; \}/u);
-  assert.match(forcedGlobals, /\.filter-select select \{ appearance: auto; \}/u);
+  assert.match(forcedGlobals, /\.filter-select::after\{display:none\}/u);
+  assert.match(forcedGlobals, /\.filter-select select\{appearance:auto\}/u);
 });
 
 test("Settings Security MFA checkboxes meet fine/coarse targets and forced-colors (#1376)", async () => {
@@ -252,19 +253,19 @@ test("Settings Security MFA checkboxes meet fine/coarse targets and forced-color
   );
 
   const forcedGlobals =
-    globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ??
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
     "";
   assert.match(
     forcedGlobals,
-    /\.settings-role-grid input \{ forced-color-adjust: none; \}/u,
+    /\.settings-role-grid input\{forced-color-adjust:none\}/u,
   );
   assert.match(
     forcedGlobals,
-    /\.settings-role-grid input:checked::before \{ border-color: Highlight; background: Highlight; \}/u,
+    /\.settings-role-grid input:checked::before\{border-color:Highlight;background:Highlight\}/u,
   );
   assert.match(
     forcedGlobals,
-    /\.settings-role-grid input:focus-visible \{ outline: 2px solid Highlight; outline-offset: 2px; \}/u,
+    /\.settings-role-grid input:focus-visible\{outline:2px solid Highlight;outline-offset:2px\}/u,
   );
 });
 
@@ -273,31 +274,31 @@ test("Form selects use logical RTL chevron inset with forced-colors fallback (#1
 
   assert.match(
     globals,
-    /\.theme-light \{ --wx-select-chevron: url\("data:image\/svg\+xml,/u,
+    /\.theme-light\{--wx-select-chevron:url\("data:image\/svg\+xml,/u,
   );
   assert.match(
     globals,
-    /\.theme-dark \{ --wx-select-chevron: url\("data:image\/svg\+xml,/u,
+    /\.theme-dark\{--wx-select-chevron:url\("data:image\/svg\+xml,/u,
   );
   assert.match(
     globals,
-    /\.settings-fields select, \.privacy-policy-fields select, \.privacy-dialog-fields select, \.team-dialog-grid select, \.audit-export-fields select, \.settings-form > fieldset > label > select:not\(\[multiple\]\):not\(\[size\]\) \{ padding-block: 0; padding-inline: var\(--wx-space-3\) var\(--wx-space-8\); appearance: none; background-image: var\(--wx-select-chevron,/u,
+    /\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select,\.settings-form>fieldset>label>select:not\(\[multiple\]\):not\(\[size\]\)\{padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-8\);appearance:none;background-image:var\(--wx-select-chevron,/u,
   );
   assert.match(
     globals,
-    /background-position: calc\(100% - var\(--wx-space-3\)\) 50%; background-size: 10px 6px; \}/u,
+    /background-position:calc\(100% - var\(--wx-space-3\)\) 50%;background-size:10px 6px\}/u,
   );
   assert.match(
     globals,
-    /\[dir="rtl"\] :is\(\.settings-fields select, \.privacy-policy-fields select, \.privacy-dialog-fields select, \.team-dialog-grid select, \.audit-export-fields select, \.settings-form > fieldset > label > select:not\(\[multiple\]\):not\(\[size\]\)\) \{ background-position: var\(--wx-space-3\) 50%; \}/u,
+    /\[dir="rtl"\] :is\(\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select,\.settings-form>fieldset>label>select:not\(\[multiple\]\):not\(\[size\]\)\)\{background-position:var\(--wx-space-3\) 50%\}/u,
   );
 
   const forcedGlobals =
-    globals.match(/@media \(forced-colors: active\)\s*\{([\s\S]*?)\n\}/u)?.[1] ??
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
     "";
   assert.match(
     forcedGlobals,
-    /\.settings-fields select, \.privacy-policy-fields select, \.privacy-dialog-fields select, \.team-dialog-grid select, \.audit-export-fields select, \.settings-form > fieldset > label > select:not\(\[multiple\]\):not\(\[size\]\) \{ appearance: auto; background-image: none; padding-inline: var\(--wx-space-3\); \}/u,
+    /\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select,\.settings-form>fieldset>label>select:not\(\[multiple\]\):not\(\[size\]\)\{appearance:auto;background-image:none;padding-inline:var\(--wx-space-3\)\}/u,
   );
 });
 
@@ -323,7 +324,7 @@ test("Settings tablist arrow keys are RTL-aware, Privacy inputs set dir=ltr, eye
 
   assert.match(
     globals,
-    /\.eyebrow\{font:600 var\(--wx-font-size-1\) var\(--font-sans\);color:var\(--accent\);letter-spacing:\.08em;text-transform:uppercase\}\[lang="ar"\] \.eyebrow,\[dir="rtl"\] \.eyebrow\{letter-spacing:normal\}/u,
+    /\.eyebrow\{font:600 var\(--wx-font-size-1\) var\(--font-sans\);color:var\(--accent\);letter-spacing:\.08em;text-transform:uppercase\}\n\[lang="ar"\] \.eyebrow,\[dir="rtl"\] \.eyebrow\{letter-spacing:normal\}/u,
   );
 
   assert.match(

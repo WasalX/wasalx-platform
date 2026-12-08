@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { sourceText } from "./helpers/css-source.mjs";
 import { runInNewContext } from "node:vm";
 
 import {
@@ -21,7 +22,7 @@ import {
 } from "../app/url-view-state.ts";
 
 const root = new URL("../", import.meta.url);
-const read = (path) => readFile(new URL(path, root), "utf8");
+const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
 
 test("Overview empty deliveries and 0/0 connections (#1311)", async () => {
   const app = await read("app/WasalXApp.tsx");
