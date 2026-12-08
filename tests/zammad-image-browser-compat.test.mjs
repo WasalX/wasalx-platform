@@ -1532,14 +1532,16 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.ok(!seeded.service_permissions.includes("admin"));
     const stagedUrl = `${zammadOrigin}/api/v1/wasalx/group_workspace/uploads/${stagedUploadId}/${seeded.staged_store_id}`;
     const serviceHeaders = { Authorization: `Token token=${serviceToken}` };
-    const restrictedResponse = await fetch(stagedUrl, { headers: { Authorization: `Token token=${restrictedToken}` } });
+    const restrictedResponse = await fetch(stagedUrl, {
+      headers: { Authorization: `Token token=${restrictedToken}` }, signal: AbortSignal.timeout(15_000),
+    });
     assert.equal(restrictedResponse.status, 403);
-    const stagedResponse = await fetch(stagedUrl, { headers: serviceHeaders });
+    const stagedResponse = await fetch(stagedUrl, { headers: serviceHeaders, signal: AbortSignal.timeout(15_000) });
     assert.equal(stagedResponse.status, 200);
     assert.equal(await stagedResponse.text(), "stage-data");
     assert.match(stagedResponse.headers.get("content-type") ?? "", /^text\/plain/u);
     assert.match(stagedResponse.headers.get("content-disposition") ?? "", /stage-proof\.txt/u);
-    const stagedDeleteResponse = await fetch(stagedUrl, { method: "DELETE", headers: serviceHeaders });
+    const stagedDeleteResponse = await fetch(stagedUrl, { method: "DELETE", headers: serviceHeaders, signal: AbortSignal.timeout(15_000) });
     assert.equal(stagedDeleteResponse.status, 204);
     const deletedStage = await runStep("Verify the staged upload was removed", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner",
       `require 'json'; puts JSON.generate(present: Store.exists?(${JSON.stringify(seeded.staged_store_id)}))`);
@@ -1788,14 +1790,14 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const page = await context.newPage();
     capturePageErrors(page);
     let desktopReplyReset;
-    const entryResponse = await fetch(`${zammadOrigin}/?from=wasalx`, { redirect: "manual" });
+    const entryResponse = await fetch(`${zammadOrigin}/?from=wasalx`, { redirect: "manual", signal: AbortSignal.timeout(15_000) });
     assert.equal(entryResponse.status, 302);
     const entryLocation = new URL(entryResponse.headers.get("location") ?? "", entryResponse.url);
     assert.equal(entryLocation.origin, new URL(entryResponse.url).origin);
     assert.equal(`${entryLocation.pathname}${entryLocation.search}`, "/desktop?from=wasalx");
     const legacyEntryResponse = await fetch(`${zammadOrigin}/`, {
       headers: { referer: `${zammadOrigin}/desktop/tickets/view` },
-      redirect: "manual",
+      redirect: "manual", signal: AbortSignal.timeout(15_000),
     });
     assert.equal(legacyEntryResponse.status, 200);
     await page.goto(`${zammadOrigin}/`, { waitUntil: "domcontentloaded" });

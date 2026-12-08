@@ -131,15 +131,20 @@ export function registerMetaCostCaptures(
       ).toBeVisible();
       await expect(cost.getByRole("status")).toHaveCount(0);
       // Every frame scrolls to its subject and proves it is on screen, so a
-      // capture that misses what it documents fails instead of passing.
+      // capture that misses what it documents fails instead of passing. Each
+      // amount must be wholly on screen (#1453): a table that scrolls it
+      // sideways out of a 390 px frame fails.
       const capture = async (
         name: string,
         subject: Locator,
-        ...details: Locator[]
+        details: Locator[],
+        amounts: Locator[],
       ) => {
         await subject.scrollIntoViewIfNeeded();
         for (const shown of [subject, ...details])
           await expect(shown, `${name} subject`).toBeInViewport();
+        for (const amount of amounts)
+          await expect(amount, `${name} amount`).toBeInViewport({ ratio: 1 });
         await page.screenshot({
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
@@ -149,11 +154,17 @@ export function registerMetaCostCaptures(
       };
 
       const usageRows = table.locator("tbody").getByRole("row");
+      const usageAmounts = usage.rows.map((row, index) =>
+        usageRows
+          .nth(index)
+          .getByText(`${row.currency} ${row.amount}`, { exact: true }),
+      );
+      expect(usageAmounts).toHaveLength(3);
       await capture(
         "meta-cost-usage",
         table,
-        usageRows.first(),
-        usageRows.last(),
+        [usageRows.first(), usageRows.last()],
+        usageAmounts,
       );
 
       await history
@@ -167,7 +178,15 @@ export function registerMetaCostCaptures(
       const adjustment = detail.getByText("USD -0.12", { exact: true });
       await expect(difference).toBeVisible();
       await expect(adjustment).toBeVisible();
-      await capture("meta-cost-statements", detail, difference, adjustment);
+      await capture(
+        "meta-cost-statements",
+        detail,
+        [difference, adjustment],
+        [
+          history.getByText(`USD ${statement.amount}`, { exact: true }),
+          adjustment,
+        ],
+      );
     });
   }
 }

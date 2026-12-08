@@ -34,7 +34,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       t.mock.method(resources.identity, "handle", async () => {
         throw new Error("Synthetic identity fixture failure");
       });
-      const response = await fetch(`${resources.identity.origin}/health`);
+      const response = await fetch(`${resources.identity.origin}/health`, { signal: AbortSignal.timeout(5_000) });
       assert.equal(response.status, 500);
       assert.equal(await response.text(), "Internal Server Error");
     });
