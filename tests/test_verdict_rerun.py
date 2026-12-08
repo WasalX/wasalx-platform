@@ -30,6 +30,9 @@ QUERY = f"event=pull_request&head_sha={HEAD}&per_page=100"
 RUNS = f"{REPO}/actions/workflows/ci.yml/runs?{QUERY}"
 JOBS = f"{REPO}/actions/runs/{RUN}/jobs?filter=latest&per_page=100"
 RERUN = f"{REPO}/actions/jobs/{GATE}/rerun"
+COMMENTS = f"{REPO}/issues/{NUMBER}/comments"
+COMMENTS_PAGE = f"{COMMENTS}?per_page=100"
+TIME = "2026-01-01T00:00:00Z"
 
 
 def event(body=GO, author=REVIEWER, action="created", pr=True, previous=None):
@@ -42,7 +45,7 @@ def event(body=GO, author=REVIEWER, action="created", pr=True, previous=None):
     }
 
 
-def run(number=1, status="completed", sha=HEAD, run_id=RUN):
+def run(number=1, status="completed", sha=HEAD, run_id=RUN, pr_number=NUMBER):
     return {
         "id": run_id,
         "run_number": number,
@@ -50,12 +53,22 @@ def run(number=1, status="completed", sha=HEAD, run_id=RUN):
         "event": "pull_request",
         "head_sha": sha,
         "status": status,
-        "pull_requests": [{"number": NUMBER}],
+        "pull_requests": [{"number": pr_number}],
     }
 
 
-def job(name, conclusion, job_id=1):
-    return {"id": job_id, "name": name, "conclusion": conclusion}
+def job(name, conclusion, job_id=1, status="completed"):
+    return {"id": job_id, "name": name, "conclusion": conclusion, "status": status}
+
+
+def comment(body=GO, comment_id=5):
+    return {
+        "id": comment_id,
+        "user": {"id": REVIEWER},
+        "body": body,
+        "created_at": TIME,
+        "updated_at": TIME,
+    }
 
 
 PASSING = [job("checks (lint)", "success"), job("ci-gate", "success", GATE)]
@@ -74,6 +87,8 @@ class VerdictRerunTest(unittest.TestCase):
         runs=None,
         jobs=None,
         previous=None,
+        history=None,
+        active=False,
     ):
         if jobs is None:
             jobs = [job("checks (lint)", "success"), job("ci-gate", "failure", GATE)]
@@ -83,21 +98,41 @@ class VerdictRerunTest(unittest.TestCase):
                 "state": state,
                 "head": {"sha": head, "repo": head_repo and {"full_name": head_repo}},
             },
-            RUNS: {"workflow_runs": [run()] if runs is None else runs},
+            RUNS: [{"workflow_runs": [run()] if runs is None else runs}],
             JOBS: [{"jobs": jobs}],
         }
         calls = []
+        comments = [comment(body)] if history is None else list(history)
 
         def github(*args, parse=True):
             calls.append(args)
+            if args[-1] == COMMENTS_PAGE:
+                return [comments]
+            if args[:2] == ("--method", "POST") and args[2] == COMMENTS:
+                receipt_body = next(arg.removeprefix("body=") for arg in args if arg.startswith("body="))
+                comments.append({
+                    **comment(receipt_body, 99),
+                    "user": {"login": "github-actions[bot]", "type": "Bot"},
+                })
+                return None
             if args[:2] == ("--method", "POST"):
                 self.assertFalse(parse)
                 return None
+            if active and args[-1] == RUNS and calls.count(("--paginate", "--slurp", RUNS)) == 1:
+                return [{"workflow_runs": [run(status="in_progress")]}]
+            if active and args[-1] == JOBS and calls.count(("--paginate", "--slurp", JOBS)) == 1:
+                return [{"jobs": [job("ci-gate", None, GATE, status="in_progress")]}]
             return responses[args[-1]]
 
-        with patch.object(verdict, "github", github):
+        with (
+            patch.object(verdict, "github", github),
+            patch.object(verdict.review, "github", github),
+            patch("time.sleep"),
+        ):
             event_body = event(body, author, action, pr, previous)
             try:
+                if action in {"edited", "deleted"} and history is not None:
+                    verdict.record_withdrawal(event_body, REPOSITORY, {REVIEWER})
                 result = verdict.rerun(event_body, REPOSITORY, {REVIEWER})
             except verdict.Skip as reason:
                 result = reason
@@ -119,8 +154,10 @@ class VerdictRerunTest(unittest.TestCase):
             calls,
             [
                 (PULL,),
-                (RUNS,),
+                ("--paginate", "--slurp", RUNS),
                 ("--paginate", "--slurp", JOBS),
+                ("--paginate", "--slurp", COMMENTS_PAGE),
+                (PULL,),
                 ("--method", "POST", RERUN),
             ],
         )
@@ -147,12 +184,11 @@ class VerdictRerunTest(unittest.TestCase):
             with self.subTest(sha=sha):
                 self.assert_withdrawn("malformed verdict", body="VERDICT: GO " + sha)
 
-    def test_stale_head_is_ignored(self):
-        calls = self.assert_skipped(
-            f"GO names {OLD} but PR #{NUMBER} head is {HEAD}",
+    def test_stale_head_reevaluates_the_passing_gate(self):
+        self.assert_withdrawn(
+            f"GO on {OLD} does not name the current head {HEAD}",
             body=f"VERDICT: GO {OLD}\nFindings: none",
         )
-        self.assertEqual(calls, [(PULL,)])
 
     def test_go_must_state_findings_none(self):
         for body in (
@@ -167,6 +203,12 @@ class VerdictRerunTest(unittest.TestCase):
             f"VERDICT: GO {HEAD}\n\n    Findings: none",
             f"VERDICT: GO {HEAD}\n<!-- Findings: none -->",
             f"VERDICT: GO {HEAD}\n> Findings: none",
+            f"VERDICT: GO {HEAD}\nFindings: <!-- note -->none",
+            f"VERDICT: GO {HEAD}\n \tFindings: none",
+            f"{GO}\n1. **Findings:** 2 nits",
+            f"{GO}\n`Findings`： 2 nits",
+            f"{GO}\nFin\u200bdings: 2 nits",
+            f"{GO}\n**Findings (non-blocking; none needs a change before merge)**",
         ):
             with self.subTest(body=body):
                 self.assert_withdrawn(FINDINGS, body=body)
@@ -176,6 +218,7 @@ class VerdictRerunTest(unittest.TestCase):
             f"{GO}\n```\nVERDICT: NO_GO {OLD}\nFindings: 1. rename\n```",
             f"{GO}\n> Findings: 2 nits",
             f"\n<!-- second review -->\n{GO}",
+            f"VERDICT: GO {HEAD}\n<!--\n```\n-->\nFindings: none",
         ):
             with self.subTest(body=body):
                 result, _ = self.rerun(body=body)
@@ -193,6 +236,8 @@ class VerdictRerunTest(unittest.TestCase):
         for sha in (HEAD, OLD):
             with self.subTest(sha=sha):
                 self.assert_withdrawn("NO_GO", body=f"VERDICT: NO_GO {sha}")
+        body = f"\ufeffVERDICT: NO_GO {HEAD}"
+        self.assert_withdrawn("NO_GO", body=body, history=[comment(comment_id=4), comment(body)])
 
     def test_extra_text_withdraws_admission(self):
         for body in (
@@ -201,6 +246,7 @@ class VerdictRerunTest(unittest.TestCase):
             f"VERDICT: GO {HEAD} ",
             f"Review notes\nVERDICT: GO {HEAD}\nFindings: none",
             f"{GO}\nVERDICT: NO_GO {HEAD}",
+            f"VER<!-- note -->DICT: GO {HEAD}\nFindings: none",
         ):
             with self.subTest(body=body):
                 self.assert_withdrawn("malformed verdict", body=body)
@@ -217,15 +263,18 @@ class VerdictRerunTest(unittest.TestCase):
                 self.assertEqual(self.assert_skipped("carries no verdict", body=body), [])
 
     def test_edits_and_deletions_refresh_the_gate(self):
-        result, _ = self.rerun(action="edited", previous=f"VERDICT: NO_GO {HEAD}")
-        self.assertIn(f"re-ran job {GATE} of run {RUN}", result)
-        self.assert_withdrawn(FINDINGS, action="edited", body=f"VERDICT: GO {HEAD}")
-        self.assert_withdrawn("verdict comment 5 was deleted", action="deleted")
+        older = comment(comment_id=4)
+        self.assert_withdrawn("comment 5 was withdrawn", action="edited", previous=f"VERDICT: NO_GO {HEAD}",
+                              history=[older, comment()])
+        self.assert_withdrawn("comment 5 was withdrawn", action="edited", body=f"VERDICT: GO {HEAD}",
+                              history=[older, comment(f"VERDICT: GO {HEAD}")])
+        self.assert_withdrawn("comment 5 was withdrawn", action="deleted", history=[older])
         self.assert_withdrawn(
-            "verdict comment 5 no longer carries a verdict",
+            "comment 5 was withdrawn",
             action="edited",
             body="Withdrawn",
             previous=GO,
+            history=[older, comment("Withdrawn")],
         )
         self.assertEqual(
             self.assert_skipped("carries no verdict", action="deleted", body="Notes"),
@@ -246,8 +295,8 @@ class VerdictRerunTest(unittest.TestCase):
     def test_run_state_decides_whether_the_gate_reruns(self):
         cases = [
             ("no ci pull_request run", {"runs": [run(sha=OLD)]}),
-            ("is in_progress", {"runs": [run(status="in_progress")]}),
-            ("does not belong", {"runs": [{**run(), "pull_requests": []}]}),
+            ("will read the verdict", {"runs": [run(status="in_progress")], "jobs": []}),
+            ("no ci pull_request run", {"runs": [{**run(), "pull_requests": []}]}),
             ("ci-gate concluded success", {"jobs": [job("ci-gate", "success")]}),
             ("has 0 ci-gate jobs", {"jobs": [job("checks", "failure")]}),
             (
@@ -263,6 +312,33 @@ class VerdictRerunTest(unittest.TestCase):
         for reason, options in cases:
             with self.subTest(reason=reason):
                 self.assert_skipped(reason, **options)
+
+    def test_active_gate_is_reevaluated_after_it_publishes_the_old_result(self):
+        result, calls = self.rerun(body=f"VERDICT: NO_GO {HEAD}", jobs=PASSING, active=True)
+        self.assertIn(f"job {GATE} of run {RUN} for PR #{NUMBER}", result)
+        self.assertEqual(calls.count(("--paginate", "--slurp", JOBS)), 2)
+        self.assertIn(("--method", "POST", RERUN), calls)
+
+    def test_another_pr_at_the_same_sha_cannot_supersede_this_prs_gate(self):
+        result, calls = self.rerun(
+            body=f"VERDICT: NO_GO {HEAD}",
+            runs=[run(), run(number=2, run_id=RUN + 1, pr_number=NUMBER + 1)],
+            jobs=PASSING,
+        )
+        self.assertIn(f"job {GATE} of run {RUN} for PR #{NUMBER}", result)
+        self.assertIn(("--method", "POST", RERUN), calls)
+
+    def test_authorization_for_all_comment_events(self):
+        for action in ("created", "edited", "deleted"):
+            with self.subTest(action=action):
+                self.assertEqual(self.assert_skipped("is not a reviewer", author=REVIEWER + 1, action=action), [])
+                route = verdict.authorize(event(action=action), {REVIEWER})
+                self.assertEqual(route, "reevaluate" if action == "created" else "withdraw")
+
+    def test_result_describes_a_request_not_a_completed_gate(self):
+        result, _ = self.rerun(body=f"VERDICT: NO_GO {HEAD}", jobs=PASSING)
+        self.assertIn("Requested ci-gate reevaluation", result)
+        self.assertNotIn("withdrew admission", result)
 
     def test_main_logs_a_skip_and_fails_closed_on_api_errors(self):
         with tempfile.TemporaryDirectory() as directory:

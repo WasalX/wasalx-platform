@@ -2924,11 +2924,21 @@ test("a thrown readiness probe fails without being retried", { timeout: 2_000 },
 test("a reviewer GO re-runs ci-gate from the default branch with job-scoped write access", async () => {
   const workflow = parse(await read(".github/workflows/verdict-rerun.yml"));
   assert.deepEqual(workflow.on, { issue_comment: { types: ["created", "edited", "deleted"] } });
-  assert.deepEqual(workflow.permissions, { contents: "read" });
-  assert.deepEqual(Object.keys(workflow.jobs), ["rerun-ci-gate"]);
+  assert.deepEqual(workflow.permissions, {});
+  assert.deepEqual(Object.keys(workflow.jobs), ["authorize", "record-withdrawal", "rerun-ci-gate"]);
+  const authorize = workflow.jobs.authorize;
+  assert.equal(authorize.if, "github.event.issue.pull_request");
+  assert.deepEqual(authorize.permissions, {});
+  assert.equal(authorize.outputs.route, "${{ steps.authorize.outputs.route }}");
+  assert(authorize.steps.some(step => step.run?.includes("verdict-rerun.py authorize")));
+  const withdrawal = workflow.jobs["record-withdrawal"];
+  assert.equal(withdrawal.needs, "authorize");
+  assert.equal(withdrawal.if, "needs.authorize.outputs.route == 'withdraw'");
+  assert.deepEqual(withdrawal.permissions, { contents: "read", "pull-requests": "write" });
   const job = workflow.jobs["rerun-ci-gate"];
-  assert.equal(job.if, "github.event.issue.pull_request && (contains(github.event.comment.body, 'VERDICT:') || " +
-    "contains(github.event.changes.body.from, 'VERDICT:'))");
+  assert.deepEqual(job.needs, ["authorize", "record-withdrawal"]);
+  assert.equal(job.if, "always() && !cancelled() && (needs.authorize.outputs.route == 'reevaluate' || needs.record-withdrawal.result == 'success')");
+  assert.deepEqual(job.concurrency, { group: "wasalx-rerun-ci-gate-pr-${{ github.event.issue.number }}", queue: "max" });
   assert.deepEqual(job.permissions, { actions: "write", contents: "read", "pull-requests": "read" });
   const [checkout, rerun, ...rest] = job.steps;
   assert.deepEqual(rest, []);
@@ -3002,7 +3012,15 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const filename = "services/control-api/src/webhook-ingress.controller.ts";
   const changed = { filename, status: "modified" };
   const docs = { filename: "README.md", status: "modified" };
-  const verdict = (body, id = reviewer) => ({ id: 1, user: { id }, body });
+  const time = "2026-01-01T00:00:00Z";
+  const verdict = (body, id = reviewer) => ({
+    id: 1, user: { id }, body, created_at: time, updated_at: time,
+  });
+  const withdrawal = {
+    ...verdict("WasalX review withdrawal: 2"),
+    id: 3,
+    user: { login: "github-actions[bot]", type: "Bot" },
+  };
   const bareGo = verdict("VERDICT: GO " + head);
   const go = verdict(bareGo.body + "\nFindings: none");
   const priorGo = verdict("VERDICT: GO " + reviewed + "\n\nFindings: none");
@@ -3032,7 +3050,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       [origin + "/contents/.github/critical-review.py?ref=" + base]: script,
       [pull]: { ...pr, head: { sha: liveHead }, base: { sha: liveBase, ref: liveBranch } },
       [pull + "/files?per_page=100"]: [files],
-      [commentsEndpoint]: comments,
+      [commentsEndpoint]: failure === "foreign-go" ? [] : comments,
       [origin + "/git/commits/" + head]: { sha: head, tree: { sha: headTree } },
       [origin + "/git/commits/" + reviewed]: { sha: reviewed, tree: { sha: reviewedTree } },
       [candidateEndpoint]: queuedCommit(candidate, reviewedTree),
@@ -3047,6 +3065,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       },
       ...override,
     };
+    if (failure === "foreign-go") responses[origin + "/issues/104/comments?per_page=100"] = comments;
     if (failure === "files") delete responses[pull + "/files?per_page=100"];
     if (failure === "comments") delete responses[commentsEndpoint];
     if (failure === "commit") delete responses[origin + "/git/commits/" + reviewed];
@@ -3072,6 +3091,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
 
   const missing = /needs a VERDICT: GO/u;
   const stale = /changed critical paths/u;
+  const staleSha = /does not name the current head/u;
   const malformed = /malformed verdict/u;
   const findings = /GO verdict in comment 1 must state `Findings: none`; a GO cannot carry findings \(#1470\)/u;
   const apiError = /Critical review gate failed/u;
@@ -3135,11 +3155,30 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["advanced base still requires a verdict under the event policy", { liveBase: reviewed, comments: [], expected: missing }],
     ["a rerun rejects a moved PR head", { liveHead: reviewed, expected: moved }],
     ["a rerun rejects a different target branch", { liveBranch: "other", expected: moved }],
-    ["GO followed by a noncritical edit", { comments: [[priorGo]], files: [changed, docs] }],
+    ["GO followed by a noncritical edit still needs the current head", {
+      comments: [[priorGo]], files: [changed, docs], expected: staleSha,
+    }],
     ["newest verdict is NO_GO", { comments: [[go], [noGo]], expected: /NO_GO/u }],
     ["new GO supersedes a NO_GO", { comments: [[noGo], [go]] }],
     ["newer non-verdict comment is ignored", { comments: [[go], [verdict("Review notes only")]] }],
     ["newer untrusted verdict is ignored", { comments: [[go], [verdict(noGo.body, reviewer + 1)]] }],
+    ["GO on a different PR cannot cover the same SHA", { comments: [[go]], queue: true, failure: "foreign-go", expected: missing }],
+    ["newer edited GO fails over an older valid GO", {
+      comments: [[go], [{ ...go, id: 2, updated_at: "2026-01-01T00:00:01Z" }]], expected: /comment 2 was edited/u,
+    }],
+    ["deleted verdict cannot revive an older GO", { comments: [[go], [withdrawal]], expected: /comment 2 was withdrawn/u }],
+    ["verdict edited into notes cannot revive an older GO", {
+      comments: [[go], [{ ...verdict("Review notes only"), id: 2 }, withdrawal]], expected: /comment 2 was withdrawn/u,
+    }],
+    ["new GO supersedes a late withdrawal receipt for an older verdict", {
+      comments: [[{ ...go, id: 4 }, { ...withdrawal, id: 5 }]],
+    }],
+    ["a reviewer cannot create a workflow withdrawal receipt by hand", {
+      comments: [[go, { ...withdrawal, user: go.user }]],
+    }],
+    ["a BOM-prefixed NO_GO supersedes an older GO", {
+      comments: [[go], [verdict("\ufeff" + noGo.body)]], expected: /NO_GO/u,
+    }],
     ["an abbreviated SHA fails over an older GO", { comments: [[go], [verdict("VERDICT: GO abc")]], expected: malformed }],
     ["two verdict lines in one comment", { comments: [[verdict(go.body + "\n" + noGo.body)]], expected: malformed }],
     ["GO without Findings: none", { comments: [[bareGo]], expected: findings }],
@@ -3158,6 +3197,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["an unclosed fenced code block", "```\nFindings: none"],
       ["an indented code block", "\n    Findings: none"],
       ["a tab-indented code block", "\n\tFindings: none"],
+      ["a mixed-indent code block", "\n \tFindings: none"],
       ["an HTML comment", "<!-- Findings: none -->"],
       ["a multi-line HTML comment", "<!--\nFindings: none\n-->"],
       ["a blockquote", "> Findings: none"],
@@ -3168,6 +3208,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["a fenced excerpt", "```\nVERDICT: NO_GO " + reviewed + "\nFindings: 1. rename the helper\n```"],
       ["a blockquote", "> Findings: 2 nits"],
       ["an HTML comment", "<!-- Findings: 2 nits -->"],
+      ["an HTML comment containing a fence opener", "<!--\n```\n-->"],
     ].map(([where, excerpt]) => [
       "GO with Findings: none quoting older findings in " + where, { comments: [[verdict(go.body + "\n\n" + excerpt)]] },
     ]),
@@ -3180,11 +3221,32 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       "findings: 1 nit",
       "FINDINGS : none",
       "+ findings: none",
+      "1. **Findings:** 1. rename the helper",
+      "2) `Findings`: 1. rename the helper",
+      "Findings： 1. rename the helper",
+      "Fin\u200bdings: 1. rename the helper",
+      "**Findings (non-blocking; none needs a change before merge)**",
+      "### Findings",
+      "Findings&#58; 1. rename the helper",
+      "<strong>Findings</strong>: 1. rename the helper",
     ].map(field => [
       "GO with Findings: none and a second field " + JSON.stringify(field), { comments: [[verdict(go.body + "\n" + field)]], expected: findings },
     ]),
     ["GO whose only findings field is a Markdown bullet", { comments: [[verdict(bareGo.body + "\n- Findings: none")]], expected: findings }],
     ["GO whose Findings: none carries more text", { comments: [[verdict(bareGo.body + "\nFindings: none, two nits")]], expected: findings }],
+    ["GO whose findings value only matches after removing inline HTML", {
+      comments: [[verdict(bareGo.body + "\nFindings: <!-- note -->none")]], expected: findings,
+    }],
+    ["GO with the only marker after an HTML block containing a fence", {
+      comments: [[verdict(bareGo.body + "\n<!--\n```\n-->\nFindings: none")]],
+    }],
+    ...["> <!--", "    <!--", " \t<!--", "```bad`info", "`<!--`"].map(prefix => [
+      "GO with a live findings field after " + JSON.stringify(prefix),
+      { comments: [[verdict(go.body + "\n\n" + prefix + "\nFindings: 2 nits")]], expected: findings },
+    ]),
+    ["split verdict keyword is malformed over an older valid GO", {
+      comments: [[go], [verdict(noGo.body.replace("VERDICT", "VER<!-- note -->DICT"))]], expected: malformed,
+    }],
     ["GO with CRLF line endings", { comments: [[verdict(go.body.replaceAll("\n", "\r\n"))]] }],
     ["GO after blank lines and an HTML comment", { comments: [[verdict("\n<!-- review 2 -->\n\n" + go.body)]] }],
     ["GO on the second non-empty line", { comments: [[verdict("Review notes\n" + go.body)]], expected: malformed }],
@@ -3199,7 +3261,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["a change after a GO", { comments: [[priorGo]], earlier: [file(otherBlob)], expected: stale }],
     ["a file mode change after a GO", { comments: [[priorGo]], earlier: [file(blob, "100755")], expected: stale }],
     ["a deletion after a GO", { comments: [[priorGo]], current: [], earlier: [file(blob)], expected: stale }],
-    ["a deletion already covered by a GO", { comments: [[priorGo]], current: [], earlier: [] }],
+    ["a deletion covered by an older GO still needs the current head", {
+      comments: [[priorGo]], current: [], earlier: [], expected: staleSha,
+    }],
     ["a critical path renamed out of scope", {
       files: [{ ...docs, status: "renamed", previous_filename: filename }], comments: [], expected: missing,
     }],
