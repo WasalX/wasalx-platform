@@ -24,11 +24,26 @@ async function timed(phase, action) {
     entry.count++; entry.ms += performance.now() - started;
   }
 }
-async function settle(page, navigate) {
-  await timed("navigation:load", () => navigate({ waitUntil: "load" }));
-  await timed("navigation:networkidle", () => page.waitForLoadState("networkidle"));
+// Each surface's reads on mount. A navigation is ready once they have answered and
+// rendered, instead of waiting out a 500 ms network-idle window per load (#377).
+const mountReads = { teams: ["TEAM_LIST"], settings: ["MAILBOX_LIST"], administration: ["TEAM_LIST", "MAILBOX_LIST"] };
+async function settle(test, navigate) {
+  const { page, surface, t } = test;
+  await timed("navigation:load", async () => {
+    // Requests made after commit belong to the new document.
+    await navigate({ waitUntil: "commit" });
+    const answered = mountReads[surface].map(operation => page.waitForResponse(response =>
+      response.url().endsWith("/api/inbox") && response.request().postDataJSON()?.operation === operation));
+    await page.waitForLoadState("load");
+    for (const response of await Promise.all(answered)) await response.finished();
+  });
+  await timed("navigation:ready", async () => {
+    const loading = t(surface === "teams" ? "teamsAdmin.loading" : "mailboxes.loading");
+    await expect(page.getByRole("status").filter({ hasText: loading })).toHaveCount(0);
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  });
 }
-const reload = page => settle(page, options => page.reload(options));
+const reload = test => settle(test, options => test.page.reload(options));
 const story = (surface, locale) => `${base}/iframe.html?id=product-administration--${surface === "teams" ? "support-teams" : surface === "settings" ? "mailbox-settings" : "mailbox-administration"}-${locale === "ar" ? "arabic" : "english"}`;
 
 async function setup(surface, locale, configure, viewport = { width: 1440, height: 1000 }, timezoneId) {
@@ -40,9 +55,10 @@ async function setup(surface, locale, configure, viewport = { width: 1440, heigh
   const messages = getMessages(locale);
   const t = key => { assert.ok(typeof messages[key] === "string" && messages[key] !== key, `Missing actual locale key ${locale}:${key}`); return messages[key]; };
   const button = key => page.getByRole("button", { name: t(key), exact: true });
-  const open = () => settle(page, options => page.goto(story(surface, locale), options));
-  await open();
-  return { context, page, fixture, t, button, open, surface, locale };
+  const test = { context, page, fixture, t, button, surface, locale };
+  test.open = () => settle(test, options => page.goto(story(surface, locale), options));
+  await test.open();
+  return test;
 }
 async function assertFormContainment(test, viewport) {
   const result = await test.page.locator("main").evaluate(main => {
@@ -222,7 +238,7 @@ async function teamsJourney(locale) {
     // Check is visible while the write is pending and enabled after the fixture aborts the response.
     await expect(button("teamsAdmin.check")).toBeEnabled();
     assert.equal(fixture.writes.filter(row => row.operation === "TEAM_CREATE").length, 1);
-    await reload(page); await button("teamsAdmin.check").click();
+    await reload(test); await button("teamsAdmin.check").click();
     await expect(name).toHaveValue("Synthetic delivery team"); await expect(note).toHaveValue("Synthetic private team description");
     assert.equal(fixture.writes.filter(row => row.operation === "TEAM_CREATE").length, 1);
     await button("teamsAdmin.more").click(); await expect(page.getByRole("button", { name: /Synthetic delivery team/u })).toBeVisible();
@@ -242,7 +258,7 @@ async function teamsJourney(locale) {
     await expect(note).toHaveValue("Preserve private unsaved team description during grant save");
     await button("teamsAdmin.save").click(); await expect(page.getByRole("status")).toContainText(t("teamsAdmin.saved"));
     await expect(button("teamsAdmin.createTeam")).toBeEnabled();
-    await reload(page); await button("teamsAdmin.more").click();
+    await reload(test); await button("teamsAdmin.more").click();
     await page.getByRole("button", { name: /Synthetic delivery team/u }).click();
     await expect(note).toHaveValue("Preserve private unsaved team description during grant save");
     fixture.control.failRead = "TEAM_LIST"; await note.fill("Preserve draft during a temporary check failure"); await focusCheck(test, "TEAM_LIST");
@@ -266,7 +282,7 @@ async function teamsJourney(locale) {
     await expect(page.getByRole("status").filter({ hasText: t("teamsAdmin.cancelled") })).toBeVisible();
     await expect(button("teamsAdmin.createTeam")).toBeEnabled();
     // Pending read after confirmed denial must never repopulate the old team's data.
-    await reload(page);
+    await reload(test);
     const held = fixture.hold("TEAM_SHOW", input => input.team_id === "2");
     await page.getByRole("button", { name: /Synthetic customer support/u }).click(); await expect.poll(() => fixture.control.gate).toBe(null);
     fixture.control.denied = true; await focusCheck(test, "TEAM_LIST");
@@ -278,7 +294,7 @@ async function teamsJourney(locale) {
     assert.ok(!(await page.locator("body").innerText()).includes("SYNTHETIC_INTERNAL_FAILURE_MUST_NOT_RENDER"));
     fixture.control.denied = false; await button("common.actions.retry").click(); await expect(page.getByRole("button", { name: /Synthetic customer support/u })).toBeVisible();
     // Corrupt metadata remains present and blocks another UUID instead of being silently erased.
-    await page.evaluate(key => sessionStorage.setItem(key, "{"), storageKey); await reload(page);
+    await page.evaluate(key => sessionStorage.setItem(key, "{"), storageKey); await reload(test);
     await expect(button("teamsAdmin.createTeam")).toBeDisabled(); assert.equal(await page.evaluate(key => sessionStorage.getItem(key), storageKey), "{");
     results.push({ surface: "teams", locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "passed", writes: fixture.writes });
   } catch (failure) { results.push({ surface: "teams", locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "failed", error_class: failure.name }); throw failure; }
@@ -311,7 +327,7 @@ async function mailboxJourney(surface, locale) {
     for (const password of await page.locator('input[type="password"]').all()) await expect(password).toHaveValue("");
     await expect(button("mailboxes.check")).toBeEnabled();
     assert.equal(fixture.writes.filter(row => row.operation === "MAILBOX_CREATE").length, 1);
-    await reload(page); await button("mailboxes.check").click();
+    await reload(test); await button("mailboxes.check").click();
     await expect(label("mailboxes.address")).toHaveValue("qualification.delivery.mailbox.with.a.long.supported.name@example.invalid");
     await expect(button("mailboxes.activate")).toBeDisabled();
     await button("mailboxes.more").click(); await expect(mailboxButton("qualification.delivery.mailbox.with.a.long.supported.name@example.invalid")).toBeVisible();
@@ -328,7 +344,7 @@ async function mailboxJourney(surface, locale) {
     // Pause also shows Saved. Save draft is enabled again after the new operation settles.
     await expect(button("mailboxes.saveDraft")).toBeEnabled();
     assert.equal(await page.evaluate(key => sessionStorage.getItem(key), storageKey), null, "Mailbox operation must settle before reload");
-    await reload(page); await button("mailboxes.more").click(); await mailboxButton("qualification.delivery.mailbox.with.a.long.supported.name@example.invalid").click();
+    await reload(test); await button("mailboxes.more").click(); await mailboxButton("qualification.delivery.mailbox.with.a.long.supported.name@example.invalid").click();
     await expect(label("mailboxes.name")).toHaveValue("Synthetic updated delivery mailbox with a long supported display name");
     // Verification's unknown result is distinct from a lost operation response.
     fixture.control.verification = "UNKNOWN";
@@ -346,7 +362,7 @@ async function mailboxJourney(surface, locale) {
     await button("mailboxes.saveSignature").click(); await expect(button("mailboxes.check")).toBeVisible();
     await assertPrivateStorage(test, storageKey, ["kind", "operation_id", "team_id"]);
     await expect(button("mailboxes.check")).toBeEnabled();
-    await reload(page); await button("mailboxes.check").click();
+    await reload(test); await button("mailboxes.check").click();
     await expect(signature).toHaveValue("Synthetic plain team signature"); await expect(label("mailboxes.address")).toHaveCount(0);
     await button("mailboxes.more").click(); await mailboxButton("qualification.delivery.mailbox.with.a.long.supported.name@example.invalid").click(); await button("mailboxes.signature").click();
     await expect(signature).toHaveValue("Synthetic plain team signature");
@@ -365,10 +381,10 @@ async function mailboxJourney(surface, locale) {
     // Initial setup prevents activation even with a previously verified configuration.
     fixture.mailboxes[0].verification = "VERIFIED"; fixture.mailboxes[0].verification_version = fixture.mailboxes[0].version;
     fixture.control.setupReady = false; fixture.control.canCreate = false;
-    await reload(page); await expect(button("mailboxes.create")).toBeDisabled();
+    await reload(test); await expect(button("mailboxes.create")).toBeDisabled();
     await expect(page.getByText(t("mailboxes.templateReview"), { exact: true })).toBeVisible();
     await mailboxButton("support@example.invalid").click(); await expect(button("mailboxes.activate")).toBeDisabled();
-    fixture.control.setupReady = true; fixture.control.canCreate = true; await reload(page);
+    fixture.control.setupReady = true; fixture.control.canCreate = true; await reload(test);
     await mailboxButton("support@example.invalid").click();
     // A stale signature response after a denial cannot restore an editor or private body.
     const held = fixture.hold("MAILBOX_SIGNATURE_SHOW"); await button("mailboxes.signature").click(); await expect.poll(() => fixture.control.gate).toBe(null);
@@ -380,7 +396,7 @@ async function mailboxJourney(surface, locale) {
     for (const secret of Object.values(syntheticCredentials)) assert.ok(!(await page.locator("body").innerText()).includes(secret));
     assert.ok(!(await page.locator("body").innerText()).includes("SYNTHETIC_INTERNAL_FAILURE_MUST_NOT_RENDER"));
     fixture.control.denied = false; await button("common.actions.retry").first().click(); await expect(mailboxButton("support@example.invalid")).toBeVisible();
-    await page.evaluate(key => sessionStorage.setItem(key, "{"), storageKey); await reload(page);
+    await page.evaluate(key => sessionStorage.setItem(key, "{"), storageKey); await reload(test);
     await expect(button("mailboxes.create")).toBeDisabled(); assert.equal(await page.evaluate(key => sessionStorage.getItem(key), storageKey), "{");
     results.push({ surface, locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "passed", writes: fixture.writes });
   } catch (failure) { results.push({ surface, locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "failed", error_class: failure.name }); throw failure; }
