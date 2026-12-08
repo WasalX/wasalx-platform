@@ -171,7 +171,7 @@ test("CodeQL covers main pushes and Tier 3 within its measured budget", async ()
   assert.equal(analyze["timeout-minutes"], Math.ceil(codeql.p95_minutes * 1.25));
 });
 
-test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
+test("workflow concurrency supersedes prior PR runs and never cancels a main fast guard", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const pullRequestWorkflows = [];
@@ -192,7 +192,8 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       }
     }
     if (file === "main-fast.yml") {
-      assert.deepEqual(concurrency, { group: "wasalx-tier-2-main", "cancel-in-progress": true });
+      // One run per main SHA, in parallel, never cancelled by a newer push.
+      assert.deepEqual(concurrency, { group: "wasalx-tier-2-main-${{ github.sha }}", "cancel-in-progress": false });
       continue;
     }
     if (file === "codeql.yml" || file === "zammad-compatibility.yml") {
