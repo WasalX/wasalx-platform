@@ -11,6 +11,7 @@ import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
+import { tenantWorkspace, waitForTenantView } from "./tenant-view-ready";
 
 const inbox = "/api/inbox";
 const openedAt = "2026-11-25T09:00:00.000Z";
@@ -358,7 +359,7 @@ export function registerSliceOneInboxJourneys(
 
   const ticket = (page: Page, title = first.title) =>
     page.getByRole("button").filter({ hasText: title });
-  const message = (page: Page) => page.locator("#inbox-message");
+  const message = (page: Page) => tenantWorkspace(page).locator("#inbox-message");
   const send = (page: Page) =>
     page.getByRole("button", { name: t("inbox.send"), exact: true });
   const preview = async (page: Page, body: string) => {
@@ -369,10 +370,12 @@ export function registerSliceOneInboxJourneys(
   };
   const start = async (page: Page) => {
     await open(page, "inbox");
+    const workspace = await waitForTenantView(page, "inbox");
     await ticket(page).click();
     await expect(
-      page.getByRole("heading", { name: first.title, exact: true }),
+      workspace.getByRole("heading", { name: first.title, exact: true }),
     ).toBeVisible();
+    return workspace;
   };
 
   test.describe("Slice 1 Inbox", () => {
@@ -406,7 +409,7 @@ export function registerSliceOneInboxJourneys(
           await release;
           return route.fallback();
         });
-        const heading = page.getByRole("heading", {
+        const heading = tenantWorkspace(page).getByRole("heading", {
           name: first.title,
           exact: true,
         });
@@ -484,7 +487,7 @@ export function registerSliceOneInboxJourneys(
           constraints,
         );
         const picker = page.locator(".wx-ticket-attachments");
-        const input = page.locator("#inbox-files");
+        const input = tenantWorkspace(page).locator("#inbox-files");
         const reject = async (files: ReturnType<typeof selectedFile>[]) => {
           await start(page);
           await expect(input).toBeEnabled();
@@ -609,7 +612,7 @@ export function registerSliceOneInboxJourneys(
       await ticket(page, closed.title).click();
       await expect(page).toHaveURL(/[?&]ticket=1040(?:&|$)/u);
       await expect(
-        page.getByRole("heading", { name: closed.title, exact: true }),
+        tenantWorkspace(page).getByRole("heading", { name: closed.title, exact: true }),
       ).toBeVisible();
       await expect(page.locator('[data-article-id="3"]')).toContainText(
         "Synthetic closed history",
@@ -622,10 +625,10 @@ export function registerSliceOneInboxJourneys(
       const fixture = await installInbox(page, (path, status) =>
         expectFailure(page, path, status),
       );
-      await start(page);
+      const workspace = await start(page);
       const reply = "Synthetic reply with attachment";
       await message(page).fill(reply);
-      await page.locator("#inbox-files").setInputFiles({
+      await workspace.locator("#inbox-files").setInputFiles({
         name: file.filename,
         mimeType: file.mime_type,
         buffer: Buffer.from("Attachment A"),
@@ -708,7 +711,7 @@ export function registerSliceOneInboxJourneys(
       await expect(page).toHaveURL(/\/app\?view=inbox$/u);
       await ticket(page).click();
       await expect(message(page)).toHaveValue(reply);
-      await expect(page.getByRole("heading", { name: first.title, exact: true })).toBeFocused();
+      await expect(tenantWorkspace(page).getByRole("heading", { name: first.title, exact: true })).toBeFocused();
       await preview(page, reply);
       await send(page).click();
       await expect(page.locator('[data-article-id="2"]')).toContainText(reply);
@@ -778,7 +781,7 @@ export function registerSliceOneInboxJourneys(
         ),
       );
     const heading = (page: Page, title: string) =>
-      page.getByRole("heading", { name: title, exact: true });
+      tenantWorkspace(page).getByRole("heading", { name: title, exact: true });
 
     test("keeps an unsent reply across a reload and clears it on send", async ({
       page,

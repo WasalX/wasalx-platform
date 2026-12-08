@@ -22,6 +22,7 @@ import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
 import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalForcedColors } from "./ui-regression.fixture";
+import { tenantWorkspace, waitForTenantView } from "./tenant-view-ready";
 
 const now = "2026-11-28T12:00:00.000Z";
 
@@ -887,13 +888,14 @@ export function registerTeamActionJourneys(
       );
       await teamTabs.getByRole("tab", { name: t("tenant.team.tabs.members") }).click();
       // The Members and Invitations panels keep the 16 px section gap.
-      const membersPanel = page.locator("section.panel").filter({
+      const workspace = tenantWorkspace(page);
+      const membersPanel = workspace.locator("section.panel").filter({
         has: page.getByRole("heading", {
           name: t("tenant.team.members.title"),
           exact: true,
         }),
       });
-      const invitations = page.locator("section.panel").filter({
+      const invitations = workspace.locator("section.panel").filter({
         has: page.getByRole("heading", {
           name: t("tenant.team.invitations.title"),
           exact: true,
@@ -905,7 +907,7 @@ export function registerTeamActionJourneys(
         Math.round((invitationsBox?.y ?? 0) - ((membersBox?.y ?? 0) + (membersBox?.height ?? 0))),
       ).toBe(16);
 
-      const membersHeading = page.getByRole("heading", {
+      const membersHeading = workspace.getByRole("heading", {
         name: t("tenant.team.members.title"),
         exact: true,
       });
@@ -1156,13 +1158,14 @@ export function registerTeamActionJourneys(
       }
 
       await open(page, "automation");
-      const ticketWorkflowsTab = page.getByRole("tab", {
+      const automation = await waitForTenantView(page, "automation");
+      const ticketWorkflowsTab = automation.getByRole("tab", {
         name: t("ticketEvent.workspace.tab"),
         exact: true,
       });
       await ticketWorkflowsTab.click();
       await expect(ticketWorkflowsTab).toHaveAttribute("aria-selected", "true");
-      const ticketWorkflows = page.locator("#bot-panel-ticket-events");
+      const ticketWorkflows = automation.locator("#bot-panel-ticket-events");
       await expect(ticketWorkflows).toBeVisible();
       await expect(
         ticketWorkflows.locator(".bot-version-list").getByRole("button", {

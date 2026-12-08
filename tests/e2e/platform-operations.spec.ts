@@ -546,7 +546,7 @@ test("a worker conflict followed by a failed reload shows no success notice", as
 
 // #771: the console layout, ids and sign-out read from computed values, never screenshots.
 async function verifyConsolePolish(page: Page) {
-  const main = page.getByRole("main");
+  const main = page.getByRole("main").and(page.locator("#platform-main"));
   const topbarGap = await main
     .locator(":scope > header")
     .evaluate((bar) => parseFloat(getComputedStyle(bar).columnGap) || 0);
@@ -678,7 +678,7 @@ async function verifyConsolePolish(page: Page) {
   await page.mouse.move(0, 0);
 
   // #1013: the hero heading uses the page-heading size; Arabic is never tracked.
-  const heading = page.getByRole("heading", {
+  const heading = main.getByRole("heading", {
     name: t("platform.hero.title"),
     exact: true,
   });
@@ -786,15 +786,17 @@ async function verifyStaleSuspension(
       caret: "hide",
       scale: "css",
     });
-  const main = page.getByRole("main");
+  const main = page.getByRole("main").and(page.locator("#platform-main"));
   const sidebar = page.getByRole("complementary");
   await expect(
     main.and(page.locator(`.theme-${theme} #platform-main`)),
   ).toBeVisible();
+  const heading = main.getByRole("heading", {
+    name: t("platform.hero.title"),
+    exact: true,
+  });
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-  await expect(
-    page.getByRole("heading", { name: t("platform.hero.title"), exact: true }),
-  ).toBeInViewport();
+  await expect(heading).toBeInViewport();
   const topbar = main.locator(":scope > header");
   await expectInterfaceFont(locale, {
     "theme button": page.getByRole("button", {
@@ -814,11 +816,7 @@ async function verifyStaleSuspension(
       .getByText(t("platform.boundary.title"), { exact: true })
       .locator("xpath=../../span"),
   });
-  await capture(
-    "platform-console",
-    page.getByRole("heading", { name: t("platform.hero.title"), exact: true }),
-    sidebar,
-  );
+  await capture("platform-console", heading, sidebar);
   await verifyConsolePolish(page);
 
   const tenant: TenantOperation = {

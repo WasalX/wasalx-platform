@@ -172,9 +172,9 @@ async function open(page: Page, view: string) {
   await page.goto(view === "overview" ? "/app" : `/app?view=${view}`);
   await expect(page.locator("html")).toHaveAttribute("lang", "ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-  await waitForTenantView(page, view);
+  const workspace = await waitForTenantView(page, view);
   const title = arabicMessages[titleKey[view]];
-  await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+  await expect(workspace.getByRole("heading", { level: 1, name: title })).toBeVisible();
   await expect(page).toHaveTitle(`${title} · WasalX`);
 }
 
@@ -329,7 +329,8 @@ test("Arabic data-service connections keep recovery and read-only states clear",
     await route.fulfill({ json: integrations });
   });
   await open(page, "connections");
-  const connections = page.locator("#main-content").getByRole("region", {
+  const workspace = await waitForTenantView(page, "connections");
+  const connections = workspace.getByRole("region", {
     name: arabicMessages["routing.integrations.title"],
     exact: true,
   });
@@ -356,11 +357,12 @@ test("Arabic data-service connections keep recovery and read-only states clear",
 (role === "tenant_admin" ? test : test.skip)("Arabic workflow canvas mirrors its steps and keeps tenant text and digits readable", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name === "tablet-820", "desktop and phone own this pass");
   await open(page, "automation");
+  const automation = await waitForTenantView(page, "automation");
   await expect(page.locator(".bot-version-list").getByRole("button", { name: /Customer care/u, pressed: true })).toBeVisible();
   // Tenant-written English keeps its punctuation inside the Arabic step summary.
   await expect(page.locator(".bot-flow-detail .bot-node-list p").first()).toContainText("⁨How can we help?⁩");
   await page.getByRole("button", { name: arabicMessages["bot.flows.new"], exact: true }).click();
-  await expect(page.getByRole("heading", { name: arabicMessages["bot.editor.title"], exact: true })).toBeFocused();
+  await expect(automation.getByRole("heading", { name: arabicMessages["bot.editor.title"], exact: true })).toBeFocused();
   const nodes = page.locator(".workflow-graph .react-flow__node");
   await expect(nodes.nth(1)).toBeAttached();
   // Steps flow right to left: inputs on the right, outputs on the left.
@@ -371,9 +373,10 @@ test("Arabic data-service connections keep recovery and read-only states clear",
   await expect(nodes.nth(0).locator(".workflow-output small").first()).toHaveAttribute("dir", "auto");
   // Hint numbers use the shared Arabic formatter.
   const number = (value: number) => formatNumber(value, "ar");
-  await expect(page.locator("#bot-keep-open-minutes-help")).toHaveText(arabicMessages["bot.keepOpen.minutesHelp"]!
+  const keepOpenHint = automation.locator("#bot-keep-open-minutes-help");
+  await expect(keepOpenHint).toHaveText(arabicMessages["bot.keepOpen.minutesHelp"]!
     .replace("{min}", number(1)).replace("{max}", number(1440)).replace("{default}", number(120)));
-  await expect(page.locator("#bot-keep-open-minutes-help")).not.toContainText(/[0-9]/u);
+  await expect(keepOpenHint).not.toContainText(/[0-9]/u);
   if (testInfo.project.name === "mobile-390") {
     // Phones open at a readable zoom and pan to the rest of the flow.
     await expect.poll(() => page.locator(".workflow-graph .react-flow__viewport").evaluate((element) =>

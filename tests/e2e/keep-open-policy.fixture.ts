@@ -1,6 +1,7 @@
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
+import { tenantWorkspace, waitForTenantView } from "./tenant-view-ready";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
 import { formatNumber } from "../../lib/i18n/format.ts";
@@ -23,13 +24,14 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
     await route.continue();
   });
   const ready = async () => {
-    await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+    await waitForTenantView(page, "automation");
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
     await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
     await page.getByRole("tab", { name: t("bot.tabs.flows"), exact: true }).click();
   };
-  const panel = page.locator("#bot-panel-flows");
-  const editor = page.locator("form.panel.bot-flow-editor:has(#bot-flow-editor-title)");
+  const workspace = tenantWorkspace(page);
+  const panel = workspace.locator("#bot-panel-flows");
+  const editor = workspace.locator("form.panel.bot-flow-editor:has(#bot-flow-editor-title)");
   const policy = editor.getByRole("group", { name: t("bot.keepOpen.title"), exact: true });
   const mode = policy.getByLabel(t("bot.keepOpen.mode"));
   const pause = policy.getByLabel(t("bot.keepOpen.minutes"));

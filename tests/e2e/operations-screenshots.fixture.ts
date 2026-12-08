@@ -3,6 +3,7 @@ import { getMessages } from "../../lib/i18n/messages";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
+import { tenantWorkspace, waitForTenantView } from "./tenant-view-ready";
 
 // Status badges keep their dot on the label's line in every slot.
 async function expectInlineBadgeDots(page: Page) {
@@ -57,7 +58,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
   const deliveryRow = (page: Page) =>
     page.getByRole("row", { name: /Riyadh · Last mile/u });
   const routingEditor = (page: Page) =>
-    page.getByRole("heading", {
+    tenantWorkspace(page).getByRole("heading", {
       name: messages["routing.editor.title"],
       exact: true,
     });
@@ -67,7 +68,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
       view: "automation",
       state: "edit",
       listReady: (page: Page) =>
-        page
+        tenantWorkspace(page)
           .locator("#bot-panel-flows .bot-version-list")
           .getByRole("button", { name: /Customer care/u, pressed: true }),
       open: (page: Page) =>
@@ -78,7 +79,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
       detailReady: (page: Page) =>
         page.getByLabel(messages["bot.canvas.minimap"], { exact: true }),
       editorHeading: (page: Page) =>
-        page.getByRole("heading", {
+        tenantWorkspace(page).getByRole("heading", {
           name: messages["bot.editor.title"],
           exact: true,
         }),
@@ -134,6 +135,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
         const application = page.locator('[data-application-ready="true"]');
         await page.goto(`/app?view=${screen.view}`);
         await expect(application).toHaveAttribute("data-locale", locale);
+        await waitForTenantView(page, screen.view);
         if (theme === "light") {
           await page
             .getByRole("button", {

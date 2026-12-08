@@ -3,6 +3,7 @@ import { expect, type Locator, type Page, type TestInfo } from "@playwright/test
 import { getMessages } from "../../lib/i18n/messages";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
+import { tenantWorkspace } from "./tenant-view-ready";
 
 // Whether each element is set in the mono font.
 const usesMono = (target: Locator) =>
@@ -37,11 +38,12 @@ export async function captureTenantDesign(
   open: (page: Page, view: string) => Promise<void>,
 ) {
   const messages = getMessages(locale);
+  const workspace = tenantWorkspace(page);
   const groupName = "Riyadh \u00b7 Last mile";
   const pausedGroupName = "VIP customers";
   const pausedRow = page.getByRole("row").filter({ has: page.getByText(pausedGroupName, { exact: true }) });
   const ready = {
-    inbox: page.getByRole("heading", {
+    inbox: workspace.getByRole("heading", {
       name: messages["inbox.empty"],
       exact: true,
     }),
@@ -304,7 +306,7 @@ export async function captureTenantDesign(
       const screen = view === "overview" ? "shell" : view;
       await capture(
         `tenant-${screen}`,
-        view === "overview" ? page.locator("#main-content h1") : ready[view],
+        view === "overview" ? workspace.locator("h1") : ready[view],
       );
       if (view === "groups" && testInfo.project.name === "mobile-390") {
         await capture("tenant-groups-paused", pausedRow, [
@@ -385,7 +387,7 @@ export async function captureTenantDesign(
         await capture(
           "tenant-shell-collapsed-rail",
           page.locator(".sidebar"),
-          [page.locator("#main-content h1")],
+          [workspace.locator("h1")],
           "tablet-820",
         );
         await page.setViewportSize(desktopViewport);

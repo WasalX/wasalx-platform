@@ -1,5 +1,5 @@
 import { pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
-import { waitForTenantView } from "./tenant-view-ready";
+import { tenantWorkspace, waitForTenantView } from "./tenant-view-ready";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { auditWorkspaceJourney, registerAuditPagingJourney } from "./audit-workspace.fixture";
 import { consumeExpectedPrivacyResponse, registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
@@ -331,8 +331,8 @@ test.afterEach(async ({ page }) => {
 
 async function open(page: Page, view = "overview") {
   await page.goto(view === "overview" ? "/app" : `/app?view=${view}`);
-  await expect(page.getByRole("heading", { level: 1, name: titles[view] })).toBeVisible();
-  await waitForTenantView(page, view);
+  const workspace = await waitForTenantView(page, view);
+  await expect(workspace.getByRole("heading", { level: 1, name: titles[view] })).toBeVisible();
   await expect(page).toHaveTitle(`${titles[view]} · WasalX`);
 }
 
@@ -441,7 +441,8 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   for (const name of navigationByRole[role]) {
     const view = viewForNavigation[name];
     await navigationLink(page, name).click();
-    await expect(page.getByRole("heading", { level: 1, name: titles[view] })).toBeVisible();
+    const workspace = await waitForTenantView(page, view);
+    await expect(workspace.getByRole("heading", { level: 1, name: titles[view] })).toBeVisible();
     await expect(page).toHaveTitle(`${titles[view]} · WasalX`);
     await expect(page).toHaveURL(view === "overview" ? /^http:\/\/localhost:\d+\/app\/?$/u : new RegExp(`[?&]view=${view}(?:&|$)`, "u"));
   }
@@ -481,7 +482,8 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await navigationLink(page, "Connections").click();
   await navigationLink(page, "Groups").click();
   await page.goBack();
-  await expect(page.getByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
+  const connections = await waitForTenantView(page, "connections");
+  await expect(connections.getByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
   await expect(page).toHaveTitle("Connections · WasalX");
 
   const themeButton = page.getByRole("button", { name: /Switch to (light|dark) theme/u });
@@ -500,8 +502,8 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await page.keyboard.type("ops/line");
   await expect(connectionSearch).toHaveValue("ops/line");
   await connectionSearch.fill("");
-  await expect(page.getByRole("heading", { level: 2, name: "Messaging connections" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "Data services" })).toBeVisible();
+  await expect(connections.getByRole("heading", { level: 2, name: "Messaging connections" })).toBeVisible();
+  await expect(connections.getByRole("heading", { level: 2, name: "Data services" })).toBeVisible();
   await page
     .getByRole("combobox", { name: "Filter connections by state", exact: true })
     .selectOption("ACTION_REQUIRED");
@@ -536,7 +538,8 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(quickJumpOptions.first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   await expect(quickJumpDialog).toHaveCount(0);
-  await expect(page.getByRole("heading", { level: 1, name: titles.groups })).toBeVisible();
+  const groups = await waitForTenantView(page, "groups");
+  await expect(groups.getByRole("heading", { level: 1, name: titles.groups })).toBeVisible();
   await expect(page).toHaveURL(/[?&]view=groups(?:&|$)/u);
 });
 
@@ -898,7 +901,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
   await assertTargets(".bot-starter select", 48);
   await assertTargets(".bot-automation .button.small", 48);
   await page.getByRole("button", { name: "New flow", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Flow draft" })).toBeVisible();
+  await expect(tenantWorkspace(page).getByRole("heading", { name: "Flow draft" })).toBeVisible();
   await assertTargets(".bot-automation .button.small", 48);
   await assertTargets(".workflow-graph .react-flow__controls-button", 48, 44);
   await page.getByRole("button", { name: "Close editor", exact: true }).click();
@@ -931,7 +934,9 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   }
   await expect(primary.getByRole("link")).toHaveCount(navigationByRole[role].length);
   await navigationLink(page, target).click();
-  await expect(page.getByRole("heading", { level: 1, name: titles[viewForNavigation[target]] })).toBeVisible();
+  const activeView = viewForNavigation[target];
+  const workspace = await waitForTenantView(page, activeView);
+  await expect(workspace.getByRole("heading", { level: 1, name: titles[activeView] })).toBeVisible();
 
   const geometry = await page.evaluate(() => ({
     viewport: window.innerWidth,
@@ -959,9 +964,10 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
         await route.fulfill({ json: { items: [], next_cursor: null } });
       });
       await inbox.click();
-      await expect(page.getByRole("heading", { level: 1, name: titles.inbox })).toBeVisible();
+      const inboxWorkspace = await waitForTenantView(page, "inbox");
+      await expect(inboxWorkspace.getByRole("heading", { level: 1, name: titles.inbox })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "Conversation workspace" })).toBeVisible();
-      await expect(page.getByRole("heading", { name: "No conversations here" })).toBeVisible();
+      await expect(inboxWorkspace.getByRole("heading", { name: "No conversations here" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport);
     }
   } else {
@@ -988,7 +994,8 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await expect(loading.getByRole("status")).not.toHaveAttribute("aria-busy");
   await expect(loading.locator('[aria-hidden="true"]')).toHaveCount(3);
   releaseCatalog();
-  await expect(page.getByRole("heading", { level: 1, name: "Workflows" })).toBeVisible();
+  const automation = await waitForTenantView(page, "automation");
+  await expect(automation.getByRole("heading", { level: 1, name: "Workflows" })).toBeVisible();
 
   await open(page, "deliveries");
   await verifyDeliveryTimelineKeyboardScroll(page, testInfo, "en");
@@ -1012,6 +1019,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await route.fulfill({ json: { bindings: [], groups: [], members: [] } });
   });
   await open(page, "automation");
+  const automation = await waitForTenantView(page, "automation");
   const canWrite = ["tenant_owner", "tenant_admin"].includes(role);
 
   await expect(page.getByRole("region", { name: "Workflow summary" })).toContainText("active flows");
@@ -1023,11 +1031,11 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await flowsTab.press("ArrowRight");
   await expect(ticketWorkflowsTab).toBeFocused();
   await expect(ticketWorkflowsTab).toHaveAttribute("aria-selected","true");
-  await expect(page.locator("#bot-panel-ticket-events")).toBeVisible();
+  await expect(automation.locator("#bot-panel-ticket-events")).toBeVisible();
   await ticketWorkflowsTab.press("ArrowRight");
   await expect(conversationsTab).toBeFocused();
   await expect(conversationsTab).toHaveAttribute("aria-selected","true");
-  await expect(page.getByRole("heading",{name:"Direct conversations"})).toBeVisible();
+  await expect(automation.getByRole("heading", { name: "Direct conversations" })).toBeVisible();
   const humanConversation=page.getByRole("article").filter({hasText:/Support case.*#10421/u});
   const unknownConversation=page.getByRole("article").filter({hasText:/Support case.*#10422/u});
   await expect(humanConversation).toBeVisible();
@@ -1075,12 +1083,12 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await conversationsTab.press("ArrowLeft");
   await expect(ticketWorkflowsTab).toBeFocused();
   await expect(ticketWorkflowsTab).toHaveAttribute("aria-selected","true");
-  await expect(page.locator("#bot-panel-ticket-events")).toBeVisible();
+  await expect(automation.locator("#bot-panel-ticket-events")).toBeVisible();
   await ticketWorkflowsTab.press("ArrowLeft");
   await expect(flowsTab).toBeFocused();
   await expect(flowsTab).toHaveAttribute("aria-selected","true");
-  await expect(page.locator("#bot-panel-ticket-events")).toBeHidden();
-  await expect(page.getByRole("heading", { name: /Customer care · version 1/u })).toBeVisible();
+  await expect(automation.locator("#bot-panel-ticket-events")).toBeHidden();
+  await expect(automation.getByRole("heading", { name: /Customer care · version 1/u })).toBeVisible();
   await expect(page.getByText("Linked-device connection")).toBeVisible();
   if(canWrite){
     if(testInfo.project.name==="desktop"){
@@ -1136,7 +1144,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     }
     const newFlowButton = page.getByRole("button",{name:"New flow"});
     await newFlowButton.click();
-    await expect(page.getByRole("heading",{name:"Flow draft"})).toBeFocused();
+    await expect(automation.getByRole("heading", { name: "Flow draft" })).toBeFocused();
     await expect(page.getByLabel("Flow definition")).toHaveCount(0);
     const workflowCanvas = page.getByRole("region", { name: "Interactive workflow graph" });
     await expect(workflowCanvas).toBeVisible();
@@ -1215,17 +1223,19 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   }
 
   await page.getByRole("tab", { name: "Numbers & handoff" }).click();
-  await expect(page.getByRole("heading", { name: "Assigned numbers" })).toBeVisible();
+  await expect(automation.getByRole("heading", { name: "Assigned numbers" })).toBeVisible();
   await expect(page.getByText("Support team: Riyadh Operations")).toBeVisible();
 
   await navigateFromSidebar(page, "Plugins", testInfo.project.name);
-  await expect(page.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Plugin catalog" })).toBeVisible();
+  const plugins = await waitForTenantView(page, "plugins");
+  await expect(plugins.getByRole("heading", { level: 1, name: "Plugins" })).toBeVisible();
+  await expect(plugins.getByRole("heading", { name: "Plugin catalog" })).toBeVisible();
   await expect(page.getByText("Create Notion case")).toBeVisible();
 
   await navigateFromSidebar(page, "Client routing", testInfo.project.name);
-  await expect(page.getByRole("heading", { level: 1, name: "Client routing" })).toBeVisible();
-  await expect(page.getByRole("heading",{name:"Configuration sources"})).toBeVisible();
+  const routing = await waitForTenantView(page, "routing");
+  await expect(routing.getByRole("heading", { level: 1, name: "Client routing" })).toBeVisible();
+  await expect(routing.getByRole("heading", { name: "Configuration sources" })).toBeVisible();
   await expect(page.getByText("Notion client directory",{exact:true})).toBeVisible();
   await expect(page.getByText("Last complete pull",{exact:true})).toBeVisible();
   await expect(page.getByText("Version 8",{exact:true})).toBeVisible();
@@ -1241,7 +1251,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await expect(page.locator(".routing-result")).toContainText("Matched Acme Logistics");
   if(canWrite&&testInfo.project.name==="desktop"){
     await page.getByRole("button",{name:"New draft"}).click();
-    await expect(page.getByRole("heading",{name:"Create routing draft"})).toBeFocused();
+    await expect(tenantWorkspace(page).getByRole("heading", { name: "Create routing draft" })).toBeFocused();
     await expect(page.getByRole("group",{name:"Configuration sources"})).toBeVisible();
     await expect(page.getByRole("group",{name:"Clients and ownership"})).toBeVisible();
     await expect(page.getByRole("combobox", { name: "Connector", exact: true }).first()).toHaveValue("MANUAL");
@@ -1329,9 +1339,10 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       await discardActionChanges.getByRole("button", { name: "Discard changes" }).click();
       await expect(page.getByRole("heading", { name: "Configure action" })).toHaveCount(0);
       await navigateFromSidebar(page, "Workflows", testInfo.project.name);
+      const automation = await waitForTenantView(page, "automation");
       await page.getByRole("tab", { name: "Numbers & handoff" }).click();
-      await expect(page.locator("#bot-assignment-zammad")).toHaveValue("2");
-      await expect(page.locator("#bot-assignment-zammad option:checked")).toHaveText("Riyadh Operations");
+      await expect(automation.locator("#bot-assignment-zammad")).toHaveValue("2");
+      await expect(automation.locator("#bot-assignment-zammad option:checked")).toHaveText("Riyadh Operations");
       await page.getByRole("button", { name: "Pause" }).click();
       const pauseDialog = page.getByRole("dialog", { name: /^Pause ·/u });
       await expect(pauseDialog.getByRole("heading", { name: /^Pause ·/u })).toBeVisible();
@@ -1381,7 +1392,8 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   test.skip(testInfo.project.name !== "mobile-390");
   await open(page);
   await navigateFromSidebar(page, "Connections", testInfo.project.name);
-  await expect(page.getByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
+  const connections = await waitForTenantView(page, "connections");
+  await expect(connections.getByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
 
   await expect(
     page.locator(".topbar").getByRole("button", { name: "Connect number" }),
@@ -1573,16 +1585,17 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
 
   await page.keyboard.press("Escape");
   await open(page, "settings");
+  const settings = await waitForTenantView(page, "settings");
   await page.getByRole("tab", { name: "Group history" }).click();
-  await expect(page.getByRole("heading", { name: "Group history defaults" })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Group history defaults" })).toBeVisible();
   await expect(page.getByText("Messages received before capture is enabled are not imported or presented as history.")).toBeVisible();
   await expect(page.getByLabel("Default retention in days")).toHaveValue("90");
   await expectAxeClean(page);
   await page.getByRole("button", { name: "العربية" }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "ar");
-  await expect(page.getByRole("heading", { name: "إعدادات سجل المجموعات" })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "إعدادات سجل المجموعات" })).toBeVisible();
   await page.getByRole("button", { name: "English" }).click();
-  await expect(page.getByRole("heading", { name: "Group history defaults" })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Group history defaults" })).toBeVisible();
 });
 
 (role === "tenant_owner" ? test : test.skip)("owner inspects delivery receipts and bounded review evidence", async ({ page }, testInfo) => {
@@ -1771,8 +1784,8 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   });
 
   await page.goto("/app?view=cases&ticket=10382");
-  await waitForTenantView(page, "cases");
-  await expect(page.getByRole("heading", { level: 1, name: "Cases" })).toBeVisible();
+  const cases = await waitForTenantView(page, "cases");
+  await expect(cases.getByRole("heading", { level: 1, name: "Cases" })).toBeVisible();
   await expect(page.getByLabel("Search linked cases")).toHaveValue("10382");
   await expect(page.getByRole("status")).toContainText(/showing the link for support case.*#10382/iu);
   await expect(page.getByRole("row", { name: /1234567890.*10382/u })).toBeVisible();
@@ -1792,7 +1805,8 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await open(page, "deliveries");
   await page.getByRole("button", { name: "Open case #10382" }).click();
   await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
-  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
+  const inbox = await waitForTenantView(page, "inbox");
+  await expect(inbox.getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
   await expect(page.locator('[data-article-id="9082"]')).toContainText(selectedArticle.body);
   expect(inboxReads).toEqual(expect.arrayContaining([
     { operation: "LIST", input: { ticket_number: "10382", limit: 1 } },
@@ -1802,10 +1816,12 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expectAxeClean(page);
   await page.goBack();
   await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$)/u);
-  await expect(page.getByRole("heading", { level: 1, name: "Message delivery" })).toBeVisible();
+  const deliveries = await waitForTenantView(page, "deliveries");
+  await expect(deliveries.getByRole("heading", { level: 1, name: "Message delivery" })).toBeVisible();
   await page.goForward();
   await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
-  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
+  await waitForTenantView(page, "inbox");
+  await expect(inbox.getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
   await expect(page.locator('[data-article-id="9082"]')).toContainText(selectedArticle.body);
 
   await page.goto("/app?view=deliveries&delivery=16000000-0000-4000-8000-000000000003");
@@ -1870,7 +1886,8 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await leave.accept();
   await leaveClick;
   await expect(page).toHaveURL(/\/app$/u);
-  await expect(page.getByRole("heading", { level: 1, name: "Operational overview" })).toBeVisible();
+  const overview = await waitForTenantView(page, "overview");
+  await expect(overview.getByRole("heading", { level: 1, name: "Operational overview" })).toBeVisible();
 });
 
 (role === "tenant_owner" ? test : test.skip)("owner completes team, support, privacy, and audit governance workflows", async ({ page }, testInfo) => {
@@ -1894,12 +1911,13 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await supportDialog.getByRole("button", { name: "Close support access" }).click();
 
   await open(page, "settings");
+  const settings = await waitForTenantView(page, "settings");
   await page.getByRole("tab", { name: "Privacy & retention" }).click();
-  await expect(page.getByRole("heading", { name: "Retention and deletion policy" })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Retention and deletion policy" })).toBeVisible();
   await page.getByRole("button", { name: "العربية" }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "ar");
   await page.getByRole("button", { name: "English" }).click();
-  await expect(page.getByRole("heading", { name: "Retention and deletion policy" })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Retention and deletion policy" })).toBeVisible();
   await page.getByRole("button", { name: "Request export" }).click();
   const exportDialog = page.getByRole("dialog", { name: "Request export" });
   await exportDialog.getByLabel("Exact scope value").fill("ABC1234567");
@@ -1955,8 +1973,9 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expect(page.getByText("Read-only access")).toBeVisible();
   await page.evaluate(() => window.sessionStorage.setItem("wasalx:settings-section", "privacy"));
   await open(page, "settings");
+  const settings = await waitForTenantView(page, "settings");
   await expect(page.getByRole("tab", { name: "Privacy & retention" })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Workspace profile" })).toBeVisible();
+  await expect(settings.getByRole("heading", { name: "Workspace profile" })).toBeVisible();
   await expect(page.getByText("Read-only policy view")).toBeVisible();
 });
 
@@ -1969,7 +1988,8 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await open(page, "groups");
   await expect(page.getByRole("button", { name: "View Riyadh · Last mile" })).toBeVisible();
   await page.goto("/app?view=settings");
-  await expect(page.getByRole("heading", { level: 1, name: "Operational overview" })).toBeVisible();
+  const overview = await waitForTenantView(page, "overview");
+  await expect(overview.getByRole("heading", { level: 1, name: "Operational overview" })).toBeVisible();
   await expect(page).toHaveURL(/^http:\/\/localhost:\d+\/app\/?$/u);
 });
 
@@ -2035,11 +2055,12 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
     await route.continue();
   });
   await open(page, "support");
+  const support = await waitForTenantView(page, "support");
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("Support requests unavailable");
   await expect(alert).toContainText("temporarily unavailable");
   await alert.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByRole("heading", { name: "Access requests" })).toBeVisible();
+  await expect(support.getByRole("heading", { name: "Access requests" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Review" }).first()).toBeVisible();
 });
 

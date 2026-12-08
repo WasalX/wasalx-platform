@@ -2,6 +2,7 @@ import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
+import { waitForTenantView } from "./tenant-view-ready";
 import { languageTag } from "../../lib/i18n/locales";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
@@ -103,8 +104,9 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
     expect(requests).toEqual([]);
     return;
   }
-  await expect(page.getByRole("heading", { level: 1, name: copy["tenant.title.audit"], exact: true })).toBeVisible();
-  const heading = page.getByRole("heading", { level: 1, name: copy["tenant.title.audit"], exact: true });
+  const workspace = await waitForTenantView(page, "audit");
+  const heading = workspace.getByRole("heading", { level: 1, name: copy["tenant.title.audit"], exact: true });
+  await expect(heading).toBeVisible();
   await page.getByRole("combobox", { name: copy["tenant.audit.scope.label"] }).selectOption("include");
   const entries = page.locator(".audit-row");
   await expect(entries).toContainText(actions.map(([, key]) => copy[`tenant.audit.action.${key}`]));

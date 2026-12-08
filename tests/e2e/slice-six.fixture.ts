@@ -935,8 +935,9 @@ export function registerSliceSixJourneys(
           exact: true,
         })
         .click();
-      const name = page.locator("#workspace-name");
-      const slug = page.locator("#workspace-slug");
+      const settings = await waitForTenantView(page, "settings");
+      const name = settings.locator("#workspace-name");
+      const slug = settings.locator("#workspace-slug");
       const save = page.getByRole("tabpanel").getByRole("button", {
         name: t("tenant.settings.actions.save"),
         exact: true,
@@ -964,7 +965,7 @@ export function registerSliceSixJourneys(
           exact: true,
         })
         .click();
-      await page.locator("#session-timeout").fill("14");
+      await settings.locator("#session-timeout").fill("14");
       await expect(
         page.getByText(t("tenant.settings.validation.session"), {
           exact: true,
@@ -1050,13 +1051,14 @@ export function registerSliceSixJourneys(
           : [1, 3650];
       try {
         await open(page, "settings");
+        const settings = await waitForTenantView(page, "settings");
         await page
           .getByRole("tab", {
             name: t("tenant.settings.sections.groupHistory"),
             exact: true,
           })
           .click();
-        const retention = page.locator("#group-history-default-retention");
+        const retention = settings.locator("#group-history-default-retention");
         const save = page.getByRole("tabpanel").getByRole("button", {
           name: t("tenant.settings.actions.save"),
           exact: true,

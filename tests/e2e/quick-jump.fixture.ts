@@ -202,9 +202,9 @@ export function registerQuickJumpJourneys(
       await expect(page).toHaveURL(
         new RegExp(`[?&]view=${target}(?:&|$)`, "u"),
       );
-      await waitForTenantView(page, target);
+      const workspace = await waitForTenantView(page, target);
       await expect(
-        page.getByRole("heading", { level: 1, name: viewTitle(target) }),
+        workspace.getByRole("heading", { level: 1, name: viewTitle(target) }),
       ).toBeVisible();
     },
   );
@@ -271,9 +271,9 @@ export function registerQuickJumpJourneys(
       await page.keyboard.press("Home");
       await page.keyboard.press("Enter");
       await expect(dialog(page)).toHaveCount(0);
-      await waitForTenantView(page, "overview");
+      const overview = await waitForTenantView(page, "overview");
       await expect(
-        page.getByRole("heading", { level: 1, name: viewTitle("overview") }),
+        overview.getByRole("heading", { level: 1, name: viewTitle("overview") }),
       ).toBeVisible();
       await expect(page).not.toHaveURL(/[?&]view=connections(?:&|$)/u);
     },
@@ -342,9 +342,9 @@ export function registerQuickJumpJourneys(
       );
       await page.keyboard.press("Enter");
       await expect(dialog(page)).toHaveCount(0);
-      await waitForTenantView(page, "settings");
+      const settings = await waitForTenantView(page, "settings");
       await expect(
-        page.getByRole("heading", { level: 1, name: viewTitle("settings") }),
+        settings.getByRole("heading", { level: 1, name: viewTitle("settings") }),
       ).toBeVisible();
     },
   );

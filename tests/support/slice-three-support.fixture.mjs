@@ -57,8 +57,9 @@ export async function assertSignedSupportJourneys(
             ]);
             const page = await context.newPage();
             await page.goto(origin + "/platform");
+            const main = page.getByRole("main").and(page.locator("#platform-main"));
             await expect(
-              page.getByRole("heading", { name: copy("platform.hero.title") }),
+              main.getByRole("heading", { name: copy("platform.hero.title") }),
             ).toBeVisible();
             const { value: operator } = await storedSession(
               context,

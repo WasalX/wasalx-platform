@@ -14,6 +14,8 @@ These results are simulated-provider evidence. For a change, verify the affected
 
 For tenant workspace journeys, `waitForTenantView` waits for the access-verified, hydrated shell and the requested primary view to commit, then returns the active workspace locator. Scope primary-view controls to that locator so hidden streaming copies under `body` cannot match. Use role and accessible name where available. Sections that load independently expose their own loading and enabled states.
 
+For locator definitions shared across navigations, `tenantWorkspace` uses the same shell scope. Wait for the specific view before interacting with its controls. In the platform console, scope workspace headings to the accessible `main` landmark with ID `platform-main`.
+
 Take each viewport screenshot in `tests/e2e/` with [`captureViewport`](../tests/e2e/viewport-capture.ts). It scrolls to the frame's subject and asserts that the subject and the details the frame exists to show are in the viewport, so a frame that misses its subject fails. Full-page and element screenshots contain their subject and use `screenshot` directly. The [browser readiness guard](../tests/browser-readiness.test.mjs) rejects any other viewport `page.screenshot()`.
 
 For control API actions with canonical UUID fingerprints, keep the same idempotency key when retrying with a different spelling of the same UUID. A legacy receipt that used a mixed-case fingerprint can still be recovered using its original spelling.

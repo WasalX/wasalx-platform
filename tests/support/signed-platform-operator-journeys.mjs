@@ -254,7 +254,8 @@ export async function assertSignedOperatorBoundary(
             { name: "wasalx_locale", value: locale, url: portalOrigin },
           ]);
           await page.goto(portalOrigin + "/platform");
-          const consoleTitle = page.getByRole("heading", {
+          const main = page.getByRole("main").and(page.locator("#platform-main"));
+          const consoleTitle = main.getByRole("heading", {
             name: copy["platform.hero.title"],
             exact: true,
           });
