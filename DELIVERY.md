@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r52.
+Follows engineering standard r53.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 
@@ -84,14 +84,14 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | [Zammad compatibility](.github/workflows/zammad-compatibility.yml) | `compatibility` | 3 | Runs the browser and native Rails shards. |
 | Zammad compatibility | `source-checks` | 3 | Runs the image contracts and pinned add-on sidebar harness. |
 | Zammad compatibility | `database-upgrade` | 3 | Rehearses the database upgrade and pre-upgrade restore with the previous published image, after the source checks. |
-| [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal twice, fails if the client output differs, and tests its HTTP rendering, `/app` JS bundle budget and security headers in its own run for each main SHA, never cancelled. |
-| Main fast guard | `typecheck` | 2 | Builds the services and runs the TypeScript checks in its own run for each main SHA, never cancelled. |
+| [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal twice, fails if the client output differs, and tests its HTTP rendering, `/app` JS bundle budget and security headers in its own run for each main SHA; a newer push never cancels it. |
+| Main fast guard | `typecheck` | 2 | Builds the services and runs the TypeScript checks in its own run for each main SHA; a newer push never cancels it. |
 
 ### Revert-first red main runbook
 
-1. If Tier 2 or Tier 3 fails on `main`, Delivery records the failing job, test, run, and SHA. Bisect from the last green run; every main SHA has its own Tier 2 run.
+1. If Tier 2 or Tier 3 fails on `main`, Delivery records the failing job, test, run, and SHA. Runs for different SHAs can finish out of order, so the most recent green run may belong to a newer commit. Bisect from the newest ancestor of the failing SHA that passed the failing check, and reproduce that check on each candidate commit that has no result for it.
 2. Open a revert PR through Tier 1 and aim to land it within 15 minutes.
-3. File a bug with the failing run and route it to the owning lead. Verify the affected tier is green on reverted `main`, then land the forward fix with regression coverage.
+3. File a bug with the failing run and route it to the owning lead. Verify the failing check is green in the revert commit's own run, not in whichever run finished last, then land the forward fix with regression coverage.
 
 ### Source checks
 

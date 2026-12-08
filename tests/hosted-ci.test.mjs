@@ -171,7 +171,7 @@ test("CodeQL covers main pushes and Tier 3 within its measured budget", async ()
   assert.equal(analyze["timeout-minutes"], Math.ceil(codeql.p95_minutes * 1.25));
 });
 
-test("workflow concurrency supersedes prior PR runs and never cancels a main fast guard", async () => {
+test("workflow concurrency supersedes prior PR runs and a newer main push never cancels the fast guard", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const pullRequestWorkflows = [];
