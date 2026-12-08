@@ -1572,6 +1572,70 @@ phase registry-stage 12m bash -c '
   assert.doesNotMatch(result.stdout + result.stderr, /fixture-private-value|private captured input/u);
 });
 
+test("nightly stage deadline names the admission step and keeps a redacted stderr tail", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "nightly-deadline-diagnostic-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "held.env"), "WAHA_API_KEY=fixture-env-secret-value\n");
+  const script = await read("scripts/release/installer-nightly.sh");
+  const phase = script.match(/^phase\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  const failure = script.match(/^failure\(\) \{\n[\s\S]*?^\}/mu)?.[0];
+  assert.ok(phase && failure, "nightly stage reporting is missing");
+  const result = runWorkflowScript(`
+work=$FIXTURE_WORK
+diagnostics=$work
+full_env=$work/full.env
+held_env=$work/held.env
+${failure}
+${phase}
+phase held-admission 4m bash -c '
+  echo "private captured input"
+  echo "hosted admission step=image:portal started at=0ms" >&2
+  echo "hosted admission step=image:zammad started at=91000ms" >&2
+  echo "docker: pull refused password=$FIXTURE_VALUE" >&2
+  echo "compose: api key fixture-env-secret-value rejected" >&2
+  exit 124
+'
+`, { FIXTURE_WORK: directory.replaceAll("\\", "/"), FIXTURE_VALUE: "fixture-private-value" }, repository);
+  assert.equal(result.status, 124, result.error?.message ?? result.stderr);
+  assert.ok(result.stderr.includes("command=bash (held-admission) exit=124 reason=stage exceeded its 4m deadline "
+    + "(hosted admission step=image:zammad started at=91000ms)"), result.stderr);
+  assert.equal(await readFile(join(directory, "installer.log"), "utf8"),
+    "hosted admission step=image:portal started at=0ms\nhosted admission step=image:zammad started at=91000ms\n");
+  const tail = await readFile(join(directory, "held-admission-deadline.log"), "utf8");
+  assert.equal(tail, [
+    "hosted admission step=image:portal started at=0ms",
+    "hosted admission step=image:zammad started at=91000ms",
+    "docker: pull refused password=[redacted]",
+    "compose: api key [redacted] rejected",
+    "",
+  ].join("\n"));
+  assert.doesNotMatch(result.stdout + result.stderr + tail, /fixture-private-value|fixture-env-secret-value|private captured input/u);
+});
+
+test("nightly stage deadlines follow their measured limits", async () => {
+  const script = await read("scripts/release/installer-nightly.sh");
+  const { nightly_install_stages: stages } = JSON.parse(await read(".github/ci-timings.json"));
+  assert.equal(stages.workflow, ".github/workflows/nightly-install.yml");
+  const names = Object.keys(stages).filter(key => !["measured_at", "workflow", "basis"].includes(key));
+  assert.ok(names.length > 0);
+  for (const name of names) {
+    const { samples, timeout_evidence: evidence } = stages[name];
+    const rows = Object.entries(samples).map(([run, row]) => ({ run: Number(run), ...row }));
+    assert.equal(rows.length, evidence.runs, name);
+    const successes = rows.filter(row => row.exit === undefined).map(row => row.seconds).sort((a, b) => a - b);
+    assert.equal(evidence.p95_seconds, successes[Math.ceil(successes.length * 0.95) - 1], name);
+    const slowest = rows.filter(row => row.exit === undefined).reduce((a, b) => b.seconds > a.seconds ? b : a);
+    assert.deepEqual(evidence.max_success, { run: slowest.run, job: slowest.job, seconds: slowest.seconds }, name);
+    const cutoffs = rows.filter(row => row.exit === 124);
+    if (evidence.cutoff) {
+      assert.deepEqual(cutoffs.map(({ run, job, seconds }) => ({ run, job, seconds })),
+        [{ ...evidence.cutoff, seconds: evidence.old_limit_minutes * 60 }], name);
+    } else assert.equal(cutoffs.length, 0, name);
+    const limits = [...script.matchAll(new RegExp(`^\\s*phase ${name} (\\d+)m `, "gmu"))].map(match => Number(match[1]));
+    assert.deepEqual(limits, [timeoutFromRunEvidence(stages[name])], name);
+  }
+});
+
 test("nightly installer uses the active full Compose mirror without a second digest pin", async () => {
   const full = parse(await read("compose.full.yaml"), { logLevel: "silent" });
   const nightly = parse(await read("scripts/release/installer-nightly.compose.yaml"), { logLevel: "silent" });

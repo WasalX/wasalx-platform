@@ -119,6 +119,7 @@ export async function verifyHostedImages(context, { verifyOnly = false } = {}) {
     const images = [], references = [];
     let verified = 0;
     for (const image of context.plan) {
+      context.progress?.(`image:${image.id}`);
       const row = inventory.images[image.id];
       assert.ok(row, "candidate missing from hosted inventory");
       const seals = {};
