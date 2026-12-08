@@ -748,7 +748,7 @@ export function registerSliceOneInboxJourneys(
 
       // The Inbox loads on demand; its CSS module must style the server HTML (#1464).
       await gotoWithClientChunksHeld(page, `/app?view=inbox&ticket=${older.number}`, async () => {
-        const layout = page.locator("#main-content div[data-selected]");
+        const layout = page.locator("#main-content div[data-selected]:visible");
         await expect(layout).toBeVisible();
         const style = await layout.evaluate((node) => { const css = getComputedStyle(node); return { border: `${css.borderTopStyle} ${css.borderTopWidth}`, radius: css.borderTopLeftRadius }; });
         expect(style.border).toBe("solid 1px");
