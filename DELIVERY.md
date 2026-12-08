@@ -41,7 +41,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | CI | `seed-caches` | 3 | Warms tool and build caches on the six-hour schedule and maintenance dispatches. |
 | CI | `seed-zammad-cache` | 3 | Warms pinned Zammad image layers on the maintenance cadence. |
 | CI | `integration` | 3 | Runs all PostgreSQL suites across four shards. |
-| CI | `portal-http` | 1 | Builds the portal and checks its HTTP rendering, `/app` JS bundle budget, and security headers when selected on PRs. |
+| CI | `portal-http` | 1 | Builds the portal twice, fails if the client output differs, and checks its HTTP rendering, `/app` JS bundle budget, and security headers when selected on PRs. |
 | CI | `portal-browser-build` | 3 | Builds the portal artifact used by browser jobs. |
 | CI | `portal-integration` | 3 | Exercises the built portal, signed sessions and platform flows. |
 | CI | `application-e2e` | 3 | Covers operator journeys across Chromium roles and locales. |
@@ -81,7 +81,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | [Zammad compatibility](.github/workflows/zammad-compatibility.yml) | `compatibility` | 3 | Runs the browser and native Rails shards. |
 | Zammad compatibility | `source-checks` | 3 | Runs the image contracts and pinned add-on sidebar harness. |
 | Zammad compatibility | `database-upgrade` | 3 | Rehearses the database upgrade and pre-upgrade restore with the previous published image, after the source checks. |
-| [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal and tests its HTTP rendering and security headers on each main push. |
+| [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal twice, fails if the client output differs, and tests its HTTP rendering, `/app` JS bundle budget and security headers on each main push. |
 | Main fast guard | `typecheck` | 2 | Builds the services and runs the TypeScript checks on each main push. |
 
 ### Revert-first red main runbook

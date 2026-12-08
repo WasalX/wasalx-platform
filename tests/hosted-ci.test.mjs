@@ -439,7 +439,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    assert.equal(new Set(adminCaptures).size, 38, `Missing ${locale} administrator captures`);
+    assert.equal(new Set(adminCaptures).size, 46, `Missing ${locale} administrator captures`);
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-light-${locale}.png`));
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-dark-${locale}.png`));
     assert(!adminCaptures.some(path => path.includes("tenant-quick-jump-mobile-390-")));
@@ -2458,7 +2458,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   ]);
   assert.equal(application["runs-on"], "ubuntu-24.04");
   assert.equal(application.concurrency, undefined);
-  assert(build.steps.some(step => step.run === "pnpm run build"));
+  assert(build.steps.some(step => step.run === "bash .github/build-portal-twice.sh"));
   const run = application.steps.find(step => runsFile(step.run ?? "", "scripts/run-application-e2e.mjs"));
   assert.deepEqual(run.env, {
     WASALX_E2E_SKIP_BUILD: "1",
@@ -4064,7 +4064,7 @@ test("every main push runs the Tier 2 build, HTTP integration, and typecheck", a
     }
   }
   assert.deepEqual(build.steps.filter(step => step.run).map(step => step.run), [
-    "pnpm run build",
+    "bash .github/build-portal-twice.sh",
     "node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs",
   ]);
   assert.deepEqual(typecheck.steps.filter(step => step.run).map(step => step.run), [
