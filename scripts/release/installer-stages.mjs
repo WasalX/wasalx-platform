@@ -764,19 +764,31 @@ export function commandStderrTail(stderr, environment) {
   if (!stderr) return "";
   const source = stripVTControlCharacters(stderr);
   const values = Object.values(environment ?? process.env).filter(Boolean)
-    .map(value => stripVTControlCharacters(value))
-    .filter(value => value && source.includes(value));
+    .map(value => stripVTControlCharacters(value));
   const patterns = [
-    /(\b(?:Bearer|Basic)\s+)\S+/giu,
-    /(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s@]+(?=@)/giu,
-    /((?<![\w.-])(?=[\w.-]*(?:password|passwd|pwd|token|secret|api[_-]?key|private[_-]?key|credential))[\w.-]+["']?[ \t]*:[ \t]*)(?:"(?:\\.|[^"\\])*"(?=[ \t]*[,}])|[^\r\n]+)/giu,
+    ...credentialPatterns,
     /((?<![\w.-])[\w.-]+[ \t]*=[ \t]*)(?:"(?:\\.|[^"\\])*"|'[^']*'|\S+)/giu,
     /()\b[\w+/-]{24,}={0,2}/gu,
   ];
+  const detail = redactMatches(source, patterns, values).replace(/[\s\p{Cc}]+/gu, " ").trim();
+  return Buffer.from(detail).subarray(-2048).toString("utf8").replace(/^\uFFFD+/u, "");
+}
+
+const credentialName = "(?:password|passwd|pwd|token|secret|api[_-]?key|private[_-]?key|credential)";
+const credentialPatterns = [
+  /(\b(?:Bearer|Basic)\s+)\S+/giu,
+  /(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s@]+(?=@)/giu,
+  new RegExp(String.raw`((?<![\w.-])(?=[\w.-]*${credentialName})[\w.-]+["']?[ \t]*:[ \t]*)(?:"(?:\\.|[^"\\])*"(?=[ \t]*[,}])|[^\r\n]+)`, "giu"),
+];
+const credentialAssignment =
+  new RegExp(String.raw`((?<![\w.-])(?=[\w.-]*${credentialName})[\w.-]+[ \t]*=[ \t]*)(?:"(?:\\.|[^"\\])*"|'[^']*'|\S+)`, "giu");
+const credentialSetting = new RegExp(`${credentialName}|pem`, "iu");
+
+function redactMatches(source, patterns, values) {
   // Match against the same text so an environment value in a key cannot change how it is parsed.
   const ranges = patterns.flatMap(pattern => Array.from(source.matchAll(pattern),
     match => [match.index + match[1].length, match.index + match[0].length]));
-  for (const value of new Set(values)) {
+  for (const value of new Set(values.filter(value => value && source.includes(value)))) {
     const escaped = value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     for (const match of source.matchAll(new RegExp("(?=" + escaped + ")", "gu"))) {
       ranges.push([match.index, match.index + value.length]);
@@ -790,8 +802,18 @@ export function commandStderrTail(stderr, environment) {
     end = Math.max(end, stop);
   }
   parts.push(source.slice(end));
-  const detail = parts.join("").replace(/[\s\p{Cc}]+/gu, " ").trim();
-  return Buffer.from(detail).subarray(-2048).toString("utf8").replace(/^\uFFFD+/u, "");
+  return parts.join("");
+}
+
+// Keep each line of a test report for diagnosis. Remove authorization values,
+// URL user info, credential-named fields and the values of credential settings.
+export function redactDiagnosticLog(text, settings) {
+  const source = stripVTControlCharacters(text).replace(/\r\n?/gu, "\n").replace(/[^\P{Cc}\n]/gu, " ");
+  const values = settings.filter(([name, value]) => credentialSetting.test(name) && typeof value === "string")
+    .flatMap(([, value]) => [value, ...value.split(/\r?\n/u)])
+    .map(value => stripVTControlCharacters(value).trim())
+    .filter(value => value.length >= 8);
+  return redactMatches(source, [...credentialPatterns, credentialAssignment], values);
 }
 
 class DockerImageNotFoundError extends assert.AssertionError {}
