@@ -18,31 +18,32 @@ const journeys = [
 const teardownMs = 5_000;
 
 for (const { surface, script, observedSeconds } of journeys) {
-  test(`synthetic ${surface} operators complete browser journeys`, async ({ baseURL }, testInfo) => {
-    // Allow 25% above the observed bound, rounded up to the next five seconds.
-    const childBudgetMs = Math.ceil(observedSeconds * 1.25 / 5) * 5_000;
-    const testBudgetMs = childBudgetMs + teardownMs;
-    if (testBudgetMs > testInfo.timeout) testInfo.setTimeout(testBudgetMs);
+  // Allow 25% above the observed bound, rounded up to the next five seconds.
+  const childBudgetMs = Math.ceil(observedSeconds * 1.25 / 5) * 5_000;
+  test.describe(() => {
+    test.describe.configure({ timeout: childBudgetMs + teardownMs });
 
-    const child = spawn(process.execPath, [script], {
-      cwd: repository, stdio: "inherit", windowsHide: true,
-      env: { ...process.env, WASALX_STORYBOOK_URL: baseURL,
-        WASALX_SYNTHETIC_UI_OUTPUT: `output/playwright/inbox/synthetic/${surface}` },
-    });
-    let deadlineReached = false;
-    const timeout = setTimeout(() => {
-      deadlineReached = child.kill("SIGKILL");
-    }, childBudgetMs);
-    try {
-      const [code, signal] = await once(child, "exit");
-      if (deadlineReached) throw new Error(`Synthetic ${surface} browser gate exceeded ${childBudgetMs / 1_000} s`);
-      if (code !== 0 || signal) throw new Error(`Synthetic ${surface} browser gate failed (${signal ?? code})`);
-    } finally {
-      clearTimeout(timeout);
-      if (child.pid && child.exitCode === null && child.signalCode === null) {
-        child.kill();
-        await once(child, "exit");
+    test(`synthetic ${surface} operators complete browser journeys`, async ({ baseURL }) => {
+      const child = spawn(process.execPath, [script], {
+        cwd: repository, stdio: "inherit", windowsHide: true,
+        env: { ...process.env, WASALX_STORYBOOK_URL: baseURL,
+          WASALX_SYNTHETIC_UI_OUTPUT: `output/playwright/inbox/synthetic/${surface}` },
+      });
+      let deadlineReached = false;
+      const timeout = setTimeout(() => {
+        deadlineReached = child.kill("SIGKILL");
+      }, childBudgetMs);
+      try {
+        const [code, signal] = await once(child, "exit");
+        if (deadlineReached) throw new Error(`Synthetic ${surface} browser gate exceeded ${childBudgetMs / 1_000} s`);
+        if (code !== 0 || signal) throw new Error(`Synthetic ${surface} browser gate failed (${signal ?? code})`);
+      } finally {
+        clearTimeout(timeout);
+        if (child.pid && child.exitCode === null && child.signalCode === null) {
+          child.kill();
+          await once(child, "exit");
+        }
       }
-    }
+    });
   });
 }
