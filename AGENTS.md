@@ -38,7 +38,7 @@ See the [development commands](docs/development.md) for setup, checks, builds, a
 2. Keep Zammad core untouched. Use package-owned code at verified extension points to protect upgrades. Check the [Zammad compatibility workflow](.github/workflows/zammad-compatibility.yml).
 3. Keep personal names, private hosts and paths, credentials, secrets, and real customer or staff data out of public Git history. Use synthetic fixtures and config. Run the private pre-push check and the [privacy workflow](.github/workflows/privacy.yml).
 4. Preserve applied migrations. Add migrations and use expand/contract for destructive changes. CI guards applied migrations.
-5. Critical changes require one independent full-diff review returning every finding at once; fix each finding and its class before pushing again. Other changes need no review. `ci-gate` enforces the verdict ([review rules](DELIVERY.md#branching-and-merging)).
+5. Critical changes require one independent full-diff review returning every finding at once; a GO means zero findings (`Findings: none`), so any finding gets NO_GO; fix each finding and its class before pushing again. Other changes need no review. `ci-gate` enforces the verdict ([review rules](DELIVERY.md#branching-and-merging)).
 6. Never skip, quarantine, retry or weaken tests to get green. Use a controlled clock and no sleeps. Show regressions failing before and passing after, then verify on `main`. Enforce Playwright `retries: 0` and the CI guard.
 
 ## Coding rules

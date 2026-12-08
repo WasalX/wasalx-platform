@@ -1,5 +1,6 @@
 """Re-run a PR's failed ci-gate when a configured reviewer posts a GO on its head."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,12 @@ import sys
 
 
 POLICY_PATH = Path(__file__).resolve().parent / "critical-paths.json"
+# The ci-gate verifier owns the verdict rules this workflow shares.
+_spec = importlib.util.spec_from_file_location(
+    "critical_review", POLICY_PATH.with_name("critical-review.py")
+)
+review = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(review)
 GO = re.compile(r"VERDICT: GO ([0-9a-f]{40})")
 CI_WORKFLOW = ".github/workflows/ci.yml"
 GATE_JOB = "ci-gate"
@@ -57,6 +64,10 @@ def verdict_head(event, reviewers):
         raise Skip(
             f"comment {comment['id']} is not a single 'VERDICT: GO <sha>' first line"
         )
+    try:
+        review.require_findings_none(comment.get("body"), comment["id"])
+    except ValueError as reason:
+        raise Skip(str(reason)) from None
     return issue["number"], match[1]
 
 

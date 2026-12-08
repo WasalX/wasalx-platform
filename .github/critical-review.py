@@ -14,6 +14,8 @@ import sys
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
+FINDINGS = "Findings:"
+NO_FINDINGS = "Findings: none"
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
@@ -698,6 +700,16 @@ def weakened_hunk(hunk, config, e2e, old_tests):
     return any(new < old for old, new in zip(removed, added))
 
 
+def require_findings_none(body, comment_id):
+    """A GO states zero findings on its only `Findings:` line (#1470)."""
+    lines = [line.strip() for line in (body or "").splitlines()]
+    if [line for line in lines if line.startswith(FINDINGS)] != [NO_FINDINGS]:
+        raise ValueError(
+            f"GO verdict in comment {comment_id} must state `{NO_FINDINGS}`; "
+            "a GO cannot carry findings (#1470)"
+        )
+
+
 def reviewed_commit(repo, number, reviewer_ids):
     pages = github(
         "--paginate", "--slurp", f"{repo}/issues/{number}/comments?per_page=100"
@@ -720,6 +732,7 @@ def reviewed_commit(repo, number, reviewer_ids):
             )
         if match[1] != "GO":
             raise ValueError(f"PR #{number} has a NO_GO verdict on {match[2]}")
+        require_findings_none(comment["body"], comment["id"])
         return match[2]
     raise ValueError(f"PR #{number} needs a VERDICT: GO from a configured reviewer")
 

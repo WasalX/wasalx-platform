@@ -29,6 +29,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/critical-paths.json
+            .github/critical-review.py
             .github/verdict-rerun.py
           sparse-checkout-cone-mode: false
       - name: Re-run the failed ci-gate on the reviewed head
