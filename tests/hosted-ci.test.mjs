@@ -2756,7 +2756,7 @@ test("Successful owner, administrator and platform fixture shards retain every n
     const allPaths = journeyCapturePaths(locale);
     assert.deepEqual(viewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
     assert.equal(new Set(allPaths).size, allPaths.length);
-    const platformPaths = ["platform-console", "platform-stale-write"].flatMap(screen =>
+    const platformPaths = ["platform-console", "platform-stale-write", "platform-meta-routing"].flatMap(screen =>
       viewports.flatMap(viewport => ["light", "dark"].map(theme =>
         `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
       )),

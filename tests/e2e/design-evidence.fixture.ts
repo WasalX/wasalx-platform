@@ -1,5 +1,6 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { formatNativeDateValue } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages";
 import { journeyCapturePath } from "./journey-captures.mjs";
 
@@ -8,6 +9,20 @@ const usesMono = (target: Locator) =>
   target.evaluateAll((elements) =>
     elements.map((element) => /mono/iu.test(getComputedStyle(element).fontFamily)),
   );
+
+// A native date field repeats its value once below it in the page locale, as its description (#1445, DESIGN.md Inputs).
+async function expectNativeDateValue(page: Page, field: Locator, locale: "en" | "ar") {
+  const value = await field.inputValue();
+  expect(value).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
+  const line = formatNativeDateValue(value, "date", locale);
+  expect(line).toMatch(locale === "ar" ? /[٠-٩]/u : /\d/u);
+  await expect(field).toHaveAccessibleDescription(line);
+  const shown = page.locator(`[id="${await field.getAttribute("aria-describedby")}"]`);
+  await expect(shown).toHaveText(line);
+  await shown.scrollIntoViewIfNeeded();
+  await expect(shown).toBeInViewport({ ratio: 1 });
+  return shown;
+}
 
 // Interface labels use the sans stack, which is the Arabic font under [lang="ar"], and Arabic letters keep joined (DESIGN.md Typography).
 export async function expectInterfaceFont(locale: "en" | "ar", targets: Record<string, Locator>) {
@@ -387,6 +402,22 @@ export async function captureTenantDesign(
         expect(Math.abs(general.x - panel.x)).toBeLessThanOrEqual(1);
         expect(Math.abs(general.width - panel.width)).toBeLessThanOrEqual(1);
         await capture("tenant-settings-privacy");
+        await privacy
+          .getByRole("button", { name: messages["tenant.privacy.action.createHold"] })
+          .click();
+        const hold = page.getByRole("dialog", { name: messages["tenant.privacy.holdDialog.title"], exact: true });
+        const expiry = hold.getByLabel(messages["tenant.privacy.holdDialog.optionalExpiry"]);
+        // An empty field shows only its own help text, never a placeholder date.
+        await expect(expiry).toHaveValue("");
+        await expect(hold.locator(".native-date-value")).toHaveCount(0);
+        await expiry.fill((await expiry.getAttribute("min"))!);
+        await expectNativeDateValue(page, expiry, locale);
+        await capture("tenant-privacy-hold-expiry");
+        // Clearing the only change leaves a clean draft, so the dialog closes without a discard prompt.
+        await expiry.fill("");
+        await expect(hold.locator(".native-date-value")).toHaveCount(0);
+        await hold.getByRole("button", { name: messages["tenant.privacy.holdDialog.closeAria"], exact: true }).click();
+        await expect(hold).toHaveCount(0);
         await tab("tenant.settings.sections.mailboxes").click();
         const mailboxPanel = page.getByRole("tabpanel", {
           name: messages["tenant.settings.sections.mailboxes"],
@@ -417,6 +448,15 @@ export async function captureTenantDesign(
         await expect(ready.settings).toBeVisible();
       }
     }
+    await open(page, "audit");
+    await page.getByRole("button", { name: messages["tenant.audit.export.open"], exact: true }).click();
+    const auditExport = page.getByRole("dialog", { name: messages["tenant.audit.export.title"], exact: true });
+    for (const key of ["tenant.audit.export.from", "tenant.audit.export.through"] as const) {
+      await expectNativeDateValue(page, auditExport.getByLabel(messages[key], { exact: true }), locale);
+    }
+    await capture("tenant-audit-export");
+    await auditExport.getByRole("button", { name: messages["tenant.audit.export.close"], exact: true }).click();
+    await expect(auditExport).toHaveCount(0);
   }
 }
 

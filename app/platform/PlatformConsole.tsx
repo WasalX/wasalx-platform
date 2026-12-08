@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatCurrency, formatDateTime, formatDuration, formatInitials, formatNumber, formatRelativeTime } from "../../lib/i18n/format.ts";
 import { useI18n, useRelativeClock } from "../I18nProvider";
-import { ScrollRegion } from "../tenant-ui";
+import { NativeDateInput, ScrollRegion } from "../tenant-ui";
 import { LocaleSwitcher } from "../LocaleSwitcher";
 import { MarketingIcon } from "../MarketingIcon";
 import { MetaDeletionReview } from "./MetaDeletionReview";
@@ -532,7 +532,7 @@ function MetaRoutingReviewDialog({ tenant, operator, close }: { tenant: TenantOp
         <fieldset className={styles.routingFields} disabled={busy || held}>
           <legend>{t("platform.metaRouting.observation")}</legend>
           <label>{t("platform.metaRouting.disposition")}<select name="disposition" defaultValue="REVIEWED"><option value="REVIEWED">{t("platform.metaRouting.disposition.REVIEWED")}</option><option value="REVOKED">{t("platform.metaRouting.disposition.REVOKED")}</option></select></label>
-          <label>{t("platform.metaRouting.observedAt")}<input name="observedAt" type="datetime-local" required /></label>
+          <label>{t("platform.metaRouting.observedAt")}<NativeDateInput name="observedAt" type="datetime-local" required /></label>
           <label>{t("platform.metaRouting.scope")}<select name="scope" defaultValue="PHONE_OVERRIDE"><option value="PHONE_OVERRIDE">{t("platform.metaRouting.phoneScope")}</option><option value="ACCOUNT_DEFAULT">{t("platform.metaRouting.accountScope")}</option></select></label>
           {(["roles", "targets"] as const).map(field => <fieldset key={field}><legend>{t(`platform.metaRouting.${field}`)}</legend>{META_ROUTING_ROLES.map(role => <label key={role}><input type="checkbox" name={field} value={role} />{t(`platform.metaRouting.role.${role}`)}</label>)}</fieldset>)}
           <fieldset><legend>{t("platform.metaRouting.fields")}</legend>{["messages", "standby", "messaging_handovers"].map(field => <label key={field}><input type="checkbox" name="fields" value={field} />{t(`platform.metaRouting.field.${field}`)}</label>)}</fieldset>
