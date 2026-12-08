@@ -348,26 +348,7 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     assert(lanes.includes("dev-install"), lanes.join(", "));
   const noPortalHttp = (lanes) =>
     assert(!lanes.includes("portal-http"), lanes.join(", "));
-  const keycloakIdentity = (lanes) =>
-    assert(lanes.includes("keycloak-identity"), lanes.join(", "));
-  const zammad = (lanes) => assert(lanes.includes("zammad"), lanes.join(", "));
   const cases = [
-    // Shared helpers reach these lanes only through their seeded specs' imports.
-    [
-      "tests/helpers/browser-readiness.mjs",
-      (lanes) => {
-        keycloakIdentity(lanes);
-        zammad(lanes);
-      },
-    ],
-    ["tests/helpers/meta-simulation-fixture.mjs", zammad],
-    [
-      "tests/helpers/operator-input-fixtures.mjs",
-      (lanes) => {
-        integration(lanes);
-        zammad(lanes);
-      },
-    ],
     ["tests/e2e/team-actions.fixture.ts", onlyApplication],
     [
       "app/api/team/route.ts",
@@ -576,6 +557,51 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
       const lanes = selectedLanes(plan);
       subtest.diagnostic(`${file}: ${lanes.join(", ") || "no lanes"}`);
       check(lanes);
+    });
+  }
+  // Every shared test helper is pinned to the exact lanes that reach it. Most
+  // reach them through dependencyGraph(): spec and fixture imports, spawned
+  // browser journeys, runner path tokens and the Zammad workflow's --import
+  // preload. operator-input-fixtures.mjs is also a direct integration seed.
+  // An empty list is a source-reading helper that only unit tests import: the
+  // checks job maps it and no lane runs it. A new helper must be added here.
+  const helperLanes = {
+    "tests/helpers/admin-bridge-fixture.mjs": [
+      "integration",
+      "application-e2e",
+      "storybook",
+    ],
+    "tests/helpers/axe.ts": ["application-e2e"],
+    "tests/helpers/browser-readiness.mjs": [
+      "integration",
+      "application-e2e",
+      "keycloak-identity",
+      "storybook",
+      "zammad",
+    ],
+    "tests/helpers/css-source.mjs": [],
+    "tests/helpers/meta-simulation-fixture.mjs": ["integration", "zammad"],
+    "tests/helpers/operator-input-fixtures.mjs": [
+      "integration",
+      "zammad",
+      "dev-install",
+    ],
+    "tests/helpers/public-browser-trace.py": ["application-e2e", "storybook"],
+    "tests/helpers/quality-workflow-fixture.mjs": [],
+    "tests/helpers/synthetic-browser-trace.mjs": ["storybook"],
+    "tests/helpers/tenant-portal-source.mjs": [],
+  };
+  await t.test("every tests/helpers file has pinned lanes", () => {
+    assert.deepEqual(
+      git(cwd, "ls-files", "--", "tests/helpers").split("\n").filter(Boolean),
+      Object.keys(helperLanes).sort(),
+    );
+  });
+  for (const [file, expected] of Object.entries(helperLanes)) {
+    await t.test(file, (subtest) => {
+      const lanes = selectedLanes(select(cwd, base, file));
+      subtest.diagnostic(`${file}: ${lanes.join(", ") || "no lanes"}`);
+      assert.deepEqual(lanes, expected);
     });
   }
   for (const sharedConfig of ["vite.config.ts", "next.config.ts"]) {
