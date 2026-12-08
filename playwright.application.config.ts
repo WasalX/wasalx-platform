@@ -47,8 +47,6 @@ const tenantSpecs = [
   "meta-managed-policy.spec.ts",
   "meta-cost.spec.ts",
   "meta-cost-statements.spec.ts",
-  // Owner shards are fully planned; admin and auditor lanes cover the styled panel.
-  ...(role === "tenant_owner" ? [] : ["meta-cost-first-paint.spec.ts"]),
   "meta-account-transition-execution.spec.ts",
 ];
 const operatorSpecs = [

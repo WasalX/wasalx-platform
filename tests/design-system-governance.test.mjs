@@ -1095,7 +1095,7 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
   for (const [file, name, sheet] of [
     ["app/tenant-ui.tsx", "delivery-table", "app/globals.css"],
     ["app/Groups.tsx", "group-table", "app/globals.css"],
-    ["app/WasalXApp.tsx", "connection-table", "app/globals.css"],
+    ["app/Connections.tsx", "connection-table", "app/globals.css"],
     ["app/TeamAccess.tsx", "team-members-table", "app/globals.css"],
     ["app/TeamAccess.tsx", "support-requests-table", "app/globals.css"],
     ["app/ClientRouting.tsx", "routing-table", "app/globals.css"],
