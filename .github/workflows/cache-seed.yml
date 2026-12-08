@@ -212,7 +212,7 @@ jobs:
         with:
           path: .git/hosted-eslint-cache
           key: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: eslint-${{ runner.os }}-${{ hashFiles('eslint.config.*', 'pnpm-lock.yaml') }}-
+          restore-keys: eslint-${{ runner.os }}-
       - name: Populate ESLint cache
         run: pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

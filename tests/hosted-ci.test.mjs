@@ -218,6 +218,13 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       continue;
     }
     const workflow = file.replace(/\.ya?ml$/u, "");
+    // A workflow no pull request can start, directly or as a called workflow, keys its group on its run alone.
+    if (!Object.hasOwn(on, "pull_request") && !Object.hasOwn(on, "workflow_call")) {
+      assert.deepEqual(concurrency, {
+        group: "wasalx-run-" + workflow + "-run-${{ github.run_id }}", "cancel-in-progress": false,
+      }, file);
+      continue;
+    }
     assert.deepEqual(concurrency, {
       group: "wasalx-run-" + workflow + "-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
       "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
@@ -4244,6 +4251,9 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   assert.deepEqual(eslintSave.with, {
     path: ".git/hosted-eslint-cache", key: "${{ steps.eslint-cache.outputs.cache-primary-key }}",
   });
+  // The seed writes the ESLint cache entry Lint restores: the same path, key and restore keys.
+  assert.deepEqual(seed.steps.find(step => step.id === "eslint-cache")?.with,
+    jobs.checks.steps.find(step => step.id === "eslint-cache").with);
   const lintIndex = seed.steps.findIndex(step => step.run === lint);
   assert(lintIndex >= 0);
   assert(lintIndex < seed.steps.indexOf(eslintSave));
@@ -4292,9 +4302,13 @@ test("main pushes that change a cache-key input seed that cache", async t => {
   const ciPnpm = "./.github/actions/ci-pnpm";
   const nodeVersion = steps => steps.find(step => step.uses?.startsWith("actions/setup-node@"))?.with["node-version"];
   const fastGuard = parse(await read(".github/workflows/main-fast.yml"));
-  const fastSteps = Object.values(fastGuard.jobs).flatMap(job => job.steps ?? []);
   assert.deepEqual(fastGuard.on, { push: { branches: ["main"] } });
-  assert(fastSteps.some(step => step.uses === ciPnpm && step.with?.task === "save-build"));
+  const fastSaves = job => job.steps?.find(step => step.uses === ciPnpm && step.with?.task === "save-build");
+  const fastSaver = Object.values(fastGuard.jobs).find(fastSaves);
+  assert(fastSaver, "the fast guard saves the service build");
+  assert.equal(fastSaver.if, undefined, "the fast guard saves the service build on every push");
+  assert.equal(fastSaver.needs, undefined, "the fast guard saves the service build on every push");
+  assert.equal(fastSaves(fastSaver).if, undefined, "the fast guard saves the service build on every push");
 
   // A seed job's keys come from its own steps and every local action they use, nested actions included.
   for (const id of seedJobs) {
@@ -4348,7 +4362,7 @@ test("main pushes that change a cache-key input seed that cache", async t => {
     for (const { stepId, pattern } of sourcePatterns) {
       if (inputs.includes(pattern)) continue;
       // Only the service build key lists sources, and the fast guard saves it on every push.
-      assert(stepId === "build-key" && (!savesBuild || nodeVersion(fastSteps) === nodeVersion(jobs[id].steps)),
+      assert(stepId === "build-key" && (!savesBuild || nodeVersion(fastSaver.steps) === nodeVersion(jobs[id].steps)),
         `${id} seeds a key that lists ${pattern}, so seed selection must list it`);
     }
     assert(patterns.length > 0, id + " key inputs");
