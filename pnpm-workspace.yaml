@@ -15,6 +15,7 @@ allowBuilds:
 patchedDependencies:
   braces@3.0.3: patches/braces@3.0.3.patch
   storybook@10.6.2: patches/storybook@10.6.2.patch
+  vinext@1.0.0-beta.5: patches/vinext@1.0.0-beta.5.patch
 
 overrides:
   'vinext>image-size': 2.0.3
