@@ -1748,7 +1748,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await adminPage.waitForFunction(() => window.App?.WebSocket?.channel()
         && !window.App.Config.get('core_workflow_ajax_mode')
         && Object.keys(window.App.FormHandlerCoreWorkflow.getRequests()).length === 0);
-      await captureViewport(adminPage, machineDialog, [fullGrant], { path: join(evidenceDirectory, `native-permission-${scenario.name}-before.png`) });
+      await captureViewport(adminPage, fullGrant.locator(".."), [machineDialog], { path: join(evidenceDirectory, `native-permission-${scenario.name}-before.png`) });
       saveAttempted = true;
       const [machineSave] = await Promise.all([
         adminPage.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/users/${machineUiSeed.id}`
@@ -1763,7 +1763,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await adminPage.getByPlaceholder(language.search).fill(machineUiSeed.login);
       await adminPage.locator(`tr[data-id="${machineUiSeed.id}"]`).click();
       assert.equal(await fullGrant.isChecked(), true);
-      await captureViewport(adminPage, machineDialog, [fullGrant], { path: join(evidenceDirectory, `native-permission-${scenario.name}-after.png`) });
+      await captureViewport(adminPage, fullGrant.locator(".."), [machineDialog], { path: join(evidenceDirectory, `native-permission-${scenario.name}-after.png`) });
       const legacyGrantUiProof = JSON.parse((await runStep("Read the legacy user grants", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
         require 'json'; user=User.find(${machineUiSeed.id}); puts JSON.generate(id:user.id,email:user.email,roles:user.role_ids.sort,
           grants:user.group_ids_access_map,admin:user.permissions?('admin'),password:user.password.present?,authorizations:Authorization.where(user_id:user.id).count)
@@ -2945,7 +2945,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
           if (theme === "light") lightBackground = background;
           else assert.notEqual(background, lightBackground, `${screen} must render both panel themes`);
           const path = join(captureDirectory, `${screen}-${viewport}-${theme}-${locale}.png`);
-          const png = await captureViewport(capturePage, panel, [], { path, animations: "disabled" });
+          const png = await captureViewport(capturePage, target, [panel], { path, animations: "disabled" });
           assert.ok(png.length > 0, `Empty screenshot for ${screen}/${viewport}/${theme}/${locale}`);
         }
       };
