@@ -82,7 +82,7 @@ export type BotKeepOpenPolicy = {
 export const MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES = 1440;
 export function defaultBotKeepOpenPolicy(): BotKeepOpenPolicy {
   return {
-    humanReplyPauseMinutes: 120,
+    humanReplyPauseMinutes: 90,
     mainMenu: true,
     customerResolution: true,
   };

@@ -135,7 +135,7 @@ export function canAccessReviewQueue(
   isPrivateDemo: boolean,
 ): boolean {
   if (!isTenantRole(role) || isPrivateDemo) return false;
-  return can(role, "review:read") && can(role, "delivery:read");
+  return can(role, "delivery:read");
 }
 
 export function canAccessSettingsTab(
