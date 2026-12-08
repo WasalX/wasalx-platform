@@ -577,6 +577,11 @@ function enclosingFunction(node) {
   return node;
 }
 
+const equalityOperators = new Set([
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+]);
+
 function navigationDetector(checker, declarations, componentCallers) {
   const symbol = (node) => node && checker.getSymbolAtLocation(node);
   const target = (node) => declarations(symbol(node));
@@ -637,6 +642,11 @@ function navigationDetector(checker, declarations, componentCallers) {
       ) {
         const parent = entry.parent;
         if (ts.isReturnStatement(parent) || ts.isTemplateSpan(parent))
+          return false;
+        if (
+          ts.isBinaryExpression(parent) &&
+          equalityOperators.has(parent.operatorToken.kind)
+        )
           return false;
         if (
           ts.isPropertyAccessExpression(parent) &&

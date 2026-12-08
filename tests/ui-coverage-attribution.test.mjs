@@ -431,6 +431,11 @@ test("control handlers can change the route after a definite match", async (t) =
       true,
     ],
     [
+      "a history update that checks whether search parameters changed",
+      "<button onClick={syncQuery}>Leave</button>",
+      true,
+    ],
+    [
       "a history update that rewrites its URL parameter",
       '<button onClick={() => history.replaceState(null, "", anotherUrl(window.location.href))}>Leave</button>',
     ],
@@ -463,6 +468,12 @@ test("control handlers can change the route after a definite match", async (t) =
             function anotherUrl(href) {
               href = "/platform";
               return href;
+            }
+            function syncQuery() {
+              const url = queryUrl(window.location.href);
+              const next = \`\${url.pathname}\${url.search}\${url.hash}\`;
+              if (next === window.location.pathname) return;
+              history.replaceState(null, "", next);
             }
             export default function Page() {
               const router = useNavigation();
