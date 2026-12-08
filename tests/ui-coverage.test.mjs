@@ -96,8 +96,9 @@ test("real application and Storybook tests cover controls in the app inventory",
     );
 
   // Collection floors: the map once reported 2/1,175 while every role passed dozens of journeys (#1419).
+  // Set below the 35 total and 4 per role credited once scoped and positional queries block (#1433).
   assert(
-    covered.size >= 50,
+    covered.size >= 25,
     `Only ${covered.size} controls are credited across all profiles`,
   );
   for (const role of [
@@ -111,7 +112,7 @@ test("real application and Storybook tests cover controls in the app inventory",
       (entry) => entry.role === role && entry.viewport === "desktop",
     );
     assert(
-      row.coveredControls.size >= 5 && row.covered.length >= 1,
+      row.coveredControls.size >= 3 && row.covered.length >= 1,
       `${role}/desktop credits ${row.coveredControls.size} controls on ${row.covered.length} routes`,
     );
   }
@@ -135,13 +136,10 @@ test("real application and Storybook tests cover controls in the app inventory",
     auditScope("auditor") && !auditScope("agent"),
     "Audit scope is used by auditors; the agent journey returns first",
   );
-  const confirmMove = usedBy(
-    "app/MetaLegacyMigration.tsx",
-    "Confirm reviewed registration",
-  );
+  const exportAudit = usedBy("app/Audit.tsx", "Export CSV…");
   assert(
-    confirmMove("tenant_admin") && !confirmMove("auditor"),
-    "Only writable roles confirm a legacy number move",
+    exportAudit("tenant_owner") && !exportAudit("supervisor"),
+    "The supervisor audit journey has no export; the owner exports",
   );
   const loadMore = usedBy("app/Inbox.tsx", "Load more conversations");
   assert(

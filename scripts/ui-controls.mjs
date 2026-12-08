@@ -395,8 +395,15 @@ function textValues(node, messages) {
       ...textValues(node.whenFalse, messages),
     ];
   const key = unwrap(node.arguments?.[0]);
-  if (ts.isCallExpression(node) && key && ts.isTemplateExpression(key)) {
-    // Typed message keys limit a template key to the catalogue entries it can form.
+  if (
+    ts.isCallExpression(node) &&
+    node.expression.getText() === "t" &&
+    key &&
+    ts.isTemplateExpression(key) &&
+    key.head.text.includes(".")
+  ) {
+    // A typed key with a fixed namespace limits the name to the catalogue entries it can form.
+    // Any other template stays an unknown name, so it neither earns nor blocks credit.
     const shape = idShape(key);
     return messages.flatMap((dictionary) => {
       const texts = Object.keys(dictionary)
@@ -858,8 +865,11 @@ export function controlLocator(node, bindings, value, originOf) {
     return;
   const { name, expression } = node.expression;
   const method = name.text;
-  if (["first", "last", "nth"].includes(method))
-    return controlLocator(expression, bindings, value, originOf);
+  // Picking one of several matches skips Playwright's one-element check.
+  if (["first", "last", "nth"].includes(method)) {
+    const picked = controlLocator(expression, bindings, value, originOf);
+    return picked && { ...picked, unchecked: true };
+  }
   if (
     ![
       "getByRole",
@@ -915,11 +925,18 @@ export function controlLocator(node, bindings, value, originOf) {
   const exactOption = option("exact");
   const exact = optionValue(exactOption);
   if (exactOption && typeof exact !== "boolean") return;
-  const origin =
-    controlLocator(expression, bindings, value, originOf)?.origin ??
-    originOf(expression, bindings);
+  const scope = controlLocator(expression, bindings, value, originOf);
+  const origin = scope?.origin ?? originOf(expression, bindings);
   if (!origin) return;
-  return { locator: method, origin, selector, accessibleName, exact };
+  // Inside another locator the one-element check covers only that container.
+  return {
+    locator: method,
+    origin,
+    selector,
+    accessibleName,
+    exact,
+    unchecked: Boolean(scope),
+  };
 }
 
 function matchingName(names, unknown, expected, exact) {
@@ -1050,10 +1067,14 @@ export function mayMatchLink(controls, locator) {
 
 // Exactly one definite match counts. A control whose JSX cannot settle the
 // match (data-driven names, spread attributes) neither earns nor blocks credit.
+// Without a page-wide one-element check (scoped or positional locators), any
+// control that may match, data-named included, blocks credit.
 export function matchControl(controls, locator) {
   let match;
   for (const control of controls) {
-    if (selectorMatch(control, locator) !== true) continue;
+    const result = selectorMatch(control, locator);
+    if (result === undefined && locator.unchecked) return;
+    if (result !== true) continue;
     if (match) return;
     match = control;
   }

@@ -9,6 +9,7 @@ const app = `
       <button>{t("save")}</button>
       <button>{t("refresh")}</button>
       <button>{row.title}</button>
+      <button>{t(\`\${group}\${suffix}\`)}</button>
       <a href="/platform">{t("operations")}</a>
       <button role="tab">{t(\`tabs.\${tab}\`)}</button>
       <button id="dynamic-tab" role="tab">{t("tabs.privacy")}</button>
@@ -161,4 +162,80 @@ test("route-neutral data calls and page listeners keep the route", () => {
     });
   `);
   assert.deepEqual(result.owner, ["Save"]);
+});
+
+test("an unbounded template key is an unknown name that neither earns nor blocks", () => {
+  const result = credited(`
+    test("unbounded", async ({ page }) => {
+      await page.goto("/");
+      await page.getByRole("button", { name: "Refresh status", exact: true }).click();
+      await page.getByRole("button", { name: "General", exact: true }).click();
+    });
+  `);
+  assert.deepEqual(result.owner, ["Refresh status"]);
+});
+
+test("positional locators credit only when no other control can match", async (t) => {
+  for (const [label, locator, expected] of [
+    [
+      "nth beside data-named rows",
+      'getByRole("button", { name: "Save", exact: true }).nth(1)',
+      [],
+    ],
+    [
+      "first beside data-named rows",
+      'getByRole("button", { name: "Save", exact: true }).first()',
+      [],
+    ],
+    [
+      "last of a scoped list",
+      'locator("main").getByRole("button", { name: "Save" }).last()',
+      [],
+    ],
+    [
+      "first of the only possible tabs",
+      'getByRole("tab", { name: "General", exact: true }).first()',
+      ["General"],
+    ],
+  ]) {
+    await t.test(label, () => {
+      const result = credited(`
+        test("positional", async ({ page }) => {
+          await page.goto("/");
+          await page.${locator}.click();
+        });
+      `);
+      assert.deepEqual(result.owner, expected);
+    });
+  }
+});
+
+test("scoped locators credit only when no other control on the route can match", async (t) => {
+  for (const [label, locator, expected] of [
+    [
+      "data-named rows may be the scoped hit",
+      'locator("main").getByRole("button", { name: "Save", exact: true })',
+      [],
+    ],
+    [
+      "helper scope",
+      'getByRole("region").getByRole("button", { name: "Refresh status", exact: true })',
+      [],
+    ],
+    [
+      "the only possible link",
+      'locator("main").getByRole("link", { name: "Operations", exact: true })',
+      ["Operations"],
+    ],
+  ]) {
+    await t.test(label, () => {
+      const result = credited(`
+        test("scoped", async ({ page }) => {
+          await page.goto("/");
+          await page.${locator}.click();
+        });
+      `);
+      assert.deepEqual(result.owner, expected);
+    });
+  }
 });

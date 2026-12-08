@@ -28,6 +28,7 @@ const catalogRoot = new URL("../lib/i18n/messages/", import.meta.url);
 const catalogModules = new Map(
   await Promise.all(
     readdirSync(catalogRoot, { recursive: true })
+      .map((file) => file.replaceAll("\\", "/"))
       .filter((file) => /^[a-z]+\/[\w-]+\.ts$/u.test(file))
       .map(async (file) => [
         "lib/i18n/messages/" + file.replace(/(?:\/index)?\.ts$/u, ""),
