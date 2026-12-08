@@ -341,43 +341,6 @@ function possibleRole(tag, { roles, uncertainAttr }) {
   );
 }
 
-// Playwright's implicit input roles; an unresolved type may take any of them.
-const anyInputRole = new Set([
-  "button",
-  "checkbox",
-  "combobox",
-  "radio",
-  "searchbox",
-  "slider",
-  "spinbutton",
-  "textbox",
-]);
-
-// Roles a control can take; null when a role expression or spread is unresolved.
-function possibleRoles(tag, role, { roles, uncertainAttr }) {
-  if (roles.has(undefined)) return null;
-  const explicit = [...roles].filter((entry) => entry !== null);
-  if (roles.size === 1 && explicit.length === 1 && role === explicit[0])
-    return new Set(explicit);
-  const implicit =
-    tag === "a"
-      ? uncertainAttr("href") || role === "link"
-        ? ["link"]
-        : []
-      : tag === "input" && (uncertainAttr("type") || role === "input")
-        ? [...anyInputRole]
-        : tag === "select" &&
-            (uncertainAttr("multiple") || uncertainAttr("size"))
-          ? ["listbox", "combobox"]
-          : role
-            ? [role]
-            : [];
-  return new Set([
-    ...explicit,
-    ...(!roles.size || roles.has(null) ? implicit : []),
-  ]);
-}
-
 const unknownTextPart = "\0";
 
 function textValues(node, messages) {
@@ -394,21 +357,6 @@ function textValues(node, messages) {
       ...textValues(node.whenTrue, messages),
       ...textValues(node.whenFalse, messages),
     ];
-  const key = unwrap(node.arguments?.[0]);
-  if (ts.isCallExpression(node) && key && ts.isTemplateExpression(key)) {
-    // Typed message keys limit a template key to the catalogue entries it can form.
-    const shape = idShape(key);
-    return messages.flatMap((dictionary) => {
-      const texts = Object.keys(dictionary)
-        .filter((entry) => idMatches(shape, entry))
-        .map((entry) =>
-          node.arguments.length > 1
-            ? dictionary[entry].replace(/\{\w+\}/gu, unknownTextPart)
-            : dictionary[entry],
-        );
-      return texts.length ? texts : [undefined];
-    });
-  }
   if (ts.isCallExpression(node)) {
     const keys = literalAlternatives(node.arguments[0]);
     if (keys.length)
@@ -515,16 +463,10 @@ function controlDetails(
     spreadOverrides("aria-label") ||
     (uncertainAttr("aria-label") && !ariaLabel.known.length) ||
     uncertainAttr("aria-labelledby") ||
-    (uncertainAttr("id") &&
-      labels.dynamicTarget(
-        node,
-        attributeExpression(node, "id"),
-        spreadOverrides("id"),
-      )) ||
+    uncertainAttr("id") ||
     (attrs.has("aria-labelledby") && !labelledBy) ||
     (typeof id === "string" &&
-      (labels.dynamicFor.some((shape) => idMatches(shape, id)) ||
-        (labels.for.has(id) && !labels.for.get(id))));
+      (labels.dynamicFor || (labels.for.has(id) && !labels.for.get(id))));
   return {
     source: `${file.fileName.slice(1)}:${line + 1}:${character + 1}`,
     tag,
@@ -542,7 +484,6 @@ function controlDetails(
       (!label.known.length && !ariaLabel.known.length && text.unknown),
     unknownText: text.unknown || text.prefixes.length > 0,
     unknownLabel,
-    possibleRoles: possibleRoles(tag, role, { roles, uncertainAttr }),
     unknownRole:
       !role ||
       roles.has(undefined) ||
@@ -554,51 +495,10 @@ function controlDetails(
   };
 }
 
-const attributeExpression = (node, name) => {
-  const initializer = attribute(node, name)?.initializer;
-  return initializer && ts.isJsxExpression(initializer)
-    ? unwrap(initializer.expression)
-    : undefined;
-};
-
-function enclosingFunction(node) {
-  while (node && !ts.isFunctionLike(node)) node = node.parent;
-  return node;
-}
-
-// A dynamic id keeps its template's literal head and tail; anything else is unbounded.
-function idShape(expression) {
-  return expression && ts.isTemplateExpression(expression)
-    ? {
-        head: expression.head.text,
-        tail: expression.templateSpans.at(-1).literal.text,
-      }
-    : { head: "", tail: "" };
-}
-
-const idMatches = ({ head, tail }, id) =>
-  id.length >= head.length + tail.length &&
-  id.startsWith(head) &&
-  id.endsWith(tail);
-
-const shapesOverlap = (a, b) =>
-  (a.head.startsWith(b.head) || b.head.startsWith(a.head)) &&
-  (a.tail.endsWith(b.tail) || b.tail.endsWith(a.tail));
-
-const dynamicKey = (node, expression) =>
-  `${enclosingFunction(node)?.pos}:${expression.getText()}`;
-
 function labelIndex(elements) {
   const ids = new Map();
   const forId = new Map();
-  const dynamicFor = [];
-  const dynamicIds = new Set();
-  const paired = new Set();
-  for (const { node, attributes } of elements) {
-    const expression = attributeExpression(node, "id");
-    if (attributes.uncertainAttr("id") && expression)
-      dynamicIds.add(dynamicKey(node, expression));
-  }
+  let dynamicFor = false;
   for (const {
     node,
     tag,
@@ -609,29 +509,11 @@ function labelIndex(elements) {
       ids.set(id, ids.has(id) || uncertainAttr("id") ? undefined : node);
     if (tag !== "label") continue;
     const htmlFor = attrs.get("htmlFor");
-    const expression = attributeExpression(node, "htmlFor");
-    // Unique ids let a label that shares a dynamic id expression name only that control.
-    if (
-      uncertainAttr("htmlFor") &&
-      expression &&
-      dynamicIds.has(dynamicKey(node, expression))
-    )
-      paired.add(dynamicKey(node, expression));
-    else if (uncertainAttr("htmlFor")) dynamicFor.push(idShape(expression));
+    if (uncertainAttr("htmlFor")) dynamicFor = true;
     else if (typeof htmlFor === "string")
       forId.set(htmlFor, forId.has(htmlFor) ? undefined : node);
   }
-  // Whether a label outside the control's own pair can name a control with this id.
-  const dynamicTarget = (node, expression, spread) => {
-    if (spread || !expression || paired.has(dynamicKey(node, expression)))
-      return true;
-    const shape = idShape(expression);
-    return (
-      dynamicFor.some((entry) => shapesOverlap(entry, shape)) ||
-      [...forId.keys()].some((id) => idMatches(shape, id))
-    );
-  };
-  return { ids, for: forId, dynamicFor, dynamicTarget };
+  return { ids, for: forId, dynamicFor };
 }
 
 function storyId(part) {
@@ -846,10 +728,7 @@ export function controlInventory({ files, read, pageRoute, messages }) {
 
 export function controlLocator(node, bindings, value, originOf) {
   if (!node) return;
-  const alias =
-    ts.isCallExpression(node) && !ts.isPropertyAccessExpression(node.expression)
-      ? value(node, bindings)
-      : bindings.get(node.getText());
+  const alias = bindings.get(node.getText());
   if (alias && typeof alias === "object" && "locator" in alias) return alias;
   if (
     !ts.isCallExpression(node) ||
@@ -949,34 +828,28 @@ function selectorMatch(control, locator) {
     );
   switch (locator.locator) {
     case "getByRole": {
-      const roles = control.possibleRoles;
-      if (roles && !roles.has(selector)) return false;
-      if (!control.unknownRole && control.role !== selector) return false;
-      // Interpolation can rule out a disjoint exact name, never prove a match.
-      const named =
-        accessibleName === undefined
-          ? true
-          : control.namePrefixes.some(
-                (prefix) =>
-                  exact !== true ||
-                  typeof accessibleName !== "string" ||
-                  normalize(accessibleName).startsWith(prefix),
-              )
-            ? undefined
-            : matchingName(
-                control.name,
-                control.unknownName,
-                accessibleName,
-                exact,
-              );
-      if (named === false) return false;
+      if (control.unknownRole) return;
+      if (control.role !== selector) return false;
+      if (uncertainAttr("hidden") || uncertainAttr("aria-hidden")) return;
       if (
-        control.unknownRole ||
-        uncertainAttr("hidden") ||
-        uncertainAttr("aria-hidden")
+        accessibleName !== undefined &&
+        // Interpolation can rule out a disjoint exact name, never prove a match.
+        control.namePrefixes.some(
+          (prefix) =>
+            exact !== true ||
+            typeof accessibleName !== "string" ||
+            normalize(accessibleName).startsWith(prefix),
+        )
       )
         return;
-      return named;
+      return accessibleName === undefined
+        ? true
+        : matchingName(
+            control.name,
+            control.unknownName,
+            accessibleName,
+            exact,
+          );
     }
     case "getByLabel":
       return matchingName(
@@ -1038,24 +911,12 @@ export function exercisedControl(call, bindings, value, originOf) {
   return controlLocator(call.expression.expression, bindings, value, originOf);
 }
 
-// Whether the locator can reach a link, the controls that change the page route.
-export function mayMatchLink(controls, locator) {
-  return controls.some(
-    (control) =>
-      (control.possibleRoles
-        ? control.possibleRoles.has("link")
-        : control.tag === "a") && selectorMatch(control, locator) !== false,
-  );
-}
-
-// Exactly one definite match counts. A control whose JSX cannot settle the
-// match (data-driven names, spread attributes) neither earns nor blocks credit.
 export function matchControl(controls, locator) {
   let match;
   for (const control of controls) {
-    if (selectorMatch(control, locator) !== true) continue;
-    if (match) return;
-    match = control;
+    const result = selectorMatch(control, locator);
+    if (result === undefined || (result && match)) return;
+    if (result) match = control;
   }
   return match?.role ? match : undefined;
 }
