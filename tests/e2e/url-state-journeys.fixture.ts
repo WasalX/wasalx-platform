@@ -358,6 +358,11 @@ export function registerUrlStateJourneys(
         });
 
       await navigateFromSidebar(page, "team", testInfo);
+      // At 760 px and below the Quick Jump trigger is hidden by design (QuickJumpTrigger.module.css).
+      if (testInfo.project.name === "mobile-390") {
+        await expect(trigger).toBeHidden();
+        return;
+      }
       await trigger.click();
       await expect(dialog).toBeVisible();
       await expect(sectionsGroup.getByRole("option").locator("b")).toHaveText(
