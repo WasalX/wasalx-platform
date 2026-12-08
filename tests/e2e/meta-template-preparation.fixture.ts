@@ -1,5 +1,6 @@
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from '@playwright/test';
+import { captureViewport } from './viewport-capture';
 import type { MetaTemplatePreparationView, MetaTemplatePreparationRequest } from '../../packages/core/src/meta-template-preparation-contract';
 import { englishTenantMessages } from '../../lib/i18n/messages/en/tenant';
 import { arabicTenantMessages } from '../../lib/i18n/messages/ar/tenant';
@@ -140,9 +141,8 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
     await button('open').click(); await expect(button('refresh')).toBeEnabled();
   };
   const capture = async (label: string, control: string) => {
-    await section().getByRole('heading', { name: t('title'), exact: true }).scrollIntoViewIfNeeded();
-    await page.screenshot({ path: info.outputPath(`${label}-top.png`) });
-    await button(control).scrollIntoViewIfNeeded(); await page.screenshot({ path: info.outputPath(`${label}-actions.png`) });
+    await captureViewport(page, section().getByRole('heading', { name: t('title'), exact: true }), [], { path: info.outputPath(`${label}-top.png`) });
+    await captureViewport(page, button(control), [], { path: info.outputPath(`${label}-actions.png`) });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   };
   await open();

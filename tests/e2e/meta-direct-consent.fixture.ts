@@ -4,6 +4,7 @@ import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
 import { englishCommonMessages } from "../../lib/i18n/messages/en/common.ts";
 import { arabicCommonMessages } from "../../lib/i18n/messages/ar/common.ts";
+import { captureViewport } from "./viewport-capture";
 
 const expectedDirectSetupFailures = new WeakMap<Page, { url: string; status: number }[]>();
 export function consumeExpectedDirectSetupDenial(page: Page, message: ConsoleMessage) {
@@ -124,7 +125,7 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
       await expect(alert).not.toContainText(common["common.errors.conflict"]);
       await expect(alert).not.toContainText(t("tenant.setup.errors.retry"));
       await expect(alert).not.toContainText(t("tenant.setup.errors.reenterToken"));
-      await testInfo.attach("manual-meta-asset-conflict", { body: await page.screenshot(), contentType: "image/png" });
+      await testInfo.attach("manual-meta-asset-conflict", { body: await captureViewport(page, alert), contentType: "image/png" });
       expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
     } else {
       await expect(alert).toContainText(common["common.errors.unavailable"]);
