@@ -733,19 +733,8 @@ jobs:
       - *integration-checkout
       - *integration-node
       - *integration-pnpm
-      # The bundle budget is only meaningful if one source builds one set of client bytes (#1429).
       - name: Build the portal twice and require identical client output
-        run: |
-          client_files() { (cd dist/client && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); }
-          client_bytes() { find dist/client -type f -printf '%s\n' | awk '{ total += $1 } END { print total }'; }
-          pnpm run build
-          client_files > "$RUNNER_TEMP/client-build-1.sha256"
-          echo "First build: $(wc -l < "$RUNNER_TEMP/client-build-1.sha256") client files, $(client_bytes) bytes"
-          rm -rf dist
-          pnpm run build
-          client_files > "$RUNNER_TEMP/client-build-2.sha256"
-          echo "Second build: $(wc -l < "$RUNNER_TEMP/client-build-2.sha256") client files, $(client_bytes) bytes"
-          diff -u "$RUNNER_TEMP/client-build-1.sha256" "$RUNNER_TEMP/client-build-2.sha256"
+        run: bash .github/build-portal-twice.sh
       - name: Test portal HTTP rendering, bundle budget, and security headers
         run: node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
 
@@ -761,8 +750,8 @@ jobs:
       - *integration-checkout
       - *integration-node
       - *integration-pnpm
-      - name: Build the portal
-        run: pnpm run build
+      - name: Build the portal twice and require identical client output
+        run: bash .github/build-portal-twice.sh
       - name: Package portal build
         run: tar -czf portal-browser.tar.gz dist packages/observability/dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

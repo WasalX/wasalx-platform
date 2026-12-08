@@ -2365,7 +2365,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   ]);
   assert.equal(application["runs-on"], "ubuntu-24.04");
   assert.equal(application.concurrency, undefined);
-  assert(build.steps.some(step => step.run === "pnpm run build"));
+  assert(build.steps.some(step => step.run === "bash .github/build-portal-twice.sh"));
   const run = application.steps.find(step => runsFile(step.run ?? "", "scripts/run-application-e2e.mjs"));
   assert.deepEqual(run.env, {
     WASALX_E2E_SKIP_BUILD: "1",
@@ -3947,7 +3947,7 @@ test("every main push runs the Tier 2 build, HTTP integration, and typecheck", a
     }
   }
   assert.deepEqual(build.steps.filter(step => step.run).map(step => step.run), [
-    "pnpm run build",
+    "bash .github/build-portal-twice.sh",
     "node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs",
   ]);
   assert.deepEqual(typecheck.steps.filter(step => step.run).map(step => step.run), [
