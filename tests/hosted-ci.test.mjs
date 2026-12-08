@@ -113,6 +113,255 @@ function workflowEvents(workflows) {
   return events;
 }
 
+const localActionDirectory = "./.github/actions/";
+const cacheRestore = step => /^actions\/cache(?:\/restore)?@/u.test(step.uses ?? "");
+const cacheSave = step => /^actions\/cache(?:\/save)?@/u.test(step.uses ?? "");
+const nodeSetup = step => step.uses?.startsWith("actions/setup-node@");
+const outputReferences = text => [...String(text ?? "").matchAll(/\bsteps\.([\w-]+)\.outputs\.([\w-]+)/gu)];
+
+async function readLocalActions() {
+  const directories = await readdir(join(repository, localActionDirectory), { withFileTypes: true });
+  return Object.fromEntries(await Promise.all(directories.filter(entry => entry.isDirectory()).map(async ({ name }) => {
+    const path = localActionDirectory + name;
+    return [path, parse(await read(`${path}/action.yml`))];
+  })));
+}
+
+// Keep caller and action scopes separate: step IDs and inputs inside an action are local to that call.
+function expandedSteps(steps, actions) {
+  return (steps ?? []).flatMap(step => {
+    const action = actions[step.uses];
+    const entry = { step, localCall: Boolean(action) };
+    return [entry, ...(action?.runs.steps ?? []).map(child => ({ step: child, call: entry, action }))];
+  });
+}
+
+function matrixRows(matrix = {}) {
+  if (typeof matrix === "string") return [{}];
+  const { include = [], exclude = [], ...axes } = matrix;
+  const matches = (row, values) => Object.entries(values).every(([name, value]) => row[name] === value);
+  const combinations = Object.entries(axes).reduce((rows, [name, values]) =>
+    rows.flatMap(row => values.map(value => ({ ...row, [name]: value }))), [{}]);
+  const base = Object.keys(axes).length ? combinations.filter(row => !exclude.some(values => matches(row, values))) : [];
+  const fits = (row, values) => Object.keys(axes).every(name => !Object.hasOwn(values, name) || row[name] === values[name]);
+  return [
+    ...base.map(row => Object.assign({}, row, ...include.filter(values => fits(row, values)))),
+    ...include.filter(values => !base.some(row => fits(row, values))),
+    ...(!Object.keys(matrix).length ? [{}] : []),
+  ];
+}
+
+function actionContext(entry, values) {
+  const inputs = Object.entries(entry.action?.inputs ?? {}).map(([id, input]) => {
+    const value = entry.call.step.with?.[id] ?? input.default ?? "";
+    const result = String(value).startsWith("${{") ? conditionResult(value, values) : value;
+    return [`inputs.${id}`, result];
+  }).filter(([, value]) => value !== undefined);
+  return { ...values, ...Object.fromEntries(inputs) };
+}
+
+function outputProducer(entries, scope, id, output) {
+  const entry = entries.find(item => item.call === scope && item.step.id === id);
+  if (!entry || scope) return entry;
+  const children = entries.filter(item => item.call === entry);
+  if (!children.length) return entry;
+  const binding = children[0]?.action.outputs?.[output]?.value;
+  const [, child] = outputReferences(binding)[0] ?? [];
+  return children.find(item => item.step.id === child);
+}
+
+function entryConditions(entry, context) {
+  return [
+    ...(entry.call ? [{ condition: entry.call.step.if, context }] : []),
+    { condition: entry.step.if, context: actionContext(entry, context), scope: entry.call },
+  ];
+}
+
+function runsWith(required, reference, context) {
+  const referenceConditions = entryConditions(reference, context);
+  return entryConditions(required, context).every(({ condition, context: values, scope }) =>
+    conditionResult(condition, values) === true || referenceConditions.some(other =>
+      other.scope === scope && expression(other.condition) === expression(condition)));
+}
+
+function inputValue(entry, text) {
+  const input = String(text ?? "").match(/^\$\{\{\s*inputs\.([\w-]+)\s*\}\}$/u)?.[1];
+  return input ? entry.call?.step.with?.[input] ?? entry.action?.inputs?.[input]?.default : text;
+}
+
+function cacheKeySources(entries, entry, text) {
+  const local = outputReferences(text).map(([, id, output]) => outputProducer(entries, entry.call, id, output));
+  const passed = [...String(text ?? "").matchAll(/\binputs\.([\w-]+)/gu)].flatMap(([, input]) =>
+    outputReferences(entry.call?.step.with?.[input]).map(([, id, output]) => outputProducer(entries, undefined, id, output)));
+  return [...local, ...passed];
+}
+
+function serviceBuildOperations(entries) {
+  return entries.flatMap(entry => {
+    const { step } = entry;
+    if (!cacheRestore(step) && !cacheSave(step)) return [];
+    const keys = [step.with.key, step.with["restore-keys"]];
+    const sources = [...new Set(keys.flatMap(key => cacheKeySources(entries, entry, key)))];
+    const prefix = /\bservices-build-/u;
+    if (!keys.some(key => prefix.test(inputValue(entry, key) ?? "")) &&
+        !sources.some(source => prefix.test(source?.step.run ?? ""))) return [];
+    return [{ entry, sources }];
+  });
+}
+
+function serviceBuildPins(job, events, actions, label) {
+  const entries = expandedSteps(job.steps, actions);
+  const operations = serviceBuildOperations(entries);
+  if (!operations.length) return [];
+  const pins = new Set();
+  for (const event of events) {
+    const eventValues = eventContext(event);
+    if (conditionResult(job.if, eventValues) === false) continue;
+    for (const row of matrixRows(job.strategy?.matrix)) {
+      const context = { ...eventValues, ...Object.fromEntries(Object.entries(row).map(([key, value]) => [`matrix.${key}`, value])) };
+      for (const { entry, sources } of operations) {
+        const reachable = entryConditions(entry, context).every(({ condition, context: values }) =>
+          conditionResult(condition, values) !== false);
+        const lookup = conditionResult(entry.step.with["lookup-only"] ?? false, actionContext(entry, context));
+        if (!reachable || (!cacheSave(entry.step) && lookup === true)) continue;
+        const setups = entries.slice(0, entries.indexOf(entry)).filter(item => nodeSetup(item.step) &&
+          entryConditions(item, context).every(({ condition, context: values }) => conditionResult(condition, values) !== false));
+        const leg = `${label} (${event}, ${JSON.stringify(row)})`;
+        assert.equal(setups.length, 1, `${leg} needs one setup-node before the service-build cache`);
+        const [setup] = setups;
+        const verifyOrder = (producer, consumer) => {
+          assert(producer && entries.indexOf(producer) < entries.indexOf(consumer) && runsWith(producer, consumer, context),
+            `${leg} needs ${producer?.step.id ?? "a producer"} before its cache key is used`);
+          assert(entries.indexOf(setup) < entries.indexOf(producer) && runsWith(setup, producer, context),
+            `${leg} needs setup-node before and whenever ${producer.step.id} computes the cache key`);
+        };
+        assert(runsWith(setup, entry, context), `${leg} needs setup-node whenever it uses the cache`);
+        for (const source of sources) {
+          verifyOrder(source, entry);
+          for (const value of Object.values(source.step.env ?? {})) {
+            for (const dependency of cacheKeySources(entries, source, value)) verifyOrder(dependency, source);
+          }
+        }
+        const version = inputValue(setup, setup.step.with?.["node-version"]);
+        const matrixPin = String(version).match(/^\$\{\{\s*matrix\.([\w-]+)\s*\}\}$/u)?.[1];
+        const pin = matrixPin ? row[matrixPin] : version;
+        assert.match(String(pin), /^\d+\.\d+\.\d+$/u, `${leg} needs one explicit Node version`);
+        pins.add(String(pin));
+      }
+    }
+  }
+  return [...pins];
+}
+
+const cachePathTokens = path => path.trim().split(/\n\s*/u).flatMap(location => [
+  location,
+  location.replace(/^\$\{\{\s*runner\.temp\s*\}\}/u, "$RUNNER_TEMP")
+    .replace(/^\$\{\{\s*github\.workspace\s*\}\}\//u, "").replace(/^~\//u, "$HOME/"),
+]);
+
+function cacheReader(entries, restore, scripts, label) {
+  const locations = cachePathTokens(inputValue(restore, restore.step.with.path));
+  const reader = entries.find(entry => {
+    const { step, call, localCall } = entry;
+    if (localCall || cacheRestore(step) || cacheSave(step)) return false;
+    const payload = [step.run, ...Object.values(step.env ?? {}), ...Object.values(step.with ?? {})]
+      .map(value => inputValue(entry, value)).join("\n");
+    return outputReferences(payload).some(([, id, output]) => outputProducer(entries, call, id, output) === restore) ||
+      locations.some(location => payload.includes(location) ||
+        Object.entries(scripts).some(([file, text]) => text.includes(location) &&
+          runsFile((step.run ?? "").replaceAll(/^\s*timeout [^\n]*? (?=bash )/gmu, ""), file)));
+  });
+  assert(reader && entries.indexOf(restore) < entries.indexOf(reader), `${label} restores the cache before reading it`);
+  return reader;
+}
+
+const effectiveConditions = entry => [...new Set([entry.call?.step.if, entry.step.if]
+  .map(expression).filter(condition => condition !== "true"))].sort();
+
+function assertSeedStep(entry, label, miss) {
+  assert(entry, label);
+  assert.deepEqual(effectiveConditions(entry), miss ? [miss] : [], label);
+}
+
+test("service-build cache pins follow active composite steps and matrix rows", () => {
+  const action = "./.github/actions/fixture";
+  const actions = { [action]: parse(`
+inputs:
+  task: {default: install}
+  force-build: {default: 'false'}
+  dependency-key: {}
+outputs:
+  dependency-key:
+    value: ${{ steps.key.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - id: key
+      if: inputs.task == 'install'
+      run: node --version
+    - uses: actions/cache/restore@v6
+      if: inputs.task == 'build' && inputs.force-build != 'true' && github.event_name == 'pull_request'
+      with:
+        key: services-build-v1-${{ inputs.dependency-key }}
+`) };
+  const job = parse(`
+if: github.event_name == 'schedule' || (github.event_name == 'pull_request' && needs.changes.outputs.checks != 'false')
+strategy:
+  matrix:
+    include:
+      - {reads: yes, node: &node '24.13.1'}
+      - {reads: no, node: '24.22.3'}
+      - {reads: yes, node: *node}
+steps:
+  - uses: actions/setup-node@v7
+    with: {node-version: "${{ matrix.node }}"}
+  - uses: ${action}
+    id: install
+  - uses: ${action}
+    with:
+      task: build
+      force-build: ${{ matrix.reads == 'no' }}
+      dependency-key: ${{ steps.install.outputs.dependency-key }}
+`);
+  const pins = () => serviceBuildPins(job, ["schedule", "pull_request"], actions, "fixture");
+  assert.deepEqual(pins(), ["24.13.1"]);
+  const [setup, install, build] = job.steps;
+  job.if = "github.event_name == 'schedule'";
+  assert.deepEqual(pins(), []);
+  delete job.if;
+  job.steps = [install, setup, build];
+  assert.throws(pins, /needs setup-node before and whenever key/u);
+  job.steps = [setup, install, build];
+  setup.if = "matrix.reads == 'no'";
+  assert.throws(pins, /needs one setup-node/u);
+  setup.if = "needs.changes.outputs.extra == 'true'";
+  assert.throws(pins, /needs setup-node whenever/u);
+});
+
+test("cache checks use the reader's guard and the inner seed step's guard", () => {
+  const action = "./.github/actions/fixture";
+  const actions = { [action]: { inputs: { path: {} }, runs: { steps: [
+    { run: 'grep needle "$CACHE_FILE"', env: { CACHE_FILE: "${{ inputs.path }}" }, if: "matrix.mode == 'lint'" },
+    { id: "runtime", run: "node --version" },
+  ] } } };
+  const restore = { id: "cache", uses: "actions/cache/restore@v6", with: { path: ".git/hosted-eslint-cache" }, if: "matrix.mode == 'lint'" };
+  const log = { run: "echo 'starting lint'" };
+  const call = { uses: action, with: { path: restore.with.path } };
+  const entries = expandedSteps([restore, log, call], actions);
+  const reader = cacheReader(entries, entries[0], {}, "fixture");
+  assert.equal(reader.step, actions[action].runs.steps[0]);
+  assert.deepEqual(effectiveConditions(entries[0]), effectiveConditions(reader));
+  const misplaced = expandedSteps([call, restore], actions);
+  assert.throws(() => cacheReader(misplaced, misplaced.at(-1), {}, "fixture"), /restores the cache before reading it/u);
+  for (const step of actions[action].runs.steps) {
+    delete step.if;
+    const entry = entries.find(item => item.step === step);
+    assertSeedStep(entry, "runs on main pushes");
+    step.if = "github.event_name == 'schedule'";
+    assert.throws(() => assertSeedStep(entry, "runs on main pushes"), /runs on main pushes/u);
+  }
+});
+
 test("PR runner slots bound each group's queue and isolate non-PR runs", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
@@ -4190,6 +4439,10 @@ test("every main push runs the Tier 2 build, HTTP integration, and typecheck", a
 test("main pushes gate publication and report UI coverage while maintenance seeds caches and reports unit coverage", async () => {
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const { jobs: seedJobDefinitions } = parse(await read(".github/workflows/cache-seed.yml"));
+  const actions = await readLocalActions();
+  const seedEntries = Object.fromEntries(Object.entries(seedJobDefinitions).map(([id, job]) =>
+    [id, expandedSteps(job.steps, actions)]));
+  const ciEntries = Object.fromEntries(Object.entries(jobs).map(([id, job]) => [id, expandedSteps(job.steps, actions)]));
   const mainPush = "github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'";
   const pushJobs = Object.keys(jobs).filter(id => jobs[id].if?.includes(mainPush));
   assert.deepEqual(pushJobs, ["publish"]);
@@ -4227,17 +4480,19 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   assert(!jobs.publish.needs?.includes("test-coverage"));
   assert.deepEqual(coverage.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"))
     .map(step => step.with.name), ["ui-coverage", "unit-coverage"]);
-  const toolSeed = seedJobDefinitions["seed-zammad-cache"];
-  const infraRestore = toolSeed.steps.find(step => step.id === "infra-tool-cache");
+  const toolSeed = seedEntries["seed-zammad-cache"];
+  const infraRestore = toolSeed.find(({ step }) => step.id === "infra-tool-cache");
   for (const id of ["checks", "infra-validate"]) {
-    const consumer = jobs[id].steps.find(step => step.name === infraRestore.name);
-    assert.equal(consumer.uses, infraRestore.uses);
-    assert.deepEqual(consumer.with, infraRestore.with);
+    const consumer = ciEntries[id].find(({ step }) => step.name === infraRestore.step.name).step;
+    assert.equal(consumer.uses, infraRestore.step.uses);
+    assert.deepEqual(consumer.with, infraRestore.step.with);
   }
-  const infraSeed = toolSeed.steps.indexOf(infraRestore);
-  assert.equal(toolSeed.steps[infraSeed + 1].run, "bash scripts/validate-infra.sh --prepare-tools-only");
-  assert.deepEqual(toolSeed.steps[infraSeed + 2].with, {
-    path: infraRestore.with.path,
+  const infraPopulate = toolSeed.find(({ step }) => step.run === "bash scripts/validate-infra.sh --prepare-tools-only");
+  const infraSave = toolSeed.find(({ step }) => cacheSave(step) && step.with.path === infraRestore.step.with.path);
+  assert(toolSeed.indexOf(infraRestore) < toolSeed.indexOf(infraPopulate));
+  assert(toolSeed.indexOf(infraPopulate) < toolSeed.indexOf(infraSave));
+  assert.deepEqual(infraSave.step.with, {
+    path: infraRestore.step.with.path,
     key: "${{ steps.infra-tool-cache.outputs.cache-primary-key }}",
   });
   const dependencyGuards = {
@@ -4299,7 +4554,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     "The Zammad cache seed must fetch the pinned add-on before building the image");
   const { jobs: zammad } = parse(await read(".github/workflows/zammad-compatibility.yml"));
   assert(zammad.compatibility.steps.some(step => step.uses === imageAction && !step.with));
-  const { runs: { steps: imageSteps } } = parse(await read(".github/actions/zammad-compat-image/action.yml"));
+  const { runs: { steps: imageSteps } } = actions[imageAction];
   const cache = imageSteps.find(step => step.id === "layers");
   assert.match(cache.with.key, /steps\.build-inputs\.outputs\.digest/u);
   assert.match(cache.with.key, /fromJSON\(steps\.build-inputs\.outputs\.config\)\.dockerfile/u);
@@ -4322,50 +4577,78 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     { task: "save-build", "dependency-key": dependencyKey },
   ]);
   const lint = "pnpm run lint --cache --cache-strategy content --cache-location .git/hosted-eslint-cache";
-  const prepare = jobs["workflow-lint"].steps.find(step => step.name === "Prepare pinned workflow lint tools");
-  const prepareSourceTools = seed.steps.find(step => step.name === "Prepare pinned source-hook tools");
-  const sourceRuntime = seed.steps.find(step => step.id === "source-hook-runtime");
-  const sourceInstall = seed.steps.find(step => step.name === "Install source hook environments");
-  assert.deepEqual(seed.steps.flatMap(step => step.run ?? []), [
-    prepare.run, sourceRuntime.run, sourceInstall.run, prepareSourceTools.run, lint,
-  ]);
-  const eslintSave = seed.steps.find(step => step.uses?.startsWith("actions/cache/save@")
+  const mainSeed = seedEntries["seed-caches"];
+  const prepare = ciEntries["workflow-lint"].find(({ step }) => step.name === "Prepare pinned workflow lint tools").step;
+  const prepareSourceTools = mainSeed.find(({ step }) => step.name === "Prepare pinned source-hook tools");
+  const sourceRestore = mainSeed.find(({ step }) => step.id === "source-hooks-cache");
+  const [sourceRuntime] = cacheKeySources(mainSeed, sourceRestore, sourceRestore.step.with.key);
+  const sourceInstall = mainSeed.find(({ step }) => step.name === "Install source hook environments");
+  const shellSteps = [prepare.run, sourceRuntime.step.run, sourceInstall.step.run, prepareSourceTools.step.run, lint];
+  assert.deepEqual(mainSeed.flatMap(({ step, call }) =>
+    step.run && (!call || shellSteps.includes(step.run)) ? [step.run] : []), shellSteps);
+  assertSeedStep(prepareSourceTools, "source-hook tool preparation runs on main pushes");
+  assertSeedStep(sourceRuntime, "source-hook runtime detection runs on main pushes");
+  assertSeedStep(mainSeed.find(({ step }) => step.run === lint), "ESLint population runs on main pushes");
+  const sourceSetup = mainSeed.find(entry => nodeSetup(entry.step));
+  assertSeedStep(sourceSetup, "source-hook runtime detection uses the pinned Node on main pushes");
+  assert(mainSeed.indexOf(sourceSetup) < mainSeed.indexOf(sourceRuntime));
+  const eslintSave = mainSeed.find(({ step }) => step.uses?.startsWith("actions/cache/save@")
     && step.with.path === ".git/hosted-eslint-cache");
-  assert.equal(eslintSave.if, "steps.eslint-cache.outputs.cache-hit != 'true'");
-  assert.deepEqual(eslintSave.with, {
+  assert.equal(eslintSave.step.if, "steps.eslint-cache.outputs.cache-hit != 'true'");
+  assert.deepEqual(eslintSave.step.with, {
     path: ".git/hosted-eslint-cache", key: "${{ steps.eslint-cache.outputs.cache-primary-key }}",
   });
   // The seed writes the ESLint cache entry Lint restores: the same path, key and restore keys.
-  assert.deepEqual(seed.steps.find(step => step.id === "eslint-cache")?.with,
-    jobs.checks.steps.find(step => step.id === "eslint-cache").with);
-  // Each seeded cache: the seed restores it on every run and saves its key only on a miss, and every CI restore of
-  // the same path uses the same action and inputs under the condition of the step after it, which reads the cache.
-  const cacheRestore = step => /^actions\/cache\/restore@/u.test(step.uses ?? "");
+  assert.deepEqual(mainSeed.find(({ step }) => step.id === "eslint-cache").step.with,
+    ciEntries.checks.find(({ step }) => step.id === "eslint-cache").step.with);
+  const scripts = { "scripts/validate-infra.sh": await read("scripts/validate-infra.sh") };
+  // The workflow caches have matching seed and CI restores, even when a local action wraps either step.
   for (const seedId of seedJobs) {
-    const seedSteps = seedJobDefinitions[seedId].steps;
-    for (const step of seedSteps) {
-      if (step.uses?.startsWith("./.github/actions/")) assert.equal(step.if, undefined, `${seedId} always runs ${step.uses}`);
+    const entries = seedEntries[seedId];
+    for (const { step, call } of entries) {
+      if (!call && step.uses?.startsWith(localActionDirectory)) assert.equal(step.if, undefined, `${seedId} always runs ${step.uses}`);
     }
-    for (const restore of seedSteps.filter(cacheRestore)) {
-      const label = `${seedId}:${restore.id}`;
-      assert.equal(restore.if, undefined, label + " restores on every seed run");
-      const save = seedSteps.find(step => step.with?.key === "${{ steps." + restore.id + ".outputs.cache-primary-key }}");
-      assert(seedSteps.indexOf(restore) < seedSteps.indexOf(save), label + " restores before it saves");
-      assert.equal(save.if, "steps." + restore.id + ".outputs.cache-hit != 'true'", label);
-      const consumers = Object.entries(jobs).flatMap(([id, job]) => (job.steps ?? []).flatMap((step, index) =>
-        cacheRestore(step) && step.with?.path === restore.with.path ? [{ id, step, next: job.steps[index + 1] }] : []));
+    const workflowCaches = ["workflow-tool-cache", "source-hooks-cache", "eslint-cache", "infra-tool-cache"];
+    for (const restore of entries.filter(({ step, call }) => cacheRestore(step) && (!call || workflowCaches.includes(step.id)))) {
+      const label = `${seedId}:${restore.step.id}`;
+      const { id: restoreId, with: inputs } = restore.step;
+      const miss = `steps.${restoreId}.outputs.cache-hit != 'true'`;
+      assertSeedStep(restore, label + " restores on every seed run");
+      const save = entries.find(({ step, call }) => call === restore.call && cacheSave(step) &&
+        step.with?.key === "${{ steps." + restoreId + ".outputs.cache-primary-key }}");
+      const populate = cacheReader(entries, restore, scripts, label);
+      assert(save && entries.indexOf(populate) < entries.indexOf(save), label + " populates the cache before saving");
+      assertSeedStep(save, label + " saves only on a miss", miss);
+      assertSeedStep(populate, label + " populates the cache on main pushes", restoreId === "source-hooks-cache" ? miss : undefined);
+      for (const producer of cacheKeySources(entries, restore, inputs.key)) {
+        assert(producer && entries.indexOf(producer) < entries.indexOf(restore), label + " computes its key before restoring");
+        assertSeedStep(producer, label + " computes the key on main pushes");
+      }
+      const consumers = Object.entries(ciEntries).flatMap(([id, steps]) => steps.flatMap(entry =>
+        cacheRestore(entry.step) && entry.step.with?.path === inputs.path ? [{ id, steps, entry }] : []));
       assert(consumers.length > 0, label + " has a CI restore");
-      for (const { id, step, next } of consumers) {
-        assert.equal(step.uses, restore.uses, `${id} restores ${label}`);
-        assert.deepEqual(step.with, restore.with, `${id} restores ${label}`);
-        assert(next && !/^actions\/cache\//u.test(next.uses ?? ""), `${id} reads ${label} after restoring it`);
-        assert.equal(step.if, next.if, `${id} restores ${label} under the condition of the step that reads it`);
+      for (const { id, steps, entry } of consumers) {
+        const reader = cacheReader(steps, entry, scripts, id + ":" + label);
+        assert.equal(entry.step.uses, restore.step.uses, `${id} restores ${label}`);
+        assert.deepEqual(entry.step.with, inputs, `${id} restores ${label}`);
+        assert.deepEqual(effectiveConditions(entry), effectiveConditions(reader),
+          `${id} restores ${label} under the condition of the step that reads it`);
+        if (restoreId === "eslint-cache" && id === "checks") {
+          const prLint = { ...eventContext("pull_request"), "matrix.mode": "lint" };
+          assert.notEqual(conditionResult(jobs[id].if, prLint), false, "PRs run the Lint leg");
+          assert(effectiveConditions(reader).every(condition => conditionResult(condition, prLint) === true),
+            "The Lint leg reads the ESLint cache on PRs");
+        }
+        for (const producer of cacheKeySources(steps, entry, entry.step.with.key)) {
+          assert(producer && steps.indexOf(producer) < steps.indexOf(entry), `${id} computes ${label} before restoring`);
+          assert.deepEqual(effectiveConditions(producer), effectiveConditions(entry), `${id} computes ${label} whenever it restores`);
+        }
       }
     }
   }
-  const lintIndex = seed.steps.findIndex(step => step.run === lint);
+  const lintIndex = mainSeed.findIndex(({ step }) => step.run === lint);
   assert(lintIndex >= 0);
-  assert(lintIndex < seed.steps.indexOf(eslintSave));
+  assert(lintIndex < mainSeed.indexOf(eslintSave));
 });
 
 // The comma-separated arguments of every hashFiles() call in a workflow or action text.
@@ -4409,32 +4692,44 @@ test("main pushes that change a cache-key input seed that cache", async t => {
 
   // The Tier 2 fast guard saves the service build from every main push with the same Node version.
   const ciPnpm = "./.github/actions/ci-pnpm";
-  const nodeVersion = steps => steps.find(step => step.uses?.startsWith("actions/setup-node@"))?.with["node-version"];
-  const fastGuard = parse(await read(".github/workflows/main-fast.yml"));
+  const workflows = await readWorkflows();
+  const actions = await readLocalActions();
+  const events = workflowEvents(workflows);
+  const fastGuard = workflows["main-fast.yml"];
   assert.deepEqual(fastGuard.on, { push: { branches: ["main"] } });
   const fastSaves = job => job.steps?.find(step => step.uses === ciPnpm && step.with?.task === "save-build");
-  const fastSaver = Object.values(fastGuard.jobs).find(fastSaves);
-  assert(fastSaver, "the fast guard saves the service build");
+  const fastSaveJob = Object.entries(fastGuard.jobs).find(([, job]) => fastSaves(job));
+  assert(fastSaveJob, "the fast guard saves the service build");
+  const [fastId, fastSaver] = fastSaveJob;
   assert.equal(fastSaver.if, undefined, "the fast guard saves the service build on every push");
   assert.equal(fastSaver.needs, undefined, "the fast guard saves the service build on every push");
   assert.equal(fastSaves(fastSaver).if, undefined, "the fast guard saves the service build on every push");
-  // The service-build key holds the dependency key, which holds the Node version, so every job that saves or
-  // restores the service build pins one explicit Node version.
+  // The dependency key includes the active Node version. Compare the legs that actually use this cache.
   const serviceBuildNode = {};
-  const workflowFiles = (await readdir(join(repository, ".github/workflows"))).filter(file => /\.ya?ml$/u.test(file));
-  for (const file of workflowFiles) {
-    for (const [jobId, job] of Object.entries(parse(await read(".github/workflows/" + file)).jobs)) {
-      const serviceBuild = (job.steps ?? []).some(step => step.uses === ciPnpm && (step.with?.task === "save-build"
-        || step.with?.task === "build" && step.with["force-build"] !== "true"));
-      if (!serviceBuild) continue;
-      const pins = job.steps.filter(step => step.uses?.startsWith("actions/setup-node@")).map(step => step.with?.["node-version"]);
-      assert(pins.length === 1 && /^\d+\.\d+\.\d+$/u.test(pins[0] ?? ""), `${file}:${jobId} needs one explicit Node version`);
-      serviceBuildNode[file + ":" + jobId] = pins[0];
+  for (const [file, { jobs }] of Object.entries(workflows)) {
+    for (const [id, job] of Object.entries(jobs)) {
+      const label = `${file}:${id}`;
+      const pins = serviceBuildPins(job, events[file], actions, label);
+      if (pins.length) serviceBuildNode[label] = pins;
     }
   }
   assert(Object.hasOwn(serviceBuildNode, "cache-seed.yml:seed-caches"), "the seed saves the service build");
-  assert.equal(new Set(Object.values(serviceBuildNode)).size, 1,
+  const fastPin = serviceBuildNode["main-fast.yml:" + fastId]?.[0];
+  assert(fastPin, "the fast guard saves the service build on main pushes");
+  assert.equal(new Set(Object.values(serviceBuildNode).flat()).size, 1,
     "Service-build jobs pin different Node versions: " + JSON.stringify(serviceBuildNode));
+  for (const job of [fastSaver, jobs["seed-caches"]]) {
+    const operations = serviceBuildOperations(expandedSteps(job.steps, actions));
+    const writer = operations.find(({ entry }) => cacheSave(entry.step))?.entry;
+    assert(writer, "The main push job has a service-build cache writer");
+    const mainMiss = actionContext(writer, {
+      ...eventContext("push"),
+      "github.ref": "refs/heads/main",
+      "github.repository": "WasalX/wasalx-platform",
+      "steps.existing-build.outputs.cache-hit": "false",
+    });
+    assert.equal(conditionResult(writer.step.if, mainMiss), true, "The service-build cache writer runs on a main push miss");
+  }
 
   // A seed job's keys come from its own steps and every local action they use, nested actions included.
   for (const id of seedJobs) {
@@ -4488,7 +4783,7 @@ test("main pushes that change a cache-key input seed that cache", async t => {
     for (const { stepId, pattern } of sourcePatterns) {
       if (inputs.includes(pattern)) continue;
       // Only the service build key lists sources, and the fast guard saves it on every push.
-      assert(stepId === "build-key" && (!savesBuild || nodeVersion(fastSaver.steps) === nodeVersion(jobs[id].steps)),
+      assert(stepId === "build-key" && (!savesBuild || fastPin === serviceBuildNode["cache-seed.yml:" + id]?.[0]),
         `${id} seeds a key that lists ${pattern}, so seed selection must list it`);
     }
     assert(patterns.length > 0, id + " key inputs");
@@ -5812,15 +6107,22 @@ test("source hook environments use the same runtime-specific key and save only o
   const seedWorkflow = parse(await read(".github/workflows/cache-seed.yml"));
   // The hook key hashes env.PRE_COMMIT_VERSION, so the seed must run with the same workflow env as Lint.
   assert.deepEqual(seedWorkflow.env, env);
-  const seed = seedWorkflow.jobs["seed-caches"].steps;
-  const checks = jobs.checks.steps;
-  const runtime = steps => steps.find(step => step.id === "source-hook-runtime");
+  const actions = await readLocalActions();
+  const seedEntries = expandedSteps(seedWorkflow.jobs["seed-caches"].steps, actions);
+  const checkEntries = expandedSteps(jobs.checks.steps, actions);
+  const leafSteps = entries => entries.filter(entry => !entry.localCall).map(({ step }) => step);
+  const seed = leafSteps(seedEntries);
+  const checks = leafSteps(checkEntries);
   const restore = steps => steps.find(step => step.id === "source-hooks-cache");
   const lintRestore = restore(checks);
   const seedRestore = restore(seed);
+  const runtime = (entries, restoreStep) =>
+    cacheKeySources(entries, entries.find(entry => entry.step === restoreStep), restoreStep.with.key)[0];
+  const lintRuntime = runtime(checkEntries, lintRestore);
+  const seedRuntime = runtime(seedEntries, seedRestore);
   assert.match(env.PRE_COMMIT_VERSION, /^\d+\.\d+\.\d+$/u);
-  assert.equal(runtime(checks).run, runtime(seed).run);
-  assert.equal(runtime(checks).if, "matrix.mode == 'lint'");
+  assert.equal(lintRuntime.step.run, seedRuntime.step.run);
+  assert.deepEqual(effectiveConditions(lintRuntime), ["matrix.mode == 'lint'"]);
   assert.equal(lintRestore.if, "matrix.mode == 'lint'");
   assert.match(lintRestore.uses, /^actions\/cache\/restore@/u);
   assert.equal(lintRestore.uses, seedRestore.uses);
@@ -5862,7 +6164,7 @@ test("source hook environments use the same runtime-specific key and save only o
   t.after(() => rm(directory, { recursive: true, force: true }));
   const output = join(directory, "output").replaceAll("\\", "/");
   const mocks = "node() { echo v24.13.1; }\npython3() { echo 3.12.3; }\nruby() { echo 3.2.3; }\n";
-  const result = runWorkflowScript(mocks + runtime(checks).run, { GITHUB_OUTPUT: output });
+  const result = runWorkflowScript(mocks + lintRuntime.step.run, { GITHUB_OUTPUT: output });
   assert.equal(result.status, 0, result.stderr);
   assert.equal((await readFile(output, "utf8")).trim(), "versions=node-v24.13.1-python-3.12.3-ruby-3.2.3");
 });
