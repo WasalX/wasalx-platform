@@ -47,6 +47,8 @@ jobs:
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+          # The add-on harness needs this Node version, and no job saves a service build under it.
+          force-build: 'true'
       - &fetch-addon
         name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
