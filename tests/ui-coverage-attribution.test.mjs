@@ -1,0 +1,162 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { uiCoverage } from "../scripts/ui-coverage.mjs";
+
+// Journey shapes from the application suite that the coverage map once credited as zero (#1419).
+const app = `
+  export default function Page() {
+    return <>
+      <button>{t("save")}</button>
+      <button>{t("refresh")}</button>
+      <button>{row.title}</button>
+      <a href="/platform">{t("operations")}</a>
+      <button role="tab">{t(\`tabs.\${tab}\`)}</button>
+      <button id="dynamic-tab" role="tab">{t("tabs.privacy")}</button>
+      <label htmlFor={\`field-\${id}\`}>Field</label>
+      <input id={\`field-\${id}\`} />
+    </>;
+  }
+`;
+const messages = {
+  en: {
+    save: "Save",
+    refresh: "Refresh status",
+    operations: "Operations",
+    "tabs.general": "General",
+    "tabs.privacy": "Privacy & retention",
+  },
+};
+
+function credited(spec, extra = {}) {
+  const source = {
+    "app/page.tsx": app,
+    "app/platform/page.tsx":
+      "export default function Platform() { return <button>Finish</button>; }",
+    "playwright.application.config.ts": `
+      const tenantRoles = ["owner", "agent"];
+      export default defineConfig({
+        testMatch: platformUrl ? ["operator.spec.ts"] : ["tenant.spec.ts"],
+        projects: [{ name: "desktop", use: { viewport: { width: 1440 } } }],
+      });
+    `,
+    "playwright.storybook.config.ts":
+      "export default defineConfig({ use: { viewport: { width: 1440 } } });",
+    "tests/hosted-platform-operator.mjs":
+      'const env = { WASALX_E2E_PLATFORM_URL: origin + "/platform#tenants" };',
+    "tests/e2e/operator.spec.ts": "",
+    "tests/e2e/tenant.spec.ts": `
+      import { getMessages } from "../../lib/i18n/messages";
+      import { createTranslator } from "../../lib/i18n/translate";
+      const role = process.env.WASALX_E2E_ROLE;
+      const locale = process.env.WASALX_E2E_LOCALE;
+      ${spec}
+    `,
+    ...extra,
+  };
+  const { controls, rows } = uiCoverage({
+    files: Object.keys(source),
+    read: (file) => source[file],
+    messages,
+  });
+  const names = new Map(
+    [...controls].flatMap(([route, entries]) =>
+      entries.map(({ source, name }) => [route + " " + source, name[0]]),
+    ),
+  );
+  return Object.fromEntries(
+    rows.map(({ role, coveredControls }) => [
+      role,
+      [...coveredControls].map((key) => names.get(key)).sort(),
+    ]),
+  );
+}
+
+test("translators and pure helpers resolve names and locators", () => {
+  const result = credited(`
+    test("helpers", async ({ page }) => {
+      const t = createTranslator(getMessages(locale));
+      const copy = (key) => getMessages(locale)[key];
+      const button = (key) => page.getByRole("button", { name: copy(key), exact: true });
+      await page.goto("/");
+      await page.getByRole("button", { name: t("save"), exact: true }).click();
+      await button("refresh").click();
+    });
+  `);
+  assert.deepEqual(result.owner, ["Refresh status", "Save"]);
+});
+
+test("a data-driven name does not block a definite match", () => {
+  const result = credited(`
+    test("definite", async ({ page }) => {
+      await page.goto("/");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+    });
+  `);
+  assert.deepEqual(result.owner, ["Save"]);
+});
+
+test("template message keys give the names their catalogue entries allow", () => {
+  const result = credited(`
+    test("tabs", async ({ page }) => {
+      await page.goto("/");
+      await page.getByRole("tab", { name: "General", exact: true }).click();
+    });
+  `);
+  assert.deepEqual(result.owner, ["General"]);
+});
+
+test("an action on a non-link control keeps the route; a link changes it", () => {
+  const result = credited(`
+    test("sequence", async ({ page }) => {
+      await page.goto("/?view=items");
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByRole("button", { name: "Refresh status", exact: true }).click();
+      await page.getByRole("link", { name: "Operations", exact: true }).click();
+      await page.getByRole("button", { name: "Finish", exact: true }).click();
+    });
+  `);
+  assert.deepEqual(result.owner, ["Operations", "Refresh status", "Save"]);
+});
+
+test("a role gate that returns from a block stops later credit for that role", () => {
+  const result = credited(`
+    test("gated", async ({ page }) => {
+      await page.goto("/");
+      if (role !== "owner") {
+        await page.getByRole("button", { name: "Refresh status", exact: true }).click();
+        return;
+      }
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+    });
+  `);
+  assert.deepEqual(result.owner, ["Save"]);
+  assert.deepEqual(result.agent, ["Refresh status"]);
+});
+
+test("awaited closures and their returned locators count as journey evidence", () => {
+  const result = credited(`
+    test("closure", async ({ page }) => {
+      const open = async () => {
+        await page.goto("/");
+        return page.getByRole("button", { name: "Save", exact: true });
+      };
+      const save = await open();
+      await save.click();
+    });
+  `);
+  assert.deepEqual(result.owner, ["Save"]);
+});
+
+test("route-neutral data calls and page listeners keep the route", () => {
+  const result = credited(`
+    test("neutral", async ({ page }) => {
+      const writes = [];
+      page.on("request", (request) => { writes.push(unknownHelper(request)); });
+      await page.goto("/");
+      writes.filter((entry) => entry.ok).map(String);
+      Object.keys({ a: 1 });
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+    });
+  `);
+  assert.deepEqual(result.owner, ["Save"]);
+});
