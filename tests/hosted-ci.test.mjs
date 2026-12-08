@@ -684,6 +684,15 @@ function matrixLimits(expression, key, names, label) {
 
 const jobLimitRule = "CI/CD: Job limits at most p95 x 1.25";
 
+// A strict ISO calendar date, YYYY-MM-DD, that names a real day.
+function isoCalendarDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(value);
+  if (!match) return false;
+  const [year, month, day] = match.slice(1).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
 // Dated DELIVERY.md Deviations rows that hold job limits above their caps. Each row names every backticked
 // job limit with the minutes it holds, as "`ci.yml/job` (8 min)".
 function jobLimitDeviations(markdown) {
@@ -693,7 +702,7 @@ function jobLimitDeviations(markdown) {
   for (const line of section.split("\n").filter(row => row.startsWith("| " + jobLimitRule + " |"))) {
     const [, reason, review, ...extra] = line.replace(/^\| | \|$/gu, "").split(" | ");
     assert.deepEqual(extra, [], "A job-limit deviation has three cells: " + line);
-    assert.match(review, /^\d{4}-\d{2}-\d{2}$/u, "A job-limit deviation needs a review date: " + line);
+    assert(isoCalendarDate(review), "A job-limit deviation needs a review date: " + line);
     assert.match(reason, /\[#\d+\]\(https:\/\/github\.com\/WasalX\/wasalx-platform\/issues\/\d+\)/u,
       "A job-limit deviation links its follow-up: " + line);
     const labels = [...reason.matchAll(/`([^`]+)`/gu)].map(([, label]) => label);
@@ -844,7 +853,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   };
   // A recent sample re-measures a job after its steps changed. Its own job observations give its p95.
   const recentTiming = ({ recent }, id, leg) => {
-    assert.match(recent.measured_at, /^\d{4}-\d{2}-\d{2}$/u, id + " recent sample");
+    assert(isoCalendarDate(recent.measured_at), id + " recent sample");
     assert(Date.parse(recent.window_start) < Date.parse(recent.window_end), id + " recent sample");
     const label = [id, "recent sample", leg].filter(Boolean).join(" ");
     const sample = leg === undefined ? recent : recent.legs[leg];
@@ -1059,7 +1068,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       const [unitLimit, lintLimit, defaultLimit] = matrixLimits(job["timeout-minutes"], "mode", ["unit", "lint"], label);
       const unitLegs = ["Unit 1/2", "Unit 2/2"];
       const recent = record.unit_recent;
-      assert.match(recent.measured_at, /^\d{4}-\d{2}-\d{2}$/u, id);
+      assert(isoCalendarDate(recent.measured_at), id);
       assert(Date.parse(recent.window_start) < Date.parse(recent.window_end), id);
       assert.deepEqual(Object.keys(recent.legs).sort(), unitLegs, id + " recent Unit sample");
       const recentJobs = new Map();
