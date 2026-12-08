@@ -13,6 +13,7 @@ import {
 } from "react";
 import type { ChatGPTUser } from "./chatgpt-auth";
 import { LocaleSwitcher } from "./LocaleSwitcher";
+import { MetaCostDisclosure } from "./MetaCostDisclosure";
 import type { TriggerRule } from "../lib/domain";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
@@ -50,7 +51,6 @@ const CaseLifecycle = lazy(async () => ({
   default: (await import("./CaseLifecycle")).CaseLifecycle,
 }));
 const Connections = lazy(async () => ({ default: (await import("./Connections")).Connections }));
-const MetaCostDisclosure = lazy(async () => ({ default: (await import("./MetaCostDisclosure")).MetaCostDisclosure }));
 const ConnectionDetail = lazy(async () => ({ default: (await import("./ConnectionDetail")).ConnectionDetail }));
 const ConnectionModal = lazy(async () => ({ default: (await import("./ConnectionDetail")).ConnectionModal }));
 const Groups = lazy(async () => ({ default: (await import("./Groups")).Groups }));

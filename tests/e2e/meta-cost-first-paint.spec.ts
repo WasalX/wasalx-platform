@@ -10,9 +10,10 @@ const locale = process.env.WASALX_E2E_LOCALE ?? "en";
 const messages: Readonly<Record<string, string>> =
   locale === "ar" ? arabicTenantMessages : englishTenantMessages;
 
-// The Connections view and its Meta cost panel load on demand (#1429). Holding
-// every client chunk leaves only the server HTML, its stylesheets and React's
-// inline stream scripts, which is what the operator sees at first paint.
+// The Connections view loads on demand (#1429) and vinext links a lazy module's
+// stylesheet only with its chunk. Holding every client chunk leaves only the
+// server HTML, its stylesheets and React's inline stream scripts, which is what
+// the operator sees at first paint.
 test("a direct Connections load paints the Meta cost panel styled and keeps it in place after hydration", async ({
   page,
 }) => {
