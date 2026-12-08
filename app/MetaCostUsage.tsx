@@ -17,7 +17,7 @@ export function MetaCostUsage({open,canExport,platform,management,refreshKey=0}:
   management?:(snapshot:CostUsage,accountId:string,window:{from:string;to:string})=>ReactNode}){
   const{locale,t}=useI18n();
   const[accounts,setAccounts]=useState<CostAccount[]>([]),[account,setAccount]=useState("unattributed");
-  const[window,setWindow]=useState(()=>{const now=new Date();return{from:new Date(Date.UTC(now.getFullYear(),now.getMonth(),1)).toISOString().slice(0,16),to:new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1)).toISOString().slice(0,16)}});
+  const[window,setWindow]=useState(()=>{const now=new Date();return{from:new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),1)).toISOString().slice(0,16),to:new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth()+1,1)).toISOString().slice(0,16)}});
   const[loaded,setLoaded]=useState<{scope:string;value:CostUsage}|null>(null),[loading,setLoading]=useState(false),[failed,setFailed]=useState(false),[downloading,setDownloading]=useState(false),[page,setPage]=useState(0);
   const sequence=useRef(0),alive=useRef(true);
   const invalidate=useCallback(()=>{sequence.current++;},[]);

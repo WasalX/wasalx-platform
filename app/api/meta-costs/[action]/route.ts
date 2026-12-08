@@ -8,7 +8,7 @@ export async function GET(request:Request,context:{params:Promise<{action:string
   try{
     const{action}=await context.params;
     if(!["accounts","usage","export","statements","statement-export"].includes(action))return Response.json({error:"Not found"},{status:404,headers});
-    await authenticatePortalRequest(request,(action==="export"||action==="statement-export")?"billing:export":"audit:read");
+    await authenticatePortalRequest(request,(action==="export"||action==="statement-export")?"billing:export":"billing:read");
     if(!isControlPlaneBackend())return Response.json({error:"Connect a workspace to review cost evidence"},{status:503,headers});
     const query=new URL(request.url).searchParams;
     if(query.toString().length>1024||[...query.keys()].some(key=>!["accountId","from","to"].includes(key)||query.getAll(key).length!==1))
