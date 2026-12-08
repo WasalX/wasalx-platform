@@ -14,7 +14,12 @@ export default defineConfig({
   timeout: defaultTestTimeoutMs,
   reporter: [['list'], ['json', { outputFile: 'output/playwright/identity-tests.json' }]],
   use: {
-    ...(browserPath ? { launchOptions: { executablePath: browserPath } } : { channel: 'chrome' }),
+    ...(browserPath ? {} : { channel: 'chrome' }),
+    launchOptions: {
+      ...(browserPath ? { executablePath: browserPath } : {}),
+      // Initial worker startup plus runner overhead peaked at 3.767 s in 16 hosted runs.
+      timeout: defaultTestTimeoutMs,
+    },
     headless: true,
     contextOptions: { reducedMotion: 'reduce' },
     // CI records whole tests, so cap unmeasured actions at the default test budget.

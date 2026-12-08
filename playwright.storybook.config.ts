@@ -1,5 +1,6 @@
 import { defineConfig } from "@playwright/test";
 import { resolve } from "node:path";
+import { storybookBrowserLaunchTimeoutMs } from "./tests/helpers/storybook-browser-launch.mjs";
 
 const browserPath = process.env.WASALX_VISUAL_BROWSER_PATH;
 
@@ -21,7 +22,10 @@ export default defineConfig({
     colorScheme: "light",
     deviceScaleFactor: 1,
     headless: true,
-    launchOptions: browserPath ? { executablePath: browserPath } : {},
+    launchOptions: {
+      ...(browserPath ? { executablePath: browserPath } : {}),
+      timeout: storybookBrowserLaunchTimeoutMs,
+    },
     locale: "en-US",
     screenshot: "only-on-failure",
     timezoneId: "Asia/Riyadh",

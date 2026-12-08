@@ -7,11 +7,12 @@ import { chromium, expect } from "@playwright/test";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { adminFixture, syntheticCredentials } from "./helpers/admin-bridge-fixture.mjs";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
+import { syntheticBrowserLaunchOptions } from "./helpers/storybook-browser-launch.mjs";
 
 const base = process.env.WASALX_STORYBOOK_URL ?? "http://127.0.0.1:6227";
 const output = process.env.WASALX_SYNTHETIC_UI_OUTPUT ?? "output/playwright/admin";
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch({ ...(process.env.WASALX_VISUAL_BROWSER_PATH ? { executablePath: process.env.WASALX_VISUAL_BROWSER_PATH } : {}), headless: true });
+const browser = await chromium.launch(syntheticBrowserLaunchOptions());
 const trace = syntheticBrowserTrace(browser, base, output);
 const results = [];
 const escaped = text => text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");

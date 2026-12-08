@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 import { sourceText } from "./helpers/css-source.mjs";
+import { storybookBrowserLaunchTimeoutMs, syntheticBrowserLaunchOptions, syntheticBrowserLaunchTimeoutEnv } from "./helpers/storybook-browser-launch.mjs";
 import ts from "typescript";
 import { parse } from "yaml";
 
@@ -389,6 +390,19 @@ test("visual gate reports browser absence truthfully and can fail closed", async
   assert.match(config, /outputFolder:\s*resolve\("output",\s*"playwright",\s*"design-system"\)/u);
 });
 
+
+test("synthetic journeys enforce the Chromium startup cap", () => {
+  assert.equal(syntheticBrowserLaunchOptions({}).timeout, storybookBrowserLaunchTimeoutMs);
+  const executablePath = "chromium-fixture";
+  assert.deepEqual(syntheticBrowserLaunchOptions({
+    WASALX_VISUAL_BROWSER_PATH: executablePath,
+    [syntheticBrowserLaunchTimeoutEnv]: "1000",
+  }), { executablePath, headless: true, timeout: 1_000 });
+  for (const value of ["0", "unlimited", String(storybookBrowserLaunchTimeoutMs + 1)]) {
+    assert.throws(() => syntheticBrowserLaunchOptions({ [syntheticBrowserLaunchTimeoutEnv]: value }),
+      /must be a positive integer within the Chromium launch budget/u);
+  }
+});
 
 test("Arabic typography shares one font registration across explicit locale boundaries", async () => {
   const tokens = await read("app/design-system/tokens.css");

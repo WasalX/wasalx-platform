@@ -4,9 +4,10 @@ import { test } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { storybookBrowserLaunchTimeoutMs, syntheticBrowserLaunchTimeoutEnv } from "../helpers/storybook-browser-launch.mjs";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
-// Upper bounds from the last ten hosted merge-queue runs (see DELIVERY.md).
+// Upper bounds from ten hosted merge-queue runs: https://github.com/WasalX/wasalx-platform/pull/1216
 // Playwright rounds runs over a minute to tenths of a minute.
 const journeys = [
   { surface: "inbox", script: "tests/inbox-browser.mjs", observedSeconds: 69 },
@@ -26,8 +27,12 @@ for (const { surface, script, observedSeconds } of journeys) {
     test(`synthetic ${surface} operators complete browser journeys`, async ({ baseURL }) => {
       const child = spawn(process.execPath, [script], {
         cwd: repository, stdio: "inherit", windowsHide: true,
-        env: { ...process.env, WASALX_STORYBOOK_URL: baseURL,
-          WASALX_SYNTHETIC_UI_OUTPUT: `output/playwright/inbox/synthetic/${surface}` },
+        env: {
+          ...process.env,
+          WASALX_STORYBOOK_URL: baseURL,
+          WASALX_SYNTHETIC_UI_OUTPUT: `output/playwright/inbox/synthetic/${surface}`,
+          [syntheticBrowserLaunchTimeoutEnv]: String(Math.min(childBudgetMs, storybookBrowserLaunchTimeoutMs)),
+        },
       });
       let deadlineReached = false;
       const timeout = setTimeout(() => {
