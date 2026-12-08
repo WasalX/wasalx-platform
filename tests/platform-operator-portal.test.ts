@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { canonicalCss } from "./helpers/css-source.mjs";
 import { registerHooks } from "node:module";
 import { formatDateTime, formatNumber } from "../lib/i18n/format.ts";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
@@ -61,9 +62,8 @@ const loadingSource = await readFile(
   new URL("../app/platform/PlatformLoading.tsx", import.meta.url),
   "utf8",
 );
-const cssSource = await readFile(
-  new URL("../app/platform/PlatformConsole.module.css", import.meta.url),
-  "utf8",
+const cssSource = canonicalCss(
+  await readFile(new URL("../app/platform/PlatformConsole.module.css", import.meta.url), "utf8"),
 );
 const boundaryCssSource = await readFile(
   new URL("../app/platform/PlatformBoundary.module.css", import.meta.url),
@@ -464,9 +464,9 @@ test("platform operator copy is bilingual, locale-selectable, and RTL-safe", () 
   assert.match(componentSource, /<LocaleSwitcher locale=\{locale\}/u);
   assert.match(localeSwitcherSource, /const localeFocusKey = "wasalx:locale-focus"/u);
   assert.match(localeSwitcherSource, /fieldsetRef/u);
-  assert.match(cssSource, /margin-inline-start: var\(--wx-sidebar-width\)/);
+  assert.match(cssSource, /margin-inline-start:var\(--wx-sidebar-width\)/);
   assert.match(cssSource, /border-inline-end:/);
-  assert.match(cssSource, /unicode-bidi: isolate/);
+  assert.match(cssSource, /unicode-bidi:isolate/);
   assert.doesNotMatch(cssSource, /(?:border|margin|padding)-(?:left|right):/);
 });
 
@@ -476,18 +476,18 @@ test("operator shell remains operable on mobile and protects in-progress work", 
   assert.match(componentSource, /window\.addEventListener\("hashchange", syncActiveSection\)/u);
   assert.match(componentSource, /aria-current=\{activeSection === "overview" \? "page" : undefined\}/u);
   assert.doesNotMatch(componentSource, /aria-current="page"/u);
-  assert.match(cssSource, /\.sidebar\[data-mobile-navigation-open="false"\] \.navigation \{ display: none; \}/u);
-  assert.match(cssSource, /\.navigation a \{ display: flex; min-height: 44px;/u);
+  assert.match(cssSource, /\.sidebar\[data-mobile-navigation-open="false"\] \.navigation\{display:none\}/u);
+  assert.match(cssSource, /\.navigation a\{display:flex;min-height:44px[;}]/u);
   assert.match(componentSource, /<ScrollRegion\s+className=\{styles\.tableScroll\}\s+aria-label=\{t\("platform\.tenants\.tableLabel"\)\}/u);
   assert.match(cssSource, /\.tableScroll:focus-visible/u);
-  assert.match(cssSource, /@media \(any-pointer: coarse\)/u);
+  assert.match(cssSource, /@media\(any-pointer:coarse\)/u);
   assert.match(componentSource, /data-unsaved=\{dirty \|\| undefined\}/u);
   assert.match(componentSource, /<InlineConfirmation[\s\S]{0,500}platform\.dialog\.discard\.keepEditing/u);
   assert.match(componentSource, /<InlineConfirmation busy=\{busy\}[\s\S]{0,500}platform\.support\.endConfirmTitle/u);
   assert.match(componentSource, /<ModalDialog close=\{requestClose\}/u);
-  assert.match(cssSource, /height: 100dvh/u);
+  assert.match(cssSource, /height:100dvh/u);
   assert.match(cssSource, /env\(safe-area-inset-top\)/u);
-  assert.match(cssSource, /place-items: safe center/u);
+  assert.match(cssSource, /place-items:safe center/u);
 });
 
 test("operator preferences persist and unknown states fail to localized safe copy", () => {
@@ -501,7 +501,7 @@ test("operator preferences persist and unknown states fail to localized safe cop
 test("operator console feature CSS uses WasalX design tokens and responsive states", () => {
   assert.match(cssSource, /var\(--wx-color-page\)/);
   assert.match(cssSource, /var\(--wx-space-4\)/);
-  assert.match(cssSource, /@media \(max-width: 48rem\)/);
+  assert.match(cssSource, /@media\(max-width:48rem\)/);
   assert.doesNotMatch(cssSource, /#[0-9a-f]{3,8}\b/iu);
   assert.match(boundaryCssSource, /var\(--wx-color-page\)/);
   assert.match(boundaryCssSource, /var\(--wx-space-4\)/);

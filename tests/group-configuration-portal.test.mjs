@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { canonicalCss } from "./helpers/css-source.mjs";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 import { readFile } from "node:fs/promises";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 import ts from "typescript";
 
 const app = await readTenantPortalSource();
-const styles = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+const styles = canonicalCss(await readFile(new URL("../app/globals.css", import.meta.url), "utf8"));
 const route = await readFile(new URL("../app/api/groups/[id]/binding/route.ts", import.meta.url), "utf8");
 const controller = await readFile(new URL("../services/control-api/src/groups.controller.ts", import.meta.url), "utf8");
 const migration = await readFile(new URL("../services/control-api/migrations/0018_group_wasalx_name.sql", import.meta.url), "utf8");

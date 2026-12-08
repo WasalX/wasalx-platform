@@ -1,0 +1,37 @@
+name: verdict rerun
+
+# A reviewer's GO on a PR's current head re-runs that head's failed ci-gate.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasalx-run-verdict-rerun-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rerun-ci-gate:
+    name: Re-run ci-gate after a GO verdict
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      # Comment events check out the default branch, never the PR's code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/critical-paths.json
+            .github/verdict-rerun.py
+          sparse-checkout-cone-mode: false
+      - name: Re-run the failed ci-gate on the reviewed head
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B .github/verdict-rerun.py

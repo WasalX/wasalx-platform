@@ -17,6 +17,7 @@ import { waitForTenantView } from "./e2e/tenant-view-ready.ts";
 import { pollFor } from "./support/poll-for.mjs";
 import { assertSignedSliceOneUpload } from "./support/slice-one-signed-upload.mjs";
 import { assertSignedDataServices } from "./support/signed-data-services.fixture.mjs";
+import { assertSignedMetaCostAccess } from "./support/signed-meta-cost-access.fixture.mjs";
 import { assertSignedRoutingAndAttribution } from "./support/signed-routing-attribution.mjs";
 import { assertSignedTeamBrowserJourneys } from "./support/slice-three-team.fixture.mjs";
 import { assertSignedMailboxPaging, assertSignedMailboxTablet } from "./support/slice-six-mailbox.fixture.mjs";
@@ -334,6 +335,10 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await assertSignedTeamRoutes(t, resources, portalOrigin);
     await assertSignedTeamBrowserJourneys(t, resources, portalOrigin, tenantA, "30000000-0000-4000-8000-000000000003");
     await assertSliceFourWorkflowWrites(t, resources, portalOrigin);
+    await assertSignedMetaCostAccess(t, resources, portalOrigin, controlOrigin, {
+      portalSession, tenantId: tenantB, foreignTenantId: tenantA,
+      readEffects: () => tenantWriteEvidence(resources.admin, ["audit_events", "meta_messaging_accounts"]),
+    });
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
     await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
       (page, action) => waitForApplication(page, resources, action));
