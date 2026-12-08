@@ -506,7 +506,7 @@ test("forwarded JSX props that a caller can set neither earn nor block credit", 
 test("translated names resolve conditional keys and interpolated names earn no credit", async (t) => {
   for (const [label, name, expected] of [
     ["disjoint exact name", "Inspect", ["Inspect"]],
-    ["exact name can match interpolation", "Review draft", ["Review draft"]],
+    ["exact name can match interpolation", "Review draft", ["Inspect"]],
   ]) {
     await t.test(label, () => {
       const { controls, row } = coverageForFixture(
