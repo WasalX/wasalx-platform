@@ -4,6 +4,7 @@ import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { workspaceAccessJourney } from "./workspace-access.fixture";
+import { waitForTenantView } from "./tenant-view-ready";
 
 const returnsConnection =
   "/api/connections/12000000-0000-4000-8000-000000000002";
@@ -196,12 +197,10 @@ export function registerSliceThreeAccessJourneys(
           requests.push(request.method());
       });
       await page.goto("/app?view=" + view);
-      await expect(
-        page.locator('[data-application-ready="true"]'),
-      ).toBeVisible();
+      const overview = await waitForTenantView(page, "overview");
       await expect(page).toHaveURL(/\/app$/u);
       await expect(
-        page.getByRole("heading", {
+        overview.getByRole("heading", {
           name: t("tenant.title.overview"),
           level: 1,
         }),

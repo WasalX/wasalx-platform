@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 import {
   storedSession,
   tenantId,
@@ -224,8 +225,9 @@ export async function assertSignedSupportJourneys(
               "wasalx:portal:session:",
             );
             assert.equal(owner.role, "tenant_owner");
+            const supportView = await waitForTenantView(page, "support");
             await expect(
-              page.getByRole("heading", {
+              supportView.getByRole("heading", {
                 name: copy("tenant.title.support"),
                 level: 1,
               }),

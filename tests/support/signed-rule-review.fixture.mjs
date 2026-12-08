@@ -4,6 +4,7 @@ import { expect } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 
 const rulesPath = "/api/rule-sets";
 const clock = new Date("2026-11-29T00:00:00Z");
@@ -295,8 +296,9 @@ export async function assertSignedReviewLinkDenied(
                 "lang",
                 locale,
               );
+              const workspace = await waitForTenantView(page, "deliveries");
               await expect(
-                page.getByRole("heading", {
+                workspace.getByRole("heading", {
                   level: 1,
                   name: copy["tenant.title.deliveries"],
                 }),

@@ -52,12 +52,10 @@ export function registerSliceOneAdminAndAccessJourneys(
         const path = cases + "/" + caseId;
         if (role === "agent") {
           await page.goto("/app?view=cases");
-          await expect(
-            page.locator('[data-application-ready="true"]'),
-          ).toBeVisible();
+          const overview = await waitForTenantView(page, "overview");
           await expect(page).toHaveURL(/\/app$/u);
           await expect(
-            page.getByRole("heading", {
+            overview.getByRole("heading", {
               level: 1,
               name: t("tenant.title.overview"),
             }),

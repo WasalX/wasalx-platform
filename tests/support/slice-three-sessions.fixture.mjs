@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
+import { waitForTenantView } from "../e2e/tenant-view-ready.ts";
 
 const sessionPrefix = "wasalx:portal:session:";
 const supportPath = "/api/support-access";
@@ -339,8 +340,9 @@ export async function assertSignedSessionJourneys(
                   try {
                     await openView("/app?view=" + view);
                     await expect(page).toHaveURL(origin + "/app");
+                    const overview = await waitForTenantView(page, "overview");
                     await expect(
-                      page.getByRole("heading", {
+                      overview.getByRole("heading", {
                         name: copy("tenant.title.overview"),
                         level: 1,
                       }),

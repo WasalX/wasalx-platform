@@ -81,8 +81,9 @@ export async function assertSignedInvitationBrowserJourneys(
             );
             assert.equal(owner.role, "tenant_owner");
             phase("prepare-owner-invite-form");
+            const workspace = await waitForTenantView(page, "team");
             await expect(
-              page.getByRole("heading", {
+              workspace.getByRole("heading", {
                 name: copy["tenant.title.team"],
                 level: 1,
               }),
@@ -129,7 +130,6 @@ export async function assertSignedInvitationBrowserJourneys(
             );
             phase("verify-created-invitation-in-team");
             await expect(dialog).toHaveCount(0);
-            const workspace = await waitForTenantView(page, "team");
             const invite = workspace
               .locator(".team-invitations article")
               .filter({ hasText: email });
@@ -351,8 +351,9 @@ export async function assertSignedInvitationBrowserJourneys(
               phase("navigate-acceptance-link");
               await page.goto(url);
               await page.waitForURL(origin + "/app");
+              const overview = await waitForTenantView(page, "overview");
               await expect(
-                page.getByRole("heading", {
+                overview.getByRole("heading", {
                   name: copy["tenant.title.overview"],
                   level: 1,
                 }),

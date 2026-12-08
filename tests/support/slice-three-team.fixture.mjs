@@ -60,13 +60,13 @@ export async function assertSignedTeamBrowserJourneys(
               "dir",
               locale === "ar" ? "rtl" : "ltr",
             );
+            const workspace = await waitForTenantView(page, "team");
             await expect(
-              page.getByRole("heading", {
+              workspace.getByRole("heading", {
                 name: copy["tenant.title.team"],
                 level: 1,
               }),
             ).toBeVisible();
-            const workspace = await waitForTenantView(page, "team");
             const table = workspace.locator(".team-members-table");
             const stableMember = table
               .getByRole("row")
