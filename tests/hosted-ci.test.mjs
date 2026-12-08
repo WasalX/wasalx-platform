@@ -4718,17 +4718,17 @@ test("main pushes that change a cache-key input seed that cache", async t => {
   assert(fastPin, "the fast guard saves the service build on main pushes");
   assert.equal(new Set(Object.values(serviceBuildNode).flat()).size, 1,
     "Service-build jobs pin different Node versions: " + JSON.stringify(serviceBuildNode));
+  const mainMiss = {
+    ...eventContext("push"),
+    "github.ref": "refs/heads/main",
+    "github.repository": "WasalX/wasalx-platform",
+    "steps.existing-build.outputs.cache-hit": "false",
+  };
   for (const job of [fastSaver, jobs["seed-caches"]]) {
     const operations = serviceBuildOperations(expandedSteps(job.steps, actions));
-    const writer = operations.find(({ entry }) => cacheSave(entry.step))?.entry;
-    assert(writer, "The main push job has a service-build cache writer");
-    const mainMiss = actionContext(writer, {
-      ...eventContext("push"),
-      "github.ref": "refs/heads/main",
-      "github.repository": "WasalX/wasalx-platform",
-      "steps.existing-build.outputs.cache-hit": "false",
-    });
-    assert.equal(conditionResult(writer.step.if, mainMiss), true, "The service-build cache writer runs on a main push miss");
+    const savesOnMainMiss = operations.some(({ entry }) => cacheSave(entry.step) &&
+      entryConditions(entry, mainMiss).every(({ condition, context }) => conditionResult(condition, context) === true));
+    assert(savesOnMainMiss, "The service-build cache writer runs on a main push miss");
   }
 
   // A seed job's keys come from its own steps and every local action they use, nested actions included.
