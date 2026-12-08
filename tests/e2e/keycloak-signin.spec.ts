@@ -85,6 +85,8 @@ for (const locale of ['en', 'ar']) {
   test(`native ${locale} sign-in supports themes, autofill, recovery and MFA`, async ({ page }, info) => {
     // Max 47.8 s over 16 green Tier 3 runs (4-8 Dec 2026); ceil5(max x 1.25).
     info.setTimeout(60_000);
+    // Keeps the 10 s action limit these journeys passed with; action-level durations are not in the logs.
+    page.context().setDefaultTimeout(10_000);
     const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
     const actor = fixtures[locale];
     const problems: string[] = [];
@@ -329,7 +331,7 @@ for (const locale of ['en', 'ar']) {
           const offPath = new URL('/unregistered-callback?code=synthetic', callbackUrl);
           offPath.searchParams.set('state', state);
           expect(isCallback(offPath)).toBe(false);
-          const rejected = await page.request.get(offPath.href, { maxRedirects: 0, timeout: 10_000 });
+          const rejected = await page.request.get(offPath.href, { maxRedirects: 0, timeout: 5_000 });
           expect(rejected.status()).toBe(404);
         });
       }
@@ -450,7 +452,7 @@ async function assertUsableSession(callback: URL, verifier: string, actorId: unk
   const code = callback.searchParams.get('code');
   if (!code) throw new Error('No authorization code in the registered callback');
   const response = await fetch(protocol + 'token', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5_000),
     body: new URLSearchParams({ grant_type: 'authorization_code', client_id: 'wasalx-portal',
       redirect_uri: callbackUrl.href, code, code_verifier: verifier }),
   });
@@ -459,7 +461,7 @@ async function assertUsableSession(callback: URL, verifier: string, actorId: unk
   const accessToken = typeof access_token === 'string' ? access_token : '';
   expect(accessToken.length > 0, 'token exchange issued an access token').toBe(true);
   const profile = await fetch(protocol + 'userinfo', {
-    headers: { authorization: 'Bearer ' + accessToken }, redirect: 'error', signal: AbortSignal.timeout(10_000),
+    headers: { authorization: 'Bearer ' + accessToken }, redirect: 'error', signal: AbortSignal.timeout(5_000),
   });
   expect(profile.status, 'the identity session can read its profile').toBe(200);
   const { sub } = await profile.json() as { sub?: unknown };
