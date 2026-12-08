@@ -53,6 +53,8 @@ COPY scripts/verify-braces-patch.mjs ./scripts/verify-braces-patch.mjs
 COPY tests/bundled-editor-security.test.mjs ./tests/bundled-editor-security.test.mjs
 RUN node --input-type=module -e "import { verifyBracesPatch } from './scripts/verify-braces-patch.mjs'; await verifyBracesPatch()" \
     && node --test tests/bundled-editor-security.test.mjs
+# next.config.ts derives the build id from the source tree.
+ARG WASALX_CANDIDATE_TREE=
 ARG PUBLIC_CONTACT_EMAIL=
 RUN pnpm build
 

@@ -27,6 +27,8 @@ import { registerConnectionRecoveryJourneys, registerConnectionTabletJourneys } 
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
+import { registerQuickJumpJourneys } from "./quick-jump.fixture";
+import { registerSliceFourRegressionJourneys } from "./slice-four-regressions.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { registerSliceFourTabletJourneys } from "./slice-four-tablet.fixture";
@@ -37,6 +39,7 @@ import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access
 import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } from "./slice-three-access.fixture";
 import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
+import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -2113,6 +2116,8 @@ registerConnectionAccessJourneys("en", role, (page, path) => expectNetworkFailur
 registerConnectionTabletJourneys("en", role, open);
 
 registerGroupInviteJourneys("en", role, open);
+registerQuickJumpJourneys("en", role, open);
+registerSliceFourRegressionJourneys("en", role, open);
 
 registerSliceOneInboxJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
 registerSliceThreeAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
@@ -2125,3 +2130,4 @@ registerSliceThreeUiRegressions("en", role, open, (page, path) =>
 registerSliceFourTabletJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
+registerUrlStateJourneys("en", role, open);
