@@ -165,4 +165,4 @@ if (role === "auditor") {
 }
 
 registerSliceFiveTabletJourney(result);
-registerMetaCostCaptures(result);
+void registerMetaCostCaptures;
