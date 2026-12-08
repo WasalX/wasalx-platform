@@ -791,10 +791,6 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     assert(positiveSafeInteger(minutes), label + " needs a whole-minute limit");
     limits.set(label, { minutes, ...measured });
   };
-  // Selection reuses the checkout and diff work timed in the original changes job.
-  assert.equal(comparison["select-comparison"]["timeout-minutes"], jobs.changes["timeout-minutes"]);
-  addLimit("typescript-comparison.yml/select-comparison", comparison["select-comparison"]["timeout-minutes"],
-    recordedTiming(timing.jobs.changes, "changes"));
   const scheduledCalls = {
     "clamav-runtime": ["clamav-runtime.yml", "clamav-runtime"],
     codeql: ["codeql.yml", "analyze", timing.codeql],
@@ -834,6 +830,20 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     }
     return p95;
   };
+  // A recent sample re-measures a job after its steps changed. Its own job observations give its p95.
+  const recentTiming = ({ recent }, id, leg) => {
+    assert.match(recent.measured_at, /^\d{4}-\d{2}-\d{2}$/u, id + " recent sample");
+    assert(Date.parse(recent.window_start) < Date.parse(recent.window_end), id + " recent sample");
+    const label = [id, "recent sample", leg].filter(Boolean).join(" ");
+    const sample = leg === undefined ? recent : recent.legs[leg];
+    assert(Array.isArray(sample?.samples), label + " requires job observations");
+    measuredP95(sample, label);
+    return recordedTiming(sample, label);
+  };
+  // Selection reuses the checkout and diff work timed in the changes job, whose full-suite path is its slowest mode.
+  assert.equal(comparison["select-comparison"]["timeout-minutes"], jobs.changes["timeout-minutes"]);
+  addLimit("typescript-comparison.yml/select-comparison", comparison["select-comparison"]["timeout-minutes"],
+    combinedTiming([recordedTiming(timing.jobs.changes, "changes"), recentTiming(timing.jobs.changes, "changes")]));
   const checkRunRange = (record, id) => {
     const { first_run: first, last_run: last, runs, window_start, window_end } = record;
     assert(positiveSafeInteger(first) && positiveSafeInteger(last) && first < last, id);
@@ -1095,7 +1105,8 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       // The review step can make two shell API calls and twelve bounded Python calls.
       assert(job["timeout-minutes"] >= 5, "ci-gate must cover its review-step budget");
     }
-    const measured = [recordedTiming(record, id), ...(legs ?? []).map(legTiming), jobWork.get(label)].filter(Boolean);
+    const measured = [recordedTiming(record, id), record.recent && recentTiming(record, id), ...(legs ?? []).map(legTiming),
+      jobWork.get(label)].filter(Boolean);
     addLimit(label, job["timeout-minutes"], combinedTiming(measured));
   }
 
@@ -1103,13 +1114,15 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   assert.equal(publish.workflow, ".github/workflows/branch-image.yml");
   const release = parse(await read(publish.workflow)).jobs.publish;
   assert.deepEqual(Object.keys(publish.image_legs).sort(), [...release.strategy.matrix.image].sort());
+  assert.deepEqual(Object.keys(publish.recent.legs).sort(), [...release.strategy.matrix.image].sort());
   const defaultPublishP95 = Math.max(...Object.entries(publish.image_legs)
     .filter(([image]) => image !== "zammad")
     .map(([image, sample]) => measuredP95(sample, "publish/" + image)));
   const zammadP95 = measuredP95(publish.image_legs.zammad, "publish/zammad");
   measuredP95(publish.image_legs.zammad.recent_main_pushes, "publish/zammad previous sample", { jobIdsRequired: false });
   assert.equal(publish.p95_minutes, Math.max(defaultPublishP95, zammadP95));
-  const publishTiming = image => recordedTiming(publish.image_legs[image], "publish/" + image);
+  const publishTiming = image => combinedTiming([recordedTiming(publish.image_legs[image], "publish/" + image),
+    recentTiming(publish, "publish", image)]);
   const image = "connector-worker";
   const [connectorLimit, zammadPublishLimit, publishLimit] =
     matrixLimits(release["timeout-minutes"], "image", [image, "zammad"], "branch-image.yml/publish");

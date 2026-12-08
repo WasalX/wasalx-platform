@@ -40,7 +40,7 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-changes-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 2
     outputs:
       full: ${{ steps.selection.outputs.full }}
       checks: ${{ steps.selection.outputs.checks }}
