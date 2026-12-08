@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:net";
 import { after, before, test } from "node:test";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
@@ -132,7 +133,6 @@ test("legacy tenant deep links redirect to the route-backed console", async () =
   assert.equal(response.headers.get("location"), "/app?view=connections&connection=connection-1");
 });
 
-// Build id independence: #1459.
 function assertAppFirstLoadJsBudget({ gzip, brotli }) {
   for (const [encoding, size] of Object.entries({ gzip, brotli })) {
     const budget = appFirstLoadJsBudget[encoding];
@@ -153,6 +153,55 @@ test("allows /app first-load JS at the budget and rejects either encoding one by
   }
 });
 
+// The build id is the Git source tree (next.config.ts), so it changes with every commit, even docs-only
+// ones. It reaches client bytes only as the RSC compatibility id derived from it
+// (patches/vinext@1.0.0-beta.5.patch) and as the content hashes in client file names, which change
+// when a chunk embeds or imports that id. Swap both for same-length stand-ins that depend only on the
+// code, so the compressed size measures code and not the tree hash (#1459).
+const standIn = (seed, length, encoding) => createHash("sha256").update(`wasalx-budget:${seed}`).digest(encoding).slice(0, length);
+const rscCompatibilityId = (buildId) => createHash("sha256").update(`vinext-rsc-compatibility:${buildId}`).digest("hex").slice(0, 32);
+
+function withoutBuildId(bodies, { buildId, clientFiles }) {
+  const compatibilityId = rscCompatibilityId(buildId);
+  const swaps = [[compatibilityId, standIn("rsc-compatibility-id", 32, "hex")]];
+  for (const file of clientFiles) {
+    const name = /(?:^|\/)([^/]+)-([\w-]{8})\.(js|css)$/u.exec(file);
+    if (name) swaps.push([`${name[1]}-${name[2]}.${name[3]}`, `${name[1]}-${standIn(name[1], 8, "base64url")}.${name[3]}`]);
+  }
+  const texts = bodies.map((body) => body.toString("latin1"));
+  assert.ok(texts.some((text) => text.includes(compatibilityId)), "the RSC compatibility id derived from the build id is in /app first-load JS");
+  return texts.map((text) => Buffer.from(swaps.reduce((out, [from, to]) => out.replaceAll(from, to), text), "latin1"));
+}
+
+function measureFirstLoadJs(bodies) {
+  const size = { raw: 0, gzip: 0, brotli: 0 };
+  for (const body of bodies) {
+    size.raw += body.length;
+    size.gzip += gzipSync(body, { level: 9 }).length;
+    size.brotli += brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
+  }
+  return size;
+}
+
+test("measures /app first-load JS the same for any build id and still counts code growth (#1459)", () => {
+  const build = (buildId, code = "") => {
+    const hash = (stem) => createHash("sha256").update(`${stem}:${buildId}`).digest("base64url").slice(0, 8);
+    const clientFiles = ["WasalXApp", "index", "app-rsc-cache-busting"].map((stem) => `/_next/static/chunks/${stem}-${hash(stem)}.js`);
+    const [app, index, busting] = clientFiles.map((file) => file.split("/").at(-1));
+    const bodies = [
+      `import{a as e}from"./${index}";import{c as t}from"./${busting}";export function App(){return e(t)}${code}`,
+      `const e=()=>import("./${app}");export{e as a};`.repeat(20),
+      `const c="${rscCompatibilityId(buildId)}";export{c};`,
+    ].map((text) => Buffer.from(text));
+    return measureFirstLoadJs(withoutBuildId(bodies, { buildId, clientFiles }));
+  };
+  const before = build("a".repeat(40));
+  assert.deepEqual(build("b".repeat(40)), before);
+  assert.deepEqual(build("0123456789abcdef0123456789abcdef01234567"), before);
+  const grown = build("b".repeat(40), "function grown(){return Math.random().toString(36)}");
+  for (const encoding of ["raw", "gzip", "brotli"]) assert.ok(grown[encoding] > before[encoding], `${encoding} counts code growth`);
+});
+
 test("keeps the built /app first-load JavaScript within budget (#183)", async (t) => {
   const html = await (await render()).text();
   const dist = new URL("../dist/", import.meta.url);
@@ -161,13 +210,10 @@ test("keeps the built /app first-load JavaScript within budget (#183)", async (t
   const refs = Object.entries(manifest.clientReferenceDeps).filter(([id]) => html.includes(id));
   assert.ok(refs.some(([, deps]) => /\/WasalXApp-[^/]*\.js$/u.test(deps.js[0])), "the /app shell reference is rendered");
   const files = new Set([...manifest.clientEntryDeps.js, ...refs.flatMap(([, deps]) => deps.js)]);
-  let raw = 0, gzip = 0, brotli = 0;
-  for (const file of files) {
-    const body = await readFile(new URL(`client${file}`, dist));
-    raw += body.length;
-    gzip += gzipSync(body, { level: 9 }).length;
-    brotli += brotliCompressSync(body, { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } }).length;
-  }
+  const bodies = await Promise.all([...files].map((file) => readFile(new URL(`client${file}`, dist))));
+  const buildId = (await readFile(new URL("server/BUILD_ID", dist), "utf8")).trim();
+  const clientFiles = await readdir(new URL("client/", dist), { recursive: true });
+  const { raw, gzip, brotli } = measureFirstLoadJs(withoutBuildId(bodies, { buildId, clientFiles }));
   t.diagnostic(`/app first-load JS: ${JSON.stringify({
     references: refs.length, files: files.size, raw, gzip, brotli, budgetBytes: appFirstLoadJsBudget,
   })}`);

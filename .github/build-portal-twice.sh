@@ -24,7 +24,6 @@ for id in a b; do
   node --test --test-concurrency=1 --test-name-pattern='within budget' tests/rendered-html.test.mjs 2>&1 | grep -E 'first-load JS|^# (pass|fail)' || true
   cp -r dist "$diag/$id"
 done
-node .github/diag-build-id.mjs "$diag/a" "$diag/b" || true
 rm -rf "$diag"
 for build in 1; do
   rm -rf dist
