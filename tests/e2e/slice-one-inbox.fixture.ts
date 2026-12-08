@@ -381,6 +381,93 @@ export function registerSliceOneInboxJourneys(
     });
 
     if (role === "agent") {
+      // Issue 1418 (#1392): a sidebar list refresh must not unmount, reload or refocus the open conversation.
+      test("keeps the open conversation mounted while the list refreshes", async ({
+        page,
+      }) => {
+        await installInbox(page, (path, status) =>
+          expectFailure(page, path, status),
+        );
+        let holdList = false;
+        let listHeld!: () => void;
+        let releaseList!: () => void;
+        const held = new Promise<void>((resolve) => {
+          listHeld = resolve;
+        });
+        const release = new Promise<void>((resolve) => {
+          releaseList = resolve;
+        });
+        await page.route("**/api/inbox", async (route) => {
+          const { operation, input } = route.request().postDataJSON();
+          if (operation !== "LIST" || !holdList || input.ticket_number)
+            return route.fallback();
+          holdList = false;
+          listHeld();
+          await release;
+          return route.fallback();
+        });
+        const heading = page.getByRole("heading", {
+          name: first.title,
+          exact: true,
+        });
+        const draft = "Synthetic draft kept through the list refresh";
+        try {
+          await open(page, "inbox");
+          await expect(ticket(page)).toBeVisible();
+          // Selecting a conversation schedules a background list refresh; hold it while the detail loads.
+          holdList = true;
+          await ticket(page).click();
+          await held;
+          await expect(heading).toBeVisible();
+          await message(page).fill(draft);
+          await expect(message(page)).toBeFocused();
+          await heading.evaluate((element) => {
+            element.setAttribute("data-journey-mark", "kept");
+            const pane = element.closest("[aria-busy]")!;
+            const events: string[] = [];
+            (
+              window as unknown as { inboxDetailEvents: string[] }
+            ).inboxDetailEvents = events;
+            new MutationObserver(() => {
+              if (!element.isConnected) events.push("detail removed");
+              if (pane.getAttribute("aria-busy") === "true")
+                events.push("detail busy");
+            }).observe(pane, {
+              attributes: true,
+              childList: true,
+              subtree: true,
+            });
+          });
+          const scrollBefore = await page.evaluate(() => scrollY);
+
+          const listDone = page.waitForResponse((response) =>
+            isInboxResponse(response, "LIST"),
+          );
+          releaseList();
+          await (await listDone).finished();
+          await page.evaluate(
+            () =>
+              new Promise<void>((resolve) =>
+                requestAnimationFrame(() => resolve()),
+              ),
+          );
+
+          expect(
+            await page.evaluate(
+              () =>
+                (window as unknown as { inboxDetailEvents: string[] })
+                  .inboxDetailEvents,
+            ),
+          ).toEqual([]);
+          await expect(heading).toHaveAttribute("data-journey-mark", "kept");
+          await expect(message(page)).toBeFocused();
+          await expect(message(page)).toHaveValue(draft);
+          expect(await page.evaluate(() => scrollY)).toBe(scrollBefore);
+        } finally {
+          releaseList();
+        }
+      });
+
       test("rejects Inbox attachment count, size, total and MIME violations before writing", async ({ page }) => {
         const writes = observeInboxWrites(page);
         const selectedFile = (size: number, index = 0, mimeType = file.mime_type) => ({

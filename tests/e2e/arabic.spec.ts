@@ -40,6 +40,7 @@ import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } fr
 import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
+import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -47,6 +48,7 @@ import {
 import { expect, test, type Page } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { formatNumber } from "../../lib/i18n/format.ts";
+import { captureViewport } from "./viewport-capture";
 
 const role = process.env.WASALX_E2E_ROLE ?? "tenant_owner";
 registerPrivacySettingsJourneys("ar", role);
@@ -256,7 +258,7 @@ if (role === "tenant_owner") {
       await expect(dialog).toBeHidden();
       await expect(page.getByRole("alert").getByText(expected, { exact: true })).toBeVisible();
       await expect(page.getByText(englishError, { exact: false })).toHaveCount(0);
-      await testInfo.attach(`groups-bulk-error-${status}-ar-${testInfo.project.name}`, { body: await page.screenshot(), contentType: "image/png" });
+      await testInfo.attach(`groups-bulk-error-${status}-ar-${testInfo.project.name}`, { body: await captureViewport(page, page.getByRole("alert").getByText(expected, { exact: true })), contentType: "image/png" });
     });
   }
 
@@ -291,7 +293,7 @@ if (role === "tenant_owner") {
       await expect(panel.getByRole("alert")).toHaveText(expected);
       await expect(page.getByText(englishError, { exact: false })).toHaveCount(0);
       await panel.scrollIntoViewIfNeeded();
-      await testInfo.attach(`${view}-load-error-ar-${testInfo.project.name}`, { body: await page.screenshot(), contentType: "image/png" });
+      await testInfo.attach(`${view}-load-error-ar-${testInfo.project.name}`, { body: await captureViewport(page, panel.getByRole("alert")), contentType: "image/png" });
     });
   }
 }
@@ -507,3 +509,4 @@ registerSliceFourTabletJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
 registerUrlStateJourneys("ar", role, open);
+registerSettingsControlJourneys("ar", role, open);

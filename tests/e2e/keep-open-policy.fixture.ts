@@ -1,5 +1,6 @@
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type Page, type TestInfo } from "@playwright/test";
+import { captureViewport } from "./viewport-capture";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
 import { formatNumber } from "../../lib/i18n/format.ts";
@@ -245,7 +246,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
         const rect = control.getBoundingClientRect(); return { id: control.id, height: rect.height, left: rect.left, right: rect.right };
       }) }));
     await testInfo.attach(`${label}-geometry`, { body: JSON.stringify(bounds, null, 2), contentType: "application/json" });
-    await page.screenshot({ fullPage: false, path: testInfo.outputPath(`${label}.png`) });
+    await captureViewport(page, section, [], { path: testInfo.outputPath(`${label}.png`) });
     expect(bounds.scrollWidth).toBeLessThanOrEqual(bounds.width + 1);
     if (testInfo.project.name === "mobile-390") for (const control of bounds.controls) {
       expect(control.height, control.id).toBeGreaterThanOrEqual(44);
@@ -264,7 +265,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
     }),
   }));
   await testInfo.attach("keep-open-policy-geometry", { body: JSON.stringify(geometry, null, 2), contentType: "application/json" });
-  await testInfo.attach("keep-open-policy", { body: await page.screenshot({ fullPage: false, path: testInfo.outputPath("keep-open-policy.png") }), contentType: "image/png" });
+  await testInfo.attach("keep-open-policy", { body: await captureViewport(page, policy, [], { path: testInfo.outputPath("keep-open-policy.png") }), contentType: "image/png" });
   expect(geometry.pageWidth).toBeLessThanOrEqual(geometry.viewport.width + 1);
   if (testInfo.project.name === "mobile-390") {
     expect(geometry.viewport).toEqual({ width: 390, height: 844, coarse: true });

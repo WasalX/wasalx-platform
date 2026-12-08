@@ -4,6 +4,7 @@ import type { MetaRoutingConfigurationDto, MetaThreadActionDto, MetaThreadContro
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
 import { formatList } from "../../lib/i18n/format";
+import { captureViewport } from "./viewport-capture";
 
 const denials = new WeakMap<Page, { url: string; status: number }[]>();
 /** A conservative read fixture for other local portal journeys; never accepts a write. */
@@ -91,7 +92,7 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
   await expect(section.getByText(formatList([t("role.escalation"), t("role.marketing")], locale), { exact: true })).toBeVisible();
   await expect(section.getByText(t("revoked"), { exact: true })).toBeVisible();
   await expect(section.getByText(t("mode.SIMULATED"), { exact: true })).toBeVisible();
-  await testInfo.attach("routing-declaration", { body: await page.screenshot(), contentType: "image/png" });
+  await testInfo.attach("routing-declaration", { body: await captureViewport(page, section.getByText(t("revoked"), { exact: true }), [section.getByText(t("mode.SIMULATED"), { exact: true })]), contentType: "image/png" });
   async function open() {
     await page.goto("/app?view=automation");
     await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
@@ -105,7 +106,7 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
   if (!canWrite) { await expect(dialog.getByRole("button", { name: t("action.take"), exact: true })).toHaveCount(0); expect(writes).toEqual([]); return; }
   await dialog.getByRole("button", { name: t("action.take"), exact: true }).click();
   await expect(dialog.getByRole("button", { name: t("cancel"), exact: true })).toBeFocused();
-  await testInfo.attach("routing-confirmation", { body: await page.screenshot(), contentType: "image/png" });
+  await testInfo.attach("routing-confirmation", { body: await captureViewport(page, dialog.getByRole("button", { name: t("cancel"), exact: true }), [dialog.getByRole("button", { name: t("action.take"), exact: true })]), contentType: "image/png" });
   expect((await (await axeOnReady(page, '[aria-labelledby="meta-thread-title"]')).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   await dialog.getByRole("button", { name: t("confirmAction"), exact: true }).click();
   await expect(dialog.getByText(t("outcomeHold"), { exact: true })).toBeVisible();

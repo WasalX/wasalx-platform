@@ -2,6 +2,7 @@ import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser
 import {installMetaRoutingReadFixture} from "./meta-routing.fixture";
 import {createHash} from 'node:crypto';
 import {expect,test,type Page,type Route} from '@playwright/test';
+import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import type {MetaTransitionExecutionAction,MetaTransitionExecutionView,MetaTransitionPreviewPage,MetaTransitionPreviewView} from '../../packages/core/src/meta-account-transition-contract';
@@ -140,8 +141,7 @@ test('Account change uses four deliberate actions and recovers the exact saved o
     await route.fulfill({status:202,json:{id:planId,operationId:nextOperation,duplicate:false}});
   });
   await button(page,'observe').click();await expect(button(page,'complete')).toBeEnabled();expect(f.writes.map(w=>w.action)).toEqual(['initiate','observe']);
-  await section(page).getByRole('heading',{name:copy('execution.title'),exact:true}).scrollIntoViewIfNeeded();
-  await testInfo.attach('execution-ready',{body:await page.screenshot(),contentType:'image/png'});
+  await testInfo.attach('execution-ready',{body:await captureViewport(page,button(page,'complete')),contentType:'image/png'});
   page.once('dialog',dialog=>dialog.accept());await button(page,'complete').click();await expect(button(page,'reconcile')).toBeEnabled();
   await button(page,'reconcile').click();await expect(section(page).getByText(copy('execution.state.RECONCILED_PAUSED'),{exact:true})).toBeVisible();
   await page.reload();await expect(section(page).getByText(copy('execution.state.RECONCILED_PAUSED'),{exact:true})).toBeVisible();
@@ -150,7 +150,7 @@ test('Account change uses four deliberate actions and recovers the exact saved o
   for(const action of ['initiate','complete','observe','reconcile'])await expect(button(page,action)).toBeDisabled();
   await expect(section(page).getByRole('button',{name:copy('cancel'),exact:true})).toBeDisabled();
   expect((await (await axeOnReady(page, 'section[aria-labelledby^="account-preview-"]')).analyze()).violations).toEqual([]);
-  await button(page,'reconcile').scrollIntoViewIfNeeded();await testInfo.attach('execution-paused',{body:await page.screenshot(),contentType:'image/png'});
+  await testInfo.attach('execution-paused',{body:await captureViewport(page,section(page).getByText(copy('execution.state.RECONCILED_PAUSED'),{exact:true})),contentType:'image/png'});
   expect((await readyBoundingBox(section(page)))!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   expect(f.pageErrors).toEqual([]);expect(f.consoleErrors).toEqual([]);expect(f.expectedErrors).toEqual([]);
 });
@@ -198,8 +198,8 @@ test('Managed account change requires acceptance of the exact target terms befor
   await acceptance.check();f.set({...f.get(),execution:{...f.get().execution!,previewSha256:'c'.repeat(64),terms:{...terms,documentText:revisedText,documentSha256:createHash('sha256').update(revisedText).digest('hex'),version:'2026-10.2'}}});
   await f.refresh();await expect(acceptance).not.toBeChecked();await expect(button(page,'initiate')).toBeDisabled();
   await acceptance.check();await page.reload();await expect(acceptance).not.toBeChecked();await expect(button(page,'initiate')).toBeDisabled();expect(f.writes).toHaveLength(0);
-  await acceptance.check();await section(page).getByText(copy('execution.terms.title'),{exact:true}).scrollIntoViewIfNeeded();
-  await testInfo.attach('execution-target-terms',{body:await page.screenshot(),contentType:'image/png'});
+  await acceptance.check();
+  await testInfo.attach('execution-target-terms',{body:await captureViewport(page,section(page).getByText(copy('execution.terms.title'),{exact:true}),[acceptance]),contentType:'image/png'});
   expect((await (await axeOnReady(page, 'section[aria-labelledby^="account-preview-"]')).analyze()).violations).toEqual([]);
   expect((await readyBoundingBox(section(page)))!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   page.once('dialog',dialog=>dialog.accept());await button(page,'initiate').click();await expect(section(page).getByText(copy('execution.heldRequest'),{exact:true})).toBeVisible();
@@ -365,7 +365,7 @@ test('Reserved account change cancellation follows current execution authority w
   expect(f.previewWrites).toHaveLength(1);expect(f.previewWrites[0]).toMatchObject({action:'cancel',body:{expectedRevision:6}});
   await page.reload();await expect(section(page).getByText(copy('state.CANCELLED'),{exact:true})).toBeVisible();
   await expect(cancel).toBeDisabled();expect(f.previewWrites).toHaveLength(1);expect(f.writes).toHaveLength(0);expect(f.resolutions).toHaveLength(0);
-  await cancel.scrollIntoViewIfNeeded();await testInfo.attach('execution-reserved-cancel',{body:await page.screenshot(),contentType:'image/png'});
+  await testInfo.attach('execution-reserved-cancel',{body:await captureViewport(page,section(page).getByText(copy('state.CANCELLED'),{exact:true})),contentType:'image/png'});
   expect(f.pageErrors).toEqual([]);expect(f.consoleErrors).toEqual([]);expect(f.expectedErrors).toEqual([]);
 });
 
@@ -394,7 +394,7 @@ test('Reconciled account history allows a new preview only with current preparat
   f.set({...f.get(),execution:{...f.get().execution!,pendingAction:{operationId,requestKey:unresolved.key,action:'RECONCILE',state:'SUCCEEDED',requestRevision:11}}});
   await f.refresh();await expect(prepareButton).toBeEnabled();await expect(historical).toBeVisible();
   expect(await page.evaluate(key=>sessionStorage.getItem(key),intentKey)).toBeNull();
-  await prepareButton.scrollIntoViewIfNeeded();await testInfo.attach('execution-next-preview',{body:await page.screenshot(),contentType:'image/png'});
+  await testInfo.attach('execution-next-preview',{body:await captureViewport(page,prepareButton),contentType:'image/png'});
   await pressWhenReady(prepareButton, 'Enter');await expect(section(page).getByText(copy('state.PENDING'),{exact:true})).toBeVisible();
   expect(f.previewWrites).toHaveLength(1);expect(f.previewWrites[0]).toMatchObject({action:'create',body:{requestedMode:'CUSTOMER',targetCurrency:'EUR',expectedAccountRevision:8,expectedBindingRevision:10}});
   await page.reload();await expect(section(page).getByText(copy('state.PENDING'),{exact:true})).toBeVisible();
@@ -505,7 +505,7 @@ test('Account recovery renews exact source read access without replaying or appr
   await sb('readback.select').click();await expect(setup().getByText(text('readback.status.COMPLETED'),{exact:true})).toBeVisible();
   await expect(setup().locator('input[type="password"]')).toHaveCount(0);
   expect((await (await axeOnReady(page, 'section[aria-labelledby="meta-signup-heading"]')).analyze()).violations).toEqual([]);
-  await setup().getByRole('heading').scrollIntoViewIfNeeded();await testInfo.attach('readback-renewed',{body:await page.screenshot(),contentType:'image/png'});
+  await testInfo.attach('readback-renewed',{body:await captureViewport(page,setup().getByRole('heading'),[setup().getByText(text('readback.status.COMPLETED'),{exact:true})]),contentType:'image/png'});
   await sb('readback.back').first().click();await expect(setup()).toHaveCount(0);
   await expect(section(page).getByText(copy('execution.renewal.approval'),{exact:true})).toBeVisible();await expect(button(page,'complete')).toBeDisabled();
   expect(JSON.parse((await page.evaluate(key=>sessionStorage.getItem(key),intentKey))!)).toEqual(original);

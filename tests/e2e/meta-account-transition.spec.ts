@@ -1,6 +1,7 @@
 import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import {expect,test} from '@playwright/test';
+import {captureViewport} from './viewport-capture';
 import {formatNumber} from '../../lib/i18n/format';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
@@ -81,8 +82,7 @@ test('Account preview preserves both payer intentions, recovers saved reads and 
   }
   expect(writes.every(write=>write.path.includes('/account-transitions')&&!/resume|execute|register|start/u.test(write.path))).toBe(true);
   expect((await (await axeOnReady(page, 'section[aria-labelledby^="account-preview-"]')).analyze()).violations).toEqual([]);
-  await section.getByRole('heading',{name:t('title'),exact:true}).scrollIntoViewIfNeeded();
-  await testInfo.attach('preview-top',{body:await page.screenshot(),contentType:'image/png'});
-  const buttons=section.getByRole('button');if(await buttons.count()){await buttons.last().scrollIntoViewIfNeeded();await testInfo.attach('preview-actions',{body:await page.screenshot(),contentType:'image/png'});}
+  await testInfo.attach('preview-top',{body:await captureViewport(page,section.getByRole('heading',{name:t('title'),exact:true})),contentType:'image/png'});
+  const buttons=section.getByRole('button');if(await buttons.count()){await testInfo.attach('preview-actions',{body:await captureViewport(page,buttons.last()),contentType:'image/png'});}
   expect((await readyBoundingBox(section))!.width).toBeLessThanOrEqual(page.viewportSize()!.width);expect(errors).toEqual([]);
 });

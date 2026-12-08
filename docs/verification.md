@@ -14,6 +14,8 @@ These results are simulated-provider evidence. For a change, verify the affected
 
 For tenant workspace journeys, `waitForTenantView` waits for the access-verified, hydrated shell and the requested primary view to commit, then returns the active workspace locator. Scope primary-view controls to that locator so hidden streaming copies under `body` cannot match. Use role and accessible name where available. Sections that load independently expose their own loading and enabled states.
 
+Take each viewport screenshot in `tests/e2e/` with [`captureViewport`](../tests/e2e/viewport-capture.ts). It scrolls to the frame's subject and asserts that the subject and the details the frame exists to show are in the viewport, so a frame that misses its subject fails. Full-page and element screenshots contain their subject and use `screenshot` directly. The [browser readiness guard](../tests/browser-readiness.test.mjs) rejects any other viewport `page.screenshot()`.
+
 For control API actions with canonical UUID fingerprints, keep the same idempotency key when retrying with a different spelling of the same UUID. A legacy receipt that used a mixed-case fingerprint can still be recovered using its original spelling.
 
 ## Operator journeys
@@ -38,6 +40,8 @@ Tenant administrator shards also save design captures of the Meta cost usage tab
 The tablet routing journey runs at 820 px in English and Arabic. It verifies the draft and activation messages, checks that cancelling activation leaves the draft unchanged, and reads back the active and retired versions from the fixture API. [Tablet routing journey](../tests/e2e/slice-four-tablet.fixture.ts "tablet routing saves and activates an immutable client routing version")
 
 The synthetic Inbox journey verifies that a recovered conversation receives heading focus when its detail appears and that a slow conversation load preserves focus the operator moved to another control. The journey runs in English and Arabic. [Inbox browser journey](../tests/inbox-browser.mjs)
+
+The Slice 1 Inbox fixture also checks, as an agent, that a background list refresh leaves the open conversation mounted: the same heading element, focus and draft in the reply box, and scroll position, with no loading state. The Settings controls journey runs as a tenant administrator in English and Arabic at desktop and 390 px. It checks the 24 px MFA role checkboxes inside labels of at least 36 px, or 44 px on a touch pointer, Settings tab arrow keys in the reading direction, and select chevrons at the inline end. The owner-only DELETE confirmation fields are not covered there. [Inbox journey](../tests/e2e/slice-one-inbox.fixture.ts) · [Settings controls journey](../tests/e2e/settings-controls.fixture.ts)
 
 Slice 1 runs Inbox pagination, stale reply recovery, routing activation cancel and retry, and direct auditor Inbox denial at 820 px in English and Arabic. The Inbox fixture checks rejected attachments before any upload or reply request, compares a downloaded file with the saved upload bytes, and verifies that the 390 px list recovers from an initial 503 with stable toolbar and list positioning. The Arabic ticket workflow fixture checks that a two-digit destination shows Arabic-Indic digits and keeps its step ID through save and reload. [Inbox journey](../tests/e2e/slice-one-inbox.fixture.ts) · [Routing journey](../tests/e2e/slice-one.fixture.ts) · [Ticket workflow journey](../tests/e2e/ticket-event-workflows.fixture.ts)
 
