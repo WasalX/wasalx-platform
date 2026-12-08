@@ -27,7 +27,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 **Tier 2, main push.** The [fast guard](.github/workflows/main-fast.yml) builds and typechecks services, builds the portal, and checks its HTTP rendering and security headers. A newer push supersedes the previous fast guard. Main `ci-gate` requires successful image publication. [Main CodeQL](.github/workflows/codeql.yml) scans independently.
 
-**Tier 3, scheduled or manual main qualification.** Both [main CI schedules](.github/workflows/ci.yml), `43 */6 * * *` and `43 23 * * *`, run the full suite. Dispatch with `maintenance_only: false` to qualify a selected main commit. This tier runs PostgreSQL and portal integration, application and platform browser journeys, Storybook, Keycloak, Zammad compatibility, ClamAV, the full image matrix with Foundation upgrade and restore rehearsals, and CodeQL with an enforced code-scanning gate. Cache seeding and unit coverage run independently on the six-hour schedule or a `maintenance_only: true` dispatch. A maintenance-only dispatch has no `ci-gate`.
+**Tier 3, scheduled or manual main qualification.** Both [main CI schedules](.github/workflows/ci.yml), `43 */6 * * *` and `43 23 * * *`, run the full suite. Dispatch with `maintenance_only: false` to qualify a selected main commit. This tier runs PostgreSQL and portal integration, application and platform browser journeys, Storybook, Keycloak, Zammad compatibility, ClamAV, the full image matrix with Foundation upgrade and restore rehearsals, and CodeQL with an enforced code-scanning gate. Cache seeding and unit coverage run independently on the six-hour schedule or a `maintenance_only: true` dispatch. A main push also seeds each cache whose key inputs it changes, such as the lockfile or ESLint configuration, so PR jobs restore a warm cache without waiting for the schedule, which stays as a backstop. `seed-selection` lists those inputs, and a test fails when a seeded cache key gains an input it does not list. A failed or cut-off seed fails its run, which is outside `ci-gate`. A maintenance-only dispatch has no `ci-gate`.
 
 | Workflow | Job | Tier | Why |
 | --- | --- | --- | --- |
@@ -38,8 +38,9 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | CI | `dependency-review` | 1 | Reviews dependency changes against the PR base. |
 | CI | `dev-install-dryrun` | 1, 3 | Exercises the installer in a disposable container when selected on PRs and in every full Tier 3 run. |
 | CI | `checks` | 1, 3 | Checks formatting, lint, type safety and test collection, and runs affected or full unit shards. |
-| CI | `seed-caches` | 3 | Warms tool and build caches on the six-hour schedule and maintenance dispatches. |
-| CI | `seed-zammad-cache` | 3 | Warms pinned Zammad image layers on the maintenance cadence. |
+| CI | `seed-selection` | 2, 3 | Selects the cache seeds a main push needs from its changed key inputs; maintenance runs seed every cache. |
+| CI | `seed-caches` | 2, 3 | Warms tool and build caches on main pushes that change their key inputs, the six-hour schedule and maintenance dispatches. |
+| CI | `seed-zammad-cache` | 2, 3 | Warms pinned Zammad image layers on main pushes that change their key inputs and on the maintenance cadence. |
 | CI | `integration` | 3 | Runs all PostgreSQL suites across four shards. |
 | CI | `portal-http` | 1 | Builds the portal twice, fails if the client output differs, and checks its HTTP rendering, `/app` JS bundle budget, and security headers when selected on PRs. |
 | CI | `portal-browser-build` | 3 | Builds the portal artifact used by browser jobs. |
