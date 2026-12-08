@@ -5,7 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { languageTag } from "../lib/i18n/locales.ts";
-import { axeOnReady } from "./helpers/browser-readiness.mjs";
+import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
 async function assertMobileAssignment(page, locale) {
@@ -330,7 +330,7 @@ try {
     await expect(page.locator("#inbox-files")).toBeHidden();
     await expect(attachFiles(page)).toBeEnabled();
     await expect(attachFiles(page)).toHaveAccessibleDescription(noAttachments);
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), attachFiles(page).press("Enter")]);
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), pressWhenReady(attachFiles(page), "Enter")]);
     assert.equal(chooser.isMultiple(), true);
     await chooser.setFiles([
       { name: "outgoing.txt", mimeType: "text/plain", buffer: Buffer.from("Synthetic UI") },
