@@ -348,7 +348,26 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     assert(lanes.includes("dev-install"), lanes.join(", "));
   const noPortalHttp = (lanes) =>
     assert(!lanes.includes("portal-http"), lanes.join(", "));
+  const keycloakIdentity = (lanes) =>
+    assert(lanes.includes("keycloak-identity"), lanes.join(", "));
+  const zammad = (lanes) => assert(lanes.includes("zammad"), lanes.join(", "));
   const cases = [
+    // Shared helpers reach these lanes only through their seeded specs' imports.
+    [
+      "tests/helpers/browser-readiness.mjs",
+      (lanes) => {
+        keycloakIdentity(lanes);
+        zammad(lanes);
+      },
+    ],
+    ["tests/helpers/meta-simulation-fixture.mjs", zammad],
+    [
+      "tests/helpers/operator-input-fixtures.mjs",
+      (lanes) => {
+        integration(lanes);
+        zammad(lanes);
+      },
+    ],
     ["tests/e2e/team-actions.fixture.ts", onlyApplication],
     [
       "app/api/team/route.ts",
