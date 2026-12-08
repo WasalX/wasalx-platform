@@ -696,6 +696,63 @@ await captureViewport(page, table, [row], { path: "frame.png" });`;
   ]);
 });
 
+test("viewport capture guard finds a Page screenshot under any receiver", () => {
+  const source = `import { expect, test, type BrowserContext, type ElementHandle, type Locator, type Page } from "@playwright/test";
+declare const invitePage: Page, context: BrowserContext, panel: Locator, handle: ElementHandle;
+class Tab { constructor(readonly page: Page) {} shoot() { return this.page.screenshot(); } }
+test("sample", async ({ page: tab }) => {
+  await invitePage.screenshot();
+  await context.pages()[0].screenshot({ path: "first.png" });
+  await tab.screenshot();
+  await tab["screenshot"]({ fullPage: false });
+  await expect(tab).toHaveScreenshot("frame.png");
+  const shoot = invitePage.screenshot;
+  await panel.screenshot();
+  await handle.screenshot();
+  await expect(panel).toHaveScreenshot("panel.png");
+});`;
+  const message = "Use captureViewport so the frame proves its subject is on screen.";
+  assert.deepEqual(rawViewportCaptures("tests/visual/sample.spec.ts", source), [
+    `tests/visual/sample.spec.ts:3:66 ${message}`,
+    `tests/visual/sample.spec.ts:5:9 ${message}`,
+    `tests/visual/sample.spec.ts:6:9 ${message}`,
+    `tests/visual/sample.spec.ts:7:9 ${message}`,
+    `tests/visual/sample.spec.ts:8:9 ${message}`,
+    `tests/visual/sample.spec.ts:9:9 ${message}`,
+    `tests/visual/sample.spec.ts:10:17 ${message}`,
+  ]);
+});
+
+test("viewport capture guard allows a full-page frame only where the document is the subject", () => {
+  const source = `import type { Page } from "@playwright/test";
+declare const page: Page;
+const documentOptions = { fullPage: true, scale: "css" } as const;
+await page.screenshot({ fullPage: true });
+await page.screenshot({ ...documentOptions, path: "page.png" });
+await page.screenshot({ ...documentOptions, fullPage: false });`;
+  const fullPage =
+    "Use captureViewport: a full-page frame still cuts off a subject inside an inner scroller. List the file in documentCaptures only when the subject is the whole document.";
+  assert.deepEqual(rawViewportCaptures("tests/e2e/sample.spec.ts", source), [
+    `tests/e2e/sample.spec.ts:4:7 ${fullPage}`,
+    `tests/e2e/sample.spec.ts:5:7 ${fullPage}`,
+    "tests/e2e/sample.spec.ts:6:7 Use captureViewport so the frame proves its subject is on screen.",
+  ]);
+
+  const listed = `import type { Page } from "@playwright/test";
+declare const page: Page;
+await page.screenshot({ fullPage: true });`;
+  assert.deepEqual(rawViewportCaptures("tests/e2e/public-site.spec.ts", listed), []);
+  assert.deepEqual(
+    rawViewportCaptures(
+      "tests/e2e/public-site.spec.ts",
+      `${listed}\nawait page.screenshot({ fullPage: true });`,
+    ),
+    [
+      "tests/e2e/public-site.spec.ts has 2 full-page captures and documentCaptures lists 1 (The incomplete-invitation page is the subject.). Use captureViewport unless the subject is the whole document.",
+    ],
+  );
+});
+
 test("every viewport capture in tests/e2e asserts its subject is on screen", () => {
   const root = fileURLToPath(new URL("../", import.meta.url));
   const paths = globSync("tests/e2e/**/*.{ts,js,mjs}", { cwd: root })
