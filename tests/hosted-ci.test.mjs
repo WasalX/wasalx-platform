@@ -1572,6 +1572,28 @@ phase registry-stage 12m bash -c '
   assert.doesNotMatch(result.stdout + result.stderr, /fixture-private-value|private captured input/u);
 });
 
+test("nightly stage limits are the measured p95 x 1.25, rounded up to a whole minute", async () => {
+  const { nightly_install_stages: record } = JSON.parse(await read(".github/ci-timings.json"));
+  assert.equal(record.workflow, ".github/workflows/nightly-install.yml");
+  const script = await read(record.script);
+  const names = Object.keys(record.stages);
+  assert.ok(names.length > 0);
+  for (const name of names) {
+    const { samples, p95_seconds: p95 } = record.stages[name];
+    const rows = Object.entries(samples).map(([run, row]) => ({ run: Number(run), ...row }));
+    for (const row of rows) {
+      assert.ok([row.run, row.job, row.seconds].every(positiveSafeInteger), name);
+      assert.ok(row.exit === undefined || positiveSafeInteger(row.exit), name);
+    }
+    // Cut-off samples hit the old limit; only completed samples measure the stage.
+    const completed = rows.filter(row => row.exit === undefined).map(row => row.seconds).sort((a, b) => a - b);
+    assert.ok(completed.length > 0, name);
+    assert.equal(p95, completed[Math.ceil(completed.length * 0.95) - 1], name);
+    const limits = [...script.matchAll(new RegExp(`^\\s*phase ${name} (\\d+)m `, "gmu"))].map(match => Number(match[1]));
+    assert.deepEqual(limits, [Math.ceil(p95 * 1.25 / 60)], name);
+  }
+});
+
 test("nightly installer uses the active full Compose mirror without a second digest pin", async () => {
   const full = parse(await read("compose.full.yaml"), { logLevel: "silent" });
   const nightly = parse(await read("scripts/release/installer-nightly.compose.yaml"), { logLevel: "silent" });
