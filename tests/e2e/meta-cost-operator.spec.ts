@@ -112,6 +112,8 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
   await page.keyboard.press("Tab");await expect(tableScroll).toBeFocused();
   await expect(tableScroll).toHaveCSS("outline-style","solid");await expect(tableScroll).toHaveCSS("outline-width","2px");
   const scroll=await tableScroll.evaluate(element=>({left:element.scrollLeft,max:element.scrollWidth-element.clientWidth,rtl:getComputedStyle(element).direction==="rtl"}));
+  // #1458: while this wide table is unstacked it must overflow at 390 px, so the keyboard-scroll check below always runs; stacking it moves this guard to another wide table.
+  if(info.project.name==="mobile-390")expect(scroll.max,"the cost preview overflows its region at 390 px").toBeGreaterThan(1);
   if(scroll.max>1){
    const key=scroll.rtl?(scroll.left>-scroll.max+1?"ArrowLeft":"ArrowRight"):(scroll.left<scroll.max-1?"ArrowRight":"ArrowLeft");
    await page.keyboard.press(key);

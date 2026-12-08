@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
 import { journeyCapturePath } from "./journey-captures.mjs";
+import { expectTableKeyCellsOnScreen } from "./design-evidence.fixture";
 
 // Status badges keep their dot on the label's line in every slot.
 async function expectInlineBadgeDots(page: Page) {
@@ -300,6 +301,24 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           });
         };
         await capture("list", screen.listReady(page));
+        if (screen.area === "message-delivery") {
+          // The operator review queue keeps each item's status and Review action on screen; at 390 px each item is a card (#1458).
+          const workspace = page.getByRole("group", { name: messages["tenant.deliveries.workspaceLabel"], exact: true });
+          // The review button's name ends in its open-item count, so match the label as a substring.
+          const modeButton = (label: string) => workspace.getByRole("button", { name: label });
+          await modeButton(messages["tenant.deliveries.operatorReview"]).click();
+          const reviewAction = messages["tenant.deliveries.review.review"];
+          const reviewRow = page.getByRole("row").filter({ has: page.getByRole("button", { name: reviewAction, exact: true }) }).first();
+          await expect(reviewRow).toBeVisible();
+          await reviewRow.scrollIntoViewIfNeeded();
+          await expectTableKeyCellsOnScreen(page, testInfo, "message-delivery-review", page.locator(".table-scroll").filter({ has: reviewRow }), [
+            reviewRow.locator(".status"),
+            reviewRow.getByRole("button", { name: reviewAction, exact: true }),
+          ]);
+          await capture("review", reviewRow);
+          await modeButton(messages["tenant.deliveries.messageDelivery"]).click();
+          await expect(deliveryRow(page)).toBeVisible();
+        }
         if (screen.area === "client-routing") {
           await expectInlineBadgeDots(page);
           // A connector card's two actions share one row; on phones they stack at equal full width.

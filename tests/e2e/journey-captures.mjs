@@ -54,6 +54,8 @@ const applicationCaptures = {
   "tenant-cases": tenantDesign,
   "tenant-settings": tenantDesign,
   "tenant-settings-privacy": tenantDesign,
+  "tenant-settings-privacy-holds": tenantDesign,
+  "tenant-settings-privacy-requests": tenantDesign,
   "tenant-groups": tenantDesign,
   "tenant-groups-paused": { ...tenantDesign, viewports: { "mobile-390": "mobile-390" } },
   "invitation-incomplete": {
@@ -68,6 +70,7 @@ const applicationCaptures = {
   "client-routing-edit": operations("client-routing"),
   "message-delivery-list": operations("message-delivery"),
   "message-delivery-detail": operations("message-delivery"),
+  "message-delivery-review": operations("message-delivery"),
   "connections-list": connections,
   "connection-detail": connections,
   "connection-authorization": connections,

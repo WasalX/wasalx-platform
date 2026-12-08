@@ -1091,6 +1091,10 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
   const tablesRule = (await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Tables:**")) ?? "";
   assert.match(tablesRule, /status, primary value \(such as an amount\) or row actions would scroll off screen stacks each row/u, "a primary value such as an amount stacks like a status or row action");
   const cssRules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.split(",").map((part) => part.trim()), body }));
+  // Cells of different heights start at the top of their card row, so labels on one row line up (issue 1458).
+  const cardRows = cssRules(await read("app/globals.css")).filter((rule) => rule.selectors.includes(".stacked-table tbody tr") && /display:grid/u.test(rule.body));
+  assert.equal(cardRows.length, 1, "app/globals.css has one .stacked-table phone card rule");
+  assert.match(cardRows[0].body, /(?:^|;)align-items:start(?:;|$)/u, "stacked-table cards align their cells to the top of each row");
   // Each listed table: its component, the class on its <table> and the stylesheet that places its cells on the card.
   for (const [file, name, sheet] of [
     ["app/tenant-ui.tsx", "delivery-table", "app/globals.css"],
@@ -1102,6 +1106,9 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
     ["app/MetaCostUsage.tsx", "usageTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "statementTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "adjustmentTable", "app/MetaCostUsage.module.css"],
+    ["app/TenantSettings.tsx", "privacy-holds-table", "app/globals.css"],
+    ["app/TenantSettings.tsx", "privacy-requests-table", "app/globals.css"],
+    ["app/Deliveries.tsx", "review-table", "app/globals.css"],
   ]) {
     const className = sheet.endsWith(".module.css") ? `\${styles.${name}}` : name;
     const tables = [...(await read(file)).matchAll(/<table\b[^>]*>/gu)].map(([tag]) => tag).filter((tag) => tag.includes(className));

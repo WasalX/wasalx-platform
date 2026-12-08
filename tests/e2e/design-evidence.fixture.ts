@@ -29,6 +29,26 @@ export async function expectInterfaceFont(locale: "en" | "ar", targets: Record<s
   }
 }
 
+// Before a table capture: each key cell (status, primary value, row actions) is wholly on screen and, on a
+// phone, neither the table nor the page scrolls sideways, so a stacked card that breaks fails (#1458).
+export async function expectTableKeyCellsOnScreen(
+  page: Page,
+  testInfo: TestInfo,
+  name: string,
+  region: Locator,
+  keyCells: Locator[],
+) {
+  for (const cell of keyCells)
+    await expect(cell, `${name} key cell`).toBeInViewport({ ratio: 1 });
+  if (testInfo.project.name !== "mobile-390") return;
+  const overflow = await region.evaluate((element) => ({
+    table: element.scrollWidth - element.clientWidth,
+    page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }));
+  expect(overflow.table, `${name} table scrolls sideways`).toBeLessThanOrEqual(1);
+  expect(overflow.page, `${name} page scrolls sideways`).toBeLessThanOrEqual(1);
+}
+
 export async function captureTenantDesign(
   page: Page,
   testInfo: TestInfo,
@@ -387,6 +407,22 @@ export async function captureTenantDesign(
         expect(Math.abs(general.x - panel.x)).toBeLessThanOrEqual(1);
         expect(Math.abs(general.width - panel.width)).toBeLessThanOrEqual(1);
         await capture("tenant-settings-privacy");
+        // Each privacy table keeps a seeded row's status and actions on screen; at 390 px each row is a card.
+        for (const [name, title, rowText, actions] of [
+          ["tenant-settings-privacy-holds", "tenant.privacy.holds.title", "Active customer dispute and evidence-preservation request", ["tenant.privacy.action.release"]],
+          ["tenant-settings-privacy-requests", "tenant.privacy.requests.title", "ABC1234567", ["tenant.privacy.action.inspect", "tenant.privacy.action.download"]],
+        ] as const) {
+          const section = privacy.locator("section.privacy-panel").filter({
+            has: page.getByRole("heading", { name: messages[title], exact: true }),
+          });
+          const row = section.getByRole("row").filter({ hasText: rowText });
+          await row.scrollIntoViewIfNeeded();
+          await expectTableKeyCellsOnScreen(page, testInfo, name, section.locator(".table-scroll"), [
+            row.locator(".status"),
+            ...actions.map((action) => row.getByRole("button", { name: messages[action], exact: true })),
+          ]);
+          await capture(name);
+        }
         await tab("tenant.settings.sections.mailboxes").click();
         const mailboxPanel = page.getByRole("tabpanel", {
           name: messages["tenant.settings.sections.mailboxes"],
