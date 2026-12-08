@@ -102,7 +102,7 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(shell, /stored !== "privacy" \|\| canReadPrivacy/u);
   assert.match(shell, /function\s+InviteMemberDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
   assert.match(shell, /function\s+MemberAccessDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
-  assert.match(shell, /states\.map\(\(value\) => <option key=\{value\} value=\{value\}>\{t\(statusPresentation\(value\)\[0\]\)\}/u);
+  assert.match(shell, /states\.map\(\(value\) => \(?\s*<option key=\{value\} value=\{value\}>\s*\{t\(statusPresentation\(value\)\[0\]\)\}/u);
   assert.match(platform, /useVisibleRefresh\(async \(signal\) =>/u);
   assertLocalizedCopy(platform, english, "platform.feedback.refreshFailed", "Background refresh failed. WasalX will retry automatically.");
   assert.match(arabic, /"platform\.feedback\.refreshFailed":/u);
