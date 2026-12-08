@@ -140,10 +140,13 @@ test("cost usage preserves both period edits queued in one render", async (t) =>
   const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "MetaCostUsage");
   assert.ok(declaration, "The cost usage component is available");
   const compiled = ts.transpileModule(declaration.getText(ast).replace(/^export /u, ""), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
+  // The period fields are the shared NativeDateField (#1445); here it renders its label and the plain native input.
+  const NativeDateField = ({ label, ...props }: React.InputHTMLAttributes<HTMLInputElement> & { label: React.ReactNode }) =>
+    React.createElement("label", null, label, React.createElement("input", props));
   const CostUsage: typeof import("../app/MetaCostUsage.tsx").MetaCostUsage = new Function(
-    "React", "useState", "useRef", "useEffect", "useCallback", "useI18n", "useVisibleRefresh", "styles",
+    "React", "useState", "useRef", "useEffect", "useCallback", "useI18n", "useVisibleRefresh", "styles", "NativeDateField",
     `${compiled};return MetaCostUsage;`,
-  )(React, React.useState, React.useRef, React.useEffect, React.useCallback, () => ({ t: (key: string) => key }), () => {}, {});
+  )(React, React.useState, React.useRef, React.useEffect, React.useCallback, () => ({ t: (key: string) => key }), () => {}, {}, NativeDateField);
 
   const from = "2026-10-01T00:00";
   const to = "2026-11-01T00:00";
@@ -151,7 +154,7 @@ test("cost usage preserves both period edits queued in one render", async (t) =>
   function periodFields(children: React.ReactNode): React.ReactElement<Field>[] {
     return React.Children.toArray(children).flatMap(node => {
       if (!React.isValidElement<Field>(node)) return [];
-      return node.type === "input" && node.props.type === "datetime-local" ? [node] : periodFields(node.props.children);
+      return node.type === NativeDateField && node.props.type === "datetime-local" ? [node] : periodFields(node.props.children);
     });
   }
   function EditPeriod() {
