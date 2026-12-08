@@ -216,18 +216,19 @@ export function ScrollRegion(props: Omit<React.ComponentPropsWithRef<"div">, "ro
   return <div {...props} role="region" tabIndex={0} />;
 }
 
-/** Every native date or time field in app/ (#1445, DESIGN.md Inputs): the browser draws its value in its own locale,
- * so a line below repeats the chosen value once in the page locale. It is the field's description, kept out of the
- * label's name. Use inside the field's <label>; controlled (value) or uncontrolled (defaultValue). */
-export function NativeDateInput({ value, defaultValue = "", onChange, "aria-describedby": describedBy, ...props }: Omit<React.ComponentProps<"input">, "value" | "defaultValue"> & { type: "date" | "datetime-local" | "time"; value?: string; defaultValue?: string }) {
+/** Every native date or time field in app/ (#1445, DESIGN.md Inputs). The browser draws a native field's value in its
+ * own interface language, so a line after the label repeats the chosen value once in the page locale. The line is the
+ * field's description and sits outside the <label>, so it never joins the field's name. children: the field's own help,
+ * kept inside the label. Controlled (value) or uncontrolled (defaultValue). */
+export function NativeDateField({ label, children, value, defaultValue = "", onChange, ...props }: Omit<React.ComponentProps<"input">, "value" | "defaultValue" | "children" | "aria-describedby"> & { type: "date" | "datetime-local" | "time"; label: React.ReactNode; children?: React.ReactNode; value?: string; defaultValue?: string }) {
   const { locale } = useI18n();
   const id = useId();
   const [own, setOwn] = useState(defaultValue);
   const shown = formatNativeDateValue(value ?? own, props.type, locale);
-  return <>
-    <input {...props} value={value} defaultValue={value === undefined ? defaultValue : undefined} aria-describedby={[shown && id, describedBy].filter(Boolean).join(" ") || undefined} onChange={event => { setOwn(event.currentTarget.value); onChange?.(event); }} />
-    {shown ? <small id={id} className="native-date-value" aria-hidden="true">{shown}</small> : null}
-  </>;
+  return <div className="native-date-field">
+    <label>{label}<input {...props} value={value} defaultValue={value === undefined ? defaultValue : undefined} aria-describedby={shown ? id : undefined} onChange={event => { setOwn(event.currentTarget.value); onChange?.(event); }} />{children}</label>
+    {shown ? <small id={id} className="native-date-value">{shown}</small> : null}
+  </div>;
 }
 
 export function WideTable({ children, label }: { children: React.ReactNode; label?: string }) {

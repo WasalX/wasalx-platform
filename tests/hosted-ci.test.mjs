@@ -439,7 +439,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    assert.equal(new Set(adminCaptures).size, 46, `Missing ${locale} administrator captures`);
+    assert.equal(new Set(adminCaptures).size, 50, `Missing ${locale} administrator captures`);
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-light-${locale}.png`));
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-dark-${locale}.png`));
     assert(!adminCaptures.some(path => path.includes("tenant-quick-jump-mobile-390-")));

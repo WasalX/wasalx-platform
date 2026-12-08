@@ -1130,16 +1130,16 @@ test("every native date or time field in app/ shows its value once in the page l
   assert.match(formatNativeDateValue("2026-12-31", "date", "ar"), /^[^0-9]*٣١[^0-9]*٢٠٢٦[^0-9]*$/u, "Arabic shows Arabic digits");
   assert.match(formatNativeDateValue("2026-12-31", "date", "en"), /31.*2026/u);
 
-  // The shared field renders the line, links it as the description and keeps it out of the label's name.
+  // The shared field renders the line after its label, so it describes the field without joining its name.
   const shared = await read("app/tenant-ui.tsx");
-  const component = shared.slice(shared.indexOf("export function NativeDateInput("), shared.indexOf("export function WideTable("));
-  assert.match(component, /formatNativeDateValue\(value \?\? own, props\.type, locale\)/u, "NativeDateInput formats the field's current value");
-  assert.match(component, /aria-describedby=\{\[shown && id, describedBy\]/u, "the field is described by its value line");
-  assert.match(component, /<small id=\{id\} className="native-date-value" aria-hidden="true">\{shown\}<\/small>/u, "the line is the description, not part of the label's name");
-  assert.match(await read("app/globals.css"), /\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-1\)/u);
-  assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateInput`.*page locale.*`aria-describedby`/u, "DESIGN.md Inputs states the rule");
+  const component = shared.slice(shared.indexOf("export function NativeDateField("), shared.indexOf("export function WideTable("));
+  assert.match(component, /formatNativeDateValue\(value \?\? own, props\.type, locale\)/u, "NativeDateField formats the field's current value");
+  assert.match(component, /<label>\{label\}<input \{\.\.\.props\}.*? aria-describedby=\{shown \? id : undefined\}.*?\/>\{children\}<\/label>\s*\{shown \? <small id=\{id\} className="native-date-value">\{shown\}<\/small> : null\}/u,
+    "the value line follows the label, outside it, and is the input's description");
+  assert.match(await read("app/globals.css"), /\.native-date-field\{display:flex;min-width:0;flex-direction:column;gap:var\(--wx-space-1\)\}\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-1\)/u);
+  assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it/u, "DESIGN.md Inputs states the rule");
 
-  // No raw native date or time <input> anywhere in app/: each one goes through NativeDateInput.
+  // No raw native date or time <input> anywhere in app/: each one goes through NativeDateField.
   const nativeTypes = new Set(["date", "datetime-local", "time"]);
   const violations = [];
   const users = new Set();
@@ -1155,7 +1155,7 @@ test("every native date or time field in app/ shows its value once in the page l
         const literals = [];
         const collect = (child) => { if (ts.isStringLiteralLike(child)) literals.push(child.text); ts.forEachChild(child, collect); };
         if (type?.initializer) collect(type.initializer);
-        if (tag === "NativeDateInput") users.add(`app/${path}`);
+        if (tag === "NativeDateField") users.add(`app/${path}`);
         else if (tag === "input" && literals.some((literal) => nativeTypes.has(literal))) {
           violations.push(`app/${path}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1}`);
         }
@@ -1164,8 +1164,8 @@ test("every native date or time field in app/ shows its value once in the page l
     };
     visit(file);
   }
-  assert.deepEqual(violations, [], "a native date or time field uses NativeDateInput so its value shows in the page locale");
+  assert.deepEqual(violations, [], "a native date or time field uses NativeDateField so its value shows in the page locale");
   for (const site of ["app/MetaCostUsage.tsx", "app/Audit.tsx", "app/TenantSettings.tsx", "app/platform/PlatformConsole.tsx"]) {
-    assert.ok(users.has(site), `${site} uses NativeDateInput`);
+    assert.ok(users.has(site), `${site} uses NativeDateField`);
   }
 });

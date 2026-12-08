@@ -4,8 +4,8 @@
 .help{max-width:72ch;color:var(--wx-color-text-muted);margin-block:0 var(--wx-space-4)}
 .filters{display:flex;align-items:end;flex-wrap:wrap;gap:var(--wx-space-3);margin-block-end:var(--wx-space-4)}
 .filters label{display:flex;flex:1 1 12rem;min-width:0;flex-direction:column;gap:var(--wx-space-1);font-size:var(--wx-font-size-1)}
-/* The period row aligns at the top so the period fields' value lines (NativeDateInput) hang below it; the export button skips one label line to sit level with the fields. */
-.period{align-items:start}.period label{line-height:var(--wx-line-height-default)}.period>button{block-size:var(--wx-control-height);margin-block-start:calc(var(--wx-font-size-1) * var(--wx-line-height-default) + var(--wx-space-1))}
+/* The period row aligns at the top so the period fields' value lines (NativeDateField) hang below it; the export button skips one label line to sit level with the fields. */
+.period{align-items:start}.period>:global(.native-date-field){flex:1 1 12rem}.period :global(.native-date-field)>label{flex:none}.period label{line-height:var(--wx-line-height-default)}.period>button{block-size:var(--wx-control-height);margin-block-start:calc(var(--wx-font-size-1) * var(--wx-line-height-default) + var(--wx-space-1))}
 .filters input,.filters select{width:100%;min-width:0;padding:var(--wx-space-2);border:1px solid var(--wx-color-border);border-radius:var(--wx-radius-control);background:var(--wx-color-surface);color:inherit;font:inherit;block-size:var(--wx-control-height);padding-block:0}
 .section button{padding:var(--wx-space-2) var(--wx-space-3);border:1px solid var(--wx-color-border);border-radius:var(--wx-radius-control);background:var(--wx-color-surface);color:inherit;cursor:pointer;font:inherit}
 .section button:hover:not(:disabled){background:var(--wx-color-surface-raised)}
@@ -53,6 +53,6 @@
 .selection{max-height:20rem;overflow-y:auto;padding-inline:var(--wx-space-2)}
 .selection label{flex-direction:row;align-items:start}
 .selection small{display:block;color:var(--wx-color-text-muted)}
-@media(max-width:640px){.filters label{flex-basis:100%}.period>button{margin-block-start:0}.content{padding-inline:var(--wx-space-3)}.totals li{align-items:start;flex-direction:column}}
+@media(max-width:640px){.filters label,.period>:global(.native-date-field){flex-basis:100%}.period>button{margin-block-start:0}.content{padding-inline:var(--wx-space-3)}.totals li{align-items:start;flex-direction:column}}
 /* Phones: each cost row is a shared .stacked-table card with its amount right after its time or period (DESIGN.md "Tables"). */
 @media(max-width:760px){.usageTable caption,.statementTable caption,.adjustmentTable caption{display:block}.usageTable td,.statementTable td,.adjustmentTable td{min-width:0;padding:0;border:0}.usageTable tbody tr,.statementTable tbody tr{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"time time" "amount amount" "basis state"}.adjustmentTable tbody tr{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"amount treatment"}.usageTable td:nth-child(1),.statementTable td:nth-child(1){grid-area:time}.usageTable td:nth-child(2),.statementTable td:nth-child(2){grid-area:basis}.usageTable td:nth-child(3),.statementTable td:nth-child(4){grid-area:state}.usageTable td:nth-child(4),.statementTable td:nth-child(3),.adjustmentTable td:nth-child(1){grid-area:amount;color:var(--wx-color-text);font-weight:600}.adjustmentTable td:nth-child(2){grid-area:treatment}}
