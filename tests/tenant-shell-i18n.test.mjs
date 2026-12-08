@@ -96,7 +96,7 @@ test("known uncertain and suspended states retain distinct truthful labels", asy
   assert.ok(helper&&component);
   const compiled=ts.transpileModule(`${helper.getText(parsed)}\n${component.getText(parsed)}`.replace(/^export /gmu,""),{compilerOptions:{jsx:ts.JsxEmit.React}}).outputText;
   // The connections state filter reuses the row badge label, so a revoked row and its filter option read the same.
-  assert.match(source,/<option key=\{value\} value=\{value\}>\{t\(statusPresentation\(value\)\[0\]\)\}<\/option>/u);
+  assert.match(source,/<option key=\{value\} value=\{value\}>\s*\{t\(statusPresentation\(value\)\[0\]\)\}\s*<\/option>/u);
   for(const dictionary of [englishTenantMessages,arabicTenantMessages]){
     const Status=new Function("useI18n","React",`${compiled};return Status;`)(()=>({t:key=>dictionary[key]}),React);
     const label=value=>Status({value}).props.children[1];

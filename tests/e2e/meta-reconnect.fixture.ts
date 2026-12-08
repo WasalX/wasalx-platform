@@ -4,6 +4,7 @@ import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import type { NumberReleaseView } from "../../lib/meta-number-release-intent";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
+import { captureViewport } from "./viewport-capture";
 
 const expectedReconnectFailures = new WeakMap<Page, { url: string; status: number }[]>();
 export function consumeExpectedReconnectDenial(page: Page, message: ConsoleMessage) {
@@ -164,10 +165,8 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
     }
     // The inline section can exceed its modal scroll viewport. Capture the
     // operator-visible viewport at the heading and actions, never outside it.
-    await section!.getByRole("heading", { name: t("tenant.metaSignup.reconnect.title"), exact: true }).scrollIntoViewIfNeeded();
-    await testInfo.attach(`${name}-top`, { body: await page.screenshot(), contentType: "image/png" });
-    await section!.getByRole("button", { name: t(actionKey), exact: true }).scrollIntoViewIfNeeded();
-    await testInfo.attach(`${name}-actions`, { body: await page.screenshot(), contentType: "image/png" });
+    await testInfo.attach(`${name}-top`, { body: await captureViewport(page, section!.getByRole("heading", { name: t("tenant.metaSignup.reconnect.title"), exact: true })), contentType: "image/png" });
+    await testInfo.attach(`${name}-actions`, { body: await captureViewport(page, section!.getByRole("button", { name: t(actionKey), exact: true })), contentType: "image/png" });
   }
   if (!section) { expect(writes).toEqual([]); expect(reads).toEqual([]); expect(problems).toEqual([]); return; }
   await expect(section.getByRole("heading", { name: t("tenant.metaSignup.reconnect.title"), exact: true })).toBeFocused();

@@ -7,6 +7,7 @@ import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { expectTokenColor, metaSignupJourney } from "./meta-signup.fixture";
+import { captureViewport } from "./viewport-capture";
 
 type ConnectionFixture = {
   returnsState: "ACTION_REQUIRED" | "PAUSED";
@@ -141,10 +142,14 @@ export function registerConnectionListJourneys(
           .click();
       }
       const application = page.locator('[data-application-ready="true"]');
-      const capture = async (name: string) => {
+      const capture = async (
+        name: string,
+        subject: Locator,
+        ...details: Locator[]
+      ) => {
         await expect(application).toHaveAttribute("data-locale", locale);
         await expect(application).toHaveCSS("color-scheme", theme);
-        await page.screenshot({
+        await captureViewport(page, subject, details, {
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
           caret: "hide",
@@ -199,7 +204,7 @@ export function registerConnectionListJourneys(
           );
         expect(rows, "Data services actions share one row").toBe(1);
       }
-      await capture("connections-list");
+      await capture("connections-list", row, actionRequired);
 
       await row.getByRole("button").click();
       const dialog = page.getByRole("dialog", {
@@ -285,7 +290,14 @@ export function registerConnectionListJourneys(
         ),
       );
       expect(Math.abs(startEdges[0]! - startEdges[1]!), "switch row inset").toBeLessThanOrEqual(1);
-      await capture("connection-detail");
+      await capture(
+        "connection-detail",
+        dialog.getByRole("heading", {
+          name: messages["tenant.connection.health.title"],
+          exact: true,
+        }),
+        dialog.locator(".connection-detail-facts"),
+      );
 
       // QR and pairing are one method choice: the chosen one shows the selected state.
       const methods = authorization
@@ -361,7 +373,7 @@ export function registerConnectionListJourneys(
       await expectInterfaceFont(locale, { eyebrow });
       // The pairing code is a value the operator copies, so it stays mono.
       expect(await code.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/mono/iu);
-      await capture("connection-authorization");
+      await capture("connection-authorization", code, pairingMethod);
 
       await metaSignupJourney(page, locale, "tenant_owner", testInfo, capture);
     });

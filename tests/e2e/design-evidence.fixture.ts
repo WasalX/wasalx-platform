@@ -2,6 +2,7 @@ import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages";
 import { journeyCapturePath } from "./journey-captures.mjs";
+import { captureViewport } from "./viewport-capture";
 
 // Whether each element is set in the mono font.
 const usesMono = (target: Locator) =>
@@ -55,8 +56,13 @@ export async function captureTenantDesign(
   };
   await open(page, "overview");
   for (const theme of ["dark", "light"]) {
-    const capture = (name: string, viewport = testInfo.project.name) =>
-      page.screenshot({
+    const capture = (
+      name: string,
+      subject: Locator,
+      details: Locator[] = [],
+      viewport = testInfo.project.name,
+    ) =>
+      captureViewport(page, subject, details, {
         path: journeyCapturePath(name, viewport, theme, locale),
         animations: "disabled",
       });
@@ -296,10 +302,20 @@ export async function captureTenantDesign(
         }
       }
       const screen = view === "overview" ? "shell" : view;
-      await capture(`tenant-${screen}`);
+      await capture(
+        `tenant-${screen}`,
+        view === "overview" ? page.locator("#main-content h1") : ready[view],
+      );
       if (view === "groups" && testInfo.project.name === "mobile-390") {
-        await pausedRow.scrollIntoViewIfNeeded();
-        await capture("tenant-groups-paused");
+        await capture("tenant-groups-paused", pausedRow, [
+          pausedRow.getByRole("button", {
+            name: messages["tenant.group.automationNamed"].replace(
+              "{name}",
+              pausedGroupName,
+            ),
+            exact: true,
+          }),
+        ]);
       }
       if (view === "overview" && testInfo.project.name === "desktop") {
         const desktopViewport = page.viewportSize()!;
@@ -315,7 +331,12 @@ export async function captureTenantDesign(
           exact: true,
         });
         await expect(menu.getByRole("navigation")).toBeVisible();
-        await capture("tenant-shell-menu-open", "mobile-390");
+        await capture(
+          "tenant-shell-menu-open",
+          menu.getByRole("navigation"),
+          [],
+          "mobile-390",
+        );
         await menu
           .getByRole("button", {
             name: messages["tenant.sidebar.closeNavigation"],
@@ -361,7 +382,12 @@ export async function captureTenantDesign(
         });
         await page.setViewportSize({ width: 820, height: 1_180 });
         await expect(page.locator(".sidebar")).toHaveCSS("width", "72px");
-        await capture("tenant-shell-collapsed-rail", "tablet-820");
+        await capture(
+          "tenant-shell-collapsed-rail",
+          page.locator(".sidebar"),
+          [page.locator("#main-content h1")],
+          "tablet-820",
+        );
         await page.setViewportSize(desktopViewport);
       }
       if (view === "settings") {
@@ -386,7 +412,7 @@ export async function captureTenantDesign(
         // Every Settings section fills the same column, so General is as wide as Privacy & retention.
         expect(Math.abs(general.x - panel.x)).toBeLessThanOrEqual(1);
         expect(Math.abs(general.width - panel.width)).toBeLessThanOrEqual(1);
-        await capture("tenant-settings-privacy");
+        await capture("tenant-settings-privacy", privacy);
         await tab("tenant.settings.sections.mailboxes").click();
         const mailboxPanel = page.getByRole("tabpanel", {
           name: messages["tenant.settings.sections.mailboxes"],
@@ -471,7 +497,12 @@ export async function verifyRuleModalLabels(
     await expect(dialog.getByLabel(t(label))).toBeVisible();
   }
   await testInfo.attach(`rule-modal-${locale}-${testInfo.project.name}`, {
-    body: await page.screenshot({ animations: "disabled" }),
+    body: await captureViewport(
+      page,
+      matcher,
+      [dialog.getByRole("combobox", { name: t("command.action") })],
+      { animations: "disabled" },
+    ),
     contentType: "image/png",
   });
 }

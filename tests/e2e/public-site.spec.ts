@@ -1,5 +1,6 @@
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, test, type Page } from "@playwright/test";
+import { captureViewport } from "./viewport-capture";
 import { createDemoWorkspace } from "../../app/marketing-workspace.ts";
 import { englishMarketingMessages } from "../../lib/i18n/messages/en/marketing.ts";
 import { arabicMarketingMessages } from "../../lib/i18n/messages/ar/marketing.ts";
@@ -83,14 +84,14 @@ test("landing theme is accessible, remembered and rendered before hydration", as
   const shell = page.locator(".marketing-shell");
   await expect(shell).toHaveClass(/theme-light/u);
   await testInfo.attach(`public-site-${locale}-${testInfo.project.name}-light`, {
-    body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+    body: await captureViewport(page, page.locator("#marketing-title"), [], { animations: "disabled" }), contentType: "image/png",
   });
   await page.getByRole("button", { name: arabic ? "التبديل إلى المظهر الداكن" : "Switch to dark theme" }).click();
   await expect(shell).toHaveClass(/theme-dark/u);
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe("dark");
   expect(await page.evaluate(() => localStorage.getItem("wasalx.theme"))).toBe("dark");
   await testInfo.attach(`public-site-${locale}-${testInfo.project.name}-dark`, {
-    body: await page.screenshot({ animations: "disabled" }), contentType: "image/png",
+    body: await captureViewport(page, page.locator("#marketing-title"), [], { animations: "disabled" }), contentType: "image/png",
   });
   await page.locator("#demo-reply").fill(arabic ? "رسالة تجريبية" : "Example message");
   await page.locator(".inbox-composer button[type=submit]").click();
