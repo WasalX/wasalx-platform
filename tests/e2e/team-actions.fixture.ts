@@ -984,7 +984,6 @@ export function registerTeamActionJourneys(
         "team-access-members",
         "team",
         memberName,
-        invitationActions,
       );
       await page
         .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
