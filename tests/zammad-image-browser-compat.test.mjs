@@ -2701,8 +2701,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         wheelStart.innerTop, { timeout: 5_000 }).catch((error) => mobileFailures.push({ surface: "groups", check: "inner wheel scroll", error: error.message }));
       await recordGroupScroll("inner-wheel");
       const composerSkip = mobilePage.getByRole("link", { name: "Skip to message composer", exact: true });
-      await composerSkip.focus();
-      await composerSkip.press("Enter");
+      await pressWhenReady(composerSkip, "Enter");
       await mobilePage.waitForFunction(() => document.activeElement?.id === "wasalx-group-message", null,
         { timeout: 5_000 }).catch((error) => mobileFailures.push({ surface: "groups", check: "skip composer focus", error: error.message }));
       const focusedComposer = await recordGroupScroll("skip-composer");
@@ -2741,7 +2740,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       assert.match(await nativeMobileTicket.getAttribute("href") ?? "", new RegExp(`^/mobile/tickets/${state.ticketId}(?:[?#]|$)`, "u"));
       // The wheel checks above cover pointer reachability. Activate the link without sharing their pointer state.
       await followNativeRoute(mobilePage, (url) => url.pathname === mobileTicketPath,
-        () => nativeMobileTicket.press("Enter"));
+        () => pressWhenReady(nativeMobileTicket, "Enter"));
       mobilePhase = "ticket-information-navigation";
       await openNativeMobileTicketInfo(mobilePage, mobileInformationPath);
       mobilePhase = "ticket-operations";

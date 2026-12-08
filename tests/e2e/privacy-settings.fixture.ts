@@ -10,6 +10,7 @@ import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { waitForTenantView } from "./tenant-view-ready";
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 
 const requestsPath = "/api/privacy/requests";
 const holdsPath = "/api/privacy/holds";
@@ -571,7 +572,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         await confirmation.fill("DELETE");
         await expect(submit).toBeEnabled();
         await confirmation.fill("DELETE ");
-        await confirmation.press("Enter");
+        await pressWhenReady(confirmation, "Enter");
         await expect(submit).toBeDisabled();
         expect(submitted).toEqual([]);
 

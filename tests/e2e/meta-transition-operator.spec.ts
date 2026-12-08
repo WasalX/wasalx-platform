@@ -508,7 +508,7 @@ test("operator records three explicit local reviews and independently selected m
   await test.step("Validate required evidence field", async () => {
     await evidenceConfirmation.uncheck();
     await evidence.fill("");
-    await reviewApproval.press("Enter");
+    await pressWhenReady(reviewApproval, "Enter");
     await expect(evidence).toBeFocused();
     await expect(alert).toHaveCount(0);
     await expect(recordApproval).toHaveCount(0);
@@ -521,7 +521,7 @@ test("operator records three explicit local reviews and independently selected m
     [evidenceConfirmation, "confirmEvidenceRequired"],
   ] as const) {
     await test.step(`Validate and recover ${message}`, async () => {
-      await reviewApproval.press("Enter");
+      await pressWhenReady(reviewApproval, "Enter");
       await expect(checkbox).toBeFocused();
       await expect(checkbox).toHaveAttribute("aria-invalid", "true");
       // The shared aria-invalid rule beats this screen's currentColor focus ring (issue 919).

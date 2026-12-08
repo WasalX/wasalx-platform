@@ -1,4 +1,4 @@
-import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { auditWorkspaceJourney, registerAuditPagingJourney } from "./audit-workspace.fixture";
@@ -1139,12 +1139,10 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(workflowCanvas.getByLabel("Workflow minimap")).toBeVisible();
     const firstCanvasNode = workflowCanvas.getByRole("button", { name: /^Edit .+ node$/u }).first();
     const secondCanvasNode = workflowCanvas.getByRole("button", { name: /^Edit .+ node$/u }).nth(1);
-    await firstCanvasNode.focus();
-    await firstCanvasNode.press("Enter");
+    await pressWhenReady(firstCanvasNode, "Enter");
     await expect(firstCanvasNode).toHaveClass(/selected/u);
     await page.keyboard.down("ControlOrMeta");
-    await secondCanvasNode.focus();
-    await secondCanvasNode.press("Enter");
+    await pressWhenReady(secondCanvasNode, "Enter");
     await page.keyboard.up("ControlOrMeta");
     await expect(firstCanvasNode).toHaveClass(/selected/u);
     await expect(secondCanvasNode).toHaveClass(/selected/u);

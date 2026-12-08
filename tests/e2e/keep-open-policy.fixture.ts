@@ -1,4 +1,4 @@
-import { axeOnReady } from "../helpers/browser-readiness.mjs";
+import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
@@ -160,8 +160,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   const canvasNode = canvas.getByRole("button", { name: [t("bot.canvas.edit", { name: entryLabels[0]! }), t("bot.entry.point")].join(" · "), exact: true });
   await expect(canvasNode).toHaveAccessibleDescription(t("bot.canvas.nodeKeyboardHelp"));
   await expect(canvasNode).toHaveAttribute("aria-roledescription", t("bot.canvas.nodeRole"));
-  await canvasNode.focus();
-  await canvasNode.press("Enter");
+  await pressWhenReady(canvasNode, "Enter");
   await expect(canvasNode).toHaveClass(/selected/u);
   for (let movement = 0; movement < 2; movement++) {
     const originalPosition = await canvasNode.evaluate(element => {

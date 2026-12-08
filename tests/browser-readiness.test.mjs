@@ -44,8 +44,14 @@ function isKeyboardActivation(call) {
 
 const axeModule = /^(?:@axe-core\/|axe-core(?:\/|$))/u;
 
+function allTypeOnly(elements) {
+  return elements.length > 0 && elements.every((element) => element.isTypeOnly);
+}
+
 function isTypeOnly(declaration) {
   if (declaration.isTypeOnly || declaration.importClause?.isTypeOnly) return true;
+  const exported = declaration.exportClause;
+  if (exported) return ts.isNamedExports(exported) && allTypeOnly(exported.elements);
   const clause = declaration.importClause;
   const bindings = clause?.namedBindings;
   return Boolean(
@@ -53,8 +59,7 @@ function isTypeOnly(declaration) {
       !clause.name &&
       bindings &&
       ts.isNamedImports(bindings) &&
-      bindings.elements.length > 0 &&
-      bindings.elements.every((element) => element.isTypeOnly),
+      allTypeOnly(bindings.elements),
   );
 }
 
@@ -130,6 +135,62 @@ function releaseDriverScrolledFirst(path, file, call) {
   );
 }
 
+function isActivationKey(argument) {
+  return (
+    argument !== undefined &&
+    ts.isStringLiteralLike(argument) &&
+    (argument.text === "Enter" || argument.text === "Space")
+  );
+}
+
+function isTrialClick(call, receiver, file) {
+  return Boolean(
+    call &&
+      ts.isCallExpression(call) &&
+      member(call.expression) === "click" &&
+      call.expression.expression.getText(file) === receiver &&
+      call.arguments.some(
+        (argument) =>
+          ts.isObjectLiteralExpression(argument) &&
+          argument.properties.some(
+            (property) =>
+              ts.isPropertyAssignment(property) &&
+              property.name.getText(file) === "trial" &&
+              property.initializer.kind === ts.SyntaxKind.TrueKeyword,
+          ),
+      ),
+  );
+}
+
+// Release drivers wait with a trial click on the same locator right before
+// locator.press, as a statement or as the previous step of a .then chain.
+function releaseDriverTrialFirst(path, file, call) {
+  if (!path.startsWith("scripts/release/")) return false;
+  const receiver = call.expression.expression.getText(file);
+  if (isTrialClick(awaitedCall(previousStatement(call)), receiver, file)) {
+    return true;
+  }
+  const callback = call.parent;
+  const then = callback?.parent;
+  if (
+    !ts.isArrowFunction(callback) ||
+    callback.body !== call ||
+    !ts.isCallExpression(then) ||
+    member(then.expression) !== "then"
+  ) {
+    return false;
+  }
+  const previous = then.expression.expression;
+  if (isTrialClick(previous, receiver, file)) return true;
+  const step =
+    ts.isCallExpression(previous) && member(previous.expression) === "then"
+      ? previous.arguments[0]
+      : undefined;
+  return Boolean(
+    step && ts.isArrowFunction(step) && isTrialClick(step.body, receiver, file),
+  );
+}
+
 function violationsIn(path, source) {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   assert.equal(
@@ -170,6 +231,17 @@ function violationsIn(path, source) {
         report(
           node,
           "Use readyBoundingBox to measure a visible, stable element.",
+        );
+      }
+      if (
+        method === "press" &&
+        member(node.expression.expression) !== "keyboard" &&
+        isActivationKey(node.arguments[0]) &&
+        !releaseDriverTrialFirst(path, file, node)
+      ) {
+        report(
+          node,
+          "Use pressWhenReady to wait for keyboard activation to be actionable.",
         );
       }
       if (
@@ -315,7 +387,7 @@ async function journey(page, button) {
 
 // Each rule needs one of these tokens in the source, so a file without them
 // cannot violate a rule and every file with them is checked, wrappers included.
-const guardedOperation = /axe|boundingBox|keyboard|filechooser/iu;
+const guardedOperation = /axe|boundingBox|keyboard|filechooser|\bpress\b/iu;
 
 test("guard selects wrapper modules by what they do", () => {
   const auditWrapper = `import AxeBuilder from "@axe-core/playwright";
@@ -345,6 +417,7 @@ test("axe rule ignores type-only references and package names in data", () => {
   const typed = `import type { AxeResults } from "@axe-core/playwright";
 import { type Result } from "axe-core";
 export type { RunOptions } from "axe-core";
+export { type Spec, type Rule } from "axe-core";
 type Audit = import("@axe-core/playwright").default;
 function check(pkg: { name: string }, deps: string[]) {
   assert.equal(pkg.name, "axe-core");
@@ -353,8 +426,50 @@ function check(pkg: { name: string }, deps: string[]) {
   assertReady(violationsIn("tests/types.test.ts", typed));
   const loaded = `const a = require("axe-core");
 const b = require.resolve("axe-core/axe.min.js");
-import c = require("@axe-core/playwright");`;
-  assert.equal(violationsIn("tests/loaded.test.ts", loaded).length, 3);
+import c = require("@axe-core/playwright");
+export { default as Wrapped, type Spec } from "@axe-core/playwright";`;
+  assert.equal(violationsIn("tests/loaded.test.ts", loaded).length, 4);
+});
+
+test("guard rejects locator presses without a readiness wait", () => {
+  const unready = `async function journey(page, button, box) {
+  await button.press("Enter");
+  await box.press('Space');
+  await button.focus().then(() => button.press("Enter"));
+}`;
+  const press = "Use pressWhenReady to wait for keyboard activation to be actionable.";
+  const violations = violationsIn("tests/press.test.mjs", unready);
+  assert.deepEqual(violations, [
+    `tests/press.test.mjs:2:9 ${press}`,
+    `tests/press.test.mjs:3:9 ${press}`,
+    `tests/press.test.mjs:4:35 ${press}`,
+  ]);
+  assert.throws(() => assertReady(violations), { code: "ERR_ASSERTION" });
+  const ready = `async function journey(page, button) {
+  await pressWhenReady(button, "Enter");
+  await pressWhenReady(button, "Space", { alreadyFocused: true });
+  await button.press("Tab");
+  await button.press("Escape");
+}`;
+  assertReady(violationsIn("tests/press.test.mjs", ready));
+  const driver = `async function driver(wait, a, b) {
+  await a.focus();
+  await a.click({ trial: true });
+  await a.press("Enter");
+  await b.click({ trial: true });
+  await a.press("Space");
+  await b.press("Enter");
+  await Promise.all([wait, a.focus().then(() => a.click({ trial: true })).then(() => a.press("Enter"))]);
+  await Promise.all([wait, b.focus().then(() => b.press("Enter"))]);
+  await Promise.all([wait, b.click({ trial: false }).then(() => b.press("Enter"))]);
+}`;
+  assert.deepEqual(violationsIn("scripts/release/press.mjs", driver), [
+    `scripts/release/press.mjs:6:9 ${press}`,
+    `scripts/release/press.mjs:7:9 ${press}`,
+    `scripts/release/press.mjs:9:49 ${press}`,
+    `scripts/release/press.mjs:10:65 ${press}`,
+  ]);
+  assert.equal(violationsIn("tests/press.test.mjs", driver).length, 6);
 });
 
 test("browser specs and fixtures wait for async UI readiness", (t) => {
