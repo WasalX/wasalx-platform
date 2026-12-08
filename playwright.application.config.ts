@@ -81,7 +81,7 @@ const operatorSpecs = [
   "platform-releases.spec.ts",
   "platform-worker-conflict.spec.ts",
 ];
-const tabletOnly = /(?:^|\s)@tablet-only(?:\s|$)/u;
+const desktopExcluded = /(?:^|\s)@(?:tablet|mobile)-only(?:\s|$)/u;
 
 // Playwright assigns whole spec groups in project order. Starting with phone
 // puts the large desktop group on shard 2 and leaves tablet for shard 3.
@@ -148,7 +148,7 @@ export default defineConfig({
   projects: [
     {
       name: "desktop",
-      grepInvert: tabletOnly,
+      grepInvert: desktopExcluded,
       use: {
         ...devices["Desktop Chrome"],
         viewport: { width: 1_440, height: 1_000 },
