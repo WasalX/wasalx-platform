@@ -10,6 +10,7 @@ import {
   metaCostCaptureTitle,
 } from "./journey-captures.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
+import { captureViewport } from "./viewport-capture";
 
 const account = "31000000-0000-4000-8000-000000000001";
 const statement: MetaCostStatementSummary = {
@@ -130,23 +131,13 @@ export function registerMetaCostCaptures(
         history.getByText(`USD ${statement.amount}`, { exact: true }),
       ).toBeVisible();
       await expect(cost.getByRole("status")).toHaveCount(0);
-      // Every frame scrolls to its subject and proves it is on screen, so a
-      // capture that misses what it documents fails instead of passing.
-      const capture = async (
-        name: string,
-        subject: Locator,
-        ...details: Locator[]
-      ) => {
-        await subject.scrollIntoViewIfNeeded();
-        for (const shown of [subject, ...details])
-          await expect(shown, `${name} subject`).toBeInViewport();
-        await page.screenshot({
+      const capture = (name: string, subject: Locator, ...details: Locator[]) =>
+        captureViewport(page, subject, details, {
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
           caret: "hide",
           scale: "css",
         });
-      };
 
       const usageRows = table.locator("tbody").getByRole("row");
       await capture(
