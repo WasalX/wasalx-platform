@@ -389,3 +389,69 @@ test("a definite non-link match keeps the route beside a control whose role is u
   );
   assert.deepEqual(result.owner, ["General", "Save"]);
 });
+
+test("control handlers can change the route after a definite match", async (t) => {
+  for (const [label, control, staysOnRoute] of [
+    [
+      "location.assign",
+      '<button onClick={() => window.location.assign("/platform")}>Leave</button>',
+    ],
+    ["form submit and imported handler", '<form onSubmit={leave}><button>Leave</button></form>'],
+    [
+      "location.replace",
+      '<button onClick={() => location.replace("/platform")}>Leave</button>',
+    ],
+    [
+      "window.location assignment",
+      '<button onClick={() => { window.location = "/platform"; }}>Leave</button>',
+    ],
+    ["router push", '<button onClick={() => router.push("/platform")}>Leave</button>'],
+    ["router replace", '<button onClick={() => router.replace("/platform")}>Leave</button>'],
+    [
+      "history pushState to another pathname",
+      '<button onClick={() => history.pushState(null, "", "/platform")}>Leave</button>',
+    ],
+    [
+      "history replaceState within the pathname",
+      '<button onClick={() => history.replaceState(null, "", "?view=next")}>Leave</button>',
+      true,
+    ],
+    [
+      "non-submit button in a navigating form",
+      '<form onSubmit={leave}><button type="button">Leave</button></form>',
+      true,
+    ],
+  ]) {
+    await t.test(label, () => {
+      const result = credited(
+        `
+        test("navigation", async ({ page }) => {
+          await page.goto("/");
+          await page.getByRole("button", { name: "Leave", exact: true }).click();
+          await page.getByRole("button", { name: "Save", exact: true }).click();
+        });
+      `,
+        {
+          "app/page.tsx": `
+            import { leave } from "../lib/navigation";
+            import { useRouter as useNavigation } from "next/navigation";
+            export default function Page() {
+              const router = useNavigation();
+              return <>
+                <dialog {...props}><p>Details</p></dialog>
+                <a href="/platform">Operations</a>
+                ${control}
+                <button>Save</button>
+              </>;
+            }
+          `,
+          "app/platform/page.tsx":
+            "export default function Platform() { return <button>Save</button>; }",
+          "lib/navigation.ts":
+            'export function leave(event) { event.preventDefault(); location.href = "/platform"; }',
+        },
+      );
+      assert.deepEqual(result.owner, staysOnRoute ? ["Leave", "Save"] : ["Leave"]);
+    });
+  }
+});
