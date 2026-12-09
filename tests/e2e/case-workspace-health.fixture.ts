@@ -10,7 +10,8 @@ type DashboardResponse = { data: { health?: Record<string, unknown> } };
 
 // #1491 (option 4): nothing re-checks the case workspace after setup or resume
 // yet (#1511), so Overview shows a healthy state as "Verified at setup" with the
-// reading's age and a neutral dot, never the green "Working" state.
+// reading's age and a neutral dot, never the green "Working" state. The top-bar
+// status and the sidebar health card follow the same decision.
 export function registerCaseWorkspaceHealthJourneys(
   locale: Locale,
   role: string,
@@ -32,8 +33,10 @@ export function registerCaseWorkspaceHealthJourneys(
       await page.route("**/api/dashboard", async (route) => {
         const response = await route.fetch();
         const body: DashboardResponse = await response.json();
+        // Live connection and delivery signals are clear, so only the case workspace decides the shell tone.
         body.data.health = {
           ...body.data.health,
+          status: "operational",
           zammad: { state, last_healthy_at: lastHealthyAt },
         };
         await route.fulfill({ response, json: body });
@@ -94,6 +97,45 @@ export function registerCaseWorkspaceHealthJourneys(
         rowBox.x + rowBox.width + 1,
       );
 
+      // The top bar and the sidebar card use the same neutral state, never a green "Live".
+      const environment = page.locator(".page-heading .environment");
+      const sidebarHealth = page.locator(".system-health");
+      const sidebarShown = page.viewportSize()!.width > 760;
+      await expect(environment).toHaveClass(/(?:^|\s)neutral(?:\s|$)/u);
+      await expect(environment).toContainText(
+        t("tenant.environment.liveVerifiedAtSetup"),
+      );
+      await expectTokenColor(
+        environment.locator("i"),
+        "backgroundColor",
+        "--subtle",
+      );
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(1);
+      if (sidebarShown) {
+        await expect(sidebarHealth.locator("b")).toHaveText(
+          t("tenant.health.coreOperational"),
+        );
+        await expect(sidebarHealth.locator("small")).toHaveText(
+          t("tenant.health.caseVerifiedAtSetup"),
+        );
+        await expect(sidebarHealth.locator(".pulse")).toHaveClass(
+          /(?:^|\s)neutral(?:\s|$)/u,
+        );
+        await expectTokenColor(
+          sidebarHealth.locator(".pulse"),
+          "backgroundColor",
+          "--subtle",
+        );
+      } else {
+        await expect(sidebarHealth).toBeHidden();
+      }
+
       // A real failure still reads "Needs attention" with the warning mark.
       state = "FAILED";
       await page.evaluate(() =>
@@ -106,6 +148,22 @@ export function registerCaseWorkspaceHealthJourneys(
       await expect(row.locator("small")).toHaveText(
         `${t("tenant.health.lastHealthy")} ${age}`,
       );
+      // The shell keeps today's failure state.
+      await expect(environment).toHaveClass(/(?:^|\s)danger(?:\s|$)/u);
+      await expect(environment).toContainText(
+        t("tenant.environment.liveAttention"),
+      );
+      if (sidebarShown) {
+        await expect(sidebarHealth.locator("b")).toHaveText(
+          t("tenant.health.coreAttention"),
+        );
+        await expect(sidebarHealth.locator("small")).toHaveText(
+          t("tenant.notifications.caseAttentionBody"),
+        );
+        await expect(sidebarHealth.locator(".pulse")).toHaveClass(
+          /(?:^|\s)danger(?:\s|$)/u,
+        );
+      }
     });
   }
 }

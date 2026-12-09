@@ -143,3 +143,39 @@ test("Overview never labels the case workspace Working from its setup reading", 
     /const zammadIssue=caseWorkspaceHealth\(zammadState\)==="attention";/u,
   );
 });
+
+test("the shell status never turns green from the case workspace setup reading", async () => {
+  const source = await overviewSource();
+  // One decision drives the Overview row and the shell: a failing state is danger,
+  // a clear live status with a setup-only case workspace is neutral, anything else is warning.
+  assert.match(
+    source,
+    /const healthTone = caseWorkspaceHealth\(zammadState\) === "attention" \? "danger" : coreHealthy \? "neutral" : "warning";/u,
+  );
+  assert.doesNotMatch(source, /healthTone[^;\n]*"success"/u);
+  assert.doesNotMatch(source, /t\("tenant\.environment\.live"\)/u);
+  assert.match(
+    source,
+    /label: coreHealthy \? t\("tenant\.environment\.liveVerifiedAtSetup"\) : t\("tenant\.environment\.liveAttention"\), tone: healthTone/u,
+  );
+  assert.match(
+    source,
+    /coreHealthy\s*\?\s*t\("tenant\.health\.caseVerifiedAtSetup"\)\s*:\s*t\("tenant\.health\.reviewSystemHealth"\)/u,
+  );
+  assert.equal(
+    englishTenantMessages["tenant.environment.liveVerifiedAtSetup"],
+    "Live workspace · verified at setup",
+  );
+  assert.equal(
+    arabicTenantMessages["tenant.environment.liveVerifiedAtSetup"],
+    "مساحة عمل مباشرة · تم التحقق عند الإعداد",
+  );
+  assert.equal(
+    englishTenantMessages["tenant.health.caseVerifiedAtSetup"],
+    "Case workspace verified at setup",
+  );
+  assert.equal(
+    arabicTenantMessages["tenant.health.caseVerifiedAtSetup"],
+    "تم التحقق من مساحة عمل الحالات عند الإعداد",
+  );
+});

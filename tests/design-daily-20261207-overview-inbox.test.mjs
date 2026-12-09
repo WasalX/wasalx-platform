@@ -88,7 +88,7 @@ test("Overview empty deliveries and 0/0 connections (#1311)", async () => {
   // Sidebar health subtitle stays consistent when coreHealthy is false.
   assert.match(
     app,
-    /zammadState !== "WORKING"\s*\?\s*t\("tenant\.notifications\.caseAttentionBody"\)[\s\S]*?:\s*coreHealthy\s*\?\s*t\("tenant\.health\.allServicesReady"\)\s*:\s*t\("tenant\.health\.reviewSystemHealth"\)/u,
+    /zammadState !== "WORKING"\s*\?\s*t\("tenant\.notifications\.caseAttentionBody"\)[\s\S]*?:\s*coreHealthy\s*\?\s*t\("tenant\.health\.caseVerifiedAtSetup"\)\s*:\s*t\("tenant\.health\.reviewSystemHealth"\)/u,
   );
 });
 

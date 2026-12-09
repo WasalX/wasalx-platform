@@ -859,13 +859,15 @@ function TenantWasalXApp({
   const reportedHealth = String(liveData.health?.status ?? "").toLowerCase();
   const zammadState = String((liveData.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase();
   const coreHealthy = (reportedHealth === "operational" || reportedHealth === "healthy" || reportedHealth === "ok") && zammadState === "WORKING";
-  const healthTone = zammadState && zammadState !== "WORKING" ? "danger" : coreHealthy ? "success" : "warning";
+  // The case workspace is verified only at setup or resume until scheduled checks land (#1511),
+  // so it never turns the shell status green on its own (#1491); live connection and delivery signals still decide attention.
+  const healthTone = caseWorkspaceHealth(zammadState) === "attention" ? "danger" : coreHealthy ? "neutral" : "warning";
   const environment = runtime === "FIXTURE"
     ? { label: t("tenant.environment.previewReadOnly"), tone: "neutral" }
     : runtime === "CONTROL_PLANE"
       ? dashboardFreshness === "stale"
         ? { label: t("tenant.environment.lastConfirmed"), tone: "warning" }
-        : { label: coreHealthy ? t("tenant.environment.live") : t("tenant.environment.liveAttention"), tone: healthTone }
+        : { label: coreHealthy ? t("tenant.environment.liveVerifiedAtSetup") : t("tenant.environment.liveAttention"), tone: healthTone }
       : { label: t("tenant.environment.previewOffline"), tone: "neutral" };
   const visibleViewIds = visibleNavigation.map(([id]) => id).join(",");
   const applyNavigationTarget = useCallback((nextView: string, target: NavigationTarget = {}) => {
@@ -1289,7 +1291,7 @@ function TenantWasalXApp({
                         { count: formatNumber(connectionActionCount, locale) },
                       )
                     : coreHealthy
-                      ? t("tenant.health.allServicesReady")
+                      ? t("tenant.health.caseVerifiedAtSetup")
                       : t("tenant.health.reviewSystemHealth")}
               </small>
             </span>
