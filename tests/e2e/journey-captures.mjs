@@ -42,6 +42,13 @@ const metaCostCapture = {
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
 };
 
+const publicSiteSpec = "public-site.spec.ts";
+const authErrorCapture = {
+  ...standardCapture,
+  file: publicSiteSpec,
+  title: () => "authentication error pages follow the theme preference and keep touch-sized actions",
+};
+
 const applicationCaptures = {
   "workspace-access-ready": {
     ...standardCapture,
@@ -61,9 +68,11 @@ const applicationCaptures = {
   "invitation-incomplete": {
     ...standardCapture,
     themes: ["light", "dark-preview"],
-    file: "public-site.spec.ts",
+    file: publicSiteSpec,
     title: () => "public access pages keep safe invitation fallbacks and keyboard navigation",
   },
+  "auth-error": authErrorCapture,
+  "platform-auth-error": authErrorCapture,
   "workflow-automation-list": operations("workflow-automation"),
   "workflow-automation-edit": operations("workflow-automation"),
   "client-routing-list": operations("client-routing"),
@@ -157,15 +166,15 @@ export function journeyCapturePaths(locale, shard, cases = []) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
   const captureSet = platform ? platformCaptures : applicationCaptures;
-  return Object.entries(captureSet).flatMap(([capture, { themes, viewports }]) =>
+  return Object.entries(captureSet).flatMap(([capture, { themes, viewports, file: producer }]) =>
     Object.entries(viewports).flatMap(([owner, viewport]) =>
       (ownerViewport === undefined || ownerViewport === owner) &&
       (!ownerShard ||
         cases.some(
           ({ project, file }) =>
             project === owner &&
-            (capture === "invitation-incomplete"
-              ? file === "public-site.spec.ts"
+            (producer === publicSiteSpec
+              ? file === publicSiteSpec
               : file === "application.spec.ts" || file === "arabic.spec.ts"),
         ))
         ? themes.map((theme) =>

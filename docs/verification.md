@@ -57,6 +57,8 @@ The Meta cost browser specs mock `/api/meta-costs` and verify the tenant screens
 
 The signed platform journey loads the tenant and platform authentication error pages in English and Arabic, at desktop and 390 px touch. Each must render without any request to a login route or the identity provider and without a console or page error. [Authentication error pages](../tests/support/signed-auth-error-pages.fixture.mjs)
 
+The public site journey (`tenant_owner`, English and Arabic, desktop and 390 px touch) loads both authentication error pages under a light and a dark system preference. Each page must take that theme, a stored choice must outrank it, and the sign-in action must be at least 44 px tall on a touch pointer. It saves light and dark captures of both pages, listed in the [capture manifest](../tests/e2e/journey-captures.mjs). The signed platform journey holds the overview read with a table lock so `/platform` keeps streaming its loading screen, and checks in English and Arabic that the screen takes the stored platform theme against the opposite system preference. [Public site journey](../tests/e2e/public-site.spec.ts "authentication error pages follow the theme preference and keep touch-sized actions") · [Platform loading theme](../tests/support/signed-platform-loading-theme.fixture.mjs)
+
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
 ## Group invite links

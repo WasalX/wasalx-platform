@@ -8,6 +8,8 @@ import { englishAuthMessages } from "../../lib/i18n/messages/en/auth.ts";
 import { arabicAuthMessages } from "../../lib/i18n/messages/ar/auth.ts";
 import { englishInvitationMessages } from "../../lib/i18n/messages/en/invitation.ts";
 import { arabicInvitationMessages } from "../../lib/i18n/messages/ar/invitation.ts";
+import { englishPlatformMessages } from "../../lib/i18n/messages/en/platform.ts";
+import { arabicPlatformMessages } from "../../lib/i18n/messages/ar/platform.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
 
@@ -1058,4 +1060,47 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
   await page.goto("/auth/error?reason=expired");
   await expect(page.locator("main h1")).toHaveText(arabic ? "انتهت صلاحية تسجيل دخولك" : "Your sign-in expired");
   expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+});
+
+// #1497: both authentication error pages follow the stored or system theme, and their action is a 44 px target on touch screens.
+test("authentication error pages follow the theme preference and keep touch-sized actions", async ({ page }, testInfo) => {
+  const authCopy = arabic ? arabicAuthMessages : englishAuthMessages;
+  const platformCopy = arabic ? arabicPlatformMessages : englishPlatformMessages;
+  const touch = testInfo.project.name === "mobile-390";
+  const errorPages = [
+    { capture: "auth-error", path: "/auth/error?reason=expired", themed: page.locator(".public-access-shell"), storageKey: "wasalx.theme", heading: authCopy["auth.error.expiredTitle"], action: authCopy["auth.error.action"] },
+    { capture: "platform-auth-error", path: "/platform/auth/error?reason=invalid_state", themed: page.getByRole("main"), storageKey: "wasalx-platform-theme", heading: platformCopy["platform.auth.failed"], action: platformCopy["platform.auth.authenticateAgain"] },
+  ] as const;
+  const themeClass = (theme: string) => new RegExp(`(?:^|\\s)theme-${theme}(?:\\s|$)`, "u");
+  for (const { capture, path, themed, storageKey, heading, action } of errorPages) {
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.goto(path);
+      const main = page.getByRole("main");
+      await expect(main.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
+      await expect(themed).toHaveClass(themeClass(theme));
+      await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
+      const link = main.getByRole("link", { name: action, exact: true });
+      await expect(link).toBeVisible();
+      expect(await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(touch);
+      const box = await link.boundingBox();
+      expect(box?.height ?? 0, `${capture} action height`).toBeGreaterThanOrEqual(touch ? 44 : 24);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+      expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+      await page.screenshot({
+        path: journeyCapturePath(capture, testInfo.project.name, theme, locale),
+        fullPage: true,
+        animations: "disabled",
+        caret: "hide",
+        scale: "css",
+      });
+    }
+    // A stored choice outranks the system preference, which is still dark here.
+    await page.evaluate((key) => localStorage.setItem(key, "light"), storageKey);
+    await page.reload();
+    await expect(themed).toHaveClass(themeClass("light"));
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+    await page.evaluate((key) => localStorage.removeItem(key), storageKey);
+  }
 });
