@@ -834,6 +834,9 @@ test("mobile form grids avoid RTL overflow, disclosures share focus rings, switc
   assert.match(globals, /\.toast-dismiss\{min-inline-size:24px;min-block-size:24px;/u);
   assert.match(globals, /\.breadcrumb\s*\{min-inline-size:24px;\s*min-block-size:24px[;}]/u);
   assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}/u);
+  // #1488: every button and disclosure, not a list of classes, is at least 44 px wide on coarse pointers.
+  assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}:is\(button:not\(\.switch\),summary,[^}]*\)\{min-inline-size:44px\}/u);
+  assert.match(globals, /@media \(min-width:761px\) and \(max-width:1000px\) and \(any-pointer:coarse\)\{\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin\{position:relative;min-inline-size:0\}\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin::after\{content:"";position:absolute;inset:50% auto auto 50%;width:44px;height:44px;translate:-50% -50%\}\}/u, "the 28 px rail pin keeps a centred 44 x 44 hit area on coarse pointers");
   assert.match(globals, /@media\(any-pointer:coarse\)\s*\{\.breadcrumb\s*\{min-inline-size:\s*44px\}\}/u);
   assert.match(platformConsole, /\.dialog header>button,\.drawer header>button\s*\{min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*flex:\s*0 0 auto[;}]/u);
 });

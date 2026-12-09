@@ -25,11 +25,12 @@ export async function keyboardFocus(target: Locator) {
   return ring.color;
 }
 
+// DESIGN.md: at least 44 x 44 px on a coarse pointer, inside the 390 px phone viewport.
 export async function expectTouchTarget(target: Locator) {
   const box = await readyBoundingBox(target);
   expect(box).not.toBeNull();
   const { x, width, height } = box!;
-  expect(width).toBeGreaterThanOrEqual(24);
+  expect(width).toBeGreaterThanOrEqual(44);
   expect(height).toBeGreaterThanOrEqual(44);
   expect(x).toBeGreaterThanOrEqual(0);
   expect(x + width).toBeLessThanOrEqual(390);
