@@ -35,6 +35,7 @@ import { registerSliceFourTabletJourneys } from "./slice-four-tablet.fixture";
 import { registerWorkflowOutputJourneys } from "./workflow-output.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
+import { registerInboxReadOnlyNoteJourneys } from "./inbox-read-only-note.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } from "./slice-three-access.fixture";
 import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
@@ -498,6 +499,7 @@ registerQuickJumpJourneys("ar", role, open);
 registerSliceFourRegressionJourneys("ar", role, open);
 
 registerSliceOneInboxJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
+registerInboxReadOnlyNoteJourneys("ar", role, open);
 registerSliceThreeAccessJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
 registerSliceOneAdminAndAccessJourneys("ar", role, open, (page, path, status) => expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }));
 registerSliceThreeTabletJourneys("ar", role, open);

@@ -35,6 +35,7 @@ import { registerSliceFourTabletJourneys } from "./slice-four-tablet.fixture";
 import { registerWorkflowOutputJourneys } from "./workflow-output.fixture";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
+import { registerInboxReadOnlyNoteJourneys } from "./inbox-read-only-note.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } from "./slice-three-access.fixture";
 import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
@@ -2121,6 +2122,7 @@ registerQuickJumpJourneys("en", role, open);
 registerSliceFourRegressionJourneys("en", role, open);
 
 registerSliceOneInboxJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
+registerInboxReadOnlyNoteJourneys("en", role, open);
 registerSliceThreeAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
 registerSliceOneAdminAndAccessJourneys("en", role, open, (page, path) => expectNetworkFailure(page, new RegExp(escapeRegExp(path) + "$", "u")));
 registerSliceThreeTabletJourneys("en", role, open);

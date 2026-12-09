@@ -32,6 +32,8 @@
 .articleHead b { color: var(--wx-color-text); }
 .articleHead time { margin-inline-start: auto; }
 .article .delivery { color: var(--wx-color-text-muted); font-size: var(--wx-font-size-2); }
+.readOnly { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--wx-space-3); padding: var(--wx-space-3) var(--wx-space-6); background: var(--wx-color-surface-raised); border-block-end: 1px solid var(--wx-color-border); }
+.readOnly p { margin: 0; flex: 1 1 20rem; max-inline-size: 72ch; font-size: var(--wx-font-size-3); line-height: var(--wx-line-height-relaxed); }
 .recipientNotice { margin: 0; padding: var(--wx-space-3) var(--wx-space-6); background: var(--wx-color-surface-raised); font-size: var(--wx-font-size-2); }
 .composer { border-block-start: 1px solid var(--wx-color-border); display: grid; gap: var(--wx-space-3); padding: var(--wx-space-4) var(--wx-space-6); }
 .composer > label:first-child { max-inline-size: 15rem; }
@@ -52,6 +54,7 @@
   .tickets { max-block-size: none; }
   .back { display: inline-flex; align-self: start; margin: var(--wx-space-3); }
   .header, .assignment, .composer, .history { padding: var(--wx-space-4); }
+  .readOnly { padding-inline: var(--wx-space-4); }
   .history { block-size: 45dvh; min-block-size: 16rem; }
   .article p { font-size: var(--wx-font-size-4); }
   .workspace :is(button, input, select) { min-block-size: 2.75rem; }

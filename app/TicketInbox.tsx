@@ -157,12 +157,14 @@ export function TicketTeamPicker({
   teams,
   value,
   disabled,
+  describedBy,
   change,
 }: {
   id: string;
   teams: { id: string; name: string }[];
   value: string;
   disabled: boolean;
+  describedBy?: string;
   change: (teamId: string) => void;
 }) {
   const { t } = useI18n();
@@ -173,6 +175,7 @@ export function TicketTeamPicker({
         id={id}
         value={value}
         disabled={disabled}
+        aria-describedby={describedBy}
         onChange={(event) => change(event.target.value)}
       >
         <option value="">{t("ticketExtras.chooseTeam")}</option>
