@@ -21,7 +21,7 @@ import { formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { readBoundedJson } from "../lib/bounded-json.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
-import { caseWorkspaceHealth, operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, unmatchedReviewItems, type ReviewSummary } from "../lib/operator-ui.ts";
+import { caseWorkspaceHealth, shellHealth, operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, unmatchedReviewItems, type ReviewSummary } from "../lib/operator-ui.ts";
 import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { listPagePath } from "../lib/list-page.ts";
@@ -856,12 +856,8 @@ function TenantWasalXApp({
     if(!await verifyWorkspaces(signal))return;
     if(await loadDashboard(signal))await loadOpenReviews(signal);
   }, !signingOut && expiredSessionReturnTo === null && !connectionModal);
-  const reportedHealth = String(liveData.health?.status ?? "").toLowerCase();
   const zammadState = String((liveData.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase();
-  const coreHealthy = (reportedHealth === "operational" || reportedHealth === "healthy" || reportedHealth === "ok") && zammadState === "WORKING";
-  // The case workspace is verified only at setup or resume until scheduled checks land (#1511),
-  // so it never turns the shell status green on its own (#1491); live connection and delivery signals still decide attention.
-  const healthTone = caseWorkspaceHealth(zammadState) === "attention" ? "danger" : coreHealthy ? "neutral" : "warning";
+  const { coreHealthy, tone: healthTone } = shellHealth(liveData.health?.status, zammadState);
   const environment = runtime === "FIXTURE"
     ? { label: t("tenant.environment.previewReadOnly"), tone: "neutral" }
     : runtime === "CONTROL_PLANE"

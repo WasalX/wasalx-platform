@@ -7,7 +7,7 @@ import ts from "typescript";
 
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
-import { caseWorkspaceHealth } from "../lib/operator-ui.ts";
+import { caseWorkspaceHealth, shellHealth } from "../lib/operator-ui.ts";
 
 // #1491 (option 4): nothing re-checks the case workspace after setup or resume
 // yet (#1511), so a healthy state is "verified at setup", never a live "Working".
@@ -145,12 +145,48 @@ test("Overview never labels the case workspace Working from its setup reading", 
 });
 
 test("the shell status never turns green from the case workspace setup reading", async () => {
-  const source = await overviewSource();
   // One decision drives the Overview row and the shell: a failing state is danger,
   // a clear live status with a setup-only case workspace is neutral, anything else is warning.
+  for (const status of ["operational", "OK", "healthy"]) {
+    assert.deepEqual(
+      shellHealth(status, "WORKING"),
+      { coreHealthy: true, tone: "neutral" },
+      status,
+    );
+  }
+  for (const state of ["FAILED", "SUSPENDED", "PROVISIONING"]) {
+    assert.deepEqual(
+      shellHealth("operational", state),
+      { coreHealthy: false, tone: "danger" },
+      state,
+    );
+    assert.deepEqual(
+      shellHealth("degraded", state),
+      { coreHealthy: false, tone: "danger" },
+      state,
+    );
+  }
+  assert.deepEqual(shellHealth("degraded", "WORKING"), {
+    coreHealthy: false,
+    tone: "warning",
+  });
+  assert.deepEqual(shellHealth(undefined, "WORKING"), {
+    coreHealthy: false,
+    tone: "warning",
+  });
+  assert.deepEqual(shellHealth("operational", ""), {
+    coreHealthy: false,
+    tone: "warning",
+  });
+  assert.deepEqual(shellHealth("operational", null), {
+    coreHealthy: false,
+    tone: "warning",
+  });
+
+  const source = await overviewSource();
   assert.match(
     source,
-    /const healthTone = caseWorkspaceHealth\(zammadState\) === "attention" \? "danger" : coreHealthy \? "neutral" : "warning";/u,
+    /const \{ coreHealthy, tone: healthTone \} = shellHealth\(liveData\.health\?\.status, zammadState\);/u,
   );
   assert.doesNotMatch(source, /healthTone[^;\n]*"success"/u);
   assert.doesNotMatch(source, /t\("tenant\.environment\.live"\)/u);
