@@ -64,10 +64,20 @@ const wrappedText = (target: Locator) =>
   );
 
 // Every element `target` matches renders on one line, except those whose text is listed in `wraps`. It first
-// requires at least one match, so a selector that matches nothing fails instead of passing on an empty list.
+// requires at least one match, so a selector that matches nothing fails instead of passing on an empty list. A short
+// seeded value may fit on one line even without its rule, so unless `wraps` lists allowed wraps, each element must
+// also compute `nowrap`: removing the rule then fails however much room the column has.
 async function expectSingleLine(target: Locator, label: string, wraps: string[] = []) {
   expect(await target.count(), `${label} matches no element`).toBeGreaterThan(0);
   expect(await wrappedText(target), `${label} wraps`).toEqual(wraps);
+  if (wraps.length) return;
+  for (const mode of await target.evaluateAll((elements) =>
+    elements.map((element) => {
+      const style = getComputedStyle(element);
+      return style.getPropertyValue("text-wrap-mode") || style.whiteSpace;
+    }),
+  ))
+    expect(mode, `${label} keeps one line by rule`).toBe("nowrap");
 }
 
 // For each tenant free-text element: its cap, whether it lays out as a block, and the width and overflow of each box
@@ -110,7 +120,7 @@ export async function expectFreeTextCells(testInfo: TestInfo, target: Locator, l
 
 // Stubs a list endpoint from the page it really returns, read and rebuilt with the app's own paging contract (a bare
 // JSON array, with the next cursor in a header), so the stub cannot drift from the shape the app reads.
-async function fulfillListPage(route: Route, change: (items: Record<string, unknown>[]) => void) {
+export async function fulfillListPage(route: Route, change: (items: Record<string, unknown>[]) => void) {
   const response = await route.fetch();
   if (!response.ok()) return route.fulfill({ response });
   const items = (await response.json()) as Record<string, unknown>[];
