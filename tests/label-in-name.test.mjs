@@ -177,7 +177,6 @@ test("every statically known control name starts with its visible label in Engli
     "tenant.connections.viewNamed",
     "cases.action.startFor",
     "bot.entry.removeRow",
-    "tenant.quickJump.trigger",
   ]) {
     assert.ok(
       checkedKeys.has(key),
@@ -221,15 +220,14 @@ test("every statically known control name starts with its visible label in Engli
   );
 });
 
-test("the Quick Jump trigger is named by exactly its visible label", async () => {
+test("the Quick Jump trigger takes its name from its visible label", async () => {
   const shell = await readFile(new URL("app/WasalXApp.tsx", root), "utf8");
   const trigger = shell.match(
     /<button\s[^>]*className=\{quickJumpTriggerStyles\.trigger\}[^]*?<\/button>/u,
   )?.[0];
   assert.ok(trigger, "Quick Jump trigger markup");
-  // The label is repeated as aria-label so the name holds while the trigger is hidden at phone width.
-  assert.match(trigger, /aria-label=\{t\("tenant\.quickJump\.trigger"\)\}/u);
-  assert.doesNotMatch(trigger, /\btitle=/u);
+  assert.doesNotMatch(trigger, /aria-label=|\btitle=/u);
+  assert.match(trigger, /aria-keyshortcuts="Control\+K Meta\+K"/u);
   assert.match(
     trigger,
     /<span className=\{quickJumpTriggerStyles\.label\}>\{t\("tenant\.quickJump\.trigger"\)\}<\/span>/u,
@@ -238,4 +236,19 @@ test("the Quick Jump trigger is named by exactly its visible label", async () =>
     trigger,
     /<kbd className=\{quickJumpTriggerStyles\.shortcut\} data-shortcut=\{t\("common\.shortcut\.search"\)\} aria-hidden="true" \/>/u,
   );
+});
+
+test("the Connections nav name starts with its visible label and count in every plural form", () => {
+  for (const [locale, messages] of Object.entries(catalogs)) {
+    const label = messages["tenant.navigation.connections"];
+    for (const category of ["zero", "one", "two", "few", "many", "other"]) {
+      const name =
+        messages[`tenant.navigation.connectionsNeedAction.${category}`];
+      assert.ok(name, `${locale} ${category} form`);
+      assert.ok(
+        words(name, locale).startsWith(`${words(label, locale)} count `),
+        `${locale} ${category}: "${name}" must start with "${label}" and the count`,
+      );
+    }
+  }
 });

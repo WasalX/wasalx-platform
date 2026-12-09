@@ -367,7 +367,7 @@ function escapeRegExp(value: string) {
 function navigationLink(page: Page, name: string) {
   return page
     .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name: new RegExp(`${escapeRegExp(name)}(?:\\s+\\d+)?$`, "u") });
+    .getByRole("link", { name: new RegExp(`${escapeRegExp(name)}(?:\\s+\\d+|, \\d+ needs? action)?$`, "u") });
 }
 
 async function navigateFromSidebar(page: Page, name: string, projectName: string) {

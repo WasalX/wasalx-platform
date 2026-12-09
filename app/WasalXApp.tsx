@@ -18,6 +18,7 @@ import type { TriggerRule } from "../lib/domain";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { formatInitials, formatNumber } from "../lib/i18n/format.ts";
+import { pluralCategory } from "../lib/i18n/translate.ts";
 import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { readBoundedJson } from "../lib/bounded-json.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
@@ -1259,7 +1260,7 @@ function TenantWasalXApp({
                         className={view === id ? "active" : ""}
                         aria-current={view === id ? "page" : undefined}
                         aria-label={id === "connections" && connectionActionCount
-                          ? `${t(key)} ${formatNumber(connectionActionCount, locale)}`
+                          ? t(`tenant.navigation.connectionsNeedAction.${pluralCategory(locale, connectionActionCount)}`, { count: formatNumber(connectionActionCount, locale) })
                           : t(key)}
                         title={t(key)}
                       >
@@ -1316,7 +1317,6 @@ function TenantWasalXApp({
               <button
                 type="button"
                 className={quickJumpTriggerStyles.trigger}
-                aria-label={t("tenant.quickJump.trigger")}
                 aria-haspopup="dialog"
                 aria-expanded={quickJumpOpen && canOpenQuickJump}
                 aria-keyshortcuts="Control+K Meta+K"

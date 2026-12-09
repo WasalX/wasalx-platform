@@ -388,6 +388,29 @@ export function registerConnectionListJourneys(
       caseWorkspaceState: "FAILED",
     });
     await expect(rows).toHaveCount(2);
+    // The sidebar link's name starts with its visible label and count, then says they need action (#1486).
+    const connectionsLink = page
+      .getByRole("navigation", {
+        name: messages["tenant.navigation.primary"],
+        exact: true,
+      })
+      .locator('a[href="/app?view=connections"]');
+    await expect(connectionsLink.locator("em")).toHaveCount(1);
+    const actionCount = (await connectionsLink.locator("em").textContent())!;
+    await expectNameStartsWithLabel(
+      connectionsLink,
+      `${messages["tenant.navigation.connections"]} ${actionCount}`,
+    );
+    const needsAction = (
+      ["zero", "one", "two", "few", "many", "other"] as const
+    ).map((form) =>
+      messages[`tenant.navigation.connectionsNeedAction.${form}`]
+        .split("{count}")[1]!
+        .replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"),
+    );
+    await expect(connectionsLink).toHaveAccessibleName(
+      new RegExp(`(?:${needsAction.join("|")})$`, "u"),
+    );
     const panel = page.getByRole("region", {
       name: messages["tenant.connections.messagingTitle"],
       exact: true,
