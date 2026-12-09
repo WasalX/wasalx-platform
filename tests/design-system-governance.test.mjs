@@ -1145,7 +1145,7 @@ test("every native date or time field in app/ shows its value once in the page l
   assert.match(globals, /^\.native-date-field\{display:flex;min-width:0;flex-direction:column;gap:var\(--wx-space-1\)\}$/mu, "the wrapper stacks the label and its value line");
   assert.match(globals, /^\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-1\);/mu, "the value line is muted 12 px help text");
   assert.match(globals, /^\.native-date-help\{color:var\(--wx-color-text-subtle\);font-size:var\(--wx-font-size-1\);/mu, "the help text is subtle 12 px text");
-  assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it.*`help`.*help text first/u, "DESIGN.md Inputs states the rule");
+  assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it.*`help`.*its error, then its help text, then the value line.*help text first, then the line/u, "DESIGN.md Inputs states the rule");
 
   // No raw native date or time <input> anywhere in app/: each one goes through NativeDateField.
   const nativeTypes = new Set(["date", "datetime-local", "time"]);
