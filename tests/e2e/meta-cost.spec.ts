@@ -4,6 +4,7 @@ import { captureViewport } from "./viewport-capture";
 import type { MetaCostUsageSnapshot } from "../../packages/core/src/meta-cost";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
+import { formatNativeDateValue } from "../../lib/i18n/format";
 import { registerMetaCostCaptures } from "./meta-cost-captures.fixture";
 import { registerSliceFiveTabletJourney } from "./slice-five-tablet.fixture";
 import { waitForConnectionsDataServices, waitForTenantView } from "./tenant-view-ready";
@@ -155,6 +156,13 @@ if (role === "auditor" || role === "tenant_admin") {
       const to = cost.getByLabel(t("cost.to"), { exact: true });
       await expect(from).toHaveValue("2026-11-01T00:00");
       await expect(to).toHaveValue("2026-12-01T00:00");
+      // #1445: each period field repeats its UTC value once in the page locale, unshifted by the
+      // browser's zone, as its description and not its name (getByLabel exact above).
+      const periodLine = (value: string) => formatNativeDateValue(value, "datetime-local", locale === "ar" ? "ar" : "en");
+      expect(periodLine("2026-11-01T00:00")).toMatch(locale === "ar" ? /٢٠٢٦/u : /2026/u);
+      await expect(from).toHaveAccessibleDescription(periodLine("2026-11-01T00:00"));
+      await expect(to).toHaveAccessibleDescription(periodLine("2026-12-01T00:00"));
+      await expect(page.locator(`[id="${await from.getAttribute("aria-describedby")}"]`)).toHaveText(periodLine("2026-11-01T00:00"));
       await expect(cost.getByText(t("cost.empty"), { exact: true })).toBeVisible();
 
       const before = reads.length;
@@ -166,6 +174,7 @@ if (role === "auditor" || role === "tenant_admin") {
       await from.fill("2026-10-31T23:58");
       await expect(cost.getByText(t("cost.empty"), { exact: true })).toBeVisible();
       await to.fill("2026-11-01T00:01");
+      await expect(to).toHaveAccessibleDescription(periodLine("2026-11-01T00:01"));
       await cost.getByRole("combobox", { name: t("cost.account"), exact: true }).selectOption(accountA);
       const table = cost.getByRole("table", { name: t("cost.tableCaption"), exact: true });
       await expect(table.getByRole("row")).toHaveCount(101);

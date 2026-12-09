@@ -1,5 +1,5 @@
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
-import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
+import { installEmptyMetaPaymentDiagnostics, installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import {expect,test} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
@@ -46,6 +46,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   await route.continue();
  });
   await installMetaRoutingReadFixture(page);
+ const paymentReady=await installEmptyMetaPaymentDiagnostics(page,id,messages);
  await page.goto(`/app?view=connections&connection=${id}`);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
  const policySelector=`section[aria-labelledby="payment-policy-${id}"]`;
  const section=page.locator(policySelector);
@@ -75,6 +76,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   await expect(section.locator(`time[datetime="${offer.effectiveFrom}"]`)).toHaveText(offer.effectiveFrom);await expect(section.locator(`time[datetime="${offer.effectiveTo}"]`)).toHaveText(offer.effectiveTo);
   // Qualify the new disclosure while it exists; the final held state has no table.
   const rateRegion=section.getByRole('region',{name:t('tenant.connection.paymentPolicy.rateTable'),exact:true});
+  await expect(paymentReady).toBeVisible();
   await expect(rateRegion).toBeVisible();await rateRegion.focus();
   await expect(rateRegion).toBeFocused();
   await page.keyboard.press('Shift+Tab');await expect(rateRegion).not.toBeFocused();

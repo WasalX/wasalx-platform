@@ -3,12 +3,14 @@ import type {
   MetaCostStatementSummary,
   MetaCostUsageSnapshot,
 } from "../../packages/core/src/meta-cost";
+import { formatNativeDateValue } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import {
   journeyCapturePath,
   metaCostCaptureTitle,
 } from "./journey-captures.mjs";
+import { frameDateFields } from "./native-date-frame";
 import {
   waitForConnectionsDataServices,
   waitForTenantView,
@@ -49,7 +51,9 @@ export function registerMetaCostCaptures(
       await page.clock.setFixedTime(new Date("2026-10-15T12:00:00.000Z"));
       // Exercise the ordering where Meta costs renders before the lazy panel above it.
       const dataServicesChunk = Promise.withResolvers<void>();
+      let dataServicesChunkHeld = false;
       await page.route(/\/ClientRouting-[^/]+\.js$/, async (route) => {
+        dataServicesChunkHeld = true;
         await dataServicesChunk.promise;
         await route.continue();
       });
@@ -140,22 +144,49 @@ export function registerMetaCostCaptures(
         history.getByText(`USD ${statement.amount}`, { exact: true }),
       ).toBeVisible();
       await expect(cost.getByRole("status")).toHaveCount(0);
+      await expect
+        .poll(() => dataServicesChunkHeld, {
+          message: "Data services chunk is held while Meta costs are visible",
+        })
+        .toBe(true);
       dataServicesChunk.resolve();
       await waitForConnectionsDataServices(main);
-      // Require every amount in the same frame, including on phones (#1453).
+      // Require every detail marked as fully visible to fit in the same frame.
       const capture = (
         name: string,
         subject: Locator,
         details: Locator[],
-        amounts: Locator[],
+        fullyVisible: Locator[],
       ) =>
         captureViewport(page, subject, details, {
-          fullyVisible: amounts,
+          fullyVisible,
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
           caret: "hide",
           scale: "css",
         });
+
+      // #1445: the period fields show their values in the page locale below them.
+      const period = (["cost.from", "cost.to"] as const).map((key) =>
+        cost.getByLabel(t(key), { exact: true }),
+      );
+      const periodLines = ["2026-10-01T00:00", "2026-11-01T00:00"].map(
+        (value) => formatNativeDateValue(value, "datetime-local", locale),
+      );
+      const shownLines: Locator[] = [];
+      for (const [index, field] of period.entries()) {
+        await expect(field).toHaveAccessibleDescription(periodLines[index]);
+        const shown = page.locator(
+          `[id="${await field.getAttribute("aria-describedby")}"]`,
+        );
+        await expect(shown).toHaveText(periodLines[index]);
+        shownLines.push(shown);
+      }
+      // Both period inputs and both value lines must be whole in the frame (ratio 1), not
+      // merely touching it: centre the period row, then prove each part again at capture time.
+      const periodParts = [...period, ...shownLines];
+      await frameDateFields(shownLines[1].locator("xpath=../.."), periodParts);
+      await capture("meta-cost-period", shownLines[1], periodParts, periodParts);
 
       const usageRows = table.locator("tbody").getByRole("row");
       const usageAmounts = usage.rows.map((row, index) =>

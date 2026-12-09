@@ -4,9 +4,36 @@ import type { MetaRoutingConfigurationDto, MetaThreadActionDto, MetaThreadContro
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
 import { formatList } from "../../lib/i18n/format";
+import type { MetaBillingDiagnosticView } from "../../lib/control-plane-data";
 import { captureViewport } from "./viewport-capture";
 
 const denials = new WeakMap<Page, { url: string; status: number }[]>();
+
+// Captures below Payment diagnostics need the simulated read's final UI state.
+export async function installEmptyMetaPaymentDiagnostics(
+  page: Page,
+  connectionId: string,
+  messages: Readonly<Record<string, string>>,
+) {
+  const view: MetaBillingDiagnosticView = {
+    operationId: null,
+    state: null,
+    diagnostic: null,
+    current: false,
+  };
+  await page.route(
+    `**/api/connections/${connectionId}/meta/billing-diagnostic`,
+    (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({ json: view })
+        : route.fallback(),
+  );
+  return page
+    .locator('dialog[open] section[aria-labelledby="meta-payment-title"]')
+    .getByRole("status")
+    .getByText(messages["tenant.connection.payment.empty"], { exact: true });
+}
+
 /** A conservative read fixture for other local portal journeys; never accepts a write. */
 export async function installMetaRoutingReadFixture(page: Page) {
   await page.route("**/api/connections/*/meta/routing", route => {
@@ -78,6 +105,7 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
     }
     return route.fulfill({ json: action(body, "SUCCEEDED") });
   });
+  const paymentReady = await installEmptyMetaPaymentDiagnostics(page, connectionId, messages);
   await page.goto(`/app?view=connections&connection=${connectionId}`);
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
   const section = page.locator('section[aria-labelledby="meta-routing-title"]');
@@ -92,6 +120,7 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
   await expect(section.getByText(formatList([t("role.escalation"), t("role.marketing")], locale), { exact: true })).toBeVisible();
   await expect(section.getByText(t("revoked"), { exact: true })).toBeVisible();
   await expect(section.getByText(t("mode.SIMULATED"), { exact: true })).toBeVisible();
+  await expect(paymentReady).toBeVisible();
   await testInfo.attach("routing-declaration", { body: await captureViewport(page, section.getByText(t("revoked"), { exact: true }), [section.getByText(t("mode.SIMULATED"), { exact: true })]), contentType: "image/png" });
   async function open() {
     await page.goto("/app?view=automation");

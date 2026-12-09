@@ -54,6 +54,8 @@ const applicationCaptures = {
   "tenant-cases": tenantDesign,
   "tenant-settings": tenantDesign,
   "tenant-settings-privacy": tenantDesign,
+  "tenant-privacy-hold-expiry": tenantDesign,
+  "tenant-audit-export": tenantDesign,
   "tenant-groups": tenantDesign,
   "tenant-groups-paused": { ...tenantDesign, viewports: { "mobile-390": "mobile-390" } },
   "invitation-incomplete": {
@@ -77,6 +79,7 @@ const applicationCaptures = {
 const platformCaptures = {
   "platform-console": platformCapture,
   "platform-stale-write": platformCapture,
+  "platform-meta-routing": platformCapture,
 };
 const adminCaptures = {
   "support-access": adminCapture,
@@ -89,6 +92,7 @@ const adminCaptures = {
   "tenant-rules": adminCapture,
   "tenant-ticket-workflows": adminCapture,
   "tenant-quick-jump": { ...adminCapture, viewports: { desktop: "desktop" } },
+  "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
 };
