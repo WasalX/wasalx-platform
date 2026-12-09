@@ -439,7 +439,13 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    assert.equal(new Set(adminCaptures).size, 50, `Missing ${locale} administrator captures`);
+    assert.equal(new Set(adminCaptures).size, 54, `Missing ${locale} administrator captures`);
+    // The support requests and team members tables each add one 820 px frame per theme (#1493).
+    for (const frame of ["support-access-narrow", "team-access-members-narrow"]) {
+      for (const theme of ["light", "dark"]) {
+        assert(adminCaptures.includes(`output/playwright/journey-captures/${frame}-tablet-820-${theme}-${locale}.png`));
+      }
+    }
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-light-${locale}.png`));
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-dark-${locale}.png`));
     assert(!adminCaptures.some(path => path.includes("tenant-quick-jump-mobile-390-")));
