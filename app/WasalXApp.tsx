@@ -202,10 +202,10 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
     for (const key of ["tab", "filter", "q"]) url.searchParams.delete(key);
   } else {
     if (nextView !== "automation" && nextView !== "settings" && nextView !== "team") url.searchParams.delete("tab");
-    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit") {
+    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "inbox") {
       url.searchParams.delete("filter");
     }
-    if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team") url.searchParams.delete("q");
+    if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team" && nextView !== "inbox") url.searchParams.delete("q");
   }
   if (nextView === "settings" && target.tab) url.searchParams.set("tab", target.tab);
   if (nextView === "connections" && target.connection) url.searchParams.set("connection", target.connection);
