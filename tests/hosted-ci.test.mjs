@@ -868,7 +868,34 @@ test("job limits fail above their cap without an unexpired dated deviation", asy
   assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (0 min) " + link)), /holds minutes for each job limit/u);
 });
 
-test("CI job timeouts are covered by the measured limits", async (t) => {
+test("each raised limit requires fresh observations in a dedicated measurement PR", async t => {
+  const label = "ci.yml/example";
+  const today = "2026-12-08";
+  const workflow = minutes => new Map([[label, minutes]]);
+  const observations = Array.from({ length: 5 }, (_, index) => ({ run: 20 + index, job: 200 + index, seconds: 140 }));
+  const limit = (samples = observations) => new Map([[label, { minutes: 3, p95Seconds: 140, observations: samples }]]);
+  const noDeviations = new Map();
+  const deviation = reason => jobLimitDeviations(`## Deviations\n\n| ${jobLimitRule} | \`${label}\` (3 min) ${reason} [#1](https://github.com/WasalX/wasalx-platform/issues/1) | 2026-12-22 |\n`);
+  const base = { limits: workflow(2), deviations: noDeviations, measurementOnly: true,
+    observedJobs: new Set(observations.map(({ job }) => job)) };
+  await t.test("unchanged samples cannot authorize a raise", () => {
+    assert.match(jobLimitFindings(limit(), noDeviations, today, base).join("\n"), /requires fresh whole-job observations/u);
+  });
+  const fresh = observations.map(({ run, job, seconds }) => ({ run: run + 10, job: job + 10, seconds }));
+  await t.test("changing only the deviation reason cannot authorize a raise", () => {
+    assert.match(jobLimitFindings(limit(fresh), deviation("New reason"), today, { ...base, deviations: deviation("Old reason") })
+      .join("\n"), /adds or changes its deviation/u);
+  });
+  await t.test("a fix PR cannot raise a limit even with fresh observations", () => {
+    assert.match(jobLimitFindings(limit(fresh), noDeviations, today, { ...base, measurementOnly: false }).join("\n"),
+      /requires a dedicated measurement PR/u);
+  });
+  await t.test("a dedicated PR with fresh observations may raise a limit", () => {
+    assert.deepEqual(jobLimitFindings(limit(fresh), noDeviations, today, base), []);
+  });
+});
+
+async function checkCiJobTimeouts(t, read = readCiInput) {
   const workflowDir = ".github/workflows";
   const workflow = workflowDir + "/ci.yml";
   const comparisonWorkflow = workflowDir + "/typescript-comparison.yml";
@@ -996,7 +1023,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     assert.equal(record.p95_minutes, p95, id);
     return p95;
   };
-  await t.test("the portal timeout sample rejects later aggregate-only and incomplete matrix measurements", () => {
+  await t?.test("the portal timeout sample rejects later aggregate-only and incomplete matrix measurements", () => {
     const id = "portal-integration";
     const legs = matrixLegs[id];
     const { legs: observations, ...aggregate } = timing.jobs[id];
@@ -1019,13 +1046,13 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     ["last run not observed", (record) => { record.last_run++; }],
   ];
   for (const [description, corrupt] of invalidCoverageSamples) {
-    await t.test("coverage timing rejects " + description, () => {
+    await t?.test("coverage timing rejects " + description, () => {
       const record = structuredClone(timing.jobs["test-coverage"]);
       corrupt(record);
       assert.throws(() => measuredP95(record, "test-coverage"), { code: "ERR_ASSERTION" });
     });
   }
-  await t.test("the portal timing window matches the combined matrix observations", () => {
+  await t?.test("the portal timing window matches the combined matrix observations", () => {
     const id = "portal-integration";
     const record = { ...timing.jobs[id], first_run: timing.jobs[id].first_run - 1 };
     assert.throws(() => matrixP95(record, matrixLegs[id], id), { code: "ERR_ASSERTION" });
@@ -1121,23 +1148,18 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   // budget, but only successful builds measure it.
   const zammadUpgradeP95 = nearestRankP95(zammadUpgradeJobs.filter(({ conclusion }) => conclusion === "success")
     .map(({ seconds }) => seconds));
-  await t.test("the Zammad upgrade allowance counts successful builds only", () => {
+  await t?.test("the Zammad upgrade allowance counts successful builds only", () => {
     const successes = zammadUpgradeJobs.filter(({ conclusion }) => conclusion === "success").map(({ seconds }) => seconds);
     assert.equal(zammadUpgradeP95, nearestRankP95(successes));
   });
-  await t.test("the TypeScript selector is measured from its own job", () => {
+  await t?.test("the TypeScript selector is measured from its own job", () => {
     const record = timing.jobs["select-comparison"];
     assert.equal(record?.workflow, comparisonWorkflow);
     assert(Array.isArray(record.samples), "select-comparison requires job observations");
   });
-  await t.test("Application E2E work is measured per current matrix leg", () => {
+  await t?.test("Application E2E work is measured per current matrix leg", () => {
     const work = downloads.job_work["ci.yml/application-e2e"];
     assert.deepEqual(Object.keys(work.legs ?? {}).sort(), [...matrixLegs["application-e2e"]].sort());
-  });
-  await t.test("the recent Unit sample rejects aggregate-only legs", () => {
-    const record = structuredClone(timing.jobs.checks);
-    delete record.unit_recent.legs["Unit 2/2"].samples;
-    assert.throws(() => recentUnitTimings(record), /requires job observations/u);
   });
   for (const [id, job] of Object.entries(measuredJobs)) {
     if (unsampled.has(id)) {
@@ -1312,6 +1334,69 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   assert.deepEqual(workflowJobLimits(headWorkflows), new Map([...limits].map(([label, { minutes }]) => [label, minutes])));
   const deviations = jobLimitDeviations(await read("DELIVERY.md"));
   assert.deepEqual(jobLimitFindings(limits, deviations, new Date().toISOString().slice(0, 10), baseBranchJobLimits()), []);
+}
+
+const readCiInput = read;
+test("CI job timeouts are covered by the measured limits", checkCiJobTimeouts);
+
+const timingFixture = change => async file => {
+  const source = await read(file);
+  if (file !== ".github/ci-timings.json") return source;
+  const timing = JSON.parse(source);
+  change(timing);
+  return JSON.stringify(timing);
+};
+
+test("the job timeout guard rejects a recent Unit leg without observations", async () => {
+  const fixture = timingFixture(timing => { delete timing.jobs.checks.unit_recent.legs["Unit 2/2"].samples; });
+  await assert.rejects(() => checkCiJobTimeouts(undefined, fixture), /checks recent Unit 2\/2 requires job observations/u);
+});
+
+test("the job timeout guard checks that Application E2E work and full timings use the same jobs", async () => {
+  const fixture = timingFixture(timing => {
+    const [leg] = Object.values(timing.artifact_downloads.job_work["ci.yml/application-e2e"].legs);
+    leg.samples[0].job = 900_000_000_001;
+  });
+  await assert.rejects(() => checkCiJobTimeouts(undefined, fixture), /Application E2E work and full-job observations differ/u);
+});
+
+test("the Zammad image limit checks each successful upgrade and excludes cancellations", async t => {
+  const fixture = (tail, conclusion) => timingFixture(timing => {
+    const successes = Array.from({ length: 20 }, (_, index) => ({
+      run: 900_000_000_000 + index, job: 900_100_000_000 + index, conclusion: "success", seconds: 302,
+    }));
+    timing.jobs.images.legs.zammad.base_upgrade.image_jobs = [
+      ...successes,
+      { run: 900_000_000_020, job: 900_100_000_020, conclusion, seconds: tail },
+      { run: 900_000_000_021, job: 900_100_000_021, conclusion: "cancelled", seconds: 600 },
+    ];
+  });
+  await t.test("a successful tail can exceed the limit with an unchanged p95", () => assert.rejects(
+    () => checkCiJobTimeouts(undefined, fixture(430, "success")),
+    /ci\.yml\/images zammad: the slowest recorded success took 430 s, above the 7 min limit/u,
+  ));
+  await t.test("cancelled tails affect neither p95 nor maximum", () =>
+    checkCiJobTimeouts(undefined, fixture(900, "cancelled")));
+});
+
+test("CodeQL and download jobs without whole-job observations require deviations", async t => {
+  for (const label of ["codeql.yml/analyze", "branch-image.yml/manifest", "main-image-aliases.yml/aliases"]) {
+    await t.test(label, async () => {
+      const fixture = async file => {
+        const source = await read(file);
+        if (file !== "DELIVERY.md") return source;
+        // Remove only this job's hold, preserving any other job that shares its row.
+        const rows = source.split("\n").map(line => {
+          const withoutHold = line.replace(new RegExp("`" + label.replaceAll(".", "\\.") + "` \\([^)]*\\)", "u"), "");
+          return withoutHold !== line && !withoutHold.includes("`") ? "" : withoutHold;
+        });
+        return rows.join("\n");
+      };
+      await assert.rejects(() => checkCiJobTimeouts(undefined, fixture), error =>
+        error.code === "ERR_ASSERTION" && error.actual?.some?.(finding =>
+          finding.startsWith(label + ":") && finding.includes("has no recorded sample and no deviation")));
+    });
+  }
 });
 
 test("Storybook runs the static and visual browser coverage in the full suite", async () => {
@@ -2577,7 +2662,7 @@ test("local Docker smoke stages configurator inputs from the working tree", asyn
   assert.equal(await readFile(join(context, "new source"), "utf8"), "untracked");
 });
 
-test("CI gates integration and infrastructure and isolates the signed portal suites", async () => {
+async function checkPortalIntegration(read = readCiInput) {
   const { on, jobs } = parse(await read(".github/workflows/ci.yml"));
   const { integration, "integration-coverage": coverage, "portal-integration": portal,
     "ci-gate": gate, "dev-install-dryrun": dryrun } = jobs;
@@ -2688,6 +2773,20 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.equal(jobs.checks.if, "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch +
     " || ((" + ciDiffEvents + ") && needs.changes.outputs.checks != 'false')) }}");
   assert.match(jobs.checks.if, /needs\.changes\.outputs\.checks != 'false'/u);
+}
+
+test("CI gates integration and infrastructure and isolates the signed portal suites", () => checkPortalIntegration());
+
+test("the workflow accepts a portal integration limit below its cap that fits the retry floor", async () => {
+  const fixture = async file => {
+    const source = await read(file);
+    if (file !== ".github/workflows/ci.yml") return source;
+    const lowered = source.replace(/(^  portal-integration:\n[^]*?^    timeout-minutes: )6$/mu, (_, declaration) => declaration + "5");
+    assert.notEqual(lowered, source, "The fixture must lower the portal integration timeout");
+    return lowered;
+  };
+  await checkCiJobTimeouts(undefined, fixture);
+  await checkPortalIntegration(fixture);
 });
 
 test("privacy CI enforces the PR opener rule with redacted output", async (t) => {
