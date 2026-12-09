@@ -2946,7 +2946,6 @@ export const arabicTenantMessages = {
     "الحد الأقصى للمعرّفات المحفوظة",
   "tenant.group.configuration.messages.mediaBody":
     "اسمح للمرفقات المدعومة من هذه المجموعة بالدخول إلى سير عمل الدعم.",
-  "tenant.group.configuration.messages.mediaLabel": "السماح بمرفقات الوسائط",
   "tenant.group.configuration.messages.mediaTitle": "مرفقات الوسائط",
   "tenant.group.configuration.messages.retentionDays":
     "مدة الاحتفاظ بالرسائل بالأيام",

@@ -512,7 +512,8 @@ export const arabicAutomationMessages = {
   "bot.canvas.title": "لوحة مسار العمل",
   "bot.canvas.help":
     "اسحب العقد لاستعراض النظام، وصِل المخرج لتغيير مساره الدائم، أو اختر عقدة لتعديلها في النموذج الميسّر أدناه.",
-  "bot.canvas.edit": "تعديل عقدة {name}",
+  "bot.canvas.edit": "{content}، تعديل العقدة",
+  "bot.canvas.textSeparator": " - ",
   "bot.canvas.edge": "من {from} إلى {to}: {transition}",
   "bot.canvas.edgeRole": "انتقال في مسار العمل",
   "bot.canvas.nodeKeyboardHelp":

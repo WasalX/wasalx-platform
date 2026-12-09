@@ -3082,7 +3082,6 @@ export const englishTenantMessages = {
     "Maximum stored identifiers",
   "tenant.group.configuration.messages.mediaBody":
     "Allow supported attachments from this group to enter the support workflow.",
-  "tenant.group.configuration.messages.mediaLabel": "Allow media attachments",
   "tenant.group.configuration.messages.mediaTitle": "Media attachments",
   "tenant.group.configuration.messages.retentionDays":
     "Message retention in days",
