@@ -6,6 +6,7 @@ import { join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles, validateTimings } from "../scripts/hosted-ci.mjs";
 import { redactDiagnosticLog } from "../scripts/release/installer-stages.mjs";
@@ -160,15 +161,15 @@ test("GitHub Actions workflow display names are unique", async () => {
   }
 });
 
-test("CodeQL covers main pushes and Tier 3 within its measured budget", async () => {
+test("CodeQL covers main pushes and Tier 3 with the configured languages", async () => {
   const { on, jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
   assert.deepEqual(on, { push: { branches: ["main"] }, workflow_call: null });
   assert.equal(analyze.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 1 || 5 }}");
   assert.deepEqual(analyze.strategy.matrix.language, [
     "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
   ]);
-  const { codeql } = JSON.parse(await read(".github/ci-timings.json"));
-  assert.equal(analyze["timeout-minutes"], Math.ceil(codeql.p95_minutes * 1.25));
+  const init = analyze.steps.find(step => step.uses?.startsWith("github/codeql-action/init@"));
+  assert.deepEqual(init?.with, { languages: "${{ matrix.language }}", "build-mode": "none" });
 });
 
 test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
@@ -663,13 +664,14 @@ function recordedTiming(record, id) {
     assert([record.max_success.run, record.max_success.job, record.max_success.seconds].every(positiveSafeInteger), id);
     slowest.push(record.max_success.seconds);
   }
-  return { p95Seconds: Math.max(...p95s), slowestSeconds: Math.max(0, ...slowest) };
+  return { p95Seconds: Math.max(...p95s), slowestSeconds: Math.max(0, ...slowest), observations: record.samples ?? [] };
 }
 
 function combinedTiming(timings) {
   return {
     p95Seconds: Math.max(...timings.map(({ p95Seconds }) => p95Seconds)),
     slowestSeconds: Math.max(0, ...timings.map(({ slowestSeconds = 0 }) => slowestSeconds)),
+    observations: timings.flatMap(({ observations = [] }) => observations),
   };
 }
 
@@ -711,7 +713,7 @@ function jobLimitDeviations(markdown) {
     assert.deepEqual(held.map(([, label]) => label), labels, "A job-limit deviation holds minutes for each job limit: " + line);
     for (const [, label, minutes] of held) {
       assert(!deviations.has(label), label + " has more than one job-limit deviation");
-      deviations.set(label, { review, minutes: Number(minutes) });
+      deviations.set(label, { review, minutes: Number(minutes), line });
     }
   }
   return deviations;
@@ -719,26 +721,32 @@ function jobLimitDeviations(markdown) {
 
 // Engineering standard r53 "Job limits": a limit at or below its cap passes, so ratcheting down is never an error. A
 // limit above its cap, or without a sample, needs an unexpired dated deviation that holds at least its minutes. On a
-// pull request, a limit that rises against the base branch fails when the same change adds or changes its deviation:
-// a raise needs its own measurement change. Recorded successes must fit every limit.
+// pull request, a raise needs fresh whole-job observations and its own measurement change. Its deviation row must
+// match the base branch. Recorded successes must fit every limit.
 function jobLimitFindings(limits, deviations, today, base) {
   const findings = [];
   for (const [label, { review }] of deviations) {
     if (review < today) findings.push(`${label}: deviation expired on ${review}`);
     if (!limits.has(label)) findings.push(`${label}: deviation names no job limit`);
   }
-  for (const [label, { minutes, p95Seconds, slowestSeconds = 0 }] of limits) {
+  for (const [label, { minutes, p95Seconds, slowestSeconds = 0, observations = [] }] of limits) {
     const cap = p95Seconds === undefined ? undefined : jobLimitMinutes(p95Seconds);
     const row = deviations.get(label);
     if (slowestSeconds > minutes * 60) {
       findings.push(`${label}: the slowest recorded success took ${slowestSeconds} s, above the ${minutes} min limit`);
     }
     const baseMinutes = base?.limits.get(label);
-    const baseRow = base?.deviations.get(label);
-    const rowChanged = row !== undefined && (baseRow?.minutes !== row.minutes || baseRow?.review !== row.review);
-    if (rowChanged && baseMinutes !== undefined && minutes > baseMinutes) {
-      findings.push(`${label}: rises from ${baseMinutes} to ${minutes} min in the change that adds or changes its deviation;`
-        + " raise it in its own measurement change");
+    if (baseMinutes !== undefined && minutes > baseMinutes) {
+      const raise = `${label}: rises from ${baseMinutes} to ${minutes} min`;
+      if (!isDeepStrictEqual(base.deviations.get(label), row)) {
+        findings.push(raise + " in the change that adds or changes its deviation; raise it in its own measurement change");
+      } else if (!base.measurementOnly) {
+        findings.push(raise + " and requires a dedicated measurement PR");
+      } else {
+        const freshRuns = new Set(observations.filter(({ job }) => positiveSafeInteger(job) && !base.observedJobs.has(job))
+          .map(({ run }) => run));
+        if (freshRuns.size < 5) findings.push(raise + " and requires fresh whole-job observations from at least five runs");
+      }
     }
     if (cap !== undefined && minutes <= cap) continue;
     if (row === undefined) {
@@ -790,10 +798,39 @@ function baseBranchJobLimits({ GITHUB_EVENT_NAME: event, GITHUB_JOB: job } = pro
   if (event !== "pull_request" || job !== "checks") return undefined;
   const git = (...args) => execFileSync("git", args, { cwd: repository, encoding: "utf8", windowsHide: true });
   const files = git("ls-tree", "--name-only", "HEAD^1", ".github/workflows/").split("\n").filter(path => /\.ya?ml$/u.test(path));
-  return {
-    limits: workflowJobLimits(new Map(files.map(path => [posix.basename(path), parse(git("show", "HEAD^1:" + path))]))),
-    deviations: jobLimitDeviations(git("show", "HEAD^1:DELIVERY.md")),
+  const workflows = new Map(files.map(path => [posix.basename(path), parse(git("show", "HEAD^1:" + path))]));
+  const observedJobs = new Set();
+  const collectJobIds = value => {
+    if (!value || typeof value !== "object") return;
+    if (positiveSafeInteger(value.job)) observedJobs.add(value.job);
+    Object.values(value).forEach(collectJobIds);
   };
+  collectJobIds(JSON.parse(git("show", "HEAD^1:.github/ci-timings.json")));
+  return {
+    limits: workflowJobLimits(workflows),
+    deviations: jobLimitDeviations(git("show", "HEAD^1:DELIVERY.md")),
+    changedFiles: git("diff", "--name-only", "-z", "--no-renames", "HEAD^1", "HEAD").split("\0").filter(Boolean),
+    workflows,
+    observedJobs,
+  };
+}
+
+function workflowWithoutJobLimits(workflow) {
+  const definition = structuredClone(workflow);
+  for (const job of Object.values(definition.jobs)) delete job["timeout-minutes"];
+  for (const suite of definition.jobs["application-e2e"]?.strategy.matrix.suite ?? []) delete suite.timeout_minutes;
+  return definition;
+}
+
+function isJobLimitMeasurementChange(base, workflows, limits) {
+  const raised = new Set([...limits].filter(([label, minutes]) => base.limits.has(label) && minutes > base.limits.get(label))
+    .map(([label]) => label.split("/")[0]));
+  return base.changedFiles.includes(".github/ci-timings.json") && base.changedFiles.every(path => {
+    if (path === ".github/ci-timings.json") return true;
+    const file = posix.basename(path);
+    return path === ".github/workflows/" + file && raised.has(file)
+      && isDeepStrictEqual(workflowWithoutJobLimits(base.workflows.get(file)), workflowWithoutJobLimits(workflows.get(file)));
+  });
 }
 
 test("job limits fail above their cap without an unexpired dated deviation", async t => {
@@ -844,15 +881,16 @@ test("job limits fail above their cap without an unexpired dated deviation", asy
       [label + ": rises from 4 to 6 min in the change that adds or changes its deviation; raise it in its own measurement change"]);
     assert.deepEqual(jobLimitFindings(limit(3, { p95Seconds: 60 }), holds(3), "2026-12-08", base), []);
     assert.deepEqual(jobLimitFindings(limit(4), holds(4), "2026-12-08", base), []);
-    // A measured raise within the new cap passes when the row is not touched.
-    assert.deepEqual(jobLimitFindings(limit(3, { p95Seconds: 140 }), new Map(), "2026-12-08", { limits: new Map([[label, 2]]),
-      deviations: new Map() }), []);
   });
   const row = (reason, review = "2026-12-22") =>
     `## Deviations\n\n| Rule | Reason | Review date |\n| --- | --- | --- |\n| ${jobLimitRule} | ${reason} | ${review} |\n`;
   const link = "[#1](https://github.com/WasalX/wasalx-platform/issues/1)";
-  assert.deepEqual(jobLimitDeviations(row("`ci.yml/a` (3 min) and `ci.yml/b` (4 min; its budget needs 2 min) " + link)),
-    new Map([["ci.yml/a", { review: "2026-12-22", minutes: 3 }], ["ci.yml/b", { review: "2026-12-22", minutes: 4 }]]));
+  const holdsTwo = row("`ci.yml/a` (3 min) and `ci.yml/b` (4 min; its budget needs 2 min) " + link);
+  const rowLine = markdown => markdown.split("\n").find(line => line.startsWith("| " + jobLimitRule));
+  assert.deepEqual(jobLimitDeviations(holdsTwo), new Map([
+    ["ci.yml/a", { review: "2026-12-22", minutes: 3, line: rowLine(holdsTwo) }],
+    ["ci.yml/b", { review: "2026-12-22", minutes: 4, line: rowLine(holdsTwo) }],
+  ]));
   assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) and `ci.yml/a` (3 min) " + link)), /more than one job-limit deviation/u);
   assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min)")), /links its follow-up/u);
   assert.throws(() => jobLimitDeviations(row("These limits stay " + link)), /names its job limits/u);
@@ -862,8 +900,8 @@ test("job limits fail above their cap without an unexpired dated deviation", asy
   for (const review of ["2026-02-30", "2026-02-29", "2026-04-31", "2026-13-01", "2026-00-10", "2026-12-00", "2026-12-32"]) {
     assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) " + link, review)), /needs a review date/u, review);
   }
-  assert.deepEqual(jobLimitDeviations(row("`ci.yml/a` (3 min) " + link, "2028-02-29")),
-    new Map([["ci.yml/a", { review: "2028-02-29", minutes: 3 }]]));
+  const leapDay = row("`ci.yml/a` (3 min) " + link, "2028-02-29");
+  assert.deepEqual(jobLimitDeviations(leapDay), new Map([["ci.yml/a", { review: "2028-02-29", minutes: 3, line: rowLine(leapDay) }]]));
   assert.throws(() => jobLimitDeviations(row("`ci.yml/a` and `ci.yml/b` (4 min) " + link)), /holds minutes for each job limit/u);
   assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (0 min) " + link)), /holds minutes for each job limit/u);
 });
@@ -898,6 +936,7 @@ test("each raised limit requires fresh observations in a dedicated measurement P
 async function checkCiJobTimeouts(t, read = readCiInput) {
   const workflowDir = ".github/workflows";
   const workflow = workflowDir + "/ci.yml";
+  const timingsPath = ".github/ci-timings.json";
   const comparisonWorkflow = workflowDir + "/typescript-comparison.yml";
   const { jobs } = parse(await read(workflow));
   const { jobs: comparison } = parse(await read(comparisonWorkflow));
@@ -907,7 +946,7 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
   // Seed selection has no recorded sample yet, so the workflow-wide check below holds it to its deviation.
   const measuredJobs = { ...jobs, "seed-caches": seeds["seed-caches"], "seed-zammad-cache": seeds["seed-zammad-cache"],
     "select-comparison": comparison["select-comparison"], "typescript-comparison": comparison["typescript-comparison"] };
-  const timing = JSON.parse(await read(".github/ci-timings.json"));
+  const timing = JSON.parse(await read(timingsPath));
   assert.equal(timing.workflow, workflow);
   assert.equal(
     timing.jobs["typescript-comparison"].workflow,
@@ -922,12 +961,10 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
   };
   const scheduledCalls = {
     "clamav-runtime": ["clamav-runtime.yml", "clamav-runtime"],
-    codeql: ["codeql.yml", "analyze", timing.codeql],
+    codeql: ["codeql.yml", "analyze"],
   };
   // No hosted sample is recorded for these jobs yet, so each needs a dated deviation.
   const unsampled = new Set(["code-scanning-gate", "portal-http"]);
-  // The unmeasured portal HTTP job keeps the portal browser build budget.
-  assert.equal(jobs["portal-http"]["timeout-minutes"], jobs["portal-browser-build"]["timeout-minutes"]);
   const requiredTimings = Object.keys(measuredJobs).filter(id =>
     !Object.hasOwn(scheduledCalls, id) && !unsampled.has(id));
   const retiredTimings = new Set(["pr-images", "pr-image-results"]);
@@ -960,14 +997,35 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
     return p95;
   };
   // A recent sample re-measures a job after its steps changed. Its own job observations give its p95.
-  const recentTiming = ({ recent }, id, leg) => {
+  const recentTiming = ({ recent }, id, leg, options) => {
     assert(isoCalendarDate(recent.measured_at), id + " recent sample");
     assert(Date.parse(recent.window_start) < Date.parse(recent.window_end), id + " recent sample");
     const label = [id, "recent sample", leg].filter(Boolean).join(" ");
     const sample = leg === undefined ? recent : recent.legs[leg];
     assert(Array.isArray(sample?.samples), label + " requires job observations");
-    measuredP95(sample, label);
+    measuredP95(sample, label, options);
     return recordedTiming(sample, label);
+  };
+  const wholeJobRecords = new Map(Object.entries(timing.whole_jobs ?? {}));
+  const wholeJobTiming = (label, job) => {
+    const record = wholeJobRecords.get(label);
+    if (!record) return {};
+    wholeJobRecords.delete(label);
+    assert(typeof record.sample_basis === "string" && record.sample_basis.trim(), label + " needs a sample basis");
+    const matrix = job.strategy?.matrix;
+    if (!matrix) return recentTiming({ recent: record }, label);
+    // A CodeQL language is a different workload, and default-setup runs use a different build mode.
+    if (label === "codeql.yml/analyze") {
+      const init = job.steps.find(step => step.uses?.startsWith("github/codeql-action/init@"));
+      assert(init?.with?.["build-mode"], label + " needs an explicit build mode");
+      assert.equal(record.build_mode, init.with["build-mode"], label + " must measure its configured build mode");
+    }
+    const axes = Object.values(matrix);
+    assert(axes.length === 1 && Array.isArray(axes[0]), label + " needs a mapping from observations to its matrix");
+    const legs = axes[0].map(String);
+    assert.deepEqual(Object.keys(record.legs ?? {}).sort(), [...legs].sort(), label + " requires every matrix leg");
+    const jobsById = new Map();
+    return combinedTiming(legs.map(leg => recentTiming({ recent: record }, label, leg, { jobsById })));
   };
   // The recent Unit sample keeps each job's observations, with one job ID per job across both legs.
   const unitLegs = ["Unit 1/2", "Unit 2/2"];
@@ -1073,8 +1131,7 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
     downloadLimits.set(id, Math.max(1, jobLimitMinutes(p95)));
   }
   const observedDownloads = new Set();
-  const retryBudgets = new Map();
-  const jobWork = new Map();
+  const measuredRetryFloors = new Set();
   const isDownloadAction = step => /^actions\/download-artifact@/iu.test(step.uses);
   for (const file of await readdir(join(repository, workflowDir))) {
     if (!/\.ya?ml$/u.test(file)) continue;
@@ -1118,9 +1175,21 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
         if (label === "ci.yml/application-e2e") {
           // Each suite's limit covers the slowest work of its own legs plus the download retries.
           const { locale, suite } = job.strategy.matrix;
+          const { recent } = timing.jobs[id];
+          assert.equal(work.window_start, recent.window_start, label + " work sample window");
+          assert.equal(work.window_end, recent.window_end, label + " work sample window");
+          assert.deepEqual(Object.keys(work.legs).sort(), Object.keys(recent.legs).sort(), label + " work sample legs");
+          const jobsById = new Map();
           const legWork = new Map(Object.entries(work.legs ?? {}).map(([leg, sample]) => {
+            const description = "Application E2E work and full-job observations differ for " + leg;
             assert(Array.isArray(sample.samples), label + " " + leg + " requires job observations");
-            return [leg, measuredP95(sample, label + " " + leg)];
+            const fullJobs = new Map(recent.legs[leg].samples.map(({ job, ...observation }) => [job, observation]));
+            assert.equal(sample.samples.length, fullJobs.size, description);
+            for (const { job, run, seconds } of sample.samples) {
+              const full = fullJobs.get(job);
+              assert(full?.run === run && seconds <= full.seconds && full.seconds - seconds <= downloadMinutes * 60, description);
+            }
+            return [leg, measuredP95(sample, label + " " + leg, { jobsById })];
           }));
           assert.equal(work.p95_minutes, Math.max(...legWork.values()), label);
           assert.equal(legWork.get(work.slowest_leg), work.p95_minutes, label);
@@ -1133,25 +1202,24 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
         } else {
           assert(job["timeout-minutes"] >= retryBudget, label + " job timeout must cover the download budget");
         }
-        retryBudgets.set(label, retryBudget);
-        jobWork.set(label, recordedTiming(work, label));
+        measuredRetryFloors.add(label);
       }
     }
   }
   assert.deepEqual([...observedDownloads].sort(), Object.keys(downloads.steps).sort());
-  assert.deepEqual([...retryBudgets.keys()].sort(), Object.keys(downloads.job_work).sort());
+  assert.deepEqual([...measuredRetryFloors].sort(), Object.keys(downloads.job_work).sort());
   const zammadUpgradeJobs = timing.jobs.images.legs.zammad.base_upgrade.image_jobs;
   assert(zammadUpgradeJobs.some(({ conclusion }) => conclusion === "success"));
   assert(zammadUpgradeJobs.some(({ conclusion }) => conclusion === "cancelled"));
   validateJobSamples(zammadUpgradeJobs, "images/zammad base upgrade");
   // The base-upgrade sample preserves the cold-build allowance. Its cancelled builds stay as evidence of a tight time
   // budget, but only successful builds measure it.
-  const zammadUpgradeP95 = nearestRankP95(zammadUpgradeJobs.filter(({ conclusion }) => conclusion === "success")
-    .map(({ seconds }) => seconds));
-  await t?.test("the Zammad upgrade allowance counts successful builds only", () => {
-    const successes = zammadUpgradeJobs.filter(({ conclusion }) => conclusion === "success").map(({ seconds }) => seconds);
-    assert.equal(zammadUpgradeP95, nearestRankP95(successes));
-  });
+  assert(zammadUpgradeJobs.every(({ conclusion }) => ["success", "cancelled"].includes(conclusion)));
+  const zammadSuccesses = zammadUpgradeJobs.filter(({ conclusion }) => conclusion === "success");
+  const zammadSuccessSeconds = zammadSuccesses.map(({ seconds }) => seconds);
+  const zammadUpgradeTiming = {
+    p95Seconds: nearestRankP95(zammadSuccessSeconds), slowestSeconds: Math.max(...zammadSuccessSeconds), observations: zammadSuccesses,
+  };
   await t?.test("the TypeScript selector is measured from its own job", () => {
     const record = timing.jobs["select-comparison"];
     assert.equal(record?.workflow, comparisonWorkflow);
@@ -1163,15 +1231,16 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
   });
   for (const [id, job] of Object.entries(measuredJobs)) {
     if (unsampled.has(id)) {
-      addLimit("ci.yml/" + id, job["timeout-minutes"], {});
+      const label = "ci.yml/" + id;
+      addLimit(label, job["timeout-minutes"], wholeJobTiming(label, job));
       continue;
     }
     if (Object.hasOwn(scheduledCalls, id)) {
-      const [file, calledJob, sample] = scheduledCalls[id];
+      const [file, calledJob] = scheduledCalls[id];
       assert.equal(job.uses, "./" + workflowDir + "/" + file, id);
       const called = parse(await read(workflowDir + "/" + file));
       assert(Object.hasOwn(called.on, "workflow_call"), id);
-      addLimit(file + "/" + calledJob, called.jobs[calledJob]["timeout-minutes"], sample ? recordedTiming(sample, id) : {});
+      assert(Object.hasOwn(called.jobs, calledJob), id);
       continue;
     }
     const record = timing.jobs[id];
@@ -1184,12 +1253,10 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
       if (id === "privacy") {
         addLimit(file + "/privacy-scan", called["privacy-scan"]["timeout-minutes"], recordedTiming(record, id));
       } else if (id === "zammad-compatibility") {
-        const partJobs = ["compatibility", "database-upgrade"];
-        matrixP95(record, partJobs.flatMap(name => called[name].strategy.matrix.part), id);
-        for (const name of partJobs) {
-          addLimit(file + "/" + name, called[name]["timeout-minutes"], combinedTiming(called[name].strategy.matrix.part
-            .map(part => recordedTiming(record.legs[part], id + "/" + part))));
-        }
+        const compatibility = called.compatibility;
+        matrixP95(record, [...compatibility.strategy.matrix.part, ...called["database-upgrade"].strategy.matrix.part], id);
+        addLimit(file + "/compatibility", compatibility["timeout-minutes"], combinedTiming(compatibility.strategy.matrix.part
+          .map(part => recordedTiming(record.legs[part], id + "/" + part))));
         checkRunRange(record.source_checks, id + "/source-checks");
         measuredP95(record.source_checks, id + "/source-checks");
         addLimit(file + "/source-checks", called["source-checks"]["timeout-minutes"],
@@ -1248,7 +1315,7 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
     }
     if (id === "images") {
       const [zammadLimit, defaultLimit] = matrixLimits(job["timeout-minutes"], "image", ["zammad"], label);
-      addLimit(label + " zammad", zammadLimit, combinedTiming([legTiming("zammad"), { p95Seconds: zammadUpgradeP95 }]));
+      addLimit(label + " zammad", zammadLimit, combinedTiming([legTiming("zammad"), zammadUpgradeTiming]));
       // CI-only builds, such as the production secret sidecar, are measured from their own jobs.
       const ciOnlyTimings = Object.entries(record.ci_only_legs).map(([image, sample]) => {
         const sampleLabel = id + "/" + image + " CI-only build";
@@ -1275,8 +1342,7 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
       // The review step can make two shell API calls and twelve bounded Python calls.
       assert(job["timeout-minutes"] >= 5, "ci-gate must cover its review-step budget");
     }
-    const measured = [recordedTiming(record, id), record.recent && recentTiming(record, id), ...(legs ?? []).map(legTiming),
-      jobWork.get(label)].filter(Boolean);
+    const measured = [recordedTiming(record, id), record.recent && recentTiming(record, id), ...(legs ?? []).map(legTiming)].filter(Boolean);
     addLimit(label, job["timeout-minutes"], combinedTiming(measured));
   }
 
@@ -1311,7 +1377,7 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
       recordedTiming(record, "main-fast/" + id));
   }
 
-  // Every other job limit uses its recorded job-work sample, or needs a dated deviation.
+  // A job missing whole-job evidence needs a dated deviation even when it has a download retry floor.
   const checkedJobs = new Set([...limits.keys()].map(label => label.split(" ")[0]));
   for (const file of await readdir(join(repository, workflowDir))) {
     if (!/\.ya?ml$/u.test(file)) continue;
@@ -1323,7 +1389,7 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
         assert.equal(job["timeout-minutes"], undefined, label + " sets its limit in the called workflow");
         continue;
       }
-      addLimit(label, job["timeout-minutes"], jobWork.get(label) ?? {});
+      addLimit(label, job["timeout-minutes"], wholeJobTiming(label, job));
     }
   }
   // The YAML-only reader must name exactly the limits checked above, so it can read the base branch the same way.
@@ -1331,9 +1397,13 @@ async function checkCiJobTimeouts(t, read = readCiInput) {
   for (const file of await readdir(join(repository, workflowDir))) {
     if (/\.ya?ml$/u.test(file)) headWorkflows.set(file, parse(await read(workflowDir + "/" + file)));
   }
-  assert.deepEqual(workflowJobLimits(headWorkflows), new Map([...limits].map(([label, { minutes }]) => [label, minutes])));
+  assert.deepEqual([...wholeJobRecords.keys()], [], "Unused whole-job measurements");
+  const headLimits = workflowJobLimits(headWorkflows);
+  assert.deepEqual(headLimits, new Map([...limits].map(([label, { minutes }]) => [label, minutes])));
   const deviations = jobLimitDeviations(await read("DELIVERY.md"));
-  assert.deepEqual(jobLimitFindings(limits, deviations, new Date().toISOString().slice(0, 10), baseBranchJobLimits()), []);
+  const base = baseBranchJobLimits();
+  if (base) base.measurementOnly = isJobLimitMeasurementChange(base, headWorkflows, headLimits);
+  assert.deepEqual(jobLimitFindings(limits, deviations, new Date().toISOString().slice(0, 10), base), []);
 }
 
 const readCiInput = read;
@@ -1380,23 +1450,40 @@ test("the Zammad image limit checks each successful upgrade and excludes cancell
 });
 
 test("CodeQL and download jobs without whole-job observations require deviations", async t => {
+  const withoutHold = (source, label) => source.split("\n").map(line => {
+    const withoutJob = line.replace(new RegExp("`" + label.replaceAll(".", "\\.") + "` \\([^)]*\\)", "u"), "");
+    return withoutJob !== line && !withoutJob.includes("`") ? "" : withoutJob;
+  }).join("\n");
   for (const label of ["codeql.yml/analyze", "branch-image.yml/manifest", "main-image-aliases.yml/aliases"]) {
     await t.test(label, async () => {
       const fixture = async file => {
         const source = await read(file);
-        if (file !== "DELIVERY.md") return source;
-        // Remove only this job's hold, preserving any other job that shares its row.
-        const rows = source.split("\n").map(line => {
-          const withoutHold = line.replace(new RegExp("`" + label.replaceAll(".", "\\.") + "` \\([^)]*\\)", "u"), "");
-          return withoutHold !== line && !withoutHold.includes("`") ? "" : withoutHold;
-        });
-        return rows.join("\n");
+        return file === "DELIVERY.md" ? withoutHold(source, label) : source;
       };
       await assert.rejects(() => checkCiJobTimeouts(undefined, fixture), error =>
         error.code === "ERR_ASSERTION" && error.actual?.some?.(finding =>
           finding.startsWith(label + ":") && finding.includes("has no recorded sample and no deviation")));
     });
   }
+  await t.test("whole manifest jobs supply the cap and the longest success", async () => {
+    const label = "branch-image.yml/manifest";
+    const fixture = tail => {
+      const timing = timingFixture(data => {
+        data.whole_jobs = { ...data.whole_jobs, [label]: {
+          measured_at: "2026-12-08", window_start: "2026-12-08T00:00:00Z", window_end: "2026-12-08T01:00:00Z",
+          sample_basis: "Synthetic whole manifest jobs", runs: 5, first_run: 100, last_run: 104,
+          p95_minutes: Number((tail / 60).toFixed(4)),
+          samples: Array.from({ length: 5 }, (_, index) => ({
+            run: 100 + index, job: 200 + index, seconds: index === 4 ? tail : 225,
+          })),
+        } };
+      });
+      return async file => file === "DELIVERY.md" ? withoutHold(await read(file), label) : timing(file);
+    };
+    await checkCiJobTimeouts(undefined, fixture(225));
+    await assert.rejects(() => checkCiJobTimeouts(undefined, fixture(301)),
+      /branch-image\.yml\/manifest: the slowest recorded success took 301 s, above the 5 min limit/u);
+  });
 });
 
 test("Storybook runs the static and visual browser coverage in the full suite", async () => {
@@ -2678,8 +2765,6 @@ async function checkPortalIntegration(read = readCiInput) {
     "max-parallel": "${{ github.event_name == 'schedule' && 1 || 2 }}",
     matrix: { suite: ["tenant", "platform"] },
   });
-  const portalTiming = JSON.parse(await read(".github/ci-timings.json")).jobs["portal-integration"];
-  assert.equal(portal["timeout-minutes"], jobLimitMinutes(recordedTiming(portalTiming, "portal-integration").p95Seconds));
   assert.equal(portal["continue-on-error"], undefined);
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, {
@@ -2781,7 +2866,7 @@ test("the workflow accepts a portal integration limit below its cap that fits th
   const fixture = async file => {
     const source = await read(file);
     if (file !== ".github/workflows/ci.yml") return source;
-    const lowered = source.replace(/(^  portal-integration:\n[^]*?^    timeout-minutes: )6$/mu, (_, declaration) => declaration + "5");
+    const lowered = source.replace(/(^ {2}portal-integration:\n[^]*?^ {4}timeout-minutes: )6$/mu, (_, declaration) => declaration + "5");
     assert.notEqual(lowered, source, "The fixture must lower the portal integration timeout");
     return lowered;
   };
@@ -4336,7 +4421,6 @@ test("code-scanning admission runs only after Tier 3 CodeQL and before RC promot
   assert.equal(job.if, jobs.codeql.if);
   assert.deepEqual(job.needs, ["codeql"]);
   assert.equal(job["runs-on"], "ubuntu-slim");
-  assert.equal(job["timeout-minutes"], 2);
   assert.deepEqual(job.permissions, { contents: "read", "security-events": "read" });
   const [checkout, scan] = job.steps;
   assert.deepEqual(checkout.with, { "persist-credentials": false });
@@ -4478,7 +4562,6 @@ test("every main push runs the Tier 2 build, HTTP integration, and typecheck", a
     assert.equal(job.needs, undefined);
     assert.equal(job.if, undefined);
     assert.equal(job["continue-on-error"], undefined);
-    assert.equal(job["timeout-minutes"], 4);
     assert(job.steps.some(step => step.uses === "./.github/actions/ci-pnpm"));
     for (const step of job.steps) {
       assert.equal(step.if, undefined);
@@ -5629,7 +5712,6 @@ test("Tier 1 PR portal HTTP job builds and checks bundle budget and security hea
   assert.deepEqual(portalHttp.concurrency, { group: "wasalx-pr-app-6", queue: "max" });
   assert.equal(portalHttp["runs-on"], "ubuntu-24.04");
   assert.equal(portalHttp["continue-on-error"], undefined);
-  assert.equal(portalHttp["timeout-minutes"], mainFast["build-integration"]["timeout-minutes"]);
   assert.deepEqual(
     portalHttp.steps.filter(step => step.run).map(step => step.run),
     mainFast["build-integration"].steps.filter(step => step.run).map(step => step.run),

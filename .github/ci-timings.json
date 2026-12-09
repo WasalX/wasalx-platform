@@ -1124,14 +1124,6 @@
       }
     }
   },
-  "codeql": {
-    "measured_at": "2026-12-01",
-    "workflow": "dynamic/github-code-scanning/codeql",
-    "runs": 10,
-    "first_run": 46729084920,
-    "last_run": 46743295798,
-    "p95_minutes": 4.15
-  },
   "timeout_window": {
     "start": "2026-11-27T07:49:57Z",
     "end": "2026-12-04T07:49:57Z",
@@ -1587,6 +1579,27 @@
         "runs": 227,
         "p95_seconds": 77,
         "max_success": {"run": 46155224225, "job": 141010291113, "seconds": 125}
+      },
+      "recent": {
+        "measured_at": "2026-12-09",
+        "sample_basis": "The seven successful first-attempt seed-caches jobs in the December 5–8 sample from ci.yml, plus the first push and scheduled successes in cache-seed.yml. The seed workload moved to its own workflow. Durations are from Actions job start and completion timestamps. Nearest-rank p95.",
+        "window_start": "2026-12-05T08:28:52Z",
+        "window_end": "2026-12-09T03:57:33Z",
+        "runs": 9,
+        "first_run": 47499308114,
+        "last_run": 48224608409,
+        "p95_minutes": 2.8333,
+        "samples": [
+          {"run": 47499308114, "job": 145609497790, "seconds": 115},
+          {"run": 47568218667, "job": 145824772529, "seconds": 148},
+          {"run": 47626781102, "job": 146009951776, "seconds": 83},
+          {"run": 47634507762, "job": 146034405986, "seconds": 71},
+          {"run": 47700745495, "job": 146243996125, "seconds": 60},
+          {"run": 47785344488, "job": 146514090059, "seconds": 87},
+          {"run": 47972210108, "job": 147160812621, "seconds": 170},
+          {"run": 48068571889, "job": 147485096228, "seconds": 167},
+          {"run": 48224608409, "job": 148033105941, "seconds": 77}
+        ]
       }
     },
     "seed-zammad-cache": {
