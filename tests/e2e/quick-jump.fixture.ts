@@ -8,6 +8,7 @@ import {
   readStableLayout,
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
+import { expectNameStartsWithLabel } from "../helpers/label-in-name";
 import { waitForTenantView } from "./tenant-view-ready";
 
 type QuickJumpRole = "tenant_admin" | "supervisor" | "agent" | "auditor";
@@ -105,7 +106,7 @@ export function registerQuickJumpJourneys(
   const viewTitle = (view: string) => t(TENANT_VIEW_TITLES[view]![0]);
   const trigger = (page: Page) =>
     page.locator(".topbar").getByRole("button", {
-      name: t("tenant.quickJump.triggerLabel"),
+      name: t("tenant.quickJump.trigger"),
       exact: true,
       includeHidden: true,
     });
@@ -361,7 +362,7 @@ export function registerQuickJumpJourneys(
         return;
       }
       await expect(trigger(page)).toBeVisible();
-      await expect(trigger(page)).toContainText(t("tenant.quickJump.trigger"));
+      await expectNameStartsWithLabel(trigger(page), t("tenant.quickJump.trigger"));
       if (
         await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)
       ) {

@@ -8,6 +8,7 @@ import { computedContrast } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { expectTokenColor, metaSignupJourney } from "./meta-signup.fixture";
 import { captureViewport } from "./viewport-capture";
+import { expectNameStartsWithLabel } from "../helpers/label-in-name";
 
 type ConnectionFixture = {
   returnsState: "ACTION_REQUIRED" | "PAUSED";
@@ -413,15 +414,12 @@ export function registerConnectionListJourneys(
           ),
         );
         await expect(row.locator(".status")).toBeInViewport({ ratio: 1 });
-        await expect(
-          row.getByRole("button", {
-            name: messages["tenant.connections.viewNamed"].replace(
-              "{name}",
-              name,
-            ),
-            exact: true,
-          }),
-        ).toBeInViewport({ ratio: 1 });
+        const details = row.getByRole("button", {
+          name: messages["tenant.connections.viewNamed"].replace("{name}", name),
+          exact: true,
+        });
+        await expect(details).toBeInViewport({ ratio: 1 });
+        await expectNameStartsWithLabel(details, messages["tenant.actions.viewDetails"]);
       }
     }
 

@@ -1314,11 +1314,9 @@ function TenantWasalXApp({
               <button
                 type="button"
                 className={quickJumpTriggerStyles.trigger}
-                aria-label={t("tenant.quickJump.triggerLabel")}
                 aria-haspopup="dialog"
                 aria-expanded={quickJumpOpen && canOpenQuickJump}
                 aria-keyshortcuts="Control+K Meta+K"
-                title={t("tenant.quickJump.triggerLabel")}
                 disabled={!canOpenQuickJump}
                 onClick={() => {
                   if (!canOpenQuickJump) return;

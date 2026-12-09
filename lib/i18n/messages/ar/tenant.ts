@@ -998,7 +998,7 @@ export const arabicTenantMessages = {
   "tenant.connections.linkedAccount": "حساب مرتبط",
   "tenant.connections.actionRequiredBody":
     "يلزم أن يراجع المسؤول هذا الاتصال قبل أن يتمكن من المتابعة.",
-  "tenant.connections.viewNamed": "عرض تفاصيل اتصال {name}",
+  "tenant.connections.viewNamed": "عرض التفاصيل: اتصال {name}",
   "tenant.connections.emptyTitle": "لا توجد اتصالات",
   "tenant.connections.emptyBody": "جرّب بحثًا مختلفًا أو اربط رقم واتساب جديدًا.",
   "tenant.actions.viewAll": "عرض الكل",
@@ -2239,7 +2239,7 @@ export const arabicTenantMessages = {
   "tenant.audit.export.open": "تصدير CSV…",
   "tenant.audit.export.notice":
     "تم تنزيل ملف تدقيق CSV للفترة من {from} إلى {to}.",
-  "tenant.audit.export.dismissLabel": "إغلاق تأكيد التصدير",
+  "tenant.audit.export.dismissLabel": "تجاهل تأكيد التصدير",
   "tenant.audit.export.eyebrow": "تصدير التدقيق",
   "tenant.audit.export.title": "تنزيل ملف CSV منقح",
   "tenant.audit.export.body":
@@ -3544,7 +3544,6 @@ export const arabicTenantMessages = {
     "لم يُتحقّق من الوصول الحالي لحساب التذاكر.",
   "tenant.workspaceAccess.observation.checked": "آخر تحقق: {time}",
   "tenant.quickJump.trigger": "انتقال سريع",
-  "tenant.quickJump.triggerLabel": "فتح الانتقال السريع",
   "tenant.quickJump.title": "الانتقال السريع",
   "tenant.quickJump.placeholder":
     "انتقل إلى صفحة أو قائمة مراجعة أو مساحة عمل…",

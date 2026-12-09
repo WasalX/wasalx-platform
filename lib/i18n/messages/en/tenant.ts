@@ -1040,7 +1040,7 @@ export const englishTenantMessages = {
   "tenant.connections.linkedAccount": "Linked account",
   "tenant.connections.actionRequiredBody":
     "Administrator review is required before this connection can continue.",
-  "tenant.connections.viewNamed": "View {name} connection details",
+  "tenant.connections.viewNamed": "View details: {name} connection",
   "tenant.connections.emptyTitle": "No connections found",
   "tenant.connections.emptyBody":
     "Try a different search or connect a new WhatsApp number.",
@@ -3695,7 +3695,6 @@ export const englishTenantMessages = {
     "Current ticket account access has not been verified.",
   "tenant.workspaceAccess.observation.checked": "Last checked: {time}",
   "tenant.quickJump.trigger": "Quick jump",
-  "tenant.quickJump.triggerLabel": "Open quick jump",
   "tenant.quickJump.title": "Quick jump",
   "tenant.quickJump.placeholder": "Jump to a view, triage queue, or workspace…",
   "tenant.quickJump.searchLabel": "Filter quick-jump destinations",
