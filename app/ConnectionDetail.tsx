@@ -2166,6 +2166,9 @@ export function ConnectionModal({
   const nameValid = Boolean(name.trim()) && (provider !== "meta" || (name.trim().length <= 100 && !/\p{Cc}/u.test(name)));
   const [metaAccessToken, setMetaAccessToken] = useState("");
   const [metaManual, setMetaManual] = useState(false);
+  // The workspace's guided-setup availability, as reported by the guided step (null until checked).
+  const [guidedSetup, setGuidedSetup] = useState<boolean | null>(null);
+  const guidedStep = step === 2 && provider === "meta" && !metaManual;
   const [metaPurpose, setMetaPurpose] = useState<"NEW_NUMBER" | "ADD_ACCESS">("NEW_NUMBER");
   const [metaPhoneNumberId, setMetaPhoneNumberId] = useState("");
   const [metaWabaId, setMetaWabaId] = useState("");
@@ -2244,7 +2247,7 @@ export function ConnectionModal({
   return (
     <ModalDialog
       close={closeGuard.requestClose}
-      focusVersion={step}
+      focusVersion={metaManual ? `${step}:manual` : step}
       className="modal-backdrop"
       aria-label={t("tenant.setup.ariaLabel")}
       onMouseDown={(e) => {
@@ -2258,7 +2261,7 @@ export function ConnectionModal({
       >
         <div className="modal-head">
           <div>
-            {provider === "meta" && step === 2 && !metaManual ? null : <span className="eyebrow">
+            {guidedStep && guidedSetup !== false ? null : <span className="eyebrow">
               {t("tenant.setup.eyebrow", { step: formatNumber(Math.min(step, 3), locale), total: formatNumber(3, locale) })}
             </span>}
             <h2 data-modal-initial-focus tabIndex={-1}>
@@ -2341,16 +2344,17 @@ export function ConnectionModal({
               <small id="connection-name-help">{t(provider === "meta" ? "tenant.metaSignup.nameHelp" : "tenant.setup.name.help")}</small>
             </label>
           </>
-        ) : step === 2 && provider === "meta" && !metaManual ? (
+        ) : guidedStep ? (
           <>
-          <fieldset className="provider-options" disabled={creating}>
+          {guidedSetup === false ? null : <fieldset className="provider-options" disabled={creating}>
             <legend>{t("tenant.metaSignup.addAccess.purposeLabel")}</legend>
             {(["NEW_NUMBER", "ADD_ACCESS"] as const).map(value => <label key={value} className="check">
               <input type="radio" name="meta-connection-purpose" value={value} checked={metaPurpose === value} onChange={() => setMetaPurpose(value)} />
               <span>{t(`tenant.metaSignup.addAccess.purpose.${value}`)}</span>
             </label>)}
-          </fieldset>
+          </fieldset>}
           <Suspense fallback={<SectionLoading />}><MetaSignup name={name} purpose={metaPurpose} mutationHeaders={mutationHeaders} busyChanged={setCreating}
+            guidedAvailability={setGuidedSetup}
             created={(id) => { closeGuard.resetDirty(); void dashboardChanged(); created(id); }}
             back={() => setStep(1)} manual={() => setMetaManual(true)} /></Suspense>
           </>
@@ -2477,7 +2481,7 @@ export function ConnectionModal({
             </div>
           </div>
         ) : null}
-        {step === 2 && provider === "meta" && !metaManual ? null : <div className="modal-actions">
+        {guidedStep ? null : <div className="modal-actions">
           {step < 4 && (
             <button
               type="button"

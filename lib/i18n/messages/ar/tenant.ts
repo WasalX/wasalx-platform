@@ -3159,6 +3159,11 @@ export const arabicTenantMessages = {
     "تعذّر تحميل إعداد Meta. تحقّق من الشبكة وقيود المتصفح، ثم أعد تحميل هذه الصفحة. الإعداد اليدوي المتقدم متاح أيضًا.",
   "tenant.metaSignup.unavailable":
     "الإعداد الموجّه عبر Meta غير متاح لهذه المساحة بعد. يمكنك استخدام الإعداد اليدوي المتقدم.",
+  "tenant.metaSignup.guidedUnavailable.title":
+    "الإعداد الموجّه عبر Meta غير متاح لهذه المساحة بعد",
+  "tenant.metaSignup.guidedUnavailable.body":
+    "اربط هذا الرقم بالإعداد اليدوي بدلًا من ذلك. ستُدخل معرّف رقم الهاتف ومعرّف حساب WhatsApp Business ورمز وصول مستخدم النظام من Meta.",
+  "tenant.metaSignup.guidedUnavailable.manual": "استخدام الإعداد اليدوي",
   "tenant.metaSignup.configurationChanged":
     "تغيّر الإعداد أثناء التحضير. ألغِ هذا الإعداد، ثم أعد تحميل الصفحة قبل البدء مجددًا.",
   "tenant.metaSignup.expired":

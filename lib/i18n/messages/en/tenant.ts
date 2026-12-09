@@ -3305,6 +3305,11 @@ export const englishTenantMessages = {
     "Meta setup could not load. Check your network and browser restrictions, then reload this page. Advanced manual setup is also available.",
   "tenant.metaSignup.unavailable":
     "Guided Meta setup is not available for this workspace yet. You can use the advanced manual setup.",
+  "tenant.metaSignup.guidedUnavailable.title":
+    "Guided Meta setup is not available for this workspace yet",
+  "tenant.metaSignup.guidedUnavailable.body":
+    "Connect this number with manual setup instead. You enter its phone-number ID, WhatsApp Business Account ID and a system-user access token from Meta.",
+  "tenant.metaSignup.guidedUnavailable.manual": "Use manual setup",
   "tenant.metaSignup.configurationChanged":
     "Setup changed while you were preparing. Cancel this setup, then reload the page before starting again.",
   "tenant.metaSignup.expired":

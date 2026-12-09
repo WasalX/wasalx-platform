@@ -23,6 +23,7 @@ import { registerOperationsScreenshots } from "./operations-screenshots.fixture"
 import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
+import { registerMetaSignupUnavailableJourneys } from "./meta-signup-unavailable.fixture";
 import { registerConnectionRecoveryJourneys, registerConnectionTabletJourneys } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
@@ -351,6 +352,7 @@ registerSliceSixJourneys("en", role, open, (page, path) =>
 );
 if (role === "tenant_owner") {
   registerConnectionListJourneys("en", open);
+  registerMetaSignupUnavailableJourneys("en", open);
   test("owner captures tenant surfaces in light and dark", async ({ page }, testInfo) => {
     await captureTenantDesign(page, testInfo, "en", open);
   });

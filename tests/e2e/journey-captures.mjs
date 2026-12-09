@@ -75,6 +75,12 @@ const applicationCaptures = {
   "connection-authorization": connections,
   "meta-signup-start": connections,
   "meta-signup-return": connections,
+  "meta-signup-unavailable": {
+    ...standardCapture,
+    file: "meta-signup-unavailable.fixture.ts",
+    title: (theme) =>
+      `Owner sees manual setup first when guided setup is unavailable in ${theme}`,
+  },
 };
 const platformCaptures = {
   "platform-console": platformCapture,
