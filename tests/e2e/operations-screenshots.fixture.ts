@@ -3,7 +3,7 @@ import { getMessages } from "../../lib/i18n/messages";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
-import { expectTableKeyCellsOnScreen } from "./design-evidence.fixture";
+import { expectTableKeyCellsOnScreen, expectWithinCap } from "./design-evidence.fixture";
 
 // Status badges keep their dot on the label's line in every slot.
 async function expectInlineBadgeDots(page: Page) {
@@ -318,6 +318,9 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
             reviewRow.locator(".status"),
             reviewRow.getByRole("button", { name: reviewAction, exact: true }),
           ]);
+          // A review's context is the tenant's group or connection name: on desktop it wraps inside its cap.
+          if (testInfo.project.name === "desktop")
+            await expectWithinCap(page.locator(".review-table tbody td:nth-child(2) > b"), "message-delivery-review context");
           await capture("review", reviewRow);
           await modeButton(messages["tenant.deliveries.messageDelivery"]).click();
           await expect(deliveryRow(page)).toBeVisible();

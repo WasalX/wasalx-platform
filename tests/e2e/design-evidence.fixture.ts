@@ -1,5 +1,5 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
-import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { expect, type Locator, type Page, type Route, type TestInfo } from "@playwright/test";
 import { formatNativeDateValue } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages";
 import { journeyCapturePath } from "./journey-captures.mjs";
@@ -59,9 +59,30 @@ const wrappedText = (target: Locator) =>
     }),
   );
 
+// Every element `target` matches renders on one line, except those whose text is listed in `wraps`. It first
+// requires at least one match, so a selector that matches nothing fails instead of passing on an empty list.
+async function expectSingleLine(target: Locator, label: string, wraps: string[] = []) {
+  expect(await target.count(), `${label} matches no element`).toBeGreaterThan(0);
+  expect(await wrappedText(target), `${label} wraps`).toEqual(wraps);
+}
+
+// Each capped free-text cell `target` matches has a width cap and keeps its text inside it (no ink past its box).
+export async function expectWithinCap(target: Locator, label: string) {
+  expect(await target.count(), `${label} matches no element`).toBeGreaterThan(0);
+  for (const cell of await target.evaluateAll((elements) =>
+    elements.map((element) => ({
+      cap: getComputedStyle(element).maxWidth,
+      overflow: element.scrollWidth - element.clientWidth,
+    })),
+  )) {
+    expect(cell.cap, `${label} has a width cap`).not.toBe("none");
+    expect(cell.overflow, `${label} overflows its cap`).toBeLessThanOrEqual(1);
+  }
+}
+
 // Before a table capture: each key cell (status, primary value, row actions) is wholly on screen, every relative
 // time stays on one line, and on a phone neither the table nor the page scrolls sideways, so a stacked card that
-// breaks fails (#1458). On desktop each `desktopSingleLine` selector (readback tokens, row actions) stays on one line.
+// breaks fails (#1458). On desktop each `desktopSingleLine` selector (such as row actions) stays on one line.
 export async function expectTableKeyCellsOnScreen(
   page: Page,
   testInfo: TestInfo,
@@ -72,12 +93,10 @@ export async function expectTableKeyCellsOnScreen(
 ) {
   for (const cell of keyCells)
     await expect(cell, `${name} key cell`).toBeInViewport({ ratio: 1 });
-  const times = region.locator("tbody time");
-  expect(await times.count(), `${name} shows relative times`).toBeGreaterThan(0);
-  expect(await wrappedText(times), `${name} relative times wrap`).toEqual([]);
+  await expectSingleLine(region.locator("tbody time"), `${name} relative time`);
   if (testInfo.project.name === "desktop")
     for (const selector of desktopSingleLine)
-      expect(await wrappedText(region.locator(selector)), `${name} ${selector} wraps`).toEqual([]);
+      await expectSingleLine(region.locator(selector), `${name} ${selector}`);
   if (testInfo.project.name !== "mobile-390") return;
   const overflow = await region.evaluate((element) => ({
     table: element.scrollWidth - element.clientWidth,
@@ -451,6 +470,32 @@ export async function captureTenantDesign(
         const tab = (name: keyof typeof messages) =>
           page.getByRole("tab", { name: messages[name], exact: true });
         const general = (await readyBoundingBox(ready.settings))!;
+        // A tenant may type a scope value up to 512 characters (#1458). Each privacy table gets one more row, copied
+        // from a seeded one, with a long readback (and, for the hold, a long reason), so the frames prove a long value
+        // wraps inside its cap while the row's status and actions stay on screen.
+        const longReadback = "CUSTOMER-ESCALATION-2026-11-RIYADH-LASTMILE-000123";
+        const longRows = [
+          ["/api/privacy/holds", (row: Record<string, unknown>) => row.state === "ACTIVE", { reason: `Escalation hold for ${longReadback} pending regulator review` }],
+          ["/api/privacy/requests", (row: Record<string, unknown>) => row.scope_value === "ABC1234567", {}],
+        ] as const;
+        const addLongRow = (pick: (row: Record<string, unknown>) => boolean, extra: Record<string, unknown>) =>
+          async (route: Route) => {
+            if (route.request().method() !== "GET") return route.fallback();
+            const response = await route.fetch();
+            const body = (await response.json()) as { items: Record<string, unknown>[] };
+            const index = body.items.findIndex(pick);
+            if (index >= 0)
+              body.items.splice(index + 1, 0, {
+                ...body.items[index],
+                id: `${String(body.items[index].id)}-long`,
+                scope_type: "REFERENCE",
+                scope_value: longReadback,
+                ...extra,
+              });
+            await route.fulfill({ response, json: body });
+          };
+        const longRowRoutes = longRows.map(([path, pick, extra]) => [(url: URL) => url.pathname === path, addLongRow(pick, extra)] as const);
+        for (const [match, handler] of longRowRoutes) await page.route(match, handler);
         await tab("tenant.settings.sections.privacy").click();
         const privacy = page.getByRole("tabpanel", {
           name: messages["tenant.settings.sections.privacy"],
@@ -470,22 +515,43 @@ export async function captureTenantDesign(
         expect(Math.abs(general.x - panel.x)).toBeLessThanOrEqual(1);
         expect(Math.abs(general.width - panel.width)).toBeLessThanOrEqual(1);
         await capture("tenant-settings-privacy", privacy);
-        // Each privacy table keeps a seeded row's status and actions on screen; at 390 px each row is a card.
-        for (const [name, title, rowText, actions, desktopSingleLine] of [
-          ["tenant-settings-privacy-holds", "tenant.privacy.holds.title", "Active customer dispute and evidence-preservation request", ["tenant.privacy.action.release"], ["td small > bdi"]],
-          ["tenant-settings-privacy-requests", "tenant.privacy.requests.title", "ABC1234567", ["tenant.privacy.action.inspect", "tenant.privacy.action.download"], ["td small > bdi", ".privacy-row-actions"]],
+        // Each privacy table keeps a seeded row's and the long row's status and actions on screen; at 390 px each row
+        // is a card. On desktop a readback stays on one line unless it is longer than its cap, and no capped cell
+        // overflows its cap.
+        for (const [name, title, rowText, actions, desktopSingleLine, capped] of [
+          ["tenant-settings-privacy-holds", "tenant.privacy.holds.title", "Active customer dispute and evidence-preservation request", ["tenant.privacy.action.release"], [], ["td small > bdi", ".privacy-safe-text"]],
+          ["tenant-settings-privacy-requests", "tenant.privacy.requests.title", "ABC1234567", ["tenant.privacy.action.inspect", "tenant.privacy.action.download"], [".privacy-row-actions"], ["td small > bdi"]],
         ] as const) {
           const section = privacy.locator("section.privacy-panel").filter({
             has: page.getByRole("heading", { name: messages[title], exact: true }),
           });
-          const row = section.getByRole("row").filter({ hasText: rowText });
-          await row.scrollIntoViewIfNeeded();
-          await expectTableKeyCellsOnScreen(page, testInfo, name, section.locator(".table-scroll"), [
-            row.locator(".status"),
-            ...actions.map((action) => row.getByRole("button", { name: messages[action], exact: true })),
-          ], [...desktopSingleLine]);
-          await capture(name, row);
+          const region = section.locator(".table-scroll");
+          const rows = [rowText, longReadback].map((text) => section.getByRole("row").filter({ hasText: text }));
+          for (const row of rows) {
+            await row.scrollIntoViewIfNeeded();
+            await expectTableKeyCellsOnScreen(page, testInfo, name, region, [
+              row.locator(".status"),
+              ...actions.map((action) => row.getByRole("button", { name: messages[action], exact: true })),
+            ], [...desktopSingleLine]);
+          }
+          if (testInfo.project.name === "desktop") {
+            await expectSingleLine(region.locator("tbody td small > bdi"), `${name} scope readback`, [longReadback]);
+            for (const selector of capped) await expectWithinCap(region.locator(selector), `${name} ${selector}`);
+          }
+          await capture(name, rows[1], [rows[0]]);
+          if (name === "tenant-settings-privacy-requests" && testInfo.project.name === "desktop") {
+            // At 820 px the requests table keeps its columns and scrolls inside its own region, never the page.
+            const size = page.viewportSize()!;
+            await page.setViewportSize({ width: 820, height: 1_180 });
+            expect(
+              await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+              `${name} page scrolls sideways at 820 px`,
+            ).toBeLessThanOrEqual(1);
+            await capture("tenant-settings-privacy-requests-narrow", rows[1], [rows[0]], "tablet-820");
+            await page.setViewportSize(size);
+          }
         }
+        for (const [match, handler] of longRowRoutes) await page.unroute(match, handler);
         await privacy
           .getByRole("button", { name: messages["tenant.privacy.action.createHold"] })
           .click();

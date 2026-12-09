@@ -56,6 +56,7 @@ const applicationCaptures = {
   "tenant-settings-privacy": tenantDesign,
   "tenant-settings-privacy-holds": tenantDesign,
   "tenant-settings-privacy-requests": tenantDesign,
+  "tenant-settings-privacy-requests-narrow": { ...tenantDesign, viewports: { desktop: "tablet-820" } },
   "tenant-privacy-hold-expiry": tenantDesign,
   "tenant-audit-export": tenantDesign,
   "tenant-groups": tenantDesign,
