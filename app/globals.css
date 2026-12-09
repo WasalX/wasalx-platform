@@ -6,8 +6,8 @@ body { font-family: var(--font-sans); font-size: var(--wx-font-size-3); }
 button, input, textarea, select { font: inherit; }
 /* One placeholder colour (WCAG 1.4.3): --subtle meets 4.5:1 on --surface and --surface-2 in both themes; opacity overrides the browser fade. */
 ::placeholder{color:var(--subtle);opacity:1}
-/* NativeDateField: a native date or time field's label, then its value in the page locale (DESIGN.md Inputs). Each form styles the label; the wrapper takes the label's place in the layout. */
-.native-date-field{display:flex;min-width:0;flex-direction:column;gap:var(--wx-space-1)}.native-date-value{color:var(--wx-color-text-muted);font-size:var(--wx-font-size-1);line-height:var(--wx-line-height-default);overflow-wrap:anywhere}
+/* NativeDateField: a native date or time field's label, then its help, then its value in the page locale (DESIGN.md Inputs). Each form styles the label; the wrapper takes the label's place in the layout. */
+.native-date-field{display:flex;min-width:0;flex-direction:column;gap:var(--wx-space-1)}.native-date-help{color:var(--wx-color-text-subtle);font-size:var(--wx-font-size-1);line-height:var(--wx-line-height-default)}.native-date-value{color:var(--wx-color-text-muted);font-size:var(--wx-font-size-1);line-height:var(--wx-line-height-default);overflow-wrap:anywhere}
 button { cursor: pointer; }
 button:disabled { cursor: wait; opacity: .6; }
 

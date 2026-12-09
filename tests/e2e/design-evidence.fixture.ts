@@ -13,13 +13,16 @@ const usesMono = (target: Locator) =>
   );
 
 // A native date field repeats its value once below it in the page locale, as its description (#1445, DESIGN.md Inputs).
-async function expectNativeDateValue(page: Page, field: Locator, locale: "en" | "ar") {
+// A field with help text is described by the help first, then the value line (#1480).
+async function expectNativeDateValue(page: Page, field: Locator, locale: "en" | "ar", help?: string) {
   const value = await field.inputValue();
   expect(value).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
   const line = formatNativeDateValue(value, "date", locale);
   expect(line).toMatch(locale === "ar" ? /[٠-٩]/u : /\d/u);
-  await expect(field).toHaveAccessibleDescription(line);
-  const shown = page.locator(`[id="${await field.getAttribute("aria-describedby")}"]`);
+  await expect(field).toHaveAccessibleDescription(help ? `${help} ${line}` : line);
+  const ids = (await field.getAttribute("aria-describedby"))!.split(" ");
+  expect(ids).toHaveLength(help ? 2 : 1);
+  const shown = page.locator(`[id="${ids.at(-1)}"]`);
   await expect(shown).toHaveText(line);
   return shown;
 }
@@ -431,18 +434,25 @@ export async function captureTenantDesign(
           .getByRole("button", { name: messages["tenant.privacy.action.createHold"] })
           .click();
         const hold = page.getByRole("dialog", { name: messages["tenant.privacy.holdDialog.title"], exact: true });
-        const expiry = hold.getByLabel(messages["tenant.privacy.holdDialog.optionalExpiry"]);
+        const expiryName = messages["tenant.privacy.holdDialog.optionalExpiry"];
+        const expiryHelp = messages["tenant.privacy.holdDialog.expiryHelp"];
+        const expiry = hold.getByLabel(expiryName, { exact: true });
+        // The field's name is its label alone; its help text is the description, not part of the name (#1480).
+        await expect(expiry).toHaveAccessibleName(expiryName);
         // An empty field shows only its own help text, never a placeholder date.
         await expect(expiry).toHaveValue("");
+        await expect(expiry).toHaveAccessibleDescription(expiryHelp);
         await expect(hold.locator(".native-date-value")).toHaveCount(0);
         await expiry.fill((await expiry.getAttribute("min"))!);
-        const expiryLine = await expectNativeDateValue(page, expiry, locale);
+        await expect(expiry).toHaveAccessibleName(expiryName);
+        const expiryLine = await expectNativeDateValue(page, expiry, locale, expiryHelp);
         // The input and its value line are both whole in the frame (ratio 1).
         await frameDateFields(expiryLine.locator(".."), [expiry, expiryLine]);
         await capture("tenant-privacy-hold-expiry", expiryLine, [expiry]);
         // Clearing the only change leaves a clean draft, so the dialog closes without a discard prompt.
         await expiry.fill("");
         await expect(hold.locator(".native-date-value")).toHaveCount(0);
+        await expect(expiry).toHaveAccessibleDescription(expiryHelp);
         await hold.getByRole("button", { name: messages["tenant.privacy.holdDialog.closeAria"], exact: true }).click();
         await expect(hold).toHaveCount(0);
         await tab("tenant.settings.sections.mailboxes").click();
