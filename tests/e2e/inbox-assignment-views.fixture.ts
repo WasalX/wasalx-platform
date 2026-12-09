@@ -3,6 +3,7 @@ import type { InboxTicket } from "../../lib/inbox-contract";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
+import { readStableLayout } from "../helpers/browser-readiness.mjs";
 
 // Issue 1490: agents and supervisors pick "Assigned to me" or "Unassigned". The server narrows the list,
 // the view stays in the URL (#1489), and the filter bar keeps its Arabic labels and right-to-left layout.
@@ -144,15 +145,17 @@ export function registerInboxAssignmentViewJourneys(
         (element) => getComputedStyle(element).direction,
       ),
     ).toBe(direction);
-    const fits = await filter(page).evaluate((element) => {
-      const pane = element.closest("aside")?.getBoundingClientRect();
-      const box = element.getBoundingClientRect();
-      return (
-        Boolean(pane) &&
-        box.left >= pane!.left - 0.5 &&
-        box.right <= pane!.right + 0.5
-      );
-    });
+    const fits = await readStableLayout(page, () =>
+      filter(page).evaluate((element) => {
+        const pane = element.closest("aside")?.getBoundingClientRect();
+        const box = element.getBoundingClientRect();
+        return (
+          Boolean(pane) &&
+          box.left >= pane!.left - 0.5 &&
+          box.right <= pane!.right + 0.5
+        );
+      }),
+    );
     expect(fits, "the view filter overflows the conversation list").toBe(true);
 
     await page.goBack();
