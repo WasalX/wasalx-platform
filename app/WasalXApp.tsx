@@ -1626,6 +1626,10 @@ function TenantWasalXApp({
             mutationHeaders={mutationHeaders}
             updated={reconcileConnection}
             close={() => navigate("connections")}
+            connectAgain={canConfigure ? () => {
+              navigate("connections");
+              setConnectionModal(true);
+            } : undefined}
           />
           </Suspense>
         )}

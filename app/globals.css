@@ -129,6 +129,8 @@ bdi{unicode-bidi:isolate}
 .connection-detail-error{display:flex;align-items:flex-start;gap:var(--wx-space-3);margin:var(--wx-space-6);padding:var(--wx-space-4);border:1px solid color-mix(in srgb,var(--danger) 32%,var(--border));border-radius:var(--wx-radius-panel);background:color-mix(in srgb,var(--danger) 6%,transparent)}
 .connection-detail-error>div{display:flex;flex-direction:column;align-items:flex-start;gap:var(--wx-space-2)}.connection-detail-error p{margin:0;color:var(--muted);font-size:var(--wx-font-size-1);line-height:1.5}
 .connection-detail-state{display:flex;align-items:flex-start;justify-content:space-between;gap:var(--wx-space-4);padding:var(--wx-space-4);border:1px solid var(--border);border-radius:var(--wx-radius-panel);background:var(--surface-2)}
+.connection-detail-next-action{flex:none;align-self:center;white-space:normal}
+@media(max-width:760px){.connection-detail-next-action{align-self:stretch}}
 .connection-detail-state h3{margin:var(--wx-space-3) 0 var(--wx-space-1);font-size:var(--wx-font-size-4);letter-spacing:-.02em}.connection-detail-state p{max-width:520px;margin:0;color:var(--muted);font-size:var(--wx-font-size-1);line-height:1.5}
 .connection-detail-section{border:1px solid var(--border);border-radius:var(--wx-radius-panel);background:var(--surface);overflow:hidden}
 .connection-detail-section .setting-row{gap:var(--wx-space-4)}

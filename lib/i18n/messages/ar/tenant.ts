@@ -2622,7 +2622,7 @@ export const arabicTenantMessages = {
     "يجهز WasalX اتصال واتساب الآمن. يستغرق ذلك عادةً لحظات.",
   "tenant.connection.guidance.provisioning.title": "جارٍ تجهيز الاتصال",
   "tenant.connection.guidance.revoked.body":
-    "تمت إزالة هذا التفويض. أنشئ اتصالًا جديدًا أو فوّضه لاستئناف الخدمة.",
+    "أُزيل تفويض هذا الاتصال. اربط الرقم مجددًا لاستئناف الخدمة.",
   "tenant.connection.guidance.revoked.title": "تم قطع الاتصال",
   "tenant.connection.guidance.working.body":
     "واتساب متصل وجاهز لمعالجة الرسائل.",
@@ -2709,9 +2709,15 @@ export const arabicTenantMessages = {
   "tenant.connection.lifecycle.state.working": "متصل",
   "tenant.connection.lifecycle.syncUnavailable":
     "تتوفر إعادة المحاولة بعد فشل التحديث التلقائي للمجموعات.",
+  "tenant.connection.next.connect": "الربط مجددًا",
+  "tenant.connection.next.start": "بدء الاتصال",
+  "tenant.connection.next.restart": "إعادة تشغيل الاتصال",
+  "tenant.connection.next.check": "التحقق من الحالة الآن",
+  "tenant.connection.next.authorize": "تفويض هذا الرقم",
+  "tenant.connection.next.metaAccess": "مراجعة الوصول إلى Meta",
+  "tenant.connection.lifecycle.unavailableReason":
+    "بعض الإجراءات غير متاحة عندما تكون حالة الاتصال {state}.",
   "tenant.connection.lifecycle.title": "عناصر التحكم في دورة الاتصال",
-  "tenant.connection.lifecycle.unavailable":
-    "الإجراء {action} غير متاح عندما تكون حالة الاتصال {state}.",
   "tenant.connection.loadingLatestState": "جارٍ تحميل أحدث حالة…",
   "tenant.connection.loadingState": "جارٍ تحميل حالة الاتصال",
   "tenant.connection.loadingStateBody":
