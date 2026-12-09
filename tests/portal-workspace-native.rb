@@ -216,6 +216,41 @@ begin
     assert.call(call.call('LIST', { limit: 101 }).first == 400, 'Inbox list exceeded its maximum page size')
   end
 
+  check.call('signed-inbox-assignment-views-stay-in-team') do
+    owner = members.fetch('owner')
+    agent = members.fetch('agent')
+    mine = make_ticket.call(group, 'assigned-agent', false)
+    theirs = make_ticket.call(group, 'assigned-owner', false)
+    unowned = make_ticket.call(group, 'unassigned', false)
+    UserInfo.with_user_id(1) do
+      mine.update!(owner_id: agent.user_id)
+      theirs.update!(owner_id: owner.user_id)
+    end
+    view = lambda do |member, assignee, extra = {}|
+      status, page = call.call('LIST', { limit: 100, state: 'open', assignee: assignee }.merge(extra), member)
+      assert.call(status == 200, "Inbox #{assignee} view returned HTTP #{status}")
+      page
+    end
+    ids = ->(page) { page.fetch('items').map { |row| row.fetch('id') } }
+    agent_mine = ids.call(view.call(agent, 'me'))
+    assert.call(agent_mine.include?(mine.id.to_s) && !agent_mine.include?(theirs.id.to_s) &&
+      !agent_mine.include?(unowned.id.to_s), 'Assigned to me listed another queue')
+    owner_mine = ids.call(view.call(owner, 'me'))
+    assert.call(owner_mine.include?(theirs.id.to_s) && !owner_mine.include?(mine.id.to_s), 'Assigned to me ignored the actor')
+    unassigned = view.call(agent, 'none')
+    assert.call(ids.call(unassigned).include?(unowned.id.to_s) && !ids.call(unassigned).include?(hidden.id.to_s) &&
+      (ids.call(unassigned) & [mine.id.to_s, theirs.id.to_s]).empty? &&
+      unassigned.fetch('items').all? { |row| row.fetch('owner_id') == '1' }, 'Unassigned listed owned or foreign tickets')
+    first = view.call(agent, 'none', limit: 1)
+    assert.call(first.fetch('items').length == 1 && first['next_cursor'], 'Unassigned view did not page')
+    rest = view.call(agent, 'none', before: first.fetch('next_cursor'))
+    assert.call(rest.fetch('items').all? { |row| row.fetch('owner_id') == '1' && row.fetch('id').to_i < first['next_cursor'].to_i },
+      'Unassigned paging left the view')
+    ['anyone', 'ME', '1', nil, 1].each do |value|
+      assert.call(call.call('LIST', { limit: 1, assignee: value }).first == 400, "Unknown assignee view #{value.inspect} was accepted")
+    end
+  end
+
   check.call('signed-inbox-read-reply-and-media-deny-other-teams') do
     hidden_article = UserInfo.with_user_id(customer.id) do
       Ticket::Article.create!(ticket: hidden, sender: customer_sender, type: note_type, internal: false,

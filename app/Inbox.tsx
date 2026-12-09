@@ -14,8 +14,12 @@ import { parseInboxPending, parseInboxCreatePending, inboxDraftStorageKey, parse
 import { isCurrentUrlView, normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
 // The list filter and search live in the URL (`filter`, `q`) like Team, Settings and Audit; "open" is the default and stays out of it.
-const INBOX_FILTERS = ["open", "closed", "all"] as const;
+// "mine" and "unassigned" are open work queues the server narrows by assignee inside the operator's own teams (#1490).
+const INBOX_FILTERS = ["open", "mine", "unassigned", "closed", "all"] as const;
 type InboxFilter = typeof INBOX_FILTERS[number];
+const INBOX_FILTER_INPUT: Record<InboxFilter, { state?: "open" | "closed"; assignee?: "me" | "none" }> = {
+  open: { state: "open" }, mine: { state: "open", assignee: "me" }, unassigned: { state: "open", assignee: "none" }, closed: { state: "closed" }, all: {},
+};
 const INBOX_QUERY_LENGTH = 160;
 
 type Intent = { operation: "REPLY" | "UPDATE"; input: Record<string, unknown>; draftKey?: string };
@@ -160,7 +164,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     const current = () => !signal?.aborted && listFence.current.isCurrent(execution) && activeListContext.current === listContext;
     try {
     const page = await request<InboxPage<InboxTicket>>("LIST",
-      { limit: 50, ...(query.trim() ? { query: query.trim() } : {}), ...(filter !== "all" ? { state: filter } : {}), ...(before ? { before } : {}) }, signal);
+      { limit: 50, ...(query.trim() ? { query: query.trim() } : {}), ...INBOX_FILTER_INPUT[filter], ...(before ? { before } : {}) }, signal);
     if (!current()) return;
     const exact = !before && selectedNumber && !page.items.some(row => row.number === selectedNumber)
       ? (await request<InboxPage<InboxTicket>>("LIST", { ticket_number: selectedNumber, limit: 1 }, signal)).items : [];
@@ -528,7 +532,8 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
           {canWrite && denied ? <small id="inbox-new-ticket-unavailable" className={styles.notice}>{newTicketAccessNote}</small> : null}
           <label htmlFor="inbox-search">{t("inbox.search")}<input ref={listHeading} id="inbox-search" type="search" maxLength={INBOX_QUERY_LENGTH} value={query} onChange={event => changeQuery(event.target.value)} /></label>
           <label htmlFor="inbox-filter">{t("inbox.filter")}<select id="inbox-filter" value={filter} onChange={event => changeFilter(event.target.value)}>
-            <option value="open">{t("inbox.open")}</option><option value="closed">{t("inbox.closed")}</option><option value="all">{t("inbox.all")}</option>
+            <option value="open">{t("inbox.open")}</option><option value="mine">{t("inbox.assignedToMe")}</option>
+            <option value="unassigned">{t("inbox.unassigned")}</option><option value="closed">{t("inbox.closed")}</option><option value="all">{t("inbox.all")}</option>
           </select></label>
         </div>
         {loading ? <p className={styles.empty} aria-busy="true">{t("inbox.loading")}</p> :

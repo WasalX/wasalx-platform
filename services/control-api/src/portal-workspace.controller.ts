@@ -25,6 +25,8 @@ const READS = new Set(["PRIVACY_TARGET", "CHECK", "LIST", "SHOW", "ARTICLES", "A
 const WRITES = new Set(["IDENTITY_INITIALIZE", "IDENTITY_PREPARE", "IDENTITY_GRANT", "IDENTITY_BIND", "IDENTITY_COMPLETE", "REPLY", "UPDATE", "CREATE_TICKET", "REMOVE_UPLOAD", "GROUP_REMOVE_UPLOAD", "GROUP_READ", "GROUP_SEND", "GROUP_REACTION", "GROUP_CREATE_TICKET",
   "GROUP_LINK_TICKET", "GROUP_REPAIR_TICKET_LINK", "TEAM_CREATE", "TEAM_SAVE", "TEAM_GRANT_SAVE",
   "MAILBOX_CREATE", "MAILBOX_SAVE", "MAILBOX_VERIFY_START", "MAILBOX_VERIFY_RECHECK", "MAILBOX_ACTIVATE", "MAILBOX_PAUSE", "MAILBOX_SIGNATURE_SAVE"]);
+// Inbox assignment views (#1490) narrow the caller's own team scope; any other value fails before delegation.
+const INBOX_ASSIGNEE_VIEWS = new Set(["me", "none"]);
 function writesWorkspace(body: WorkspaceRequest) {
   return body.operation === "IDENTITY_RECEIPT" && body.input.action === "CANCEL_IF_UNADMITTED" || WRITES.has(body.operation) || ["RECEIPT", "CREATE_RECEIPT", "GROUP_RECEIPT", "GROUP_TICKET_RECEIPT"].includes(body.operation) && body.input.action !== "LOOKUP"
     || ["TEAM_RECEIPT", "MAILBOX_RECEIPT"].includes(body.operation) && body.input.cancel_if_missing === true;
@@ -64,6 +66,10 @@ export class PortalWorkspaceController {
 
   private async run(request: AuthenticatedRequest, body: WorkspaceRequest) {
     if (writesWorkspace(body) && !can(request.principal.role, "ticket:write")) throw new ForbiddenException("Workspace access is unavailable");
+    if (body.operation === "LIST" && Object.hasOwn(body.input, "assignee")) {
+      if (!can(request.principal.role, "ticket:read")) throw new ForbiddenException("Workspace access is unavailable");
+      if (typeof body.input.assignee !== "string" || !INBOX_ASSIGNEE_VIEWS.has(body.input.assignee)) throw new BadRequestException("Invalid workspace request");
+    }
     if (body.operation.startsWith("TEAM_")) {
       if (!can(request.principal.role, writesWorkspace(body) ? "team:write" : "team:read")) throw new ForbiddenException("Team administration is unavailable");
       if (writesWorkspace(body)) await this.database.withTenant(request.principal.tenantId,

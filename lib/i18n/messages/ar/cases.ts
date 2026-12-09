@@ -77,10 +77,11 @@ export const arabicCaseMessages = {
   "inbox.groupConversations": "محادثات المجموعات",
   "inbox.description": "تابع الطلبات ورد عليها واحتفظ بكل محادثة مع فريقها.",
   "inbox.search": "البحث في المحادثات",
-  "inbox.filter": "الحالة",
+  "inbox.filter": "العرض",
   "inbox.open": "مفتوحة",
   "inbox.closed": "مغلقة",
   "inbox.all": "كل المحادثات",
+  "inbox.assignedToMe": "المسندة إليّ",
   "inbox.loading": "جارٍ تحميل المحادثات…",
   "inbox.failed": "تعذّر تحميل مساحة المحادثات. تحقق من اتصالك وحاول مرة أخرى.",
   "inbox.accessDenied":

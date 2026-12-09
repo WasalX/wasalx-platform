@@ -79,10 +79,11 @@ export const englishCaseMessages = {
   "inbox.description":
     "Read requests, reply, and keep every conversation with its team.",
   "inbox.search": "Search conversations",
-  "inbox.filter": "Status",
+  "inbox.filter": "View",
   "inbox.open": "Open",
   "inbox.closed": "Closed",
   "inbox.all": "All conversations",
+  "inbox.assignedToMe": "Assigned to me",
   "inbox.loading": "Loading conversations...",
   "inbox.failed":
     "The conversation workspace could not be loaded. Check your connection and try again.",
