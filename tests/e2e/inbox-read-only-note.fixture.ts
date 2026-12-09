@@ -37,11 +37,15 @@ async function installReadOnlyInbox(page: Page) {
       operation: string;
       input?: Record<string, unknown>;
     };
-    if (operation === "CHECK") return route.fulfill({ json: { allowed: true } });
+    if (operation === "CHECK")
+      return route.fulfill({ json: { allowed: true } });
     if (operation === "LIST")
       return route.fulfill({
         json: {
-          items: !input.ticket_number || input.ticket_number === ticket.number ? [ticket] : [],
+          items:
+            !input.ticket_number || input.ticket_number === ticket.number
+              ? [ticket]
+              : [],
           next_cursor: null,
         },
       });
@@ -67,22 +71,25 @@ async function installReadOnlyInbox(page: Page) {
     if (operation === "ARTICLES")
       return route.fulfill({
         json: {
-          items: [{
-            id: "1",
-            body,
-            body_complete: true,
-            body_sha256: createHash("sha256").update(body).digest("hex"),
-            total_characters: body.length,
-            internal: false,
-            author: "Synthetic customer",
-            sender: "Customer",
-            created_at: ticket.updated_at,
-            attachments: [],
-          }],
+          items: [
+            {
+              id: "1",
+              body,
+              body_complete: true,
+              body_sha256: createHash("sha256").update(body).digest("hex"),
+              total_characters: body.length,
+              internal: false,
+              author: "Synthetic customer",
+              sender: "Customer",
+              created_at: ticket.updated_at,
+              attachments: [],
+            },
+          ],
           next_cursor: null,
         },
       });
-    if (["UPDATE", "REPLY", "UPLOAD"].includes(operation)) writes.push(operation);
+    if (["UPDATE", "REPLY", "UPLOAD"].includes(operation))
+      writes.push(operation);
     return route.fallback();
   });
   return writes;
@@ -110,13 +117,22 @@ export function registerInboxReadOnlyNoteJourneys(
       await page.unrouteAll({ behavior: "wait" });
     });
 
-    test(`${locale} read-only conversation explains its disabled fields above them for ${role}`, async ({ page }, testInfo) => {
+    test(`${locale} read-only conversation explains its disabled fields above them for ${role}`, async ({
+      page,
+    }, testInfo) => {
       expect(expected).toBe(copy[locale]);
       const writes = await installReadOnlyInbox(page);
       await open(page, "inbox");
-      await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+      await expect(page.locator("html")).toHaveAttribute(
+        "dir",
+        locale === "ar" ? "rtl" : "ltr",
+      );
       await page.getByRole("button").filter({ hasText: ticket.title }).click();
-      const heading = page.getByRole("heading", { level: 2, name: ticket.title, exact: true });
+      const heading = page.getByRole("heading", {
+        level: 2,
+        name: ticket.title,
+        exact: true,
+      });
       await expect(heading).toBeVisible();
       await expect(page.locator(`[data-article-id="1"]`)).toContainText(body);
 
@@ -127,14 +143,22 @@ export function registerInboxReadOnlyNoteJourneys(
       await expect(page.getByText(expected, { exact: true })).toHaveCount(1);
       await expect(page.locator("#inbox-message")).toHaveCount(0);
 
-      const fields = ["#inbox-team", "#inbox-owner", "#inbox-state"].map((id) => page.locator(id));
+      const fields = ["#inbox-team", "#inbox-owner", "#inbox-state"].map((id) =>
+        page.locator(id),
+      );
       for (const field of fields) {
         await expect(field).toBeDisabled();
-        await expect(field).toHaveAttribute("aria-describedby", "inbox-read-only-note");
+        await expect(field).toHaveAttribute(
+          "aria-describedby",
+          "inbox-read-only-note",
+        );
         await expect(field).toHaveAccessibleDescription(expected);
       }
 
-      const teamAccess = note.locator("xpath=..").getByRole("button", { name: t("tenant.actions.openTeamAccess"), exact: true });
+      const teamAccess = note.locator("xpath=..").getByRole("button", {
+        name: t("tenant.actions.openTeamAccess"),
+        exact: true,
+      });
       await expect(teamAccess).toHaveCount(canManageTeam ? 1 : 0);
 
       // The note is the first element under the conversation header and sits above every disabled field.
@@ -148,36 +172,58 @@ export function registerInboxReadOnlyNoteJourneys(
             headerBottom: Math.round(rect(header).bottom),
             noteTop: Math.round(rect(box).top),
             noteBottom: Math.round(rect(box).bottom),
-            fieldTops: ["inbox-team", "inbox-owner", "inbox-state"].map((id) => Math.round(rect(document.getElementById(id)!).top)),
+            fieldTops: ["inbox-team", "inbox-owner", "inbox-state"].map((id) =>
+              Math.round(rect(document.getElementById(id)!).top),
+            ),
           };
         }),
       );
       expect(layout.follows).toBe("HEADER");
       expect(layout.noteTop).toBeGreaterThanOrEqual(layout.headerBottom - 1);
-      for (const top of layout.fieldTops) expect(layout.noteBottom).toBeLessThanOrEqual(top);
+      for (const top of layout.fieldTops)
+        expect(layout.noteBottom).toBeLessThanOrEqual(top);
 
       const appShell = page.locator('[data-application-ready="true"]');
       const pane = heading.locator("xpath=ancestor::*[@aria-busy][1]");
       for (const theme of ["dark", "light"] as const) {
-        if (theme === "light") await page.getByRole("button", { name: t("tenant.theme.switchLight"), exact: true }).click();
+        if (theme === "light")
+          await page
+            .getByRole("button", {
+              name: t("tenant.theme.switchLight"),
+              exact: true,
+            })
+            .click();
         await expect(appShell).toHaveClass(`theme-${theme}`);
         // WCAG 1.4.3: the note text keeps 4.5:1 on its own opaque surface in each theme.
         const contrast = await note.evaluate((element) => {
-          const channels = (value: string) => value.match(/[\d.]+/gu)!.slice(0, 4).map(Number);
+          const channels = (value: string) =>
+            value
+              .match(/[\d.]+/gu)!
+              .slice(0, 4)
+              .map(Number);
           const luminance = (value: string) => {
-            const [r, g, b] = channels(value).slice(0, 3).map((channel) => {
-              const c = channel / 255;
-              return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-            });
+            const [r, g, b] = channels(value)
+              .slice(0, 3)
+              .map((channel) => {
+                const c = channel / 255;
+                return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+              });
             return 0.2126 * r + 0.7152 * g + 0.0722 * b;
           };
           const fill = getComputedStyle(element.parentElement!).backgroundColor;
-          if ((channels(fill)[3] ?? 1) !== 1) throw new Error(`The note surface is not opaque: ${fill}`);
-          const [light, dark] = [luminance(getComputedStyle(element).color), luminance(fill)].sort((a, b) => b - a);
+          if ((channels(fill)[3] ?? 1) !== 1)
+            throw new Error(`The note surface is not opaque: ${fill}`);
+          const [light, dark] = [
+            luminance(getComputedStyle(element).color),
+            luminance(fill),
+          ].sort((a, b) => b - a);
           return (light + 0.05) / (dark + 0.05);
         });
         expect(contrast).toBeGreaterThanOrEqual(4.5);
-        await testInfo.attach(`inbox-read-only-${locale}-${theme}-${role}`, { body: await pane.screenshot(), contentType: "image/png" });
+        await testInfo.attach(`inbox-read-only-${locale}-${theme}-${role}`, {
+          body: await pane.screenshot(),
+          contentType: "image/png",
+        });
       }
       expect(writes).toEqual([]);
     });
