@@ -85,7 +85,11 @@
         choices.forEach(({ button, option, code }) => {
           const selected = option.value === control.value;
           button.setAttribute('aria-pressed', String(selected));
-          if (isLanguage && selected) toggle.textContent = code === 'ar' ? 'Ar' : 'En';
+          if (!isLanguage || !selected) return;
+          const short = code === 'ar' ? 'Ar' : 'En';
+          toggle.textContent = short;
+          // WCAG 2.5.3: the spoken name starts with the visible code, then names the menu.
+          toggle.setAttribute('aria-label', `${short}, ${control.title}`);
         });
       }
       update();
