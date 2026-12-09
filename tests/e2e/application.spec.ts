@@ -42,6 +42,7 @@ import { registerSliceSixJourneys } from "./slice-six.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import { registerDialogFocusJourneys } from "./dialog-focus.fixture";
+import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -2135,5 +2136,8 @@ registerSliceFourTabletJourneys("en", role, open, (page, path) =>
 registerUrlStateJourneys("en", role, open);
 registerSettingsControlJourneys("en", role, open);
 registerDialogFocusJourneys("en", role, open, (page, path) =>
+  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+);
+registerConnectionNotFoundJourneys("en", role, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );

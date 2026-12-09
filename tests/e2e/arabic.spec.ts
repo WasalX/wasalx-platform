@@ -42,6 +42,7 @@ import { registerSliceSixJourneys } from "./slice-six.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import { registerDialogFocusJourneys } from "./dialog-focus.fixture";
+import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -512,5 +513,8 @@ registerSliceFourTabletJourneys("ar", role, open, (page, path, status) =>
 registerUrlStateJourneys("ar", role, open);
 registerSettingsControlJourneys("ar", role, open);
 registerDialogFocusJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);
+registerConnectionNotFoundJourneys("ar", role, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
