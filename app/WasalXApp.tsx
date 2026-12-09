@@ -198,14 +198,15 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
   if (nextView === "overview") url.searchParams.delete("view");
   else url.searchParams.set("view", nextView);
   for (const key of NAVIGATION_TARGET_KEYS) url.searchParams.delete(key);
+  // Within the Inbox, its own filter and search (`filter`, `q`) stay while a conversation opens or closes.
   if (currentView !== nextView) {
     for (const key of ["tab", "filter", "q"]) url.searchParams.delete(key);
-  } else {
+  } else if (nextView !== "inbox") {
     if (nextView !== "automation" && nextView !== "settings" && nextView !== "team") url.searchParams.delete("tab");
-    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "inbox") {
+    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit") {
       url.searchParams.delete("filter");
     }
-    if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team" && nextView !== "inbox") url.searchParams.delete("q");
+    if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team") url.searchParams.delete("q");
   }
   if (nextView === "settings" && target.tab) url.searchParams.set("tab", target.tab);
   if (nextView === "connections" && target.connection) url.searchParams.set("connection", target.connection);
