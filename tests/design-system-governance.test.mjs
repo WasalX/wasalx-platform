@@ -1118,3 +1118,63 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
     assert.ok(cssRules(await read(sheet)).some((rule) => rule.selectors.includes(`.${name} tbody tr`) && /grid-template-areas:/u.test(rule.body)), `${sheet} places the ${name} cells on the phone card`);
   }
 });
+
+test("every native date or time field in app/ shows its value once in the page locale (#1445)", async () => {
+  const { formatNativeDateValue } = await import("../lib/i18n/format.ts");
+  const { languageTag } = await import("../lib/i18n/locales.ts");
+  // The value is the wall clock the operator chose, whatever the runtime's zone: format it in UTC, never shifted.
+  for (const locale of ["en", "ar"]) {
+    const intl = (options, instant) => new Intl.DateTimeFormat(languageTag(locale), { ...options, timeZone: "UTC" }).format(instant);
+    assert.equal(formatNativeDateValue("2026-11-01T23:30", "datetime-local", locale), intl({ dateStyle: "medium", timeStyle: "short" }, Date.UTC(2026, 10, 1, 23, 30)));
+    assert.equal(formatNativeDateValue("2026-11-01T23:30:15", "datetime-local", locale), intl({ dateStyle: "medium", timeStyle: "short" }, Date.UTC(2026, 10, 1, 23, 30)));
+    assert.equal(formatNativeDateValue("2026-12-31", "date", locale), intl({ dateStyle: "medium" }, Date.UTC(2026, 11, 31)));
+    assert.equal(formatNativeDateValue("07:05", "time", locale), intl({ timeStyle: "short" }, Date.UTC(1970, 0, 1, 7, 5)));
+    // An empty or incomplete field has no line rather than a placeholder date.
+    for (const [value, type] of [["", "date"], ["", "datetime-local"], ["", "time"], ["2026-13-01", "date"], ["2026-11-01T", "datetime-local"]]) {
+      assert.equal(formatNativeDateValue(value, type, locale), "", `${type} ${JSON.stringify(value)} shows no line`);
+    }
+  }
+  assert.match(formatNativeDateValue("2026-12-31", "date", "ar"), /^[^0-9]*٣١[^0-9]*٢٠٢٦[^0-9]*$/u, "Arabic shows Arabic digits");
+  assert.match(formatNativeDateValue("2026-12-31", "date", "en"), /31.*2026/u);
+
+  // The shared field renders the line after its label, so it describes the field without joining its name.
+  const shared = await read("app/tenant-ui.tsx");
+  const component = shared.slice(shared.indexOf("export function NativeDateField("), shared.indexOf("export function WideTable("));
+  assert.match(component, /formatNativeDateValue\(value \?\? own, props\.type, locale\)/u, "NativeDateField formats the field's current value");
+  assert.match(component, /<label>\{label\}<input \{\.\.\.props\}.*? aria-describedby=\{shown \? id : undefined\}.*?\/>\{children\}<\/label>\s*\{shown \? <small id=\{id\} className="native-date-value">\{shown\}<\/small> : null\}/u,
+    "the value line follows the label, outside it, and is the input's description");
+  const globals = await read("app/globals.css");
+  assert.match(globals, /^\.native-date-field\{display:flex;min-width:0;flex-direction:column;gap:var\(--wx-space-1\)\}$/mu, "the wrapper stacks the label and its value line");
+  assert.match(globals, /^\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-1\);/mu, "the value line is muted 12 px help text");
+  assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it/u, "DESIGN.md Inputs states the rule");
+
+  // No raw native date or time <input> anywhere in app/: each one goes through NativeDateField.
+  const nativeTypes = new Set(["date", "datetime-local", "time"]);
+  const violations = [];
+  const users = new Set();
+  const files = (await readdir(new URL("app/", root), { recursive: true })).filter((path) => path.endsWith(".tsx"));
+  assert.ok(files.length > 50, "scans every app/ component");
+  for (const path of files) {
+    const source = await readFile(new URL(`app/${path}`, root), "utf8");
+    const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const visit = (node) => {
+      if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node))) {
+        const tag = node.tagName.getText(file);
+        const type = node.attributes.properties.find((attribute) => ts.isJsxAttribute(attribute) && attribute.name.getText(file) === "type");
+        const literals = [];
+        const collect = (child) => { if (ts.isStringLiteralLike(child)) literals.push(child.text); ts.forEachChild(child, collect); };
+        if (type?.initializer) collect(type.initializer);
+        if (tag === "NativeDateField") users.add(`app/${path}`);
+        else if (tag === "input" && literals.some((literal) => nativeTypes.has(literal))) {
+          violations.push(`app/${path}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  assert.deepEqual(violations, [], "a native date or time field uses NativeDateField so its value shows in the page locale");
+  for (const site of ["app/MetaCostUsage.tsx", "app/Audit.tsx", "app/TenantSettings.tsx", "app/platform/PlatformConsole.tsx"]) {
+    assert.ok(users.has(site), `${site} uses NativeDateField`);
+  }
+});
