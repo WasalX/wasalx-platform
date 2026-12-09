@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { formatPastRelativeTime } from "../../lib/i18n/format.ts";
 import type { Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages";
@@ -16,12 +17,16 @@ export function registerCaseWorkspaceHealthJourneys(
   open: (page: Page, view: string) => Promise<void>,
 ) {
   if (role !== "tenant_admin") return;
-  const t = createTranslator(getMessages(locale) as Readonly<Record<string, string>>);
+  const t = createTranslator(
+    getMessages(locale) as Readonly<Record<string, string>>,
+  );
   const now = Date.parse("2026-12-09T12:00:00.000Z");
   const lastHealthyAt = new Date(now - 6 * 3_600_000).toISOString();
 
   for (const theme of ["dark", "light"] as const) {
-    test(`Overview shows the case workspace as verified at setup, not Working, in ${theme}`, async ({ page }) => {
+    test(`Overview shows the case workspace as verified at setup, not Working, in ${theme}`, async ({
+      page,
+    }) => {
       await page.clock.setFixedTime(now);
       let state = "WORKING";
       await page.route("**/api/dashboard", async (route) => {
@@ -35,18 +40,31 @@ export function registerCaseWorkspaceHealthJourneys(
       });
       await open(page, "overview");
       if (theme === "light") {
-        await page.getByRole("button", { name: t("tenant.theme.switchLight"), exact: true }).click();
+        await page
+          .getByRole("button", {
+            name: t("tenant.theme.switchLight"),
+            exact: true,
+          })
+          .click();
       }
       const application = page.locator('[data-application-ready="true"]');
       await expect(application).toHaveCSS("color-scheme", theme);
-      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
 
-      const row = page
-        .locator("#system-health .health-row")
-        .filter({ has: page.getByText(t("tenant.health.caseWorkspace"), { exact: true }) });
+      const row = page.locator("#system-health .health-row").filter({
+        has: page.getByText(t("tenant.health.caseWorkspace"), {
+          exact: true,
+        }),
+      });
       const age = formatPastRelativeTime(lastHealthyAt, locale, now);
-      await expect(row.locator("small")).toHaveText(`${t("tenant.health.verifiedAtSetup")} · ${age}`);
-      await expect(row.locator(`time[datetime="${lastHealthyAt}"]`)).toHaveText(age);
+      await expect(row.locator("small")).toHaveText(
+        `${t("tenant.health.verifiedAtSetup")} · ${age}`,
+      );
+      await expect(row.locator(`time[datetime="${lastHealthyAt}"]`)).toHaveText(
+        age,
+      );
       // The text carries the meaning; no Working value and no check mark (WCAG 1.4.1).
       await expect(row).not.toContainText(t("tenant.status.working"));
       await expect(row.locator("strong")).toHaveCount(0);
@@ -56,26 +74,38 @@ export function registerCaseWorkspaceHealthJourneys(
       await expectTokenColor(icon, "borderTopColor", "--border");
 
       // The dot sits at the inline start: left in English, right in Arabic.
-      const [iconBox, nameBox] = await Promise.all([
-        icon.boundingBox(),
-        row.getByText(t("tenant.health.caseWorkspace"), { exact: true }).boundingBox(),
-      ]);
-      expect(iconBox && nameBox).toBeTruthy();
-      if (locale === "ar") expect(iconBox!.x).toBeGreaterThan(nameBox!.x + nameBox!.width - 1);
-      else expect(iconBox!.x + iconBox!.width).toBeLessThan(nameBox!.x + 1);
+      const iconBox = (await readyBoundingBox(icon))!;
+      const nameBox = (await readyBoundingBox(
+        row.getByText(t("tenant.health.caseWorkspace"), { exact: true }),
+      ))!;
+      if (locale === "ar")
+        expect(iconBox.x).toBeGreaterThan(nameBox.x + nameBox.width - 1);
+      else expect(iconBox.x + iconBox.width).toBeLessThan(nameBox.x + 1);
       // The row fits its panel at every width, 390 px included.
-      expect(await row.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
-      const detail = await row.locator("small").boundingBox();
-      const rowBox = await row.boundingBox();
-      expect(detail!.x).toBeGreaterThanOrEqual(rowBox!.x - 1);
-      expect(detail!.x + detail!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width + 1);
+      expect(
+        await row.evaluate(
+          (element) => element.scrollWidth - element.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(1);
+      const detail = (await readyBoundingBox(row.locator("small")))!;
+      const rowBox = (await readyBoundingBox(row))!;
+      expect(detail.x).toBeGreaterThanOrEqual(rowBox.x - 1);
+      expect(detail.x + detail.width).toBeLessThanOrEqual(
+        rowBox.x + rowBox.width + 1,
+      );
 
       // A real failure still reads "Needs attention" with the warning mark.
       state = "FAILED";
-      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      await expect(row.locator("strong")).toHaveText(t("tenant.status.needsAttention"));
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await expect(row.locator("strong")).toHaveText(
+        t("tenant.status.needsAttention"),
+      );
       await expect(row.locator(".health-icon.warn")).toHaveText("!");
-      await expect(row.locator("small")).toHaveText(`${t("tenant.health.lastHealthy")} ${age}`);
+      await expect(row.locator("small")).toHaveText(
+        `${t("tenant.health.lastHealthy")} ${age}`,
+      );
     });
   }
 }
