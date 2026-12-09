@@ -393,6 +393,8 @@ export function registerConnectionListJourneys(
       .getByRole("navigation", {
         name: messages["tenant.navigation.primary"],
         exact: true,
+        // Phones keep the sidebar behind the Menu button.
+        includeHidden: true,
       })
       .locator('a[href="/app?view=connections"]');
     await expect(connectionsLink.locator("em")).toHaveCount(1);
