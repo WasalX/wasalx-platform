@@ -2,6 +2,8 @@ import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type Locator, type Page, type Route, type TestInfo } from "@playwright/test";
 import { formatNativeDateValue } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages";
+import { listPageResponse } from "../../lib/list-page.ts";
+import { LIST_CURSOR_HEADER } from "../../packages/core/src/list-page.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { frameDateFields } from "./native-date-frame";
 import { captureViewport } from "./viewport-capture";
@@ -66,8 +68,9 @@ async function expectSingleLine(target: Locator, label: string, wraps: string[] 
   expect(await wrappedText(target), `${label} wraps`).toEqual(wraps);
 }
 
-// Each capped free-text cell `target` matches has a width cap and keeps its text inside it (no ink past its box).
-export async function expectWithinCap(target: Locator, label: string) {
+// Tenant free text in a table cell keeps its ink inside its box. On desktop the cell has a width cap; on a 390 px
+// card it has none and wraps across the card instead (DESIGN.md "Tables").
+export async function expectFreeTextCells(testInfo: TestInfo, target: Locator, label: string) {
   expect(await target.count(), `${label} matches no element`).toBeGreaterThan(0);
   for (const cell of await target.evaluateAll((elements) =>
     elements.map((element) => ({
@@ -75,9 +78,28 @@ export async function expectWithinCap(target: Locator, label: string) {
       overflow: element.scrollWidth - element.clientWidth,
     })),
   )) {
-    expect(cell.cap, `${label} has a width cap`).not.toBe("none");
-    expect(cell.overflow, `${label} overflows its cap`).toBeLessThanOrEqual(1);
+    if (testInfo.project.name === "desktop") expect(cell.cap, `${label} has a width cap`).not.toBe("none");
+    if (testInfo.project.name === "mobile-390") expect(cell.cap, `${label} is capped on a card`).toBe("none");
+    expect(cell.overflow, `${label} overflows its box`).toBeLessThanOrEqual(1);
   }
+}
+
+// Stubs a list endpoint from the page it really returns, read and rebuilt with the app's own paging contract (a bare
+// JSON array, with the next cursor in a header), so the stub cannot drift from the shape the app reads.
+async function fulfillListPage(route: Route, change: (items: Record<string, unknown>[]) => void) {
+  const response = await route.fetch();
+  if (!response.ok()) return route.fulfill({ response });
+  const items = (await response.json()) as Record<string, unknown>[];
+  change(items);
+  const page = listPageResponse({
+    items,
+    next_cursor: response.headers()[LIST_CURSOR_HEADER.toLowerCase()] ?? null,
+  });
+  await route.fulfill({
+    status: response.status(),
+    headers: Object.fromEntries(page.headers),
+    body: await page.text(),
+  });
 }
 
 // Before a table capture: each key cell (status, primary value, row actions) is wholly on screen, every relative
@@ -481,18 +503,17 @@ export async function captureTenantDesign(
         const addLongRow = (pick: (row: Record<string, unknown>) => boolean, extra: Record<string, unknown>) =>
           async (route: Route) => {
             if (route.request().method() !== "GET") return route.fallback();
-            const response = await route.fetch();
-            const body = (await response.json()) as { items: Record<string, unknown>[] };
-            const index = body.items.findIndex(pick);
-            if (index >= 0)
-              body.items.splice(index + 1, 0, {
-                ...body.items[index],
-                id: `${String(body.items[index].id)}-long`,
-                scope_type: "REFERENCE",
-                scope_value: longReadback,
-                ...extra,
-              });
-            await route.fulfill({ response, json: body });
+            await fulfillListPage(route, (items) => {
+              const index = items.findIndex(pick);
+              if (index >= 0)
+                items.splice(index + 1, 0, {
+                  ...items[index],
+                  id: `${String(items[index].id)}-long`,
+                  scope_type: "REFERENCE",
+                  scope_value: longReadback,
+                  ...extra,
+                });
+            });
           };
         const longRowRoutes = longRows.map(([path, pick, extra]) => [(url: URL) => url.pathname === path, addLongRow(pick, extra)] as const);
         for (const [match, handler] of longRowRoutes) await page.route(match, handler);
@@ -516,8 +537,8 @@ export async function captureTenantDesign(
         expect(Math.abs(general.width - panel.width)).toBeLessThanOrEqual(1);
         await capture("tenant-settings-privacy", privacy);
         // Each privacy table keeps a seeded row's and the long row's status and actions on screen; at 390 px each row
-        // is a card. On desktop a readback stays on one line unless it is longer than its cap, and no capped cell
-        // overflows its cap.
+        // is a card. On desktop a readback stays on one line unless it is longer than its cap; free-text cells are
+        // capped on desktop, uncapped on a 390 px card, and never overflow their box.
         for (const [name, title, rowText, actions, desktopSingleLine, capped] of [
           ["tenant-settings-privacy-holds", "tenant.privacy.holds.title", "Active customer dispute and evidence-preservation request", ["tenant.privacy.action.release"], [], ["td small > bdi", ".privacy-safe-text"]],
           ["tenant-settings-privacy-requests", "tenant.privacy.requests.title", "ABC1234567", ["tenant.privacy.action.inspect", "tenant.privacy.action.download"], [".privacy-row-actions"], ["td small > bdi"]],
@@ -534,10 +555,9 @@ export async function captureTenantDesign(
               ...actions.map((action) => row.getByRole("button", { name: messages[action], exact: true })),
             ], [...desktopSingleLine]);
           }
-          if (testInfo.project.name === "desktop") {
+          if (testInfo.project.name === "desktop")
             await expectSingleLine(region.locator("tbody td small > bdi"), `${name} scope readback`, [longReadback]);
-            for (const selector of capped) await expectWithinCap(region.locator(selector), `${name} ${selector}`);
-          }
+          for (const selector of capped) await expectFreeTextCells(testInfo, region.locator(selector), `${name} ${selector}`);
           await capture(name, rows[1], [rows[0]]);
           if (name === "tenant-settings-privacy-requests" && testInfo.project.name === "desktop") {
             // At 820 px the requests table keeps its columns and scrolls inside its own region, never the page.
