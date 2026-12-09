@@ -2756,11 +2756,13 @@ test("Successful owner, administrator and platform fixture shards retain every n
     const allPaths = journeyCapturePaths(locale);
     assert.deepEqual(viewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
     assert.equal(new Set(allPaths).size, allPaths.length);
-    const platformPaths = ["platform-console", "platform-stale-write", "platform-meta-routing"].flatMap(screen =>
-      viewports.flatMap(viewport => ["light", "dark"].map(theme =>
-        `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
-      )),
-    );
+    const platformPaths = [
+      ...["platform-console", "platform-stale-write", "platform-meta-routing"].flatMap(screen =>
+        viewports.map(viewport => `${screen}-${viewport}`)),
+      "platform-console-narrow-tablet-820",
+    ].flatMap(frame => ["light", "dark"].map(theme =>
+      `output/playwright/journey-captures/${frame}-${theme}-${locale}.png`,
+    ));
     assert(!platformPaths.some(path => allPaths.includes(path)));
     for (const shard of [...viewports, "platform"]) {
       const paths = journeyCapturePaths(locale, shard);
@@ -2794,7 +2796,9 @@ test("Successful owner, administrator and platform fixture shards retain every n
     const adminScreens = ["support-access", "support-access-review", "support-teams",
       "team-access-members", "team-access-invite", "team-access-invite-email-rejected",
       "tenant-group-inbox", "tenant-rules", "tenant-ticket-workflows"];
-    const desktopAdminScreens = [...adminScreens, "tenant-quick-jump"];
+    // Desktop also frames the support requests and team members tables at 820 px (#1493).
+    const desktopAdminFrames = [...adminScreens, "tenant-quick-jump"].map(screen => `${screen}-desktop`)
+      .concat("support-access-narrow-tablet-820", "team-access-members-narrow-tablet-820");
     const role = "tenant_admin";
     const output = join(directory, "admin-outputs");
     for (const [index, project] of [...viewports, null].entries()) {
@@ -2809,9 +2813,9 @@ test("Successful owner, administrator and platform fixture shards retain every n
       const report = browserReportPath(shard, locale, role);
       await mkdir(join(directory, posix.dirname(report)), { recursive: true });
       await writeFile(join(directory, report), JSON.stringify({ shard, locale, role, status: "passed", cases }));
-      const screens = project === "desktop" ? desktopAdminScreens : adminScreens;
-      const paths = project ? ["light", "dark"].flatMap(theme => screens.map(screen =>
-        `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
+      const frames = project === "desktop" ? desktopAdminFrames : adminScreens.map(screen => `${screen}-${project}`);
+      const paths = project ? ["light", "dark"].flatMap(theme => frames.map(frame =>
+        `output/playwright/journey-captures/${frame}-${theme}-${locale}.png`,
       )) : [];
       for (const path of paths) {
         assert(!allPaths.includes(path) && !platformPaths.includes(path));

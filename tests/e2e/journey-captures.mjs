@@ -36,6 +36,8 @@ const adminCapture = {
   file: "team-actions.fixture.ts",
   title: (theme) => `${adminCaptureTitle} in ${theme}`,
 };
+// One 820 px frame of a table the desktop journey captures (#1493).
+const tablet = (entry) => ({ ...entry, viewports: { desktop: "tablet-820" } });
 const metaCostCapture = {
   ...standardCapture,
   file: "meta-cost-captures.fixture.ts",
@@ -52,11 +54,13 @@ const applicationCaptures = {
   "tenant-shell-collapsed-rail": { ...tenantDesign, viewports: { desktop: "tablet-820" } },
   "tenant-inbox": tenantDesign,
   "tenant-cases": tenantDesign,
+  "tenant-cases-narrow": tablet(tenantDesign),
   "tenant-settings": tenantDesign,
   "tenant-settings-privacy": tenantDesign,
   "tenant-privacy-hold-expiry": tenantDesign,
   "tenant-audit-export": tenantDesign,
   "tenant-groups": tenantDesign,
+  "tenant-groups-narrow": tablet(tenantDesign),
   "tenant-groups-paused": { ...tenantDesign, viewports: { "mobile-390": "mobile-390" } },
   "invitation-incomplete": {
     ...standardCapture,
@@ -71,6 +75,7 @@ const applicationCaptures = {
   "message-delivery-list": operations("message-delivery"),
   "message-delivery-detail": operations("message-delivery"),
   "connections-list": connections,
+  "connections-list-narrow": tablet(connections),
   "connection-detail": connections,
   "connection-authorization": connections,
   "meta-signup-start": connections,
@@ -78,6 +83,7 @@ const applicationCaptures = {
 };
 const platformCaptures = {
   "platform-console": platformCapture,
+  "platform-console-narrow": tablet(platformCapture),
   "platform-stale-write": platformCapture,
   "platform-meta-routing": platformCapture,
 };
@@ -92,6 +98,8 @@ const adminCaptures = {
   "tenant-rules": adminCapture,
   "tenant-ticket-workflows": adminCapture,
   "tenant-quick-jump": { ...adminCapture, viewports: { desktop: "desktop" } },
+  "support-access-narrow": tablet(adminCapture),
+  "team-access-members-narrow": tablet(adminCapture),
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,

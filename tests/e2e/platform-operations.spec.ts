@@ -17,6 +17,7 @@ import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast, tokenColor } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
+import { captureTableAtTablet } from "./tablet-table-capture";
 import { frameDateFields } from "./native-date-frame";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
@@ -820,6 +821,12 @@ async function verifyStaleSuspension(
     page.getByRole("heading", { name: t("platform.hero.title"), exact: true }),
     sidebar,
   );
+  await captureTableAtTablet(page, testInfo, {
+    name: "platform-console",
+    theme,
+    locale,
+    region: main.locator("#tenants").getByRole("table"),
+  });
   await verifyConsolePolish(page);
 
   const tenant: TenantOperation = {
