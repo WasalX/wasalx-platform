@@ -127,19 +127,19 @@ case "$1 $2" in
   'api --method')
     case "$3 $6" in
       'GET repos/fixture/deploy-record/deployments')
-        if [[ -n "$REPLAY_RECEIPT" ]]; then
-          jq -cs '[[{id: 41, payload: .[0].payload}]]' deployment.json
-        else
-          echo '[[]]'
-        fi
+        jq -cs '[reverse | map({id, payload})]' deployments.jsonl
         ;;
       'POST -')
         case "$4" in
           'repos/fixture/deploy-record/deployments')
-            cat > deployment.json
-            echo '{"id":41,"sha":"${commit}"}'
+            id=$((41 + $(wc -l < deployments.jsonl)))
+            jq -c --argjson id "$id" '. + {id: $id}' >> deployments.jsonl
+            printf '{"id":%s,"sha":"%s"}\n' "$id" '${commit}'
             ;;
-          'repos/fixture/deploy-record/deployments/41/statuses') cat > status.json ;;
+          'repos/fixture/deploy-record/deployments/41/statuses'|'repos/fixture/deploy-record/deployments/42/statuses')
+            id=$(basename "$(dirname "$4")")
+            cat > "status-$id.json"
+            ;;
           *) exit 2 ;;
         esac
         ;;
@@ -147,12 +147,9 @@ case "$1 $2" in
     esac
     ;;
   'api --paginate')
-    [[ "$4" == 'repos/fixture/deploy-record/deployments/41/statuses' ]]
-    if [[ -n "$REPLAY_RECEIPT" ]]; then
-      jq -cs '[.]' status.json
-    else
-      echo '[[]]'
-    fi
+    [[ "$4" =~ ^repos/fixture/deploy-record/deployments/(41|42)/statuses$ ]]
+    id=$(basename "$(dirname "$4")")
+    jq -cs '[.]' "status-$id.json"
     ;;
   'run list') echo 123 ;;
   'run view') echo 1 ;;
@@ -167,6 +164,9 @@ esac
 
   const summary = join(directory, "summary");
   const ghCalls = join(directory, "gh-calls");
+  const deployments = join(directory, "deployments.jsonl");
+  const firstStatus = join(directory, "status-41.json");
+  const secondStatus = join(directory, "status-42.json");
   const main = "refs/heads/main";
   const tag = ref => `refs/tags/${ref}`;
   const semicolon = "v1;touch semicolon-marker";
@@ -198,8 +198,12 @@ esac
   ];
 
   for (const [name, environment, ref, dispatchRef, refusal, receipt, sourceRun = greenRun, status = 0] of scenarios) {
-    await t.test(name, async () => {
-      await Promise.all([writeFile(summary, ""), writeFile(ghCalls, ""), writeFile(join(directory, "run.json"), JSON.stringify(sourceRun))]);
+    await t.test(name, async scenario => {
+      await Promise.all([
+        writeFile(summary, ""), writeFile(ghCalls, ""), writeFile(deployments, ""),
+        writeFile(firstStatus, ""), writeFile(secondStatus, ""),
+        writeFile(join(directory, "run.json"), JSON.stringify(sourceRun)),
+      ]);
       const script = receipt ? "receipt.sh" : "validate.sh";
       const args = ["--noprofile", "--norc", "-euo", "pipefail", script];
       const runOptions = {
@@ -214,7 +218,6 @@ esac
           GITHUB_REPOSITORY: "fixture/deploy-record",
           GITHUB_SERVER_URL: "https://github.example.invalid",
           GITHUB_RUN_ID: "31",
-          REPLAY_RECEIPT: "",
           GITHUB_STEP_SUMMARY: "summary",
           GIT_TRACE: "1",
           GH_TOKEN: "fixture",
@@ -246,29 +249,59 @@ esac
           assert.ok(recorded.includes(`dev deployment ${receipt.result}`));
           assert.ok(recorded.includes(image));
           assert.ok(recorded.includes(commit));
-          assert.deepEqual(JSON.parse(await readFile(join(directory, "deployment.json"), "utf8")), {
+          const original = {
+            id: 41,
             ref: commit, environment: "dev", task: "deploy:unattended", auto_merge: false,
             required_contexts: [], production_environment: false, payload: { ...receipt, receipt_id: `${commit}-17-2` },
-          });
+          };
+          assert.deepEqual(JSON.parse(await readFile(deployments, "utf8")), original);
           const healthy = receipt.result === "DEPLOYED";
-          assert.deepEqual(JSON.parse(await readFile(join(directory, "status.json"), "utf8")), {
+          const originalStatus = {
             state: healthy ? "success" : "failure", description: receipt.result,
             log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/31", auto_inactive: healthy,
-          });
+          };
+          assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
           await writeFile(ghCalls, "");
-          const replay = spawnSync(bash, args, { ...runOptions, env: { ...runOptions.env, REPLAY_RECEIPT: "1" } });
+          const replay = spawnSync(bash, args, runOptions);
           assert.ifError(replay.error);
           assert.equal(replay.status, 0, replay.stderr);
           assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
           await writeFile(ghCalls, "");
           const conflict = spawnSync(bash, args, {
             ...runOptions,
-            env: { ...runOptions.env, REPLAY_RECEIPT: "1", DEV_RECEIPT: JSON.stringify({ ...receipt, images: [image.replace(/a{64}$/u, "b".repeat(64))] }) },
+            env: { ...runOptions.env, DEV_RECEIPT: JSON.stringify({ ...receipt, images: [image.replace(/a{64}$/u, "b".repeat(64))] }) },
           });
           assert.ifError(conflict.error);
           assert.ok(conflict.status > 0, conflict.stderr);
           assert.match(conflict.stderr, /conflicting dev deployment receipt/u);
           assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+          if (receipt.result === "ROLLED_BACK") {
+            await scenario.test("records a later DEPLOYED result for the same CI attempt", async () => {
+              const laterOptions = {
+                ...runOptions,
+                env: { ...runOptions.env, DEV_RECEIPT: JSON.stringify(deployed), GITHUB_RUN_ID: "32" },
+              };
+              await writeFile(summary, "");
+              const later = spawnSync(bash, args, laterOptions);
+              assert.ifError(later.error);
+              assert.equal(later.status, 0, later.stderr);
+              assert.match(await readFile(summary, "utf8"), /dev deployment DEPLOYED[\s\S]*Deployment 42/u);
+              const rows = (await readFile(deployments, "utf8")).trimEnd().split("\n").map(row => JSON.parse(row));
+              assert.deepEqual(rows, [original, { ...original, id: 42, payload: { ...original.payload, result: "DEPLOYED" } }]);
+              assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
+              assert.deepEqual(JSON.parse(await readFile(secondStatus, "utf8")), {
+                state: "success", description: "DEPLOYED",
+                log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/32", auto_inactive: true,
+              });
+              await writeFile(ghCalls, "");
+              for (const receiptOptions of [runOptions, laterOptions]) {
+                const duplicate = spawnSync(bash, args, receiptOptions);
+                assert.ifError(duplicate.error);
+                assert.equal(duplicate.status, 0, duplicate.stderr);
+              }
+              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+            });
+          }
           return;
         }
         assert.equal(recorded, `### Image digests for \`${ref}\` (${environment})\n\nSource commit \`${commit}\`\n\n- \`portal\` \`${digest}\`\n`);
