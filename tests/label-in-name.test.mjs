@@ -12,7 +12,7 @@ import { englishMessages } from "../lib/i18n/messages/en/index.ts";
 // statically resolvable case in app/: an aria-label from one t("key") call on a
 // control whose visible text is static JSX text or t("key") calls. Controls
 // whose name or text depends on runtime values are covered in the browser by
-// axe's label-content-name-mismatch rule (tests/helpers/browser-readiness.mjs).
+// axe's label-content-name-mismatch rule (expectAxeClean in tests/helpers/axe.ts).
 
 const root = new URL("../", import.meta.url);
 const catalogs = { en: englishMessages, ar: arabicMessages };
@@ -177,6 +177,7 @@ test("every statically known control name starts with its visible label in Engli
     "tenant.connections.viewNamed",
     "cases.action.startFor",
     "bot.entry.removeRow",
+    "tenant.quickJump.trigger",
   ]) {
     assert.ok(
       checkedKeys.has(key),
@@ -220,13 +221,15 @@ test("every statically known control name starts with its visible label in Engli
   );
 });
 
-test("the Quick Jump trigger takes its name from its visible label", async () => {
+test("the Quick Jump trigger is named by exactly its visible label", async () => {
   const shell = await readFile(new URL("app/WasalXApp.tsx", root), "utf8");
   const trigger = shell.match(
     /<button\s[^>]*className=\{quickJumpTriggerStyles\.trigger\}[^]*?<\/button>/u,
   )?.[0];
   assert.ok(trigger, "Quick Jump trigger markup");
-  assert.doesNotMatch(trigger, /aria-label=|\btitle=/u);
+  // The label is repeated as aria-label so the name holds while the trigger is hidden at phone width.
+  assert.match(trigger, /aria-label=\{t\("tenant\.quickJump\.trigger"\)\}/u);
+  assert.doesNotMatch(trigger, /\btitle=/u);
   assert.match(
     trigger,
     /<span className=\{quickJumpTriggerStyles\.label\}>\{t\("tenant\.quickJump\.trigger"\)\}<\/span>/u,

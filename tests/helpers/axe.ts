@@ -1,10 +1,13 @@
 import { axeOnReady } from "./browser-readiness.mjs";
 import { expect, type Page } from "@playwright/test";
 
+// WCAG 2.5.3 Label in Name (#1486) is experimental in axe-core 4.12, so these
+// product journeys enable it; options() comes first because it replaces runOnly.
 export async function expectAxeClean(page: Page) {
   const result = await (
     await axeOnReady(page)
   )
+    .options({ rules: { "label-content-name-mismatch": { enabled: true } } })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
   expect(

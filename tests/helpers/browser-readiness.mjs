@@ -89,14 +89,9 @@ export async function pressWhenReady(
 /**
  * @param {import("@playwright/test").Page} page
  * @param {...string} selectors
- *
- * WCAG 2.5.3 Label in Name (#1486) is experimental in axe-core 4.12, so every
- * audit enables it here; a caller's `withTags()` keeps this rule option.
  */
 export async function axeOnReady(page, ...selectors) {
-  const audit = new AxeBuilder({ page }).options({
-    rules: { "label-content-name-mismatch": { enabled: true } },
-  });
+  const audit = new AxeBuilder({ page });
   for (const selector of selectors) {
     await expect(
       page.locator(selector).filter({ visible: true }).first(),

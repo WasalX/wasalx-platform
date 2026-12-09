@@ -1259,14 +1259,14 @@ function TenantWasalXApp({
                         className={view === id ? "active" : ""}
                         aria-current={view === id ? "page" : undefined}
                         aria-label={id === "connections" && connectionActionCount
-                          ? t("tenant.navigation.connectionsNeedAction", { count: formatNumber(connectionActionCount, locale) })
+                          ? `${t(key)} ${formatNumber(connectionActionCount, locale)}`
                           : t(key)}
                         title={t(key)}
                       >
                         <span className="nav-icon"><MarketingIcon name={icon} /></span>
                         <span className="nav-label">{t(key)}</span>
                         {id === "connections" && connectionActionCount ? (
-                          <em>{formatNumber(connectionActionCount, locale)}</em>
+                          <>{" "}<em>{formatNumber(connectionActionCount, locale)}</em></>
                         ) : null}
                       </a>
                     ))}
@@ -1316,6 +1316,7 @@ function TenantWasalXApp({
               <button
                 type="button"
                 className={quickJumpTriggerStyles.trigger}
+                aria-label={t("tenant.quickJump.trigger")}
                 aria-haspopup="dialog"
                 aria-expanded={quickJumpOpen && canOpenQuickJump}
                 aria-keyshortcuts="Control+K Meta+K"

@@ -909,7 +909,6 @@ export const englishTenantMessages = {
   "tenant.deliveries.stopRetry.stopped": "Retry stopped",
   "tenant.navigation.overview": "Overview",
   "tenant.navigation.connections": "Connections",
-  "tenant.navigation.connectionsNeedAction": "Connections, {count} needing action",
   "tenant.navigation.groups": "Groups",
   "tenant.navigation.routing": "Client routing",
   "tenant.navigation.rules": "Rules",
