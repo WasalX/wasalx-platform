@@ -46,13 +46,15 @@ export async function expectInterfaceFont(locale: "en" | "ar", targets: Record<s
   }
 }
 
-// Each matched element whose text spans more than one line, by the tops of its text boxes.
+// Each matched element whose text spans more than one line, by the tops of its text boxes. An element whose text
+// draws no box (hidden or empty) is reported too, so it cannot pass as a single line.
 const wrappedText = (target: Locator) =>
   target.evaluateAll((elements) =>
     elements.flatMap((element) => {
       const range = document.createRange();
       range.selectNodeContents(element);
       const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+      if (!rects.length) return [`${element.outerHTML.slice(0, 80)} draws no text`];
       const tops = rects.map((rect) => rect.top);
       const lineHeight = Math.min(...rects.map((rect) => rect.height));
       return Math.max(...tops) - Math.min(...tops) > lineHeight / 2
@@ -68,19 +70,41 @@ async function expectSingleLine(target: Locator, label: string, wraps: string[] 
   expect(await wrappedText(target), `${label} wraps`).toEqual(wraps);
 }
 
-// Tenant free text in a table cell keeps its ink inside its box. On desktop the cell has a width cap; on a 390 px
-// card it has none and wraps across the card instead (DESIGN.md "Tables").
+// For each tenant free-text element: its cap, whether it lays out as a block, and the width and overflow of each box
+// that holds it. The enclosing table cell (or card cell) is always measured, because an inline element reports zero
+// widths; the element itself is measured too wherever it is a block. Self-contained, so a browser can run it.
+export function measureFreeTextCells(elements: Element[]) {
+  return elements.map((element) => {
+    const style = getComputedStyle(element);
+    const block = style.display !== "inline";
+    const cell = element.closest("td");
+    return {
+      cap: style.maxWidth,
+      block,
+      boxes: [cell, ...(block ? [element] : [])].map((box) => ({
+        name: box === cell ? "cell" : "element",
+        width: box?.clientWidth ?? 0,
+        overflow: box ? box.scrollWidth - box.clientWidth : 0,
+      })),
+    };
+  });
+}
+
+// Tenant free text in a table cell keeps its ink inside its cell and, on desktop, inside its width cap; on a 390 px
+// card it has no cap and wraps across the card instead (DESIGN.md "Tables"). Every measured box must be laid out
+// (a width above 0), so a box that is not drawn cannot pass the overflow comparison.
 export async function expectFreeTextCells(testInfo: TestInfo, target: Locator, label: string) {
   expect(await target.count(), `${label} matches no element`).toBeGreaterThan(0);
-  for (const cell of await target.evaluateAll((elements) =>
-    elements.map((element) => ({
-      cap: getComputedStyle(element).maxWidth,
-      overflow: element.scrollWidth - element.clientWidth,
-    })),
-  )) {
-    if (testInfo.project.name === "desktop") expect(cell.cap, `${label} has a width cap`).not.toBe("none");
+  for (const cell of await target.evaluateAll(measureFreeTextCells)) {
+    if (testInfo.project.name === "desktop") {
+      expect(cell.cap, `${label} has a width cap`).not.toBe("none");
+      expect(cell.block, `${label} lays out as a block, so its cap applies`).toBe(true);
+    }
     if (testInfo.project.name === "mobile-390") expect(cell.cap, `${label} is capped on a card`).toBe("none");
-    expect(cell.overflow, `${label} overflows its box`).toBeLessThanOrEqual(1);
+    for (const box of cell.boxes) {
+      expect(box.width, `${label} ${box.name} is laid out`).toBeGreaterThan(0);
+      expect(box.overflow, `${label} overflows its ${box.name}`).toBeLessThanOrEqual(1);
+    }
   }
 }
 
@@ -121,9 +145,11 @@ export async function expectTableKeyCellsOnScreen(
       await expectSingleLine(region.locator(selector), `${name} ${selector}`);
   if (testInfo.project.name !== "mobile-390") return;
   const overflow = await region.evaluate((element) => ({
+    width: element.clientWidth,
     table: element.scrollWidth - element.clientWidth,
     page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
   }));
+  expect(overflow.width, `${name} table region is laid out`).toBeGreaterThan(0);
   expect(overflow.table, `${name} table scrolls sideways`).toBeLessThanOrEqual(1);
   expect(overflow.page, `${name} page scrolls sideways`).toBeLessThanOrEqual(1);
 }
@@ -495,7 +521,9 @@ export async function captureTenantDesign(
         // A tenant may type a scope value up to 512 characters (#1458). Each privacy table gets one more row, copied
         // from a seeded one, with a long readback (and, for the hold, a long reason), so the frames prove a long value
         // wraps inside its cap while the row's status and actions stay on screen.
-        const longReadback = "CUSTOMER-ESCALATION-2026-11-RIYADH-LASTMILE-000123";
+        // Its last part is one 64-character run with no break opportunity, wider than a 390 px card, so only the
+        // wrap rule keeps it inside its cell.
+        const longReadback = "CUSTOMER-ESCALATION-2026-11-RIYADH-LASTMILE-000123-9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08";
         const longRows = [
           ["/api/privacy/holds", (row: Record<string, unknown>) => row.state === "ACTIVE", { reason: `Escalation hold for ${longReadback} pending regulator review` }],
           ["/api/privacy/requests", (row: Record<string, unknown>) => row.scope_value === "ABC1234567", {}],
