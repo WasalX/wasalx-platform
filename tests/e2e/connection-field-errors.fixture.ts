@@ -104,10 +104,29 @@ export function registerConnectionFieldErrorJourneys(
     await expect(dialog.locator("#connection-name-error")).toHaveCount(0);
     await expect(name).not.toHaveAttribute("aria-invalid", "true");
 
-    // Meta advanced manual setup: no error before the first press, then all three, focus on the first.
+    // A Meta name with a control character (a tab) is rejected with its own sentence.
+    const tabbedName = locale === "ar" ? "خط\tالدعم" : "Support\tline";
+    await name.fill(tabbedName);
+    await expect(name).toHaveValue(tabbedName);
+    await expect(dialog.locator("#connection-name-error")).toHaveCount(0);
     await dialog
       .getByText(t("tenant.setup.providers.metaTitle"), { exact: true })
       .click();
+    await expect(name).not.toBeFocused();
+    await continueButton.click();
+    await expect(heading("tenant.setup.steps.chooseTitle")).toBeVisible();
+    await expectFieldError(
+      dialog,
+      name,
+      "connection-name-error",
+      t("tenant.setup.fieldErrors.nameControl"),
+      "connection-name-error connection-name-help",
+    );
+    await expect(name).toBeFocused();
+    await name.fill(locale === "ar" ? "خط الدعم" : "Support line");
+    await expect(dialog.locator("#connection-name-error")).toHaveCount(0);
+
+    // Meta advanced manual setup: no error before the first press, then all three, focus on the first.
     await continueButton.click();
     await dialog
       .getByRole("button", { name: t("tenant.metaSignup.manual"), exact: true })
