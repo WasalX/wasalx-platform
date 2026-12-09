@@ -1048,6 +1048,34 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   }
 });
 
+test("every table's times stay on one line through one shared rule, and every capture checks them (#1493)", async () => {
+  const files = (await readdir(new URL("app/", root), { recursive: true }))
+    .map((file) => `app/${file.replaceAll("\\", "/")}`)
+    .filter((path) => path.endsWith(".css"))
+    .sort();
+  assert.ok(files.includes("app/globals.css"), "app/ contains the shared stylesheet");
+  const shared = [];
+  const perTable = [];
+  for (const path of files) {
+    const css = (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "");
+    for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+      if (!/(?:^|;)white-space:/u.test(body)) continue;
+      for (const selector of selectors.split(",").map((part) => part.trim())) {
+        if (!/(?:^|[\s>+~])time$/u.test(selector)) continue;
+        if (path === "app/globals.css" && selector === "td time" && body === "white-space:nowrap") shared.push(selector);
+        else if (/\b(?:td|th|table)\b|table/iu.test(selector)) perTable.push(`${path}: ${selector}{${body}}`);
+      }
+    }
+  }
+  assert.deepEqual(shared, ["td time"], "app/globals.css keeps every table cell's time on one line with td time{white-space:nowrap}");
+  assert.deepEqual(perTable, [], "a table's times use the shared td time rule, not a rule of their own");
+  assert.match(
+    await read("tests/e2e/viewport-capture.ts"),
+    /await expectTableTimesOnOneLine\(page\);\s*return page\.screenshot\(options\);/u,
+    "every viewport capture checks that its tables' times render on one line",
+  );
+});
+
 test("every app stylesheet uses logical directional properties, never physical left/right", async () => {
   const files = (await readdir(new URL("app/", root), { recursive: true }))
     .map((file) => `app/${file.replaceAll("\\", "/")}`)

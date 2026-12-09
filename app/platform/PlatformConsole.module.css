@@ -72,7 +72,6 @@
 .identifier { direction: ltr; unicode-bidi: isolate; }
 .rowActions { flex-wrap: wrap; justify-content: flex-end; }
 .rowActions button { padding: 0 var(--wx-space-2); font-size: var(--wx-font-size-1); white-space: nowrap; }
-.tableScroll td time { white-space: nowrap; }
 .rowActions .dangerAction { color: var(--wx-color-danger); }
 .progress { min-width: 8rem; }
 .progress>span { display: block; overflow: hidden; height: var(--wx-space-1); margin-bottom: var(--wx-space-2); border-radius: var(--wx-radius-control); background: var(--wx-color-surface-selected); }
