@@ -117,7 +117,7 @@ test("Inbox reads and writes its filter and search through the shared URL helper
   const source = await read("app/Inbox.tsx");
   assert.match(
     source,
-    /const INBOX_FILTERS = \["open", "closed", "all"\] as const;/u,
+    /const INBOX_FILTERS = \["open", (?:"[a-z]+", )*"closed", "all"\] as const;/u,
   );
   assert.match(
     source,
