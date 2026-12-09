@@ -32,10 +32,11 @@ record_dev_receipt() {
 
   endpoint="repos/$GITHUB_REPOSITORY/deployments"
   payload=$(jq -c --arg id "$id" '. + {receipt_id: $id}' <<< "$receipt") || return
+  # Keep each terminal result in its own deployment so a successful install preserves the rollback history.
   deployment=$(gh api --method GET --paginate --slurp "$endpoint" \
     -f sha="$commit" -f environment=dev -f task=deploy:unattended | jq -er --argjson payload "$payload" '
       add | map(if (.payload | type) == "string" then .payload |= fromjson else . end)
-      | map(select(.payload.receipt_id == $payload.receipt_id))
+      | map(select(.payload.receipt_id == $payload.receipt_id and .payload.result == $payload.result))
       | if length == 0 then ""
         elif length == 1 and .[0].payload == $payload then .[0].id
         else error("conflicting dev deployment receipt") end

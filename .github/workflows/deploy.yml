@@ -14,7 +14,7 @@ on:
         required: true
         type: string
       dev_receipt_id:
-        description: Unique unattended dev deployment receipt
+        description: Unattended dev CI attempt ID shared by its receipts
         required: false
         type: string
       dev_receipt:
@@ -25,6 +25,7 @@ on:
 permissions: {contents: read}
 
 concurrency:
+  # Serialize all outcomes and exact replays for the same CI attempt.
   group: deploy-${{ inputs.dev_receipt_id || inputs.environment }}
   cancel-in-progress: false
   queue: max
