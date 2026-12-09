@@ -8,7 +8,7 @@ import {
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
-import { waitForTenantView } from "./tenant-view-ready";
+import { gotoWithClientChunksHeld, waitForTenantView } from "./tenant-view-ready";
 
 const returnsConnectionId = "12000000-0000-4000-8000-000000000002";
 const operationsConnectionId = "12000000-0000-4000-8000-000000000001";
@@ -464,7 +464,14 @@ export function registerSliceThreeUiRegressions(
     await expect(page).toHaveURL(/[?&]view=cases(?:&|$)/u);
     await expect(page).not.toHaveURL(/[?&](?:q|filter)=/u);
 
-    await page.goto("/app?view=cases&ticket=10382");
+    // CaseLifecycle loads on demand; its CSS module must style the server HTML (#1464).
+    await gotoWithClientChunksHeld(page, "/app?view=cases&ticket=10382", async () => {
+      const summary = page.locator("#main-content").getByRole("region", { name: t("cases.summary.label"), exact: true });
+      await expect(summary).toBeVisible();
+      const style = await summary.evaluate((node) => { const css = getComputedStyle(node); return { border: `${css.borderTopStyle} ${css.borderTopWidth}`, radius: css.borderTopLeftRadius }; });
+      expect(style.border).toBe("solid 1px");
+      expect(style.radius).not.toBe("0px");
+    });
     await waitForTenantView(page, "cases");
     const caseSearch = page.getByLabel(t("cases.search.label"), {
       exact: true,
