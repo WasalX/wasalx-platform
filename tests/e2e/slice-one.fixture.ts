@@ -3,7 +3,7 @@ import { formatNumber } from "../../lib/i18n/format";
 import { languageTag, type Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
-import { expectNameStartsWithLabel } from "../helpers/label-in-name";
+import { expectNameStartsWithLabel } from "./label-in-name";
 
 const capturedAt = "2026-11-28T18:30:00.000-05:00";
 const clockTime = new Date("2026-11-29T00:00:00.000Z");

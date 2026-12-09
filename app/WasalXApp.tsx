@@ -1258,7 +1258,9 @@ function TenantWasalXApp({
                         }}
                         className={view === id ? "active" : ""}
                         aria-current={view === id ? "page" : undefined}
-                        aria-label={t(key)}
+                        aria-label={id === "connections" && connectionActionCount
+                          ? t("tenant.navigation.connectionsNeedAction", { count: formatNumber(connectionActionCount, locale) })
+                          : t(key)}
                         title={t(key)}
                       >
                         <span className="nav-icon"><MarketingIcon name={icon} /></span>

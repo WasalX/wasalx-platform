@@ -8,7 +8,7 @@ import {
   readStableLayout,
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
-import { expectNameStartsWithLabel } from "../helpers/label-in-name";
+import { expectNameStartsWithLabel } from "./label-in-name";
 import { waitForTenantView } from "./tenant-view-ready";
 
 type QuickJumpRole = "tenant_admin" | "supervisor" | "agent" | "auditor";

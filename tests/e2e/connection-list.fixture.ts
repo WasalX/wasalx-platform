@@ -8,7 +8,7 @@ import { computedContrast } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { expectTokenColor, metaSignupJourney } from "./meta-signup.fixture";
 import { captureViewport } from "./viewport-capture";
-import { expectNameStartsWithLabel } from "../helpers/label-in-name";
+import { expectNameStartsWithLabel } from "./label-in-name";
 
 type ConnectionFixture = {
   returnsState: "ACTION_REQUIRED" | "PAUSED";

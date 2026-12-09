@@ -871,6 +871,7 @@ export const arabicTenantMessages = {
   "tenant.deliveries.stopRetry.stopped": "أُوقفت إعادة المحاولة",
   "tenant.navigation.overview": "نظرة عامة",
   "tenant.navigation.connections": "الاتصالات",
+  "tenant.navigation.connectionsNeedAction": "الاتصالات، {count} بحاجة إلى إجراء",
   "tenant.navigation.groups": "المجموعات",
   "tenant.navigation.routing": "توجيه العملاء",
   "tenant.navigation.rules": "القواعد",

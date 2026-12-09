@@ -33,7 +33,9 @@ const controlRoles = new Set([
 ]);
 
 async function sourceFiles(directory) {
-  const entries = await readdir(new URL(directory, root), { withFileTypes: true });
+  const entries = await readdir(new URL(directory, root), {
+    withFileTypes: true,
+  });
   const files = [];
   for (const entry of entries) {
     const path = `${directory}${entry.name}`;
@@ -45,7 +47,8 @@ async function sourceFiles(directory) {
 
 function attribute(element, name) {
   return element.attributes.properties.find(
-    (property) => ts.isJsxAttribute(property) && property.name.getText() === name,
+    (property) =>
+      ts.isJsxAttribute(property) && property.name.getText() === name,
   );
 }
 
@@ -54,7 +57,8 @@ function staticString(attr) {
   if (ts.isStringLiteral(attr.initializer)) return attr.initializer.text;
   const expression = attr.initializer.expression;
   if (expression && ts.isStringLiteralLike(expression)) return expression.text;
-  if (expression && expression.kind === ts.SyntaxKind.TrueKeyword) return "true";
+  if (expression && expression.kind === ts.SyntaxKind.TrueKeyword)
+    return "true";
   return undefined;
 }
 
@@ -74,7 +78,9 @@ function translationKey(expression) {
 
 function hiddenFromSight(element) {
   if (staticString(attribute(element, "aria-hidden")) === "true") return true;
-  return /(?:^|\s)sr-only(?:\s|$)/u.test(staticString(attribute(element, "className")) ?? "");
+  return /(?:^|\s)sr-only(?:\s|$)/u.test(
+    staticString(attribute(element, "className")) ?? "",
+  );
 }
 
 // JSX keeps whitespace inside a line and drops indentation around line breaks.
@@ -133,7 +139,13 @@ async function labelledControls() {
   const controls = [];
   for (const path of await sourceFiles("app/")) {
     const source = await readFile(new URL(path, root), "utf8");
-    const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const file = ts.createSourceFile(
+      path,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
     const visit = (node) => {
       if (ts.isJsxElement(node)) {
         const opening = node.openingElement;
@@ -144,7 +156,9 @@ async function labelledControls() {
         if ((controlTags.has(tag) || controlRoles.has(role)) && labelKey) {
           const parts = visibleParts(node.children);
           if (parts?.length) {
-            const line = file.getLineAndCharacterOfPosition(opening.getStart(file)).line + 1;
+            const line =
+              file.getLineAndCharacterOfPosition(opening.getStart(file)).line +
+              1;
             controls.push({ location: `${path}:${line}`, labelKey, parts });
           }
         }
@@ -159,33 +173,66 @@ async function labelledControls() {
 test("every statically known control name starts with its visible label in English and Arabic", async () => {
   const controls = await labelledControls();
   const checkedKeys = new Set(controls.map((control) => control.labelKey));
-  for (const key of ["tenant.connections.viewNamed", "cases.action.startFor", "bot.entry.removeRow"]) {
-    assert.ok(checkedKeys.has(key), `${key} must stay within the static label-in-name check`);
+  for (const key of [
+    "tenant.connections.viewNamed",
+    "cases.action.startFor",
+    "bot.entry.removeRow",
+  ]) {
+    assert.ok(
+      checkedKeys.has(key),
+      `${key} must stay within the static label-in-name check`,
+    );
   }
   const mismatches = [];
   for (const { location, labelKey, parts } of controls) {
     for (const [locale, messages] of Object.entries(catalogs)) {
       const name = messages[labelKey];
-      const visible = parts.map((part) => part.text ?? messages[part.key]).join("");
-      if (name === undefined || parts.some((part) => part.key && messages[part.key] === undefined)) {
-        mismatches.push(`${location} [${locale}] missing catalog entry for ${labelKey} or its visible text`);
+      const visible = parts
+        .map((part) => part.text ?? messages[part.key])
+        .join("");
+      if (
+        name === undefined ||
+        parts.some((part) => part.key && messages[part.key] === undefined)
+      ) {
+        mismatches.push(
+          `${location} [${locale}] missing catalog entry for ${labelKey} or its visible text`,
+        );
         continue;
       }
       const spokenName = words(name, locale);
       const spokenLabel = words(visible, locale);
-      if (spokenName !== spokenLabel && !spokenName.startsWith(`${spokenLabel} `)) {
-        mismatches.push(`${location} [${locale}] ${labelKey}: name "${name}" does not start with visible "${visible}"`);
+      // A symbol such as "×" or "•••" is not a spoken label (axe skips it too).
+      if (!spokenLabel) continue;
+      if (
+        spokenName !== spokenLabel &&
+        !spokenName.startsWith(`${spokenLabel} `)
+      ) {
+        mismatches.push(
+          `${location} [${locale}] ${labelKey}: name "${name}" does not start with visible "${visible}"`,
+        );
       }
     }
   }
-  assert.deepEqual(mismatches, [], `Accessible names must start with the visible label:\n${mismatches.join("\n")}`);
+  assert.deepEqual(
+    mismatches,
+    [],
+    `Accessible names must start with the visible label:\n${mismatches.join("\n")}`,
+  );
 });
 
 test("the Quick Jump trigger takes its name from its visible label", async () => {
   const shell = await readFile(new URL("app/WasalXApp.tsx", root), "utf8");
-  const trigger = shell.match(/<button\s[^>]*className=\{quickJumpTriggerStyles\.trigger\}[^]*?<\/button>/u)?.[0];
+  const trigger = shell.match(
+    /<button\s[^>]*className=\{quickJumpTriggerStyles\.trigger\}[^]*?<\/button>/u,
+  )?.[0];
   assert.ok(trigger, "Quick Jump trigger markup");
   assert.doesNotMatch(trigger, /aria-label=|\btitle=/u);
-  assert.match(trigger, /<span className=\{quickJumpTriggerStyles\.label\}>\{t\("tenant\.quickJump\.trigger"\)\}<\/span>/u);
-  assert.match(trigger, /<kbd className=\{quickJumpTriggerStyles\.shortcut\} aria-hidden="true">/u);
+  assert.match(
+    trigger,
+    /<span className=\{quickJumpTriggerStyles\.label\}>\{t\("tenant\.quickJump\.trigger"\)\}<\/span>/u,
+  );
+  assert.match(
+    trigger,
+    /<kbd className=\{quickJumpTriggerStyles\.shortcut\} aria-hidden="true">/u,
+  );
 });
