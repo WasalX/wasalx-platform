@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
-import { sourceText } from "./helpers/css-source.mjs";
+import { canonicalCss, sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
 import { parse } from "yaml";
 
@@ -1053,21 +1053,22 @@ test("every table's times stay on one line through one shared rule, and every ca
     .map((file) => `app/${file.replaceAll("\\", "/")}`)
     .filter((path) => path.endsWith(".css"))
     .sort();
-  assert.ok(files.includes("app/globals.css"), "app/ contains the shared stylesheet");
+  assert.ok(files.includes("app/design-system/primitives.css"), "app/ contains the shared primitives the app and Storybook both load");
   const shared = [];
   const perTable = [];
   for (const path of files) {
-    const css = (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "");
+    // Compare every stylesheet, compact or Prettier-formatted, in one canonical form.
+    const css = canonicalCss(await readFile(new URL(path, root), "utf8")).replace(/\/\*[\s\S]*?\*\//gu, "");
     for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
       if (!/(?:^|;)white-space:/u.test(body)) continue;
       for (const selector of selectors.split(",").map((part) => part.trim())) {
         if (!/(?:^|[\s>+~])time$/u.test(selector)) continue;
-        if (path === "app/globals.css" && selector === "td time" && body === "white-space:nowrap") shared.push(selector);
+        if (path === "app/design-system/primitives.css" && selector === "td time" && body === "white-space:nowrap") shared.push(selector);
         else if (/\b(?:td|th|table)\b|table/iu.test(selector)) perTable.push(`${path}: ${selector}{${body}}`);
       }
     }
   }
-  assert.deepEqual(shared, ["td time"], "app/globals.css keeps every table cell's time on one line with td time{white-space:nowrap}");
+  assert.deepEqual(shared, ["td time"], "app/design-system/primitives.css keeps every table cell's time on one line with td time{white-space:nowrap}");
   assert.deepEqual(perTable, [], "a table's times use the shared td time rule, not a rule of their own");
   assert.match(
     await read("tests/e2e/viewport-capture.ts"),

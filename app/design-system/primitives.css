@@ -281,6 +281,11 @@
   font-family: var(--wx-font-mono);
 }
 
+/* Every table's times stay on one line, in the app and in Storybook (DESIGN.md "Tabs and relative times"); a wide table scrolls inside its own region, never the page. */
+td time {
+  white-space: nowrap;
+}
+
 .wx-visually-hidden {
   position: absolute;
   width: 1px;
