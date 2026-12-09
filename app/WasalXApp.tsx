@@ -1328,7 +1328,7 @@ function TenantWasalXApp({
               >
                 <MarketingIcon name="search" />
                 <span className={quickJumpTriggerStyles.label}>{t("tenant.quickJump.trigger")}</span>
-                <kbd className={quickJumpTriggerStyles.shortcut} aria-hidden="true">{t("common.shortcut.search")}</kbd>
+                <kbd className={quickJumpTriggerStyles.shortcut} data-shortcut={t("common.shortcut.search")} aria-hidden="true" />
               </button>
               <div onClickCapture={() => {
                 try { window.sessionStorage.setItem(LOCALE_FOCUS_KEY, "true"); }

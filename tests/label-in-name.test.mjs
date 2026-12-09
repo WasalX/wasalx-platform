@@ -236,6 +236,6 @@ test("the Quick Jump trigger is named by exactly its visible label", async () =>
   );
   assert.match(
     trigger,
-    /<kbd className=\{quickJumpTriggerStyles\.shortcut\} aria-hidden="true">/u,
+    /<kbd className=\{quickJumpTriggerStyles\.shortcut\} data-shortcut=\{t\("common\.shortcut\.search"\)\} aria-hidden="true" \/>/u,
   );
 });

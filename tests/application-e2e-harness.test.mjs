@@ -370,7 +370,8 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
     assert.match(suite, /await expectAxeClean\(page\)/u);
   }
   assert.match(axeHelper, /import \{ axeOnReady \} from "\.\/browser-readiness\.mjs"/u);
-  assert.match(axeHelper, /\(\s*await axeOnReady\(page\)\s*\)\s*\.withTags\([^)]*\)\s*\.analyze\(\)/u);
+  assert.match(axeHelper, /\(\s*await axeOnReady\(page\)\s*\)\s*(?:\.options\(\{[^)]*\}\)\s*)?\.withTags\([^)]*\)\s*\.analyze\(\)/u);
+  assert.match(axeHelper, /"label-content-name-mismatch": \{ enabled: true \}/u);
   assert.match(config, /output[\s\S]*playwright[\s\S]*application/u);
   assert.match(config, new RegExp(
     String.raw`trace:\s*platformUrl && process\.env\.WASALX_E2E_OPERATOR_FAILURE_DIR\s*\?\s*` +
