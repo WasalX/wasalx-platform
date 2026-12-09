@@ -137,14 +137,30 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
         // whose context is a group name ending in a 64-character run with no break opportunity, wider than a 390 px card,
         // so only the wrap rule keeps it inside its cell.
         const longContext = "Escalations-9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08";
-        if (screen.area === "message-delivery")
-          await page.route((url) => url.pathname === "/api/reviews", (route) =>
-            route.request().method() !== "GET"
-              ? route.fallback()
-              : fulfillListPage(route, (items) => {
-                  if (items.length) items.unshift({ ...items[0], id: `${String(items[0].id)}-long`, group_name: longContext });
-                }),
+        if (screen.area === "message-delivery") {
+          // The added item is open, so it joins the first page of the full and open lists, and the open count from the
+          // summary counts it too: the Operator review count and the open items listed stay equal.
+          await page.route(
+            (url) =>
+              url.pathname === "/api/reviews" &&
+              !url.searchParams.has("cursor") &&
+              [null, "OPEN"].includes(url.searchParams.get("state")),
+            (route) =>
+              route.request().method() !== "GET"
+                ? route.fallback()
+                : fulfillListPage(route, (items) => {
+                    if (items.length)
+                      items.unshift({ ...items[0], id: `${String(items[0].id)}-long`, state: "OPEN", group_name: longContext });
+                  }),
           );
+          await page.route((url) => url.pathname === "/api/reviews/summary", async (route) => {
+            if (route.request().method() !== "GET") return route.fallback();
+            const response = await route.fetch();
+            if (!response.ok()) return route.fulfill({ response });
+            const summary = (await response.json()) as { open: number };
+            await route.fulfill({ response, json: { ...summary, open: summary.open + 1 } });
+          });
+        }
         await page.goto(`/app?view=${screen.view}`);
         await expect(application).toHaveAttribute("data-locale", locale);
         if (theme === "light") {
@@ -326,13 +342,13 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           const reviewRow = page.getByRole("row").filter({ hasText: longContext });
           await expect(reviewRow).toBeVisible();
           await reviewRow.scrollIntoViewIfNeeded();
-          await expectTableKeyCellsOnScreen(page, testInfo, "message-delivery-review", page.locator(".table-scroll").filter({ has: reviewRow }), [
+          await expectTableKeyCellsOnScreen(page, "message-delivery-review", page.locator(".table-scroll").filter({ has: reviewRow }), [
             reviewRow.locator(".status"),
             reviewRow.getByRole("button", { name: reviewAction, exact: true }),
           ]);
           // A review's context is the tenant's group or connection name: capped on desktop, uncapped on a 390 px card, and
           // the long one stays inside its cell.
-          await expectFreeTextCells(testInfo, page.locator(".review-table tbody td:nth-child(2) > b"), "message-delivery-review context");
+          await expectFreeTextCells(page, page.locator(".review-table tbody td:nth-child(2) > b"), "message-delivery-review context");
           await capture("review", reviewRow);
           await modeButton(messages["tenant.deliveries.messageDelivery"]).click();
           await expect(deliveryRow(page)).toBeVisible();

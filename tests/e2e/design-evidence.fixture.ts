@@ -100,17 +100,24 @@ export function measureFreeTextCells(elements: Element[]) {
   });
 }
 
-// Tenant free text in a table cell keeps its ink inside its cell and, on desktop, inside its width cap; on a 390 px
-// card it has no cap and wraps across the card instead (DESIGN.md "Tables"). Every measured box must be laid out
-// (a width above 0), so a box that is not drawn cannot pass the overflow comparison.
-export async function expectFreeTextCells(testInfo: TestInfo, target: Locator, label: string) {
+// Tables stack into cards at 760 px and below (`@media(max-width:760px)` in app/globals.css). The table rules each
+// check expects follow from the current viewport width, not the project name, so a rule moved to another breakpoint
+// fails at whichever width the check runs.
+const STACKED_MAX_WIDTH = 760;
+const stackedAt = (page: Page) => page.viewportSize()!.width <= STACKED_MAX_WIDTH;
+
+// Tenant free text in a table cell keeps its ink inside its cell. Above 760 px it is capped (a block with a max
+// width); on a card at 760 px and below it has no cap and wraps across the card (DESIGN.md "Tables"). Every measured
+// box must be laid out (a width above 0), so a box that is not drawn cannot pass the overflow comparison.
+export async function expectFreeTextCells(page: Page, target: Locator, label: string) {
   expect(await target.count(), `${label} matches no element`).toBeGreaterThan(0);
+  const stacked = stackedAt(page);
   for (const cell of await target.evaluateAll(measureFreeTextCells)) {
-    if (testInfo.project.name === "desktop") {
+    if (stacked) expect(cell.cap, `${label} is capped on a card`).toBe("none");
+    else {
       expect(cell.cap, `${label} has a width cap`).not.toBe("none");
       expect(cell.block, `${label} lays out as a block, so its cap applies`).toBe(true);
     }
-    if (testInfo.project.name === "mobile-390") expect(cell.cap, `${label} is capped on a card`).toBe("none");
     for (const box of cell.boxes) {
       expect(box.width, `${label} ${box.name} is laid out`).toBeGreaterThan(0);
       expect(box.overflow, `${label} overflows its ${box.name}`).toBeLessThanOrEqual(1);
@@ -138,10 +145,9 @@ export async function fulfillListPage(route: Route, change: (items: Record<strin
 
 // Before a table capture: each key cell (status, primary value, row actions) is wholly on screen, every relative
 // time stays on one line, and on a phone neither the table nor the page scrolls sideways, so a stacked card that
-// breaks fails (#1458). On desktop each `desktopSingleLine` selector (such as row actions) stays on one line.
+// breaks fails (#1458). Above 760 px each `desktopSingleLine` selector (such as row actions) stays on one line.
 export async function expectTableKeyCellsOnScreen(
   page: Page,
-  testInfo: TestInfo,
   name: string,
   region: Locator,
   keyCells: Locator[],
@@ -150,10 +156,10 @@ export async function expectTableKeyCellsOnScreen(
   for (const cell of keyCells)
     await expect(cell, `${name} key cell`).toBeInViewport({ ratio: 1 });
   await expectSingleLine(region.locator("tbody time"), `${name} relative time`);
-  if (testInfo.project.name === "desktop")
+  if (!stackedAt(page))
     for (const selector of desktopSingleLine)
       await expectSingleLine(region.locator(selector), `${name} ${selector}`);
-  if (testInfo.project.name !== "mobile-390") return;
+  if (!stackedAt(page)) return;
   const overflow = await region.evaluate((element) => ({
     width: element.clientWidth,
     table: element.scrollWidth - element.clientWidth,
@@ -575,8 +581,8 @@ export async function captureTenantDesign(
         expect(Math.abs(general.width - panel.width)).toBeLessThanOrEqual(1);
         await capture("tenant-settings-privacy", privacy);
         // Each privacy table keeps a seeded row's and the long row's status and actions on screen; at 390 px each row
-        // is a card. On desktop a readback stays on one line unless it is longer than its cap; free-text cells are
-        // capped on desktop, uncapped on a 390 px card, and never overflow their box.
+        // is a card. Above 760 px only the long readback wraps and the row actions keep one line; free-text cells are
+        // capped above 760 px, uncapped on a card, and never overflow their box.
         for (const [name, title, rowText, actions, desktopSingleLine, capped] of [
           ["tenant-settings-privacy-holds", "tenant.privacy.holds.title", "Active customer dispute and evidence-preservation request", ["tenant.privacy.action.release"], [], ["td small > bdi", ".privacy-safe-text"]],
           ["tenant-settings-privacy-requests", "tenant.privacy.requests.title", "ABC1234567", ["tenant.privacy.action.inspect", "tenant.privacy.action.download"], [".privacy-row-actions"], ["td small > bdi"]],
@@ -586,26 +592,34 @@ export async function captureTenantDesign(
           });
           const region = section.locator(".table-scroll");
           const rows = [rowText, longReadback].map((text) => section.getByRole("row").filter({ hasText: text }));
+          const tableRules = async () => {
+            if (!stackedAt(page)) {
+              await expectSingleLine(region.locator("tbody td small > bdi"), `${name} scope readback`, [longReadback]);
+              for (const selector of desktopSingleLine) await expectSingleLine(region.locator(selector), `${name} ${selector}`);
+            }
+            for (const selector of capped) await expectFreeTextCells(page, region.locator(selector), `${name} ${selector}`);
+          };
           for (const row of rows) {
             await row.scrollIntoViewIfNeeded();
-            await expectTableKeyCellsOnScreen(page, testInfo, name, region, [
+            await expectTableKeyCellsOnScreen(page, name, region, [
               row.locator(".status"),
               ...actions.map((action) => row.getByRole("button", { name: messages[action], exact: true })),
             ], [...desktopSingleLine]);
           }
-          if (testInfo.project.name === "desktop")
-            await expectSingleLine(region.locator("tbody td small > bdi"), `${name} scope readback`, [longReadback]);
-          for (const selector of capped) await expectFreeTextCells(testInfo, region.locator(selector), `${name} ${selector}`);
+          await tableRules();
           await capture(name, rows[1], [rows[0]]);
-          if (name === "tenant-settings-privacy-requests" && testInfo.project.name === "desktop") {
-            // At 820 px the requests table keeps its columns and scrolls inside its own region, never the page.
+          if (testInfo.project.name === "desktop") {
+            // At 820 px, above the card breakpoint, each table keeps its columns and scrolls inside its own region,
+            // never the page, and the same caps and one-line rules hold, so a rule moved to a wider breakpoint fails.
             const size = page.viewportSize()!;
             await page.setViewportSize({ width: 820, height: 1_180 });
             expect(
               await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
               `${name} page scrolls sideways at 820 px`,
             ).toBeLessThanOrEqual(1);
-            await capture("tenant-settings-privacy-requests-narrow", rows[1], [rows[0]], "tablet-820");
+            await tableRules();
+            if (name === "tenant-settings-privacy-requests")
+              await capture("tenant-settings-privacy-requests-narrow", rows[1], [rows[0]], "tablet-820");
             await page.setViewportSize(size);
           }
         }
