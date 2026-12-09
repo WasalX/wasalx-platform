@@ -89,7 +89,11 @@ export function registerDialogFocusJourneys(
   test("a linked dialog with no row action returns focus to the page heading", async ({
     page,
   }) => {
-    expectFailure(page, `/api/connections/${unknownConnectionId}`, 404);
+    // Register the expected 404 once the page is on the app origin.
+    await page.route(`**/api/connections/${unknownConnectionId}`, (route) => {
+      expectFailure(page, `/api/connections/${unknownConnectionId}`, 404);
+      return route.fallback();
+    });
     const { dialog } = await openConnectionLink(page, unknownConnectionId);
     await expect(dialog.getByRole("alert")).toBeVisible();
     await dialog
