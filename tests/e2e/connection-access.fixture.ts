@@ -66,8 +66,35 @@ export function registerConnectionAccessJourneys(
         name: t("tenant.connection.officialGroups.create"),
         exact: true,
       });
-      await expect(create).toBeDisabled();
+      // #1510: Create stays enabled; pressing it with no subject names the field, links the error first and focuses it.
+      const subjectError = section.locator("#meta-group-subject-error");
+      await expect(section.locator("#meta-group-subject-label")).toHaveText(
+        `${t("tenant.connection.officialGroups.subject")} ${t("common.forms.required")}`,
+      );
+      await expect(subject).toHaveAttribute("required", "");
+      await expect(subjectError).toHaveCount(0);
+      await expect(create).toBeEnabled();
+      await create.click();
+      await expect(subjectError).toHaveText(
+        t("tenant.connection.officialGroups.subjectRequired"),
+      );
+      await expect(subjectError).toBeVisible();
+      expect(
+        await subjectError.evaluate((node) => getComputedStyle(node).direction),
+      ).toBe(locale === "ar" ? "rtl" : "ltr");
+      await expect(subject).toHaveAttribute("aria-invalid", "true");
+      await expect(subject).toHaveAttribute(
+        "aria-describedby",
+        "meta-group-subject-error",
+      );
+      await expect(subject).toHaveAccessibleDescription(
+        t("tenant.connection.officialGroups.subjectRequired"),
+      );
+      await expect(subject).toBeFocused();
+      expect(requests).toHaveLength(0);
       await subject.fill("Simulated support group");
+      await expect(subjectError).toHaveCount(0);
+      await expect(subject).not.toHaveAttribute("aria-invalid", "true");
       await create.click();
       await expect(section.getByRole("alert")).toContainText(
         t("common.errors.conflict"),

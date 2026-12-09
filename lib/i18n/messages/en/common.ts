@@ -24,6 +24,7 @@ export const englishCommonMessages = {
   "common.actions.signIn": "Sign in",
   "common.actions.goHome": "Go to home page",
   "common.actions.save": "Save",
+  "common.forms.required": "(required)",
   "common.locale.label": "Language",
   "common.locale.en": "English",
   "common.locale.ar": "العربية",

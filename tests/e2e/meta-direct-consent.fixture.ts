@@ -135,17 +135,28 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
     expect(creates).toHaveLength(index + 1);
     expect(successfulCreates).toBe(0);
     await expect(dialog.getByRole("button", { name: t("tenant.setup.actions.view"), exact: true })).toHaveCount(0);
-    await dialog.getByRole("button", { name: t("tenant.setup.actions.back"), exact: true }).click();
+    const startSetup = dialog.getByRole("button", { name: t("tenant.setup.actions.start"), exact: true });
+    if (index === 0) {
+      await dialog.getByRole("button", { name: t("tenant.setup.actions.back"), exact: true }).click();
+    } else {
+      // #1510: Start setup stays enabled after the token is cleared; pressing it returns to the fields, which name the token.
+      await expect(startSetup).toBeEnabled();
+      await startSetup.click();
+      await expect(dialog.getByRole("heading", { level: 2, name: t("tenant.setup.steps.reviewTitle"), exact: true })).toBeVisible();
+    }
     await expect(dialog.getByRole("textbox", { name: t("tenant.setup.meta.phoneId"), exact: true })).toHaveValue("123456789");
     await expect(dialog.getByRole("textbox", { name: t("tenant.setup.meta.wabaId"), exact: true })).toHaveValue("987654321");
     const token = dialog.getByLabel(t("tenant.setup.meta.token"));
     await expect(token).toHaveValue("");
     // #1494: Continue names the cleared token and moves focus to it instead of staying silently disabled.
-    await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
+    if (index === 0) await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
     await expect(dialog.locator("#connection-meta-token-error")).toHaveText(t("tenant.setup.fieldErrors.tokenRequired"));
     await expect(token).toHaveAttribute("aria-describedby", "connection-meta-token-error connection-meta-token-help");
     await expect(token).toHaveAttribute("aria-invalid", "true");
     await expect(token).toBeFocused();
+    await expect(token).toHaveAccessibleDescription(new RegExp(`^${t("tenant.setup.fieldErrors.tokenRequired")}`, "u"));
+    // A blocked press never submits the connection.
+    expect(creates).toHaveLength(index + 1);
     await token.fill("synthetic-browser-token-not-a-credential");
     await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
   }

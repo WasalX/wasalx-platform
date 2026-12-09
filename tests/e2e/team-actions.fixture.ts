@@ -10,6 +10,7 @@ import {
 } from "@playwright/test";
 import type { TeamAccessData } from "../../lib/control-plane-data";
 import {
+  formatNumber,
   formatPastRelativeTime,
   formatRelativeTime,
 } from "../../lib/i18n/format.ts";
@@ -1267,23 +1268,68 @@ export function registerTeamActionJourneys(
     const send = dialog.getByRole("button", {
       name: t("tenant.team.invite.send"),
     });
+    // #1510: Send stays enabled; pressing it names each rejected field, links the error first and focuses the first one.
+    const expiry = dialog.getByRole("spinbutton", {
+      name: t("tenant.team.invite.expiry"),
+      exact: true,
+    });
+    const emailError = dialog.locator("#invite-email-error");
+    const expiryError = dialog.locator("#invite-expiry-error");
+    const expectFieldError = async (field: Locator, error: Locator, id: string, text: string) => {
+      await expect(error).toHaveText(text);
+      await expect(error).toBeVisible();
+      expect(await error.evaluate((node) => getComputedStyle(node).direction)).toBe(
+        locale === "ar" ? "rtl" : "ltr",
+      );
+      await expect(field).toHaveAttribute("aria-invalid", "true");
+      await expect(field).toHaveAttribute("aria-describedby", id);
+      await expect(field).toHaveAccessibleDescription(text);
+    };
+    for (const [id, key] of [
+      ["invite-email-label", "tenant.team.invite.email"],
+      ["invite-expiry-label", "tenant.team.invite.expiry"],
+    ] as const) {
+      await expect(dialog.locator(`#${id}`)).toHaveText(`${t(key)} ${t("common.forms.required")}`);
+    }
     await expect(email).toBeFocused();
     expect(
       await email.evaluate((input) => (input as HTMLInputElement).validity.valueMissing),
     ).toBe(true);
-    await expect(send).toBeDisabled();
+    await expect(dialog.locator(".field-error")).toHaveCount(0);
+    await expect(send).toBeEnabled();
     await pressWhenReady(email, "Enter");
+    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailRequired"));
+    await expect(email).toBeFocused();
 
     await email.fill("not-an-email");
     expect(
       await email.evaluate((input) => (input as HTMLInputElement).validity.typeMismatch),
     ).toBe(true);
-    await expect(send).toBeDisabled();
+    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
+    await expiry.fill("31");
+    await expectFieldError(
+      expiry,
+      expiryError,
+      "invite-expiry-error",
+      t("tenant.team.invite.fieldErrors.expiryRange")
+        .replace("{min}", formatNumber(1, locale))
+        .replace("{max}", formatNumber(30, locale)),
+    );
+    await expiry.focus();
+    await send.click();
+    await expect(email).toBeFocused();
     await pressWhenReady(email, "Enter");
     await expect(dialog).toBeVisible();
     expect(writes).toHaveLength(0);
 
     await email.fill("valid@example.test");
+    await expect(emailError).toHaveCount(0);
+    await expect(email).not.toHaveAttribute("aria-invalid", "true");
+    await send.click();
+    await expect(expiry).toBeFocused();
+    await expiry.fill("7");
+    await expect(expiryError).toHaveCount(0);
+    expect(writes).toHaveLength(0);
     await expect(send).toBeEnabled();
   });
 

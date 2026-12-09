@@ -25,6 +25,7 @@ export const arabicCommonMessages = {
   "common.actions.signIn": "تسجيل الدخول",
   "common.actions.goHome": "الانتقال إلى الصفحة الرئيسية",
   "common.actions.save": "حفظ",
+  "common.forms.required": "(مطلوب)",
   "common.locale.label": "اللغة",
   "common.locale.en": "English",
   "common.locale.ar": "العربية",

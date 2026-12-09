@@ -335,6 +335,7 @@ export const arabicAutomationMessages = {
   "bot.assignments.attribution.help":
     "اختر كيفية إظهار هوية الموظف المعيّن في الرسائل المرسلة من المحادثات المباشرة.",
   "bot.assignments.attribution.prefix": "تسمية الموظف",
+  "bot.assignments.attribution.prefixRequired": "أدخل تسمية الموظف.",
   "bot.assignments.attribution.prefixHelp": "تظهر مباشرة قبل اسم الموظف.",
   "bot.assignments.attribution.placement": "الموضع",
   "bot.assignments.attribution.header": "قبل الرسالة",

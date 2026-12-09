@@ -14,6 +14,8 @@ import {
 } from "@playwright/test";
 import { englishPlatformMessages } from "../../lib/i18n/messages/en/platform.ts";
 import { arabicPlatformMessages } from "../../lib/i18n/messages/ar/platform.ts";
+import { englishCommonMessages } from "../../lib/i18n/messages/en/common.ts";
+import { arabicCommonMessages } from "../../lib/i18n/messages/ar/common.ts";
 import { formatDateTime } from "../../lib/i18n/format.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import type {
@@ -341,7 +343,39 @@ test("operator records three explicit local reviews and independently selected m
 }, info) => {
   const x = await setup(page),
     h = x.h;
+  // #1510: Review stays enabled with no approval chosen; pressing it names the
+  // select, links the catalogue error and moves focus to it.
+  const kind = x
+    .dialog()
+    .getByRole("combobox", { name: text("reviewKind"), exact: true });
+  const kindError = x.dialog().locator("#transition-review-kind-error");
+  const required = (locale === "ar" ? arabicCommonMessages : englishCommonMessages)["common.forms.required"];
+  await expect(x.dialog().locator("#transition-review-kind-label")).toHaveText(
+    `${text("reviewKind")} ${required}`,
+  );
+  await expect(kind).toHaveValue("");
+  await expect(kindError).toHaveCount(0);
+  const review = x
+    .dialog()
+    .getByRole("button", { name: text("review"), exact: true });
+  await expect(review).toBeEnabled();
+  await review.click();
+  await expect(kindError).toHaveText(text("reviewKindRequired"));
+  await expect(kindError).toBeVisible();
+  expect(
+    await kindError.evaluate((node) => getComputedStyle(node).direction),
+  ).toBe(locale === "ar" ? "rtl" : "ltr");
+  await expect(kind).toHaveAttribute("aria-invalid", "true");
+  await expect(kind).toHaveAttribute(
+    "aria-describedby",
+    "transition-review-kind-error",
+  );
+  await expect(kind).toHaveAccessibleDescription(text("reviewKindRequired"));
+  await expect(kind).toBeFocused();
+  expect(h.writes).toHaveLength(0);
   await prepare(page, "PREREQUISITES");
+  await expect(kindError).toHaveCount(0);
+  await expect(kind).not.toHaveAttribute("aria-invalid", "true");
   expect(h.writes).toHaveLength(0);
   await record(page);
   await expect(

@@ -1377,6 +1377,11 @@ export const arabicTenantMessages = {
   "tenant.team.invite.name": "اسم العرض",
   "tenant.team.invite.role": "دور مساحة العمل",
   "tenant.team.invite.expiry": "تنتهي خلال أيام",
+  "tenant.team.invite.fieldErrors.emailRequired": "أدخل عنوان بريد إلكتروني.",
+  "tenant.team.invite.fieldErrors.emailFormat":
+    "أدخل عنوان بريد إلكتروني كاملًا، مثل name@example.com.",
+  "tenant.team.invite.fieldErrors.expiryRange":
+    "أدخل عدد أيام من {min} إلى {max}.",
   "tenant.team.invite.send": "إرسال الدعوة",
   "tenant.team.member.eyebrow": "الدور والوصول",
   "tenant.team.member.title": "إدارة",
@@ -1485,7 +1490,6 @@ export const arabicTenantMessages = {
     "إعادة المحاولة آمنة: لن ينشئ WasalX الاتصال نفسه مرتين.",
   "tenant.setup.errors.reenterToken":
     "ارجع وأدخل الرمز مجددًا؛ فقد مسحه WasalX بعد المحاولة.",
-  "tenant.setup.required": "(مطلوب)",
   "tenant.setup.fieldErrors.nameRequired": "أدخل اسم الاتصال.",
   "tenant.setup.fieldErrors.nameTooLong":
     "اختصر الاسم إلى {max} حرف أو أقل.",
@@ -2787,6 +2791,7 @@ export const arabicTenantMessages = {
   "tenant.connection.officialGroups.requirements":
     "تحقق من موضوع المجموعة وإعداد طلبات الانضمام قبل إنشائها.",
   "tenant.connection.officialGroups.subject": "موضوع المجموعة",
+  "tenant.connection.officialGroups.subjectRequired": "أدخل موضوع المجموعة.",
   "tenant.connection.officialGroups.subjectPlaceholder": "مجموعة دعم العملاء",
   "tenant.connection.officialGroups.title": "مجموعات واتساب الرسمية",
   "tenant.connection.officialGroups.unavailableBody":
