@@ -324,6 +324,8 @@ export function ConnectionDetail({
   const [detail, setDetail] = useState<ConnectionDetailRow | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Another workspace's connection answers with the same 404 as an unknown one, so both show this one state.
+  const [notFound, setNotFound] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState(false);
@@ -407,6 +409,12 @@ export function ConnectionDetail({
           setLoadError(message);
           return;
         }
+        if (response.status === 404) {
+          setDetail(null);
+          setLoadError(null);
+          setNotFound(true);
+          return;
+        }
         throw operatorLocalFailure(await apiError(response));
       }
       const nextDetail = (await response.json()) as ConnectionDetailRow;
@@ -420,6 +428,7 @@ export function ConnectionDetail({
       setDetail(nextDetail);
       updated(nextDetail);
       setLoadError(null);
+      setNotFound(false);
       setSessionExpired(false);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -964,11 +973,11 @@ export function ConnectionDetail({
           <div>
             <span className="eyebrow">{t("tenant.connection.control")}</span>
             <h2>{detail?.name ? <bdi dir="auto">{detail.name}</bdi> : t("tenant.connection.detailsLabel")}</h2>
-            <p>
-              {detail
-                ? <>{connectionMethod(detail.provider, t)} · <bdi dir="ltr">{String(detail.phone_e164 ?? detail.phone ?? t("tenant.connection.numberPending"))}</bdi></>
-                : t("tenant.connection.loadingLatestState")}
-            </p>
+            {detail ? (
+              <p>{connectionMethod(detail.provider, t)} · <bdi dir="ltr">{String(detail.phone_e164 ?? detail.phone ?? t("tenant.connection.numberPending"))}</bdi></p>
+            ) : loading ? (
+              <p>{t("tenant.connection.loadingLatestState")}</p>
+            ) : null}
           </div>
           <button type="button" onClick={closeGuard.requestClose} aria-label={t("tenant.connection.closeDetails")}>
             ×
@@ -983,6 +992,17 @@ export function ConnectionDetail({
             </span>
             <b>{t("tenant.connection.loadingState")}</b>
             <small>{t("tenant.connection.loadingStateBody")}</small>
+          </div>
+        ) : notFound ? (
+          <div className="connection-detail-error" role="alert">
+            <span className="warning-box" aria-hidden="true">!</span>
+            <div>
+              <b>{t("tenant.connection.notFoundTitle")}</b>
+              <p>{t("tenant.connection.notFoundBody")}</p>
+              <button type="button" className="button small secondary" onClick={closeGuard.requestClose}>
+                {t("tenant.connection.backToConnections")}
+              </button>
+            </div>
           </div>
         ) : loadError && !detail ? (
           <div className="connection-detail-error" role="alert">
