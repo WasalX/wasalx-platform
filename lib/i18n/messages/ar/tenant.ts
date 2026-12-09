@@ -1076,6 +1076,7 @@ export const arabicTenantMessages = {
   "tenant.health.oldestAcceptedMessage": "أقدم رسالة مقبولة",
   "tenant.health.caseWorkspace": "مساحة عمل الحالات",
   "tenant.health.lastHealthy": "آخر حالة سليمة",
+  "tenant.health.verifiedAtSetup": "تم التحقق عند الإعداد",
   "tenant.health.noRecentUpdate": "لا يوجد تحديث حديث للحالة",
   "tenant.health.pendingDeliveries": "عمليات التسليم قيد الانتظار",
   "tenant.health.whatsAppConnections": "اتصالات واتساب",

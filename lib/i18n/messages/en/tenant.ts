@@ -1120,6 +1120,7 @@ export const englishTenantMessages = {
   "tenant.health.oldestAcceptedMessage": "Oldest accepted message",
   "tenant.health.caseWorkspace": "Case workspace",
   "tenant.health.lastHealthy": "Last healthy",
+  "tenant.health.verifiedAtSetup": "Verified at setup",
   "tenant.health.noRecentUpdate": "No recent health update",
   "tenant.health.pendingDeliveries": "Pending deliveries",
   "tenant.health.whatsAppConnections": "WhatsApp connections",

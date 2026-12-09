@@ -237,3 +237,14 @@ export function deliveryFailureGuidance(
     ? "tenant.deliveries.windowClosedGuidance"
     : null;
 }
+
+/**
+ * The Overview case workspace row. Only a failing workspace state needs
+ * attention. Any other state is verified only when the workspace was set up or
+ * resumed, because nothing re-checks it on a schedule yet (#1511), so it is
+ * never presented as a live "Working" reading (#1491).
+ */
+export function caseWorkspaceHealth(state: unknown): "attention" | "verifiedAtSetup" {
+  const normalized = String(state ?? "").trim().toUpperCase();
+  return normalized && normalized !== "WORKING" ? "attention" : "verifiedAtSetup";
+}
