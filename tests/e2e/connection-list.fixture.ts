@@ -1,8 +1,10 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { formatNumber } from "../../lib/i18n/format";
 import { languageTag } from "../../lib/i18n/locales";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
+import { interpolateMessage, pluralCategory } from "../../lib/i18n/translate";
 import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
@@ -397,21 +399,20 @@ export function registerConnectionListJourneys(
           exact: true,
         })
         .locator('a[href="/app?view=connections"]');
-      await expect(connectionsLink.locator("em")).toHaveCount(1);
-      const actionCount = (await connectionsLink.locator("em").textContent())!;
+      // Only the Returns desk needs action, so the badge and name say one, in the form the plural rule picks.
+      const actionCount = formatNumber(1, locale);
+      await expect(connectionsLink.locator("em")).toHaveText(actionCount);
       await expectNameStartsWithLabel(
         connectionsLink,
         `${messages["tenant.navigation.connections"]} ${actionCount}`,
       );
-      const needsAction = (
-        ["zero", "one", "two", "few", "many", "other"] as const
-      ).map((form) =>
-        messages[`tenant.navigation.connectionsNeedAction.${form}`]
-          .split("{count}")[1]!
-          .replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"),
-      );
       await expect(connectionsLink).toHaveAccessibleName(
-        new RegExp(`(?:${needsAction.join("|")})$`, "u"),
+        interpolateMessage(
+          messages[
+            `tenant.navigation.connectionsNeedAction.${pluralCategory(locale, 1)}`
+          ],
+          { count: actionCount },
+        ),
       );
     }
     const panel = page.getByRole("region", {

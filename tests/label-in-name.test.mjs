@@ -5,6 +5,8 @@ import ts from "typescript";
 
 import { arabicMessages } from "../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../lib/i18n/messages/en/index.ts";
+import { formatNumber } from "../lib/i18n/format.ts";
+import { interpolateMessage, pluralCategory } from "../lib/i18n/translate.ts";
 
 // WCAG 2.2 SC 2.5.3 Label in Name (#1486): a control that shows text and also
 // carries an aria-label must have a name that starts with the text it shows,
@@ -250,5 +252,54 @@ test("the Connections nav name starts with its visible label and count in every 
         `${locale} ${category}: "${name}" must start with "${label}" and the count`,
       );
     }
+  }
+});
+
+test("the Connections nav name uses the plural form the count needs", async () => {
+  const app = await readFile(new URL("app/WasalXApp.tsx", root), "utf8");
+  assert.match(
+    app,
+    /t\(`tenant\.navigation\.connectionsNeedAction\.\$\{pluralCategory\(locale, connectionActionCount\)\}`, \{ count: formatNumber\(connectionActionCount, locale\) \}\)/u,
+  );
+  assert.match(
+    app,
+    /<em>\{formatNumber\(connectionActionCount, locale\)\}<\/em>/u,
+  );
+  // One count for each category the badge can show; the badge is hidden at zero.
+  const expected = {
+    en: [
+      [1, "Connections, 1 needs action"],
+      [2, "Connections, 2 need action"],
+      [12, "Connections, 12 need action"],
+    ],
+    ar: [
+      [1, "الاتصالات: ١ منها يحتاج إلى إجراء"],
+      [2, "الاتصالات: ٢ منها يحتاجان إلى إجراء"],
+      [3, "الاتصالات: ٣ منها تحتاج إلى إجراء"],
+      [11, "الاتصالات: ١١ منها تحتاج إلى إجراء"],
+      [100, "الاتصالات: ١٠٠ منها تحتاج إلى إجراء"],
+    ],
+  };
+  for (const [locale, cases] of Object.entries(expected)) {
+    const messages = catalogs[locale];
+    const categories = new Set();
+    for (const [count, name] of cases) {
+      const category = pluralCategory(locale, count);
+      categories.add(category);
+      assert.equal(
+        interpolateMessage(
+          messages[`tenant.navigation.connectionsNeedAction.${category}`],
+          { count: formatNumber(count, locale) },
+        ),
+        name,
+        `${locale} ${count} (${category})`,
+      );
+    }
+    assert.deepEqual(
+      [...categories].sort(),
+      locale === "ar"
+        ? ["few", "many", "one", "other", "two"]
+        : ["one", "other"],
+    );
   }
 });

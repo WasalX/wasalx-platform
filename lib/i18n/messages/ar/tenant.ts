@@ -875,7 +875,7 @@ export const arabicTenantMessages = {
   "tenant.navigation.connectionsNeedAction.one": "الاتصالات: {count} منها يحتاج إلى إجراء",
   "tenant.navigation.connectionsNeedAction.two": "الاتصالات: {count} منها يحتاجان إلى إجراء",
   "tenant.navigation.connectionsNeedAction.few": "الاتصالات: {count} منها تحتاج إلى إجراء",
-  "tenant.navigation.connectionsNeedAction.many": "الاتصالات: {count} منها يحتاج إلى إجراء",
+  "tenant.navigation.connectionsNeedAction.many": "الاتصالات: {count} منها تحتاج إلى إجراء",
   "tenant.navigation.connectionsNeedAction.other": "الاتصالات: {count} منها تحتاج إلى إجراء",
   "tenant.navigation.groups": "المجموعات",
   "tenant.navigation.routing": "توجيه العملاء",
