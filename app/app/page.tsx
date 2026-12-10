@@ -9,7 +9,7 @@ import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { getRequestLocale } from "../../lib/i18n/request-locale.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { tenantViewTitle } from "../../lib/tenant-view-titles.ts";
-import { BoundaryThemeScope } from "../boundary-theme-scope.ts";
+import { BoundaryThemeScope } from "../boundary-preferences.ts";
 import { getChatGPTUser } from "../chatgpt-auth";
 import { I18nProvider } from "../I18nProvider";
 import { WasalXApp } from "../WasalXApp";

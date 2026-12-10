@@ -2,7 +2,7 @@ import { textDirection } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import type { Locale } from "../../lib/i18n/locales.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
-import { BoundaryThemeScope } from "../boundary-theme-scope.ts";
+import { BoundaryThemeScope } from "../boundary-preferences.ts";
 import styles from "./PlatformBoundary.module.css";
 
 export function PlatformLoading({ locale }: { locale: Locale }) {

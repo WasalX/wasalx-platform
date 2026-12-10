@@ -8,7 +8,7 @@ import { createTranslator } from "../lib/i18n/translate.ts";
 import { authorizationUrl, oidcLogoutUrl } from "../lib/oidc.ts";
 import { invitationAuthorizationUrl } from "../lib/invitation-oidc.ts";
 import { platformAuthorizationUrl, platformOidcLogoutUrl } from "../lib/platform-oidc.ts";
-import { recoverySurface, resolveBoundaryLocale, resolveBoundaryTheme } from "../app/boundary-preferences.ts";
+import { recoverySurface, resolveBoundaryLocale, resolveBoundaryTheme } from "../app/boundary-resolution.ts";
 
 const files = {
   layout: new URL("../app/layout.tsx", import.meta.url),
@@ -101,6 +101,10 @@ test("global recovery follows the active locale and theme",async()=>{
   assert.equal(recoverySurface("/"),"public");
   assert.equal(recoverySurface("/app?view=groups"),"tenant");
   assert.equal(recoverySurface("/platform"),"platform");
+  // #1497: a surface is a whole first path segment, so a look-alike path is public.
+  for (const [path,surface] of [["/app","tenant"],["/app/","tenant"],["/app#main","tenant"],["/auth","tenant"],["/auth/error","tenant"],["/invitations","tenant"],["/invitations/accept","tenant"],["/platform/","platform"],["/platform?view=x","platform"],["/platform/auth/error","platform"],["/apps","public"],["/application","public"],["/platformx","public"],["/authors","public"],["/invitationsx","public"],["/invitations-help","public"]]) {
+    assert.equal(recoverySurface(path),surface,path);
+  }
   assert.equal(resolveBoundaryLocale({stored:"ar",documentLanguage:"en",navigatorLanguage:"en-US",documentIsFallback:true}),"ar");
   assert.equal(resolveBoundaryLocale({documentLanguage:"ar-SA",navigatorLanguage:"en-US"}),"ar");
   assert.equal(resolveBoundaryLocale({documentLanguage:"en",navigatorLanguage:"ar-SA",documentIsFallback:true}),"ar");

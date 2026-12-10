@@ -5,12 +5,27 @@ import {
   createElement,
   useContext,
   useSyncExternalStore,
+  type HTMLAttributes,
   type ReactNode,
 } from "react";
-import { localeFromLanguageTag, type Locale } from "../lib/i18n/locales.ts";
+import { usePathname } from "next/navigation";
+import type { Locale } from "../lib/i18n/locales.ts";
+import {
+  recoverySurface,
+  resolveBoundaryLocale,
+  resolveBoundaryTheme,
+  type BoundarySurface,
+  type BoundaryTheme,
+} from "./boundary-resolution.ts";
 
-export type BoundarySurface = "public" | "tenant" | "platform";
-export type BoundaryTheme = "dark" | "light";
+export {
+  recoverySurface,
+  resolveBoundaryLocale,
+  resolveBoundaryTheme,
+  type BoundarySurface,
+  type BoundaryTheme,
+};
+
 export const boundaryLocaleStorageKey = "wasalx:locale";
 type BoundaryPreferenceSeedValue = {
   locale: Locale;
@@ -30,47 +45,26 @@ export function BoundaryPreferenceSeed({
   return createElement(BoundaryPreferenceContext.Provider, { value }, children);
 }
 
-export function recoverySurface(pathname: string): BoundarySurface {
-  if (pathname.startsWith("/platform")) return "platform";
-  if (
-    pathname.startsWith("/app") ||
-    pathname.startsWith("/auth") ||
-    pathname.startsWith("/invitations")
-  )
-    return "tenant";
-  return "public";
-}
-
-export function resolveBoundaryLocale(input: {
-  stored?: string | null;
-  documentLanguage?: string | null;
-  navigatorLanguage?: string | null;
-  documentIsFallback?: boolean;
-}): Locale {
-  return (
-    localeFromLanguageTag(input.stored) ??
-    (input.documentIsFallback
-      ? null
-      : localeFromLanguageTag(input.documentLanguage)) ??
-    localeFromLanguageTag(input.navigatorLanguage) ??
-    localeFromLanguageTag(input.documentLanguage) ??
-    "en"
+// Wraps a server-rendered page outside the app shells, such as a sign-in error, loading or not-found screen, in the theme of its surface.
+// The server and the client both take the surface from the request path, so the first paint already has the theme that hydration keeps.
+// The public surface stays light, like the public site. It is marked as a boundary so that readTheme does not take the server-rendered
+// class as the active theme.
+export function BoundaryThemeScope({
+  as = "main",
+  className,
+  ...props
+}: {
+  as?: "main" | "div";
+  className: string;
+} & Omit<HTMLAttributes<HTMLElement>, "className">) {
+  const { surface, theme } = useBoundaryPreferences(
+    recoverySurface(usePathname()),
   );
-}
-
-export function resolveBoundaryTheme(input: {
-  stored?: string | null;
-  domTheme?: string | null;
-  prefersLight?: boolean;
-  documentIsFallback?: boolean;
-}): BoundaryTheme {
-  if (input.stored === "dark" || input.stored === "light") return input.stored;
-  if (
-    !input.documentIsFallback &&
-    (input.domTheme === "dark" || input.domTheme === "light")
-  )
-    return input.domTheme;
-  return input.prefersLight ? "light" : "dark";
+  return createElement(as, {
+    ...props,
+    className: `theme-${surface === "public" ? "light" : theme} ${className}`,
+    "data-boundary-recovery": "",
+  });
 }
 
 export function rememberBoundaryLocale(locale: Locale) {

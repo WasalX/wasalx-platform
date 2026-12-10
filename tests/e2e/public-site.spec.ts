@@ -1090,9 +1090,10 @@ async function assertAuthErrorThemeAndTouch(page: Page, testInfo: TestInfo) {
       const main = page.getByRole("main");
       await expect(main.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
-      // A public path has no stored theme, so its page keeps the CSS-driven system theme after hydration.
-      await expect(themed).toHaveClass(themeClass(storageKey ? theme : "system"));
-      await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
+      // A page on the public surface stays light, like the public site, whatever the system prefers.
+      const expected = storageKey ? theme : "light";
+      await expect(themed).toHaveClass(themeClass(expected));
+      await expect(page.locator("html")).toHaveCSS("color-scheme", expected);
       expect(await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(touch);
       const box = await readyBoundingBox(main.getByRole("link", { name: action, exact: true }));
       expect(box?.height ?? 0, `${path} action height`).toBeGreaterThanOrEqual(touch ? 44 : 24);
@@ -1117,8 +1118,9 @@ async function assertAuthErrorThemeAndTouch(page: Page, testInfo: TestInfo) {
 }
 
 // #1497: the not-found page paints its surface's theme from the server HTML, before any script runs, so hydration
-// never switches it: the stored tenant theme under /app, the stored platform theme under /platform, and only the system
-// preference on a public path. Each run stores tenant and platform themes that differ, and sometimes the system's too.
+// never switches it: the stored tenant theme under /app, the stored platform theme under /platform, and light on a
+// public path (a look-alike such as /apps included) whatever is stored or preferred. Each run stores tenant and platform
+// themes that differ, under both system preferences.
 async function assertNotFoundFirstPaint(page: Page, testInfo: TestInfo) {
   const commonCopy = arabic ? arabicCommonMessages : englishCommonMessages;
   const origin = new URL(testInfo.project.use.baseURL!).origin;
@@ -1137,7 +1139,7 @@ async function assertNotFoundFirstPaint(page: Page, testInfo: TestInfo) {
           { name: "wasalx_theme", value: tenant, url: origin },
           { name: "wasalx_platform_theme", value: platform, url: origin },
         ]);
-        for (const [path, expected] of [["/app/no-such-page", tenant], ["/platform/no-such-page", platform], ["/no-such-page", system]] as const) {
+        for (const [path, expected] of [["/app/no-such-page", tenant], ["/platform/no-such-page", platform], ["/no-such-page", "light"], ["/apps", "light"]] as const) {
           await page.goto(path);
           await expect(page.getByRole("main").getByRole("heading", { level: 1, name: commonCopy["common.notFound.title"], exact: true })).toBeVisible();
           await expect(page.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
