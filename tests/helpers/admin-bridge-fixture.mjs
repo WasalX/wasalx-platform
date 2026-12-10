@@ -329,7 +329,7 @@ export function adminFixture() {
         const gate = control.gate;
         if (gate?.operation === operation && gate.matches(input)) {
           control.gate = null;
-          gate.entered.resolve();
+          gate.entered.resolve(route.request());
           await gate.released.promise;
         }
         if (control.loseCommit === operation) {

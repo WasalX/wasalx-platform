@@ -124,6 +124,19 @@ test("hydration and corrupt receipts block both write entry points", async () =>
   }
 });
 
+test("corrupt recovery keeps its own feedback when a list read settles", () => {
+  for (const [name, corruptAlert] of [
+    ["SupportTeams", "teamsAdmin.corruptRecovery"],
+    ["MailboxSettings", "mailboxes.corruptRecovery"],
+  ]) {
+    const feedback = (recoveryCorrupt, error) => callback(name, "feedbackError", { recoveryCorrupt, error, t: key => key });
+    assert.equal(feedback(false, null), null);
+    assert.equal(feedback(false, "list error"), "list error");
+    assert.equal(feedback(true, "list error"), corruptAlert);
+    assert.equal(feedback(true, null), corruptAlert);
+  }
+});
+
 function mutationFixture(name, request, load = async () => undefined) {
   const fixture = failureFixture(name), calls = [];
   fixture.inFlight.current = false; fixture.active.current = false;

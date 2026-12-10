@@ -71,6 +71,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
   const dirty = selected === "new" ? Boolean(draft.name || draft.note) : Boolean(detail && (draft.name !== detail.name || draft.note !== detail.note || draft.active !== detail.active || Object.keys(grants).length));
   const blocked = busy || Boolean(pending) || recoveryCorrupt || !recoveryReady || denied;
   const listUnavailable = teams === null && !denied && !reauthenticate && !recoveryCorrupt && pending === null;
+  const feedbackError = recoveryCorrupt ? t("teamsAdmin.corruptRecovery") : error;
 
   const failure = useCallback((cause: unknown) => {
     if (!lifecycle.current.mounted || cause instanceof DOMException && cause.name === "AbortError") return;
@@ -106,10 +107,10 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     const timer = window.setTimeout(() => {
       hydratedStorage.current = storageKey;
       try { setPending(parseTeamRecovery(sessionStorage.getItem(storageKey))); setRecoveryReady(true); }
-      catch { setRecoveryCorrupt(true); setError(t("teamsAdmin.corruptRecovery")); }
+      catch { setRecoveryCorrupt(true); }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [storageKey, t]);
+  }, [storageKey]);
   useEffect(() => {
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
@@ -228,8 +229,8 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
 
   return <section className={`panel ${styles.section}`} aria-labelledby="support-teams-heading" data-unsaved={dirty || undefined}>
     <div className="panel-heading"><div><h2 id="support-teams-heading">{t("teamsAdmin.title")}</h2><p>{t("teamsAdmin.body")}</p></div>{teams !== null || denied ? <button type="button" className="button secondary icon-action" disabled={blocked} onClick={() => void open("new")}><MarketingIcon name="plus" />{t("teamsAdmin.createTeam")}</button> : null}</div>
-    {error ? <div className={`settings-feedback error ${styles.feedback}`}>
-      <p role="alert">{listUnavailable ? t("teamsAdmin.listFailed") : error}</p>
+    {feedbackError ? <div className={`settings-feedback error ${styles.feedback}`}>
+      <p role="alert">{listUnavailable ? t("teamsAdmin.listFailed") : feedbackError}</p>
       <button type="button" className={listUnavailable ? "wx-button wx-button-primary" : "button secondary"} disabled={busy || !recoveryReady || recoveryCorrupt} onClick={() => void reload()}>{t("common.actions.retry")}</button>
     </div> : null}
     {reauthenticate ? <a className="button secondary wx-button" href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dteam">{t("tenant.privacy.action.reauthenticate")}</a> : null}
