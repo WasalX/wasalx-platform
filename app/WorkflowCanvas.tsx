@@ -44,21 +44,26 @@ type CanvasNodeData = {
 type CanvasNode = Node<CanvasNodeData, "workflow">;
 type PaletteItem = { label: string; type: BotFlowNode["type"] };
 
-// The spaces between the node's texts keep their words apart when the visible
-// text is read as one string, as axe's label-in-name check does (#1508); the
-// flex column does not render them.
+// axe's label-in-name check reads the node's texts as one string and needs it
+// inside the node's name (#1508). The spaces between them keep their words
+// apart (the flex column does not render them). Each text is a bidi isolate,
+// as tenant text runs in either direction; the isolate also stops axe's
+// icon-ligature guess, which takes a kerned first letter such as "Ta" for an
+// icon, from dropping a text. axe ignores the isolates when it compares.
+const isolate = (text: string) => `\u2068${text}\u2069`;
+
 const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<CanvasNode>) {
   return <div className="workflow-graph-node">
     <Handle type="target" position={data.rtl ? Position.Right : Position.Left} />
-    <span className="workflow-node-type">{data.title}</span>{" "}
-    <b><bdi>{data.description}</bdi></b>{" "}
-    {data.start ? <small className="workflow-start-badge">{data.startLabel}</small> : null}{" "}
-    {data.entryLabel ? <small className="workflow-start-badge">{data.entryLabel}</small> : null}{" "}
+    <span className="workflow-node-type">{isolate(data.title)}</span>{" "}
+    <b><bdi>{isolate(data.description)}</bdi></b>{" "}
+    {data.start ? <small className="workflow-start-badge">{isolate(data.startLabel)}</small> : null}{" "}
+    {data.entryLabel ? <small className="workflow-start-badge">{isolate(data.entryLabel)}</small> : null}{" "}
     {data.overlay ? <small className={`workflow-node-overlay status status-${overlayTone(data.overlay.state)}`}>
-      <i aria-hidden="true" />{data.overlay.label}
+      <i aria-hidden="true" />{isolate(data.overlay.label)}
     </small> : null}
     {data.outputs.map((output, index) => <span className="workflow-output" key={output.handle}>{" "}
-      <small dir="auto">{output.label}</small>
+      <small dir="auto">{isolate(output.label)}</small>
       <Handle
         aria-label={output.label}
         id={output.handle}

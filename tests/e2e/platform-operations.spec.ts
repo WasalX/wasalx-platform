@@ -517,6 +517,8 @@ test("the support Review button keeps its label while the request loads", async 
   });
 
   await page.clock.runFor(30_100);
+  // axe schedules its checks with timers, which a paused page clock holds.
+  await page.clock.resume();
   const label = t("platform.support.inspect");
   const review = page
     .locator("#support")
