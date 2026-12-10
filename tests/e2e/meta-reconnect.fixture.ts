@@ -1,4 +1,4 @@
-import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { captureElement, axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import type { NumberReleaseView } from "../../lib/meta-number-release-intent";
@@ -164,7 +164,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   let section = await open();
   async function capture(name: string, actionKey: string) {
     if (page.viewportSize()!.width > 400) {
-      await testInfo.attach(name, { body: await editor.screenshot(), contentType: "image/png" });
+      await testInfo.attach(name, { body: await captureElement(editor), contentType: "image/png" });
       return;
     }
     // The inline section can exceed its modal scroll viewport. Capture the

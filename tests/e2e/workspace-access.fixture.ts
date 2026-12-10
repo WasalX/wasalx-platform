@@ -1,4 +1,4 @@
-import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { captureElement, axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
@@ -281,7 +281,7 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   await page.getByRole("button", { name: t("tenant.theme.switchLight"), exact: true }).click();
   await expect(appShell).toHaveClass("theme-light");
   await expectReloadLabelToFit();
-  await testInfo.attach(`workspace-access-light-${locale}`, { body: await section.screenshot(), contentType: "image/png" });
+  await testInfo.attach(`workspace-access-light-${locale}`, { body: await captureElement(section), contentType: "image/png" });
   await page.getByRole("button", { name: t("tenant.theme.switchDark"), exact: true }).click();
   await expect(appShell).toHaveClass("theme-dark");
   await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
@@ -305,7 +305,7 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
       theme,
       locale,
     );
-    const screenshot = await section.screenshot({
+    const screenshot = await captureElement(section, {
       path,
       animations: "disabled",
       caret: "hide",
@@ -443,5 +443,5 @@ export async function supportScopeJourney(page: Page, testInfo: TestInfo, locale
   await expect(simulator).toContainText(t("routing.simulator.department"));
   await expect(simulator).not.toContainText(t("routing.simulator.conflict"));
   await expect(simulator).not.toContainText("Review: .");
-  await simulator.screenshot({ path: testInfo.outputPath(`department-result-${locale}.png`) });
+  await captureElement(simulator, { path: testInfo.outputPath(`department-result-${locale}.png`) });
 }

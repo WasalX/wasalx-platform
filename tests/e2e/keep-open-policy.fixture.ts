@@ -1,4 +1,4 @@
-import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
+import { captureElement, axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
@@ -303,7 +303,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
     contentType: "application/json",
   });
   await testInfo.attach("persisted-handoff", {
-    body: await savedHandoff.screenshot({ path: testInfo.outputPath("persisted-handoff.png") }),
+    body: await captureElement(savedHandoff, { path: testInfo.outputPath("persisted-handoff.png") }),
     contentType: "image/png",
   });
   expect(savedHandoffGeometry.pageWidth).toBeLessThanOrEqual(savedHandoffGeometry.viewport.width + 1);

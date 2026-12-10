@@ -1,4 +1,4 @@
-import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { captureElement, axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import {expect,test} from '@playwright/test';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
@@ -78,5 +78,5 @@ test('Customer responsibility is explicit, funding readiness stays separate, sta
  }
  const bounds=await readyBoundingBox(section);expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
  expect((await (await axeOnReady(page, 'section[aria-labelledby^="payment-policy-"]')).analyze()).violations).toEqual([]);
- await testInfo.attach('customer-policy',{body:await section.screenshot(),contentType:'image/png'});expect(problems).toEqual([]);expect(expectedFailures).toEqual([]);
+ await testInfo.attach('customer-policy',{body:await captureElement(section),contentType:'image/png'});expect(problems).toEqual([]);expect(expectedFailures).toEqual([]);
 });

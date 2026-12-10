@@ -1,5 +1,6 @@
 import {
   axeOnReady,
+  captureElement,
   pressWhenReady,
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
@@ -352,7 +353,7 @@ test(
     ).analyze();
     expect(axe.violations).toEqual([]);
     await testInfo.attach("meta-payment-diagnostic", {
-      body: await section.screenshot(),
+      body: await captureElement(section),
       contentType: "image/png",
     });
     expect(problems).toEqual([]);

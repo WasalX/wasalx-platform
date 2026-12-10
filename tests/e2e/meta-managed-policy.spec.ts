@@ -1,4 +1,4 @@
-import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { captureElement, axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import {expect,test} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
@@ -94,7 +94,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   // Allow fractional border clipping at the native-dialog scroll edge.
   await rateRegion.scrollIntoViewIfNeeded();await expect(rateRegion).toBeInViewport({ratio:0.99});
   await testInfo.attach('public-tariff-visible',{body:await captureViewport(page,rateRegion),contentType:'image/png'});
-  await testInfo.attach('public-tariff-table',{body:await rateRegion.screenshot(),contentType:'image/png'});
+  await testInfo.attach('public-tariff-table',{body:await captureElement(rateRegion),contentType:'image/png'});
   const consent=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.acceptRates'),exact:true});
   await expect(consent).toBeEnabled();
   await expect(select).toBeDisabled();await pressWhenReady(consent, 'Space');await expect(select).toBeEnabled();
@@ -159,5 +159,5 @@ test('approved managed terms record intent without a funding or send-ready claim
  await expect(section).toBeVisible();
  expect((await (await axeOnReady(page, policySelector)).analyze()).violations).toEqual([]);
  const bounds=await readyBoundingBox(section);expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
- await testInfo.attach('managed-policy-held',{body:await section.screenshot(),contentType:'image/png'});expect(errors).toEqual([]);expect(expected).toEqual([]);
+ await testInfo.attach('managed-policy-held',{body:await captureElement(section),contentType:'image/png'});expect(errors).toEqual([]);expect(expected).toEqual([]);
 });

@@ -1,4 +1,4 @@
-import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { axeOnReady, captureElement, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
@@ -41,15 +41,25 @@ async function expectPaintedMask(
   expect(properties.adjust).toBe('none');
   expect(properties.image).toContain('data:image/svg+xml');
   const options = { animations: 'disabled', caret: 'hide' } as const;
-  const painted = await button.screenshot(options);
+  const painted = await captureElement(button, options);
   const selector = mask === 'password'
     ? '[data-password-toggle] i'
     : '.wasalx-preference-panel button[aria-pressed="true"]::after';
-  const hidden = await button.screenshot({
-    ...options,
-    style: `${selector} { visibility: hidden !important; }`,
-  });
-  expect(painted.equals(hidden), `The ${mask} mask must change the painted pixels`).toBe(false);
+  const sheet = await button.evaluateHandle((_, selector) => {
+    const comparison = new CSSStyleSheet();
+    comparison.replaceSync(`${selector} { visibility: hidden !important; }`);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, comparison];
+    return comparison;
+  }, selector);
+  try {
+    const hidden = await captureElement(button, options);
+    expect(painted.equals(hidden), `The ${mask} mask must change the painted pixels`).toBe(false);
+  } finally {
+    await sheet.evaluate(comparison => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== comparison);
+    });
+    await sheet.dispose();
+  }
 }
 
 async function verifyForcedColorIcons(page: Page, menus: Locator[], state: string) {

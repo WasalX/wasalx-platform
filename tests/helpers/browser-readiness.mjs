@@ -110,6 +110,39 @@ const viewportScreenshotOptions = /** @type {const} */ ([
   "animations", "caret", "omitBackground", "path", "quality", "scale", "timeout", "type",
 ]);
 
+/** @typedef {Pick<NonNullable<Parameters<import("@playwright/test").Page["screenshot"]>[0]>, typeof viewportScreenshotOptions[number]>} CaptureOptions */
+
+/** @param {CaptureOptions} options */
+function checkedScreenshotOptions(options) {
+  const snapshot = { ...options };
+  if ("clip" in options || "fullPage" in options ||
+    Object.keys(snapshot).some(key => !viewportScreenshotOptions.some(option => option === key))) {
+    throw new Error("Capture requires an uncropped viewport or element. Unsupported screenshot option.");
+  }
+  return snapshot;
+}
+
+/** Preserve an existing element-sized frame or pixel measurement.
+ * @param {import("@playwright/test").Locator} subject
+ * @param {CaptureOptions} options
+ */
+export async function captureElement(subject, options = {}) {
+  const screenshotOptions = checkedScreenshotOptions(options);
+  await readyBoundingBox(subject);
+  return subject.screenshot(screenshotOptions);
+}
+
+/** Preserve the existing Playwright element baselines and their comparison settings.
+ * @param {import("@playwright/test").Locator} subject
+ * @param {string} name
+ * @param {Pick<CaptureOptions, "animations" | "caret" | "scale" | "timeout"> & { maxDiffPixels?: number }} options
+ */
+export async function expectElementScreenshot(subject, name, { maxDiffPixels, ...options } = {}) {
+  const screenshotOptions = checkedScreenshotOptions(options);
+  await expect(subject).toBeVisible();
+  await expect(subject).toHaveScreenshot(name, { ...screenshotOptions, maxDiffPixels });
+}
+
 /**
  * Scroll to and settle the subject. Large subjects and ordinary details must
  * intersect the viewport; controls in wholeDetails must fit, including inside
@@ -117,30 +150,24 @@ const viewportScreenshotOptions = /** @type {const} */ ([
  * @param {import("@playwright/test").Page} page
  * @param {import("@playwright/test").Locator} subject
  * @param {import("@playwright/test").Locator[]} details
- * @param {Pick<NonNullable<Parameters<import("@playwright/test").Page["screenshot"]>[0]>, typeof viewportScreenshotOptions[number]>} options
+ * @param {CaptureOptions} options
  * @param {import("@playwright/test").Locator[]} wholeDetails
  */
 export async function captureViewport(page, subject, details = [], options = {}, wholeDetails = []) {
-  for (const target of [subject, ...details, ...wholeDetails]) {
+  const checks = [
+    { target: subject, label: "capture subject", ratio: 0 },
+    ...Array.from(details, (target, index) => ({ target, label: `capture detail ${index + 1}`, ratio: 0 })),
+    ...Array.from(wholeDetails, (target, index) => ({ target, label: `whole capture detail ${index + 1}`, ratio: 1 })),
+  ];
+  for (const { target } of checks) {
     if (target.page() !== page) throw new Error("captureViewport requires all locators to belong to the same page");
   }
-  const screenshotOptions = { ...options };
-  for (const key of new Set([...Object.keys(options), ...Object.keys(screenshotOptions)])) {
-    if (!viewportScreenshotOptions.some(option => option === key)) {
-      throw new Error(`captureViewport requires an uncropped viewport. Unsupported screenshot option: ${key}`);
-    }
-  }
-  if ("clip" in options || "fullPage" in options) {
-    throw new Error("captureViewport requires an uncropped viewport");
-  }
+  const screenshotOptions = checkedScreenshotOptions(options);
   await readyBoundingBox(subject);
   await subject.scrollIntoViewIfNeeded();
-  await expect(subject, "capture subject").toBeInViewport();
-  for (const [index, detail] of details.entries()) {
-    await expect(detail, `capture detail ${index + 1}`).toBeInViewport();
-  }
-  for (const [index, detail] of wholeDetails.entries()) {
-    await expect(detail, `whole capture detail ${index + 1}`).toBeInViewport({ ratio: 1 });
+  for (const { target, label, ratio } of checks) {
+    await expect(target, label).toBeVisible();
+    await expect(target, label).toBeInViewport({ ratio });
   }
   return page.screenshot(screenshotOptions);
 }
