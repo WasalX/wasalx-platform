@@ -765,6 +765,7 @@ jobs:
       - *extract-portal-browser
       - *install-ci-chromium
       - name: Test application fixtures
+        id: application-fixtures
         env:
           WASALX_E2E_SKIP_BUILD: '1'
           WASALX_E2E_LOCALES: ${{ matrix.locale }}
@@ -784,21 +785,40 @@ jobs:
           CAPTURE_PART: ${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}
         run: node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" "$CAPTURE_PART"
       - name: Upload synthetic journey screenshots
+        id: upload-journey-captures
         if: success() && steps.journey-captures.outputs.paths != ''
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: application-journey-captures-${{ matrix.locale }}-${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}
           path: ${{ steps.journey-captures.outputs.paths }}
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() || cancelled()
+      - name: Upload application Playwright diagnostics
+        id: upload-playwright-diagnostics
+        if: >-
+          (failure() || cancelled()) && (steps.application-fixtures.outcome == 'failure' ||
+          steps.application-fixtures.outcome == 'cancelled' || steps.journey-captures.outcome == 'failure')
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}
           path: |
             output/playwright/application*/*/report/**
             output/playwright/application*/*/results/**
           retention-days: 7
+      - name: Report application evidence upload failures
+        if: >-
+          always() && (steps.upload-journey-captures.outcome == 'failure' ||
+          steps.upload-playwright-diagnostics.outcome == 'failure')
+        env:
+          TEST_OUTCOME: ${{ steps.application-fixtures.outcome }}
+          SCREENSHOT_UPLOAD: ${{ steps.upload-journey-captures.outcome }}
+          DIAGNOSTICS_UPLOAD: ${{ steps.upload-playwright-diagnostics.outcome }}
+        run: |
+          message="Playwright finished with outcome $TEST_OUTCOME. Screenshot upload was $SCREENSHOT_UPLOAD. Diagnostics upload was $DIAGNOSTICS_UPLOAD."
+          printf '::warning title=Application E2E evidence upload failed::%s\n' "$message"
+          printf '### Application E2E evidence upload failed\n\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
 
   platform-operator-e2e:
     needs: portal-browser-build
