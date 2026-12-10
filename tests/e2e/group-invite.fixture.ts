@@ -417,6 +417,7 @@ export function registerGroupInviteJourneys(
         }
         await obtain.click();
         const copy = action(invite, label.copy);
+        const show = action(invite, label.show);
         await expect(copy).toBeEnabled();
         expect(requests).toEqual(["GET"]);
         expect(await containsInviteInDrawer(drawer(page))).toBe(false);
@@ -813,12 +814,16 @@ type InviteClipboard = {
   matched: number;
 };
 type InviteClipboardWindow = Window & {
-  inviteClipboardFixture: InviteClipboard;
+  inviteClipboardFixture?: InviteClipboard;
 };
 
 async function installInviteClipboard(page: Page) {
   await page.addInitScript((first) => {
-    const clipboard = { accepted: false, attempted: 0, matched: 0 };
+    const clipboard: InviteClipboard = {
+      accepted: false,
+      attempted: 0,
+      matched: 0,
+    };
     Object.assign(window, { inviteClipboardFixture: clipboard });
     Object.defineProperty(navigator.clipboard, "writeText", {
       value: async (value: string) => {
@@ -850,7 +855,7 @@ async function copyInviteManuallyAndWithClipboard(
   await show.click();
   await expectManualLink(invite, label.value, links[0]);
   await page.evaluate(() => {
-    (window as InviteClipboardWindow).inviteClipboardFixture.accepted = true;
+    (window as InviteClipboardWindow).inviteClipboardFixture!.accepted = true;
   });
   await copy.click();
   await expect
