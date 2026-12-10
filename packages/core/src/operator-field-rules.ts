@@ -6,22 +6,32 @@
 export function hasControlCharacters(value: string, allowTabAndBreaks = false) {
   return Array.from(value).some((character) => {
     const code = character.codePointAt(0) ?? 0;
-    if (allowTabAndBreaks && (code === 9 || code === 10 || code === 13)) return false;
+    if (allowTabAndBreaks && (code === 9 || code === 10 || code === 13))
+      return false;
     return code < 32 || code === 127;
   });
 }
 
-export type FieldProblem = "required" | "long" | "short" | "control" | "format" | "range";
+export type FieldProblem =
+  "required" | "long" | "short" | "control" | "format" | "range";
 
 /** Trimmed operator text such as a bot agent prefix: no surrounding space, 1 to `maximum` code points, no controls. */
-export function boundedTextProblem(value: unknown, maximum: number): FieldProblem | null {
-  if (typeof value !== "string" || value !== value.trim() || value.length < 1) return "required";
+export function boundedTextProblem(
+  value: unknown,
+  maximum: number,
+): FieldProblem | null {
+  if (typeof value !== "string" || value !== value.trim() || value.length < 1)
+    return "required";
   if (Array.from(value).length > maximum) return "long";
   return hasControlCharacters(value) ? "control" : null;
 }
 
 /** Official group subject and description as Meta receives them (trimmed, NFC). */
-export function officialGroupTextProblem(value: unknown, maximum: number, allowEmpty: boolean): FieldProblem | null {
+export function officialGroupTextProblem(
+  value: unknown,
+  maximum: number,
+  allowEmpty: boolean,
+): FieldProblem | null {
   if (typeof value !== "string") return "required";
   if (hasControlCharacters(value, true)) return "control";
   const normalized = value.trim().normalize("NFC");
@@ -46,15 +56,25 @@ const INVITATION_EMAIL =
   /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/iu;
 
 export function normalizeInvitationEmail(value: unknown) {
-  return String(value ?? "").trim().toLowerCase();
+  return String(value ?? "")
+    .trim()
+    .toLowerCase();
 }
 
 export function invitationEmailValid(value: unknown) {
   const email = normalizeInvitationEmail(value);
-  return INVITATION_EMAIL.test(email) && email.length <= INVITATION_EMAIL_MAX_LENGTH && !hasControlCharacters(email);
+  return (
+    INVITATION_EMAIL.test(email) &&
+    email.length <= INVITATION_EMAIL_MAX_LENGTH &&
+    !hasControlCharacters(email)
+  );
 }
 
 export function invitationExpiryValid(value: unknown) {
   const days = Number(value);
-  return Number.isSafeInteger(days) && days >= INVITATION_EXPIRY_DAYS.min && days <= INVITATION_EXPIRY_DAYS.max;
+  return (
+    Number.isSafeInteger(days) &&
+    days >= INVITATION_EXPIRY_DAYS.min &&
+    days <= INVITATION_EXPIRY_DAYS.max
+  );
 }
