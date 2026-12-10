@@ -263,7 +263,10 @@ const axeStrippedPunctuation =
   /^[\s\u2000-\u206F\u2E00-\u2E7F\\'!"#$%&\xa3\xa2\xa5\xa7\u20ac()*+,\-./:;<=>?@[\]^_`{|}~\xb1]+$/u;
 
 test("the workflow canvas node name starts with its step title and keeps its visible text in order", async () => {
-  const canvas = await readFile(new URL("app/WorkflowCanvas.tsx", root), "utf8");
+  const canvas = await readFile(
+    new URL("app/WorkflowCanvas.tsx", root),
+    "utf8",
+  );
   assert.match(
     canvas,
     /const visibleText = \[title, description, start \? t\("bot\.node\.first"\) : undefined, entryLabel, overlay\?\.label, \.\.\.outputs\.map\(\(output\) => output\.label\)\];/u,
@@ -290,15 +293,25 @@ test("no label element carries an aria-label, which does not name its control", 
   const offenders = [];
   for (const path of await sourceFiles("app/")) {
     const source = await readFile(new URL(path, root), "utf8");
-    const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const file = ts.createSourceFile(
+      path,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
     const visit = (node) => {
       const opening = ts.isJsxElement(node)
         ? node.openingElement
         : ts.isJsxSelfClosingElement(node)
           ? node
           : undefined;
-      if (opening?.tagName.getText(file) === "label" && attribute(opening, "aria-label")) {
-        const line = file.getLineAndCharacterOfPosition(opening.getStart(file)).line + 1;
+      if (
+        opening?.tagName.getText(file) === "label" &&
+        attribute(opening, "aria-label")
+      ) {
+        const line =
+          file.getLineAndCharacterOfPosition(opening.getStart(file)).line + 1;
         offenders.push(`${path}:${line}`);
       }
       ts.forEachChild(node, visit);
