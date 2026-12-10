@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { catalogFiles, uiCoverage } from "../scripts/ui-coverage.mjs";
 
@@ -417,6 +418,47 @@ test("control handlers can change the route after a definite match", async (t) =
       '<button onClick={() => router.replace("/platform")}>Leave</button>',
     ],
     [
+      "location through a stable receiver alias",
+      '<button onClick={() => { const browser = window; const loc = browser.location; loc.assign("/platform"); }}>Leave</button>',
+    ],
+    [
+      "history through a destructured receiver alias",
+      '<button onClick={() => { const { history: hist } = window; hist.pushState(null, "", "/platform"); }}>Leave</button>',
+    ],
+    [
+      "router through a renamed method binding",
+      '<button onClick={() => { const { push: go } = useNavigation(); go("/platform"); }}>Leave</button>',
+    ],
+    [
+      "an unresolved method of a known navigation API",
+      '<button onClick={() => { const loc = window.location; loc[operation]("/platform"); }}>Leave</button>',
+    ],
+    [
+      "native form action",
+      '<form action="/platform"><button>Leave</button></form>',
+    ],
+    [
+      "submitter form action overrides the form",
+      '<form><button formAction="/platform">Leave</button></form>',
+    ],
+    [
+      "delegated capture handler",
+      "<div onClickCapture={leave}><button>Leave</button></div>",
+    ],
+    [
+      "delegated bubble handler through a component",
+      "<div onClick={leave}><Forwarded /></div>",
+    ],
+    [
+      "history concatenation within the pathname",
+      '<button onClick={() => history.replaceState(null, "", window.location.pathname + "?view=next")}>Leave</button>',
+      true,
+    ],
+    [
+      "history concatenation changes the pathname",
+      '<button onClick={() => history.replaceState(null, "", window.location.pathname + "/platform?view=next")}>Leave</button>',
+    ],
+    [
       "history pushState to another pathname",
       '<button onClick={() => history.pushState(null, "", "/platform")}>Leave</button>',
     ],
@@ -499,4 +541,224 @@ test("control handlers can change the route after a definite match", async (t) =
       );
     });
   }
+});
+
+function afterControl(action, markup, setup = "") {
+  return credited(
+    `
+      ${setup}
+      test("route after action", async ({ page }) => {
+        await page.goto("/");
+        ${action}
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+      });
+    `,
+    {
+      "app/page.tsx": `
+        export default function Page() {
+          return <>${markup}<button>Save</button></>;
+        }
+      `,
+    },
+  ).owner;
+}
+
+test("a text fill does not submit, but Enter can", async (t) => {
+  const form =
+    '<form onSubmit={() => location.assign("/platform")}><label>Filter<input /></label></form>';
+  for (const [operation, expected] of [
+    ['fill("next")', ["Filter", "Save"]],
+    ['press("Enter")', ["Filter"]],
+  ]) {
+    await t.test(operation, () => {
+      assert.deepEqual(
+        afterControl(
+          `await page.getByRole("textbox", { name: "Filter" }).${operation};`,
+          form,
+        ),
+        expected,
+      );
+    });
+  }
+});
+
+test("an alternate data-named button can match when the static control is absent", () => {
+  assert.deepEqual(
+    afterControl(
+      'await page.getByRole("button", { name: "Leave", exact: true }).click();',
+      '{show ? <button>Leave</button> : <button onClick={() => location.assign("/platform")}>{label}</button>}',
+    ),
+    [],
+  );
+});
+
+test("a disabled or hidden selector match cannot exclude a navigating alternate", () => {
+  assert.deepEqual(
+    afterControl(
+      'await page.getByRole("button", { name: "Leave", exact: true }).click();',
+      '<section hidden={hide}><button>Leave</button></section><button onClick={() => location.assign("/platform")}>{label}</button>',
+    ),
+    [],
+  );
+});
+
+test("a single possible match only occupies the first and last positions", async (t) => {
+  for (const [index, expected] of [
+    [0, ["Leave", "Save"]],
+    [-1, ["Leave", "Save"]],
+    [1, ["Save"]],
+    [-2, ["Save"]],
+  ]) {
+    await t.test(String(index), () => {
+      assert.deepEqual(
+        afterControl(
+          `await page.getByRole("button", { name: "Leave", exact: true }).nth(${index}).click();`,
+          "<button>Leave</button>",
+        ),
+        expected,
+      );
+    });
+  }
+});
+
+test("browser focus can fire navigation and same-named helpers can navigate", async (t) => {
+  for (const [action, expected] of [
+    [
+      'await page.evaluate(() => document.querySelector("button").focus());',
+      [],
+    ],
+    ["await page.evaluate(() => window.location.pathname);", ["Save"]],
+    ["await actions.replace();", []],
+    ["await actions.on();", []],
+    ["await actions.evaluate();", []],
+  ]) {
+    await t.test(action, () => {
+      assert.deepEqual(
+        afterControl(
+          action.replace(
+            "await actions.",
+            `
+            const actions = {
+              async replace() { await page.goto("/platform"); },
+              async on() { await page.goto("/platform"); },
+              async evaluate() { await page.goto("/platform"); },
+            };
+            await actions.`,
+          ),
+          '<button onFocus={() => location.assign("/platform")}>Focus</button>',
+        ),
+        expected,
+      );
+    });
+  }
+});
+
+test("bounded locale labels cannot match the demo Trigger", () => {
+  assert.deepEqual(
+    credited(
+      `
+        test("demo", async ({ page }) => {
+          await page.goto("/");
+          const demo = page.locator("#product");
+          await demo.getByRole("button", { name: "Trigger", exact: true }).click();
+          await demo.locator('[name="demo-rule"]').selectOption("next");
+        });
+      `,
+      {
+        "app/page.tsx": `
+          import { localeMetadata, supportedLocales } from "../lib/i18n/locales";
+          export default function Page() {
+            return <>
+              <header>{supportedLocales.map((option) =>
+                <button onClick={() => location.reload()}>{localeMetadata[option].label}</button>)}
+              </header>
+              <section id="product">
+                <button>Trigger</button>
+                <label>Match rule<select name="demo-rule"><option>Next</option></select></label>
+              </section>
+            </>;
+          }
+        `,
+        "lib/i18n/locales.ts": `
+          export const supportedLocales = ["en", "ar"] as const;
+          export const localeMetadata = { en: { label: "English" }, ar: { label: "العربية" } } as const;
+        `,
+      },
+    ).owner,
+    ["Match rule", "Trigger"],
+  );
+});
+
+test("a viewport capture follows the shared readiness helper without losing the route", () => {
+  assert.deepEqual(
+    credited(
+      `
+        import { captureViewport } from "./viewport-capture";
+        test("capture", async ({ page }) => {
+          await page.goto("/");
+          await captureViewport(page, page.getByRole("button", { name: "Save", exact: true }));
+          await page.getByRole("button", { name: "Save", exact: true }).click();
+        });
+      `,
+      {
+        "tests/e2e/viewport-capture.ts": readFileSync(
+          new URL("e2e/viewport-capture.ts", import.meta.url),
+          "utf8",
+        ),
+        "tests/helpers/browser-readiness.mjs": readFileSync(
+          new URL("helpers/browser-readiness.mjs", import.meta.url),
+          "utf8",
+        ),
+      },
+    ).owner,
+    ["Save"],
+  );
+});
+
+test("a verified workspace view excludes controls mounted in another view", () => {
+  assert.deepEqual(
+    credited(
+      `
+        test("workspace", async ({ page }) => {
+          await page.goto("/app?view=rules");
+          await expect(page.locator("#main-content")).toHaveAttribute("data-workspace-view-ready", "rules");
+          await page.getByRole("button", { name: "Run", exact: true }).click();
+        });
+      `,
+      {
+        "app/app/page.tsx": `
+          function WorkspaceView({ children }) { return children; }
+          export default function Page() {
+            return <main id="main-content" data-workspace-view-ready={view}>
+              {view === "rules" && <WorkspaceView view={view}><button>Run</button></WorkspaceView>}
+              {view === "automation" && <WorkspaceView view={view}><button>{name}</button></WorkspaceView>}
+            </main>;
+          }
+        `,
+      },
+    ).owner,
+    ["Run"],
+  );
+});
+
+test("forwarded dialog roles cannot compete with a tab", () => {
+  assert.deepEqual(
+    credited(
+      `test("tab", async ({ page }) => {
+        await page.goto("/");
+        await page.getByRole("tab", { name: "Settings", exact: true }).click();
+      });`,
+      {
+        "app/page.tsx": `
+          function Dialog({ ...props }) { return <dialog {...props} />; }
+          export default function Page() {
+            return <>{toggle ? <button role="tab">Settings</button> : null}
+              <Dialog role="alertdialog" /><Dialog />
+            </>;
+          }
+        `,
+      },
+    ).owner,
+    ["Settings"],
+  );
 });

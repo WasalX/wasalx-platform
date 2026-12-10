@@ -125,7 +125,32 @@ function literalAlternatives(node) {
   return [literal(node)];
 }
 
-function readAttributes(node, spreadMaySet = () => true) {
+const omittedRole = Symbol("omitted JSX role");
+
+function jsxRoles(properties, spreadRoles) {
+  let roles = [omittedRole];
+  for (const entry of properties) {
+    if (ts.isJsxSpreadAttribute(entry)) {
+      const next = spreadRoles(entry);
+      roles = next.includes(omittedRole)
+        ? [...roles, ...next.filter((role) => role !== omittedRole)]
+        : next;
+    } else if (entry.name.getText() === "role") {
+      roles = entry.initializer
+        ? literalAlternatives(entry.initializer)
+        : [null];
+    }
+  }
+  return roles;
+}
+
+function readAttributes(
+  node,
+  spreadMaySet = () => true,
+  spreadRoles = (spread) => [
+    spreadMaySet(spread, "role") ? undefined : omittedRole,
+  ],
+) {
   const props = opening(node).attributes.properties;
   const lastSpread = props.findLastIndex(ts.isJsxSpreadAttribute);
   const attrs = new Map(
@@ -149,35 +174,36 @@ function readAttributes(node, spreadMaySet = () => true) {
   };
   const uncertainAttr = (name) =>
     spreadOverrides(name) || (attrs.has(name) && attrs.get(name) === undefined);
-  const roles = spreadOverrides("role")
-    ? new Set([undefined])
-    : new Set(literalAlternatives(attribute(node, "role")?.initializer));
+  const roles = new Set(
+    jsxRoles(props, spreadRoles).map((role) =>
+      role === omittedRole ? null : role,
+    ),
+  );
   return { attrs, spreadOverrides, uncertainAttr, roles };
 }
 
 function forwardedAttributes(declaration) {
   const [parameter] = declaration.parameters;
-  const statements = declaration.body?.statements;
-  const statement = statements?.length === 1 && statements[0];
-  const element =
-    statement &&
-    ts.isReturnStatement(statement) &&
-    unwrap(statement.expression);
-  if (
-    !element ||
-    !parameter ||
-    !ts.isIdentifier(parameter.name) ||
-    !jsx(element)
-  )
-    return;
-  const [first] = opening(element).attributes.properties;
-  if (
-    first &&
-    ts.isJsxSpreadAttribute(first) &&
-    ts.isIdentifier(first.expression) &&
-    first.expression.text === parameter.name.text
-  )
-    return first;
+  const pattern = parameter?.name;
+  if (!pattern || !declaration.body) return [];
+  const rest = ts.isObjectBindingPattern(pattern)
+    ? pattern.elements.find((part) => part.dotDotDotToken)
+    : undefined;
+  const name = ts.isIdentifier(pattern) ? pattern.text : rest?.name.getText();
+  if (!name) return [];
+  const spreads = [];
+  function visit(node) {
+    if (ts.isFunctionLike(node)) return;
+    if (
+      ts.isJsxSpreadAttribute(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === name
+    )
+      spreads.push(node);
+    ts.forEachChild(node, visit);
+  }
+  visit(declaration.body);
+  return spreads;
 }
 
 function moduleProgram(files, read) {
@@ -384,9 +410,65 @@ function possibleRoles(tag, role, { roles, uncertainAttr }) {
 
 const unknownTextPart = "\0";
 
-function textValues(node, messages) {
+function boundedText(node, resolve) {
+  node = unwrap(node);
   if (!node) return [undefined];
-  if (ts.isJsxExpression(node)) return textValues(node.expression, messages);
+  if (
+    ts.isPropertyAccessExpression(node) ||
+    ts.isElementAccessExpression(node)
+  ) {
+    const keys = ts.isPropertyAccessExpression(node)
+      ? [node.name.text]
+      : literalAlternatives(node.argumentExpression);
+    return boundedText(node.expression, resolve).flatMap((object) => {
+      if (!object || !ts.isObjectLiteralExpression(object)) return [undefined];
+      if (
+        object.properties.some(
+          (field) =>
+            !ts.isPropertyAssignment(field) ||
+            ts.isComputedPropertyName(field.name),
+        )
+      )
+        return [undefined];
+      const fields = keys.includes(undefined)
+        ? object.properties
+        : keys.map((key) =>
+            object.properties.findLast((field) => field.name.text === key),
+          );
+      return fields.map((field) => unwrap(field?.initializer));
+    });
+  }
+  if (ts.isIdentifier(node)) {
+    const [binding] = resolve(node);
+    // A const assertion exposes a finite readonly table. Include every key for
+    // a computed index, since a selector may run in either locale.
+    if (
+      binding &&
+      ts.isVariableDeclaration(binding) &&
+      binding.parent.flags & ts.NodeFlags.Const
+    ) {
+      let initializer = binding.initializer;
+      while (
+        initializer &&
+        (ts.isSatisfiesExpression(initializer) ||
+          ts.isParenthesizedExpression(initializer))
+      )
+        initializer = initializer.expression;
+      if (
+        initializer &&
+        ts.isAsExpression(initializer) &&
+        initializer.type.getText() === "const"
+      )
+        return [unwrap(initializer)];
+    }
+  }
+  return [undefined];
+}
+
+function textValues(node, messages, resolve) {
+  if (!node) return [undefined];
+  if (ts.isJsxExpression(node))
+    return textValues(node.expression, messages, resolve);
   if (
     ts.isJsxText(node) ||
     ts.isStringLiteralLike(node) ||
@@ -395,8 +477,8 @@ function textValues(node, messages) {
     return [node.text];
   if (ts.isConditionalExpression(node))
     return [
-      ...textValues(node.whenTrue, messages),
-      ...textValues(node.whenFalse, messages),
+      ...textValues(node.whenTrue, messages, resolve),
+      ...textValues(node.whenFalse, messages, resolve),
     ];
   const key = unwrap(node.arguments?.[0]);
   if (
@@ -437,6 +519,16 @@ function textValues(node, messages) {
   if (jsx(node)) {
     const attributes = readAttributes(node);
     if (hidden(attributes)) return [""];
+    const [component] = resolve(opening(node).tagName);
+    if (
+      component &&
+      ts.isFunctionDeclaration(component) &&
+      component.body?.statements.length === 1 &&
+      ts.isReturnStatement(component.body.statements[0])
+    ) {
+      const root = unwrap(component.body.statements[0].expression);
+      if (root && jsx(root) && hidden(readAttributes(root))) return [""];
+    }
     if (
       ["input", "select", "textarea"].includes(opening(node).tagName.getText())
     )
@@ -447,17 +539,20 @@ function textValues(node, messages) {
     )
       return [undefined];
   }
-  if (!children(node).length) return [undefined];
+  if (!children(node).length)
+    return boundedText(node, resolve).map((entry) => {
+      const value = literal(entry);
+      return typeof value === "string" ? value : undefined;
+    });
   return children(node).reduce(
     (prefixes, child) => {
-      const values = textValues(child, messages);
+      const values = textValues(child, messages, resolve);
       return [
         ...new Set(
           prefixes.flatMap((prefix) =>
-            values.map((value) =>
-              prefix === undefined || value === undefined
-                ? undefined
-                : prefix + value,
+            values.map(
+              (value) =>
+                (prefix ?? unknownTextPart) + (value ?? unknownTextPart),
             ),
           ),
         ),
@@ -473,6 +568,7 @@ function controlDetails(
   role,
   labels,
   messages,
+  resolve,
   { attrs, spreadOverrides, uncertainAttr, roles },
 ) {
   const file = node.getSourceFile();
@@ -482,16 +578,14 @@ function controlDetails(
   const describeText = (entry) => {
     if (!entry) return { known: [], prefixes: [], unknown: false };
     const values = messages.flatMap((dictionary) =>
-      textValues(entry, [dictionary]),
+      textValues(entry, [dictionary], resolve),
     );
     const names = [
       ...new Set(values.filter((value) => value !== undefined).map(normalize)),
     ].filter(Boolean);
     return {
       known: names.filter((name) => !name.includes(unknownTextPart)),
-      prefixes: names
-        .filter((name) => name.includes(unknownTextPart))
-        .map((name) => name.split(unknownTextPart)[0].trimEnd()),
+      prefixes: names.filter((name) => name.includes(unknownTextPart)),
       unknown: values.includes(undefined),
     };
   };
@@ -521,10 +615,8 @@ function controlDetails(
   const unknownLabel =
     ariaLabel.unknown ||
     label.unknown ||
-    ariaLabel.prefixes.length > 0 ||
-    label.prefixes.length > 0 ||
     spreadOverrides("aria-label") ||
-    (uncertainAttr("aria-label") && !ariaLabel.known.length) ||
+    (uncertainAttr("aria-label") && !hasText(ariaLabel)) ||
     uncertainAttr("aria-labelledby") ||
     (uncertainAttr("id") &&
       labels.dynamicTarget(
@@ -542,6 +634,8 @@ function controlDetails(
     role,
     attrs,
     uncertainAttr,
+    idPattern:
+      !spreadOverrides("id") && idShape(attributeExpression(node, "id")),
     name: name.known,
     namePrefixes: name.prefixes,
     text: text.known,
@@ -550,9 +644,12 @@ function controlDetails(
       !hasText(name) ||
       name.unknown ||
       unknownLabel ||
-      (!label.known.length && !ariaLabel.known.length && text.unknown),
+      (!hasText(label) && !hasText(ariaLabel) && text.unknown),
     unknownText: text.unknown || text.prefixes.length > 0,
-    unknownLabel,
+    unknownLabel:
+      unknownLabel ||
+      ariaLabel.prefixes.length > 0 ||
+      label.prefixes.length > 0,
     possibleRoles: possibleRoles(tag, role, { roles, uncertainAttr }),
     unknownRole:
       !role ||
@@ -602,10 +699,6 @@ function navigationDetector(checker, declarations, componentCallers) {
       };
     return { names: [] };
   };
-  const onBrowser = (node, key) => {
-    const { receiver, names } = member(node);
-    return global(node, key) || (globalObject(receiver) && names.includes(key));
-  };
   const nextNavigationImport = (node, names) =>
     symbol(node)?.declarations?.some(
       (entry) =>
@@ -615,15 +708,74 @@ function navigationDetector(checker, declarations, componentCallers) {
           entry.parent.parent.parent.moduleSpecifier?.text,
         ),
     );
-  const isRouter = (node) =>
-    target(node).some(({ initializer }) => {
-      const init = unwrap(initializer);
-      return (
-        init &&
-        ts.isCallExpression(init) &&
-        nextNavigationImport(init.expression, ["useRouter"])
+  const browserApis = new Map([
+    ["location", ["assign", "replace", "reload"]],
+    ["history", ["pushState", "replaceState", "back", "forward", "go"]],
+    ["navigation", ["navigate", "traverseTo", "back", "forward", "reload"]],
+    ["router", ["push", "replace", "back", "forward", "reload", "refresh"]],
+  ]);
+  function memberBinding(binding, names) {
+    if (!binding) return;
+    if (binding.api === "window") {
+      const apis = names.filter(
+        (name) => browserApis.has(name) && name !== "router",
       );
-    });
+      if (names.includes(undefined) || apis.length > 1)
+        return { api: "unknown", stable: false };
+      if (apis.length)
+        return { api: apis[0], stable: binding.stable && names.length === 1 };
+      return;
+    }
+    if (!binding.names) return { ...binding, names };
+  }
+  function browserBinding(node, seen = new Set()) {
+    node = unwrap(node);
+    if (!node || seen.has(node)) return;
+    const next = new Set([...seen, node]);
+    if (globalObject(node)) return { api: "window", stable: true };
+    for (const api of ["location", "history", "navigation"])
+      if (global(node, api)) return { api, stable: true };
+    if (
+      ts.isCallExpression(node) &&
+      nextNavigationImport(node.expression, ["useRouter"])
+    )
+      return { api: "router", stable: true };
+    const { receiver, names } = member(node);
+    if (receiver) return memberBinding(browserBinding(receiver, next), names);
+    for (const declaration of target(node)) {
+      let binding;
+      if (ts.isVariableDeclaration(declaration)) {
+        binding = browserBinding(declaration.initializer, next);
+      } else if (
+        ts.isBindingElement(declaration) &&
+        ts.isObjectBindingPattern(declaration.parent)
+      ) {
+        const property = declaration.propertyName ?? declaration.name;
+        const keys = ts.isComputedPropertyName(property)
+          ? literalAlternatives(property.expression)
+          : [property.text];
+        binding = memberBinding(
+          browserBinding(declaration.parent.parent.initializer, next),
+          keys,
+        );
+      }
+      if (binding) {
+        const variable = ts.isBindingElement(declaration)
+          ? declaration.parent.parent
+          : declaration;
+        return {
+          ...binding,
+          stable:
+            binding.stable &&
+            Boolean(variable.parent.flags & ts.NodeFlags.Const),
+        };
+      }
+    }
+  }
+  const onBrowser = (node, api) => {
+    const binding = browserBinding(node);
+    return binding?.stable && binding.api === api && !binding.names;
+  };
   const writes = (node) =>
     node.parent &&
     ts.isBinaryExpression(node.parent) &&
@@ -691,6 +843,18 @@ function navigationDetector(checker, declarations, componentCallers) {
       names.every((name) => name === "pathname" || name === "href")
     )
       return onBrowser(receiver, "location") || keeps(receiver);
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.PlusToken
+    ) {
+      const suffix = unwrap(node.right);
+      const prefix = ts.isTemplateExpression(suffix)
+        ? suffix.head.text
+        : literal(suffix);
+      return (
+        typeof prefix === "string" && /^[?#]/u.test(prefix) && keeps(node.left)
+      );
+    }
     if (ts.isTemplateExpression(node)) {
       if (/^[?#]/u.test(node.head.text)) return true;
       const [first, ...rest] = node.templateSpans;
@@ -756,40 +920,33 @@ function navigationDetector(checker, declarations, componentCallers) {
     });
   }
 
-  function navigationCall(call) {
-    const { receiver, names } = member(call.expression);
-    if (onBrowser(receiver, "location"))
-      return names.some((name) =>
-        ["assign", "replace", "reload"].includes(name),
-      );
-    if (onBrowser(receiver, "history"))
-      return (
-        names.some((name) => ["back", "forward", "go"].includes(name)) ||
-        (names.some((name) => ["pushState", "replaceState"].includes(name)) &&
-          call.arguments.length > 2 &&
-          !keepsPath(call.arguments[2]))
-      );
-    if (onBrowser(receiver, "navigation"))
-      return names.some((name) =>
-        ["navigate", "traverseTo", "back", "forward", "reload"].includes(name),
-      );
-    return (
-      nextNavigationImport(call.expression, [
-        "redirect",
-        "permanentRedirect",
-      ]) ||
-      (names.some((name) =>
-        ["push", "replace", "back", "forward", "reload", "refresh"].includes(
-          name,
-        ),
-      ) &&
-        isRouter(receiver))
-    );
+  function navigationCall(call, includeHistory) {
+    if (
+      nextNavigationImport(call.expression, ["redirect", "permanentRedirect"])
+    )
+      return true;
+    const binding = browserBinding(call.expression);
+    if (!binding) return false;
+    const { api, names, stable } = binding;
+    if (api === "unknown" || !names || names.includes(undefined)) return true;
+    return names.some((name) => {
+      if (!browserApis.get(api)?.includes(name)) return false;
+      if (
+        !stable ||
+        api !== "history" ||
+        !["pushState", "replaceState"].includes(name)
+      )
+        return true;
+      const url = call.arguments[2];
+      return Boolean(url && (includeHistory || !keepsPath(url)));
+    });
   }
 
-  const cache = new WeakMap();
-  return function mayNavigate(handler) {
+  const paths = new WeakMap();
+  const urls = new WeakMap();
+  return function mayNavigate(handler, includeHistory = false) {
     if (!handler) return false;
+    const cache = includeHistory ? urls : paths;
     if (cache.has(handler)) return cache.get(handler);
     const seen = new Set();
     function follow(node) {
@@ -833,25 +990,41 @@ function navigationDetector(checker, declarations, componentCallers) {
         );
       if (
         ts.isCallExpression(node) &&
-        (navigationCall(node) || follow(node.expression))
+        (navigationCall(node, includeHistory) ||
+          follow(node.expression) ||
+          node.arguments.some((argument) => {
+            const binding = browserBinding(argument);
+            return (
+              binding &&
+              (binding.api === "unknown" ||
+                (!binding.names && binding.api !== "window") ||
+                binding.names?.some(
+                  (name) =>
+                    name === undefined ||
+                    browserApis.get(binding.api)?.includes(name),
+                ))
+            );
+          }))
       )
         return true;
       if (writes(node)) {
-        const { receiver, names } = member(node);
+        const binding = browserBinding(node);
         if (
-          onBrowser(node, "location") ||
-          (onBrowser(receiver, "location") &&
-            names.some((name) =>
-              [
-                "href",
-                "pathname",
-                "protocol",
-                "host",
-                "hostname",
-                "port",
-                "search",
-              ].includes(name),
-            ))
+          binding?.api === "unknown" ||
+          (binding?.api === "location" &&
+            (!binding.names ||
+              binding.names.some(
+                (name) =>
+                  [
+                    "href",
+                    "pathname",
+                    "protocol",
+                    "host",
+                    "hostname",
+                    "port",
+                    "search",
+                  ].includes(name) || name === undefined,
+              )))
         )
           return true;
       }
@@ -931,6 +1104,187 @@ function labelIndex(elements) {
   return { ids, for: forId, dynamicFor, dynamicTarget };
 }
 
+const activationEvents = [
+  "Click",
+  "AuxClick",
+  "MouseDown",
+  "MouseUp",
+  "PointerDown",
+  "PointerUp",
+  "Focus",
+  "Blur",
+  "Input",
+  "Change",
+];
+const keyEvents = [
+  "KeyDown",
+  "KeyUp",
+  "KeyPress",
+  "Focus",
+  "Blur",
+  "Input",
+  "Change",
+];
+const actionEvents = {
+  click: activationEvents,
+  dblclick: [...activationEvents, "DoubleClick"],
+  tap: [...activationEvents, "TouchStart", "TouchEnd"],
+  check: activationEvents,
+  uncheck: activationEvents,
+  setChecked: activationEvents,
+  fill: ["Input", "Change", "Focus", "Blur"],
+  clear: ["Input", "Change", "Focus", "Blur"],
+  selectOption: ["Input", "Change", "Focus", "Blur"],
+  setInputFiles: ["Input", "Change"],
+  hover: [
+    "MouseOver",
+    "MouseEnter",
+    "MouseMove",
+    "PointerOver",
+    "PointerEnter",
+    "PointerMove",
+  ],
+  press: keyEvents,
+  pressSequentially: keyEvents,
+};
+const pointerActivation = new Set(["click", "dblclick", "tap"]);
+const keyboardActivation = (locator) =>
+  locator.action === "press" &&
+  (locator.key === undefined ||
+    /(?:^|\+)(?:Enter|Space| )$/u.test(locator.key));
+
+// Walk event ancestry in JSX, crossing component boundaries at known callers.
+function eventPath(node, callers, seen = new Set()) {
+  if (!node || seen.has(node)) return [];
+  seen.add(node);
+  const parents = ts.isFunctionLike(node)
+    ? callers.has(node)
+      ? [...callers.get(node)].map((caller) => caller.parent)
+      : (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
+          ts.isCallExpression(node.parent)
+        ? [node.parent]
+        : []
+    : [node.parent];
+  return [
+    ...(jsx(node) ? [node] : []),
+    ...parents.flatMap((parent) => eventPath(parent, callers, seen)),
+  ];
+}
+
+function viewGuards(node, callers, seen = new Set()) {
+  if (!node || seen.has(node)) return [undefined];
+  seen.add(node);
+  if (
+    jsx(node) &&
+    node.getSourceFile().fileName === "/app/InboxWorkspace.tsx"
+  ) {
+    const hidden = attributeExpression(node, "hidden");
+    if (
+      hidden &&
+      ts.isBinaryExpression(hidden) &&
+      hidden.operatorToken.kind ===
+        ts.SyntaxKind.ExclamationEqualsEqualsToken &&
+      hidden.left.getText() === "mode" &&
+      typeof literal(hidden.right) === "string"
+    )
+      return ["inbox/" + literal(hidden.right)];
+  }
+  if (jsx(node) && node.getSourceFile().fileName === "/app/WasalXApp.tsx") {
+    const tag = opening(node).tagName.getText();
+    if (tag === "ConnectionDetail") return ["connections"];
+    if (tag === "ConnectionModal") return ["connections", "overview"];
+  }
+  if (jsx(node) && opening(node).tagName.getText() === "WorkspaceView") {
+    const view = attributeExpression(node, "view");
+    let branch = node;
+    while (branch.parent && ts.isParenthesizedExpression(branch.parent))
+      branch = branch.parent;
+    const guard = branch.parent;
+    const condition = (entry) => {
+      entry = unwrap(entry);
+      if (!ts.isBinaryExpression(entry)) return;
+      if (entry.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+        return condition(entry.left) ?? condition(entry.right);
+      if (
+        entry.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+        entry.left.getText() === view?.getText()
+      )
+        return literal(entry.right);
+    };
+    if (
+      guard &&
+      ts.isBinaryExpression(guard) &&
+      guard.right === branch &&
+      guard.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+    ) {
+      const name = condition(guard.left);
+      if (typeof name === "string") return [name];
+    }
+  }
+  const owners = callers.get(node);
+  return owners?.size
+    ? [...owners].flatMap((caller) =>
+        viewGuards(
+          ts.isJsxOpeningElement(caller) ? caller.parent : caller,
+          callers,
+          new Set(seen),
+        ),
+      )
+    : viewGuards(node.parent, callers, seen);
+}
+
+function alwaysRendered(node, roots, callers, attributes, seen = new Set()) {
+  if (!node || seen.has(node)) return false;
+  seen.add(node);
+  if (jsx(node)) {
+    const props = attributes.get(node);
+    if (
+      props &&
+      ["hidden", "aria-hidden", "disabled", "aria-disabled", "inert"].some(
+        (name) =>
+          props.uncertainAttr(name) ||
+          [true, "true"].includes(props.attrs.get(name)),
+      )
+    )
+      return false;
+  }
+  if (ts.isFunctionLike(node)) {
+    return (
+      roots.includes(node) ||
+      roots.includes(node.parent) ||
+      [...(callers.get(node) ?? [])].some((caller) =>
+        alwaysRendered(
+          caller.parent,
+          roots,
+          callers,
+          attributes,
+          new Set(seen),
+        ),
+      )
+    );
+  }
+  if (ts.isReturnStatement(node) && ts.isBlock(node.parent)) {
+    // A prior branch that can return may omit the later JSX.
+    const prior = node.parent.statements.slice(
+      0,
+      node.parent.statements.indexOf(node),
+    );
+    const canReturn = (entry) =>
+      ts.isReturnStatement(entry) ||
+      (!ts.isFunctionLike(entry) && ts.forEachChild(entry, canReturn));
+    if (prior.some(canReturn)) return false;
+  }
+  if (
+    ts.isConditionalExpression(node) ||
+    ts.isBinaryExpression(node) ||
+    ts.isIfStatement(node) ||
+    ts.isCaseBlock(node) ||
+    ts.isIterationStatement(node, true)
+  )
+    return false;
+  return alwaysRendered(node.parent, roots, callers, attributes, seen);
+}
+
 function storyId(part) {
   return part
     .toLowerCase()
@@ -992,8 +1346,7 @@ export function controlInventory({ files, read, pageRoute, messages }) {
       if (ts.isFunctionDeclaration(node)) {
         if (!forwarders.has(node))
           forwarders.set(node, forwardedAttributes(node));
-        const spread = forwarders.get(node);
-        if (spread) {
+        for (const spread of forwarders.get(node)) {
           if (!forwarded.has(spread)) forwarded.set(spread, new Set());
           forwarded.get(spread).add(caller);
         }
@@ -1051,28 +1404,63 @@ export function controlInventory({ files, read, pageRoute, messages }) {
           checker.getSymbolAtLocation(node),
         )) {
           if (node === declaration.name) continue;
-          forwarded.get(forwarders.get(declaration))?.add(undefined);
+          for (const spread of forwarders.get(declaration) ?? [])
+            forwarded.get(spread)?.add(undefined);
         }
       }
     // Prove an attribute absent only when every reachable caller omits it.
-    const spreadMaySet = (spread, name) => {
+    function spreadMaySet(spread, name, seen = new Set()) {
+      if (seen.has(spread)) return true;
+      const next = new Set([...seen, spread]);
       const callers = forwarded.get(spread);
-      return (
-        !callers ||
-        [...callers].some(
+      if (callers)
+        return [...callers].some(
           (caller) =>
             !caller ||
-            caller.attributes.properties.some(
-              (entry) =>
-                ts.isJsxSpreadAttribute(entry) || entry.name.getText() === name,
+            caller.attributes.properties.some((entry) =>
+              ts.isJsxSpreadAttribute(entry)
+                ? spreadMaySet(entry, name, next)
+                : entry.name.getText() === name,
             ),
+        );
+      let source = unwrap(spread.expression);
+      if (ts.isIdentifier(source)) {
+        const [binding] = declarations(checker.getSymbolAtLocation(source));
+        if (
+          binding &&
+          ts.isVariableDeclaration(binding) &&
+          binding.parent.flags & ts.NodeFlags.Const
+        )
+          source = unwrap(binding.initializer);
+      }
+      return (
+        !source ||
+        !ts.isObjectLiteralExpression(source) ||
+        source.properties.some((field) =>
+          ts.isSpreadAssignment(field)
+            ? spreadMaySet(field, name, next)
+            : ts.isComputedPropertyName(field.name) || field.name.text === name,
         )
       );
-    };
+    }
+    function spreadRoles(spread, seen = new Set()) {
+      if (seen.has(spread)) return [undefined];
+      const callers = forwarded.get(spread);
+      if (!callers)
+        return [spreadMaySet(spread, "role") ? undefined : omittedRole];
+      const next = new Set([...seen, spread]);
+      return [...callers].flatMap((caller) =>
+        !caller
+          ? [undefined]
+          : jsxRoles(caller.attributes.properties, (entry) =>
+              spreadRoles(entry, next),
+            ),
+      );
+    }
     const attributed = elements.map(({ node, tag }) => ({
       node,
       tag,
-      attributes: readAttributes(node, spreadMaySet),
+      attributes: readAttributes(node, spreadMaySet, spreadRoles),
     }));
     const labels = labelIndex(attributed);
     const mayNavigate = navigationDetector(
@@ -1080,6 +1468,35 @@ export function controlInventory({ files, read, pageRoute, messages }) {
       declarations,
       componentCallers,
     );
+    const elementAttributes = new Map(
+      attributed.map(({ node, attributes }) => [node, attributes]),
+    );
+    const resolve = (node) => declarations(checker.getSymbolAtLocation(node));
+    const pathEvents = [new Map(), new Map()];
+    function navigatingEvents(node, includeHistory = false) {
+      const cache = pathEvents[Number(includeHistory)];
+      if (!cache.has(node))
+        cache.set(
+          node,
+          opening(node)
+            .attributes.properties.filter(
+              (entry) =>
+                ts.isJsxAttribute(entry) &&
+                /^on[A-Z]/u.test(entry.name.getText()) &&
+                mayNavigate(
+                  attributeExpression(node, entry.name.getText()),
+                  includeHistory,
+                ),
+            )
+            .map(({ name }) =>
+              name
+                .getText()
+                .slice(2)
+                .replace(/Capture$/u, ""),
+            ),
+        );
+      return cache.get(node);
+    }
     const forms = new Map(
       attributed
         .filter(
@@ -1098,29 +1515,59 @@ export function controlInventory({ files, read, pageRoute, messages }) {
           role,
           labels,
           messages,
+          resolve,
           attributes,
         );
-        const handlers = opening(node).attributes.properties.filter(
-          (entry) =>
-            ts.isJsxAttribute(entry) && /^on[A-Z]/u.test(entry.name.getText()),
+        const path = eventPath(node, componentCallers);
+        details.alwaysRendered = alwaysRendered(
+          node,
+          roots,
+          componentCallers,
+          elementAttributes,
+        );
+        details.views = new Set(viewGuards(node, componentCallers));
+        details.navigationEvents = new Set(
+          path.flatMap((entry) => navigatingEvents(entry)),
+        );
+        details.locationEvents = new Set(
+          path.flatMap((entry) => navigatingEvents(entry, true)),
         );
         const formId = attributes.attrs.get("form");
-        let form = formId ? forms.get(formId) : node.parent;
-        while (
-          form &&
-          !(jsx(form) && opening(form).tagName.getText() === "form")
-        )
-          form = form.parent;
+        const associatedForms = attributes.uncertainAttr("form")
+          ? [...forms.values()]
+          : formId
+            ? [forms.get(formId)]
+            : path;
+        const type = attributes.attrs.get("type");
         const canSubmit =
-          ["button", "input"].includes(tag) &&
-          !["button", "reset"].includes(attributes.attrs.get("type"));
-        details.mayNavigate =
-          handlers.some(({ name }) =>
-            mayNavigate(attributeExpression(node, name.getText())),
-          ) ||
-          (canSubmit &&
-            form &&
-            mayNavigate(attributeExpression(form, "onSubmit")));
+          (tag === "button" && !["button", "reset"].includes(type)) ||
+          (tag === "input" &&
+            (["submit", "image"].includes(type) ||
+              attributes.uncertainAttr("type")));
+        const fieldCanSubmit =
+          tag === "input" &&
+          (["textbox", "searchbox", "spinbutton"].includes(role) ||
+            attributes.uncertainAttr("type"));
+        const submitterAction = attributes.attrs.get("formAction");
+        const submitNavigation = (includeHistory) =>
+          (canSubmit || fieldCanSubmit) &&
+          associatedForms.some((form) => {
+            if (!form || opening(form).tagName.getText() !== "form")
+              return false;
+            const { attrs, uncertainAttr } = elementAttributes.get(form);
+            return (
+              eventPath(form, componentCallers).some((entry) =>
+                navigatingEvents(entry, includeHistory).includes("Submit"),
+              ) ||
+              (canSubmit && attributes.uncertainAttr("formAction")) ||
+              (typeof submitterAction === "string"
+                ? submitterAction !== ""
+                : uncertainAttr("action") || Boolean(attrs.get("action")))
+            );
+          });
+        details.submitNavigation = submitNavigation(false);
+        details.submitChangesLocation = submitNavigation(true);
+        details.submitOnClick = canSubmit;
         return [details];
       })
       .sort((a, b) =>
@@ -1236,7 +1683,19 @@ export function controlLocator(node, bindings, value, originOf) {
   // Picking one of several matches skips Playwright's one-element check.
   if (["first", "last", "nth"].includes(method)) {
     const picked = controlLocator(expression, bindings, value, originOf);
-    return picked && { ...picked, unchecked: true };
+    const index =
+      method === "first"
+        ? 0
+        : method === "last"
+          ? -1
+          : value(node.arguments[0], bindings);
+    return (
+      picked && {
+        ...picked,
+        unchecked: true,
+        positions: [...(picked.positions ?? []), index],
+      }
+    );
   }
   if (
     ![
@@ -1308,22 +1767,28 @@ export function controlLocator(node, bindings, value, originOf) {
   };
 }
 
-function matchingName(names, unknown, expected, exact) {
+function matchingName(names, unknown, expected, exact, all = false) {
   if (unknown) return;
   if (expected instanceof RegExp)
-    return names.some((name) => {
-      expected.lastIndex = 0;
-      return expected.test(name);
-    });
+    return (
+      names.length > 0 &&
+      names[all ? "every" : "some"]((name) => {
+        expected.lastIndex = 0;
+        return expected.test(name);
+      })
+    );
   if (typeof expected !== "string") return;
   const text = normalize(expected);
-  return names.some((name) =>
-    exact ? text === name : name.toLowerCase().includes(text.toLowerCase()),
+  return (
+    names.length > 0 &&
+    names[all ? "every" : "some"]((name) =>
+      exact ? text === name : name.toLowerCase().includes(text.toLowerCase()),
+    )
   );
 }
 
 // An undefined result is a possible match whose JSX cannot establish the value.
-function selectorMatch(control, locator) {
+function selectorMatch(control, locator, all = false) {
   const { selector, accessibleName, exact } = locator;
   const { attrs, uncertainAttr } = control;
   const matchingAttr = (name, exactMatch = exact) =>
@@ -1346,7 +1811,17 @@ function selectorMatch(control, locator) {
                 (prefix) =>
                   exact !== true ||
                   typeof accessibleName !== "string" ||
-                  normalize(accessibleName).startsWith(prefix),
+                  new RegExp(
+                    "^" +
+                      prefix
+                        .split(unknownTextPart)
+                        .map((part) =>
+                          part.trim().replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"),
+                        )
+                        .join(".*") +
+                      "$",
+                    "u",
+                  ).test(normalize(accessibleName)),
               )
             ? undefined
             : matchingName(
@@ -1354,6 +1829,7 @@ function selectorMatch(control, locator) {
                 control.unknownName,
                 accessibleName,
                 exact,
+                all,
               );
       if (named === false) return false;
       if (
@@ -1370,11 +1846,18 @@ function selectorMatch(control, locator) {
         control.unknownLabel,
         selector,
         exact,
+        all,
       );
     case "getByText":
       // Substring text can land on any element, so only exact text is modelled.
       if (exact !== true) return;
-      return matchingName(control.text, control.unknownText, selector, true);
+      return matchingName(
+        control.text,
+        control.unknownText,
+        selector,
+        true,
+        all,
+      );
     case "getByTitle":
       return matchingAttr("title");
     case "getByPlaceholder":
@@ -1394,7 +1877,11 @@ function selectorMatch(control, locator) {
       const expected = css.quoted ?? css.single ?? css.bare;
       const id =
         !css.id ||
-        (uncertainAttr("id") ? undefined : css.id === attrs.get("id"));
+        (uncertainAttr("id")
+          ? control.idPattern && !idMatches(control.idPattern, css.id)
+            ? false
+            : undefined
+          : css.id === attrs.get("id"));
       const field =
         !css.attr ||
         (uncertainAttr(css.attr)
@@ -1418,53 +1905,121 @@ export function exercisedControl(call, bindings, value, originOf) {
     !controlActions.has(call.expression.name.text)
   )
     return;
-  return controlLocator(call.expression.expression, bindings, value, originOf);
-}
-
-const mayChangeRoute = (control) =>
-  control.mayNavigate || (control.possibleRoles?.has("link") ?? true);
-
-// Whether the locator can reach a link or a control with a navigating handler.
-export function mayMatchNavigation(controls, locator) {
-  // A page-wide query that definitely matches only route-preserving controls lands on
-  // one of them (Playwright's one-element check), the premise matchControl
-  // credits on. Unknown controls cannot outweigh that.
-  if (!locator.unchecked) {
-    const definite = controls.filter(
-      (control) => selectorMatch(control, locator) === true,
-    );
-    if (
-      definite.length &&
-      definite.every((control) => !mayChangeRoute(control))
+  const locator = controlLocator(
+    call.expression.expression,
+    bindings,
+    value,
+    originOf,
+  );
+  const action = call.expression.name.text;
+  const options = call.arguments[0];
+  if (
+    options &&
+    ts.isObjectLiteralExpression(options) &&
+    options.properties.some(
+      (entry) =>
+        ts.isPropertyAssignment(entry) &&
+        entry.name.getText() === "trial" &&
+        value(entry.initializer, bindings) !== false,
     )
-      return false;
-  }
-  // Without that proof, a control whose role is unknown may be a link.
-  const candidates = controls.filter(mayChangeRoute);
-  if (!candidates.length) return false;
-  if (candidates.some((control) => selectorMatch(control, locator) !== false))
-    return true;
-  // The inventory holds every element with an interactive role, and none sits
-  // inside another interactive control, so a role query targets a control directly.
-  if (locator.locator === "getByRole" && interactiveRoles.has(locator.selector))
-    return false;
-  // Other queries (text, label, title, test id, CSS, other roles) can hit an
-  // element inside a navigating control, and nothing proved where this one landed.
-  return true;
+  )
+    return;
+  return (
+    locator && {
+      ...locator,
+      action,
+      key: action === "press" ? value(options, bindings) : undefined,
+    }
+  );
 }
 
-// Exactly one definite match counts. A control whose JSX cannot settle the
-// match (data-driven names, spread attributes) neither earns nor blocks credit.
-// Without a page-wide one-element check (scoped or positional locators), any
-// control that may match, data-named included, blocks credit.
-export function matchControl(controls, locator) {
-  let match;
+function mayChangeRoute(control, locator, includeHistory) {
+  const keyActivation = keyboardActivation(locator);
+  const pointer = pointerActivation.has(locator.action);
+  const activates = pointer || keyActivation;
+  const events = includeHistory
+    ? control.locationEvents
+    : control.navigationEvents;
+  const submits = includeHistory
+    ? control.submitChangesLocation
+    : control.submitNavigation;
+  return (
+    (activates && (control.possibleRoles?.has("link") ?? true)) ||
+    (submits && (keyActivation || (pointer && control.submitOnClick))) ||
+    actionEvents[locator.action]?.some((event) => events.has(event)) ||
+    (keyActivation && events.has("Click"))
+  );
+}
+
+function locatorMatch(controls, locator) {
+  const definite = [];
+  const possible = [];
   for (const control of controls) {
+    if (
+      locator.view &&
+      !control.views.has(undefined) &&
+      !control.views.has(locator.view) &&
+      ![...control.views].some(
+        (view) =>
+          view.startsWith(locator.view + "/") &&
+          (!locator.mode || view === locator.view + "/" + locator.mode),
+      )
+    )
+      continue;
+    if (
+      locator.action === "selectOption" &&
+      !["select", "label"].includes(control.tag)
+    )
+      continue;
+    if (
+      ["fill", "clear"].includes(locator.action) &&
+      !["input", "textarea", "label"].includes(control.tag) &&
+      !control.attrs.has("contentEditable") &&
+      !control.uncertainAttr("contentEditable")
+    )
+      continue;
     const result = selectorMatch(control, locator);
-    if (result === undefined && locator.unchecked) return;
-    if (result !== true) continue;
-    if (match) return;
-    match = control;
+    if (result === true) definite.push(control);
+    else if (result === undefined) possible.push(control);
   }
-  return match?.role ? match : undefined;
+  const present = definite.some(
+    (control) =>
+      control.alwaysRendered && selectorMatch(control, locator, true) === true,
+  );
+  const strict = !locator.unchecked;
+  const positionFits =
+    locator.positions?.every((index) => index === 0 || index === -1) ?? true;
+  const match =
+    definite.length === 1 &&
+    positionFits &&
+    (!possible.length || (strict && present))
+      ? definite[0]
+      : undefined;
+  return { match, definite, possible, present, strict };
+}
+
+// An eligible definite match can rule out alternate targets only when
+// Playwright requires a single result for the whole page.
+export function controlEvidence(controls, locator) {
+  const { match, definite, possible, present, strict } = locatorMatch(
+    controls,
+    locator,
+  );
+  const directlyTargetsControl =
+    locator.locator === "getByRole" && interactiveRoles.has(locator.selector);
+  const activates =
+    pointerActivation.has(locator.action) || keyboardActivation(locator);
+  function mayNavigate(includeHistory) {
+    const canNavigate = (control) =>
+      mayChangeRoute(control, locator, includeHistory);
+    if (strict && present && definite.every((control) => !canNavigate(control)))
+      return false;
+    if (definite.some(canNavigate) || possible.some(canNavigate)) return true;
+    return !directlyTargetsControl && activates && controls.some(canNavigate);
+  }
+  return {
+    match: match?.role ? match : undefined,
+    staysOnRoute: !mayNavigate(false),
+    changesView: Boolean(locator.view && mayNavigate(true)),
+  };
 }

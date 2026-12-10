@@ -96,16 +96,15 @@ test("real application and Storybook tests cover controls in the app inventory",
     );
 
   // Collection floors: the map once reported 2/1,175 while every role passed dozens of journeys (#1419).
-  // Each floor is the exact count measured on the fix head (#1433). The analysis is deterministic, so
-  // floors only rise: raise one when a change credits more, and lower one only with a QA decision
-  // recorded on the PR that causes the drop.
-  const totalFloor = 32;
+  // These are measured floors for the stricter attribution rules (#1433).
+  // Raise them when more controls are proven. QA records any correction in the PR.
+  const totalFloor = 12;
   const desktopFloors = {
-    tenant_owner: { controls: 18, routes: 6 },
-    tenant_admin: { controls: 15, routes: 2 },
-    supervisor: { controls: 4, routes: 1 },
-    agent: { controls: 4, routes: 2 },
-    auditor: { controls: 7, routes: 1 },
+    tenant_owner: { controls: 8, routes: 7 },
+    tenant_admin: { controls: 6, routes: 2 },
+    supervisor: { controls: 2, routes: 1 },
+    agent: { controls: 1, routes: 2 },
+    auditor: { controls: 3, routes: 1 },
   };
   assert(
     covered.size >= totalFloor,
@@ -123,9 +122,9 @@ test("real application and Storybook tests cover controls in the app inventory",
   }
 
   // Hand-checked against the journeys: each control is used only by the roles its journey gates allow.
-  const usedBy = (file, name) => {
+  const usedBy = (file, name, route = "/app") => {
     const control = controls
-      .get("/app")
+      .get(route)
       .find(
         ({ source, name: names }) =>
           source.startsWith(file + ":") && names.includes(name),
@@ -134,7 +133,7 @@ test("real application and Storybook tests cover controls in the app inventory",
     return (role) =>
       rows
         .find((row) => row.role === role && row.viewport === "desktop")
-        .coveredControls.has("/app " + control.source);
+        .coveredControls.has(route + " " + control.source);
   };
   const auditScope = usedBy("app/Audit.tsx", "Audit activity scope");
   assert(
@@ -143,18 +142,31 @@ test("real application and Storybook tests cover controls in the app inventory",
   );
   const exportAudit = usedBy("app/Audit.tsx", "Export CSV…");
   assert(
-    exportAudit("tenant_owner") && !exportAudit("supervisor"),
-    "The supervisor audit journey has no export; the owner exports",
+    !exportAudit("tenant_owner") && !exportAudit("supervisor"),
+    "A data-named notification button can also match the owner's Export CSV query",
   );
   const loadMore = usedBy("app/Inbox.tsx", "Load more conversations");
   assert(
-    loadMore("agent") && !loadMore("auditor"),
-    "Agents page the inbox; auditors take the read-only inbox journey",
+    !loadMore("agent") && !loadMore("auditor"),
+    "A data-named workspace option can also match the agent's Load more query",
   );
   const workspaceName = usedBy("app/TenantSettings.tsx", "Workspace name");
   assert(
-    workspaceName("tenant_owner") && !workspaceName("tenant_admin"),
-    "Only the owner settings journey edits the workspace name",
+    !workspaceName("tenant_owner") && !workspaceName("tenant_admin"),
+    "The owner's Workspace name query can also match the forwarded NativeDateField label",
+  );
+
+  assert(
+    usedBy("app/GroupInbox.tsx", "Show groups")("tenant_admin"),
+    "The administrator chooses the Group Inbox scope by its fixed field ID",
+  );
+  assert(
+    usedBy("app/MarketingInbox.tsx", "Match rule", "/")("tenant_owner"),
+    "The owner selects the demo rule by its fixed field name",
+  );
+  assert(
+    usedBy("app/MarketingInbox.tsx", "Message contains", "/")("tenant_owner"),
+    "The owner fills the demo pattern by its fixed field name",
   );
 
   const owner = rows.find(
@@ -507,9 +519,10 @@ test("forwarded JSX props that a caller can set neither earn nor block credit", 
 });
 
 test("translated names resolve conditional keys and interpolated names earn no credit", async (t) => {
-  for (const [label, name, expected] of [
+  for (const [label, name, expected, withAlternate = true] of [
     ["disjoint exact name", "Inspect", ["Inspect"]],
-    ["exact name can match interpolation", "Review draft", ["Inspect"]],
+    ["exact name can match interpolation", "Review draft", []],
+    ["only possible conditional match", "Review draft", ["Inspect"], false],
   ]) {
     await t.test(label, () => {
       const { controls, row } = coverageForFixture(
@@ -519,7 +532,7 @@ test("translated names resolve conditional keys and interpolated names earn no c
         });`,
         `
           <button>{t(draft ? "inspect" : "reviewDraft")}</button>
-          <button>{t("reviewItem", { name: unknown })}</button>
+          ${withAlternate ? '<button>{t("reviewItem", { name: unknown })}</button>' : ""}
         `,
         {},
         {

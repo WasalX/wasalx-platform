@@ -12,7 +12,7 @@ The runner builds and starts the portal with synthetic fixtures and drives the f
 
 These results are simulated-provider evidence. For a change, verify the affected journey and its outcome in the running app. For a fix, record the failing case before the change and the passing case after it, then rerun it on `main` after merge.
 
-The [UI coverage map](../scripts/ui-coverage.mjs) estimates route and control coverage per profile and viewport from the journey source. After an action that may navigate, establish the next route with a known URL before attributing further controls. Use the Playwright reports above to check which journeys passed.
+The [UI coverage map](../scripts/ui-coverage.mjs) estimates route and control coverage per profile and viewport from the journey source. It credits a control when the locator and known route or workspace view identify the target. A navigation-capable operation clears route evidence until the journey establishes a known URL. Use the Playwright reports above to check which journeys passed.
 
 For tenant workspace journeys, `waitForTenantView` waits for the access-verified, hydrated shell and the requested primary view to commit, then returns the active workspace locator. Scope primary-view controls to that locator so hidden streaming copies under `body` cannot match. Use role and accessible name where available. Sections that load independently expose their own loading and enabled states.
 

@@ -4,6 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
+import { canAccessTenantView } from "../app/quick-jump-access.ts";
 import {
   languageTag,
   supportedLocales,
@@ -18,8 +19,7 @@ import {
   controlInventory,
   controlLocator,
   exercisedControl,
-  matchControl,
-  mayMatchNavigation,
+  controlEvidence,
 } from "./ui-controls.mjs";
 
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -95,22 +95,11 @@ function translator(dictionary) {
   return translate;
 }
 
-// A call chain that builds a locator, even from an unresolved selector.
-function locatorChain(node) {
-  node = unwrap(node);
-  return Boolean(
-    node &&
-    ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) &&
-    locatorBuilders.has(node.expression.name.text),
-  );
-}
-
 // Playwright pages, locators and callbacks can reach a page.
 const pageValue = (result) =>
   typeof result === "symbol" ||
   Boolean(functionValue(result)) ||
-  (result !== null && typeof result === "object" && "locator" in result);
+  typeof result?.origin === "symbol";
 
 function originOf(node, scope) {
   const result = value(node, scope);
@@ -144,13 +133,10 @@ const locatorBuilders = new Set([
   "or",
 ]);
 
-// Calls that build a locator or a string never act on the page.
-const pureMethods = new Set([
-  ...[...locatorBuilders].filter((method) => method !== "filter"),
+const stringMethods = new Set([
   "at",
   "endsWith",
   "includes",
-  "join",
   "padStart",
   "replace",
   "replaceAll",
@@ -162,6 +148,19 @@ const pureMethods = new Set([
   "toUpperCase",
   "trim",
 ]);
+
+function pureReceiver(node, scope) {
+  if (!ts.isPropertyAccessExpression(node)) return false;
+  const receiver = node.expression;
+  const method = node.name.text;
+  return (
+    (stringMethods.has(method) &&
+      (ts.isStringLiteralLike(receiver) ||
+        ts.isTemplateExpression(receiver) ||
+        typeof value(receiver, scope) === "string")) ||
+    (locatorBuilders.has(method) && Boolean(originOf(receiver, scope)))
+  );
+}
 
 function returnedExpression(declaration) {
   const { body } = declaration;
@@ -211,10 +210,7 @@ function pureHelper(helper, scope, seen = new Set()) {
     }
     if (
       ts.isCallExpression(node) &&
-      !(
-        ts.isPropertyAccessExpression(node.expression) &&
-        pureMethods.has(node.expression.name.text)
-      ) &&
+      !pureReceiver(node.expression, closure) &&
       !pureHelper(value(node.expression, closure), closure, seen)
     ) {
       pure = false;
@@ -283,6 +279,13 @@ function value(node, bindings) {
   if (isFunction(node)) return { callback: node, closure: bindings };
   if (ts.isStringLiteralLike(node)) return node.text;
   if (ts.isNumericLiteral(node)) return Number(node.text.replaceAll("_", ""));
+  if (
+    ts.isPrefixUnaryExpression(node) &&
+    node.operator === ts.SyntaxKind.MinusToken
+  ) {
+    const operand = value(node.operand, bindings);
+    if (typeof operand === "number") return -operand;
+  }
   if (ts.isRegularExpressionLiteral(node)) {
     const delimiter = node.text.lastIndexOf("/");
     return new RegExp(
@@ -446,6 +449,12 @@ function value(node, bindings) {
   return knownValue(bindings.get(node.getText()));
 }
 
+function calleeName(node) {
+  if (ts.isPropertyAccessExpression(node))
+    return calleeName(node.expression) + "." + node.name.text;
+  return node.getText();
+}
+
 function propertyAccess(call, name) {
   return (
     ts.isPropertyAccessExpression(call.expression) &&
@@ -482,8 +491,25 @@ function routeMatches(route, path) {
   return segments.length === pattern.length;
 }
 
-function navigation(url) {
+function navigation(url, role) {
   const path = pathname(url);
+  if (path === "/app") {
+    const query = new URL(url, platformOrigin).searchParams;
+    const view = query.get("view") ?? "overview";
+    const mode =
+      view === "inbox"
+        ? query.get("workspace") === "groups" || query.has("group")
+          ? "groups"
+          : "tickets"
+        : undefined;
+    // A view has to be accessible in both portal modes for the URL to prove it.
+    if (
+      canAccessTenantView(view, role, false) &&
+      canAccessTenantView(view, role, true)
+    )
+      return { path, view, mode };
+    return { path, mode };
+  }
   if (path !== "/iframe.html") return path && { path };
   const story = new URLSearchParams(url.split("?", 2)[1]).get("id");
   return story && { story };
@@ -653,6 +679,8 @@ const routeNeutralMethods = new Set([
   "addCookies",
   "screenshot",
   "viewportSize",
+  "boundingBox",
+  "scrollIntoViewIfNeeded",
 ]);
 function awaited(node) {
   let expression = node;
@@ -735,15 +763,187 @@ const listenerMethods = new Set([
   "route",
 ]);
 
-// A page script that never names navigation leaves the route in place.
-function readOnly(call) {
+// Browser callbacks are opaque unless their operations are known reads.
+const browserReadCalls = new Set([
+  "Date.now",
+  "Math.ceil",
+  "Math.floor",
+  "Math.max",
+  "Math.min",
+  "Math.round",
+  "document.getAnimations",
+  "document.querySelector",
+  "document.querySelectorAll",
+  "getComputedStyle",
+  "localStorage.getItem",
+  "sessionStorage.getItem",
+  "matchMedia",
+  "navigator.language.split",
+  "Number",
+  "parseFloat",
+  "parseInt",
+  "window.getComputedStyle",
+  "window.matchMedia",
+  "window.scrollTo",
+]);
+const domReadMethods = new Set([
+  "closest",
+  "contains",
+  "getAttribute",
+  "getBoundingClientRect",
+  "getClientRects",
+  "hasAttribute",
+  "matches",
+  "querySelector",
+  "querySelectorAll",
+]);
+const browserArrayReads = new Set([
+  "every",
+  "filter",
+  "find",
+  "flatMap",
+  "map",
+  "some",
+]);
+function readOnly(call, locator) {
   const script = call.arguments.find(isFunction);
-  return (
-    isFunction(script) &&
-    !/\b(?:assign|click|dispatchEvent|history|href|location|navigate|open|reload|replace|requestSubmit|submit)\b/u.test(
-      script.getText(),
+  if (!script) return false;
+  const locals = new Map();
+  function remember(node) {
+    if (
+      (ts.isVariableDeclaration(node) ||
+        ts.isParameter(node) ||
+        ts.isFunctionDeclaration(node)) &&
+      node.name &&
+      ts.isIdentifier(node.name)
+    ) {
+      const name = node.name.text;
+      locals.set(name, locals.has(name) ? undefined : node);
+    }
+    ts.forEachChild(node, remember);
+  }
+  remember(script);
+  const head = (node) =>
+    ts.isPropertyAccessExpression(node)
+      ? head(node.expression)
+      : ts.isIdentifier(node)
+        ? node.text
+        : undefined;
+  const animations = (node) =>
+    node &&
+    ts.isCallExpression(node) &&
+    propertyAccess(node, "getAnimations") &&
+    node.expression.expression.getText() === "document" &&
+    !locals.has("document");
+
+  function receiverType(node, seen = new Set()) {
+    node = unwrap(node);
+    if (!node || seen.has(node)) return;
+    const next = new Set([...seen, node]);
+    if (animations(node)) return "animations";
+    if (ts.isArrayLiteralExpression(node)) return "array";
+    if (ts.isStringLiteralLike(node)) return "string";
+    if (ts.isIdentifier(node)) {
+      if (node.text === "document" && !locals.has(node.text)) return "element";
+      const binding = locals.get(node.text);
+      if (binding === script.parameters[0] && binding && locator)
+        return propertyAccess(call, "evaluateAll") ? "elements" : "element";
+      if (
+        binding &&
+        ts.isVariableDeclaration(binding) &&
+        binding.parent.flags & ts.NodeFlags.Const
+      ) {
+        if (ts.isForOfStatement(binding.parent.parent)) {
+          const sequence = receiverType(binding.parent.parent.expression, next);
+          return sequence === "animations"
+            ? "animation"
+            : sequence === "elements"
+              ? "element"
+              : undefined;
+        }
+        return receiverType(binding.initializer, next);
+      }
+      if (
+        binding &&
+        ts.isParameter(binding) &&
+        binding === binding.parent.parameters[0]
+      ) {
+        const collectionCall = binding.parent.parent;
+        if (
+          ts.isCallExpression(collectionCall) &&
+          ts.isPropertyAccessExpression(collectionCall.expression) &&
+          browserArrayReads.has(collectionCall.expression.name.text)
+        ) {
+          if (
+            receiverType(collectionCall.expression.expression, next) ===
+            "elements"
+          )
+            return "element";
+        }
+      }
+    }
+    if (ts.isPropertyAccessExpression(node)) {
+      const type = receiverType(node.expression, next);
+      if (
+        type === "element" &&
+        ["body", "documentElement", "parentElement"].includes(node.name.text)
+      )
+        return "element";
+      if (type === "animation" && node.name.text === "effect") return "effect";
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      receiverType(node.expression.expression, next) === "element"
+    ) {
+      if (["closest", "querySelector"].includes(node.expression.name.text))
+        return "element";
+      if (node.expression.name.text === "querySelectorAll") return "elements";
+    }
+  }
+
+  function unsafe(node) {
+    if (ts.isTypeNode(node)) return false;
+    if (ts.isCallExpression(node)) {
+      const target = node.expression;
+      const name =
+        ts.isPropertyAccessExpression(target) &&
+        ts.isIdentifier(target.expression)
+          ? target.expression.text + "." + target.name.text
+          : target.getText();
+      if (locals.has(head(target)) || !browserReadCalls.has(name)) {
+        if (!ts.isPropertyAccessExpression(target)) return true;
+        const method = target.name.text;
+        const type = receiverType(target.expression);
+        if (!(
+          (type === "element" && domReadMethods.has(method)) ||
+          (["elements", "animations", "array"].includes(type) &&
+            browserArrayReads.has(method)) ||
+          (type === "string" && stringMethods.has(method)) ||
+          (type === "animation" && method === "cancel") ||
+          (type === "effect" && method === "getComputedTiming")
+        ))
+          return true;
+      }
+    }
+    if (
+      ts.isNewExpression(node) ||
+      ts.isDeleteExpression(node) ||
+      ts.isTaggedTemplateExpression(node) ||
+      ts.isThrowStatement(node) ||
+      (ts.isBinaryExpression(node) &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) ||
+      ((ts.isPrefixUnaryExpression(node) ||
+        ts.isPostfixUnaryExpression(node)) &&
+        [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(
+          node.operator,
+        ))
     )
-  );
+      return true;
+    return ts.forEachChild(node, unsafe) === true;
+  }
+  return !unsafe(script.body);
 }
 
 // Statement results: control leaves the function on every path, or on some paths.
@@ -849,7 +1049,7 @@ function assertionReceiver(node, scope) {
     node &&
     ts.isCallExpression(node) &&
     isPlaywrightBinding(scope, "expect") &&
-    expectFactories.has(node.expression.getText())
+    expectFactories.has(calleeName(node.expression))
   );
 }
 
@@ -940,9 +1140,20 @@ function collectEvidence(
     )
       return navigationResponse;
     const result = value(expression, scope);
-    return result === undefined
-      ? controlLocator(expression, scope, value, originOf)
-      : result;
+    if (result !== undefined) return result;
+    const locator = controlLocator(expression, scope, value, originOf);
+    if (locator) return locator;
+    if (
+      !ts.isCallExpression(expression) ||
+      !ts.isPropertyAccessExpression(expression.expression)
+    )
+      return;
+    const { name, expression: receiver } = expression.expression;
+    if (name.text !== "page" && !locatorBuilders.has(name.text)) return;
+    const target = expressionValue(receiver, scope);
+    const origin = typeof target === "symbol" ? target : target?.origin;
+    if (origin && locatorBuilders.has(name.text)) return { origin };
+    if (target?.origin && name.text === "page") return origin;
   }
 
   function pageContext(node, scope) {
@@ -972,7 +1183,7 @@ function collectEvidence(
           const imported = (entry.propertyName ?? entry.name).text;
           const importedModule = posix
             .join(posix.dirname(path), specifier)
-            .replace(/(?:\/index)?\.ts$|\/index$/u, "");
+            .replace(/(?:\/index)?\.[cm]?[jt]sx?$|\/index$/u, "");
           scope.bindings.set(
             entry.name.text,
             specifier === "@playwright/test"
@@ -1083,7 +1294,7 @@ function collectEvidence(
       if (condition !== undefined)
         target = unwrap(condition ? target.whenTrue : target.whenFalse);
     }
-    const name = target.getText();
+    const name = calleeName(target);
     const playwrightTest = isPlaywrightBinding(scope, "test");
     if (
       playwrightTest &&
@@ -1119,7 +1330,9 @@ function collectEvidence(
       ts.isElementAccessExpression(target);
     const method = ts.isPropertyAccessExpression(target)
       ? target.name.text
-      : undefined;
+      : ts.isElementAccessExpression(target)
+        ? value(target.argumentExpression, scope)
+        : undefined;
     const receiver = member ? target.expression : undefined;
     visit(target, scope, state, proven);
     const argumentsAtCall = [];
@@ -1132,33 +1345,46 @@ function collectEvidence(
         else unresolvedSpread = true;
       } else argumentsAtCall.push(expressionValue(arg, scope));
     }
+    const helper = value(target, scope);
+    const receiverValue = expressionValue(receiver, scope);
+    const page = typeof receiverValue === "symbol" ? receiverValue : undefined;
+    const locatorPage = page ?? receiverValue?.origin;
+    const browser = Boolean(locatorPage && browserMethods.has(method));
+    const listener = Boolean(
+      (page || pageContext(receiver, scope)) && listenerMethods.has(method),
+    );
     if (
+      browser &&
       method === "evaluate" &&
-      typeof value(receiver, scope) === "symbol" &&
       readsBrowserLanguage(node.arguments)
     )
       return;
-    // Listeners run later, so they neither use nor change the current route.
-    const listener = listenerMethods.has(method);
-    // Page scripts run in the browser; evaluate itself is checked below.
-    for (const arg of browserMethods.has(method) ? [] : argumentsAtCall) {
+    for (const arg of browser ? [] : argumentsAtCall) {
       const declaration = functionValue(arg);
+      if (!declaration) continue;
+      // A registration does not execute its callback now. A known navigation
+      // in that callback can still race later actions.
       const callbackState = listener
-        ? { ...state, pages: new Map(state.pages) }
+        ? {
+            ...state,
+            pages: new Map(state.pages),
+            listenerNavigation: new Set(),
+          }
         : state;
       if (
-        declaration &&
-        !callHelper(arg, declaration, undefined, callbackState, false)
+        !callHelper(arg, declaration, undefined, callbackState, false) &&
+        !listener
       )
         callbackState.pages.clear();
+      if (listener)
+        for (const changed of callbackState.listenerNavigation)
+          state.pages.delete(changed);
     }
-    const receiverValue = value(receiver, scope);
     if (
       receiverValue === navigationResponse &&
       ["ok", "status"].includes(method)
     )
       return;
-    const page = typeof receiverValue === "symbol" ? receiverValue : undefined;
     if (method === "newPage" && pageContext(receiver, scope)) return;
     if (method === "setViewportSize" && page) {
       state.viewport = proven
@@ -1173,11 +1399,12 @@ function collectEvidence(
       const destination =
         method === "waitForURL" && /[{}*]/u.test(url)
           ? undefined
-          : navigation(url);
+          : navigation(url, role);
       if (proven && awaited(node) && destination) {
         state.pages.set(page, destination);
         if (state.viewport) record(state.viewport, destination);
       } else state.pages.delete(page);
+      state.listenerNavigation?.add(page);
       return;
     }
     if (
@@ -1190,8 +1417,30 @@ function collectEvidence(
       if (proven && typeof assertedPage === "symbol" && awaited(node))
         state.pages.set(
           assertedPage,
-          navigation(value(node.arguments[0], scope)),
+          navigation(value(node.arguments[0], scope), role),
         );
+      return;
+    }
+    if (
+      method === "toHaveAttribute" &&
+      proven &&
+      awaited(node) &&
+      ts.isCallExpression(receiver) &&
+      receiver.expression.getText() === "expect" &&
+      isPlaywrightBinding(scope, "expect") &&
+      argumentsAtCall[0] === "data-workspace-view-ready" &&
+      typeof argumentsAtCall[1] === "string"
+    ) {
+      const target = expressionValue(receiver.arguments[0], scope);
+      const destination =
+        target?.locator === "locator" && target.selector === "#main-content"
+          ? state.pages.get(target.origin)
+          : undefined;
+      if (destination?.path === "/app")
+        state.pages.set(target.origin, {
+          ...destination,
+          view: argumentsAtCall[1],
+        });
       return;
     }
     const action =
@@ -1199,31 +1448,36 @@ function collectEvidence(
     const destination = action && state.pages.get(action.origin);
     const control =
       destination && state.viewport
-        ? record(state.viewport, destination, action)
+        ? record(state.viewport, destination, {
+            ...action,
+            view: destination.view,
+            mode: destination.mode,
+          })
         : undefined;
-    const locatorPage =
-      originOf(receiver, scope) ??
-      controlLocator(receiver, scope, value, originOf)?.origin;
-    if (locatorPage && navigationMethods.has(method)) {
+    if (locatorPage && (navigationMethods.has(method) || browser)) {
       // Links and event handlers can navigate, even on a definite match.
       if (!(
         control?.staysOnRoute ||
-        (browserMethods.has(method) && readOnly(node))
-      ))
+        (browser &&
+          method !== "addInitScript" &&
+          readOnly(node, receiverValue?.origin))
+      )) {
         state.pages.delete(locatorPage);
+        state.listenerNavigation?.add(locatorPage);
+      } else if (destination?.view && control.changesView)
+        state.pages.set(locatorPage, { path: destination.path });
       return;
     }
-    const helper = value(target, scope);
     if (
       action ||
-      pureMethods.has(method) ||
+      (member && pureReceiver(target, scope)) ||
       // API requests share cookies with the page but never navigate it.
       (receiver &&
         ts.isPropertyAccessExpression(receiver) &&
         receiver.name.text === "request" &&
         typeof value(receiver.expression, scope) === "symbol") ||
-      ((locatorPage || locatorChain(receiver)) &&
-        routeNeutralMethods.has(method)) ||
+      (locatorPage && routeNeutralMethods.has(method)) ||
+      (method === "page" && receiverValue?.origin) ||
       listener ||
       (localeReaders.has(helper) &&
         supportedLocales.includes(argumentsAtCall[0])) ||
@@ -1245,15 +1499,33 @@ function collectEvidence(
       );
       // A call that completes before the next statement runs in order with it.
       const complete = !unresolvedSpread && (!async || awaited(node));
+      const isolated =
+        ts.isFunctionDeclaration(helper) &&
+        helper.getSourceFile().fileName !== file &&
+        !unresolvedSpread &&
+        !argumentsAtCall.some(pageValue);
+      const helperState = isolated
+        ? {
+            ...state,
+            pages: new Map(state.pages),
+            listenerNavigation: new Set(),
+          }
+        : state;
       const returns = callHelper(
         helper,
         declaration,
         unresolvedSpread ? undefined : argumentsAtCall,
-        state,
+        helperState,
         proven && complete,
       );
-      if (returns && complete) {
-        if (returns.length === 1 && returns[0] !== undefined)
+      if (isolated) {
+        for (const page of helperState.listenerNavigation) {
+          state.pages.delete(page);
+          state.listenerNavigation?.add(page);
+        }
+      }
+      if (returns && !unresolvedSpread) {
+        if (complete && returns.length === 1 && returns[0] !== undefined)
           callResults.set(node, returns[0]);
         return;
       }
@@ -1267,14 +1539,13 @@ function collectEvidence(
         !pageValue(receiverValue)) ||
       dataNode(receiver, scope) ||
       helper === appExport;
-    if (
-      declaration ||
-      !knownData ||
-      node.arguments.some(
-        (argument) => !isFunction(argument) && reachesPage(argument, scope),
-      )
-    )
-      state.pages.clear();
+    const passedPage = node.arguments.some(
+      (argument) => !isFunction(argument) && reachesPage(argument, scope),
+    );
+    if (passedPage || locatorPage)
+      for (const origin of state.pages.keys())
+        state.listenerNavigation?.add(origin);
+    if (declaration || !knownData || passedPage) state.pages.clear();
   }
 
   // Strings, arrays, records and builtin namespaces, even with unknown contents.
@@ -1543,7 +1814,9 @@ export function uiCoverage({
   );
   const sources = new Map(
     files
-      .filter((file) => /^tests\/(?:e2e|visual)\/.*\.[cm]?[jt]sx?$/u.test(file))
+      .filter((file) =>
+        /^tests\/(?:e2e|visual|helpers)\/.*\.[cm]?[jt]sx?$/u.test(file),
+      )
       .map((file) => [
         file,
         { ast: parse(file, read(file)), helpers: new Map() },
@@ -1720,40 +1993,38 @@ export function uiCoverage({
               (viewport, { path, story }, locator) => {
                 if (story) {
                   if (!locator) return;
-                  const match = matchControl(
+                  const evidence = controlEvidence(
                     inventory.stories.get(story) ?? [],
                     locator,
                   );
-                  if (match)
+                  if (evidence.match)
                     for (const [screen, entries] of publishedControls) {
-                      if (entries.some(({ source }) => source === match.source))
-                        controls[viewport].add(screen + " " + match.source);
+                      if (
+                        entries.some(
+                          ({ source }) => source === evidence.match.source,
+                        )
+                      )
+                        controls[viewport].add(
+                          screen + " " + evidence.match.source,
+                        );
                     }
-                  return {
-                    staysOnRoute: !mayMatchNavigation(
-                      inventory.stories.get(story) ?? [],
-                      locator,
-                    ),
-                  };
+                  return evidence;
                 }
                 const route = screens.includes(path)
                   ? path
                   : screens.find((route) => routeMatches(route, path));
                 if (!route) return;
-                if (!locator) covered[viewport].add(route);
-                else {
-                  const match = matchControl(
-                    inventory.routes.get(route) ?? [],
-                    locator,
-                  );
-                  if (match) controls[viewport].add(route + " " + match.source);
-                  return {
-                    staysOnRoute: !mayMatchNavigation(
-                      inventory.routes.get(route) ?? [],
-                      locator,
-                    ),
-                  };
+                if (!locator) {
+                  covered[viewport].add(route);
+                  return;
                 }
+                const evidence = controlEvidence(
+                  inventory.routes.get(route) ?? [],
+                  locator,
+                );
+                if (evidence.match)
+                  controls[viewport].add(route + " " + evidence.match.source);
+                return evidence;
               },
             );
           }
@@ -1780,7 +2051,15 @@ export function uiCoverage({
 export function repositoryUiCoverage(root = projectRoot) {
   const files = execFileSync(
     "git",
-    ["ls-files", "-z", "app", "lib", "tests/e2e", "tests/visual"],
+    [
+      "ls-files",
+      "-z",
+      "app",
+      "lib",
+      "tests/e2e",
+      "tests/visual",
+      "tests/helpers",
+    ],
     {
       cwd: root,
       encoding: "utf8",
@@ -1820,7 +2099,7 @@ function controlReport(screens, rows, inventory) {
     "",
     "Controls are source declarations reachable from an app page or its layouts. Repeated records from one JSX declaration count once per route. The denominator includes conditional controls across roles, viewports and page states.",
     "",
-    "A Playwright action counts when exactly one control definitely matches on a known route or Storybook story. Controls whose name, role or attributes come from data or spread props neither earn nor block a page-wide query. For scoped and positional queries, any control that may match blocks credit. Links and controls with handlers or form submissions that can navigate clear the route until a known URL is established. A page-wide query keeps the route when every definite match acts on the current route. Without that proof, an interactive-role query keeps the route only when no navigation candidate can match it. Other query types can also reach descendants of a navigation candidate. Story actions can credit the same app control in the visual fixture profile.",
+    "A Playwright action counts when the source identifies its target on a known route or Storybook story. A page-wide strict query can rule out an alternate match when matching markup is guaranteed to be rendered and eligible. Scoped queries need an unambiguous match, and positional queries also need a valid position. Known workspace views narrow the inventory until an operation may change the view. Browser reads and layout checks preserve route evidence. Native link activation, form submission and event handlers that can navigate clear it until the journey establishes a known URL. Story actions can credit the same app control in the visual fixture profile.",
     "",
     "| Role | Viewport | Covered/total | " +
       screens.map((route) => `\`${route}\``).join(" | ") +
