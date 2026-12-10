@@ -12,6 +12,17 @@ import { isAbortError } from "../lib/bot-conversations";
 import { connectionAuthorizationState, connectionInboundIsReady, connectionTransportIsReady } from "../lib/connection-readiness.ts";
 import { type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, exactTime, type TenantTranslator, connectionMethod, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, SectionLoading } from "./tenant-ui";
 import { useDialogCloseGuard, DirtyCloseConfirmation } from "./dialog-close-guard";
+import { CONNECTION_NAME_MAX_LENGTH, connectionNameProblem, META_ACCESS_TOKEN_LENGTH, META_NUMERIC_ID_DIGITS, META_SIGNUP_NAME_MAX_LENGTH, metaAccessTokenProblem, metaNumericIdProblem, metaSignupNameProblem, officialGroupTextProblem } from "../packages/core/src/operator-field-rules.ts";
+
+// One catalogue sentence per answer of the control API's own token rule, for Connect number and token replacement.
+function metaAccessTokenError(token: string, t: TenantTranslator, locale: Parameters<typeof formatNumber>[1]) {
+  const problem = metaAccessTokenProblem(token);
+  return problem === "required" ? t("tenant.setup.fieldErrors.tokenRequired")
+    : problem === "short" ? t("tenant.setup.fieldErrors.tokenShort")
+      : problem === "long" ? t("common.forms.tooLong", { max: formatNumber(META_ACCESS_TOKEN_LENGTH.max, locale) })
+        : problem === "control" ? t("common.forms.controlCharacters")
+          : null;
+}
 
 const MetaSignup = lazy(async () => ({ default: (await import("./MetaSignup")).MetaSignup }));
 const MetaNumberRelease = lazy(async () => ({ default: (await import("./MetaNumberRelease")).MetaNumberRelease }));
@@ -953,6 +964,7 @@ export function ConnectionDetail({
   return (
     <ModalDialog
       close={closeGuard.requestClose}
+      returnFocus={() => document.querySelector<HTMLElement>(`[data-connection-action="${CSS.escape(id)}"]`)}
       className="modal-backdrop"
       aria-label={t("tenant.connection.detailsLabel")}
       onMouseDown={(event) => {
@@ -1768,19 +1780,32 @@ function MetaCredentialRotation({
   draftChanged: (dirty: boolean) => void;
   rotated: () => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [accessToken, setAccessToken] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [attemptToken, setAttemptToken] = useState<string | null>(null);
   const [idempotencyKey, setIdempotencyKey] = useState(() => crypto.randomUUID());
+  const [showTokenError, setShowTokenError] = useState(false);
+  const tokenInput = useRef<HTMLInputElement>(null);
   const inputId = `meta-access-token-${connectionId}`;
   const helpId = `${inputId}-help`;
+  const errorId = `${inputId}-error`;
+  // A retry resends the stored attempt; only a new token is checked here (WCAG 3.3.1).
+  const tokenError = attemptToken !== null ? null : metaAccessTokenError(accessToken, t, locale);
+  const shownTokenError = showTokenError ? tokenError : null;
 
   const replace = async () => {
+    if (tokenError) {
+      // Render the error and its description before focus lands on the token.
+      flushSync(() => setShowTokenError(true));
+      tokenInput.current?.focus();
+      return;
+    }
     const token = attemptToken ?? accessToken;
-    if (!canConfigure || token.length < 16 || pending) return;
+    if (!canConfigure || metaAccessTokenProblem(token) !== null || pending) return;
+    setShowTokenError(false);
     setAttemptToken(token);
     setPending(true);
     setError(null);
@@ -1816,6 +1841,7 @@ function MetaCredentialRotation({
     setIdempotencyKey(crypto.randomUUID());
     setError(null);
     setNotice(null);
+    setShowTokenError(false);
     draftChanged(false);
   };
 
@@ -1830,15 +1856,17 @@ function MetaCredentialRotation({
       {canConfigure ? (
         <form
           className="meta-credential-grid"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             void replace();
           }}
         >
           <label className="meta-token-field" htmlFor={inputId}>
-            {t("tenant.connection.metaCredential.label")}
+            <span id={`${inputId}-label`}>{t("tenant.connection.metaCredential.label")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
             <small id={helpId}>{t("tenant.connection.metaCredential.help")}</small>
             <input
+              ref={tokenInput}
               id={inputId}
               type="password"
               dir="ltr"
@@ -1847,7 +1875,9 @@ function MetaCredentialRotation({
               required
               minLength={16}
               maxLength={4096}
-              aria-describedby={helpId}
+              aria-labelledby={`${inputId}-label`}
+              aria-invalid={Boolean(shownTokenError) || undefined}
+              aria-describedby={shownTokenError ? `${errorId} ${helpId}` : helpId}
               value={accessToken}
               disabled={pending || attemptToken !== null}
               onChange={(event) => {
@@ -1855,6 +1885,7 @@ function MetaCredentialRotation({
                 draftChanged(event.target.value.length > 0);
               }}
             />
+            {shownTokenError ? <small id={errorId} className="field-error">{shownTokenError}</small> : null}
           </label>
           <div className="connection-detail-inline-actions">
             {attemptToken !== null && !pending ? (
@@ -1865,7 +1896,7 @@ function MetaCredentialRotation({
             <button
               className="button primary"
               type="submit"
-              disabled={pending || accessToken.length < 16}
+              disabled={pending}
             >
               {t(pending
                 ? "tenant.connection.metaCredential.replacing"
@@ -1925,7 +1956,22 @@ function MetaOfficialGroups({
   const [loadingCapability, setLoadingCapability] = useState(false);
   const [capabilityError, setCapabilityError] = useState<string | null>(null);
   const [subject, setSubject] = useState("");
+  const [showGroupErrors, setShowGroupErrors] = useState(false);
+  const subjectInput = useRef<HTMLInputElement>(null);
+  const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const [description, setDescription] = useState("");
+  // The control API's own group-text rule (operator-field-rules) decides each catalogue sentence, on the trimmed text the form sends.
+  const groupTextError = (value: string, maximum: number, allowEmpty: boolean) => {
+    const problem = officialGroupTextProblem(value, maximum, allowEmpty);
+    return problem === "required" ? t("tenant.connection.officialGroups.subjectRequired")
+      : problem === "control" ? t("common.forms.controlCharacters")
+        : problem === "long" ? t("common.forms.tooLong", { max: formatNumber(maximum, locale) })
+          : null;
+  };
+  const subjectProblem = groupTextError(subject.trim(), 128, false);
+  const descriptionProblem = groupTextError(description.trim(), 2048, true);
+  const subjectError = showGroupErrors ? subjectProblem : null;
+  const descriptionError = showGroupErrors ? descriptionProblem : null;
   const [joinApprovalMode, setJoinApprovalMode] = useState<
     "approval_required" | "auto_approve"
   >("approval_required");
@@ -1971,7 +2017,14 @@ function MetaOfficialGroups({
   }, [connectionState, loadCapability, refreshKey, requests]);
 
   const createGroup = async () => {
+    if (subjectProblem || descriptionProblem) {
+      // Render the errors and their descriptions before focus lands on the first rejected field (WCAG 3.3.1).
+      flushSync(() => setShowGroupErrors(true));
+      (subjectProblem ? subjectInput : descriptionInput).current?.focus();
+      return;
+    }
     if (!capability?.eligible || !canConfigure || !subject.trim()) return;
+    setShowGroupErrors(false);
     setCreating(true);
     setCreateError(null);
     setCreateNotice(null);
@@ -2066,11 +2119,16 @@ function MetaOfficialGroups({
           {canConfigure ? (
             <div className="meta-group-form">
               <label>
-                {t("tenant.connection.officialGroups.subject")}
+                <span id="meta-group-subject-label">{t("tenant.connection.officialGroups.subject")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
                 <input
+                  ref={subjectInput}
+                  required
                   dir="auto"
                   value={subject}
                   maxLength={128}
+                  aria-labelledby="meta-group-subject-label"
+                  aria-invalid={Boolean(subjectError) || undefined}
+                  aria-describedby={subjectError ? "meta-group-subject-error" : undefined}
                   onChange={(event) => {
                     const next = event.target.value;
                     setSubject(next);
@@ -2078,6 +2136,7 @@ function MetaOfficialGroups({
                   }}
                   placeholder={t("tenant.connection.officialGroups.subjectPlaceholder")}
                 />
+                {subjectError ? <small id="meta-group-subject-error" className="field-error">{subjectError}</small> : null}
               </label>
               <label>
                 {t("tenant.connection.officialGroups.joinApproval")}
@@ -2096,9 +2155,12 @@ function MetaOfficialGroups({
               <label className="meta-description-field">
                 <span>{t("tenant.connection.officialGroups.description")} <small>{t("tenant.connection.optional")}</small></span>
                 <textarea
+                  ref={descriptionInput}
                   dir="auto"
                   value={description}
                   maxLength={2048}
+                  aria-invalid={Boolean(descriptionError) || undefined}
+                  aria-describedby={descriptionError ? "meta-group-description-error" : undefined}
                   onChange={(event) => {
                     const next = event.target.value;
                     setDescription(next);
@@ -2106,6 +2168,7 @@ function MetaOfficialGroups({
                   }}
                   placeholder={t("tenant.connection.officialGroups.descriptionPlaceholder")}
                 />
+                {descriptionError ? <small id="meta-group-description-error" className="field-error">{descriptionError}</small> : null}
               </label>
               <div className="meta-group-actions">
                 <a href={capability.documentationUrl} target="_blank" rel="noreferrer">
@@ -2114,7 +2177,7 @@ function MetaOfficialGroups({
                 <button
                   type="button"
                   className="button primary"
-                  disabled={creating || !subject.trim()}
+                  disabled={creating}
                   onClick={() => void createGroup()}
                 >
                   {t(creating ? "tenant.connection.officialGroups.requesting" : "tenant.connection.officialGroups.create")}
@@ -2164,15 +2227,6 @@ export function ConnectionModal({
   const [creating, setCreating] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [name, setName] = useState(() => t("tenant.setup.defaultName"));
-  // Field errors are catalogue text linked to their field (WCAG 3.3.1); Continue stays enabled and moves focus to the first one.
-  const nameError = !name.trim()
-    ? t("tenant.setup.fieldErrors.nameRequired")
-    : provider === "meta" && name.trim().length > 100
-      ? t("tenant.setup.fieldErrors.nameTooLong", { max: formatNumber(100, locale) })
-      : provider === "meta" && /\p{Cc}/u.test(name)
-        ? t("tenant.setup.fieldErrors.nameControl")
-        : null;
-  const nameValid = nameError === null;
   const [showStepErrors, setShowStepErrors] = useState(false);
   const modal = useRef<HTMLDivElement>(null);
   const [metaAccessToken, setMetaAccessToken] = useState("");
@@ -2180,6 +2234,23 @@ export function ConnectionModal({
   // The workspace's guided-setup availability, as reported by the guided step (null until checked).
   const [guidedSetup, setGuidedSetup] = useState<boolean | null>(null);
   const guidedStep = step === 2 && provider === "meta" && !metaManual;
+  // Field errors are catalogue text linked to their field (WCAG 3.3.1); Continue stays enabled and moves focus to the first one.
+  // The name is typed only on step 1, before the Meta setup path is chosen, so every Meta name takes Meta embedded
+  // signup's rule, which POST /api/connections also accepts for advanced manual setup. A linked-device name takes the
+  // POST /api/connections rule. Embedded signup and this form send the trimmed name, so that is the value checked.
+  const metaSignupName = provider === "meta";
+  const nameMaxLength = metaSignupName ? META_SIGNUP_NAME_MAX_LENGTH : CONNECTION_NAME_MAX_LENGTH;
+  const sentName = name.trim();
+  const nameProblem = metaSignupName ? metaSignupNameProblem(sentName) : connectionNameProblem(sentName);
+  const nameError =
+    nameProblem === "required"
+      ? t("tenant.setup.fieldErrors.nameRequired")
+      : nameProblem === "long"
+        ? t("tenant.setup.fieldErrors.nameTooLong", { max: formatNumber(nameMaxLength, locale) })
+        : nameProblem === "control"
+          ? t("tenant.setup.fieldErrors.nameControl")
+          : null;
+  const nameValid = nameError === null;
   const [metaPurpose, setMetaPurpose] = useState<"NEW_NUMBER" | "ADD_ACCESS">("NEW_NUMBER");
   const [metaPhoneNumberId, setMetaPhoneNumberId] = useState("");
   const [metaWabaId, setMetaWabaId] = useState("");
@@ -2192,19 +2263,20 @@ export function ConnectionModal({
   } | null>(null);
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const closeGuard = useDialogCloseGuard(close, creating);
-  const metaIdError = (value: string, missingKey: string) =>
-    !value
+  const metaIdError = (value: string, missingKey: string) => {
+    const problem = metaNumericIdProblem(value);
+    return problem === "required"
       ? t(missingKey)
-      : /^\d{5,32}$/u.test(value)
-        ? null
-        : t("tenant.setup.fieldErrors.idDigits", { min: formatNumber(5, locale), max: formatNumber(32, locale) });
+      : problem
+        ? t("tenant.setup.fieldErrors.idDigits", {
+            min: formatNumber(META_NUMERIC_ID_DIGITS.min, locale),
+            max: formatNumber(META_NUMERIC_ID_DIGITS.max, locale),
+          })
+        : null;
+  };
   const phoneIdError = metaIdError(metaPhoneNumberId, "tenant.setup.fieldErrors.phoneIdRequired");
   const wabaIdError = metaIdError(metaWabaId, "tenant.setup.fieldErrors.wabaIdRequired");
-  const tokenError = !metaAccessToken
-    ? t("tenant.setup.fieldErrors.tokenRequired")
-    : metaAccessToken.length < 16
-      ? t("tenant.setup.fieldErrors.tokenShort")
-      : null;
+  const tokenError = metaAccessTokenError(metaAccessToken, t, locale);
   const metaConfigurationReady = !phoneIdError && !wabaIdError && !tokenError;
   const acceptError = provider === "waha" && !accepted ? t("tenant.setup.fieldErrors.acceptRequired") : null;
   const shownError = (fieldError: string | null) => (showStepErrors ? fieldError : null);
@@ -2212,8 +2284,16 @@ export function ConnectionModal({
     const blocked = step === 1 ? !nameValid : provider === "waha" ? Boolean(acceptError) : !metaConfigurationReady;
     if (blocked) {
       // Render the errors and their descriptions before focus lands on the first rejected field.
-      flushSync(() => setShowStepErrors(true));
+      // Start setup returns to step 2, where the fields are: a failed create clears the Meta token there.
+      flushSync(() => {
+        setShowStepErrors(true);
+        if (step === 3) setStep(2);
+      });
       modal.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+      return;
+    }
+    if (step === 3) {
+      void create();
       return;
     }
     setError(null);
@@ -2282,7 +2362,7 @@ export function ConnectionModal({
   return (
     <ModalDialog
       close={closeGuard.requestClose}
-      focusVersion={metaManual ? `${step}:manual` : step}
+      focusVersion={`${step}:${metaManual}`}
       className="modal-backdrop"
       aria-label={t("tenant.setup.ariaLabel")}
       onMouseDown={(e) => {
@@ -2366,10 +2446,10 @@ export function ConnectionModal({
               </section>
             ) : null}
             <label>
-              <span id="connection-name-label">{t("tenant.setup.name.label")} <small aria-hidden="true">{t("tenant.setup.required")}</small></span>
+              <span id="connection-name-label">{t("tenant.setup.name.label")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
               <input
                 required
-                maxLength={provider === "meta" ? 100 : 160}
+                maxLength={nameMaxLength}
                 value={name}
                 dir="auto"
                 aria-labelledby="connection-name-label"
@@ -2379,7 +2459,7 @@ export function ConnectionModal({
                 placeholder={t("tenant.setup.name.placeholder")}
               />
               {nameError ? <small id="connection-name-error" className="field-error">{nameError}</small> : null}
-              <small id="connection-name-help">{t(provider === "meta" ? "tenant.metaSignup.nameHelp" : "tenant.setup.name.help")}</small>
+              <small id="connection-name-help">{t(metaSignupName ? "tenant.metaSignup.nameHelp" : "tenant.setup.name.help")}</small>
             </label>
           </>
         ) : guidedStep ? (
@@ -2422,7 +2502,7 @@ export function ConnectionModal({
                   />{" "}
                   {provider === "meta"
                     ? t("tenant.setup.review.metaGroupsAccept")
-                    : <span>{t("tenant.setup.review.accept")} <small aria-hidden="true">{t("tenant.setup.required")}</small></span>}
+                    : <span>{t("tenant.setup.review.accept")} <small aria-hidden="true">{t("common.forms.required")}</small></span>}
                 </label>
                 {shownError(acceptError) ? <small id="connection-accept-error" className="field-error">{acceptError}</small> : null}
               </div>
@@ -2430,7 +2510,7 @@ export function ConnectionModal({
             {provider === "meta" ? (
               <div className="meta-credential-grid">
                 <label>
-                  <span id="connection-meta-phone-label">{t("tenant.setup.meta.phoneId")} <small aria-hidden="true">{t("tenant.setup.required")}</small></span>
+                  <span id="connection-meta-phone-label">{t("tenant.setup.meta.phoneId")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
                   <input
                     required
                     inputMode="numeric"
@@ -2447,7 +2527,7 @@ export function ConnectionModal({
                   {shownError(phoneIdError) ? <small id="connection-meta-phone-error" className="field-error">{phoneIdError}</small> : null}
                 </label>
                 <label>
-                  <span id="connection-meta-waba-label">{t("tenant.setup.meta.wabaId")} <small aria-hidden="true">{t("tenant.setup.required")}</small></span>
+                  <span id="connection-meta-waba-label">{t("tenant.setup.meta.wabaId")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
                   <input
                     required
                     inputMode="numeric"
@@ -2464,7 +2544,7 @@ export function ConnectionModal({
                   {shownError(wabaIdError) ? <small id="connection-meta-waba-error" className="field-error">{wabaIdError}</small> : null}
                 </label>
                 <label className="meta-token-field">
-                  <span id="connection-meta-token-label">{t("tenant.setup.meta.token")} <small aria-hidden="true">{t("tenant.setup.required")}</small></span>
+                  <span id="connection-meta-token-label">{t("tenant.setup.meta.token")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
                   <input
                     required
                     type="password"
@@ -2553,16 +2633,11 @@ export function ConnectionModal({
           <button
             type="button"
             className="button primary"
-            disabled={
-              creating ||
-              (provider === "meta" && step === 3 && !metaConfigurationReady)
-            }
+            disabled={creating}
             onClick={() =>
-              step < 3
+              step <= 3
                 ? advance()
-                : step === 3
-                  ? create()
-                  : result
+                : result
                     ? created(result.id)
                     : closeGuard.requestClose()
             }

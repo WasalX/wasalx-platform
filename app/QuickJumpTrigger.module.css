@@ -35,6 +35,11 @@
   line-height: var(--wx-line-height-compact);
 }
 
+/* The key hint is drawn, not text, so the trigger's visible label stays its name (WCAG 2.5.3); aria-keyshortcuts announces the keys. */
+.shortcut::before {
+  content: attr(data-shortcut);
+}
+
 .shortcut {
   padding: 0 var(--wx-space-1);
   border: 1px solid var(--wx-color-border);

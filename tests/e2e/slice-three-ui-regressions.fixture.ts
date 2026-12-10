@@ -9,6 +9,7 @@ import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { gotoWithClientChunksHeld, waitForTenantView } from "./tenant-view-ready";
+import { expectRailPinHitArea } from "./ui-regression.fixture";
 
 const returnsConnectionId = "12000000-0000-4000-8000-000000000002";
 const operationsConnectionId = "12000000-0000-4000-8000-000000000001";
@@ -280,6 +281,9 @@ export function registerSliceThreeUiRegressions(
           Math.round(element.getBoundingClientRect().width),
         );
       expect(railWidth).toBe(72);
+      await expectRailPinHitArea(
+        page.getByRole("button", { name: t("tenant.sidebar.pin"), exact: true }),
+      );
 
       for (const sectionId of expectedSections) {
         await expect(
