@@ -953,6 +953,7 @@ export function ConnectionDetail({
   return (
     <ModalDialog
       close={closeGuard.requestClose}
+      returnFocus={() => document.querySelector<HTMLElement>(`[data-connection-action="${CSS.escape(id)}"]`)}
       className="modal-backdrop"
       aria-label={t("tenant.connection.detailsLabel")}
       onMouseDown={(event) => {
@@ -2279,7 +2280,7 @@ export function ConnectionModal({
   return (
     <ModalDialog
       close={closeGuard.requestClose}
-      focusVersion={step}
+      focusVersion={`${step}:${metaManual}`}
       className="modal-backdrop"
       aria-label={t("tenant.setup.ariaLabel")}
       onMouseDown={(e) => {
