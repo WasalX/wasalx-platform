@@ -20,8 +20,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: wasalx-run-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: >-
+    wasalx-run-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) ||
+    (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') && format('dispatch-{0}', github.ref) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
 
 defaults:
   run:
@@ -37,7 +39,9 @@ jobs:
       github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-changes-{0}', github.run_id) }}
+      group: >-
+        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        'wasalx-pr-control' || format('non-pr-changes-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -124,7 +128,9 @@ jobs:
   workflow-lint:
     if: github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-3' || format('non-pr-workflow-lint-{0}', github.run_id) }}
+      group: >-
+        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        'wasalx-pr-app-3' || format('non-pr-workflow-lint-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -216,7 +222,9 @@ jobs:
     if: &full-suite >-
       ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     concurrency:
-      group: ${{ format('non-pr-storybook-{0}', github.run_id) }}
+      group: >-
+        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        'wasalx-pr-app-13' || format('non-pr-storybook-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 9
@@ -283,7 +291,9 @@ jobs:
       (github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.dev-install != 'false'))) }}
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-8' || format('non-pr-dev-install-dryrun-{0}', github.run_id) }}
+      group: >-
+        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        'wasalx-pr-app-8' || format('non-pr-dev-install-dryrun-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -321,7 +331,9 @@ jobs:
       ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.checks != 'false')) }}
     name: ${{ matrix.name }}
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-app-{0}', fromJSON('[0,4,2,5,1]')[strategy.job-index]) || format('non-pr-core-checks-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: >-
+        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        format('wasalx-pr-app-{0}', fromJSON('[0,4,2,5,1]')[strategy.job-index]) || format('non-pr-core-checks-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     env:
       CI_FULL_SUITE: ${{ needs.changes.outputs.full }}
@@ -523,7 +535,9 @@ jobs:
     if: *full-suite
     name: PostgreSQL ${{ matrix.shard }}/4
     concurrency:
-      group: ${{ format('non-pr-postgres-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: >-
+        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        format('wasalx-pr-app-{0}', fromJSON('[7,10,11,12]')[strategy.job-index]) || format('non-pr-postgres-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -615,7 +629,9 @@ jobs:
     needs: changes
     if: *full-suite
     concurrency:
-      group: ${{ format('non-pr-portal-browser-build-{0}', github.run_id) }}
+      group: >-
+        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        'wasalx-pr-app-14' || format('non-pr-portal-browser-build-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 4
@@ -643,7 +659,9 @@ jobs:
     permissions: {contents: read, packages: read}
     env: *ci-chromium-env
     concurrency:
-      group: ${{ format('non-pr-portal-integration-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: >-
+        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        format('wasalx-pr-app-{0}', fromJSON('[14,15]')[strategy.job-index]) || format('non-pr-portal-integration-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -718,6 +736,11 @@ jobs:
     needs: portal-browser-build
     if: *portal-browser-suite
     name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
+    concurrency:
+      group: >-
+        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        format('wasalx-pr-app-{0}', fromJSON('[13,14,15,16,17,18,19,20,21,7,10,11,12,19]')[strategy.job-index]) || format('non-pr-application-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.suite.timeout_minutes }}
     env: *ci-chromium-env
@@ -806,7 +829,9 @@ jobs:
     name: Platform Operator E2E (${{ matrix.locale }})
     permissions: {contents: read, packages: read}
     concurrency:
-      group: ${{ format('non-pr-platform-operator-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: >-
+        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        format('wasalx-pr-app-{0}', fromJSON('[16,17]')[strategy.job-index]) || format('non-pr-platform-operator-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -864,7 +889,9 @@ jobs:
     needs: changes
     if: *full-suite
     concurrency:
-      group: ${{ format('non-pr-keycloak-identity-{0}', github.run_id) }}
+      group: >-
+        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        'wasalx-pr-app-18' || format('non-pr-keycloak-identity-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -896,7 +923,9 @@ jobs:
       ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.integration.result != 'skipped' }}
     concurrency:
-      group: ${{ format('non-pr-integration-coverage-{0}', github.run_id) }}
+      group: >-
+        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        'wasalx-pr-app-7' || format('non-pr-integration-coverage-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-slim
     timeout-minutes: 4
@@ -929,7 +958,9 @@ jobs:
       ((github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
       (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-8' || format('non-pr-infra-validate-{0}', github.run_id) }}
+      group: >-
+        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        'wasalx-pr-app-8' || format('non-pr-infra-validate-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -956,6 +987,11 @@ jobs:
       ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.changes.result == 'success' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
+    concurrency:
+      group: >-
+        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        format('wasalx-pr-app-{0}', fromJSON('[14,15,16,17,18,19,20,21]')[strategy.job-index] || 21) || format('non-pr-images-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}
     strategy:
@@ -1028,6 +1064,11 @@ jobs:
     name: Build portal with the installer
     needs: changes
     if: *full-suite
+    concurrency:
+      group: >-
+        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        'wasalx-pr-app-13' || format('non-pr-installer-portal-{0}', github.run_id) }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1090,6 +1131,11 @@ jobs:
   code-scanning-gate:
     if: *tier3-full
     needs: [codeql]
+    concurrency:
+      group: >-
+        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        'wasalx-pr-app-13' || format('non-pr-code-scanning-gate-{0}', github.run_id) }}
+      queue: max
     runs-on: ubuntu-slim
     timeout-minutes: 2
     permissions: {contents: read, security-events: read}
@@ -1188,7 +1234,9 @@ jobs:
       - code-scanning-gate
       - publish
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-ci-gate-{0}', github.run_id) }}
+      group: >-
+        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        'wasalx-pr-control' || format('non-pr-ci-gate-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-slim
     timeout-minutes: 5
