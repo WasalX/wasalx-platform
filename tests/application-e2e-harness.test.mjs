@@ -339,12 +339,13 @@ test("browser suites never automatically repeat an unclassified failure", () => 
 
 
 test("application E2E harness is role-complete, bounded, fixture-only, and artifact-safe", async () => {
-  const [config, runner, spec, arabicSpec, axeHelper, layout, app] = await Promise.all([
+  const [config, runner, spec, arabicSpec, axeHelper, readinessHelper, layout, app] = await Promise.all([
     read("playwright.application.config.ts"),
     read("scripts/run-application-e2e.mjs"),
     read("tests/e2e/application.spec.ts"),
     read("tests/e2e/arabic.spec.ts"),
     read("tests/helpers/axe.ts"),
+    read("tests/helpers/browser-readiness.mjs"),
     read("app/layout.tsx"),
     readTenantPortalSource(),
   ]);
@@ -369,14 +370,60 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
     assert.match(suite, /import \{ expectAxeClean \} from "\.\.\/helpers\/axe"/u);
     assert.match(suite, /await expectAxeClean\(page\)/u);
   }
-  assert.match(axeHelper, /import \{ axeOnReady \} from "\.\/browser-readiness\.mjs"/u);
-  // The only axe option allowed enables Label in Name (#1486); no rule can be turned off here.
-  assert.match(
-    axeHelper,
-    /\(\s*await axeOnReady\(page\)\s*\)\s*\.options\(\{ rules: \{ "label-content-name-mismatch": \{ enabled: true \} \} \}\)\s*\.withTags\([^)]*\)\s*\.analyze\(\)/u,
+  // The product audit is pinned word for word, so nothing can narrow what it checks:
+  // no other tags, options, rules, include/exclude scope, configure or legacy mode,
+  // no filter on the violations and no softer assertion (#1486). The audit it builds
+  // on adds only the caller's selectors, and expectAxeClean passes none.
+  const words = (source) => source.replace(/\s+/gu, " ").trim();
+  assert.equal(
+    words(axeHelper),
+    words(String.raw`import { axeOnReady } from "./browser-readiness.mjs";
+      import { expect, type Page } from "@playwright/test";
+      // WCAG 2.5.3 Label in Name (#1486) is experimental in axe-core 4.12, so these
+      // product journeys enable it; options() comes first because it replaces runOnly.
+      export async function expectAxeClean(page: Page) {
+        const result = await (
+          await axeOnReady(page)
+        )
+          .options({ rules: { "label-content-name-mismatch": { enabled: true } } })
+          .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
+          .analyze();
+        expect(
+          result.violations.map(({ id, impact, help, nodes }) => ({
+            id,
+            impact,
+            help,
+            nodes: nodes.map(({ target, html, any }) => ({
+              target,
+              html,
+              any: any.map(({ id, data }) => ({ id, data })),
+            })),
+          })),
+          "axe must find no WCAG A/AA violations",
+        ).toEqual([]);
+      }`),
   );
-  assert.equal(axeHelper.match(/\.options\(/gu)?.length, 1);
-  assert.doesNotMatch(axeHelper, /disableRules|withRules|exclude\(|enabled: false|runOnly:/u);
+  const readyAudit = readinessHelper.slice(
+    readinessHelper.indexOf("export async function axeOnReady("),
+  );
+  assert.equal(
+    words(readyAudit.slice(0, readyAudit.indexOf("\n}\n") + 2)),
+    words(String.raw`export async function axeOnReady(page, ...selectors) {
+        const audit = new AxeBuilder({ page });
+        for (const selector of selectors) {
+          await expect(
+            page.locator(selector).filter({ visible: true }).first(),
+          ).toBeVisible();
+          audit.include(selector);
+        }
+        await expect
+          .poll(() => pageSettled(page), {
+            message: "Fonts and finite animations must settle before an axe audit",
+          })
+          .toBe(true);
+        return audit;
+      }`),
+  );
   assert.match(config, /output[\s\S]*playwright[\s\S]*application/u);
   assert.match(config, new RegExp(
     String.raw`trace:\s*platformUrl && process\.env\.WASALX_E2E_OPERATOR_FAILURE_DIR\s*\?\s*` +
