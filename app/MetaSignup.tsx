@@ -15,6 +15,7 @@ import type {
   MetaSignupVariant,
 } from "../lib/meta-signup-contract";
 import { launchMetaSignup, loadMetaSignupSdk } from "../lib/meta-signup-sdk";
+import { metaSignupNameProblem } from "../packages/core/src/operator-field-rules.ts";
 import { localizedUiError } from "../lib/ui-error";
 import { useI18n } from "./I18nProvider";
 import { useVisibleRefresh } from "./use-visible-refresh";
@@ -455,9 +456,8 @@ function MetaSignupSession({
       target?.canPrepare === false ||
       !capability?.enabled ||
       !sdkReady ||
-      !name.trim() ||
-      name.trim().length > 100 ||
-      /\p{Cc}/u.test(name) ||
+      // The control API's signup name rule, on the trimmed name this sends (the Connect number step 1 checks the same).
+      metaSignupNameProblem(name.trim()) !== null ||
       (attempt && !attempt.canStartAgain)
     )
       return;

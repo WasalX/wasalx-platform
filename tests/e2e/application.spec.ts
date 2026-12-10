@@ -43,6 +43,8 @@ import { registerSliceSixJourneys } from "./slice-six.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
+import { registerDialogFocusJourneys } from "./dialog-focus.fixture";
+import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -369,7 +371,7 @@ function escapeRegExp(value: string) {
 function navigationLink(page: Page, name: string) {
   return page
     .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name: new RegExp(`${escapeRegExp(name)}(?:\\s+\\d+)?$`, "u") });
+    .getByRole("link", { name: new RegExp(`${escapeRegExp(name)}(?:\\s+\\d+|, \\d+ needs? action)?$`, "u") });
 }
 
 async function navigateFromSidebar(page: Page, name: string, projectName: string) {
@@ -512,7 +514,7 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
 
   await expectAxeClean(page);
 
-  const quickJumpTrigger = page.getByRole("button", { name: "Open quick jump" });
+  const quickJumpTrigger = page.getByRole("button", { name: "Quick jump", exact: true });
   await quickJumpTrigger.focus();
   await expect(quickJumpTrigger).toBeFocused();
   await page.keyboard.press("Meta+K");
@@ -571,12 +573,12 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
     await expect(connections.getByText("Connecting", { exact: true })).toBeVisible();
     await expect(connections.getByText("Revoked", { exact: true })).toBeVisible();
     await expect(connections.locator(".data-connection-list bdi").first()).toHaveText("مستودع Northstar");
-    await expect(connections.getByRole("button", { name: "Connect Finance review again" })).toBeVisible();
+    await expect(connections.getByRole("button", { name: "Connect again: Finance review" })).toBeVisible();
   } else {
     await expect(connections.getByText("No data services are connected. Ask a workspace administrator to connect one.", { exact: true })).toBeVisible();
     await expect(connections.getByText("Read only", { exact: true })).toBeVisible();
     await expect(connections.getByRole("button", { name: "Connect Notion" })).toHaveCount(0);
-    await expect(connections.getByRole("button", { name: /Connect .* again/u })).toHaveCount(0);
+    await expect(connections.getByRole("button", { name: /^Connect again: /u })).toHaveCount(0);
   }
 
   if(canWrite){
@@ -603,7 +605,7 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
         integrationId: "87000000-0000-4000-8000-000000000013",
       } });
     });
-    await connections.getByRole("button", { name: "Connect Finance review again" }).click();
+    await connections.getByRole("button", { name: "Connect again: Finance review" }).click();
     await expect(connections.getByText("The connection did not finish. Review its status below, then start again.", { exact: true })).toBeVisible();
     await expect(page).not.toHaveURL(/routingIntegration/u);
     expect(await page.evaluate((key) => window.sessionStorage.getItem(key), pendingKey)).toBeNull();
@@ -655,7 +657,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
   if (role === "tenant_owner") expectNetworkFailure(page, /\/api\/waha-outbound-safety$/u);
 
   await open(page, "connections");
-  await page.getByRole("button", { name: "View Operations line connection details" }).click();
+  await page.getByRole("button", { name: "View details: Operations line connection" }).click();
   const dialog = page.getByRole("dialog", { name: "Connection details" });
   const policyRegion = dialog.getByRole("region", { name: "Group messaging" });
 
@@ -1433,7 +1435,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   });
 
   await open(page, "connections");
-  await page.getByRole("button", { name: "View Returns desk connection details" }).click();
+  await page.getByRole("button", { name: "View details: Returns desk connection" }).click();
   await expect(page.getByRole("heading", { name: "Your session has ended" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Sign in again" })).toHaveAttribute("href", /\/auth\/login\?return_to=/u);
   await expect(page.getByRole("dialog", { name: "Connection details" })).toHaveCount(0);
@@ -1465,7 +1467,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   });
 
   await open(page, "connections");
-  const opener = page.getByRole("button", { name: "View Returns desk connection details" });
+  const opener = page.getByRole("button", { name: "View details: Returns desk connection" });
   await opener.click();
   const dialog = page.getByRole("dialog", { name: "Connection details" });
   await expect(dialog.getByRole("heading", { name: "Duplicate connection removed" })).toBeVisible();
@@ -1939,7 +1941,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
 (role === "supervisor" ? test : test.skip)("supervisor handles case and delivery recovery while administration remains read-only", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop");
   await open(page, "cases");
-  const detach = page.getByRole("button", { name: /Prepare the next case for/ }).first();
+  const detach = page.getByRole("button", { name: /^Prepare next case for /u }).first();
   await detach.click();
   const detachDialog = page.getByRole("alertdialog", { name: "Prepare the next case?" });
   await expect(detachDialog).toBeVisible();
@@ -2137,3 +2139,9 @@ registerSliceFourTabletJourneys("en", role, open, (page, path) =>
 registerUrlStateJourneys("en", role, open);
 registerSettingsControlJourneys("en", role, open);
 registerConnectionFieldErrorJourneys("en", role, open);
+registerDialogFocusJourneys("en", role, open, (page, path) =>
+  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+);
+registerConnectionNotFoundJourneys("en", role, (page, path) =>
+  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+);

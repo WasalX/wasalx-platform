@@ -48,7 +48,7 @@ export const englishCaseMessages = {
   "cases.action.start": "Prepare next case…",
   "cases.action.open": "Open support case {ticket} in the agent workspace",
   "cases.action.startFor":
-    "Prepare the next case for {reference}, currently linked to support case {ticket}",
+    "Prepare next case for {reference}, currently linked to support case {ticket}",
   "cases.action.history": "Past link",
   "cases.action.readOnly": "Read only",
   "cases.empty.filteredTitle": "No matching links",
