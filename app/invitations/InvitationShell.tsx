@@ -24,10 +24,16 @@ export function InvitationShell({
     </>
   );
   return followTenantTheme ? (
-    <BoundaryThemeScope as="div" surface="tenant" className="wx-design-system public-access-shell">
+    <BoundaryThemeScope
+      as="div"
+      surface="tenant"
+      className="wx-design-system public-access-shell"
+    >
       {content}
     </BoundaryThemeScope>
   ) : (
-    <div className="theme-light wx-design-system public-access-shell">{content}</div>
+    <div className="theme-light wx-design-system public-access-shell">
+      {content}
+    </div>
   );
 }
