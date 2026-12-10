@@ -78,18 +78,20 @@ const tabletProject = {
     viewport: { width: 820, height: 1_180 },
   },
 };
+const desktopUse = {
+  ...devices["Desktop Chrome"],
+  viewport: { width: 1_440, height: 1_000 },
+};
+const phoneUse = {
+  browserName: "chromium" as const,
+  deviceScaleFactor: 1,
+  hasTouch: true,
+  isMobile: true,
+  viewport: { width: 390, height: 844 },
+};
 const viewportUse = {
-  desktop: {
-    ...devices["Desktop Chrome"],
-    viewport: { width: 1_440, height: 1_000 },
-  },
-  "mobile-390": {
-    browserName: "chromium" as const,
-    deviceScaleFactor: 1,
-    hasTouch: true,
-    isMobile: true,
-    viewport: { width: 390, height: 844 },
-  },
+  desktop: desktopUse,
+  "mobile-390": phoneUse,
 };
 
 export default defineConfig({
@@ -140,13 +142,13 @@ export default defineConfig({
       name: "desktop",
       grepInvert: tabletOnly,
       testIgnore: mailboxJourneySpec,
-      use: viewportUse.desktop,
+      use: desktopUse,
     },
     {
       name: "mobile-390",
       grepInvert: /(?:^|\s)@(?:tablet|desktop)-only(?:\s|$)/u,
       testIgnore: mailboxJourneySpec,
-      use: viewportUse["mobile-390"],
+      use: phoneUse,
     },
     tabletProject,
     // Keep both mailbox projects at the end of the administrator shard order.
