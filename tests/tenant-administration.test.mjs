@@ -199,6 +199,14 @@ test("the Team invite form checks the control API's own invitation rule", async 
     assert.equal(contract.invitationExpiryValid(typed), server === "accepted", `expiry ${JSON.stringify(typed)}`);
     if (server !== "accepted") assert.equal(server, "INVITATION_EXPIRY_INVALID");
   }
+  for (const typed of ["Jane Doe", " Jane ", "", "   ", "\t", "Jane\tDoe", "Jane\u0007Doe", "x".repeat(120), "x".repeat(121)]) {
+    // The form sends the trimmed name, or nothing when it is empty.
+    const server = await outcome({ email: "invitee@example.test", displayName: typed.trim() || undefined, expiresInDays: 7 });
+    assert.equal(contract.invitationDisplayNameProblem(typed) === null, server === "accepted", `display name ${JSON.stringify(typed)}`);
+    if (server !== "accepted") assert.equal(server, "INVITATION_DISPLAY_NAME_INVALID");
+  }
+  assert.equal(contract.invitationDisplayNameProblem("Jane\tDoe"), "control");
+  assert.equal(contract.invitationDisplayNameProblem("x".repeat(121)), "long");
   assert.equal(contract.invitationEmailValid("name@support_team.example"), false);
   assert.equal(contract.invitationExpiryValid("1.5"), false);
   assert.deepEqual(contract.INVITATION_EXPIRY_DAYS, { min: 1, max: 30, default: 7 });
@@ -207,6 +215,8 @@ test("the Team invite form checks the control API's own invitation rule", async 
   assert.match(app, /invitationEmailValid\(email\)/u);
   assert.match(app, /invitationExpiryValid\(expires\)/u);
   assert.match(app, /code==="INVITATION_EXPIRY_INVALID"\?"expiry"/u);
+  assert.match(app, /invitationDisplayNameProblem\(displayName\)/u);
+  assert.match(app, /code==="INVITATION_DISPLAY_NAME_INVALID"\?"name"/u);
 });
 
 test("resend and revoke never mutate an invitation while any delivery is sending", async () => {

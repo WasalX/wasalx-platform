@@ -7,7 +7,7 @@ import {readMetaLegacyMigrationPage,readMetaLegacyMigration,requestMetaLegacyMig
 import {parseMetaLifecycleState,metaLifecycleBlockingReasons,recoverMetaLifecycleReasons,assertMetaLifecycleAccess} from "@wasalx/core/meta-account-relation";
 import {metaBillingDiagnosticBinding,metaBillingDiagnosticProofCurrent,publicMetaBillingDiagnostic,unavailableMetaBillingDiagnostic} from "@wasalx/core/meta-billing-diagnostic";
 import {metaLifecyclePayloadSha256} from "@wasalx/core/meta-account-relation";
-import { metaAccessTokenProblem } from "@wasalx/core/operator-field-rules";
+import { connectionNameProblem, metaAccessTokenProblem, metaNumericIdProblem } from "@wasalx/core/operator-field-rules";
 import {
   BadRequestException,
   Body,
@@ -801,11 +801,12 @@ export class ConnectionsController {
     @Body() body: CreateBody,
   ) {
     const idempotencyKey = requireIdempotencyKey(idempotencyHeader);
-    const name = body.name?.trim();
+    // The Connect number form checks this same name rule before it sends.
     const provider = body.provider?.toUpperCase() as Provider | undefined;
-    if (!name || name.length > 160 || (provider !== "WAHA" && provider !== "META")) {
+    if (connectionNameProblem(body.name) !== null || (provider !== "WAHA" && provider !== "META")) {
       throw new BadRequestException("A valid name and provider are required");
     }
+    const name = (body.name as string).trim();
     if (provider === "META") {
       if (body.engine !== undefined) {
         throw new BadRequestException("WAHA engine selection is not valid for a Meta connection");
@@ -2057,10 +2058,11 @@ function metaProvisioningConfig() {
 }
 
 function validatedMetaNumericId(value: unknown, label: string) {
-  if (typeof value !== "string" || !/^\d{5,32}$/u.test(value)) {
+  // The Meta advanced manual setup form checks this same rule before it sends.
+  if (metaNumericIdProblem(value) !== null) {
     throw new BadRequestException(`A valid Meta ${label} is required`);
   }
-  return value;
+  return value as string;
 }
 
 function validatedMetaAccessToken(value: unknown) {

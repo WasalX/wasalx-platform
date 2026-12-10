@@ -81,3 +81,44 @@ test("operator field rules match what the control API accepts, so forms name eac
     ["services/control-api/src/tenant-administration.controller.ts", /invitationEmailValid\(email\)[\s\S]*invitationExpiryValid\(days\)/u],
   ] as const) assert.match(await readFile(new URL(`../${path}`, import.meta.url), "utf8"), rule, path);
 });
+
+test("Connect number and the invite display name use the server's own rules", async () => {
+  // #1510 review: each form checks exactly the rule of the endpoint it sends to.
+  const rules = await import("../packages/core/src/operator-field-rules.ts");
+  // Team invite display name (optional): empty after trimming means none; else 1 to 120 UTF-16 units, no controls, tab included.
+  for (const [value, expected] of [
+    [undefined, null], [null, null], ["", null], ["   ", null], ["\t", null], ["Jane Doe", null], [" Jane ", null],
+    ["Jane\tDoe", "control"], ["Jane\u0007Doe", "control"], ["Jane\u007fDoe", "control"],
+    ["x".repeat(120), null], ["x".repeat(121), "long"], ["😀".repeat(60), null], ["😀".repeat(61), "long"],
+  ] as const) assert.equal(rules.invitationDisplayNameProblem(value), expected, JSON.stringify(value));
+  // POST /api/connections (linked device, and Meta advanced manual setup): trimmed, 1 to 160 UTF-16 units.
+  for (const [value, expected] of [
+    ["", "required"], ["   ", "required"], [undefined, "required"], [42, "required"], ["Support line", null],
+    ["x".repeat(160), null], [` ${"x".repeat(160)} `, null], ["x".repeat(161), "long"], ["Support\tline", null],
+  ] as const) assert.equal(rules.connectionNameProblem(value), expected, JSON.stringify(value));
+  // Meta embedded signup: trimmed, 1 to 100 UTF-16 units, no Unicode Cc in the sent text.
+  for (const [value, expected] of [
+    ["", "required"], ["  ", "required"], [undefined, "required"], ["Support line", null], ["x".repeat(100), null],
+    [` ${"x".repeat(100)} `, null], ["x".repeat(101), "long"], ["Support\tline", "control"], ["Support\u0085line", "control"],
+  ] as const) assert.equal(rules.metaSignupNameProblem(value), expected, JSON.stringify(value));
+  // Meta phone-number and WhatsApp Business Account IDs: 5 to 32 ASCII digits.
+  for (const [value, expected] of [
+    ["", "required"], [undefined, "required"], [12345, "required"], ["1234", "format"], ["12345", null],
+    ["1".repeat(32), null], ["1".repeat(33), "format"], ["12a45", "format"], ["١٢٣٤٥", "format"], [" 12345", "format"],
+  ] as const) assert.equal(rules.metaNumericIdProblem(value), expected, JSON.stringify(value));
+  assert.equal(rules.CONNECTION_NAME_MAX_LENGTH, 160);
+  assert.equal(rules.META_SIGNUP_NAME_MAX_LENGTH, 100);
+  assert.equal(rules.INVITATION_DISPLAY_NAME_MAX_LENGTH, 120);
+  assert.deepEqual(rules.META_NUMERIC_ID_DIGITS, { min: 5, max: 32 });
+  // The server validators and the forms call these rules instead of keeping their own copies.
+  for (const [path, rule] of [
+    ["services/control-api/src/connections.controller.ts", /connectionNameProblem\(body\.name\) !== null/u],
+    ["services/control-api/src/connections.controller.ts", /metaNumericIdProblem\(value\) !== null/u],
+    ["services/control-api/src/meta-signup.service.ts", /metaSignupNameProblem\(body\.name\) !== null/u],
+    ["services/control-api/src/tenant-administration.controller.ts", /invitationDisplayNameProblem\(value\) !== null[\s\S]*?INVITATION_DISPLAY_NAME_INVALID/u],
+    ["app/ConnectionDetail.tsx", /connectionNameProblem\(sentName\)/u],
+    ["app/ConnectionDetail.tsx", /metaSignupNameProblem\(sentName\)/u],
+    ["app/ConnectionDetail.tsx", /metaNumericIdProblem\(value\)/u],
+    ["app/TeamAccess.tsx", /invitationDisplayNameProblem\(displayName\)/u],
+  ] as const) assert.match(await readFile(new URL(`../${path}`, import.meta.url), "utf8"), rule, path);
+});

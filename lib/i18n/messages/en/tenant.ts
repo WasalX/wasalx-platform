@@ -1397,6 +1397,8 @@ export const englishTenantMessages = {
   "tenant.team.errors.schedule": "Invitation could not be scheduled.",
   "tenant.team.errors.email":
     "Invitation could not be scheduled. Check the email address and try again.",
+  "tenant.team.errors.displayName":
+    "Invitation could not be scheduled. Check the display name and try again.",
   "tenant.team.errors.role":
     "Invitation could not be scheduled. Check the workspace role and try again.",
   "tenant.team.errors.update": "Membership could not be updated.",
@@ -1432,6 +1434,8 @@ export const englishTenantMessages = {
   "tenant.team.invite.fieldErrors.emailRequired": "Enter an email address.",
   "tenant.team.invite.fieldErrors.emailFormat":
     "Enter a full email address, like name@example.com.",
+  "tenant.team.invite.fieldErrors.nameControl":
+    "Remove tabs and other control characters from the display name.",
   "tenant.team.invite.fieldErrors.expiryRange":
     "Enter a whole number of days from {min} to {max}.",
   "tenant.team.invite.send": "Send invitation",

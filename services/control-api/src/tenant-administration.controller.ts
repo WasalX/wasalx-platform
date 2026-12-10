@@ -30,7 +30,15 @@ import { Requires } from "./permission.guard.js";
 import type { TenantRole } from "./rbac.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { listCursor, listLimit, takeListPage } from "./list-pagination.js";
-import { INVITATION_EXPIRY_DAYS, invitationEmailValid, invitationExpiryValid, normalizeInvitationEmail } from "@wasalx/core/operator-field-rules";
+import {
+  INVITATION_DISPLAY_NAME_MAX_LENGTH,
+  INVITATION_EXPIRY_DAYS,
+  invitationDisplayNameProblem,
+  invitationEmailValid,
+  invitationExpiryValid,
+  normalizeInvitationDisplayName,
+  normalizeInvitationEmail,
+} from "@wasalx/core/operator-field-rules";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const ROLES = new Set<TenantRole>(["tenant_owner", "tenant_admin", "supervisor", "agent", "auditor"]);
@@ -687,10 +695,20 @@ function validateInvite(body: { email?: string; displayName?: string; role?: str
   }
   return {
     email,
-    displayName: cleanOptional(body.displayName, 120, "Display name"),
+    displayName: invitationDisplayName(body.displayName),
     role: requireRole(body.role),
     expiresInDays: invitationExpiry(body.expiresInDays),
   };
+}
+
+function invitationDisplayName(value: unknown) {
+  if (invitationDisplayNameProblem(value) !== null) {
+    throw new BadRequestException({
+      code: "INVITATION_DISPLAY_NAME_INVALID",
+      message: `Display name must be at most ${INVITATION_DISPLAY_NAME_MAX_LENGTH} characters without control characters`,
+    });
+  }
+  return normalizeInvitationDisplayName(value);
 }
 
 function invitationExpiry(value: unknown) {

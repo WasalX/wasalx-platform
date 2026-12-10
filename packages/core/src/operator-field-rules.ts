@@ -78,3 +78,46 @@ export function invitationExpiryValid(value: unknown) {
     days <= INVITATION_EXPIRY_DAYS.max
   );
 }
+
+export const INVITATION_DISPLAY_NAME_MAX_LENGTH = 120;
+
+/** The optional invitee display name: empty after trimming means none; otherwise 1 to 120 UTF-16 units and no controls, tab included. */
+export function invitationDisplayNameProblem(
+  value: unknown,
+): FieldProblem | null {
+  if (value === undefined || value === null) return null;
+  const name = String(value).trim();
+  if (!name) return null;
+  if (name.length > INVITATION_DISPLAY_NAME_MAX_LENGTH) return "long";
+  return hasControlCharacters(name) ? "control" : null;
+}
+
+export function normalizeInvitationDisplayName(value: unknown) {
+  if (value === undefined || value === null) return null;
+  return String(value).trim() || null;
+}
+
+export const CONNECTION_NAME_MAX_LENGTH = 160;
+
+/** A connection name on `POST /api/connections` (linked device, and Meta advanced manual setup): trimmed, 1 to 160 UTF-16 units. */
+export function connectionNameProblem(value: unknown): FieldProblem | null {
+  if (typeof value !== "string" || !value.trim()) return "required";
+  return value.trim().length > CONNECTION_NAME_MAX_LENGTH ? "long" : null;
+}
+
+export const META_SIGNUP_NAME_MAX_LENGTH = 100;
+
+/** A connection name on Meta embedded signup: trimmed, 1 to 100 UTF-16 units, and no Unicode Cc anywhere in the sent text. */
+export function metaSignupNameProblem(value: unknown): FieldProblem | null {
+  if (typeof value !== "string" || !value.trim()) return "required";
+  if (value.trim().length > META_SIGNUP_NAME_MAX_LENGTH) return "long";
+  return /\p{Cc}/u.test(value) ? "control" : null;
+}
+
+export const META_NUMERIC_ID_DIGITS = { min: 5, max: 32 } as const;
+
+/** A Meta phone-number or WhatsApp Business Account ID: 5 to 32 ASCII digits. */
+export function metaNumericIdProblem(value: unknown): FieldProblem | null {
+  if (typeof value !== "string" || !value) return "required";
+  return /^\d{5,32}$/u.test(value) ? null : "format";
+}

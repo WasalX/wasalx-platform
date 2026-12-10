@@ -12,7 +12,7 @@ import { isAbortError } from "../lib/bot-conversations";
 import { connectionAuthorizationState, connectionInboundIsReady, connectionTransportIsReady } from "../lib/connection-readiness.ts";
 import { type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, exactTime, type TenantTranslator, connectionMethod, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, SectionLoading } from "./tenant-ui";
 import { useDialogCloseGuard, DirtyCloseConfirmation } from "./dialog-close-guard";
-import { META_ACCESS_TOKEN_LENGTH, metaAccessTokenProblem, officialGroupTextProblem } from "../packages/core/src/operator-field-rules.ts";
+import { CONNECTION_NAME_MAX_LENGTH, connectionNameProblem, META_ACCESS_TOKEN_LENGTH, META_NUMERIC_ID_DIGITS, META_SIGNUP_NAME_MAX_LENGTH, metaAccessTokenProblem, metaNumericIdProblem, metaSignupNameProblem, officialGroupTextProblem } from "../packages/core/src/operator-field-rules.ts";
 
 // One catalogue sentence per answer of the control API's own token rule, for Connect number and token replacement.
 function metaAccessTokenError(token: string, t: TenantTranslator, locale: Parameters<typeof formatNumber>[1]) {
@@ -1959,7 +1959,7 @@ function MetaOfficialGroups({
   const subjectInput = useRef<HTMLInputElement>(null);
   const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const [description, setDescription] = useState("");
-  // The control API's own group-text rule (operator-field-rules) decides each catalogue sentence.
+  // The control API's own group-text rule (operator-field-rules) decides each catalogue sentence, on the trimmed text the form sends.
   const groupTextError = (value: string, maximum: number, allowEmpty: boolean) => {
     const problem = officialGroupTextProblem(value, maximum, allowEmpty);
     return problem === "required" ? t("tenant.connection.officialGroups.subjectRequired")
@@ -1967,8 +1967,8 @@ function MetaOfficialGroups({
         : problem === "long" ? t("common.forms.tooLong", { max: formatNumber(maximum, locale) })
           : null;
   };
-  const subjectProblem = groupTextError(subject, 128, false);
-  const descriptionProblem = groupTextError(description, 2048, true);
+  const subjectProblem = groupTextError(subject.trim(), 128, false);
+  const descriptionProblem = groupTextError(description.trim(), 2048, true);
   const subjectError = showGroupErrors ? subjectProblem : null;
   const descriptionError = showGroupErrors ? descriptionProblem : null;
   const [joinApprovalMode, setJoinApprovalMode] = useState<
@@ -2226,19 +2226,26 @@ export function ConnectionModal({
   const [creating, setCreating] = useState(false);
   const [accepted, setAccepted] = useState(false);
   const [name, setName] = useState(() => t("tenant.setup.defaultName"));
-  // Field errors are catalogue text linked to their field (WCAG 3.3.1); Continue stays enabled and moves focus to the first one.
-  const nameError = !name.trim()
-    ? t("tenant.setup.fieldErrors.nameRequired")
-    : provider === "meta" && name.trim().length > 100
-      ? t("tenant.setup.fieldErrors.nameTooLong", { max: formatNumber(100, locale) })
-      : provider === "meta" && /\p{Cc}/u.test(name)
-        ? t("tenant.setup.fieldErrors.nameControl")
-        : null;
-  const nameValid = nameError === null;
   const [showStepErrors, setShowStepErrors] = useState(false);
   const modal = useRef<HTMLDivElement>(null);
   const [metaAccessToken, setMetaAccessToken] = useState("");
   const [metaManual, setMetaManual] = useState(false);
+  // Field errors are catalogue text linked to their field (WCAG 3.3.1); Continue stays enabled and moves focus to the first one.
+  // The name is checked with the rule of the endpoint it goes to next: Meta embedded signup, or POST /api/connections
+  // for a linked device and for Meta advanced manual setup. Both forms send the trimmed name.
+  const metaSignupName = provider === "meta" && !metaManual;
+  const nameMaxLength = metaSignupName ? META_SIGNUP_NAME_MAX_LENGTH : CONNECTION_NAME_MAX_LENGTH;
+  const sentName = name.trim();
+  const nameProblem = metaSignupName ? metaSignupNameProblem(sentName) : connectionNameProblem(sentName);
+  const nameError =
+    nameProblem === "required"
+      ? t("tenant.setup.fieldErrors.nameRequired")
+      : nameProblem === "long"
+        ? t("tenant.setup.fieldErrors.nameTooLong", { max: formatNumber(nameMaxLength, locale) })
+        : nameProblem === "control"
+          ? t("tenant.setup.fieldErrors.nameControl")
+          : null;
+  const nameValid = nameError === null;
   const [metaPurpose, setMetaPurpose] = useState<"NEW_NUMBER" | "ADD_ACCESS">("NEW_NUMBER");
   const [metaPhoneNumberId, setMetaPhoneNumberId] = useState("");
   const [metaWabaId, setMetaWabaId] = useState("");
@@ -2251,12 +2258,17 @@ export function ConnectionModal({
   } | null>(null);
   const [idempotencyKey] = useState(() => crypto.randomUUID());
   const closeGuard = useDialogCloseGuard(close, creating);
-  const metaIdError = (value: string, missingKey: string) =>
-    !value
+  const metaIdError = (value: string, missingKey: string) => {
+    const problem = metaNumericIdProblem(value);
+    return problem === "required"
       ? t(missingKey)
-      : /^\d{5,32}$/u.test(value)
-        ? null
-        : t("tenant.setup.fieldErrors.idDigits", { min: formatNumber(5, locale), max: formatNumber(32, locale) });
+      : problem
+        ? t("tenant.setup.fieldErrors.idDigits", {
+            min: formatNumber(META_NUMERIC_ID_DIGITS.min, locale),
+            max: formatNumber(META_NUMERIC_ID_DIGITS.max, locale),
+          })
+        : null;
+  };
   const phoneIdError = metaIdError(metaPhoneNumberId, "tenant.setup.fieldErrors.phoneIdRequired");
   const wabaIdError = metaIdError(metaWabaId, "tenant.setup.fieldErrors.wabaIdRequired");
   const tokenError = metaAccessTokenError(metaAccessToken, t, locale);
@@ -2432,7 +2444,7 @@ export function ConnectionModal({
               <span id="connection-name-label">{t("tenant.setup.name.label")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
               <input
                 required
-                maxLength={provider === "meta" ? 100 : 160}
+                maxLength={nameMaxLength}
                 value={name}
                 dir="auto"
                 aria-labelledby="connection-name-label"
@@ -2442,7 +2454,7 @@ export function ConnectionModal({
                 placeholder={t("tenant.setup.name.placeholder")}
               />
               {nameError ? <small id="connection-name-error" className="field-error">{nameError}</small> : null}
-              <small id="connection-name-help">{t(provider === "meta" ? "tenant.metaSignup.nameHelp" : "tenant.setup.name.help")}</small>
+              <small id="connection-name-help">{t(metaSignupName ? "tenant.metaSignup.nameHelp" : "tenant.setup.name.help")}</small>
             </label>
           </>
         ) : step === 2 && provider === "meta" && !metaManual ? (

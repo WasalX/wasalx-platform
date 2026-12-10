@@ -1345,6 +1345,8 @@ export const arabicTenantMessages = {
   "tenant.team.errors.schedule": "تعذرت جدولة الدعوة.",
   "tenant.team.errors.email":
     "تعذرت جدولة الدعوة. تحقّق من «عنوان البريد الإلكتروني» ثم حاول مرة أخرى.",
+  "tenant.team.errors.displayName":
+    "تعذرت جدولة الدعوة. تحقّق من «اسم العرض» ثم حاول مرة أخرى.",
   "tenant.team.errors.role":
     "تعذرت جدولة الدعوة. تحقّق من «دور مساحة العمل» ثم حاول مرة أخرى.",
   "tenant.team.errors.update": "تعذر تحديث العضوية.",
@@ -1380,6 +1382,8 @@ export const arabicTenantMessages = {
   "tenant.team.invite.fieldErrors.emailRequired": "أدخل عنوان بريد إلكتروني.",
   "tenant.team.invite.fieldErrors.emailFormat":
     "أدخل عنوان بريد إلكتروني كاملًا، مثل name@example.com.",
+  "tenant.team.invite.fieldErrors.nameControl":
+    "احذف علامات الجدولة وأحرف التحكم الأخرى من اسم العرض.",
   "tenant.team.invite.fieldErrors.expiryRange":
     "أدخل عددًا صحيحًا من الأيام من {min} إلى {max}.",
   "tenant.team.invite.send": "إرسال الدعوة",
