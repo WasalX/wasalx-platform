@@ -283,6 +283,95 @@ function assertSeedStep(entry, label, miss) {
   assert.deepEqual(effectiveConditions(entry), miss ? [miss] : [], label);
 }
 
+function assertWorkflowCacheContracts(workflows, actions, scripts) {
+  const jobs = workflows["ci.yml"].jobs;
+  const expand = definitions => Object.fromEntries(Object.entries(definitions).map(([id, job]) =>
+    [id, expandedSteps(job.steps, actions)]));
+  const seedEntries = expand(workflows["cache-seed.yml"].jobs);
+  const ciEntries = expand(jobs);
+  const seedJobs = ["seed-caches", "seed-zammad-cache"];
+  // The workflow caches have matching seed and CI restores, even when a local action wraps either step.
+  for (const seedId of seedJobs) {
+    const entries = seedEntries[seedId];
+    for (const { step, call } of entries) {
+      if (!call && step.uses?.startsWith(localActionDirectory)) assert.equal(step.if, undefined, `${seedId} always runs ${step.uses}`);
+    }
+    const workflowCaches = ["workflow-tool-cache", "source-hooks-cache", "eslint-cache", "infra-tool-cache"];
+    for (const restore of entries.filter(({ step, call }) => cacheRestore(step) && (!call || workflowCaches.includes(step.id)))) {
+      const label = `${seedId}:${restore.step.id}`;
+      const { id: restoreId, with: inputs } = restore.step;
+      const miss = `steps.${restoreId}.outputs.cache-hit != 'true'`;
+      assertSeedStep(restore, label + " restores on every seed run");
+      const save = entries.find(({ step, call }) => call === restore.call && cacheSave(step) &&
+        step.with?.key === "${{ steps." + restoreId + ".outputs.cache-primary-key }}");
+      const populate = cacheReader(entries, restore, scripts, label);
+      assert(save && entries.indexOf(populate) < entries.indexOf(save), label + " populates the cache before saving");
+      assertSeedStep(save, label + " saves only on a miss", miss);
+      assertSeedStep(populate, label + " populates the cache on main pushes", restoreId === "source-hooks-cache" ? miss : undefined);
+      for (const producer of cacheKeySources(entries, restore, inputs.key)) {
+        assert(producer && entries.indexOf(producer) < entries.indexOf(restore), label + " computes its key before restoring");
+        assertSeedStep(producer, label + " computes the key on main pushes");
+      }
+      const consumers = Object.entries(ciEntries).flatMap(([id, steps]) => steps.flatMap(entry =>
+        cacheRestore(entry.step) && entry.step.with?.path === inputs.path ? [{ id, steps, entry }] : []));
+      assert(consumers.length > 0, label + " has a CI restore");
+      for (const { id, steps, entry } of consumers) {
+        const reader = cacheReader(steps, entry, scripts, id + ":" + label);
+        assert.equal(entry.step.uses, restore.step.uses, `${id} restores ${label}`);
+        assert.deepEqual(entry.step.with, inputs, `${id} restores ${label}`);
+        assert.deepEqual(effectiveConditions(entry), effectiveConditions(reader),
+          `${id} restores ${label} under the condition of the step that reads it`);
+        if (restoreId === "eslint-cache" && id === "checks") {
+          const prLint = { ...eventContext("pull_request"), "matrix.mode": "lint" };
+          assert.notEqual(conditionResult(jobs[id].if, prLint), false, "PRs run the Lint leg");
+          assert(effectiveConditions(reader).every(condition => conditionResult(condition, prLint) === true),
+            "The Lint leg reads the ESLint cache on PRs");
+        }
+        for (const producer of cacheKeySources(steps, entry, entry.step.with.key)) {
+          assert(producer && steps.indexOf(producer) < steps.indexOf(entry), `${id} computes ${label} before restoring`);
+          assert.deepEqual(effectiveConditions(producer), effectiveConditions(entry), `${id} computes ${label} whenever it restores`);
+        }
+      }
+    }
+  }
+}
+
+const cacheContractRegressions = [
+  ["an orphaned store prefix in another workflow", /typescript-comparison.*main writer/u, workflows => {
+    const job = workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
+    const restore = job.steps.find(cacheRestore);
+    restore.with.key = restore.with.key.replace(/^pnpm-/u, "pnpm-v2-");
+    restore.with["restore-keys"] = restore.with["restore-keys"].replace(/^pnpm-/u, "pnpm-v2-");
+  }],
+  ["a mismatched runtime in the module seed", /(?:compatibility|rehearse).*pnpm-modules.*main writer/u, workflows => {
+    const seed = workflows["cache-seed.yml"].jobs["seed-zammad-cache"];
+    seed.steps.find(nodeSetup).with["node-version"] = "24.99.0";
+  }],
+  ["a later infrastructure reader missing its PR restore", /infra-validate.*Validate infrastructure.*restore/u, workflows => {
+    const job = workflows["ci.yml"].jobs["infra-validate"];
+    const scheduleOnly = "github.event_name == 'schedule'";
+    job.steps.find(cacheRestore).if = scheduleOnly;
+    job.steps.find(step => step.name === "Prepare pinned infrastructure tools").if = scheduleOnly;
+  }],
+  ["a Buildx writer without archive preparation on pushes", /seed-zammad-cache.*buildx.*population/u, (_workflows, actions) => {
+    const prepare = actions["./.github/actions/ci-buildx"].runs.steps.find(step => step.run?.includes("prepare-buildx-cache.sh"));
+    prepare.if = "github.event_name == 'schedule'";
+  }],
+  ["a service cache writer without its build on pushes", /(?:seed-caches|typecheck).*services-build.*population/u, (_workflows, actions) => {
+    const build = actions["./.github/actions/ci-pnpm"].runs.steps.find(step => step.name === "Build services");
+    build.if += " && github.event_name == 'schedule'";
+  }],
+];
+
+for (const [name, diagnostic, mutate] of cacheContractRegressions) {
+  test("cache contracts reject " + name, async () => {
+    const [workflows, actions, infra] = await Promise.all([readWorkflows(), readLocalActions(), read("scripts/validate-infra.sh")]);
+    const scripts = { "scripts/validate-infra.sh": infra };
+    mutate(workflows, actions);
+    assert.throws(() => assertWorkflowCacheContracts(workflows, actions, scripts), diagnostic);
+  });
+}
+
 test("service-build cache pins follow active composite steps and matrix rows", () => {
   const action = "./.github/actions/fixture";
   const actions = { [action]: parse(`
@@ -325,6 +414,10 @@ steps:
 `);
   const pins = () => serviceBuildPins(job, ["schedule", "pull_request"], actions, "fixture");
   assert.deepEqual(pins(), ["24.13.1"]);
+  const direct = structuredClone(job);
+  for (const row of direct.strategy.matrix.include) row.forced = String(row.reads === "no");
+  direct.steps.at(-1).with["force-build"] = "${{ matrix.forced }}";
+  assert.deepEqual(serviceBuildPins(direct, ["schedule", "pull_request"], actions, "direct matrix input"), ["24.13.1"]);
   const [setup, install, build] = job.steps;
   job.if = "github.event_name == 'schedule'";
   assert.deepEqual(pins(), []);
@@ -511,6 +604,38 @@ leaf.yml:
   assert.deepEqual([...events["list.yml"]], ["push", "pull_request"]);
   assert.deepEqual([...events["middle.yml"]], ["push"]);
   assert.deepEqual([...events["leaf.yml"]], ["schedule", "push"]);
+});
+
+test("reusable workflow calls respect excluded PR activity types", () => {
+  const workflows = {
+    "caller.yml": {
+      on: { pull_request: { types: ["opened"] } },
+      jobs: { call: { uses: "./.github/workflows/leaf.yml", if: "github.event.action == 'closed'" } },
+    },
+    "leaf.yml": { on: { workflow_call: null }, jobs: {} },
+  };
+  assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+  workflows["caller.yml"].on.pull_request.types.push("closed");
+  assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+});
+
+test("reusable workflow calls propagate fixed inputs and defaults", () => {
+  const workflows = {
+    "caller.yml": {
+      on: { pull_request: null },
+      jobs: { call: { uses: "./.github/workflows/middle.yml", with: { enabled: false } } },
+    },
+    "middle.yml": {
+      on: { workflow_call: { inputs: { enabled: { type: "boolean", default: false } } } },
+      jobs: { call: { uses: "./.github/workflows/leaf.yml", if: "inputs.enabled" } },
+    },
+    "leaf.yml": { on: { workflow_call: null }, jobs: {} },
+  };
+  assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+  workflows["caller.yml"].jobs.call.with = {};
+  assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+  workflows["caller.yml"].jobs.call.with.enabled = true;
+  assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
 });
 
 test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
@@ -4602,50 +4727,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   assert.deepEqual(mainSeed.find(({ step }) => step.id === "eslint-cache").step.with,
     ciEntries.checks.find(({ step }) => step.id === "eslint-cache").step.with);
   const scripts = { "scripts/validate-infra.sh": await read("scripts/validate-infra.sh") };
-  // The workflow caches have matching seed and CI restores, even when a local action wraps either step.
-  for (const seedId of seedJobs) {
-    const entries = seedEntries[seedId];
-    for (const { step, call } of entries) {
-      if (!call && step.uses?.startsWith(localActionDirectory)) assert.equal(step.if, undefined, `${seedId} always runs ${step.uses}`);
-    }
-    const workflowCaches = ["workflow-tool-cache", "source-hooks-cache", "eslint-cache", "infra-tool-cache"];
-    for (const restore of entries.filter(({ step, call }) => cacheRestore(step) && (!call || workflowCaches.includes(step.id)))) {
-      const label = `${seedId}:${restore.step.id}`;
-      const { id: restoreId, with: inputs } = restore.step;
-      const miss = `steps.${restoreId}.outputs.cache-hit != 'true'`;
-      assertSeedStep(restore, label + " restores on every seed run");
-      const save = entries.find(({ step, call }) => call === restore.call && cacheSave(step) &&
-        step.with?.key === "${{ steps." + restoreId + ".outputs.cache-primary-key }}");
-      const populate = cacheReader(entries, restore, scripts, label);
-      assert(save && entries.indexOf(populate) < entries.indexOf(save), label + " populates the cache before saving");
-      assertSeedStep(save, label + " saves only on a miss", miss);
-      assertSeedStep(populate, label + " populates the cache on main pushes", restoreId === "source-hooks-cache" ? miss : undefined);
-      for (const producer of cacheKeySources(entries, restore, inputs.key)) {
-        assert(producer && entries.indexOf(producer) < entries.indexOf(restore), label + " computes its key before restoring");
-        assertSeedStep(producer, label + " computes the key on main pushes");
-      }
-      const consumers = Object.entries(ciEntries).flatMap(([id, steps]) => steps.flatMap(entry =>
-        cacheRestore(entry.step) && entry.step.with?.path === inputs.path ? [{ id, steps, entry }] : []));
-      assert(consumers.length > 0, label + " has a CI restore");
-      for (const { id, steps, entry } of consumers) {
-        const reader = cacheReader(steps, entry, scripts, id + ":" + label);
-        assert.equal(entry.step.uses, restore.step.uses, `${id} restores ${label}`);
-        assert.deepEqual(entry.step.with, inputs, `${id} restores ${label}`);
-        assert.deepEqual(effectiveConditions(entry), effectiveConditions(reader),
-          `${id} restores ${label} under the condition of the step that reads it`);
-        if (restoreId === "eslint-cache" && id === "checks") {
-          const prLint = { ...eventContext("pull_request"), "matrix.mode": "lint" };
-          assert.notEqual(conditionResult(jobs[id].if, prLint), false, "PRs run the Lint leg");
-          assert(effectiveConditions(reader).every(condition => conditionResult(condition, prLint) === true),
-            "The Lint leg reads the ESLint cache on PRs");
-        }
-        for (const producer of cacheKeySources(steps, entry, entry.step.with.key)) {
-          assert(producer && steps.indexOf(producer) < steps.indexOf(entry), `${id} computes ${label} before restoring`);
-          assert.deepEqual(effectiveConditions(producer), effectiveConditions(entry), `${id} computes ${label} whenever it restores`);
-        }
-      }
-    }
-  }
+  assertWorkflowCacheContracts({ "ci.yml": { jobs }, "cache-seed.yml": { jobs: seedJobDefinitions } }, actions, scripts);
   const lintIndex = mainSeed.findIndex(({ step }) => step.run === lint);
   assert(lintIndex >= 0);
   assert(lintIndex < mainSeed.indexOf(eslintSave));
