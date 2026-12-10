@@ -126,10 +126,14 @@ export function registerConnectionFieldErrorJourneys(
     await name.fill(locale === "ar" ? "خط الدعم" : "Support line");
     await expect(dialog.locator("#connection-name-error")).toHaveCount(0);
 
-    // Meta advanced manual setup: no error before the first press, then all three, focus on the first.
+    // Meta manual setup: no error before the first press, then all three, focus on the first.
+    // Guided setup is unavailable here, so manual setup is the step's primary button (#1500).
     await continueButton.click();
     await dialog
-      .getByRole("button", { name: t("tenant.metaSignup.manual"), exact: true })
+      .getByRole("button", {
+        name: t("tenant.metaSignup.guidedUnavailable.manual"),
+        exact: true,
+      })
       .click();
     const phone = dialog.getByRole("textbox", {
       name: t("tenant.setup.meta.phoneId"),
