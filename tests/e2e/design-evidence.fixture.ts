@@ -1,7 +1,9 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
-import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { expect, type Locator, type Page, type Route, type TestInfo } from "@playwright/test";
 import { formatNativeDateValue } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages";
+import { listPageResponse } from "../../lib/list-page.ts";
+import { LIST_CURSOR_HEADER } from "../../packages/core/src/list-page.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { frameDateFields } from "./native-date-frame";
 import { captureViewport } from "./viewport-capture";
@@ -13,13 +15,16 @@ const usesMono = (target: Locator) =>
   );
 
 // A native date field repeats its value once below it in the page locale, as its description (#1445, DESIGN.md Inputs).
-async function expectNativeDateValue(page: Page, field: Locator, locale: "en" | "ar") {
+// A field with help text is described by the help first, then the value line (#1480).
+async function expectNativeDateValue(page: Page, field: Locator, locale: "en" | "ar", help?: string) {
   const value = await field.inputValue();
   expect(value).toMatch(/^\d{4}-\d{2}-\d{2}$/u);
   const line = formatNativeDateValue(value, "date", locale);
   expect(line).toMatch(locale === "ar" ? /[٠-٩]/u : /\d/u);
-  await expect(field).toHaveAccessibleDescription(line);
-  const shown = page.locator(`[id="${await field.getAttribute("aria-describedby")}"]`);
+  await expect(field).toHaveAccessibleDescription(help ? `${help} ${line}` : line);
+  const ids = (await field.getAttribute("aria-describedby"))!.split(" ");
+  expect(ids).toHaveLength(help ? 2 : 1);
+  const shown = page.locator(`[id="${ids.at(-1)}"]`);
   await expect(shown).toHaveText(line);
   return shown;
 }
@@ -42,6 +47,159 @@ export async function expectInterfaceFont(locale: "en" | "ar", targets: Record<s
       }
     }
   }
+}
+
+// Each matched element whose text spans more than one line, by the tops of its text boxes. An element whose text
+// draws no box (hidden or empty) is reported too, so it cannot pass as a single line.
+const wrappedText = (target: Locator) =>
+  target.evaluateAll((elements) =>
+    elements.flatMap((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+      if (!rects.length) return [`${element.outerHTML.slice(0, 80)} draws no text`];
+      const tops = rects.map((rect) => rect.top);
+      const lineHeight = Math.min(...rects.map((rect) => rect.height));
+      return Math.max(...tops) - Math.min(...tops) > lineHeight / 2
+        ? [(element as HTMLElement).innerText]
+        : [];
+    }),
+  );
+
+// Every element `target` matches renders on one line, except those whose text is listed in `wraps`. It first
+// requires at least one match, so a selector that matches nothing fails instead of passing on an empty list. A short
+// seeded value may fit on one line even without its rule, so unless `wraps` lists allowed wraps, each element must
+// also compute `nowrap`: removing the rule then fails however much room the column has.
+async function expectSingleLine(target: Locator, label: string, wraps: string[] = []) {
+  expect(await target.count(), `${label} matches no element`).toBeGreaterThan(0);
+  expect(await wrappedText(target), `${label} wraps`).toEqual(wraps);
+  if (wraps.length) return;
+  for (const mode of await target.evaluateAll((elements) =>
+    elements.map((element) => {
+      const style = getComputedStyle(element);
+      return style.getPropertyValue("text-wrap-mode") || style.whiteSpace;
+    }),
+  ))
+    expect(mode, `${label} keeps one line by rule`).toBe("nowrap");
+}
+
+// For each tenant free-text element: its cap, whether it lays out as a block, and the width and overflow of each box
+// that holds it. The enclosing table cell (or card cell) is always measured, because an inline element reports zero
+// widths; the element itself is measured too wherever it is a block. Self-contained, so a browser can run it.
+export function measureFreeTextCells(elements: Element[]) {
+  return elements.map((element) => {
+    const style = getComputedStyle(element);
+    const block = style.display !== "inline";
+    const cell = element.closest("td");
+    return {
+      cap: style.maxWidth,
+      block,
+      boxes: [cell, ...(block ? [element] : [])].map((box) => ({
+        name: box === cell ? "cell" : "element",
+        width: box?.clientWidth ?? 0,
+        overflow: box ? box.scrollWidth - box.clientWidth : 0,
+      })),
+    };
+  });
+}
+
+// Tables stack into cards at 760 px and below (`@media(max-width:760px)` in app/globals.css). The table rules each
+// check expects follow from the current viewport width, not the project name, so a rule moved to another breakpoint
+// fails at whichever width the check runs.
+const STACKED_MAX_WIDTH = 760;
+const stackedAt = (page: Page) => page.viewportSize()!.width <= STACKED_MAX_WIDTH;
+
+// Tenant free text in a table cell keeps its ink inside its cell. Above 760 px it is capped (a block with a max
+// width); on a card at 760 px and below it has no cap and wraps across the card (DESIGN.md "Tables"). Every measured
+// box must be laid out (a width above 0), so a box that is not drawn cannot pass the overflow comparison.
+export async function expectFreeTextCells(page: Page, target: Locator, label: string) {
+  expect(await target.count(), `${label} matches no element`).toBeGreaterThan(0);
+  const stacked = stackedAt(page);
+  for (const cell of await target.evaluateAll(measureFreeTextCells)) {
+    if (stacked) expect(cell.cap, `${label} is capped on a card`).toBe("none");
+    else {
+      expect(cell.cap, `${label} has a width cap`).not.toBe("none");
+      expect(cell.block, `${label} lays out as a block, so its cap applies`).toBe(true);
+    }
+    for (const box of cell.boxes) {
+      expect(box.width, `${label} ${box.name} is laid out`).toBeGreaterThan(0);
+      expect(box.overflow, `${label} overflows its ${box.name}`).toBeLessThanOrEqual(1);
+    }
+  }
+}
+
+// Each long free-text value that `target` matches wraps onto two or more lines spaced at `--wx-line-height-default`
+// (font size times the token), at every width. An inline value on a phone card takes its line spacing from its parent,
+// so a parent left at `normal` (which follows the font, looser in Arabic) fails here.
+export async function expectTokenLineSpacing(target: Locator, label: string) {
+  expect(await target.count(), `${label} matches no element`).toBeGreaterThan(0);
+  for (const value of await target.evaluateAll((elements) =>
+    elements.map((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const tops = [...range.getClientRects()]
+        .filter((rect) => rect.width > 0)
+        .map((rect) => rect.top)
+        .sort((a, b) => a - b)
+        .filter((top, index, all) => index === 0 || top - all[index - 1] > 0.5);
+      const token = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--wx-line-height-default"));
+      return {
+        lines: tops.length,
+        expected: parseFloat(getComputedStyle(element).fontSize) * token,
+        spacings: tops.slice(1).map((top, index) => top - tops[index]),
+      };
+    }),
+  )) {
+    expect(value.lines, `${label} wraps onto several lines`).toBeGreaterThan(1);
+    expect(value.expected, `${label} has the line-height token`).toBeGreaterThan(0);
+    for (const spacing of value.spacings)
+      expect(Math.abs(spacing - value.expected), `${label} line spacing ${spacing}px, token ${value.expected}px`).toBeLessThanOrEqual(1);
+  }
+}
+
+// Stubs a list endpoint from the page it really returns, read and rebuilt with the app's own paging contract (a bare
+// JSON array, with the next cursor in a header), so the stub cannot drift from the shape the app reads.
+export async function fulfillListPage(route: Route, change: (items: Record<string, unknown>[]) => void) {
+  const response = await route.fetch();
+  if (!response.ok()) return route.fulfill({ response });
+  const items = (await response.json()) as Record<string, unknown>[];
+  change(items);
+  const page = listPageResponse({
+    items,
+    next_cursor: response.headers()[LIST_CURSOR_HEADER.toLowerCase()] ?? null,
+  });
+  await route.fulfill({
+    status: response.status(),
+    headers: Object.fromEntries(page.headers),
+    body: await page.text(),
+  });
+}
+
+// Before a table capture: each key cell (status, primary value, row actions) is wholly on screen, every relative
+// time stays on one line, and on a phone neither the table nor the page scrolls sideways, so a stacked card that
+// breaks fails (#1458). Above 760 px each `desktopSingleLine` selector (such as row actions) stays on one line.
+export async function expectTableKeyCellsOnScreen(
+  page: Page,
+  name: string,
+  region: Locator,
+  keyCells: Locator[],
+  desktopSingleLine: string[] = [],
+) {
+  for (const cell of keyCells)
+    await expect(cell, `${name} key cell`).toBeInViewport({ ratio: 1 });
+  await expectSingleLine(region.locator("tbody time"), `${name} relative time`);
+  if (!stackedAt(page))
+    for (const selector of desktopSingleLine)
+      await expectSingleLine(region.locator(selector), `${name} ${selector}`);
+  if (!stackedAt(page)) return;
+  const overflow = await region.evaluate((element) => ({
+    width: element.clientWidth,
+    table: element.scrollWidth - element.clientWidth,
+    page: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  }));
+  expect(overflow.width, `${name} table region is laid out`).toBeGreaterThan(0);
+  expect(overflow.table, `${name} table scrolls sideways`).toBeLessThanOrEqual(1);
+  expect(overflow.page, `${name} page scrolls sideways`).toBeLessThanOrEqual(1);
 }
 
 export async function captureTenantDesign(
@@ -408,6 +566,33 @@ export async function captureTenantDesign(
         const tab = (name: keyof typeof messages) =>
           page.getByRole("tab", { name: messages[name], exact: true });
         const general = (await readyBoundingBox(ready.settings))!;
+        // A tenant may type a scope value up to 512 characters (#1458). Each privacy table gets one more row, copied
+        // from a seeded one, with a long readback (and, for the hold, a long reason), so the frames prove a long value
+        // wraps inside its cap while the row's status and actions stay on screen.
+        // Its last part is one 64-character run with no break opportunity, wider than a 390 px card, so only the
+        // wrap rule keeps it inside its cell.
+        const longReadback = "CUSTOMER-ESCALATION-2026-11-RIYADH-LASTMILE-000123-9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08";
+        const longRows = [
+          ["/api/privacy/holds", (row: Record<string, unknown>) => row.state === "ACTIVE", { reason: `Escalation hold for ${longReadback} pending regulator review` }],
+          ["/api/privacy/requests", (row: Record<string, unknown>) => row.scope_value === "ABC1234567", {}],
+        ] as const;
+        const addLongRow = (pick: (row: Record<string, unknown>) => boolean, extra: Record<string, unknown>) =>
+          async (route: Route) => {
+            if (route.request().method() !== "GET") return route.fallback();
+            await fulfillListPage(route, (items) => {
+              const index = items.findIndex(pick);
+              if (index >= 0)
+                items.splice(index + 1, 0, {
+                  ...items[index],
+                  id: `${String(items[index].id)}-long`,
+                  scope_type: "REFERENCE",
+                  scope_value: longReadback,
+                  ...extra,
+                });
+            });
+          };
+        const longRowRoutes = longRows.map(([path, pick, extra]) => [(url: URL) => url.pathname === path, addLongRow(pick, extra)] as const);
+        for (const [match, handler] of longRowRoutes) await page.route(match, handler);
         await tab("tenant.settings.sections.privacy").click();
         const privacy = page.getByRole("tabpanel", {
           name: messages["tenant.settings.sections.privacy"],
@@ -427,22 +612,77 @@ export async function captureTenantDesign(
         expect(Math.abs(general.x - panel.x)).toBeLessThanOrEqual(1);
         expect(Math.abs(general.width - panel.width)).toBeLessThanOrEqual(1);
         await capture("tenant-settings-privacy", privacy);
+        // Each privacy table keeps a seeded row's and the long row's status and actions on screen; at 390 px each row
+        // is a card. Above 760 px only the long readback wraps and the requests row actions keep one line; free-text cells are
+        // capped above 760 px, uncapped on a card, and never overflow their box.
+        for (const [name, title, rowText, actions, desktopSingleLine, capped] of [
+          ["tenant-settings-privacy-holds", "tenant.privacy.holds.title", "Active customer dispute and evidence-preservation request", ["tenant.privacy.action.release"], [], [".privacy-readback > bdi", ".privacy-safe-text"]],
+          ["tenant-settings-privacy-requests", "tenant.privacy.requests.title", "ABC1234567", ["tenant.privacy.action.inspect", "tenant.privacy.action.download"], [".privacy-row-actions"], [".privacy-readback > bdi"]],
+        ] as const) {
+          const section = privacy.locator("section.privacy-panel").filter({
+            has: page.getByRole("heading", { name: messages[title], exact: true }),
+          });
+          const region = section.locator(".table-scroll");
+          const rows = [rowText, longReadback].map((text) => section.getByRole("row").filter({ hasText: text }));
+          const tableRules = async () => {
+            await expectSingleLine(region.locator("tbody time"), `${name} relative time`);
+            await expectTokenLineSpacing(region.locator("tbody .privacy-readback > bdi").filter({ hasText: longReadback }), `${name} long readback`);
+            if (name === "tenant-settings-privacy-holds")
+              await expectTokenLineSpacing(region.locator(".privacy-safe-text").filter({ hasText: longReadback }), `${name} long reason`);
+            if (!stackedAt(page)) {
+              await expectSingleLine(region.locator("tbody .privacy-readback > bdi"), `${name} scope readback`, [longReadback]);
+              for (const selector of desktopSingleLine) await expectSingleLine(region.locator(selector), `${name} ${selector}`);
+            }
+            for (const selector of capped) await expectFreeTextCells(page, region.locator(selector), `${name} ${selector}`);
+          };
+          for (const row of rows) {
+            await row.scrollIntoViewIfNeeded();
+            await expectTableKeyCellsOnScreen(page, name, region, [
+              row.locator(".status"),
+              ...actions.map((action) => row.getByRole("button", { name: messages[action], exact: true })),
+            ], [...desktopSingleLine]);
+          }
+          await tableRules();
+          await capture(name, rows[1], [rows[0]]);
+          if (testInfo.project.name === "desktop") {
+            // At 820 px, above the card breakpoint, each table keeps its columns and scrolls inside its own region,
+            // never the page, and the same caps and one-line rules hold, so a rule moved to a wider breakpoint fails.
+            const size = page.viewportSize()!;
+            await page.setViewportSize({ width: 820, height: 1_180 });
+            expect(
+              await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
+              `${name} page scrolls sideways at 820 px`,
+            ).toBeLessThanOrEqual(1);
+            await tableRules();
+            if (name === "tenant-settings-privacy-requests")
+              await capture("tenant-settings-privacy-requests-narrow", rows[1], [rows[0]], "tablet-820");
+            await page.setViewportSize(size);
+          }
+        }
+        for (const [match, handler] of longRowRoutes) await page.unroute(match, handler);
         await privacy
           .getByRole("button", { name: messages["tenant.privacy.action.createHold"] })
           .click();
         const hold = page.getByRole("dialog", { name: messages["tenant.privacy.holdDialog.title"], exact: true });
-        const expiry = hold.getByLabel(messages["tenant.privacy.holdDialog.optionalExpiry"]);
+        const expiryName = messages["tenant.privacy.holdDialog.optionalExpiry"];
+        const expiryHelp = messages["tenant.privacy.holdDialog.expiryHelp"];
+        const expiry = hold.getByLabel(expiryName, { exact: true });
+        // The field's name is its label alone; its help text is the description, not part of the name (#1480).
+        await expect(expiry).toHaveAccessibleName(expiryName);
         // An empty field shows only its own help text, never a placeholder date.
         await expect(expiry).toHaveValue("");
+        await expect(expiry).toHaveAccessibleDescription(expiryHelp);
         await expect(hold.locator(".native-date-value")).toHaveCount(0);
         await expiry.fill((await expiry.getAttribute("min"))!);
-        const expiryLine = await expectNativeDateValue(page, expiry, locale);
+        await expect(expiry).toHaveAccessibleName(expiryName);
+        const expiryLine = await expectNativeDateValue(page, expiry, locale, expiryHelp);
         // The input and its value line are both whole in the frame (ratio 1).
         await frameDateFields(expiryLine.locator(".."), [expiry, expiryLine]);
         await capture("tenant-privacy-hold-expiry", expiryLine, [expiry]);
         // Clearing the only change leaves a clean draft, so the dialog closes without a discard prompt.
         await expiry.fill("");
         await expect(hold.locator(".native-date-value")).toHaveCount(0);
+        await expect(expiry).toHaveAccessibleDescription(expiryHelp);
         await hold.getByRole("button", { name: messages["tenant.privacy.holdDialog.closeAria"], exact: true }).click();
         await expect(hold).toHaveCount(0);
         await tab("tenant.settings.sections.mailboxes").click();

@@ -1124,7 +1124,7 @@ export function registerTeamActionJourneys(
 
       if (testInfo.project.name === "desktop") {
         const quickJumpTrigger = page.getByRole("button", {
-          name: t("tenant.quickJump.triggerLabel"),
+          name: t("tenant.quickJump.trigger"),
           exact: true,
         });
         await expect(quickJumpTrigger).toBeVisible();

@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { textDirection } from "../../../../lib/i18n/locales.ts";
 import { getMessages } from "../../../../lib/i18n/messages/index.ts";
 import { getRequestLocale } from "../../../../lib/i18n/request-locale.ts";
@@ -29,9 +28,10 @@ export default async function PlatformAuthenticationErrorPage({
         <p className={styles.eyebrow}>{t("platform.auth.eyebrow")}</p>
         <h1>{t("platform.auth.failed")}</h1>
         <p>{detail}</p>
-        <Link className="wx-button wx-button-primary" href="/platform/auth/login">
+        {/* A plain link: a prefetching Link would start a sign-in on every view (#1498). */}
+        <a className="wx-button wx-button-primary" href="/platform/auth/login">
           {t("platform.auth.authenticateAgain")}
-        </Link>
+        </a>
       </section>
     </main>
   );

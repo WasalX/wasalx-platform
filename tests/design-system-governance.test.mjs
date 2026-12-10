@@ -834,6 +834,9 @@ test("mobile form grids avoid RTL overflow, disclosures share focus rings, switc
   assert.match(globals, /\.toast-dismiss\{min-inline-size:24px;min-block-size:24px;/u);
   assert.match(globals, /\.breadcrumb\s*\{min-inline-size:24px;\s*min-block-size:24px[;}]/u);
   assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}/u);
+  // #1488: every button and disclosure, not a list of classes, is at least 44 px wide on coarse pointers.
+  assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}:is\(button:not\(\.switch\),summary,[^}]*\)\{min-inline-size:44px\}/u);
+  assert.match(globals, /@media\(min-width:761px\) and \(max-width:1000px\) and \(any-pointer:coarse\)\{\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin\{position:relative;min-inline-size:0\}\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin::after\{content:"";position:absolute;inset:50% auto auto 50%;width:44px;height:44px;translate:-50% -50%\}\}/u, "the 28 px rail pin keeps a centred 44 x 44 hit area on coarse pointers");
   assert.match(globals, /@media\(any-pointer:coarse\)\s*\{\.breadcrumb\s*\{min-inline-size:\s*44px\}\}/u);
   assert.match(platformConsole, /\.dialog header>button,\.drawer header>button\s*\{min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*flex:\s*0 0 auto[;}]/u);
 });
@@ -1091,6 +1094,10 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
   const tablesRule = (await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Tables:**")) ?? "";
   assert.match(tablesRule, /status, primary value \(such as an amount\) or row actions would scroll off screen stacks each row/u, "a primary value such as an amount stacks like a status or row action");
   const cssRules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.split(",").map((part) => part.trim()), body }));
+  // Cells of different heights start at the top of their card row, so labels on one row line up (issue 1458).
+  const cardRows = cssRules(await read("app/globals.css")).filter((rule) => rule.selectors.includes(".stacked-table tbody tr") && /display:grid/u.test(rule.body));
+  assert.equal(cardRows.length, 1, "app/globals.css has one .stacked-table phone card rule");
+  assert.match(cardRows[0].body, /(?:^|;)align-items:start(?:;|$)/u, "stacked-table cards align their cells to the top of each row");
   // Each listed table: its component, the class on its <table> and the stylesheet that places its cells on the card.
   for (const [file, name, sheet] of [
     ["app/tenant-ui.tsx", "delivery-table", "app/globals.css"],
@@ -1102,6 +1109,9 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
     ["app/MetaCostUsage.tsx", "usageTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "statementTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "adjustmentTable", "app/MetaCostUsage.module.css"],
+    ["app/TenantSettings.tsx", "privacy-holds-table", "app/globals.css"],
+    ["app/TenantSettings.tsx", "privacy-requests-table", "app/globals.css"],
+    ["app/Deliveries.tsx", "review-table", "app/globals.css"],
   ]) {
     const className = sheet.endsWith(".module.css") ? `\${styles.${name}}` : name;
     const tables = [...(await read(file)).matchAll(/<table\b[^>]*>/gu)].map(([tag]) => tag).filter((tag) => tag.includes(className));
@@ -1134,12 +1144,18 @@ test("every native date or time field in app/ shows its value once in the page l
   const shared = await read("app/tenant-ui.tsx");
   const component = shared.slice(shared.indexOf("export function NativeDateField("), shared.indexOf("export function WideTable("));
   assert.match(component, /formatNativeDateValue\(value \?\? own, props\.type, locale\)/u, "NativeDateField formats the field's current value");
-  assert.match(component, /<label>\{label\}<input \{\.\.\.props\}.*? aria-describedby=\{shown \? id : undefined\}.*?\/>\{children\}<\/label>\s*\{shown \? <small id=\{id\} className="native-date-value">\{shown\}<\/small> : null\}/u,
-    "the value line follows the label, outside it, and is the input's description");
+  // #1480: the field's help text sits outside the label too, so the name is the label alone; the description reads the
+  // help first, then the value line.
+  assert.match(component, /const described = \[help \? `\$\{id\}-help` : "", shown \? `\$\{id\}-value` : ""\]\.filter\(Boolean\)\.join\(" "\);/u,
+    "the description lists the help, then the value line");
+  assert.match(component, /<label>\{label\}<input \{\.\.\.props\}.*? aria-describedby=\{described \|\| undefined\}.*?\/><\/label>\s*\{help \? <small id=\{`\$\{id\}-help`\} className="native-date-help">\{help\}<\/small> : null\}\s*\{shown \? <small id=\{`\$\{id\}-value`\} className="native-date-value">\{shown\}<\/small> : null\}/u,
+    "the help and value line follow the label, outside it, and are the input's description");
+  assert.doesNotMatch(component, /\{children\}/u, "the label holds nothing but the label text and the input");
   const globals = await read("app/globals.css");
   assert.match(globals, /^\.native-date-field\{display:flex;min-width:0;flex-direction:column;gap:var\(--wx-space-1\)\}$/mu, "the wrapper stacks the label and its value line");
   assert.match(globals, /^\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-1\);/mu, "the value line is muted 12 px help text");
-  assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it/u, "DESIGN.md Inputs states the rule");
+  assert.match(globals, /^\.native-date-help\{color:var\(--wx-color-text-subtle\);font-size:var\(--wx-font-size-1\);/mu, "the help text is subtle 12 px text");
+  assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it.*`help`.*its error, then its help text, then the value line.*help text first, then the line/u, "DESIGN.md Inputs states the rule");
 
   // No raw native date or time <input> anywhere in app/: each one goes through NativeDateField.
   const nativeTypes = new Set(["date", "datetime-local", "time"]);
