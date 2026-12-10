@@ -1428,6 +1428,7 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   assert.equal(job["continue-on-error"], undefined);
   const checkouts = job.steps.filter(step => step.uses?.startsWith("actions/checkout@"));
   assert.deepEqual(checkouts.map(step => step.with.path), ["candidate", "baseline"]);
+  assert.equal(checkouts[0].with["fetch-depth"], 2, "The comparison unit suite needs the candidate's merge base");
   assert.equal(checkouts[1].with.ref, "${{ github.event.pull_request.base.sha }}");
   const unit = job.steps.find(step => step.name === "Run the unit suite on TypeScript 7 output");
   assert.equal(unit.if, "${{ !cancelled() && steps.compare.outputs.emit == 'different' }}");
