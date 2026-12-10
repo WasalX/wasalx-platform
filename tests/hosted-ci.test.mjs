@@ -3087,6 +3087,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const renameToSupport = {
     filename: "tests/support/renamed.mjs", previous_filename: testFile, status: "renamed",
   };
+  const helperRename = {
+    filename: "tools/axe.ts", previous_filename: "tests/helpers/axe.ts", status: "renamed",
+  };
   const withoutPatch = { filename: testFile, status: "modified", additions: 1, deletions: 1 };
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
@@ -3192,12 +3195,32 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ]),
     ["queue accepts a stale REST base when the queue entry matches", { queue: true, liveBase: reviewed }],
     ["incomplete base installation fails closed", { override: { [baseDirectory]: installed.slice(0, 1) }, expected: 1 }],
+    ...[
+      ["modified shared axe helper", testPatch(["const root = 'main';"], ["const root = 'body';"], "tests/helpers/axe.ts")],
+      ["removed shared fixture", { filename: "tests/helpers/admin-bridge-fixture.mjs", status: "removed" }],
+      ["added e2e fixture", { ...testPatch([], ["export const ready = true;"], "tests/e2e/example.fixture.ts"), status: "added" }],
+      ["modified browser harness", testPatch([], ["const enabled = true;"], "tests/admin-browser.mjs")],
+      ["modified test script", testPatch([], ["# Run the smoke checks."], "scripts/test-docker-stack.sh")],
+      ["helper renamed out of tests", helperRename],
+    ].map(([name, change]) => [name + " requires review", { files: [change], comments: [], expected: missing }]),
+    ["a helper rename binds its old path to the verdict", {
+      files: [helperRename], comments: [[priorGo]], current: [{ ...file(blob), path: helperRename.filename }],
+      earlier: [{ ...file(blob), path: helperRename.filename }, { ...file(blob), path: helperRename.previous_filename }],
+      expected: stale,
+    }],
+    ["a helper rename binds its new path to the verdict", {
+      files: [helperRename], comments: [[priorGo]], current: [{ ...file(blob), path: helperRename.filename }],
+      earlier: [{ ...file(otherBlob), path: helperRename.filename }], expected: stale,
+    }],
+    ["adding a test does not require review", {
+      files: [testPatch([], ["test('new case', () => assert.ok(result));"])], failure: "comments",
+    }],
     ["adding an assertion does not require review", {
       files: [testPatch([], ["assert.equal(result, 1);"])], failure: "comments",
     }],
-    ["an unchanged assertion can move to a covered browser fixture", {
+    ["an unchanged assertion can move to another test file", {
       files: [testPatch(["  await expect(locator).toBeVisible();"], []),
-        testPatch([], ["await expect(locator).toBeVisible();"], "tests/e2e/example.fixture.ts")],
+        testPatch([], ["await expect(locator).toBeVisible();"], "tests/e2e/example.spec.ts")],
       failure: "comments",
     }],
     ["a new test partitioned by browser project stays runnable", {
@@ -3218,7 +3241,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }],
     ["a test declaration can move with its coverage", {
       files: [testPatch(["test('moved case', run);"], []),
-        testPatch([], ['test("moved case", run);'], "tests/e2e/example.fixture.ts")],
+        testPatch([], ['test("moved case", run);'], "tests/e2e/example.spec.ts")],
       failure: "comments",
     }],
     ["retry reductions do not require a verdict", {
