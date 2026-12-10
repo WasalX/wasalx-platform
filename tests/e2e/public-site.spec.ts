@@ -1,5 +1,5 @@
-import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
-import { expect, test, type Page } from "@playwright/test";
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
 import { createDemoWorkspace } from "../../app/marketing-workspace.ts";
 import { englishMarketingMessages } from "../../lib/i18n/messages/en/marketing.ts";
@@ -1060,10 +1060,11 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
   await page.goto("/auth/error?reason=expired");
   await expect(page.locator("main h1")).toHaveText(arabic ? "انتهت صلاحية تسجيل دخولك" : "Your sign-in expired");
   expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  await assertAuthErrorThemeAndTouch(page, testInfo);
 });
 
 // #1497: both authentication error pages follow the stored or system theme, and their action is a 44 px target on touch screens.
-test("authentication error pages follow the theme preference and keep touch-sized actions", async ({ page }, testInfo) => {
+async function assertAuthErrorThemeAndTouch(page: Page, testInfo: TestInfo) {
   const authCopy = arabic ? arabicAuthMessages : englishAuthMessages;
   const platformCopy = arabic ? arabicPlatformMessages : englishPlatformMessages;
   const touch = testInfo.project.name === "mobile-390";
@@ -1081,10 +1082,8 @@ test("authentication error pages follow the theme preference and keep touch-size
       await expect(page.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
       await expect(themed).toHaveClass(themeClass(theme));
       await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
-      const link = main.getByRole("link", { name: action, exact: true });
-      await expect(link).toBeVisible();
       expect(await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(touch);
-      const box = await link.boundingBox();
+      const box = await readyBoundingBox(main.getByRole("link", { name: action, exact: true }));
       expect(box?.height ?? 0, `${capture} action height`).toBeGreaterThanOrEqual(touch ? 44 : 24);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
       expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
@@ -1103,4 +1102,4 @@ test("authentication error pages follow the theme preference and keep touch-size
     await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
     await page.evaluate((key) => localStorage.removeItem(key), storageKey);
   }
-});
+}

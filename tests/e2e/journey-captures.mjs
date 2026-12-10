@@ -43,11 +43,8 @@ const metaCostCapture = {
 };
 
 const publicSiteSpec = "public-site.spec.ts";
-const authErrorCapture = {
-  ...standardCapture,
-  file: publicSiteSpec,
-  title: () => "authentication error pages follow the theme preference and keep touch-sized actions",
-};
+const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
+const authErrorCapture = { ...standardCapture, file: publicSiteSpec, title: publicAccessTitle };
 
 const applicationCaptures = {
   "workspace-access-ready": {
@@ -69,7 +66,7 @@ const applicationCaptures = {
     ...standardCapture,
     themes: ["light", "dark-preview"],
     file: publicSiteSpec,
-    title: () => "public access pages keep safe invitation fallbacks and keyboard navigation",
+    title: publicAccessTitle,
   },
   "auth-error": authErrorCapture,
   "platform-auth-error": authErrorCapture,
