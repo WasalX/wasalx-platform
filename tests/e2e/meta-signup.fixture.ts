@@ -2,6 +2,7 @@ import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser
 import { expect, type ConsoleMessage, type Locator, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import { uiErrorMessage } from "../../lib/ui-error";
+import { formatNumber } from "../../lib/i18n/format.ts";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
 import { computedContrast, expectBorderBoundary } from "./control-contrast";
@@ -125,7 +126,12 @@ export async function metaSignupJourney(
     await dialog.getByLabel(t("tenant.setup.name.label")).fill("x".repeat(101));
     await dialog.getByText(t("tenant.setup.providers.metaTitle"), { exact: true }).click();
     await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveAttribute("maxlength", "100");
-    await expect(dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true })).toBeDisabled();
+    // #1494: Continue stays enabled, names the rejected field and moves focus to it.
+    await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
+    const tooLong = t("tenant.setup.fieldErrors.nameTooLong").replace("{max}", formatNumber(100, locale));
+    await expect(dialog.locator("#connection-name-error")).toHaveText(tooLong);
+    await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveAttribute("aria-describedby", "connection-name-error connection-name-help");
+    await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toBeFocused();
     await expect(dialog.getByText(t("tenant.metaSignup.nameHelp"), { exact: true })).toBeVisible();
     await dialog.getByLabel(t("tenant.setup.name.label")).fill("Customer service");
     await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();

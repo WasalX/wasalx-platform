@@ -41,6 +41,7 @@ import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fi
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
+import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
 import { registerDialogFocusJourneys } from "./dialog-focus.fixture";
 import {
   consumeExpectedTeamActionError,
@@ -2134,6 +2135,7 @@ registerSliceFourTabletJourneys("en", role, open, (page, path) =>
 );
 registerUrlStateJourneys("en", role, open);
 registerSettingsControlJourneys("en", role, open);
+registerConnectionFieldErrorJourneys("en", role, open);
 registerDialogFocusJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
