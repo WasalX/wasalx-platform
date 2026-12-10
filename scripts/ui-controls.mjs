@@ -2020,6 +2020,6 @@ export function controlEvidence(controls, locator) {
   return {
     match: match?.role ? match : undefined,
     staysOnRoute: !mayNavigate(false),
-    changesView: Boolean(locator.view && mayNavigate(true)),
+    changesView: Boolean((locator.view || locator.mode) && mayNavigate(true)),
   };
 }

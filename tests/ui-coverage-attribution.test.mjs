@@ -762,3 +762,34 @@ test("forwarded dialog roles cannot compete with a tab", () => {
     ["Settings"],
   );
 });
+
+test("a history update drops inbox mode even before the view is confirmed", () => {
+  assert.deepEqual(
+    credited(
+      `test("switch inbox mode", async ({ page }) => {
+        await page.goto("/app?view=inbox");
+        await page.getByRole("button", { name: "Switch", exact: true }).click();
+        await expect(page.locator("#main-content")).toHaveAttribute("data-workspace-view-ready", "inbox");
+        await page.getByRole("button", { name: "Group", exact: true }).click();
+      });`,
+      {
+        "app/app/page.tsx": `
+          import { InboxWorkspace } from "../InboxWorkspace";
+          function WorkspaceView({ children }) { return children; }
+          export default function Page() {
+            return <main id="main-content">
+              <button onClick={() => history.pushState(null, "", "?view=inbox&workspace=groups")}>Switch</button>
+              {view === "inbox" && <WorkspaceView view={view}><InboxWorkspace /></WorkspaceView>}
+            </main>;
+          }
+        `,
+        "app/InboxWorkspace.tsx": `
+          export function InboxWorkspace({ mode }) {
+            return <div hidden={mode !== "groups"}><button>Group</button></div>;
+          }
+        `,
+      },
+    ).owner,
+    ["Group", "Switch"],
+  );
+});

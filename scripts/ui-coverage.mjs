@@ -1464,7 +1464,7 @@ function collectEvidence(
       )) {
         state.pages.delete(locatorPage);
         state.listenerNavigation?.add(locatorPage);
-      } else if (destination?.view && control.changesView)
+      } else if (control?.changesView)
         state.pages.set(locatorPage, { path: destination.path });
       return;
     }
