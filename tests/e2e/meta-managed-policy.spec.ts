@@ -1,5 +1,5 @@
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
-import { installEmptyMetaPaymentDiagnostics, installMetaRoutingReadFixture } from "./meta-routing.fixture";
+import { installMetaPaymentCaptureReads, installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import {expect,test} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
@@ -46,7 +46,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   await route.continue();
  });
   await installMetaRoutingReadFixture(page);
- const paymentReady=await installEmptyMetaPaymentDiagnostics(page,id,messages);
+ const ready=await installMetaPaymentCaptureReads(page,id,messages);
  await page.goto(`/app?view=connections&connection=${id}`);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
  const policySelector=`section[aria-labelledby="payment-policy-${id}"]`;
  const section=page.locator(policySelector);
@@ -76,7 +76,6 @@ test('approved managed terms record intent without a funding or send-ready claim
   await expect(section.locator(`time[datetime="${offer.effectiveFrom}"]`)).toHaveText(offer.effectiveFrom);await expect(section.locator(`time[datetime="${offer.effectiveTo}"]`)).toHaveText(offer.effectiveTo);
   // Qualify the new disclosure while it exists; the final held state has no table.
   const rateRegion=section.getByRole('region',{name:t('tenant.connection.paymentPolicy.rateTable'),exact:true});
-  await expect(paymentReady).toBeVisible();
   await expect(rateRegion).toBeVisible();await rateRegion.focus();
   await expect(rateRegion).toBeFocused();
   await page.keyboard.press('Shift+Tab');await expect(rateRegion).not.toBeFocused();
@@ -94,8 +93,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   expect((await (await axeOnReady(page, policySelector)).analyze()).violations).toEqual([]);
   // A tall modal scrolls independently; capture the visible table, not a clipped section.
   // Allow fractional border clipping at the native-dialog scroll edge.
-  await rateRegion.scrollIntoViewIfNeeded();await expect(rateRegion).toBeInViewport({ratio:0.99});
-  await testInfo.attach('public-tariff-visible',{body:await captureViewport(page,rateRegion),contentType:'image/png'});
+  await testInfo.attach('public-tariff-visible',{body:await captureViewport(page,rateRegion,[],{ready,subjectRatio:0.99}),contentType:'image/png'});
   await testInfo.attach('public-tariff-table',{body:await rateRegion.screenshot(),contentType:'image/png'});
   const consent=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.acceptRates'),exact:true});
   await expect(consent).toBeEnabled();

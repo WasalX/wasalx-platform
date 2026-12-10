@@ -1,5 +1,5 @@
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
-import {installEmptyMetaPaymentDiagnostics,installMetaRoutingReadFixture} from "./meta-routing.fixture";
+import {installMetaRoutingCaptureReads,installMetaRoutingReadFixture,metaRoutingReadResult} from "./meta-routing.fixture";
 import {expect,type ConsoleMessage,type Page,type TestInfo} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
 import type {MetaAddAccessActivationView} from '../../packages/core/src/meta-add-access-activation-contract';
@@ -40,24 +40,33 @@ export async function metaSavedActivationJourney(page:Page,locale:'en'|'ar',role
   if(url.pathname===`/api/connections/${id}/meta/capabilities`)return route.fulfill({json:{eligible:false,state:'CONSENT_REQUIRED',evidence:'local_policy',checkedAt:new Date().toISOString()}});
   return route.continue();
  });
- await installMetaRoutingReadFixture(page);
- const paymentReady=await installEmptyMetaPaymentDiagnostics(page,id,copy);
+ const canWrite=['tenant_owner','tenant_admin'].includes(role);
+ let routingRead=false;
+ const routingResponse=Promise.withResolvers<void>();
+ await installMetaRoutingReadFixture(page,{
+  connectionId:id,
+  beforeResponse:canWrite?()=>{routingRead=true;return routingResponse.promise;}:undefined,
+ });
+ const captureReady=[metaRoutingReadResult(page,copy),...await installMetaRoutingCaptureReads(page,id,copy)];
  const open=async()=>{await page.goto(`/app?view=connections&connection=${id}`,{waitUntil:"commit"});await expect(page.locator('[data-application-ready="true"]')).toBeVisible();return page.locator(`section[aria-labelledby="saved-access-${id}"]`);};
  let section=await open();const act=()=>section.getByRole('button',{name:t('tenant.metaActivation.activate'),exact:true}),refresh=()=>section.getByRole('button',{name:t('tenant.metaActivation.refresh'),exact:true});
  await expect(section.getByText(t('tenant.metaActivation.reason.FUNDING_REQUIRED'),{exact:true})).toBeVisible();
- if(!['tenant_owner','tenant_admin'].includes(role)){await expect(act()).toHaveCount(0);expect(writes).toHaveLength(0);expect(expected).toEqual([]);expect(problems).toEqual([]);return;}
+ if(!canWrite){await expect(act()).toHaveCount(0);expect(writes).toHaveLength(0);expect(expected).toEqual([]);expect(problems).toEqual([]);return;}
  await expect(act()).toBeDisabled();ready();await refresh().click();await expect(act()).toBeEnabled();
- await expect(paymentReady).toBeVisible();
- await info.attach('saved-access-ready-actions',{body:await captureViewport(page,act()),contentType:'image/png'});
+ // The activation action is ready while the upstream routing read is still held.
+ await expect.poll(()=>routingRead).toBe(true);
+ await expect(page.locator('section[aria-labelledby="meta-routing-title"]').getByText(t('tenant.metaRouting.loading'),{exact:true})).toBeVisible();
+ const readyActions=captureViewport(page,act(),[],{ready:captureReady});
+ routingResponse.resolve();
+ await info.attach('saved-access-ready-actions',{body:await readyActions,contentType:'image/png'});
  postMode='reauth';await act().focus();await expect(act()).toBeFocused();await page.keyboard.press('Enter');await expect(section.getByRole('link',{name:t('tenant.connection.reauthenticate'),exact:true})).toBeVisible();expect(writes).toHaveLength(1);
  postMode='lost';await act().evaluate(button=>{(button as HTMLButtonElement).click();(button as HTMLButtonElement).click();});
  await expect(section.getByText(t('tenant.metaActivation.checking'),{exact:true})).toBeVisible();expect(writes).toHaveLength(2);await expect(act()).toBeDisabled();
  view={...view,readyToCheck:false,reason:'PAUSE_REQUIRED',operation:{...view.operation!,state:'SUCCEEDED',locallyActivated:true}};state='WORKING';
  await refresh().click();await expect(section.getByText(t('tenant.metaActivation.completed'),{exact:true})).toBeVisible();await expect(section.getByRole('alert')).toHaveCount(0);
  section=await open();await expect(section.getByText(t('tenant.metaActivation.completed'),{exact:true})).toBeVisible();expect(writes).toHaveLength(2);
- await expect(paymentReady).toBeVisible();
- await info.attach('saved-access-completed-top',{body:await captureViewport(page,section.getByRole('heading',{name:t('tenant.metaActivation.title'),exact:true})),contentType:'image/png'});
- await info.attach('saved-access-completed-actions',{body:await captureViewport(page,refresh(),[section.getByText(t('tenant.metaActivation.completed'),{exact:true})]),contentType:'image/png'});
+ await info.attach('saved-access-completed-top',{body:await captureViewport(page,section.getByRole('heading',{name:t('tenant.metaActivation.title'),exact:true}),[],{ready:captureReady}),contentType:'image/png'});
+ await info.attach('saved-access-completed-actions',{body:await captureViewport(page,refresh(),[section.getByText(t('tenant.metaActivation.completed'),{exact:true})],{ready:captureReady}),contentType:'image/png'});
  expect((await (await axeOnReady(page, `section[aria-labelledby="saved-access-${id}"]`)).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);
  // Wrong-resource status never enables the action, and a late unmounted read
  // cannot overwrite the next connection's state or submit another command.

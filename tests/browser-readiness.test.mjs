@@ -4,6 +4,42 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
+import { captureViewport } from "./e2e/viewport-capture.ts";
+
+test("viewport capture waits for a late panel result before measuring or scrolling", async () => {
+  const response = Promise.withResolvers();
+  const layout = Promise.withResolvers();
+  const steps = [];
+  const page = {
+    evaluate: async () => true,
+    screenshot: async () => steps.push("screenshot"),
+  };
+  class Locator {
+    _apiName = "Locator";
+    constructor(check) {
+      this._expect = check;
+    }
+    page() { return page; }
+    async boundingBox() {
+      layout.resolve("measure");
+      return { x: 0, y: 0, width: 20, height: 20 };
+    }
+    async scrollIntoViewIfNeeded() { steps.push("scroll"); }
+  }
+  const upstream = new Locator(async () => {
+    layout.resolve("wait for panel");
+    await response.promise;
+    steps.push("panel rendered");
+    return { matches: true };
+  });
+  const subject = new Locator(async () => ({ matches: true }));
+  const captured = captureViewport(page, subject, [], { ready: [upstream] });
+  const firstStep = await Promise.race([layout.promise, captured]);
+  response.resolve();
+  await captured;
+  assert.equal(firstStep, "wait for panel");
+  assert.deepEqual(steps, ["panel rendered", "scroll", "screenshot"]);
+});
 
 function member(node) {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;

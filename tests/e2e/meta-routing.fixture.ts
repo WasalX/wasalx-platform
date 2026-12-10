@@ -4,13 +4,18 @@ import type { MetaRoutingConfigurationDto, MetaThreadActionDto, MetaThreadContro
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
 import { formatList } from "../../lib/i18n/format";
-import type { MetaBillingDiagnosticView } from "../../lib/control-plane-data";
+import type {
+  MetaBillingDiagnosticView,
+  MetaCustomerPolicyView,
+  MetaTransitionPreviewPage,
+} from "../../lib/control-plane-data";
 import { captureViewport } from "./viewport-capture";
 
 const denials = new WeakMap<Page, { url: string; status: number }[]>();
 
-// Captures below Payment diagnostics need the simulated read's final UI state.
-export async function installEmptyMetaPaymentDiagnostics(
+// Legacy migration and Template preparation only fetch after their disclosure opens.
+// An empty Coexistence read leaves no panel to move the subjects below it.
+export async function installMetaPaymentCaptureReads(
   page: Page,
   connectionId: string,
   messages: Readonly<Record<string, string>>,
@@ -21,25 +26,88 @@ export async function installEmptyMetaPaymentDiagnostics(
     diagnostic: null,
     current: false,
   };
-  await page.route(
-    `**/api/connections/${connectionId}/meta/billing-diagnostic`,
-    (route) =>
-      route.request().method() === "GET"
-        ? route.fulfill({ json: view })
-        : route.fallback(),
-  );
+  await mockMetaRead(page, connectionId, "coexistence", null);
+  await mockMetaRead(page, connectionId, "billing-diagnostic", view);
+  const detail = page.getByRole("dialog", {
+    name: messages["tenant.connection.detailsLabel"],
+    exact: true,
+  });
+  return [
+    detail.getByRole("button", {
+      name: messages["tenant.metaTemplates.open"],
+      exact: true,
+      expanded: false,
+    }),
+    detail.getByRole("button", {
+      name: messages["tenant.metaLegacy.open"],
+      exact: true,
+      expanded: false,
+    }),
+    detail
+      .locator('section[aria-labelledby="meta-payment-title"]')
+      .getByRole("status")
+      .getByText(messages["tenant.connection.payment.empty"], { exact: true }),
+  ];
+}
+
+export function metaPaymentPolicyResult(page: Page, connectionId: string, text: string) {
   return page
-    .locator('dialog[open] section[aria-labelledby="meta-payment-title"]')
-    .getByRole("status")
-    .getByText(messages["tenant.connection.payment.empty"], { exact: true });
+    .locator(`section[aria-labelledby="payment-policy-${connectionId}"]`)
+    .getByText(text, { exact: true });
+}
+
+export async function installMetaRoutingCaptureReads(
+  page: Page,
+  connectionId: string,
+  messages: Readonly<Record<string, string>>,
+) {
+  const ready = await installMetaPaymentCaptureReads(page, connectionId, messages);
+  const policy: MetaCustomerPolicyView = {
+    enrolled: false,
+    mode: null,
+    revision: 0,
+    sendReady: false,
+    paymentMethod: "NONE",
+    checkedAt: null,
+    actualPayer: "UNVERIFIED",
+    customerOwnership: "UNVERIFIED",
+    managedAvailable: false,
+  };
+  const preview: MetaTransitionPreviewPage = { currentPlan: null, prepare: null };
+  await mockMetaRead(page, connectionId, "billing-policy", policy);
+  await mockMetaRead(page, connectionId, "account-transitions", preview);
+  return [
+    ...ready,
+    metaPaymentPolicyResult(page, connectionId, messages["tenant.connection.paymentPolicy.legacy"]),
+    page.locator(`section[aria-labelledby="account-preview-${connectionId}"]`)
+      .getByText(messages["tenant.connection.accountPreview.enrollFirst"], { exact: true }),
+  ];
+}
+
+async function mockMetaRead(page: Page, connectionId: string, endpoint: string, json: unknown) {
+  await page.route(`**/api/connections/${connectionId}/meta/${endpoint}`, route =>
+    route.request().method() === "GET" ? route.fulfill({ json }) : route.fallback(),
+  );
+}
+
+export function metaRoutingReadResult(page: Page, messages: Readonly<Record<string, string>>) {
+  return page.locator('section[aria-labelledby="meta-routing-title"]')
+    .getByText(messages["tenant.metaRouting.readiness.REVIEW_REQUIRED"], { exact: true });
 }
 
 /** A conservative read fixture for other local portal journeys; never accepts a write. */
-export async function installMetaRoutingReadFixture(page: Page) {
-  await page.route("**/api/connections/*/meta/routing", route => {
+export async function installMetaRoutingReadFixture(
+  page: Page,
+  { connectionId = "*", beforeResponse }: {
+    connectionId?: string;
+    beforeResponse?: () => Promise<void>;
+  } = {},
+) {
+  await page.route(`**/api/connections/${connectionId}/meta/routing`, async route => {
     if (route.request().method() !== "GET") return route.fallback();
     const value: MetaRoutingConfigurationDto = { sessionId: "33000000-0000-4000-8000-000000000070", configurationVersion: 0, reviewVersion: 0,
       readiness: "REVIEW_REQUIRED", declared: null, observed: null, providerConfigurationReadback: false, accountFundingProof: "SEPARATE_REQUIRED" };
+    if (beforeResponse) await beforeResponse();
     return route.fulfill({ json: value });
   });
 }
@@ -79,7 +147,6 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
       }
       return route.fulfill({ json: configuration });
     }
-    if (path.endsWith("/meta/coexistence")) return route.fulfill({ json: null });
     if (path.endsWith("/meta/capabilities")) return route.fulfill({ json: { eligible: false, state: "CONSENT_REQUIRED", evidence: "local_policy", checkedAt: new Date().toISOString() } });
     if (path === `/api/connections/${connectionId}`) return route.fulfill({ json: { id: connectionId, name: "Routing account", provider: "META", state: "PAUSED",
       phone_e164: "12025550143", provider_session_state: "PAUSED", provider_state: "STOPPED", webhook_state: "PAUSED", disclosure_version: null, group_count: 0 } });
@@ -105,7 +172,7 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
     }
     return route.fulfill({ json: action(body, "SUCCEEDED") });
   });
-  const paymentReady = await installEmptyMetaPaymentDiagnostics(page, connectionId, messages);
+  const ready = await installMetaRoutingCaptureReads(page, connectionId, messages);
   await page.goto(`/app?view=connections&connection=${connectionId}`);
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
   const section = page.locator('section[aria-labelledby="meta-routing-title"]');
@@ -120,8 +187,7 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
   await expect(section.getByText(formatList([t("role.escalation"), t("role.marketing")], locale), { exact: true })).toBeVisible();
   await expect(section.getByText(t("revoked"), { exact: true })).toBeVisible();
   await expect(section.getByText(t("mode.SIMULATED"), { exact: true })).toBeVisible();
-  await expect(paymentReady).toBeVisible();
-  await testInfo.attach("routing-declaration", { body: await captureViewport(page, section.getByText(t("revoked"), { exact: true }), [section.getByText(t("mode.SIMULATED"), { exact: true })]), contentType: "image/png" });
+  await testInfo.attach("routing-declaration", { body: await captureViewport(page, section.getByText(t("revoked"), { exact: true }), [section.getByText(t("mode.SIMULATED"), { exact: true })], { ready }), contentType: "image/png" });
   async function open() {
     await page.goto("/app?view=automation");
     await expect(page.locator('[data-application-ready="true"]')).toBeVisible();

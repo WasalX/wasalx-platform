@@ -1,6 +1,6 @@
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import {expect,type ConsoleMessage,type Page,type TestInfo} from '@playwright/test';
-import {installEmptyMetaPaymentDiagnostics,installMetaRoutingReadFixture} from './meta-routing.fixture';
+import {installMetaRoutingCaptureReads,installMetaRoutingReadFixture,metaRoutingReadResult} from './meta-routing.fixture';
 import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
@@ -48,7 +48,7 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
     return route.continue();
   });
   await installMetaRoutingReadFixture(page);
-  const paymentReady=await installEmptyMetaPaymentDiagnostics(page,id,copy);
+  const ready=[...await installMetaRoutingCaptureReads(page,id,copy),metaRoutingReadResult(page,copy)];
   const detail=page.getByRole('dialog',{name:copy['tenant.connection.detailsLabel'],exact:true});
   const open=async()=>{await page.goto(`/app?view=connections&connection=${id}`,{waitUntil:"commit"});await expect(page.locator('[data-application-ready="true"]')).toBeVisible();return detail.locator(`section[aria-labelledby="number-release-${id}"]`);};
   let section=await open();const act=()=>section.getByRole('button',{name:t('action'),exact:true}),refresh=()=>section.getByRole('button',{name:t('refresh'),exact:true});
@@ -66,8 +66,7 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
   };
   await retiredAccess();
   if(['tenant_owner','tenant_admin'].includes(role))await expect(section.getByText(t('disconnectPending'),{exact:true})).toBeVisible();
-  await expect(paymentReady).toBeVisible();
-  await info.attach('retired-meta-saved-history',{body:await captureViewport(page,detail.locator(`section[aria-labelledby="saved-access-${id}"]`).getByText(copy['tenant.metaActivation.completed'],{exact:true})),contentType:'image/png'});
+  await info.attach('retired-meta-saved-history',{body:await captureViewport(page,detail.locator(`section[aria-labelledby="saved-access-${id}"]`).getByText(copy['tenant.metaActivation.completed'],{exact:true}),[],{ready}),contentType:'image/png'});
   if(!['tenant_owner','tenant_admin'].includes(role)){await expect(section).toHaveCount(0);expect(writes).toEqual([]);return;}
   await expect(act()).toBeDisabled();view={...view,disconnectOperationId:operationId};await refresh().click();await expect(act()).toBeEnabled();
   await expect(section.getByRole('heading',{name:t('title'),exact:true})).toBeInViewport();
