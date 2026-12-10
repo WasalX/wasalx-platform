@@ -2005,7 +2005,7 @@ function MetaOfficialGroups({
       subjectInput.current?.focus();
       return;
     }
-    if (!capability?.eligible || !canConfigure) return;
+    if (!capability?.eligible || !canConfigure || !subject.trim()) return;
     setShowSubjectError(false);
     setCreating(true);
     setCreateError(null);

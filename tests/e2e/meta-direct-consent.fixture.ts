@@ -180,7 +180,7 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   const oldAborted = page.waitForEvent("requestfailed", { predicate: request => request === oldRequest });
   await sync.click();
   expect((await oldAborted).failure()?.errorText).toBe("net::ERR_ABORTED");
-  const subject = details.getByLabel(t("tenant.connection.officialGroups.subject"), { exact: true });
+  const subject = details.getByRole("textbox", { name: t("tenant.connection.officialGroups.subject"), exact: true });
   await expect(subject).toBeVisible();
   releaseOldCapability!();
   await expect.poll(() => oldCapabilitySettled).toBe(true);

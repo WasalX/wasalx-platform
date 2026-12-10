@@ -355,11 +355,11 @@ test("operator records three explicit local reviews and independently selected m
   );
   await expect(kind).toHaveValue("");
   await expect(kindError).toHaveCount(0);
-  const review = x
+  const reviewButton = x
     .dialog()
     .getByRole("button", { name: text("review"), exact: true });
-  await expect(review).toBeEnabled();
-  await review.click();
+  await expect(reviewButton).toBeEnabled();
+  await reviewButton.click();
   await expect(kindError).toHaveText(text("reviewKindRequired"));
   await expect(kindError).toBeVisible();
   expect(
