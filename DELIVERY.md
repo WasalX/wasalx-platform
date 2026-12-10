@@ -103,6 +103,8 @@ CI preserves applied service migrations and checks that new SQL migration number
 
 WasalX uses GitHub-hosted runners. [CI](.github/workflows/ci.yml) supersedes older runs for the same PR or older dispatches on the same non-main ref. PR jobs and non-main CI dispatches share repository concurrency slots, with four `checks` legs allowed per PR. Main dispatches, merge groups, scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
 
+Dispatch cache seeding, nightly install, control-plane restore and DEV deployment recording from `main`. Nightly install also runs on RC tag pushes, and affected PRs still run the restore rehearsal. The deploy recorder accepts staging and production records from the matching release tag through the shared PR control pool. The [hosted concurrency guard](tests/hosted-ci.test.mjs) checks admission for every manually triggered workflow.
+
 While unmapped failures on `main` remain open on the project board, a PR that changes browser-tested surfaces is armed only after a GO and a green Tier 3 dispatch of [`ci.yml`](.github/workflows/ci.yml) on its exact head.
 
 ## Test policy

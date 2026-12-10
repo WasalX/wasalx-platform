@@ -31,7 +31,14 @@ concurrency:
 
 jobs:
   record:
-    if: ${{ !inputs.dev_receipt_id && !inputs.dev_receipt }}
+    if: >-
+      !inputs.dev_receipt_id && !inputs.dev_receipt &&
+      ((github.ref == 'refs/heads/main' && inputs.environment == 'dev') ||
+      (github.ref_type == 'tag' && github.ref_name == inputs.ref &&
+      (inputs.environment == 'stg' || inputs.environment == 'prod')))
+    concurrency:
+      group: ${{ github.ref_type == 'tag' && 'wasalx-pr-control' || format('non-pr-deploy-record-{0}', github.run_id) }}
+      queue: max
     environment: ${{ inputs.environment }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -81,7 +88,7 @@ jobs:
             "$DEPLOY_REF" "$DEPLOY_ENVIRONMENT" "$commit" "$digests" >> "$GITHUB_STEP_SUMMARY"
 
   record-dev-receipt:
-    if: ${{ inputs.dev_receipt_id || inputs.dev_receipt }}
+    if: ${{ github.ref == 'refs/heads/main' && inputs.environment == 'dev' && (inputs.dev_receipt_id || inputs.dev_receipt) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {actions: read, contents: read, deployments: write}
