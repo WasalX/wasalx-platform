@@ -14,6 +14,7 @@ import type {
   MetaSignupStartResponse,
   MetaSignupVariant,
 } from "../lib/meta-signup-contract";
+import { isMetaSignupAttemptOpen } from "../lib/meta-signup-contract";
 import { launchMetaSignup, loadMetaSignupSdk } from "../lib/meta-signup-sdk";
 import { metaSignupNameProblem } from "../packages/core/src/operator-field-rules.ts";
 import { localizedUiError } from "../lib/ui-error";
@@ -332,8 +333,15 @@ function MetaSignupSession({
       ]);
       if (controller.signal.aborted) return;
       setCapability(cap);
-      // An earlier attempt still open keeps its own status view, so the step stays as it is.
-      guidedAvailability?.(cap.enabled ? true : resumed.attempt ? null : false);
+      // An earlier attempt that is still open (not completed, cancelled, expired or failed) keeps its own
+      // status view, so the step stays as it is; after a completed attempt the step leads with the limit.
+      guidedAvailability?.(
+        cap.enabled
+          ? true
+          : isMetaSignupAttemptOpen(resumed.attempt)
+            ? null
+            : false,
+      );
       availabilityReported = true;
       accept(resumed.attempt);
       setLoading(false);
@@ -755,7 +763,7 @@ function MetaSignupSession({
     !loading &&
     capability &&
     !capability.enabled &&
-    !attempt
+    !isMetaSignupAttemptOpen(attempt)
   ) {
     // Guided setup is off for this workspace: state that first and make manual setup the one primary action.
     return (

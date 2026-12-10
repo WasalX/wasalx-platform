@@ -57,6 +57,42 @@ export function registerMetaSignupUnavailableJourneys(
     return dialog;
   }
 
+  // An earlier guided attempt that can still move (open): it keeps step 2's normal view.
+  const openAttempt: MetaSignupAttemptView = {
+    purpose: "NEW_NUMBER",
+    attemptId: "44000000-0000-4000-8000-000000001500",
+    connectionId: "45000000-0000-4000-8000-000000001500",
+    revision: 4,
+    status: "SELECTION_REQUIRED",
+    nextAction: "SELECT_NUMBER",
+    selectionRevision: 1,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    canCancel: true,
+    canStartAgain: false,
+    choices: [
+      {
+        choiceId: "46000000-0000-4000-8000-000000001500",
+        businessName: "Synthetic Company",
+        accountName: "Customer service",
+        displayPhoneNumber: "12025550143",
+        mode: "STANDARD",
+        numberState: "REGISTRATION_REQUIRED",
+        selectable: true,
+      },
+    ],
+    readiness: {
+      authorization: "VERIFIED",
+      number: "PENDING",
+      subscription: "PENDING",
+      messaging: "UNKNOWN",
+      payment: {
+        requestedPayer: "CUSTOMER",
+        status: "MANAGED_IN_META",
+        paymentMethodVerified: false,
+      },
+    },
+  };
+
   for (const theme of ["dark", "light"] as const) {
     test(
       metaSignupUnavailableCaptureTitle(theme),
@@ -259,40 +295,6 @@ export function registerMetaSignupUnavailableJourneys(
   }) => {
     // An earlier guided attempt still open keeps step 2's normal view and its status and actions,
     // even though guided setup is now off; a capability read that fails also leaves the step unchanged.
-    const openAttempt: MetaSignupAttemptView = {
-      purpose: "NEW_NUMBER",
-      attemptId: "44000000-0000-4000-8000-000000001500",
-      connectionId: "45000000-0000-4000-8000-000000001500",
-      revision: 4,
-      status: "SELECTION_REQUIRED",
-      nextAction: "SELECT_NUMBER",
-      selectionRevision: 1,
-      expiresAt: "2099-01-01T00:00:00.000Z",
-      canCancel: true,
-      canStartAgain: false,
-      choices: [
-        {
-          choiceId: "46000000-0000-4000-8000-000000001500",
-          businessName: "Synthetic Company",
-          accountName: "Customer service",
-          displayPhoneNumber: "12025550143",
-          mode: "STANDARD",
-          numberState: "REGISTRATION_REQUIRED",
-          selectable: true,
-        },
-      ],
-      readiness: {
-        authorization: "VERIFIED",
-        number: "PENDING",
-        subscription: "PENDING",
-        messaging: "UNKNOWN",
-        payment: {
-          requestedPayer: "CUSTOMER",
-          status: "MANAGED_IN_META",
-          paymentMethodVerified: false,
-        },
-      },
-    };
     let attempt: MetaSignupAttemptView | null = openAttempt;
     let capabilityFails = false;
     await page.route("**/api/connections/meta/signup/**", async (route) => {
@@ -388,5 +390,90 @@ export function registerMetaSignupUnavailableJourneys(
     await expect(purposeQuestion).toBeVisible();
     await expect(stepCounter).toHaveCount(0);
     await expect(limitTitle).toHaveCount(0);
+  });
+
+  test("Administrator sees manual setup first after a completed attempt when guided setup is unavailable", async ({
+    page,
+  }) => {
+    // A completed earlier attempt cannot move any more, so with guided setup off step 2 leads with the limit,
+    // the same as with no attempt; its finished status and "View connection" action do not come back.
+    const completedAttempt: MetaSignupAttemptView = {
+      ...openAttempt,
+      revision: 6,
+      status: "COMPLETED",
+      nextAction: "DONE",
+      expiresAt: "2026-01-01T00:00:00.000Z",
+      canCancel: false,
+      canStartAgain: true,
+      choices: [],
+      readiness: {
+        ...openAttempt.readiness,
+        number: "REGISTERED",
+        subscription: "CONFIRMED",
+        messaging: "AVAILABLE",
+      },
+    };
+    await page.route("**/api/connections/meta/signup/**", async (route) => {
+      const path = new URL(route.request().url()).pathname.split(
+        "/signup/",
+      )[1]!;
+      if (route.request().method() !== "GET")
+        throw new Error(`Unexpected signup write: ${path}`);
+      await route.fulfill({
+        json:
+          path === "capabilities"
+            ? {
+                enabled: false,
+                unavailableReason: "META_SIGNUP_NOT_CONFIGURED",
+                payerModes: ["CUSTOMER"],
+              }
+            : path === "attempts"
+              ? { attempt: completedAttempt }
+              : completedAttempt,
+      });
+    });
+    await open(page, "connections");
+
+    const dialog = await startMetaSetup(page);
+    await expect(
+      dialog.getByRole("heading", {
+        name: t("tenant.metaSignup.guidedUnavailable.title"),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      dialog
+        .getByRole("status")
+        .filter({ hasText: t("tenant.metaSignup.guidedUnavailable.body") }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", {
+        name: t("tenant.metaSignup.guidedUnavailable.manual"),
+        exact: true,
+      }),
+    ).toHaveClass(/\bprimary\b/u);
+    await expect(dialog.getByText(counter, { exact: true })).toBeVisible();
+    await expect(
+      dialog.getByText(t("tenant.metaSignup.addAccess.purposeLabel"), {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", {
+        name: t("tenant.metaSignup.manual"),
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByText(t("tenant.metaSignup.status.COMPLETED"), {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", {
+        name: t("tenant.metaSignup.view"),
+        exact: true,
+      }),
+    ).toHaveCount(0);
   });
 }

@@ -24,6 +24,27 @@ export type MetaSignupStatus =
   | "FAILED"
   | "CANCELLED"
   | "EXPIRED";
+// Every status is classed here, so a new status cannot be added without deciding it.
+// An attempt is open while it can still move: any status other than COMPLETED, CANCELLED, EXPIRED and FAILED.
+const metaSignupOpenStatus: Readonly<Record<MetaSignupStatus, boolean>> = {
+  AWAITING_AUTHORIZATION: true,
+  EXCHANGING: true,
+  OUTCOME_UNKNOWN: true,
+  SELECTION_REQUIRED: true,
+  NUMBER_REQUIRED: true,
+  ACTION_REQUIRED: true,
+  PROVISIONING: true,
+  COMPLETED: false,
+  FAILED: false,
+  CANCELLED: false,
+  EXPIRED: false,
+};
+/** Whether a signup attempt is still open: not completed, cancelled, expired or failed. */
+export function isMetaSignupAttemptOpen(
+  attempt: { status: MetaSignupStatus } | null | undefined,
+): boolean {
+  return attempt ? metaSignupOpenStatus[attempt.status] : false;
+}
 export type MetaSignupNextAction =
   | "AUTHORIZE"
   | "SELECT_NUMBER"
