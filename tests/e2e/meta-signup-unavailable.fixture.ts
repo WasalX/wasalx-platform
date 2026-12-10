@@ -476,4 +476,165 @@ export function registerMetaSignupUnavailableJourneys(
       }),
     ).toHaveCount(0);
   });
+
+  // Guided setup off, with an earlier attempt that changes while step 2 is open. Reads return the current
+  // attempt; the only write allowed is cancelling it, which returns the cancelled attempt.
+  async function mockSessionAttempt(
+    page: Page,
+    attempt: () => MetaSignupAttemptView,
+    cancelled?: () => MetaSignupAttemptView,
+  ) {
+    const cancels: unknown[] = [];
+    await page.route("**/api/connections/meta/signup/**", async (route) => {
+      const path = new URL(route.request().url()).pathname.split(
+        "/signup/",
+      )[1]!;
+      if (route.request().method() !== "GET") {
+        if (!cancelled || path !== `attempts/${openAttempt.attemptId}/cancel`)
+          throw new Error(`Unexpected signup write: ${path}`);
+        cancels.push(route.request().postDataJSON());
+        return route.fulfill({ json: cancelled() });
+      }
+      await route.fulfill({
+        json:
+          path === "capabilities"
+            ? {
+                enabled: false,
+                unavailableReason: "META_SIGNUP_NOT_CONFIGURED",
+                payerModes: ["CUSTOMER"],
+              }
+            : path === "attempts"
+              ? { attempt: attempt() }
+              : attempt(),
+      });
+    });
+    return cancels;
+  }
+
+  test("Administrator sees manual setup first after cancelling an open attempt when guided setup is unavailable", async ({
+    page,
+  }) => {
+    // The open attempt ends without success while step 2 is open, so the step now leads with the limit:
+    // heading first, no purpose question, the 2/3 counter, and focus on the limit heading that replaced Cancel.
+    let attempt = openAttempt;
+    const cancels = await mockSessionAttempt(
+      page,
+      () => attempt,
+      () =>
+        (attempt = {
+          ...openAttempt,
+          revision: openAttempt.revision + 1,
+          status: "CANCELLED",
+          nextAction: "START_AGAIN",
+          canCancel: false,
+          canStartAgain: true,
+          choices: [],
+        }),
+    );
+    await open(page, "connections");
+    const dialog = await startMetaSetup(page);
+    await expect(
+      dialog.getByText(t("tenant.metaSignup.status.SELECTION_REQUIRED"), {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await dialog
+      .getByRole("button", {
+        name: t("tenant.metaSignup.cancel"),
+        exact: true,
+      })
+      .click();
+    const limitTitle = dialog.getByRole("heading", {
+      name: t("tenant.metaSignup.guidedUnavailable.title"),
+      exact: true,
+    });
+    await expect(dialog.getByText(counter, { exact: true })).toBeVisible();
+    expect(cancels).toEqual([{ expectedRevision: openAttempt.revision }]);
+    await expect(
+      dialog.getByText(t("tenant.metaSignup.addAccess.purposeLabel"), {
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByRole("heading", {
+        name: t("tenant.metaSignup.title"),
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    // Cancel is gone, so focus moves to the limit heading that replaced it.
+    await expect(limitTitle).toBeFocused();
+    await expect(
+      dialog.getByRole("button", {
+        name: t("tenant.metaSignup.guidedUnavailable.manual"),
+        exact: true,
+      }),
+    ).toHaveClass(/\bprimary\b/u);
+  });
+
+  test("Administrator keeps a guided attempt's result when it completes while guided setup is unavailable", async ({
+    page,
+  }) => {
+    // An open attempt that completes while step 2 is open keeps its result, never the limit view.
+    let attempt: MetaSignupAttemptView = {
+      ...openAttempt,
+      revision: openAttempt.revision + 1,
+      status: "OUTCOME_UNKNOWN",
+      nextAction: "REVIEW_OUTCOME",
+      reasonCode: "META_SIGNUP_EXCHANGE_UNKNOWN",
+      canCancel: false,
+      canStartAgain: true,
+      choices: [],
+    };
+    await mockSessionAttempt(page, () => attempt);
+    await open(page, "connections");
+    const dialog = await startMetaSetup(page);
+    await expect(
+      dialog.getByText(t("tenant.metaSignup.status.OUTCOME_UNKNOWN"), {
+        exact: true,
+      }),
+    ).toBeVisible();
+    attempt = {
+      ...attempt,
+      revision: attempt.revision + 1,
+      status: "COMPLETED",
+      nextAction: "DONE",
+      reasonCode: undefined,
+      readiness: {
+        ...attempt.readiness,
+        number: "REGISTERED",
+        subscription: "CONFIRMED",
+        messaging: "AVAILABLE",
+      },
+    };
+    await dialog
+      .getByRole("button", {
+        name: t("tenant.metaSignup.refresh"),
+        exact: true,
+      })
+      .click();
+    await expect(
+      dialog.getByText(t("tenant.metaSignup.status.COMPLETED"), {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", {
+        name: t("tenant.metaSignup.view"),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", {
+        name: t("tenant.metaSignup.title"),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", {
+        name: t("tenant.metaSignup.guidedUnavailable.title"),
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(dialog.getByText(counter, { exact: true })).toHaveCount(0);
+  });
 }
