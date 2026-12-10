@@ -1,8 +1,9 @@
-import { defineConfig } from "@playwright/test";
+import { chromium, defineConfig } from "@playwright/test";
 import { resolve } from "node:path";
-import { storybookBrowserLaunchTimeoutMs } from "./tests/helpers/storybook-browser-launch.mjs";
 
 const browserPath = process.env.WASALX_VISUAL_BROWSER_PATH;
+// Full Chromium worker startup plus runner overhead peaked at 3.481 s in 16 hosted runs.
+const fullChromiumLaunchTimeoutMs = 5_000;
 
 export default defineConfig({
   testDir: "./tests/visual",
@@ -24,7 +25,7 @@ export default defineConfig({
     headless: true,
     launchOptions: {
       ...(browserPath ? { executablePath: browserPath } : {}),
-      timeout: storybookBrowserLaunchTimeoutMs,
+      ...(browserPath === chromium.executablePath() ? { timeout: fullChromiumLaunchTimeoutMs } : {}),
     },
     locale: "en-US",
     screenshot: "only-on-failure",

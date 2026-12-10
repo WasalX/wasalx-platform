@@ -2,15 +2,15 @@
 import { axeOnReady } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
-import { chromium, expect } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
-import { syntheticBrowserLaunchOptions } from "./helpers/storybook-browser-launch.mjs";
+import { launchSyntheticBrowser } from "./helpers/storybook-browser-launch.mjs";
 
 const base = process.env.WASALX_STORYBOOK_URL ?? "http://127.0.0.1:6227";
 const output = process.env.WASALX_SYNTHETIC_UI_OUTPUT ?? "output/playwright/inbox";
 await mkdir(output, { recursive: true });
-const browser = await chromium.launch(syntheticBrowserLaunchOptions());
+const browser = await launchSyntheticBrowser("privacy");
 const trace = syntheticBrowserTrace(browser, base, output);
 try {
   for (const [locale, width] of [["en", 1440], ["ar", 390]]) {

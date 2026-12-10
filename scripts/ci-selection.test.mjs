@@ -588,6 +588,7 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     ],
     "tests/helpers/public-browser-trace.py": ["application-e2e", "storybook"],
     "tests/helpers/quality-workflow-fixture.mjs": [],
+    "tests/helpers/storybook-browser-launch.mjs": ["storybook"],
     "tests/helpers/synthetic-browser-trace.mjs": ["storybook"],
     "tests/helpers/tenant-portal-source.mjs": [],
   };

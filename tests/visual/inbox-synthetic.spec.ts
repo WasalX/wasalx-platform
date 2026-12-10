@@ -4,7 +4,6 @@ import { test } from "@playwright/test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
-import { storybookBrowserLaunchTimeoutMs, syntheticBrowserLaunchTimeoutEnv } from "../helpers/storybook-browser-launch.mjs";
 
 const repository = fileURLToPath(new URL("../../", import.meta.url));
 // Upper bounds from ten hosted merge-queue runs: https://github.com/WasalX/wasalx-platform/pull/1216
@@ -31,7 +30,6 @@ for (const { surface, script, observedSeconds } of journeys) {
           ...process.env,
           WASALX_STORYBOOK_URL: baseURL,
           WASALX_SYNTHETIC_UI_OUTPUT: `output/playwright/inbox/synthetic/${surface}`,
-          [syntheticBrowserLaunchTimeoutEnv]: String(Math.min(childBudgetMs, storybookBrowserLaunchTimeoutMs)),
         },
       });
       let deadlineReached = false;

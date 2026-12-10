@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
+import { performance } from "node:perf_hooks";
 import test from "node:test";
+import { chromium } from "@playwright/test";
 import { sourceText } from "./helpers/css-source.mjs";
-import { storybookBrowserLaunchTimeoutMs, syntheticBrowserLaunchOptions, syntheticBrowserLaunchTimeoutEnv } from "./helpers/storybook-browser-launch.mjs";
+import { launchSyntheticBrowser } from "./helpers/storybook-browser-launch.mjs";
 import ts from "typescript";
 import { parse } from "yaml";
 
@@ -391,16 +393,57 @@ test("visual gate reports browser absence truthfully and can fail closed", async
 });
 
 
-test("synthetic journeys enforce the Chromium startup cap", () => {
-  assert.equal(syntheticBrowserLaunchOptions({}).timeout, storybookBrowserLaunchTimeoutMs);
-  const executablePath = "chromium-fixture";
-  assert.deepEqual(syntheticBrowserLaunchOptions({
-    WASALX_VISUAL_BROWSER_PATH: executablePath,
-    [syntheticBrowserLaunchTimeoutEnv]: "1000",
-  }), { executablePath, headless: true, timeout: 1_000 });
-  for (const value of ["0", "unlimited", String(storybookBrowserLaunchTimeoutMs + 1)]) {
-    assert.throws(() => syntheticBrowserLaunchOptions({ [syntheticBrowserLaunchTimeoutEnv]: value }),
-      /must be a positive integer within the Chromium launch budget/u);
+test("synthetic journeys record actual startup in each executable mode", async (t) => {
+  let now = 100;
+  t.mock.method(performance, "now", () => now);
+  const browser = {};
+  const launch = t.mock.method(chromium, "launch", async () => {
+    now += 42.5;
+    return browser;
+  });
+  const log = t.mock.method(console, "log", () => {});
+  for (const [executablePath, mode] of [
+    [chromium.executablePath(), "full-chromium"],
+    ["chromium-fixture", "other-executable"],
+    ["", "bundled-headless"],
+  ]) {
+    assert.equal(await launchSyntheticBrowser("inbox", executablePath), browser);
+    assert.deepEqual(launch.mock.calls.at(-1).arguments, [
+      { headless: true, ...(executablePath ? { executablePath } : {}) },
+    ]);
+    assert.deepEqual(JSON.parse(log.mock.calls.at(-1).arguments[0]), {
+      event: "storybook-browser-launch",
+      journey: "inbox",
+      mode,
+      durationMs: 43,
+    });
+  }
+});
+
+test("managed startup caps apply only to the measured full Chromium executable", async (t) => {
+  for (const [config, env, fallbackChannel] of [
+    ["playwright.identity.config.ts", "WASALX_AUTH_TEST_BROWSER_PATH", "chrome"],
+    ["playwright.storybook.config.ts", "WASALX_VISUAL_BROWSER_PATH", undefined],
+  ]) {
+    const previous = process.env[env];
+    t.after(() => {
+      if (previous === undefined) delete process.env[env];
+      else process.env[env] = previous;
+    });
+
+    const executablePath = chromium.executablePath();
+    process.env[env] = executablePath;
+    const measured = (await import(new URL(`${config}?mode=full`, root))).default.use;
+    assert.deepEqual(measured.launchOptions, { executablePath, timeout: 5_000 });
+
+    process.env[env] = "chromium-fixture";
+    const other = (await import(new URL(`${config}?mode=other`, root))).default.use;
+    assert.deepEqual(other.launchOptions, { executablePath: "chromium-fixture" });
+
+    delete process.env[env];
+    const fallback = (await import(new URL(`${config}?mode=fallback`, root))).default.use;
+    assert.deepEqual(fallback.launchOptions, {});
+    assert.equal(fallback.channel, fallbackChannel);
   }
 });
 
