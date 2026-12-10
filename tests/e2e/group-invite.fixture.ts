@@ -112,11 +112,11 @@ export function registerGroupInviteJourneys(
   inviteTest.describe("Managed groups invite links", () => {
     if (role === "tenant_owner") {
       // Owner shard 3/3 runs the tablet project in both locales.
+      inviteTest.describe.configure({ timeout: 12_000 });
       inviteTest(
         "owner gets, copies, reconciles and clears a managed group invite",
         { tag: ["@tablet", "@tablet-only"] },
         async ({ invitePage: page }) => {
-          inviteTest.setTimeout(30_000);
           await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
           const requests = await observeInviteRequests(page);
           const eligible = { supported: true, eligible: true };

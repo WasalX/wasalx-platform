@@ -493,9 +493,16 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
           "Invalid job overhead for " + leg);
         return overheadMs + [...counts].reduce((total, [key, group]) => {
           const observations = groups[key];
-          const [measuredCount, durationMs] = observations?.[index] ?? [0, 0];
-          assert(observations === undefined || (observations.length === samples.length && observations[index]),
+          if (observations === undefined) {
+            // A new spec has no measured cases. Its declared Playwright timeouts bound its workload.
+            return total + group.reduce((sum, { timeoutMs }) => {
+              assert(Number.isSafeInteger(timeoutMs) && timeoutMs > 0, "Missing finite case timeout for " + key);
+              return sum + timeoutMs;
+            }, 0);
+          }
+          assert(observations.length === samples.length && observations[index],
             "Missing timing for " + key);
+          const [measuredCount, durationMs] = observations[index];
           assert([measuredCount, durationMs].every(value => Number.isSafeInteger(value) && value >= 0),
             "Invalid timing for " + key);
           return total + durationMs + Math.max(0, group.length - measuredCount) * timing.unmeasured_case_ms;
