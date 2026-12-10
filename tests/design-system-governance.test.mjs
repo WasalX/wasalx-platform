@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, matchesGlob, posix } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
 import { parse } from "yaml";
@@ -357,28 +360,102 @@ test("Storybook fails accessibility violations and exposes theme exploration", a
 
 // #1497: Storybook builds the stories with no Next runtime (the isolated Vite config above), so no module a story reaches
 // may import a Next module. This is why the router-bound boundary helpers live in app/boundary-router.ts.
-test("no module a story reaches imports a Next module", async () => {
-  const stories = (await readdir(new URL("app/design-system/", root))).filter((file) => /\.stories\.tsx?$/u.test(file)).map((file) => `app/design-system/${file}`);
-  const exists = (path) => readFile(new URL(path, root)).then(() => true, () => false);
+const scriptExtensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+// Vite resolves a TypeScript-style specifier such as ./x.js to ./x.ts when the importer is TypeScript.
+const typeScriptExtensions = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
+
+// Walks every module Storybook loads under base: the stories matching the globs in .storybook/main.ts and the preview and
+// manager modules. It returns each Next import, and each relative import that resolves to no file, as a problem.
+async function storybookNextImportProblems(base) {
+  const exists = (path) => stat(new URL(path, base)).then((entry) => entry.isFile(), () => false);
+  const main = await readFile(new URL(".storybook/main.ts", base), "utf8");
+  const globs = [...(main.match(/stories:\s*\[([^\]]*)\]/u)?.[1] ?? "").matchAll(/["']([^"']+)["']/gu)].map(([, pattern]) => posix.normalize(posix.join(".storybook", pattern)));
+  assert.ok(globs.length > 0, ".storybook/main.ts lists its stories");
+  const roots = (await readdir(new URL(".storybook/", base))).filter((file) => /^(?:preview|manager)\.[cm]?[jt]sx?$/u.test(file)).map((file) => `.storybook/${file}`);
+  for (const glob of globs) {
+    const segments = glob.split("/");
+    const directory = segments.slice(0, segments.findIndex((segment) => /[*?[\]{}()!+@]/u.test(segment))).join("/");
+    for (const file of await readdir(new URL(`${directory}/`, base), { recursive: true })) {
+      const path = `${directory}/${file.replaceAll("\\", "/")}`;
+      if (matchesGlob(path, glob)) roots.push(path);
+    }
+  }
+  const problems = [];
   const seen = new Set();
-  const queue = [...stories];
+  const queue = [...roots];
   while (queue.length) {
     const path = queue.shift();
     if (seen.has(path)) continue;
     seen.add(path);
-    for (const { fileName } of ts.preProcessFile(await readFile(new URL(path, root), "utf8"), true, true).importedFiles) {
-      assert.doesNotMatch(fileName, /^next(?:\/|$)/u, `${path} imports ${fileName}, which Storybook cannot resolve`);
+    for (const { fileName } of ts.preProcessFile(await readFile(new URL(path, base), "utf8"), true, true).importedFiles) {
+      if (/^next(?:\/|$)/u.test(fileName)) problems.push(`${path} imports ${fileName}, which Storybook cannot resolve`);
       if (!fileName.startsWith(".")) continue;
-      const base = new URL(fileName, new URL(path, root)).href.slice(root.href.length);
-      for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
-        if (/\.(?:[cm]?js|tsx?)$/u.test(candidate) && (await exists(candidate))) {
-          queue.push(candidate);
+      const target = posix.normalize(posix.join(posix.dirname(path), fileName.replace(/[?#].*$/u, "")));
+      const extension = posix.extname(target);
+      const candidates = scriptExtensions.includes(extension)
+        ? [target, ...(typeScriptExtensions[extension] ?? []).map((typeScript) => target.slice(0, -extension.length) + typeScript)]
+        : [...scriptExtensions.map((script) => target + script), ...scriptExtensions.map((script) => `${target}/index${script}`)];
+      let resolved;
+      for (const candidate of candidates) {
+        if (await exists(candidate)) {
+          resolved = candidate;
           break;
         }
       }
+      if (resolved) queue.push(resolved);
+      // A non-script asset such as a stylesheet is not walked, but it must exist too.
+      else if (scriptExtensions.includes(extension) || !extension || !(await exists(target))) problems.push(`${path} imports ${fileName}, which resolves to no file`);
     }
   }
+  return { roots, seen, problems };
+}
+
+test("no module a story reaches imports a Next module", async () => {
+  const { roots, seen, problems } = await storybookNextImportProblems(root);
+  assert.deepEqual(problems, []);
+  assert.ok(roots.includes(".storybook/preview.tsx"), "the walk starts from the preview, which Storybook loads with every story");
   assert.ok(seen.has("app/platform/PlatformConsole.tsx") && seen.has("app/boundary-preferences.ts"), "the walk follows relative imports");
+});
+
+test("the story-import check finds every module Storybook loads and resolves imports as Vite does", async (t) => {
+  const storybook = {
+    ".storybook/main.ts": 'export default { stories: ["../app/design-system/**/*.stories.@(ts|tsx)"] };\n',
+    ".storybook/preview.tsx": 'import "../app/design-system/tokens.css";\nexport default {};\n',
+    "app/design-system/tokens.css": "",
+  };
+  const check = async (files) => {
+    const directory = await mkdtemp(join(tmpdir(), "wasalx-story-imports-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    for (const [path, text] of Object.entries({ ...storybook, ...files })) {
+      await mkdir(dirname(join(directory, path)), { recursive: true });
+      await writeFile(join(directory, path), text);
+    }
+    return (await storybookNextImportProblems(pathToFileURL(`${directory}/`))).problems;
+  };
+  assert.deepEqual(await check({ "app/design-system/Probe.stories.tsx": 'export * from "../probe.ts";\n', "app/probe.ts": "export const probe = 1;\n" }), [], "a clean tree passes");
+  assert.deepEqual(
+    await check({ "app/design-system/nested/Probe.stories.tsx": 'import Link from "next/link";\nexport default { component: Link };\n' }),
+    ["app/design-system/nested/Probe.stories.tsx imports next/link, which Storybook cannot resolve"],
+    "a story in a subfolder",
+  );
+  assert.deepEqual(
+    await check({ "app/design-system/Probe.stories.tsx": 'export * from "../probe.js";\n', "app/probe.ts": 'export { default as Link } from "next/link";\n' }),
+    ["app/probe.ts imports next/link, which Storybook cannot resolve"],
+    "a .js specifier for a .ts module",
+  );
+  assert.deepEqual(
+    await check({ ".storybook/preview.tsx": 'import { usePathname } from "next/navigation";\nexport default { usePathname };\n' }),
+    [".storybook/preview.tsx imports next/navigation, which Storybook cannot resolve"],
+    "the preview",
+  );
+  assert.deepEqual(
+    await check({ "app/design-system/Probe.stories.tsx": 'export * from "../missing.js";\nimport "./missing.css";\n' }),
+    [
+      "app/design-system/Probe.stories.tsx imports ../missing.js, which resolves to no file",
+      "app/design-system/Probe.stories.tsx imports ./missing.css, which resolves to no file",
+    ],
+    "an unresolved relative import fails instead of being skipped",
+  );
 });
 
 test("stories cover every governed interaction and operational state", async () => {
