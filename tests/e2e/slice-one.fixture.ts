@@ -4,6 +4,7 @@ import { languageTag, type Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectNameStartsWithLabel } from "./label-in-name";
+import { expectTouchTarget } from "./ui-regression.fixture";
 
 const capturedAt = "2026-11-28T18:30:00.000-05:00";
 const clockTime = new Date("2026-11-29T00:00:00.000Z");
@@ -29,6 +30,40 @@ export function registerSliceOneJourneys(
   expectFailure: (page: Page, path: string, status: number) => void,
 ) {
   const t = createTranslator(getMessages(locale));
+
+  if (role === "supervisor") {
+    // #1488: the Overview recent-delivery and Cases ticket buttons keep a 44 x 44 px target on a touch phone.
+    test("phone ticket buttons keep 44 px touch targets in both themes", async ({
+      page,
+    }, testInfo) => {
+      test.skip(
+        testInfo.project.name !== "mobile-390",
+        "the 390 px coarse-pointer project owns this check",
+      );
+      await open(page, "overview");
+      expect(
+        await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches),
+      ).toBe(true);
+      for (const theme of ["dark", "light"] as const) {
+        await page.evaluate(
+          (value) => localStorage.setItem("wasalx.theme", value),
+          theme,
+        );
+        for (const view of ["overview", "cases"] as const) {
+          await open(page, view);
+          await expect(page.locator("[data-application-ready]")).toHaveClass(
+            `theme-${theme}`,
+          );
+          const tickets = page.locator("button.ticket").filter({ visible: true });
+          await expect(tickets.first()).toBeVisible();
+          for (const ticket of await tickets.all()) {
+            await ticket.scrollIntoViewIfNeeded();
+            await expectTouchTarget(ticket);
+          }
+        }
+      }
+    });
+  }
 
   if (role === "supervisor" || role === "tenant_admin") {
     test("Cases distinguishes load failure, an empty list, and the last older page", async ({

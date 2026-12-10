@@ -6,7 +6,7 @@ import { getBoundaryMessages } from "../../lib/i18n/messages/boundary.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import styles from "../platform/PlatformBoundary.module.css";
 import { useBoundaryPreferences } from "../boundary-preferences.ts";
-import { useBoundaryRetry } from "../boundary-retry.ts";
+import { useBoundaryRetry } from "../boundary-router.ts";
 
 export default function TenantError({
   reset,

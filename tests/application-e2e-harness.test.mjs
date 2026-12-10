@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { boundedCommand, fixtureStderr } from "./support/bounded-command.mjs";
@@ -370,15 +370,22 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
     assert.match(suite, /import \{ expectAxeClean \} from "\.\.\/helpers\/axe"/u);
     assert.match(suite, /await expectAxeClean\(page\)/u);
   }
-  // The product audit is pinned word for word, so nothing can narrow what it checks:
-  // no other tags, options, rules, include/exclude scope, configure or legacy mode,
-  // no filter on the violations and no softer assertion (#1486). The audit it builds
-  // on adds only the caller's selectors, and expectAxeClean passes none.
+  // Scope (#1486): this guard stops accidental or plain weakening of the axe helpers,
+  // statically here and at runtime in expectAxeClean. At runtime, expectAxeClean
+  // compares the options axe reports it ran with (toolOptions) against these tags and
+  // Label in Name enabled, so withRules, disableRules or a dropped options() fail, and
+  // requires Label in Name in the results. Statically, expectAxeClean is pinned word
+  // for word; axeOnReady's body is pinned and adds only the caller's selectors, of
+  // which expectAxeClean passes none; and AxeBuilder, the axe packages and axeOnReady
+  // appear in tests/helpers only where expected. Deliberate subversion, such as a
+  // computed module name or a rule changed inside axe itself, is a review matter once
+  // #1513 makes ci-gate count tests/helpers as test paths.
   const words = (source) => source.replace(/\s+/gu, " ").trim();
   assert.equal(
     words(axeHelper),
     words(String.raw`import { axeOnReady } from "./browser-readiness.mjs";
       import { expect, type Page } from "@playwright/test";
+
       // WCAG 2.5.3 Label in Name (#1486) is experimental in axe-core 4.12, so these
       // product journeys enable it; options() comes first because it replaces runOnly.
       export async function expectAxeClean(page: Page) {
@@ -388,6 +395,32 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
           .options({ rules: { "label-content-name-mismatch": { enabled: true } } })
           .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
           .analyze();
+        // axe reports the options it ran with as toolOptions; this compares them with the
+        // expected tags and rules, so withRules, disableRules or a dropped options() fail.
+        // A rule changed inside axe itself, such as through axe.configure, does not show
+        // here. The tags are written out again so editing the array above cannot change
+        // this expectation too. Label in Name must also appear in the results, as proof
+        // that it ran.
+        expect(
+          result.toolOptions,
+          "axe must run with the product audit options",
+        ).toEqual({
+          runOnly: {
+            type: "tag",
+            values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
+          },
+          rules: { "label-content-name-mismatch": { enabled: true } },
+          reporter: "v1",
+        });
+        expect(
+          [
+            ...result.passes,
+            ...result.violations,
+            ...result.incomplete,
+            ...result.inapplicable,
+          ].some(({ id }) => id === "label-content-name-mismatch"),
+          "axe must run Label in Name",
+        ).toBe(true);
         expect(
           result.violations.map(({ id, impact, help, nodes }) => ({
             id,
@@ -424,6 +457,31 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
         return audit;
       }`),
   );
+  const helpers = fileURLToPath(new URL("../tests/helpers/", import.meta.url));
+  const axeReferences = {};
+  for (const entry of await readdir(helpers, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const source = await readFile(path, "utf8");
+    const name = relative(helpers, path);
+    for (const [kind, pattern] of [
+      ["builder", /AxeBuilder|["'`]@?axe-core(?:\/[^"'`]*)?["'`]/gu],
+      ["axeOnReady", /\baxeOnReady\b/gu],
+    ]) {
+      const count = source.match(pattern)?.length;
+      if (count) axeReferences[`${name} ${kind}`] = count;
+    }
+  }
+  assert.deepEqual(axeReferences, {
+    "axe.ts axeOnReady": 2,
+    "browser-readiness.mjs axeOnReady": 2,
+    "browser-readiness.mjs builder": 3,
+  });
+  assert.equal(
+    readinessHelper.match(/^import AxeBuilder from "@axe-core\/playwright";$/gmu)?.length,
+    1,
+  );
+  assert.equal(readinessHelper.match(/\bnew AxeBuilder\(\{ page \}\)/gu)?.length, 1);
   assert.match(config, /output[\s\S]*playwright[\s\S]*application/u);
   assert.match(config, new RegExp(
     String.raw`trace:\s*platformUrl && process\.env\.WASALX_E2E_OPERATOR_FAILURE_DIR\s*\?\s*` +
