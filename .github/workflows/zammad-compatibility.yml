@@ -24,7 +24,9 @@ jobs:
       matrix:
         part: [browser, native]
     concurrency:
-      group: ${{ format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: >-
+        ${{ (github.workflow == 'ci' && (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        format('wasalx-pr-app-{0}', fromJSON('[20,21]')[strategy.job-index]) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: &compatibility-timeout 39
@@ -102,7 +104,9 @@ jobs:
 
   source-checks:
     concurrency:
-      group: ${{ format('non-pr-zammad-source-checks-{0}', github.run_id) }}
+      group: >-
+        ${{ (github.workflow == 'ci' && (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        'wasalx-pr-app-18' || format('non-pr-zammad-source-checks-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -131,7 +135,9 @@ jobs:
       matrix:
         part: [upgrade]
     concurrency:
-      group: ${{ format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: >-
+        ${{ (github.workflow == 'ci' && (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        'wasalx-pr-app-18' || format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: *compatibility-timeout

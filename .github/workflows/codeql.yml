@@ -13,6 +13,11 @@ concurrency:
 
 jobs:
   analyze:
+    concurrency:
+      group: >-
+        ${{ (github.workflow == 'ci' && (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        format('wasalx-pr-app-{0}', fromJSON('[7,10,11,12,13]')[strategy.job-index]) || format('non-pr-codeql-{0}-{1}', github.run_id, strategy.job-index) }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     permissions:

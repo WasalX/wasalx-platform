@@ -29,7 +29,7 @@ concurrency:
 jobs:
   nightly-guard:
     if: >-
-      github.repository == 'WasalX/wasalx-platform' &&
+      github.repository == 'WasalX/wasalx-platform' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -115,6 +115,7 @@ jobs:
     needs: nightly-guard
     if: &full-nightly >-
       !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
+      needs.nightly-guard.result == 'success' &&
       github.repository == 'WasalX/wasalx-platform' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
     permissions: {contents: read, packages: read}
@@ -155,8 +156,9 @@ jobs:
     if: >-
       !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
       github.repository == 'WasalX/wasalx-platform' &&
-      (github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch' ||
+      ((github.event_name == 'schedule' && needs.nightly-guard.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      (!inputs.full_nightly || needs.nightly-guard.result == 'success')) ||
       (github.event_name == 'push' && github.ref_type == 'tag'))
     runs-on: ubuntu-24.04
     timeout-minutes: 60

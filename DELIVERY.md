@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r52.
+Follows engineering standard r53.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 
@@ -11,7 +11,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 - Changes in a [critical class](.github/critical-paths.json), including non-dependency `package.json` changes and weakened test coverage, need one independent full-diff review. Routine dependency updates merge on green required CI and `dependency-review`. The reviewer returns all findings together. Fix and test each finding and its class before pushing again.
 - The project App posts the review as `VERDICT: GO <sha>` or `VERDICT: NO_GO <sha>` using the full reviewed head SHA. The base-branch verifier accepts a GO only while the reviewed critical files match the PR head. The same reviewer re-checks fixes after a NO_GO and any changed critical files after a GO. A GO whose first line names the PR's current head from a reviewer listed in `reviewerAccountIds` automatically re-runs that head's failed `ci-gate` job through the [verdict rerun workflow](.github/workflows/verdict-rerun.yml), when no other job in its latest CI run failed. The workflow logs why it skipped any other verdict comment. A GO posted before that run's `ci-gate` job starts needs no rerun, because `ci-gate` reads it when it runs.
 - Re-run the failed `ci-gate` by hand only where the workflow skips or fails: a GO naming an older head whose critical files match the current head, posted after that head's CI finished; a failed rerun API call; or a GO posted after `ci-gate` failed while other jobs in its run were still running. First check that the GO names the head, or an older head with matching critical files, and that no other job failed, then re-run only the `ci-gate` job. When other jobs failed too, fix them instead; their next run runs `ci-gate` again.
-- Enable auto-merge when opening PRs that leave workflows untouched. Required CI enforces listed reviews. For workflow edits, wait for a GO on the current head before enabling auto-merge and switch it off again before a later push. Use the reviewed project GitHub App for agent pushes, PRs, and reruns.
+- Enable auto-merge when opening PRs outside the workflow edit rule and the [browser arming gate](#hosted-runner-queue). Required CI enforces listed reviews. For workflow edits, wait for a GO on the current head before enabling auto-merge and switch it off again before a later push. Use the reviewed project GitHub App for agent pushes, PRs, and reruns.
 
 ## Checks
 
@@ -101,7 +101,11 @@ CI preserves applied service migrations and checks that new SQL migration number
 
 ## Hosted runner queue
 
-WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs for the same PR. PR jobs share repository concurrency slots, with four `checks` legs allowed per PR. Scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
+WasalX uses GitHub-hosted runners. [CI](.github/workflows/ci.yml) supersedes older runs for the same PR or older dispatches on the same non-main ref. PR jobs and non-main CI dispatches share repository concurrency slots, with four `checks` legs allowed per PR. Main dispatches, merge groups, scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
+
+Dispatch cache seeding, nightly install, control-plane restore and DEV deployment recording from `main`. Nightly install also runs on RC tag pushes, and affected PRs still run the restore rehearsal. The deploy recorder accepts staging and production records from the matching release tag through the shared PR control pool. The [hosted concurrency guard](tests/hosted-ci.test.mjs) checks admission for every manually triggered workflow.
+
+While unmapped failures on `main` remain open on the project board, a PR that changes browser-tested surfaces is armed only after a GO and a green Tier 3 dispatch of [`ci.yml`](.github/workflows/ci.yml) on its exact head.
 
 ## Test policy
 

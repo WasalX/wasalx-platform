@@ -20,7 +20,9 @@ concurrency:
 jobs:
   clamav-runtime:
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-clamav' || format('non-pr-clamav-{0}', github.run_id) }}
+      group: >-
+        ${{ (github.event_name == 'pull_request' || (github.workflow == 'ci' && (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'))) &&
+        'wasalx-pr-clamav' || format('non-pr-clamav-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3

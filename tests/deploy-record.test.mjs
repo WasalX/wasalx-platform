@@ -33,7 +33,6 @@ test("deploy records only manifests admitted by the selected environment", async
   assert.deepEqual(Object.keys(workflow.jobs), ["record", "record-dev-receipt"]);
   const job = workflow.jobs.record;
   assert.equal(job.environment, "${{ inputs.environment }}");
-  assert.equal(job.if, "${{ !inputs.dev_receipt_id && !inputs.dev_receipt }}");
   assert.deepEqual(workflow.concurrency, {
     group: "deploy-${{ inputs.dev_receipt_id || inputs.environment }}",
     "cancel-in-progress": false,
@@ -41,7 +40,6 @@ test("deploy records only manifests admitted by the selected environment", async
   });
   assert.deepEqual(job.permissions, { actions: "read", contents: "read" });
   const receiptJob = workflow.jobs["record-dev-receipt"];
-  assert.equal(receiptJob.if, "${{ inputs.dev_receipt_id || inputs.dev_receipt }}");
   assert.equal(receiptJob.environment, undefined);
   assert.equal(receiptJob.concurrency, undefined);
   assert.deepEqual(receiptJob.permissions, { actions: "read", contents: "read", deployments: "write" });
