@@ -889,6 +889,17 @@ jobs:
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
+      - name: Verify every synthetic Keycloak identity screenshot
+        id: journey-captures
+        run: node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" all keycloak-identity
+      - name: Upload verified synthetic Keycloak identity screenshots
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-journey-captures-keycloak-identity
+          path: ${{ steps.journey-captures.outputs.paths }}
+          if-no-files-found: error
+          retention-days: 7
 
   integration-coverage:
     needs: integration

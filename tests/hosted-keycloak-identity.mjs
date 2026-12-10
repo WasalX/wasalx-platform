@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
 import { createSmtpBoundary } from "../scripts/contracts/smtp-simulation-server.mjs";
+import { identityCaptureTitle } from "./e2e/journey-captures.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 
@@ -48,8 +49,8 @@ const callback = createServer((request, response) => {
 const docker = async (...args) => (await execute("docker", args)).stdout.trim();
 
 const originalCaseTitles = new Set([
-  "native en sign-in supports themes, autofill, recovery and MFA",
-  "native ar sign-in supports themes, autofill, recovery and MFA",
+  identityCaptureTitle("en"),
+  identityCaptureTitle("ar"),
   "native sign-in remains usable without appearance JavaScript",
   "native password recovery delivers one reset link and signs in with the new password",
 ]);

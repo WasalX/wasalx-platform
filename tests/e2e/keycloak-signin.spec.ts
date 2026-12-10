@@ -1,9 +1,12 @@
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { parsePrivateMail } from '../../scripts/release/simulation-private-mail.mjs';
 import { requireFixtureFile, requireFixtureInput } from './fixture-prerequisites.mjs';
+import { identityCaptureTitle, journeyCapturePath } from './journey-captures.mjs';
+import { captureViewport } from './viewport-capture';
 
 // Run against an isolated Keycloak realm, using synthetic credentials supplied privately.
 const base = process.env.WASALX_AUTH_TEST_ORIGIN;
@@ -81,8 +84,10 @@ async function verifyForcedColorIcons(page: Page, menus: Locator[], state: strin
   }
 }
 
+const identityCaptureViewports = new Map([[390, 'mobile-390'], [1440, 'desktop']]);
+
 for (const locale of ['en', 'ar']) {
-  test(`native ${locale} sign-in supports themes, autofill, recovery and MFA`, async ({ page }, info) => {
+  test(identityCaptureTitle(locale), async ({ page }, info) => {
     const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
     const actor = fixtures[locale];
     const problems: string[] = [];
@@ -175,7 +180,18 @@ for (const locale of ['en', 'ar']) {
     await expect(page.locator('#password')).toHaveAttribute('type', 'password');
     await page.locator('#password').fill('');
 
-    for (const state of ['signin', 'error', 'recovery', 'otp']) {
+    const username = page.locator('#username');
+    const password = page.locator('#password');
+    const otp = page.locator('#otp');
+    const submit = page.locator('#kc-login');
+    const heading = page.locator('#kc-page-title');
+    const captureSubjects = {
+      signin: [page.locator('#kc-form-login'), heading, username, password, submit],
+      error: [page.locator('[role="alert"]'), heading, username, password, submit],
+      recovery: [page.locator('#kc-reset-password-form'), heading, username],
+      otp: [otp, heading, submit],
+    } as const;
+    for (const state of ['signin', 'error', 'recovery', 'otp'] as const) {
       if (state === 'error') {
         await page.locator('#kc-login').click();
         await expect(page.locator('[role="alert"]')).toBeVisible();
@@ -189,6 +205,8 @@ for (const locale of ['en', 'ar']) {
         await expect(page.locator('#otp')).toBeVisible();
         await expect(page.locator('#kc-attempted-username')).toHaveAttribute('readonly', '');
       }
+      await expect(page.locator('html')).toHaveAttribute('lang', locale);
+      await expect(page.locator('html')).toHaveCSS('direction', locale === 'ar' ? 'rtl' : 'ltr');
       for (const theme of ['light', 'dark']) {
         await setTheme(theme);
         await page.evaluate(() => document.fonts.ready);
@@ -246,7 +264,27 @@ for (const locale of ['en', 'ar']) {
           }
           const violations = (await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations;
           expect(violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
-          await page.screenshot({ path: info.outputPath(`${state}-${theme}-${width}.png`), fullPage: true });
+          const path = info.outputPath(`${state}-${theme}-${width}.png`);
+          const viewport = identityCaptureViewports.get(width);
+          if (viewport) {
+            if (state === 'otp') {
+              expect(await otp.inputValue() === '', 'The captured OTP field must be blank').toBe(true);
+              const attempted = await page.locator('#kc-attempted-username').inputValue();
+              expect(attempted === `signin-${locale}`, 'The captured username must be the synthetic fixture').toBe(true);
+            } else {
+              expect(await username.inputValue() === '', 'The captured username field must be blank').toBe(true);
+              if (state !== 'recovery') {
+                expect(await password.inputValue() === '', 'The captured password field must be blank').toBe(true);
+              }
+            }
+            const [subject, ...details] = captureSubjects[state];
+            await captureViewport(page, subject, details, { path });
+            const target = journeyCapturePath(`identity-${state}`, viewport, theme, locale);
+            await mkdir(dirname(target), { recursive: true });
+            await copyFile(path, target);
+          } else {
+            await page.screenshot({ path, fullPage: true });
+          }
           if (state === 'signin') {
             for (const [name, menu] of [['appearance', appearanceMenu], ['language', languageMenu]] as const) {
               await menu.locator('summary').click();
