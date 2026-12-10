@@ -1067,8 +1067,8 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
 });
 
 // #1497: both authentication error pages and the not-found page follow the stored or system theme, and their action is a
-// 44 px target on touch screens. The not-found page takes the theme of the surface its path belongs to; a public path has no
-// stored choice, so it follows the system preference only.
+// 44 px target on touch screens. The not-found page takes the theme of the surface its path belongs to; a public path stays
+// light, like the public site, whatever is stored or preferred.
 async function assertAuthErrorThemeAndTouch(page: Page, testInfo: TestInfo) {
   const authCopy = arabic ? arabicAuthMessages : englishAuthMessages;
   const platformCopy = arabic ? arabicPlatformMessages : englishPlatformMessages;
@@ -1119,7 +1119,7 @@ async function assertAuthErrorThemeAndTouch(page: Page, testInfo: TestInfo) {
 
 // #1497: the not-found page paints its surface's theme from the server HTML, before any script runs, so hydration
 // never switches it: the stored tenant theme under /app, the stored platform theme under /platform, and light on a
-// public path (a look-alike such as /apps included) whatever is stored or preferred. Each run stores tenant and platform
+// public path (an invitation path or a look-alike such as /apps included) whatever is stored or preferred. Each run stores tenant and platform
 // themes that differ, under both system preferences.
 async function assertNotFoundFirstPaint(page: Page, testInfo: TestInfo) {
   const commonCopy = arabic ? arabicCommonMessages : englishCommonMessages;
@@ -1139,7 +1139,7 @@ async function assertNotFoundFirstPaint(page: Page, testInfo: TestInfo) {
           { name: "wasalx_theme", value: tenant, url: origin },
           { name: "wasalx_platform_theme", value: platform, url: origin },
         ]);
-        for (const [path, expected] of [["/app/no-such-page", tenant], ["/platform/no-such-page", platform], ["/no-such-page", "light"], ["/apps", "light"]] as const) {
+        for (const [path, expected] of [["/app/no-such-page", tenant], ["/platform/no-such-page", platform], ["/no-such-page", "light"], ["/apps", "light"], ["/invitations", "light"], ["/invitations/nope", "light"]] as const) {
           await page.goto(path);
           await expect(page.getByRole("main").getByRole("heading", { level: 1, name: commonCopy["common.notFound.title"], exact: true })).toBeVisible();
           await expect(page.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");

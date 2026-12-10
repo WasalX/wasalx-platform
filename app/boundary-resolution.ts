@@ -5,13 +5,13 @@ export type BoundarySurface = "public" | "tenant" | "platform";
 export type BoundaryTheme = "dark" | "light";
 
 // A surface is a whole first path segment (exact, or followed by "/", "?" or "#"), so a look-alike such as /apps is public.
+// Invitation pages are public too: an invitee opens them before signing in, and they stay light like the public site.
 export function recoverySurface(pathname: string): BoundarySurface {
   const section = (root: string) =>
     pathname.startsWith(root) &&
     /^(?:$|[/?#])/u.test(pathname.slice(root.length));
   if (section("/platform")) return "platform";
-  if (section("/app") || section("/auth") || section("/invitations"))
-    return "tenant";
+  if (section("/app") || section("/auth")) return "tenant";
   return "public";
 }
 

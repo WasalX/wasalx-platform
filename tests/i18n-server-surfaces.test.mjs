@@ -101,8 +101,9 @@ test("global recovery follows the active locale and theme",async()=>{
   assert.equal(recoverySurface("/"),"public");
   assert.equal(recoverySurface("/app?view=groups"),"tenant");
   assert.equal(recoverySurface("/platform"),"platform");
-  // #1497: a surface is a whole first path segment, so a look-alike path is public.
-  for (const [path,surface] of [["/app","tenant"],["/app/","tenant"],["/app#main","tenant"],["/auth","tenant"],["/auth/error","tenant"],["/invitations","tenant"],["/invitations/accept","tenant"],["/platform/","platform"],["/platform?view=x","platform"],["/platform/auth/error","platform"],["/apps","public"],["/application","public"],["/platformx","public"],["/authors","public"],["/invitationsx","public"],["/invitations-help","public"]]) {
+  // #1497: a surface is a whole first path segment, so a look-alike path is public. Invitation pages are public, like every
+  // page an invitee opens before signing in.
+  for (const [path,surface] of [["/app","tenant"],["/app/","tenant"],["/app#main","tenant"],["/auth","tenant"],["/auth/error","tenant"],["/invitations","public"],["/invitations/","public"],["/invitations/accept","public"],["/invitations/nope","public"],["/platform/","platform"],["/platform?view=x","platform"],["/platform/auth/error","platform"],["/apps","public"],["/application","public"],["/platformx","public"],["/authors","public"],["/invitationsx","public"],["/invitations-help","public"]]) {
     assert.equal(recoverySurface(path),surface,path);
   }
   assert.equal(resolveBoundaryLocale({stored:"ar",documentLanguage:"en",navigatorLanguage:"en-US",documentIsFallback:true}),"ar");
