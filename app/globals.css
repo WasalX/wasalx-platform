@@ -405,3 +405,5 @@ th,td,td small,.status,.timeline :where(p,small),.audit-note small,.support-layo
 }
 /* One rule marks every field the server rejected (DESIGN.md Inputs); :not(#aria-invalid-field) matches every field but gives the rule ID specificity, so it outranks each screen's class-level field and :focus rules whatever their load order. */
 :is(input,select,textarea)[aria-invalid="true"]:not(#aria-invalid-field){border-color:var(--danger)}:is(input,select,textarea)[aria-invalid="true"]:not(#aria-invalid-field):focus{box-shadow:none;outline:2px solid var(--danger);outline-offset:2px}
+/* A field's error text (DESIGN.md Inputs) sits under the rejected field and is linked to it with aria-describedby; the ID-specific :not() outranks each screen's label small rule. */
+.field-error:not(#field-error){display:block;color:var(--danger);font-size:var(--wx-font-size-1);font-weight:var(--wx-weight-medium);line-height:1.5}

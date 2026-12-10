@@ -1545,6 +1545,24 @@ export const englishTenantMessages = {
     "Retrying is safe: WasalX will not create the same connection twice.",
   "tenant.setup.errors.reenterToken":
     "Go back and re-enter the token; WasalX cleared it after the attempt.",
+  "tenant.setup.required": "(required)",
+  "tenant.setup.fieldErrors.nameRequired": "Enter a connection name.",
+  "tenant.setup.fieldErrors.nameTooLong":
+    "Shorten the name to {max} characters or fewer.",
+  "tenant.setup.fieldErrors.nameControl":
+    "Remove tabs, line breaks and other control characters from the name.",
+  "tenant.setup.fieldErrors.acceptRequired":
+    "Accept these constraints to continue.",
+  "tenant.setup.fieldErrors.phoneIdRequired":
+    "Enter the phone-number ID from Meta.",
+  "tenant.setup.fieldErrors.wabaIdRequired":
+    "Enter the WhatsApp Business Account ID from Meta.",
+  "tenant.setup.fieldErrors.idDigits":
+    "Use {min} to {max} digits, with no letters or spaces.",
+  "tenant.setup.fieldErrors.tokenRequired":
+    "Paste the system-user access token.",
+  "tenant.setup.fieldErrors.tokenShort":
+    "This token is too short. Paste the whole token.",
   "tenant.setup.actions.close": "Close connection setup",
   "tenant.setup.actions.cancel": "Cancel",
   "tenant.setup.actions.back": "Back",

@@ -56,18 +56,28 @@ export function registerDialogFocusJourneys(
       });
 
     // Opened from a link: the close button returns focus to the record's row action.
-    let { workspace, dialog } = await openConnectionLink(page, returnsConnectionId);
+    let { workspace, dialog } = await openConnectionLink(
+      page,
+      returnsConnectionId,
+    );
     await expect(
       dialog.getByRole("heading", { level: 2, name: "Returns desk" }),
     ).toBeVisible();
     await dialog
-      .getByRole("button", { name: t("tenant.connection.closeDetails"), exact: true })
+      .getByRole("button", {
+        name: t("tenant.connection.closeDetails"),
+        exact: true,
+      })
       .click();
     await expect(dialog).toHaveCount(0);
     await expectFocusOn(page, rowAction(workspace));
 
     // Opened by a reload: Escape returns focus to the same row action.
-    ({ workspace, dialog } = await openConnectionLink(page, returnsConnectionId, true));
+    ({ workspace, dialog } = await openConnectionLink(
+      page,
+      returnsConnectionId,
+      true,
+    ));
     await expect(
       dialog.getByRole("heading", { level: 2, name: "Returns desk" }),
     ).toBeVisible();
@@ -97,7 +107,10 @@ export function registerDialogFocusJourneys(
     const { dialog } = await openConnectionLink(page, unknownConnectionId);
     await expect(dialog.getByRole("alert")).toBeVisible();
     await dialog
-      .getByRole("button", { name: t("tenant.connection.closeDetails"), exact: true })
+      .getByRole("button", {
+        name: t("tenant.connection.closeDetails"),
+        exact: true,
+      })
       .click();
     await expect(dialog).toHaveCount(0);
     await expectFocusOn(
@@ -123,14 +136,24 @@ export function registerDialogFocusJourneys(
     );
     await open(page, "connections");
     await page
-      .getByRole("button", { name: t("tenant.connections.connect"), exact: true })
+      .getByRole("button", {
+        name: t("tenant.connections.connect"),
+        exact: true,
+      })
       .click();
-    const dialog = page.getByRole("dialog", { name: t("tenant.setup.ariaLabel") });
+    const dialog = page.getByRole("dialog", {
+      name: t("tenant.setup.ariaLabel"),
+    });
     await expect(dialog).toBeVisible();
-    await dialog.getByText(t("tenant.setup.providers.metaTitle"), { exact: true }).click();
+    await dialog
+      .getByText(t("tenant.setup.providers.metaTitle"), { exact: true })
+      .click();
     await dialog.getByLabel(t("tenant.setup.name.label")).fill("Manual focus");
     await dialog
-      .getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true })
+      .getByRole("button", {
+        name: t("tenant.setup.actions.continue"),
+        exact: true,
+      })
       .click();
     const manual = dialog.getByRole("button", {
       name: t("tenant.metaSignup.manual"),
@@ -138,7 +161,9 @@ export function registerDialogFocusJourneys(
     });
     await pressWhenReady(manual, "Enter");
     await expect(manual).toHaveCount(0);
-    await expect(dialog.getByLabel(t("tenant.setup.meta.phoneId"), { exact: true })).toBeVisible();
+    await expect(
+      dialog.getByLabel(t("tenant.setup.meta.phoneId"), { exact: true }),
+    ).toBeVisible();
     await expectFocusOn(
       page,
       dialog.getByRole("heading", {
