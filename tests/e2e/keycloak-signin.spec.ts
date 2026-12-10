@@ -81,224 +81,230 @@ async function verifyForcedColorIcons(page: Page, menus: Locator[], state: strin
   }
 }
 
-for (const locale of ['en', 'ar']) {
-  test(`native ${locale} sign-in supports themes, autofill, recovery and MFA`, async ({ page }, info) => {
-    const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
-    const actor = fixtures[locale];
-    const problems: string[] = [];
-    page.on('pageerror', error => problems.push(error.message));
-    page.on('console', message => { if (/Content Security Policy|Refused to/.test(message.text())) problems.push(message.text()); });
-    const challenge = createHash('sha256').update(randomBytes(32)).digest('base64url');
-    const query = new URLSearchParams({ client_id: 'wasalx-portal', redirect_uri: callbackUrl.href, response_type: 'code', scope: 'openid', ui_locales: locale, code_challenge: challenge, code_challenge_method: 'S256', acr_values: 'urn:wasalx:loa:2', prompt: 'login' });
-    const url = `${base}/realms/signin-review/protocol/openid-connect/auth?${query}`;
-    await page.emulateMedia({ colorScheme: 'dark' });
-    await page.goto(url);
-    await expect(page.locator('html')).toHaveAttribute('lang', locale);
-    const iconUrl = await page.locator('link[rel="icon"]').getAttribute('href');
-    expect(iconUrl).toContain('/shared/favicon.svg');
-    const icon = await page.request.get(new URL(iconUrl!, page.url()).href);
-    expect(icon.status()).toBe(200);
-    expect(await icon.text()).toContain('aria-label="X"');
-    await expect(page.locator('html')).toHaveClass(/pf-v5-theme-dark/);
-    const appearance = page.locator('#wasalx-auth-theme');
-    const appearanceMenu = page.locator('#wasalx-auth-theme-menu');
-    const languageMenu = page.locator('#login-select-toggle-menu');
-    const appearanceToggle = appearanceMenu.locator('summary');
-    const languageToggle = languageMenu.locator('summary');
-    const setTheme = async (theme: string) => {
-      const label = await appearance.locator(`option[value="${theme}"]`).textContent();
-      await appearanceToggle.click();
-      await appearanceMenu.getByRole('button', { name: label!, exact: true }).click();
+test.describe(() => {
+  // Max 47.8 s over 16 green Tier 3 runs (4–8 Dec 2026), plus 25% rounded up to 5 s.
+  test.describe.configure({ timeout: 60_000 });
+  test.use({ actionTimeout: 10_000 });
+
+  for (const locale of ['en', 'ar']) {
+    test(`native ${locale} sign-in supports themes, autofill, recovery and MFA`, async ({ page }, info) => {
+      const fixtures = JSON.parse(await readFile(process.env.WASALX_AUTH_TEST_FIXTURES!, 'utf8'));
+      const actor = fixtures[locale];
+      const problems: string[] = [];
+      page.on('pageerror', error => problems.push(error.message));
+      page.on('console', message => { if (/Content Security Policy|Refused to/.test(message.text())) problems.push(message.text()); });
+      const challenge = createHash('sha256').update(randomBytes(32)).digest('base64url');
+      const query = new URLSearchParams({ client_id: 'wasalx-portal', redirect_uri: callbackUrl.href, response_type: 'code', scope: 'openid', ui_locales: locale, code_challenge: challenge, code_challenge_method: 'S256', acr_values: 'urn:wasalx:loa:2', prompt: 'login' });
+      const url = `${base}/realms/signin-review/protocol/openid-connect/auth?${query}`;
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.goto(url);
+      await expect(page.locator('html')).toHaveAttribute('lang', locale);
+      const iconUrl = await page.locator('link[rel="icon"]').getAttribute('href');
+      expect(iconUrl).toContain('/shared/favicon.svg');
+      const icon = await page.request.get(new URL(iconUrl!, page.url()).href);
+      expect(icon.status()).toBe(200);
+      expect(await icon.text()).toContain('aria-label="X"');
+      await expect(page.locator('html')).toHaveClass(/pf-v5-theme-dark/);
+      const appearance = page.locator('#wasalx-auth-theme');
+      const appearanceMenu = page.locator('#wasalx-auth-theme-menu');
+      const languageMenu = page.locator('#login-select-toggle-menu');
+      const appearanceToggle = appearanceMenu.locator('summary');
+      const languageToggle = languageMenu.locator('summary');
+      const setTheme = async (theme: string) => {
+        const label = await appearance.locator(`option[value="${theme}"]`).textContent();
+        await appearanceToggle.click();
+        await appearanceMenu.getByRole('button', { name: label!, exact: true }).click();
+        await expect(appearanceMenu).not.toHaveAttribute('open');
+        await expect(appearanceToggle).toBeFocused();
+        await expect(appearance).toHaveValue(theme);
+      };
+      await expect(appearance).toHaveValue('system');
+      await expect(appearanceToggle.locator('[data-theme-icon="appearance"]')).toBeVisible();
+      await expect(languageToggle).toHaveText(locale === 'ar' ? 'Ar' : 'En');
+      await page.emulateMedia({ colorScheme: 'light' });
+      await expect(page.locator('html')).not.toHaveClass(/pf-v5-theme-dark/);
+      await languageToggle.focus();
+      await page.keyboard.press('Tab');
+      await expect(appearanceToggle).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(page.locator('#username')).toBeFocused();
+      await setTheme('dark');
+      await page.reload();
+      await expect(appearance).toHaveValue('dark');
+      await expect(page.locator('html')).toHaveClass(/pf-v5-theme-dark/);
+      const switchLocale = async (target: string) => {
+        await languageToggle.click();
+        await languageMenu.getByRole('button', { name: target === 'ar' ? 'العربية' : 'English', exact: true }).click();
+      };
+      await switchLocale(locale === 'en' ? 'ar' : 'en');
+      await expect(page.locator('html')).toHaveAttribute('lang', locale === 'en' ? 'ar' : 'en');
+      await expect(appearance).toHaveValue('dark');
+      await switchLocale(locale);
+      await expect(page.locator('html')).toHaveAttribute('lang', locale);
+      await expect(appearanceToggle).toBeVisible();
+      await expect(appearance).toHaveValue('dark');
+      // Native disclosure keyboard navigation, dismissal and exclusive opening.
+      await pressWhenReady(appearanceToggle, 'Enter');
+      await expect(appearanceMenu).toHaveAttribute('open');
+      await page.keyboard.press('Tab');
+      await expect(appearanceMenu.getByRole('button').nth(0)).toBeFocused();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Enter');
+      await expect(appearance).toHaveValue('light');
+      await expect(appearanceToggle).toBeFocused();
+      await expect(page.locator('html')).not.toHaveClass(/pf-v5-theme-dark/);
+      await pressWhenReady(appearanceToggle, 'Space', { alreadyFocused: true });
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Escape');
       await expect(appearanceMenu).not.toHaveAttribute('open');
       await expect(appearanceToggle).toBeFocused();
-      await expect(appearance).toHaveValue(theme);
-    };
-    await expect(appearance).toHaveValue('system');
-    await expect(appearanceToggle.locator('[data-theme-icon="appearance"]')).toBeVisible();
-    await expect(languageToggle).toHaveText(locale === 'ar' ? 'Ar' : 'En');
-    await page.emulateMedia({ colorScheme: 'light' });
-    await expect(page.locator('html')).not.toHaveClass(/pf-v5-theme-dark/);
-    await languageToggle.focus();
-    await page.keyboard.press('Tab');
-    await expect(appearanceToggle).toBeFocused();
-    await page.keyboard.press('Tab');
-    await expect(page.locator('#username')).toBeFocused();
-    await setTheme('dark');
-    await page.reload();
-    await expect(appearance).toHaveValue('dark');
-    await expect(page.locator('html')).toHaveClass(/pf-v5-theme-dark/);
-    const switchLocale = async (target: string) => {
+      await appearanceToggle.click();
       await languageToggle.click();
-      await languageMenu.getByRole('button', { name: target === 'ar' ? 'العربية' : 'English', exact: true }).click();
-    };
-    await switchLocale(locale === 'en' ? 'ar' : 'en');
-    await expect(page.locator('html')).toHaveAttribute('lang', locale === 'en' ? 'ar' : 'en');
-    await expect(appearance).toHaveValue('dark');
-    await switchLocale(locale);
-    await expect(page.locator('html')).toHaveAttribute('lang', locale);
-    await expect(appearanceToggle).toBeVisible();
-    await expect(appearance).toHaveValue('dark');
-    // Native disclosure keyboard navigation, dismissal and exclusive opening.
-    await pressWhenReady(appearanceToggle, 'Enter');
-    await expect(appearanceMenu).toHaveAttribute('open');
-    await page.keyboard.press('Tab');
-    await expect(appearanceMenu.getByRole('button').nth(0)).toBeFocused();
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Enter');
-    await expect(appearance).toHaveValue('light');
-    await expect(appearanceToggle).toBeFocused();
-    await expect(page.locator('html')).not.toHaveClass(/pf-v5-theme-dark/);
-    await pressWhenReady(appearanceToggle, 'Space', { alreadyFocused: true });
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Escape');
-    await expect(appearanceMenu).not.toHaveAttribute('open');
-    await expect(appearanceToggle).toBeFocused();
-    await appearanceToggle.click();
-    await languageToggle.click();
-    await expect(appearanceMenu).not.toHaveAttribute('open');
-    await expect(languageMenu).toHaveAttribute('open');
-    await page.locator('#kc-page-title').click();
-    await expect(languageMenu).not.toHaveAttribute('open');
-    await languageToggle.click();
-    await languageMenu.getByRole('button').last().focus();
-    await page.keyboard.press('Tab');
-    await expect(languageMenu).not.toHaveAttribute('open');
+      await expect(appearanceMenu).not.toHaveAttribute('open');
+      await expect(languageMenu).toHaveAttribute('open');
+      await page.locator('#kc-page-title').click();
+      await expect(languageMenu).not.toHaveAttribute('open');
+      await languageToggle.click();
+      await languageMenu.getByRole('button').last().focus();
+      await page.keyboard.press('Tab');
+      await expect(languageMenu).not.toHaveAttribute('open');
 
-    await expect(page.locator('#username')).toHaveAttribute('autocomplete', /\busername\b/);
-    await expect(page.locator('#username')).toHaveAttribute('autocapitalize', 'none');
-    await expect(page.locator('#password')).toHaveAttribute('autocomplete', 'current-password');
-    await expect(page.locator('#kc-form-login')).toHaveAttribute('method', 'post');
-    await page.locator('#password').fill('Synthetic visibility check');
-    await page.locator('#password-show-password').click();
-    await expect(page.locator('#password')).toHaveAttribute('type', 'text');
-    await page.locator('#password-show-password').click();
-    await expect(page.locator('#password')).toHaveAttribute('type', 'password');
-    await page.locator('#password').fill('');
+      await expect(page.locator('#username')).toHaveAttribute('autocomplete', /\busername\b/);
+      await expect(page.locator('#username')).toHaveAttribute('autocapitalize', 'none');
+      await expect(page.locator('#password')).toHaveAttribute('autocomplete', 'current-password');
+      await expect(page.locator('#kc-form-login')).toHaveAttribute('method', 'post');
+      await page.locator('#password').fill('Synthetic visibility check');
+      await page.locator('#password-show-password').click();
+      await expect(page.locator('#password')).toHaveAttribute('type', 'text');
+      await page.locator('#password-show-password').click();
+      await expect(page.locator('#password')).toHaveAttribute('type', 'password');
+      await page.locator('#password').fill('');
 
-    for (const state of ['signin', 'error', 'recovery', 'otp']) {
-      if (state === 'error') {
-        await page.locator('#kc-login').click();
-        await expect(page.locator('[role="alert"]')).toBeVisible();
-      }
-      if (state === 'recovery') await page.getByRole('link', { name: locale === 'en' ? 'Forgot password?' : 'نسيت كلمة المرور؟', exact: true }).click();
-      if (state === 'otp') {
-        await page.goto(url);
-        await page.locator('#username').fill(actor.username);
-        await page.locator('#password').fill(actor.password);
-        await page.locator('#kc-login').click();
-        await expect(page.locator('#otp')).toBeVisible();
-        await expect(page.locator('#kc-attempted-username')).toHaveAttribute('readonly', '');
-      }
-      for (const theme of ['light', 'dark']) {
-        await setTheme(theme);
-        await page.evaluate(() => document.fonts.ready);
-        for (const width of [320, 390, 820, 1440]) {
-          await page.setViewportSize({ width, height: 900 });
-          await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
-          await expect(appearanceToggle.locator('[data-theme-icon="appearance"]')).toBeVisible();
-          expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-          const expectedFont = locale === 'ar' ? 'Noto Sans Arabic' : 'Geist Sans';
-          expect(await page.locator('#kc-page-title').evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
-          expect(await page.evaluate(font => document.fonts.check(`16px "${font}"`), expectedFont)).toBe(true);
-          for (const control of [appearanceToggle, languageToggle]) {
-            const size = await readyBoundingBox(control);
-            expect(size!.width).toBeGreaterThanOrEqual(44);
-            expect(size!.height).toBeGreaterThanOrEqual(44);
-          }
-          const centered = await appearanceToggle.evaluate(label => {
-            const outer = label.getBoundingClientRect(), icon = label.querySelector('svg')!.getBoundingClientRect();
-            return Math.max(Math.abs(outer.x + outer.width / 2 - icon.x - icon.width / 2), Math.abs(outer.y + outer.height / 2 - icon.y - icon.height / 2));
-          });
-          expect(centered).toBeLessThanOrEqual(1);
-          if (state === 'signin' || state === 'error') {
-            await expect(page.locator('#kc-page-title .wasalx-brand-accent')).toHaveText('X');
-            const layout = await page.locator('.pf-v5-c-form__group:has([data-password-toggle])').evaluate(group => {
-              const label = group.querySelector('label')!.getBoundingClientRect();
-              const recovery = group.querySelector('a')!.getBoundingClientRect();
-              const field = group.querySelector('input')!.getBoundingClientRect();
-              return { labelY: label.y + label.height / 2, recoveryY: recovery.y + recovery.height / 2, recoveryBottom: recovery.bottom, fieldTop: field.top, fieldWidth: group.getBoundingClientRect().width };
-            });
-            expect(Math.abs(layout.labelY - layout.recoveryY)).toBeLessThanOrEqual(3);
-            expect(layout.recoveryBottom).toBeLessThanOrEqual(layout.fieldTop);
-            if (width < 576) {
-              expect(layout.fieldWidth).toBeGreaterThanOrEqual(width - 50);
-              const gutter = await page.locator('#kc-header-wrapper').evaluate(el => {
-                const brand = el.getBoundingClientRect(), form = document.querySelector('#kc-form-login')!.getBoundingClientRect();
-                return document.documentElement.dir === 'rtl' ? Math.abs(brand.right - form.right) : Math.abs(brand.left - form.left);
-              });
-              expect(gutter).toBeLessThanOrEqual(1);
+      for (const state of ['signin', 'error', 'recovery', 'otp']) {
+        if (state === 'error') {
+          await page.locator('#kc-login').click();
+          await expect(page.locator('[role="alert"]')).toBeVisible();
+        }
+        if (state === 'recovery') await page.getByRole('link', { name: locale === 'en' ? 'Forgot password?' : 'نسيت كلمة المرور؟', exact: true }).click();
+        if (state === 'otp') {
+          await page.goto(url);
+          await page.locator('#username').fill(actor.username);
+          await page.locator('#password').fill(actor.password);
+          await page.locator('#kc-login').click();
+          await expect(page.locator('#otp')).toBeVisible();
+          await expect(page.locator('#kc-attempted-username')).toHaveAttribute('readonly', '');
+        }
+        for (const theme of ['light', 'dark']) {
+          await setTheme(theme);
+          await page.evaluate(() => document.fonts.ready);
+          for (const width of [320, 390, 820, 1440]) {
+            await page.setViewportSize({ width, height: 900 });
+            await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+            await expect(appearanceToggle.locator('[data-theme-icon="appearance"]')).toBeVisible();
+            expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+            const expectedFont = locale === 'ar' ? 'Noto Sans Arabic' : 'Geist Sans';
+            expect(await page.locator('#kc-page-title').evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
+            expect(await page.evaluate(font => document.fonts.check(`16px "${font}"`), expectedFont)).toBe(true);
+            for (const control of [appearanceToggle, languageToggle]) {
+              const size = await readyBoundingBox(control);
+              expect(size!.width).toBeGreaterThanOrEqual(44);
+              expect(size!.height).toBeGreaterThanOrEqual(44);
             }
-          }
-          const cdp = await page.context().newCDPSession(page);
-          await cdp.send('DOM.enable');
-          await cdp.send('CSS.enable');
-          const dom = await cdp.send('DOM.getDocument');
-          const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: dom.root.nodeId, selector: '#kc-page-title' });
-          const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
-          expect(fonts.some(font => font.isCustomFont && font.familyName.includes(locale === 'ar' ? 'Noto Sans Arabic' : 'Geist') && font.glyphCount > 0)).toBe(true);
-          await cdp.detach();
-          for (const control of await page.locator('[data-password-toggle]').all()) {
-            const offset = await control.evaluate(button => {
-              const b = button.getBoundingClientRect(), icon = button.querySelector('i')!.getBoundingClientRect();
-              return { x: Math.abs(b.x + b.width / 2 - icon.x - icon.width / 2), y: Math.abs(b.y + b.height / 2 - icon.y - icon.height / 2) };
+            const centered = await appearanceToggle.evaluate(label => {
+              const outer = label.getBoundingClientRect(), icon = label.querySelector('svg')!.getBoundingClientRect();
+              return Math.max(Math.abs(outer.x + outer.width / 2 - icon.x - icon.width / 2), Math.abs(outer.y + outer.height / 2 - icon.y - icon.height / 2));
             });
-            expect(offset.x).toBeLessThanOrEqual(1); expect(offset.y).toBeLessThanOrEqual(1);
-          }
-          const violations = (await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations;
-          expect(violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
-          await page.screenshot({ path: info.outputPath(`${state}-${theme}-${width}.png`), fullPage: true });
-          if (state === 'signin') {
-            for (const [name, menu] of [['appearance', appearanceMenu], ['language', languageMenu]] as const) {
-              await menu.locator('summary').click();
-              const panel = menu.locator('.wasalx-preference-panel');
-              await expect(panel).toBeVisible();
-              const box = await readyBoundingBox(panel);
-              expect(box!.x).toBeGreaterThanOrEqual(0);
-              expect(box!.x + box!.width).toBeLessThanOrEqual(width);
-              expect(box!.y + box!.height).toBeLessThanOrEqual(900);
-              await expect(menu.locator('button[aria-pressed="true"]')).toHaveCount(1);
-              if (name === 'appearance') await expect(menu.locator('button[aria-pressed="true"]')).toContainText(await appearance.locator(`option[value="${theme}"]`).textContent() || '');
-              for (const button of await menu.getByRole('button').all()) {
-                expect((await readyBoundingBox(button))!.height).toBeGreaterThanOrEqual(44);
-                expect(await button.evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
+            expect(centered).toBeLessThanOrEqual(1);
+            if (state === 'signin' || state === 'error') {
+              await expect(page.locator('#kc-page-title .wasalx-brand-accent')).toHaveText('X');
+              const layout = await page.locator('.pf-v5-c-form__group:has([data-password-toggle])').evaluate(group => {
+                const label = group.querySelector('label')!.getBoundingClientRect();
+                const recovery = group.querySelector('a')!.getBoundingClientRect();
+                const field = group.querySelector('input')!.getBoundingClientRect();
+                return { labelY: label.y + label.height / 2, recoveryY: recovery.y + recovery.height / 2, recoveryBottom: recovery.bottom, fieldTop: field.top, fieldWidth: group.getBoundingClientRect().width };
+              });
+              expect(Math.abs(layout.labelY - layout.recoveryY)).toBeLessThanOrEqual(3);
+              expect(layout.recoveryBottom).toBeLessThanOrEqual(layout.fieldTop);
+              if (width < 576) {
+                expect(layout.fieldWidth).toBeGreaterThanOrEqual(width - 50);
+                const gutter = await page.locator('#kc-header-wrapper').evaluate(el => {
+                  const brand = el.getBoundingClientRect(), form = document.querySelector('#kc-form-login')!.getBoundingClientRect();
+                  return document.documentElement.dir === 'rtl' ? Math.abs(brand.right - form.right) : Math.abs(brand.left - form.left);
+                });
+                expect(gutter).toBeLessThanOrEqual(1);
               }
-              expect((await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map(v => v.id)).toEqual([]);
-              await page.screenshot({ path: info.outputPath(`${name}-${theme}-${width}.png`), fullPage: true });
-              await menu.locator('summary').press('Escape');
+            }
+            const cdp = await page.context().newCDPSession(page);
+            await cdp.send('DOM.enable');
+            await cdp.send('CSS.enable');
+            const dom = await cdp.send('DOM.getDocument');
+            const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: dom.root.nodeId, selector: '#kc-page-title' });
+            const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+            expect(fonts.some(font => font.isCustomFont && font.familyName.includes(locale === 'ar' ? 'Noto Sans Arabic' : 'Geist') && font.glyphCount > 0)).toBe(true);
+            await cdp.detach();
+            for (const control of await page.locator('[data-password-toggle]').all()) {
+              const offset = await control.evaluate(button => {
+                const b = button.getBoundingClientRect(), icon = button.querySelector('i')!.getBoundingClientRect();
+                return { x: Math.abs(b.x + b.width / 2 - icon.x - icon.width / 2), y: Math.abs(b.y + b.height / 2 - icon.y - icon.height / 2) };
+              });
+              expect(offset.x).toBeLessThanOrEqual(1); expect(offset.y).toBeLessThanOrEqual(1);
+            }
+            const violations = (await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations;
+            expect(violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
+            await page.screenshot({ path: info.outputPath(`${state}-${theme}-${width}.png`), fullPage: true });
+            if (state === 'signin') {
+              for (const [name, menu] of [['appearance', appearanceMenu], ['language', languageMenu]] as const) {
+                await menu.locator('summary').click();
+                const panel = menu.locator('.wasalx-preference-panel');
+                await expect(panel).toBeVisible();
+                const box = await readyBoundingBox(panel);
+                expect(box!.x).toBeGreaterThanOrEqual(0);
+                expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+                expect(box!.y + box!.height).toBeLessThanOrEqual(900);
+                await expect(menu.locator('button[aria-pressed="true"]')).toHaveCount(1);
+                if (name === 'appearance') await expect(menu.locator('button[aria-pressed="true"]')).toContainText(await appearance.locator(`option[value="${theme}"]`).textContent() || '');
+                for (const button of await menu.getByRole('button').all()) {
+                  expect((await readyBoundingBox(button))!.height).toBeGreaterThanOrEqual(44);
+                  expect(await button.evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
+                }
+                expect((await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map(v => v.id)).toEqual([]);
+                await page.screenshot({ path: info.outputPath(`${name}-${theme}-${width}.png`), fullPage: true });
+                await menu.locator('summary').press('Escape');
+              }
             }
           }
         }
+        await verifyForcedColorIcons(page, [appearanceMenu, languageMenu], state);
       }
-      await verifyForcedColorIcons(page, [appearanceMenu, languageMenu], state);
-    }
-    // Use each fixture identity once for a rejection so rate limiting does not mask the MFA check.
-    const otpAt = (step: number) => {
-      const counter = Buffer.alloc(8);
-      counter.writeBigUInt64BE(BigInt(step));
-      const mac = createHmac('sha256', actor.secret).update(counter).digest();
-      const offset = mac.at(-1)! & 15;
-      const binary = new DataView(mac.buffer, mac.byteOffset, mac.byteLength).getUint32(offset);
-      return String((binary & 0x7fffffff) % 1_000_000).padStart(6, '0');
-    };
-    const step = Math.floor(Date.now() / 30_000);
-    const nearby = new Set([-2, -1, 0, 1, 2].map(offset => otpAt(step + offset)));
-    const rejectedCode = locale === 'en'
-      ? ['000000', '111111', '222222', '333333', '444444', '555555'].find(code => !nearby.has(code))
-      : [-4, -5, -6, -7, -8, -9].map(offset => otpAt(step + offset)).find(code => !nearby.has(code));
-    expect(rejectedCode).toBeDefined();
-    await page.locator('#otp').fill(rejectedCode!);
-    await page.locator('#kc-login').click();
-    await expect(page.locator('[role="alert"]').filter({ visible: true })).toBeVisible();
-    await expect(page.locator('#otp')).toBeVisible();
-    expect(new URL(page.url()).origin).toBe(base);
+      // Use each fixture identity once for a rejection so rate limiting does not mask the MFA check.
+      const otpAt = (step: number) => {
+        const counter = Buffer.alloc(8);
+        counter.writeBigUInt64BE(BigInt(step));
+        const mac = createHmac('sha256', actor.secret).update(counter).digest();
+        const offset = mac.at(-1)! & 15;
+        const binary = new DataView(mac.buffer, mac.byteOffset, mac.byteLength).getUint32(offset);
+        return String((binary & 0x7fffffff) % 1_000_000).padStart(6, '0');
+      };
+      const step = Math.floor(Date.now() / 30_000);
+      const nearby = new Set([-2, -1, 0, 1, 2].map(offset => otpAt(step + offset)));
+      const rejectedCode = locale === 'en'
+        ? ['000000', '111111', '222222', '333333', '444444', '555555'].find(code => !nearby.has(code))
+        : [-4, -5, -6, -7, -8, -9].map(offset => otpAt(step + offset)).find(code => !nearby.has(code));
+      expect(rejectedCode).toBeDefined();
+      await page.locator('#otp').fill(rejectedCode!);
+      await page.locator('#kc-login').click();
+      await expect(page.locator('[role="alert"]').filter({ visible: true })).toBeVisible();
+      await expect(page.locator('#otp')).toBeVisible();
+      expect(new URL(page.url()).origin).toBe(base);
 
-    // Never retain the synthetic factor or an authorization code in a report.
-    await page.locator('#otp').fill(otpAt(Math.floor(Date.now() / 30_000)));
-    await page.locator('#kc-login').click();
-    await page.waitForURL(u => isCallback(u) && u.searchParams.has('code'));
-    expect(problems).toEqual([]);
-  });
-}
+      // Never retain the synthetic factor or an authorization code in a report.
+      await page.locator('#otp').fill(otpAt(Math.floor(Date.now() / 30_000)));
+      await page.locator('#kc-login').click();
+      await page.waitForURL(u => isCallback(u) && u.searchParams.has('code'));
+      expect(problems).toEqual([]);
+    });
+  }
+});
 
 test('native sign-in remains usable without appearance JavaScript', async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
@@ -327,7 +333,7 @@ for (const locale of ['en', 'ar']) {
           const offPath = new URL('/unregistered-callback?code=synthetic', callbackUrl);
           offPath.searchParams.set('state', state);
           expect(isCallback(offPath)).toBe(false);
-          const rejected = await page.request.get(offPath.href, { maxRedirects: 0, timeout: 10_000 });
+          const rejected = await page.request.get(offPath.href, { maxRedirects: 0, timeout: 5_000 });
           expect(rejected.status()).toBe(404);
         });
       }
@@ -448,7 +454,7 @@ async function assertUsableSession(callback: URL, verifier: string, actorId: unk
   const code = callback.searchParams.get('code');
   if (!code) throw new Error('No authorization code in the registered callback');
   const response = await fetch(protocol + 'token', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
+    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5_000),
     body: new URLSearchParams({ grant_type: 'authorization_code', client_id: 'wasalx-portal',
       redirect_uri: callbackUrl.href, code, code_verifier: verifier }),
   });
@@ -457,7 +463,7 @@ async function assertUsableSession(callback: URL, verifier: string, actorId: unk
   const accessToken = typeof access_token === 'string' ? access_token : '';
   expect(accessToken.length > 0, 'token exchange issued an access token').toBe(true);
   const profile = await fetch(protocol + 'userinfo', {
-    headers: { authorization: 'Bearer ' + accessToken }, redirect: 'error', signal: AbortSignal.timeout(10_000),
+    headers: { authorization: 'Bearer ' + accessToken }, redirect: 'error', signal: AbortSignal.timeout(5_000),
   });
   expect(profile.status, 'the identity session can read its profile').toBe(200);
   const { sub } = await profile.json() as { sub?: unknown };
@@ -496,7 +502,8 @@ test.describe('native recovery and MFA locale parity', () => {
       const accepted = mail.trim().split('\n').map(line => JSON.parse(line))
         .filter(row => row.type === 'accepted' && row.recipients.includes(recipient));
       expect(accepted.map(row => row.recipients)).toEqual([[recipient]]);
-      const { text } = await parsePrivateMail(Buffer.from(accepted[0].bytesBase64, 'base64'));
+      // The whole test peaked at 1.281 s in 15 Tier 3 samples, bounding parsing to a 5 s budget.
+      const { text } = await parsePrivateMail(Buffer.from(accepted[0].bytesBase64, 'base64'), { timeoutMs: 5_000 });
       const link = text.match(/https?:\/\/[^\s<>"]+\/realms\/signin-review\/login-actions\/action-token\?[^\s<>"]+/u)?.[0];
       expect(Boolean(link), 'reset email contains the action link').toBe(true);
       const action = new URL(link!);

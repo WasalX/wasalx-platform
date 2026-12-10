@@ -18,7 +18,8 @@ for (const storyId of visualStories) {
   test(`${storyId} is accessible and visually stable`, async ({ page }) => {
     await page.goto(`/iframe.html?id=${storyId}&viewMode=story&globals=a11y.manual:!true`, { waitUntil: "networkidle" });
     const root = page.locator("#storybook-root");
-    await expect(root).toBeVisible({ timeout: 15_000 });
+    // Whole test max 7.0 s over 16 green Tier 3 runs (4-8 Dec 2026); ceil5(max x 1.25).
+    await expect(root).toBeVisible({ timeout: 10_000 });
     await expect(root).not.toContainText("The component failed to render properly");
     const loadedFonts = await page.evaluate(async () => {
       await document.fonts.ready;

@@ -34,14 +34,21 @@ test('headers-only parser supports native HTML mail without weakening default bo
 
 test('phase-specific native routing requires initial acknowledgment and proves excluded followup/DSN',()=>{for(const step of ['followup','bounce']){const p=reply();p.step=step;p.operation={actorId:5,interfaceHandle:null,ingressEntryPoint:'Channel::EmailParser.process'};p.budget.steps[step]={...clone(spec),actorKind:'inbound',interfaceHandle:null,notificationActorKind:'inbound',notificationInterfaceHandle:null,deliveries:[],notifications:[notification(3,'inbound'),notification(4,'inbound')]};p.before.tickets[0].clientRouteStatus='MATCHED';p.articleId=3;const incoming={articleId:3,ticketId:7,createdById:5,sender:'Customer',type:'email',internal:false,autoResponse:false,routingPayloadPresent:false,routingState:null,routingAckState:null};p.after=clone(p.before);p.after.articles.push(incoming);p.after.notificationHistory=[notifyRow(11,3,5),notifyRow(12,4,5)];p.rows=[smtpNotify(3),smtpNotify(4)];assert.equal(assertNativeMailEffects(p).notifications.length,2);for(const change of [a=>a.autoResponse=true,a=>a.routingState='PENDING',a=>a.routingPayloadPresent=true]){const q=clone(p);change(q.after.articles.at(-1));assert.throws(()=>assertNativeMailEffects(q));}}});
 
-test('private MIME parser works without a process global and preserves interpreter override and unique headers',async()=>{
+test('private MIME parser works without a process global and honors interpreter and timeout overrides',async()=>{
  const source=readFileSync(new URL('../scripts/release/simulation-private-mail.mjs',import.meta.url),'utf8'),commands=[];
- const sandbox={assert,platform,Buffer,setTimeout,clearTimeout,spawn:(command,args,options)=>{commands.push(command);return spawn(command,args,options);}};
+ const timeouts=[];
+ const sandbox={
+   assert,platform,Buffer,clearTimeout,
+   setTimeout(callback,delay){timeouts.push(delay);return setTimeout(callback,delay);},
+   spawn(command,args,options){commands.push(command);return spawn(command,args,options);},
+ };
  assert.equal(runInNewContext('typeof process',sandbox),'undefined');
  const parse=runInNewContext(source.replace(/^import .*;\r?$/gm,'').replace('export async function','async function')+'\nparsePrivateMail',sandbox);
  const raw=Buffer.from('Message-ID: <processless@alpha.invalid>\r\nContent-Type: text/html\r\n\r\n<p>Fixture</p>');
  assert.equal((await parse(raw,{headersOnly:true})).messageId,'<processless@alpha.invalid>');
  assert.equal(commands[0],platform()==='win32'?'python':'python3');
+ assert.equal((await parse(raw,{headersOnly:true,timeoutMs:5_000})).messageId,'<processless@alpha.invalid>');
+ assert.deepEqual(timeouts,[10_000,5_000]);
  await assert.rejects(parse(raw,{python:'wasalx-deliberately-missing-python-override',headersOnly:true}));
  assert.equal(commands.at(-1),'wasalx-deliberately-missing-python-override');
  await assert.rejects(parse(Buffer.from('Message-ID: <one@alpha.invalid>\r\nMessage-ID: <two@alpha.invalid>\r\n\r\nFixture'),{headersOnly:true}));
