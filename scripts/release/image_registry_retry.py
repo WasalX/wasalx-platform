@@ -58,7 +58,11 @@ GO_SIGQUIT_DUMP = b"SIGQUIT: quit\n"
 COSIGN_CLEANUP_RESERVE = 0.5
 # Leave time after reaping for the relay and final phase diagnostic.
 COSIGN_LOG_DRAIN_RESERVE = 0.25
-COSIGN_RETURN_RESERVE = 0.05
+COSIGN_NOTICE_RESERVE = 0.05
+
+
+class CosignLogTimeout(RuntimeError):
+    """The runner did not accept Cosign output within the command budget."""
 
 
 def last_diagnostic(stderr):
@@ -75,6 +79,47 @@ def without_oidc_response(line):
     return line[: status.end()] if status else line
 
 
+def bounded_cosign_log(write, deadline):
+    done = Event()
+    failure = None
+
+    def emit():
+        nonlocal failure
+        try:
+            write()
+        except Exception as error:
+            failure = error
+        finally:
+            done.set()
+
+    # A stalled runner must not hold the publisher or keep the CLI alive.
+    if time.monotonic() < deadline:
+        Thread(target=emit, daemon=True).start()
+        remaining = max(0, deadline - time.monotonic())
+        if done.wait(timeout=remaining) and time.monotonic() <= deadline:
+            if failure is not None:
+                raise RuntimeError(
+                    "Could not write the Cosign publisher diagnostic"
+                ) from failure
+            return
+    raise CosignLogTimeout(
+        "Cosign publisher diagnostic did not finish within the command budget"
+    )
+
+
+def write_diagnostic(text, *, deadline=None):
+    stderr = sys.stderr
+    if deadline is None:
+        stderr.write(text)
+        return
+
+    def write():
+        stderr.write(text)
+        stderr.flush()
+
+    bounded_cosign_log(write, deadline)
+
+
 @contextmanager
 def relayed_output(*, stamp=False, deadline=None):
     """Copy a child's output to stderr while it runs and collect the raw bytes.
@@ -85,6 +130,7 @@ def relayed_output(*, stamp=False, deadline=None):
     captured = bytearray()
     finished = Event()
     drained = False
+    relay_error = None
     stderr = sys.stderr
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     pending = ""
@@ -113,13 +159,18 @@ def relayed_output(*, stamp=False, deadline=None):
                 emit(decoder.decode(chunk))
 
             def relay():
-                nonlocal drained
-                with reader:
-                    while not finished.wait(0.05):
+                nonlocal drained, relay_error
+                try:
+                    with reader:
+                        while not finished.wait(0.05):
+                            flush_progress()
                         flush_progress()
-                    flush_progress()
-                    emit(decoder.decode(b"", final=True), final=True)
-                drained = True
+                        emit(decoder.decode(b"", final=True), final=True)
+                    drained = True
+                except Exception as error:
+                    if deadline is None:
+                        raise
+                    relay_error = error
 
             # The relay owns the reader even if a blocked log sink outlives the command.
             thread = Thread(target=relay, daemon=deadline is not None)
@@ -135,8 +186,12 @@ def relayed_output(*, stamp=False, deadline=None):
                 finished.set()
                 drain_timeout = None if deadline is None else max(0, deadline - time.monotonic())
                 thread.join(timeout=drain_timeout)
+                if relay_error is not None:
+                    raise RuntimeError("Could not relay Cosign output") from relay_error
                 if deadline is not None and not drained:
-                    raise RuntimeError("Cosign output relay did not finish within the command budget")
+                    raise CosignLogTimeout(
+                        "Cosign output relay did not finish within the command budget"
+                    )
 
 
 def run_with_live_stderr(command, *, stdout, timeout):
@@ -163,7 +218,16 @@ def cosign_phase(action, output):
         if action == "attest":
             return "after Signing artifact (Sigstore or registry write; attest prints no push marker)"
         return 'after "Signing artifact" (Fulcio, TSA or Rekor)'
-    return 'before "Signing artifact" (registry read, identity token or key setup)'
+    return 'before "Signing artifact" (Sigstore TUF setup, registry read, identity token or key setup)'
+
+
+def kill_and_reap_cosign(process, deadline):
+    process.kill()
+    reap_until = deadline - COSIGN_LOG_DRAIN_RESERVE
+    try:
+        return process.wait(timeout=max(0, reap_until - time.monotonic()))
+    except subprocess.TimeoutExpired:
+        return process.poll()
 
 
 def run_with_stack_dump(command, *, timeout, grace, deadline, retry_window):
@@ -171,16 +235,29 @@ def run_with_stack_dump(command, *, timeout, grace, deadline, retry_window):
     quit_offset = None
     kill_sent = False
     work_deadline = deadline - COSIGN_CLEANUP_RESERVE
-    with relayed_output(stamp=True, deadline=deadline - COSIGN_RETURN_RESERVE) as (writer, captured):
+    relay_deadline = deadline - COSIGN_NOTICE_RESERVE
+    with relayed_output(stamp=True, deadline=relay_deadline) as (writer, captured):
+        if time.monotonic() + timeout > work_deadline:
+            raise subprocess.TimeoutExpired(command, timeout)
+        process = subprocess.Popen(command, stdout=writer, stderr=writer)
+        # Popen waits for exec. Charge that time to the shared budget and give
+        # an admitted child the full attempt window from startup.
         quit_at = time.monotonic() + timeout
         if quit_at > work_deadline:
-            raise subprocess.TimeoutExpired(command, timeout)
+            if kill_and_reap_cosign(process, deadline) is None:
+                raise RuntimeError(
+                    "Cosign did not exit after startup exhausted the command budget"
+                )
+            error = subprocess.TimeoutExpired(command, timeout)
+            error.add_note(
+                "Cosign startup left too little time for a full attempt and cleanup."
+            )
+            raise error
         # Diagnostic grace can use the time left over from cleanup and a full retry.
         grace_deadline = work_deadline - retry_window
         if grace_deadline < quit_at:
             grace_deadline = work_deadline
         kill_at = min(quit_at + grace, grace_deadline)
-        process = subprocess.Popen(command, stdout=writer, stderr=writer)
         try:
             returncode = process.wait(timeout=max(0, quit_at - time.monotonic()))
         except subprocess.TimeoutExpired:
@@ -194,13 +271,8 @@ def run_with_stack_dump(command, *, timeout, grace, deadline, retry_window):
                 try:
                     returncode = process.wait(timeout=grace_used)
                 except subprocess.TimeoutExpired:
-                    process.kill()
                     kill_sent = True
-                    reap_until = deadline - COSIGN_LOG_DRAIN_RESERVE
-                    try:
-                        returncode = process.wait(timeout=max(0, reap_until - time.monotonic()))
-                    except subprocess.TimeoutExpired:
-                        returncode = process.poll()
+                    returncode = kill_and_reap_cosign(process, deadline)
     output = bytes(captured)
     if returncode == 0:
         return subprocess.CompletedProcess(command, 0, stderr=output)
@@ -216,10 +288,10 @@ def run_with_stack_dump(command, *, timeout, grace, deadline, retry_window):
             outcome = f"was killed after a {grace_used:.3g} s grace"
         else:
             outcome = f"exited with status {returncode}"
-        print(
+        write_diagnostic(
             f"{utc_stamp()} Cosign deadline phase: {cosign_phase(command[1], before)}. "
-            f"{' '.join(command[:2])} got SIGQUIT at its {timeout:g} s deadline and {outcome}.",
-            file=sys.stderr,
+            f"{' '.join(command[:2])} got SIGQUIT at its {timeout:g} s deadline and {outcome}.\n",
+            deadline=deadline,
         )
         if returncode is None:
             raise RuntimeError("Cosign did not exit after SIGKILL within the command budget")
@@ -253,6 +325,17 @@ def registry_output(
     streamed = stream_stderr or stack_dump
     retry_minimum = timeout + COSIGN_CLEANUP_RESERVE if stack_dump else 0
     deadline = time.monotonic() + budget if budget is not None else None
+    log_deadline = deadline if stack_dump else None
+
+    def log(text):
+        write_diagnostic(text, deadline=log_deadline)
+
+    def can_retry_after(delay):
+        if deadline is None:
+            return True
+        remaining = deadline - time.monotonic() - delay
+        return remaining > 0 and remaining >= retry_minimum
+
     for attempt in range(len(delays) + 1):
         attempt_timeout = timeout
         if deadline is not None:
@@ -282,22 +365,21 @@ def registry_output(
                 ACTIONS_OIDC_STATUS.search(reason) if retry_actions_oidc else None
             )
             if report_failure is not None:
-                report_failure(attempt + 1, error)
+                if stack_dump:
+                    bounded_cosign_log(
+                        lambda error=error: report_failure(attempt + 1, error), deadline
+                    )
+                else:
+                    report_failure(attempt + 1, error)
             else:
                 if retry_unknown_blob:
-                    print(
-                        f"Image push attempt {attempt + 1}/{len(delays) + 1} failed.",
-                        file=sys.stderr,
-                    )
+                    log(f"Image push attempt {attempt + 1}/{len(delays) + 1} failed.\n")
                     if error.stdout:
-                        sys.stderr.write(error.stdout.decode("utf-8", errors="replace"))
+                        log(error.stdout.decode("utf-8", errors="replace"))
                 if oidc_status:
-                    print(
-                        f"Actions OIDC identity token request failed with HTTP {oidc_status[1]}.",
-                        file=sys.stderr,
-                    )
+                    log(f"Actions OIDC identity token request failed with HTTP {oidc_status[1]}.\n")
                 elif diagnostic and not streamed:
-                    sys.stderr.write(diagnostic)
+                    log(diagnostic)
             if attempt == len(delays) or (
                 isinstance(error, subprocess.CalledProcessError) and error.returncode <= 0
             ):
@@ -353,10 +435,9 @@ def registry_output(
                 )
             if not transient:
                 raise
-            if deadline is not None:
-                time_after_backoff = deadline - time.monotonic() - delays[attempt]
-                if time_after_backoff <= 0 or time_after_backoff < retry_minimum:
-                    raise
+            delay = delays[attempt]
+            if not can_retry_after(delay):
+                raise
             if report_failure is None:
                 failure = f"Transient registry transport failure in {command[0]}"
                 if unknown_blob:
@@ -369,12 +450,11 @@ def registry_output(
                     failure = "Transient Actions OIDC identity token failure"
                 elif go_proxy:
                     failure = "Transient Go module proxy failure"
-                print(
-                    f"{failure}; retrying in {delays[attempt]} seconds.",
-                    file=sys.stderr,
-                )
-            time.sleep(delays[attempt])
+                log(f"{failure}; retrying in {delay} seconds.\n")
+            if stack_dump and not can_retry_after(delay):
+                raise
+            time.sleep(delay)
         else:
             if result.stderr and report_failure is None and not streamed:
-                sys.stderr.write(result.stderr.decode("utf-8", errors="replace"))
+                log(result.stderr.decode("utf-8", errors="replace"))
             return result.stdout
