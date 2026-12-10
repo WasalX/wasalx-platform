@@ -5,7 +5,6 @@ import test from "node:test";
 import {
   localeFromLanguageTag,
   parseAcceptLanguage,
-  firstStrongDirection,
   resolveLocale,
   textDirection,
 } from "../lib/i18n/locales.ts";
@@ -43,16 +42,6 @@ test("locale resolution validates the cookie and honors weighted language prefer
   assert.equal(localeFromLanguageTag("not-a-locale"), null);
   assert.equal(textDirection("en"), "ltr");
   assert.equal(textDirection("ar"), "rtl");
-});
-
-test("tenant-written text takes the direction of its first letter (#1514)", () => {
-  assert.equal(firstStrongDirection("Night desk"), "ltr");
-  assert.equal(firstStrongDirection("مكتب الليل"), "rtl");
-  assert.equal(firstStrongDirection("12 - Night desk مكتب"), "ltr");
-  assert.equal(firstStrongDirection("#12 مكتب Night"), "rtl");
-  assert.equal(firstStrongDirection("שלום"), "rtl");
-  assert.equal(firstStrongDirection("12 - 34"), undefined);
-  assert.equal(firstStrongDirection(""), undefined);
 });
 
 test("locale mutation accepts only bounded same-origin JSON with a supported locale", async () => {

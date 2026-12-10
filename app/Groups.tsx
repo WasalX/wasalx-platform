@@ -1,10 +1,9 @@
 "use client";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { InlineConfirmation, ModalDialog } from "./ModalDialog";
 import { GroupInvite } from "./GroupInvite";
 import { useI18n, useRelativeClock } from "./I18nProvider";
 import { formatNumber, formatRelativeTime } from "../lib/i18n/format.ts";
-import { firstStrongDirection } from "../lib/i18n/locales.ts";
 import { operatorFailureMessage, operatorLocalFailure, createLatestRequestFence } from "../lib/operator-ui.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { isAbortError } from "../lib/bot-conversations";
@@ -514,6 +513,18 @@ function RoutingCatalogSelect({
   const [activeIndex, setActiveIndex] = useState(0);
   const listId = `${id}-options`;
   const query = search ?? selected?.label ?? (value && options.length ? t("tenant.group.routing.unavailableSelection") : "");
+  // The clear button sits at the inline end of .routing-combobox-control, so the control takes the direction the
+  // browser resolves for the field's dir="auto" value; the field's reserved end padding is then on the button's side.
+  // An empty field inherits the page direction (#1514).
+  const inputRef = useRef<HTMLInputElement>(null);
+  const controlRef = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    const control = controlRef.current;
+    if (!input || !control) return;
+    if (query) control.dir = getComputedStyle(input).direction === "rtl" ? "rtl" : "ltr";
+    else control.removeAttribute("dir");
+  }, [query]);
   const filtered = options.filter((option) => {
     const language = locale === "ar" ? "ar-SA" : "en-US";
     const needle = query.trim().toLocaleLowerCase(language);
@@ -531,8 +542,9 @@ function RoutingCatalogSelect({
     <div className="routing-catalog-field">
       <label htmlFor={id}><span>{fieldLabel}{optional ? <> <small>{t("tenant.group.routing.optional")}</small></> : null}</span></label>
       <div className="routing-combobox">
-        <span className="routing-combobox-control" dir={firstStrongDirection(query)}>
+        <span ref={controlRef} className="routing-combobox-control">
         <input
+          ref={inputRef}
           id={id}
           role="combobox"
           aria-haspopup="listbox"
@@ -542,6 +554,7 @@ function RoutingCatalogSelect({
           aria-describedby={describedBy}
           aria-activedescendant={open && filtered[activeIndex] ? `${listId}-${filtered[activeIndex].value}` : undefined}
           autoComplete="off"
+          dir="auto"
           value={query}
           disabled={disabled}
           placeholder={placeholder}
