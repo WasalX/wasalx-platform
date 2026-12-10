@@ -18,7 +18,7 @@ import { zammadBuildConfig, zammadBuildFingerprint } from "../scripts/zammad-com
 import reportTimings from "../scripts/hosted-ci-timing-reporter.mjs";
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
 import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
-import { adminCaptureTitle, journeyCapturePaths, journeyCaptureProducers } from "./e2e/journey-captures.mjs";
+import { adminCaptureTitle, journeyCapturePaths, journeyCaptureProducers, mailboxJourneySpec } from "./e2e/journey-captures.mjs";
 import { operatorAssertionMessage, operatorCaseProgress } from "./support/operator-case-progress.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
@@ -430,25 +430,32 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner shards must verify every ${locale} capture exactly once`);
     const admins = { argv, env: { ...env, WASALX_E2E_ROLES: "tenant_admin,supervisor" } };
     const byId = (a, b) => a.id.localeCompare(b.id, "en");
-    const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
+    const adminPlans = adminSuites.map(({ shard }) => ({ shard, cases: discoverBrowserCases(admins, shard) }));
+    const adminParts = adminPlans.flatMap(plan => plan.cases).sort(byId);
     assert.deepEqual(adminParts, discoverBrowserCases(admins).sort(byId),
       `Administrator and supervisor shards must run every ${locale} case exactly once`);
     const agentAndAuditor = discoverBrowserCases({ argv, env: { ...env, WASALX_E2E_ROLES: "agent,auditor" } });
     assert([...adminParts, ...agentAndAuditor].every(row =>
       row.file !== publicSiteSpec && row.file !== transitionOperatorSpec),
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
-    const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
-      adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    assert.equal(new Set(adminCaptures).size, 50, `Missing ${locale} administrator captures`);
+    const adminCases = adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`));
+    assert.deepEqual(adminPlans.filter(plan => plan.cases.some(row => row.file === mailboxJourneySpec))
+      .map(plan => plan.shard), [3], `Mailbox journeys must run in ${locale} administrator shard 3/3`);
+    const mailboxCases = adminCases.filter(row => row.file === mailboxJourneySpec);
+    const otherCases = [...cases, ...agentAndAuditor, ...adminParts.filter(row => !row.id.startsWith(`${locale}/tenant_admin/`))];
+    assert(mailboxCases.every(row => row.expectedStatus === "passed"));
+    assert(otherCases.every(row => row.file !== mailboxJourneySpec), "Only tenant administrators run mailbox journeys");
+    const adminCaptures = journeyCapturePaths(locale, "tenant-admin", adminCases);
+    const expectedCaptures = journeyCaptureProducers(locale, "tenant-admin").map(({ path }) => path);
+    assert.deepEqual(adminCaptures.toSorted(), expectedCaptures.toSorted(), `Missing or duplicate ${locale} administrator captures`);
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-light-${locale}.png`));
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-dark-${locale}.png`));
     assert(!adminCaptures.some(path => path.includes("tenant-quick-jump-mobile-390-")));
     assert.deepEqual(journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/supervisor/`))), []);
     assertCaptureProducers(locale, "tenant-owner", splitCases);
-    assertCaptureProducers(locale, "tenant-admin",
-      adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
+    assertCaptureProducers(locale, "tenant-admin", adminCases);
+    return [locale, new Set([...cases, ...mailboxCases].filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
   await t.test("platform captures and operator tablet cases are discoverable without fixture files", () => {
     for (const locale of jobs["platform-operator-e2e"].strategy.matrix.locale) {
