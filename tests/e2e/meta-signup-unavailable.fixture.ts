@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format";
 import type { Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages";
+import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract.ts";
 import { createTranslator } from "../../lib/i18n/translate";
 import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { journeyCapturePath } from "./journey-captures.mjs";
@@ -20,6 +21,7 @@ export function registerMetaSignupUnavailableJourneys(
   locale: Locale,
   role: string,
   open: (page: Page, view: string) => Promise<void>,
+  expectFailure: (page: Page, path: string, status: number) => void,
 ) {
   if (role !== "tenant_admin") return;
   const t = createTranslator(
@@ -251,4 +253,140 @@ export function registerMetaSignupUnavailableJourneys(
       },
     );
   }
+
+  test("Administrator keeps an open attempt's status when guided setup is unavailable", async ({
+    page,
+  }) => {
+    // An earlier guided attempt still open keeps step 2's normal view and its status and actions,
+    // even though guided setup is now off; a capability read that fails also leaves the step unchanged.
+    const openAttempt: MetaSignupAttemptView = {
+      purpose: "NEW_NUMBER",
+      attemptId: "44000000-0000-4000-8000-000000001500",
+      connectionId: "45000000-0000-4000-8000-000000001500",
+      revision: 4,
+      status: "SELECTION_REQUIRED",
+      nextAction: "SELECT_NUMBER",
+      selectionRevision: 1,
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      canCancel: true,
+      canStartAgain: false,
+      choices: [
+        {
+          choiceId: "46000000-0000-4000-8000-000000001500",
+          businessName: "Synthetic Company",
+          accountName: "Customer service",
+          displayPhoneNumber: "12025550143",
+          mode: "STANDARD",
+          numberState: "REGISTRATION_REQUIRED",
+          selectable: true,
+        },
+      ],
+      readiness: {
+        authorization: "VERIFIED",
+        number: "PENDING",
+        subscription: "PENDING",
+        messaging: "UNKNOWN",
+        payment: {
+          requestedPayer: "CUSTOMER",
+          status: "MANAGED_IN_META",
+          paymentMethodVerified: false,
+        },
+      },
+    };
+    let attempt: MetaSignupAttemptView | null = openAttempt;
+    let capabilityFails = false;
+    await page.route("**/api/connections/meta/signup/**", async (route) => {
+      const path = new URL(route.request().url()).pathname.split(
+        "/signup/",
+      )[1]!;
+      if (route.request().method() !== "GET")
+        throw new Error(`Unexpected signup write: ${path}`);
+      if (path === "capabilities" && capabilityFails)
+        return route.fulfill({
+          status: 503,
+          json: { code: "SERVICE_UNAVAILABLE" },
+        });
+      await route.fulfill({
+        json:
+          path === "capabilities"
+            ? {
+                enabled: false,
+                unavailableReason: "META_SIGNUP_NOT_CONFIGURED",
+                payerModes: ["CUSTOMER"],
+              }
+            : path === "attempts"
+              ? { attempt }
+              : attempt,
+      });
+    });
+    await open(page, "connections");
+
+    const dialog = await startMetaSetup(page);
+    const normalTitle = dialog.getByRole("heading", {
+      name: t("tenant.metaSignup.title"),
+      exact: true,
+    });
+    const purposeQuestion = dialog.getByText(
+      t("tenant.metaSignup.addAccess.purposeLabel"),
+      { exact: true },
+    );
+    const limitTitle = dialog.getByRole("heading", {
+      name: t("tenant.metaSignup.guidedUnavailable.title"),
+      exact: true,
+    });
+    const stepCounter = dialog.getByText(counter, { exact: true });
+    const manualLink = dialog.getByRole("button", {
+      name: t("tenant.metaSignup.manual"),
+      exact: true,
+    });
+    await expect(normalTitle).toBeVisible();
+    await expect(purposeQuestion).toBeVisible();
+    await expect(
+      dialog.getByText(t("tenant.metaSignup.status.SELECTION_REQUIRED"), {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("radio", { name: /12025550143/u }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", {
+        name: t("tenant.metaSignup.cancel"),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(manualLink).toHaveCSS("text-decoration-line", "underline");
+    await expect(limitTitle).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", {
+        name: t("tenant.metaSignup.guidedUnavailable.manual"),
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(stepCounter).toHaveCount(0);
+
+    // With the attempt gone, the limit leads; then a capability read that fails puts the normal step back.
+    const back = dialog.getByRole("button", {
+      name: t("tenant.setup.actions.back"),
+      exact: true,
+    });
+    const next = dialog.getByRole("button", {
+      name: t("tenant.setup.actions.continue"),
+      exact: true,
+    });
+    attempt = null;
+    await back.click();
+    await next.click();
+    await expect(limitTitle).toBeVisible();
+    await expect(stepCounter).toBeVisible();
+    capabilityFails = true;
+    expectFailure(page, "/api/connections/meta/signup/capabilities", 503);
+    await back.click();
+    await next.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(normalTitle).toBeVisible();
+    await expect(purposeQuestion).toBeVisible();
+    await expect(stepCounter).toHaveCount(0);
+    await expect(limitTitle).toHaveCount(0);
+  });
 }

@@ -514,7 +514,9 @@ registerSliceFourTabletJourneys("ar", role, open, (page, path, status) =>
 registerUrlStateJourneys("ar", role, open);
 registerSettingsControlJourneys("ar", role, open);
 registerConnectionFieldErrorJourneys("ar", role, open);
-registerMetaSignupUnavailableJourneys("ar", role, open);
+registerMetaSignupUnavailableJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);
 registerDialogFocusJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
