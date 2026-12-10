@@ -871,6 +871,12 @@ export const arabicTenantMessages = {
   "tenant.deliveries.stopRetry.stopped": "أُوقفت إعادة المحاولة",
   "tenant.navigation.overview": "نظرة عامة",
   "tenant.navigation.connections": "الاتصالات",
+  "tenant.navigation.connectionsNeedAction.zero": "الاتصالات: {count} منها بحاجة إلى إجراء",
+  "tenant.navigation.connectionsNeedAction.one": "الاتصالات: {count} منها يحتاج إلى إجراء",
+  "tenant.navigation.connectionsNeedAction.two": "الاتصالات: {count} منها يحتاجان إلى إجراء",
+  "tenant.navigation.connectionsNeedAction.few": "الاتصالات: {count} منها تحتاج إلى إجراء",
+  "tenant.navigation.connectionsNeedAction.many": "الاتصالات: {count} منها تحتاج إلى إجراء",
+  "tenant.navigation.connectionsNeedAction.other": "الاتصالات: {count} منها تحتاج إلى إجراء",
   "tenant.navigation.groups": "المجموعات",
   "tenant.navigation.routing": "توجيه العملاء",
   "tenant.navigation.rules": "القواعد",
@@ -998,7 +1004,7 @@ export const arabicTenantMessages = {
   "tenant.connections.linkedAccount": "حساب مرتبط",
   "tenant.connections.actionRequiredBody":
     "يلزم أن يراجع المسؤول هذا الاتصال قبل أن يتمكن من المتابعة.",
-  "tenant.connections.viewNamed": "عرض تفاصيل اتصال {name}",
+  "tenant.connections.viewNamed": "عرض التفاصيل: اتصال {name}",
   "tenant.connections.emptyTitle": "لا توجد اتصالات",
   "tenant.connections.emptyBody": "جرّب بحثًا مختلفًا أو اربط رقم واتساب جديدًا.",
   "tenant.actions.viewAll": "عرض الكل",
@@ -1347,6 +1353,8 @@ export const arabicTenantMessages = {
   "tenant.team.errors.schedule": "تعذرت جدولة الدعوة.",
   "tenant.team.errors.email":
     "تعذرت جدولة الدعوة. تحقّق من «عنوان البريد الإلكتروني» ثم حاول مرة أخرى.",
+  "tenant.team.errors.displayName":
+    "تعذرت جدولة الدعوة. تحقّق من «اسم العرض» ثم حاول مرة أخرى.",
   "tenant.team.errors.role":
     "تعذرت جدولة الدعوة. تحقّق من «دور مساحة العمل» ثم حاول مرة أخرى.",
   "tenant.team.errors.update": "تعذر تحديث العضوية.",
@@ -1379,6 +1387,13 @@ export const arabicTenantMessages = {
   "tenant.team.invite.name": "اسم العرض",
   "tenant.team.invite.role": "دور مساحة العمل",
   "tenant.team.invite.expiry": "تنتهي خلال أيام",
+  "tenant.team.invite.fieldErrors.emailRequired": "أدخل عنوان بريد إلكتروني.",
+  "tenant.team.invite.fieldErrors.emailFormat":
+    "أدخل عنوان بريد إلكتروني كاملًا، مثل name@example.com.",
+  "tenant.team.invite.fieldErrors.nameControl":
+    "احذف علامات الجدولة وأحرف التحكم الأخرى من اسم العرض.",
+  "tenant.team.invite.fieldErrors.expiryRange":
+    "أدخل عددًا صحيحًا من الأيام من {min} إلى {max}.",
   "tenant.team.invite.send": "إرسال الدعوة",
   "tenant.team.member.eyebrow": "الدور والوصول",
   "tenant.team.member.title": "إدارة",
@@ -1487,6 +1502,23 @@ export const arabicTenantMessages = {
     "إعادة المحاولة آمنة: لن ينشئ WasalX الاتصال نفسه مرتين.",
   "tenant.setup.errors.reenterToken":
     "ارجع وأدخل الرمز مجددًا؛ فقد مسحه WasalX بعد المحاولة.",
+  "tenant.setup.fieldErrors.nameRequired": "أدخل اسم الاتصال.",
+  "tenant.setup.fieldErrors.nameTooLong":
+    "اختصر الاسم إلى {max} حرف أو أقل.",
+  "tenant.setup.fieldErrors.nameControl":
+    "احذف علامات الجدولة وفواصل الأسطر وأحرف التحكم الأخرى من الاسم.",
+  "tenant.setup.fieldErrors.acceptRequired":
+    "وافق على هذه القيود للمتابعة.",
+  "tenant.setup.fieldErrors.phoneIdRequired":
+    "أدخل معرّف رقم الهاتف من Meta.",
+  "tenant.setup.fieldErrors.wabaIdRequired":
+    "أدخل معرّف حساب WhatsApp Business من Meta.",
+  "tenant.setup.fieldErrors.idDigits":
+    "استخدم من {min} إلى {max} رقمًا، دون حروف أو مسافات.",
+  "tenant.setup.fieldErrors.tokenRequired":
+    "الصق رمز وصول مستخدم النظام.",
+  "tenant.setup.fieldErrors.tokenShort":
+    "هذا الرمز قصير جدًا. الصق الرمز كاملًا.",
   "tenant.setup.actions.close": "إغلاق إعداد الاتصال",
   "tenant.setup.actions.cancel": "إلغاء",
   "tenant.setup.actions.back": "رجوع",
@@ -2241,7 +2273,7 @@ export const arabicTenantMessages = {
   "tenant.audit.export.open": "تصدير CSV…",
   "tenant.audit.export.notice":
     "تم تنزيل ملف تدقيق CSV للفترة من {from} إلى {to}.",
-  "tenant.audit.export.dismissLabel": "إغلاق تأكيد التصدير",
+  "tenant.audit.export.dismissLabel": "تجاهل تأكيد التصدير",
   "tenant.audit.export.eyebrow": "تصدير التدقيق",
   "tenant.audit.export.title": "تنزيل ملف CSV منقح",
   "tenant.audit.export.body":
@@ -2771,6 +2803,7 @@ export const arabicTenantMessages = {
   "tenant.connection.officialGroups.requirements":
     "تحقق من موضوع المجموعة وإعداد طلبات الانضمام قبل إنشائها.",
   "tenant.connection.officialGroups.subject": "موضوع المجموعة",
+  "tenant.connection.officialGroups.subjectRequired": "أدخل موضوع المجموعة.",
   "tenant.connection.officialGroups.subjectPlaceholder": "مجموعة دعم العملاء",
   "tenant.connection.officialGroups.title": "مجموعات واتساب الرسمية",
   "tenant.connection.officialGroups.unavailableBody":
@@ -2797,6 +2830,9 @@ export const arabicTenantMessages = {
   "tenant.connection.seconds": "{count} ثانية",
   "tenant.connection.sessionExpiredStatePreserved":
     "انتهت جلستك. تظل آخر حالة اتصال مؤكدة ظاهرة.",
+  "tenant.connection.backToConnections": "العودة إلى الاتصالات",
+  "tenant.connection.notFoundTitle": "تعذّر العثور على هذا الاتصال",
+  "tenant.connection.notFoundBody": "ربما حُذف، أو ربما يتبع مساحة عمل أخرى.",
   "tenant.connection.signInAgain": "تسجيل الدخول مجددًا",
   "tenant.connection.unavailable": "تفاصيل الاتصال غير متاحة",
   "tenant.group.allConnections": "كل الاتصالات",
@@ -3546,7 +3582,6 @@ export const arabicTenantMessages = {
     "لم يُتحقّق من الوصول الحالي لحساب التذاكر.",
   "tenant.workspaceAccess.observation.checked": "آخر تحقق: {time}",
   "tenant.quickJump.trigger": "انتقال سريع",
-  "tenant.quickJump.triggerLabel": "فتح الانتقال السريع",
   "tenant.quickJump.title": "الانتقال السريع",
   "tenant.quickJump.placeholder":
     "انتقل إلى صفحة أو قائمة مراجعة أو مساحة عمل…",
