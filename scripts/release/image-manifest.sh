@@ -1,20 +1,28 @@
 #!/usr/bin/env bash
 
+dev_receipt_query() {
+  local filter=$1
+  shift
+  jq "$@" '
+    def valid_outcome: IN("DEPLOYED", "GATE_FAILED", "DEPLOY_FAILED", "ROLLED_BACK", "RECOVERY_REQUIRED");
+  '"$filter"
+}
+
 validate_dev_receipt() {
   local commit=$1 id=$2 receipt=$3
-  jq -ces --arg commit "$commit" --arg id "$id" '
+  dev_receipt_query '
     if length == 1 then .[0] else error("expected one dev receipt") end
     | if type == "object" and (keys == ["attempt", "images", "result", "run"])
         and (.run | type == "number" and . > 0 and . == floor)
         and (.attempt | type == "number" and . > 0 and . == floor)
         and $id == ("\($commit)-\(.run)-\(.attempt)")
-        and (.result | IN("DEPLOYED", "GATE_FAILED", "DEPLOY_FAILED", "ROLLED_BACK", "RECOVERY_REQUIRED"))
+        and (.result | valid_outcome)
         and (.images | type == "array" and length <= 100)
         and (.result == "GATE_FAILED" or (.images | length > 0))
         and all(.images[]; type == "string" and test("\\Aghcr\\.io/wasalx/[a-z0-9]+(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}\\z"))
       then .
       else error("invalid dev receipt") end
-  ' <<< "$receipt"
+  ' -ces --arg commit "$commit" --arg id "$id" <<< "$receipt"
 }
 
 record_dev_receipt() {
@@ -32,14 +40,18 @@ record_dev_receipt() {
 
   endpoint="repos/$GITHUB_REPOSITORY/deployments"
   payload=$(jq -c --arg id "$id" '. + {receipt_id: $id}' <<< "$receipt") || return
+  # Keep each terminal result in its own deployment so a successful install preserves the rollback history.
   deployment=$(gh api --method GET --paginate --slurp "$endpoint" \
-    -f sha="$commit" -f environment=dev -f task=deploy:unattended | jq -er --argjson payload "$payload" '
+    -f sha="$commit" -f environment=dev -f task=deploy:unattended | dev_receipt_query '
       add | map(if (.payload | type) == "string" then .payload |= fromjson else . end)
       | map(select(.payload.receipt_id == $payload.receipt_id))
+      | if all(.[]; .payload.result | valid_outcome)
+        then map(select(.payload.result == $payload.result))
+        else error("invalid stored dev deployment receipt outcome") end
       | if length == 0 then ""
         elif length == 1 and .[0].payload == $payload then .[0].id
         else error("conflicting dev deployment receipt") end
-    ') || return
+    ' -er --argjson payload "$payload") || return
   if [[ -z "$deployment" ]]; then
     deployment=$(jq -cn --arg ref "$commit" --argjson payload "$payload" '
       {ref: $ref, environment: "dev", task: "deploy:unattended", auto_merge: false,

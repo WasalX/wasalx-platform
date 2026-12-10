@@ -40,13 +40,21 @@ stderr for private diagnostics and emits one terminal line on stdout.
 Each result is written atomically to the private state directory as a
 versioned receipt. It includes the source commit, run attempt, any verified
 digest references, and the outcome. The custody process passes unacknowledged
-files from `records/` to the App relay in observation order. The relay records
-the deployment and opens a private Bug for Delivery on failure.
-The [deployment workflow](../../.github/workflows/deploy.yml) records each
-distinct terminal outcome for a CI attempt as a separate GitHub deployment.
-An exact replay reuses that deployment, and a changed payload for the same
-attempt and outcome is rejected. A later healthy outcome records success and
-keeps the earlier rollback in the deployment history.
+files from `records/` to the App relay in observation order. The relay requests
+workflow recording and opens a private Bug for Delivery when it processes a failure.
+
+For receipts that reach the [deployment workflow](../../.github/workflows/deploy.yml),
+the receiver records each distinct terminal outcome for a CI attempt as a
+separate GitHub deployment. A `DEPLOYED` receipt after a `ROLLED_BACK` receipt
+records success and preserves the rollback in the deployment history. An exact
+replay reuses its deployment. The receiver refuses a changed payload for the
+same attempt and outcome or any missing or unknown stored outcome for the attempt.
+
+The relay currently matches its cursor and successful workflow run titles by
+CI attempt ID. Either match can make it acknowledge a later outcome for that
+attempt without dispatching the new receipt. During DEV deploy verification,
+compare the recorded outcome and image digests with the installed build.
+
 Interrupted runs recover before discovery resumes. If the previous build's
 health cannot be established, the active transaction stays fenced.
 After each tick the agent removes candidate work directories and their caches,
