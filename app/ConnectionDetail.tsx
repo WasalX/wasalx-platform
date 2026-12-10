@@ -3,6 +3,7 @@ import { createReplaceableRequestController } from "../lib/meta-capability-reque
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { MetaGroupsCapability } from "../lib/control-plane-data";
+import { isMetaSignupAttemptOpen, type MetaSignupAttemptView, type MetaSignupCapabilities } from "../lib/meta-signup-contract";
 import { ModalDialog } from "./ModalDialog";
 import { useI18n } from "./I18nProvider";
 import { formatDateTime, formatNumber } from "../lib/i18n/format.ts";
@@ -24,6 +25,7 @@ function metaAccessTokenError(token: string, t: TenantTranslator, locale: Parame
           : null;
 }
 
+type MetaConnectPurpose = "NEW_NUMBER" | "ADD_ACCESS";
 const MetaSignup = lazy(async () => ({ default: (await import("./MetaSignup")).MetaSignup }));
 const MetaNumberRelease = lazy(async () => ({ default: (await import("./MetaNumberRelease")).MetaNumberRelease }));
 // Once the Meta section code is cached its slot no longer suspends, so the number-release slot must announce instead (#325).
@@ -2281,9 +2283,61 @@ export function ConnectionModal({
   const modal = useRef<HTMLDivElement>(null);
   const [metaAccessToken, setMetaAccessToken] = useState("");
   const [metaManual, setMetaManual] = useState(false);
-  // The workspace's guided-setup availability, as reported by the guided step (null until checked).
-  const [guidedSetup, setGuidedSetup] = useState<boolean | null>(null);
   const guidedStep = step === 2 && provider === "meta" && !metaManual;
+  // Connect number step 2 decides once, for both purposes, whether to lead with the guided-setup limit. On every
+  // visit to the step it reads the capability and each purpose's latest attempt (guidedEnabled stays null until
+  // they are read, or if they cannot be), and the setup session reports each later change of its attempt.
+  const [guidedEnabled, setGuidedEnabled] = useState<boolean | null>(null);
+  const [guidedAttempts, setGuidedAttempts] = useState<Partial<Record<MetaConnectPurpose, MetaSignupAttemptView | null>>>({});
+  // Attempts seen open on this visit to the step, so one that completes here keeps its result.
+  const [shownOpen, setShownOpen] = useState<readonly string[]>([]);
+  const noteAttempt = useCallback((purpose: MetaConnectPurpose, view: MetaSignupAttemptView | null) => {
+    const latest = view?.purpose === purpose ? view : null;
+    if (latest && isMetaSignupAttemptOpen(latest)) setShownOpen(ids => ids.includes(latest.attemptId) ? ids : [...ids, latest.attemptId]);
+    setGuidedAttempts(attempts => {
+      const previous = attempts[purpose];
+      return latest && previous?.attemptId === latest.attemptId && latest.revision < previous.revision
+        ? attempts
+        : { ...attempts, [purpose]: latest };
+    });
+  }, []);
+  useEffect(() => {
+    if (!guidedStep) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]);
+    const read = async <T,>(path: string) => {
+      const response = await fetch(`/api/connections/meta/signup/${path}`, { cache: "no-store", signal });
+      if (!response.ok) throw new Error(`META_SIGNUP_READ_${response.status}`);
+      return response.json() as Promise<T>;
+    };
+    void Promise.all([
+      read<MetaSignupCapabilities>("capabilities"),
+      read<{ attempt: MetaSignupAttemptView | null }>("attempts"),
+      read<{ attempt: MetaSignupAttemptView | null }>("attempts?purpose=ADD_ACCESS"),
+    ]).then(([capability, newNumber, addAccess]) => {
+      if (controller.signal.aborted) return;
+      noteAttempt("NEW_NUMBER", newNumber.attempt);
+      noteAttempt("ADD_ACCESS", addAccess.attempt);
+      setGuidedEnabled(capability.enabled);
+    }, () => undefined); // Unread: the step stays as it is, and the setup session shows its own error.
+    return () => {
+      controller.abort();
+      setGuidedEnabled(null);
+      setGuidedAttempts({});
+      setShownOpen([]);
+    };
+  }, [guidedStep, noteAttempt]);
+  // With guided setup off, the step leads with the limit unless an attempt for either purpose keeps its own view:
+  // while it is open (not completed, cancelled, expired or failed), or after it completes on this visit. One
+  // already completed when the step loads, or one that ends without success here, leads with the limit. The step
+  // counter, the purpose question and the body all read this value; until it is known they show the normal step.
+  const limitFirst = guidedStep && guidedEnabled === false && !Object.values(guidedAttempts).some(view =>
+    isMetaSignupAttemptOpen(view) || (view?.status === "COMPLETED" && shownOpen.includes(view.attemptId)));
+  useLayoutEffect(() => {
+    // The limit view replaced the focused control (a Cancel or a purpose radio): focus its heading.
+    if (limitFirst && !modal.current?.contains(document.activeElement))
+      modal.current?.querySelector<HTMLElement>("#meta-signup-heading")?.focus({ preventScroll: true });
+  }, [limitFirst]);
   // Field errors are catalogue text linked to their field (WCAG 3.3.1); Continue stays enabled and moves focus to the first one.
   // The name is typed only on step 1, before the Meta setup path is chosen, so every Meta name takes Meta embedded
   // signup's rule, which POST /api/connections also accepts for advanced manual setup. A linked-device name takes the
@@ -2427,7 +2481,7 @@ export function ConnectionModal({
       >
         <div className="modal-head">
           <div>
-            {guidedStep && guidedSetup !== false ? null : <span className="eyebrow">
+            {guidedStep && !limitFirst ? null : <span className="eyebrow">
               {t("tenant.setup.eyebrow", { step: formatNumber(Math.min(step, 3), locale), total: formatNumber(3, locale) })}
             </span>}
             <h2 data-modal-initial-focus tabIndex={-1}>
@@ -2514,7 +2568,7 @@ export function ConnectionModal({
           </>
         ) : guidedStep ? (
           <>
-          {guidedSetup === false ? null : <fieldset className="provider-options" disabled={creating}>
+          {limitFirst ? null : <fieldset className="provider-options" disabled={creating}>
             <legend>{t("tenant.metaSignup.addAccess.purposeLabel")}</legend>
             {(["NEW_NUMBER", "ADD_ACCESS"] as const).map(value => <label key={value} className="check">
               <input type="radio" name="meta-connection-purpose" value={value} checked={metaPurpose === value} onChange={() => setMetaPurpose(value)} />
@@ -2522,7 +2576,7 @@ export function ConnectionModal({
             </label>)}
           </fieldset>}
           <Suspense fallback={<SectionLoading />}><MetaSignup name={name} purpose={metaPurpose} mutationHeaders={mutationHeaders} busyChanged={setCreating}
-            guidedAvailability={setGuidedSetup}
+            limitFirst={limitFirst} attemptChanged={view => noteAttempt(metaPurpose, view)}
             created={(id) => { closeGuard.resetDirty(); void dashboardChanged(); created(id); }}
             back={() => setStep(1)} manual={() => setMetaManual(true)} /></Suspense>
           </>

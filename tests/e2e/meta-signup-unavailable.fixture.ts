@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format";
 import type { Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages";
@@ -220,7 +220,7 @@ export function registerMetaSignupUnavailableJourneys(
         await expect(dialog.getByText(counter, { exact: true })).toBeVisible();
         await expect(dialog.getByRole("heading", { level: 2 })).toBeFocused();
 
-        // Back to step 1 and forward again: the limit leads at once, with no purpose question shown.
+        // Back to step 1 and forward again: once the reads settle, the limit leads, with no purpose question shown.
         await dialog
           .getByRole("button", {
             name: t("tenant.setup.actions.back"),
@@ -382,6 +382,8 @@ export function registerMetaSignupUnavailableJourneys(
     await expect(limitTitle).toBeVisible();
     await expect(stepCounter).toBeVisible();
     capabilityFails = true;
+    // The Connect number dialog and the setup session each read the capability, so both reads fail.
+    expectFailure(page, "/api/connections/meta/signup/capabilities", 503);
     expectFailure(page, "/api/connections/meta/signup/capabilities", 503);
     await back.click();
     await next.click();
@@ -636,5 +638,205 @@ export function registerMetaSignupUnavailableJourneys(
       }),
     ).toHaveCount(0);
     await expect(dialog.getByText(counter, { exact: true })).toHaveCount(0);
+  });
+
+  // Guided setup off, with each purpose's latest attempt read by its own query. A held capability read waits for
+  // `capabilityRead` to resolve; nothing here writes.
+  async function mockPurposeAttempts(
+    page: Page,
+    attempts: {
+      NEW_NUMBER: () => MetaSignupAttemptView | null;
+      ADD_ACCESS: () => MetaSignupAttemptView | null;
+    },
+    capabilityRead?: () => Promise<void>,
+  ) {
+    await page.route("**/api/connections/meta/signup/**", async (route) => {
+      const url = new URL(route.request().url());
+      const path = url.pathname.split("/signup/")[1]!;
+      if (route.request().method() !== "GET")
+        throw new Error(`Unexpected signup write: ${path}`);
+      if (path === "capabilities") {
+        await capabilityRead?.();
+        return route.fulfill({
+          json: {
+            enabled: false,
+            unavailableReason: "META_SIGNUP_NOT_CONFIGURED",
+            payerModes: ["CUSTOMER"],
+          },
+        });
+      }
+      if (path !== "attempts")
+        throw new Error(`Unexpected signup read: ${path}`);
+      await route.fulfill({
+        json: {
+          attempt:
+            attempts[
+              url.searchParams.get("purpose") === "ADD_ACCESS"
+                ? "ADD_ACCESS"
+                : "NEW_NUMBER"
+            ](),
+        },
+      });
+    });
+  }
+  const purposeRadio = (
+    dialog: Locator,
+    purpose: "NEW_NUMBER" | "ADD_ACCESS",
+  ) =>
+    dialog.getByRole("radio", {
+      name: t(`tenant.metaSignup.addAccess.purpose.${purpose}`),
+      exact: true,
+    });
+
+  test("Administrator reaches an open add-access attempt when guided setup is unavailable", async ({
+    page,
+  }) => {
+    // The open attempt belongs to the other purpose: the step keeps its normal view and the purpose question,
+    // so the operator can reach that attempt's status and actions.
+    const addAccessAttempt: MetaSignupAttemptView = {
+      ...openAttempt,
+      purpose: "ADD_ACCESS",
+      attemptId: "44000000-0000-4000-8000-000000001501",
+      connectionId: undefined,
+      choices: openAttempt.choices.map((choice) => ({
+        ...choice,
+        numberState: "REGISTERED",
+      })),
+    };
+    await mockPurposeAttempts(page, {
+      NEW_NUMBER: () => null,
+      ADD_ACCESS: () => addAccessAttempt,
+    });
+    await open(page, "connections");
+    const dialog = await startMetaSetup(page);
+    await expect(
+      dialog.getByRole("heading", {
+        name: t("tenant.metaSignup.title"),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(dialog.getByText(t("tenant.metaSignup.loading"))).toHaveCount(
+      0,
+    );
+    await expect(
+      dialog.getByRole("heading", {
+        name: t("tenant.metaSignup.guidedUnavailable.title"),
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(dialog.getByText(counter, { exact: true })).toHaveCount(0);
+    await purposeRadio(dialog, "ADD_ACCESS").check();
+    await expect(
+      dialog.getByText(
+        t("tenant.metaSignup.addAccess.status.SELECTION_REQUIRED"),
+        {
+          exact: true,
+        },
+      ),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", {
+        name: t("tenant.metaSignup.cancel"),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(dialog.getByText(counter, { exact: true })).toHaveCount(0);
+  });
+
+  test("Administrator switches purpose without losing an open attempt when guided setup is unavailable", async ({
+    page,
+  }) => {
+    // With a new-number attempt open, choosing add access (which has none) keeps the normal step: the purpose
+    // question stays, focus stays on the chosen radio, and switching back shows the attempt again.
+    await mockPurposeAttempts(page, {
+      NEW_NUMBER: () => openAttempt,
+      ADD_ACCESS: () => null,
+    });
+    await open(page, "connections");
+    const dialog = await startMetaSetup(page);
+    const status = dialog.getByText(
+      t("tenant.metaSignup.status.SELECTION_REQUIRED"),
+      { exact: true },
+    );
+    await expect(status).toBeVisible();
+    const addAccess = purposeRadio(dialog, "ADD_ACCESS");
+    await addAccess.check();
+    await expect(
+      dialog.getByRole("heading", {
+        name: t("tenant.metaSignup.addAccess.title"),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(dialog.getByText(t("tenant.metaSignup.loading"))).toHaveCount(
+      0,
+    );
+    await expect(
+      dialog.getByRole("heading", {
+        name: t("tenant.metaSignup.guidedUnavailable.title"),
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(addAccess).toBeFocused();
+    await expect(dialog.getByText(counter, { exact: true })).toHaveCount(0);
+    await purposeRadio(dialog, "NEW_NUMBER").check();
+    await expect(status).toBeVisible();
+  });
+
+  test("Administrator sees one step 2 state while the capability read is held on return", async ({
+    page,
+  }) => {
+    // Coming back to step 2, the counter, the purpose question and the body show the normal step together until
+    // the reads settle, then the limit leads.
+    let release = () => {};
+    let held: Promise<void> | null = null;
+    await mockPurposeAttempts(
+      page,
+      { NEW_NUMBER: () => null, ADD_ACCESS: () => null },
+      () => held ?? Promise.resolve(),
+    );
+    await open(page, "connections");
+    const dialog = await startMetaSetup(page);
+    const limitTitle = dialog.getByRole("heading", {
+      name: t("tenant.metaSignup.guidedUnavailable.title"),
+      exact: true,
+    });
+    const stepCounter = dialog.getByText(counter, { exact: true });
+    const purposeQuestion = dialog.getByText(
+      t("tenant.metaSignup.addAccess.purposeLabel"),
+      { exact: true },
+    );
+    await expect(limitTitle).toBeVisible();
+    await expect(stepCounter).toBeVisible();
+    held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await dialog
+      .getByRole("button", {
+        name: t("tenant.setup.actions.back"),
+        exact: true,
+      })
+      .click();
+    await dialog
+      .getByRole("button", {
+        name: t("tenant.setup.actions.continue"),
+        exact: true,
+      })
+      .click();
+    await expect(
+      dialog.getByText(t("tenant.metaSignup.loading"), { exact: true }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("heading", {
+        name: t("tenant.metaSignup.title"),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(purposeQuestion).toBeVisible();
+    await expect(stepCounter).toHaveCount(0);
+    await expect(limitTitle).toHaveCount(0);
+    release();
+    await expect(limitTitle).toBeVisible();
+    await expect(stepCounter).toBeVisible();
+    await expect(purposeQuestion).toHaveCount(0);
   });
 }
