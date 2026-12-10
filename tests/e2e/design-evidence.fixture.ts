@@ -125,6 +125,35 @@ export async function expectFreeTextCells(page: Page, target: Locator, label: st
   }
 }
 
+// Each long free-text value that `target` matches wraps onto two or more lines spaced at `--wx-line-height-default`
+// (font size times the token), at every width. An inline value on a phone card takes its line spacing from its parent,
+// so a parent left at `normal` (which follows the font, looser in Arabic) fails here.
+export async function expectTokenLineSpacing(target: Locator, label: string) {
+  expect(await target.count(), `${label} matches no element`).toBeGreaterThan(0);
+  for (const value of await target.evaluateAll((elements) =>
+    elements.map((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const tops = [...range.getClientRects()]
+        .filter((rect) => rect.width > 0)
+        .map((rect) => rect.top)
+        .sort((a, b) => a - b)
+        .filter((top, index, all) => index === 0 || top - all[index - 1] > 0.5);
+      const token = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--wx-line-height-default"));
+      return {
+        lines: tops.length,
+        expected: parseFloat(getComputedStyle(element).fontSize) * token,
+        spacings: tops.slice(1).map((top, index) => top - tops[index]),
+      };
+    }),
+  )) {
+    expect(value.lines, `${label} wraps onto several lines`).toBeGreaterThan(1);
+    expect(value.expected, `${label} has the line-height token`).toBeGreaterThan(0);
+    for (const spacing of value.spacings)
+      expect(Math.abs(spacing - value.expected), `${label} line spacing ${spacing}px, token ${value.expected}px`).toBeLessThanOrEqual(1);
+  }
+}
+
 // Stubs a list endpoint from the page it really returns, read and rebuilt with the app's own paging contract (a bare
 // JSON array, with the next cursor in a header), so the stub cannot drift from the shape the app reads.
 export async function fulfillListPage(route: Route, change: (items: Record<string, unknown>[]) => void) {
@@ -593,6 +622,10 @@ export async function captureTenantDesign(
           const region = section.locator(".table-scroll");
           const rows = [rowText, longReadback].map((text) => section.getByRole("row").filter({ hasText: text }));
           const tableRules = async () => {
+            await expectSingleLine(region.locator("tbody time"), `${name} relative time`);
+            await expectTokenLineSpacing(region.locator("tbody td small > bdi").filter({ hasText: longReadback }), `${name} long readback`);
+            if (name === "tenant-settings-privacy-holds")
+              await expectTokenLineSpacing(region.locator(".privacy-safe-text").filter({ hasText: longReadback }), `${name} long reason`);
             if (!stackedAt(page)) {
               await expectSingleLine(region.locator("tbody td small > bdi"), `${name} scope readback`, [longReadback]);
               for (const selector of desktopSingleLine) await expectSingleLine(region.locator(selector), `${name} ${selector}`);

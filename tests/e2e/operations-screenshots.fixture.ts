@@ -3,7 +3,7 @@ import { getMessages } from "../../lib/i18n/messages";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
-import { expectFreeTextCells, expectTableKeyCellsOnScreen, fulfillListPage } from "./design-evidence.fixture";
+import { expectFreeTextCells, expectTableKeyCellsOnScreen, expectTokenLineSpacing, fulfillListPage } from "./design-evidence.fixture";
 
 // Status badges keep their dot on the label's line in every slot.
 async function expectInlineBadgeDots(page: Page) {
@@ -349,6 +349,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           // A review's context is the tenant's group or connection name: capped on desktop, uncapped on a 390 px card, and
           // the long one stays inside its cell.
           await expectFreeTextCells(page, page.locator(".review-table tbody td:nth-child(2) > b"), "message-delivery-review context");
+          await expectTokenLineSpacing(reviewRow.locator("td:nth-child(2) > b"), "message-delivery-review long context");
           await capture("review", reviewRow);
           await modeButton(messages["tenant.deliveries.messageDelivery"]).click();
           await expect(deliveryRow(page)).toBeVisible();
