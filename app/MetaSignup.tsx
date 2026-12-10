@@ -14,6 +14,7 @@ import type {
   MetaSignupStartResponse,
   MetaSignupVariant,
 } from "../lib/meta-signup-contract";
+import { isMetaSignupAttemptOpen } from "../lib/meta-signup-contract";
 import { launchMetaSignup, loadMetaSignupSdk } from "../lib/meta-signup-sdk";
 import { metaSignupNameProblem } from "../packages/core/src/operator-field-rules.ts";
 import { localizedUiError } from "../lib/ui-error";
@@ -50,6 +51,9 @@ type MetaSignupProps = {
   created: (id: string) => void;
   back: () => void;
   manual?: () => void;
+  /** Reports step 2's guided-setup state: true when guided setup is available, false when the step leads with its
+   * limit, or null when it could not be checked or an earlier attempt keeps its own view. */
+  guidedAvailability?: (available: boolean | null) => void;
   isTargetConnectionRevoked?: () => boolean;
 } & (
   | {
@@ -84,6 +88,7 @@ function MetaSignupSession({
   created,
   back,
   manual,
+  guidedAvailability,
   target,
   isTargetConnectionRevoked,
   purpose = "NEW_NUMBER",
@@ -112,6 +117,8 @@ function MetaSignupSession({
     null,
   );
   const [attempt, setAttempt] = useState<MetaSignupAttemptView | null>(null);
+  // The attempt seen open while this step is shown, so a completion here keeps its result.
+  const [openAttemptId, setOpenAttemptId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [waitingForMeta, setWaitingForMeta] = useState(false);
@@ -255,6 +262,7 @@ function MetaSignupSession({
       setPin("");
     }
     current.current = view;
+    if (view && isMetaSignupAttemptOpen(view)) setOpenAttemptId(view.attemptId);
     setAttempt(view);
   }
 
@@ -310,6 +318,7 @@ function MetaSignupSession({
       controller.signal,
       AbortSignal.timeout(20_000),
     ]);
+    let capabilityRead = false;
     try {
       const [capResponse, resumeResponse] = await Promise.all([
         fetch(`${base}/capabilities`, {
@@ -328,6 +337,7 @@ function MetaSignupSession({
       ]);
       if (controller.signal.aborted) return;
       setCapability(cap);
+      capabilityRead = true;
       accept(resumed.attempt);
       setLoading(false);
       if (cap.enabled && cap.sdk) {
@@ -336,6 +346,7 @@ function MetaSignupSession({
       }
     } catch (failure) {
       if (!controller.signal.aborted) {
+        if (!capabilityRead) guidedAvailability?.(null);
         setError(
           failure instanceof Error &&
             [
@@ -412,6 +423,30 @@ function MetaSignupSession({
       ? 3_000
       : 30_000,
   );
+
+  // With guided setup off, step 2 leads with its limit unless an earlier attempt keeps its own view: while it is
+  // open (not completed, cancelled, expired or failed), and after it completes while this step is shown. One
+  // already completed when the step loads, or one that ends without success here, leads with the limit. Every
+  // attempt change (load, cancel, poll, "Check saved status", select and exchange) passes through accept, so this
+  // one value drives the step counter, the purpose question and the body.
+  const limitFirst = Boolean(
+    manual &&
+    !reconnect &&
+    !loading &&
+    capability &&
+    !capability.enabled &&
+    !isMetaSignupAttemptOpen(attempt) &&
+    !(attempt?.status === "COMPLETED" && attempt.attemptId === openAttemptId),
+  );
+  const attemptViewShown = useRef(false);
+  useLayoutEffect(() => {
+    if (!capability) return;
+    guidedAvailability?.(capability.enabled ? true : limitFirst ? false : null);
+    // An attempt shown here that ends without success is replaced by the limit view: focus its heading.
+    if (limitFirst && attemptViewShown.current)
+      heading.current?.focus({ preventScroll: true });
+    attemptViewShown.current = !limitFirst;
+  }, [capability, limitFirst, guidedAvailability]);
 
   async function mutate(
     path: string,
@@ -741,6 +776,25 @@ function MetaSignupSession({
         )}
       </button>
     ) : null;
+  if (limitFirst) {
+    // Guided setup is off for this workspace: state that first and make manual setup the one primary action.
+    return (
+      <section className={styles.setup} aria-labelledby="meta-signup-heading">
+        <h3 id="meta-signup-heading" ref={heading} tabIndex={-1}>
+          {t("tenant.metaSignup.guidedUnavailable.title")}
+        </h3>
+        <p role="status">{t("tenant.metaSignup.guidedUnavailable.body")}</p>
+        <div className={styles.actions}>
+          <button type="button" className="button secondary" onClick={back}>
+            {t("tenant.setup.actions.back")}
+          </button>
+          <button type="button" className="button primary" onClick={manual}>
+            {t("tenant.metaSignup.guidedUnavailable.manual")}
+          </button>
+        </div>
+      </section>
+    );
+  }
   return (
     <section className={styles.setup} aria-labelledby="meta-signup-heading">
       <h3 id="meta-signup-heading" ref={heading} tabIndex={-1}>

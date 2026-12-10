@@ -2281,6 +2281,9 @@ export function ConnectionModal({
   const modal = useRef<HTMLDivElement>(null);
   const [metaAccessToken, setMetaAccessToken] = useState("");
   const [metaManual, setMetaManual] = useState(false);
+  // The workspace's guided-setup availability, as reported by the guided step (null until checked).
+  const [guidedSetup, setGuidedSetup] = useState<boolean | null>(null);
+  const guidedStep = step === 2 && provider === "meta" && !metaManual;
   // Field errors are catalogue text linked to their field (WCAG 3.3.1); Continue stays enabled and moves focus to the first one.
   // The name is typed only on step 1, before the Meta setup path is chosen, so every Meta name takes Meta embedded
   // signup's rule, which POST /api/connections also accepts for advanced manual setup. A linked-device name takes the
@@ -2424,7 +2427,7 @@ export function ConnectionModal({
       >
         <div className="modal-head">
           <div>
-            {provider === "meta" && step === 2 && !metaManual ? null : <span className="eyebrow">
+            {guidedStep && guidedSetup !== false ? null : <span className="eyebrow">
               {t("tenant.setup.eyebrow", { step: formatNumber(Math.min(step, 3), locale), total: formatNumber(3, locale) })}
             </span>}
             <h2 data-modal-initial-focus tabIndex={-1}>
@@ -2509,16 +2512,17 @@ export function ConnectionModal({
               <small id="connection-name-help">{t(metaSignupName ? "tenant.metaSignup.nameHelp" : "tenant.setup.name.help")}</small>
             </label>
           </>
-        ) : step === 2 && provider === "meta" && !metaManual ? (
+        ) : guidedStep ? (
           <>
-          <fieldset className="provider-options" disabled={creating}>
+          {guidedSetup === false ? null : <fieldset className="provider-options" disabled={creating}>
             <legend>{t("tenant.metaSignup.addAccess.purposeLabel")}</legend>
             {(["NEW_NUMBER", "ADD_ACCESS"] as const).map(value => <label key={value} className="check">
               <input type="radio" name="meta-connection-purpose" value={value} checked={metaPurpose === value} onChange={() => setMetaPurpose(value)} />
               <span>{t(`tenant.metaSignup.addAccess.purpose.${value}`)}</span>
             </label>)}
-          </fieldset>
+          </fieldset>}
           <Suspense fallback={<SectionLoading />}><MetaSignup name={name} purpose={metaPurpose} mutationHeaders={mutationHeaders} busyChanged={setCreating}
+            guidedAvailability={setGuidedSetup}
             created={(id) => { closeGuard.resetDirty(); void dashboardChanged(); created(id); }}
             back={() => setStep(1)} manual={() => setMetaManual(true)} /></Suspense>
           </>
@@ -2666,7 +2670,7 @@ export function ConnectionModal({
             </div>
           </div>
         ) : null}
-        {step === 2 && provider === "meta" && !metaManual ? null : <div className="modal-actions">
+        {guidedStep ? null : <div className="modal-actions">
           {step < 4 && (
             <button
               type="button"

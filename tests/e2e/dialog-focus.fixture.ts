@@ -155,8 +155,9 @@ export function registerDialogFocusJourneys(
         exact: true,
       })
       .click();
+    // Guided setup is off here, so manual setup is the step's primary button (#1500).
     const manual = dialog.getByRole("button", {
-      name: t("tenant.metaSignup.manual"),
+      name: t("tenant.metaSignup.guidedUnavailable.manual"),
       exact: true,
     });
     await pressWhenReady(manual, "Enter");

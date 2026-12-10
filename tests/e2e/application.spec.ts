@@ -23,6 +23,7 @@ import { registerOperationsScreenshots } from "./operations-screenshots.fixture"
 import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
+import { registerMetaSignupUnavailableJourneys } from "./meta-signup-unavailable.fixture";
 import { registerConnectionRecoveryJourneys, registerConnectionTabletJourneys } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
@@ -2137,6 +2138,9 @@ registerSliceFourTabletJourneys("en", role, open, (page, path) =>
 registerUrlStateJourneys("en", role, open);
 registerSettingsControlJourneys("en", role, open);
 registerConnectionFieldErrorJourneys("en", role, open);
+registerMetaSignupUnavailableJourneys("en", role, open, (page, path) =>
+  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+);
 registerDialogFocusJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );

@@ -301,6 +301,9 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   await expect(section!.locator('input[type="password"]')).toHaveCount(0);
   unavailable = true; setView(alpha, null); section = await reopen();
   await expect(section!.getByRole("button", { name: t("tenant.metaSignup.reconnect.prepare"), exact: true })).toHaveCount(0);
+  // Reconnect has no manual fallback, so it keeps its own unavailable status instead of the new-number manual-setup step.
+  await expect(section!.getByText(t("tenant.metaSignup.reconnect.unavailable"), { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: t("tenant.metaSignup.guidedUnavailable.manual"), exact: true })).toHaveCount(0);
   const bounds = await readyBoundingBox(section!); expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   const axe = await (await axeOnReady(page, 'section[aria-labelledby="meta-signup-heading"]')).analyze();
   expect(axe.violations).toEqual([]);

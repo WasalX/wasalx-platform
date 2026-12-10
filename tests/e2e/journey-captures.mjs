@@ -105,6 +105,12 @@ const adminCaptures = {
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
+  "meta-signup-unavailable": {
+    ...standardCapture,
+    file: "meta-signup-unavailable.fixture.ts",
+    title: (theme) =>
+      `Administrator sees manual setup first when guided setup is unavailable in ${theme}`,
+  },
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {
