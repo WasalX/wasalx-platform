@@ -18,7 +18,7 @@ import { zammadBuildConfig, zammadBuildFingerprint } from "../scripts/zammad-com
 import reportTimings from "../scripts/hosted-ci-timing-reporter.mjs";
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
 import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
-import { adminCaptureTitle, journeyCapturePaths, journeyCaptureProducers } from "./e2e/journey-captures.mjs";
+import { adminCaptureTitle, groupsCaptureFile, groupsCaptureTitle, groupsCaptureViewports, journeyCapturePaths, journeyCaptureProducers } from "./e2e/journey-captures.mjs";
 import { operatorAssertionMessage, operatorCaseProgress } from "./support/operator-case-progress.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
@@ -43,6 +43,7 @@ const fullSuiteJobs = [
 const qualificationJobs = ["clamav-runtime", "codeql", "code-scanning-gate"];
 const gateJobs = [...requiredPrJobs, ...selectedPrJobs, ...prOnlySelectedJobs, ...fullSuiteJobs, ...qualificationJobs, "publish"];
 const applicationCapturePart = "${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}";
+const groupsCaptureScreens = ["group-configuration", "group-business-hours", "group-history-grants", "group-invite"];
 const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
@@ -411,6 +412,8 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     const cases = discoverBrowserCases({ argv, env });
     assert(cases.every(row => row.file !== transitionOperatorSpec),
       `Transition operator cases appeared in the ${locale} owner lane`);
+    assert(cases.every(row => row.file !== groupsCaptureFile),
+      `Groups captures appeared in the ${locale} owner lane`);
     const publicCases = cases.filter(row => row.file === publicSiteSpec);
     assert.deepEqual(new Set(publicCases.map(row => row.project)),
       new Set(["desktop", "mobile-390", "tablet-820"]));
@@ -430,7 +433,8 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner shards must verify every ${locale} capture exactly once`);
     const admins = { argv, env: { ...env, WASALX_E2E_ROLES: "tenant_admin,supervisor" } };
     const byId = (a, b) => a.id.localeCompare(b.id, "en");
-    const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
+    const adminPlans = new Map(adminSuites.map(({ shard }) => [shard, discoverBrowserCases(admins, shard)]));
+    const adminParts = [...adminPlans.values()].flat().sort(byId);
     assert.deepEqual(adminParts, discoverBrowserCases(admins).sort(byId),
       `Administrator and supervisor shards must run every ${locale} case exactly once`);
     const agentAndAuditor = discoverBrowserCases({ argv, env: { ...env, WASALX_E2E_ROLES: "agent,auditor" } });
@@ -439,7 +443,14 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    assert.equal(new Set(adminCaptures).size, 50, `Missing ${locale} administrator captures`);
+    const groupsPaths = groupsCaptureScreens.flatMap(screen => ["desktop", "mobile-390"].flatMap(viewport =>
+      ["light", "dark"].map(theme => `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`)));
+    const groupsOnShard = shard => journeyCapturePaths(locale, "tenant-admin",
+      adminPlans.get(shard).filter(row => row.id.startsWith(`${locale}/tenant_admin/`)))
+      .filter(path => groupsPaths.includes(path)).sort();
+    assert.deepEqual(groupsOnShard(3), groupsPaths.sort(), `Missing ${locale} Groups captures in shard 3/3`);
+    for (const shard of [1, 2]) assert.deepEqual(groupsOnShard(shard), []);
+    assert.equal(new Set(adminCaptures).size, 50 + groupsPaths.length, `Missing ${locale} administrator captures`);
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-light-${locale}.png`));
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-dark-${locale}.png`));
     assert(!adminCaptures.some(path => path.includes("tenant-quick-jump-mobile-390-")));
@@ -448,7 +459,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     assertCaptureProducers(locale, "tenant-owner", splitCases);
     assertCaptureProducers(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    return [locale, new Set(cases.filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
+    return [locale, new Set([...cases, ...adminParts].filter(row => row.expectedStatus !== "skipped").map(row => posix.join("tests/e2e", row.file)))];
   }));
   await t.test("platform captures and operator tablet cases are discoverable without fixture files", () => {
     for (const locale of jobs["platform-operator-e2e"].strategy.matrix.locale) {
@@ -2797,13 +2808,21 @@ test("Successful owner, administrator and platform fixture shards retain every n
     const desktopAdminScreens = [...adminScreens, "tenant-quick-jump"];
     const role = "tenant_admin";
     const output = join(directory, "admin-outputs");
-    for (const [index, project] of [...viewports, null].entries()) {
-      const shard = index + 1;
+    for (const [shard, project, capturesGroups] of [
+      [1, "desktop", false], [2, "mobile-390", false], [3, null, false], [3, null, true],
+    ]) {
       const part = `tenant-admin-${shard}`;
       const cases = [{ project: "desktop", title: "Other journey" }];
       if (project) {
         for (const theme of ["light", "dark"]) {
           cases.push({ project, title: `${adminCaptureTitle} in ${theme}` });
+        }
+      }
+      if (capturesGroups) {
+        for (const project of Object.keys(groupsCaptureViewports)) {
+          for (const theme of ["light", "dark"]) {
+            cases.push({ project, title: `${groupsCaptureTitle} in ${theme}` });
+          }
         }
       }
       const report = browserReportPath(shard, locale, role);
@@ -2812,7 +2831,9 @@ test("Successful owner, administrator and platform fixture shards retain every n
       const screens = project === "desktop" ? desktopAdminScreens : adminScreens;
       const paths = project ? ["light", "dark"].flatMap(theme => screens.map(screen =>
         `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
-      )) : [];
+      )) : capturesGroups ? viewports.flatMap(viewport => ["light", "dark"].flatMap(theme => groupsCaptureScreens.map(screen =>
+        `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
+      ))) : [];
       for (const path of paths) {
         assert(!allPaths.includes(path) && !platformPaths.includes(path));
         await writeFile(join(directory, path), "synthetic capture");
