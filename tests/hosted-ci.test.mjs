@@ -105,6 +105,12 @@ test("PRs and branch CI dispatches share at most 25 runner slots", async () => {
       if (job.uses) assert.equal(job["runs-on"], undefined, name);
       else assert(job["runs-on"], name + " must run on a runner or call a reusable workflow");
       if (locks.has(name)) continue;
+      if (name === "deploy.yml:record") {
+        const group = routeGroup("github.ref_type == 'tag'", "'wasalx-pr-control'", runGroup(job, "non-pr-deploy-record"));
+        assert.deepEqual(job.concurrency, { group, queue: "max" }, name + " must use the shared control pool for release tags");
+        dispatchSlots.add("control");
+        continue;
+      }
       if (fullSuiteQueues.has(name)) {
         const [order, nonPr, overflow] = fullSuiteQueues.get(name);
         const condition = file === "ci.yml" ? branchDispatch : calledBranchDispatch;
@@ -259,6 +265,66 @@ test("workflow concurrency supersedes prior PR, branch CI dispatch and Tier 2 ru
   ]);
 });
 
+test("Manual workflows gate every job on main or use the shared PR runner pools", async t => {
+  const directory = ".github/workflows";
+  const main = "github.ref == 'refs/heads/main'";
+  const hosted = "github.repository == 'WasalX/wasalx-platform'";
+  const dispatch = "github.event_name == 'workflow_dispatch'";
+  const schedule = "github.event_name == 'schedule'";
+  const nightlyAdmission = "!cancelled() && needs.nightly-guard.outputs.skip != 'true'";
+  const nightlySuccess = "needs.nightly-guard.result == 'success'";
+  const fullNightly = schedule + " || (" + dispatch + " && inputs.full_nightly)";
+  const nightlyFanout = {
+    needs: "nightly-guard",
+    if: [nightlyAdmission, nightlySuccess, hosted, "(" + fullNightly + ")"].join(" && "),
+  };
+  const policies = {
+    "ci.yml": null, // The shared runner slots test checks the CI dispatch routes.
+    "cache-seed.yml": {
+      "seed-selection": { if: main + " && " + hosted },
+      "seed-caches": { needs: "seed-selection", if: "needs.seed-selection.outputs.seed-caches == 'true'" },
+      "seed-zammad-cache": { needs: "seed-selection", if: "needs.seed-selection.outputs.seed-zammad-cache == 'true'" },
+    },
+    "control-plane-restore.yml": {
+      rehearse: { if: "github.event_name != 'workflow_dispatch' || " + main },
+    },
+    "deploy.yml": {
+      record: { if: "!inputs.dev_receipt_id && !inputs.dev_receipt && "
+        + "((" + main + " && inputs.environment == 'dev') || "
+        + "(github.ref_type == 'tag' && github.ref_name == inputs.ref && (inputs.environment == 'stg' || inputs.environment == 'prod')))" },
+      "record-dev-receipt": { if: "${{ " + main + " && inputs.environment == 'dev' && (inputs.dev_receipt_id || inputs.dev_receipt) }}" },
+    },
+    "nightly-install.yml": {
+      "nightly-guard": { if: hosted + " && " + main + " && (" + fullNightly + ")" },
+      "zammad-compatibility": nightlyFanout,
+      "docker-smoke": nightlyFanout,
+      "nightly-install": {
+        needs: "nightly-guard",
+        if: nightlyAdmission + " && " + hosted + " && "
+          + "((" + schedule + " && " + nightlySuccess + ") || "
+          + "(" + dispatch + " && " + main + " && (!inputs.full_nightly || " + nightlySuccess + ")) || "
+          + "(github.event_name == 'push' && github.ref_type == 'tag'))",
+      },
+    },
+  };
+  const manualWorkflows = [];
+  for (const file of await readdir(join(repository, directory))) {
+    if (!/\.ya?ml$/u.test(file)) continue;
+    const { on, jobs } = parse(await read(join(directory, file)));
+    const events = Array.isArray(on) ? on : typeof on === "string" ? [on] : Object.keys(on);
+    if (!events.includes("workflow_dispatch")) continue;
+    manualWorkflows.push(file);
+    await t.test(file, () => {
+      assert(Object.hasOwn(policies, file), file + " must have a tested dispatch policy");
+      if (file === "ci.yml") return;
+      const admission = Object.fromEntries(Object.entries(jobs).map(([id, job]) =>
+        [id, job.needs === undefined ? { if: job.if } : { if: job.if, needs: job.needs }]));
+      assert.deepEqual(admission, policies[file], file + " must gate every job before runner allocation");
+    });
+  }
+  assert.deepEqual(manualWorkflows.sort(), Object.keys(policies).sort());
+});
+
 test("control-plane recovery rehearses on quarterly schedules and affected PRs", async () => {
   const path = ".github/workflows/control-plane-restore.yml";
   const workflow = parse(await read(path));
@@ -273,7 +339,6 @@ test("control-plane recovery rehearses on quarterly schedules and affected PRs",
   const job = workflow.jobs.rehearse;
   assert.equal(job["runs-on"], "ubuntu-24.04");
   assert.equal(job.environment, undefined);
-  assert.equal(job.if, undefined);
   const dependencies = job.steps.findIndex(step => step.uses === "./.github/actions/ci-pnpm");
   const rehearsal = job.steps.findIndex(step => step.run === "node scripts/dr/rehearse-postgres-restore-ci.mjs");
   assert(dependencies >= 0 && rehearsal > dependencies, "Install the migration runner dependencies before rehearsal");
