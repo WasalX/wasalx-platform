@@ -43,6 +43,7 @@ import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
 import { registerDialogFocusJourneys } from "./dialog-focus.fixture";
+import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -514,5 +515,8 @@ registerUrlStateJourneys("ar", role, open);
 registerSettingsControlJourneys("ar", role, open);
 registerConnectionFieldErrorJourneys("ar", role, open);
 registerDialogFocusJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);
+registerConnectionNotFoundJourneys("ar", role, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );

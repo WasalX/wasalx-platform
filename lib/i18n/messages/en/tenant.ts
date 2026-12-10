@@ -2949,6 +2949,10 @@ export const englishTenantMessages = {
   "tenant.connection.seconds": "{count} seconds",
   "tenant.connection.sessionExpiredStatePreserved":
     "Your session ended. The last confirmed connection state remains visible.",
+  "tenant.connection.backToConnections": "Back to connections",
+  "tenant.connection.notFoundTitle": "This connection can’t be found",
+  "tenant.connection.notFoundBody":
+    "It may have been removed, or it may belong to another workspace.",
   "tenant.connection.signInAgain": "Sign in again",
   "tenant.connection.unavailable": "Connection details are unavailable",
   "tenant.group.allConnections": "All connections",
