@@ -2767,7 +2767,7 @@ export const englishTenantMessages = {
     "WasalX is preparing the secure WhatsApp connection. This usually takes a moment.",
   "tenant.connection.guidance.provisioning.title": "Preparing connection",
   "tenant.connection.guidance.revoked.body":
-    "This authorization has been removed. Create or authorize a new connection to resume service.",
+    "This connection's authorization was removed. Connect the number again to resume service.",
   "tenant.connection.guidance.revoked.title": "Connection disconnected",
   "tenant.connection.guidance.working.body":
     "WhatsApp is connected and ready to handle messages.",
@@ -2856,9 +2856,15 @@ export const englishTenantMessages = {
   "tenant.connection.lifecycle.state.working": "connected",
   "tenant.connection.lifecycle.syncUnavailable":
     "Retry is available after an automatic group refresh fails.",
+  "tenant.connection.next.connect": "Connect again",
+  "tenant.connection.next.start": "Start connection",
+  "tenant.connection.next.restart": "Restart connection",
+  "tenant.connection.next.check": "Check status now",
+  "tenant.connection.next.authorize": "Authorize this number",
+  "tenant.connection.next.metaAccess": "Review Meta access",
+  "tenant.connection.lifecycle.unavailableReason":
+    "Some actions are unavailable while the connection is {state}.",
   "tenant.connection.lifecycle.title": "Lifecycle controls",
-  "tenant.connection.lifecycle.unavailable":
-    "{action} is unavailable while the connection is {state}.",
   "tenant.connection.loadingLatestState": "Loading latest state…",
   "tenant.connection.loadingState": "Loading connection state",
   "tenant.connection.loadingStateBody":
@@ -3342,6 +3348,11 @@ export const englishTenantMessages = {
     "Meta setup could not load. Check your network and browser restrictions, then reload this page. Advanced manual setup is also available.",
   "tenant.metaSignup.unavailable":
     "Guided Meta setup is not available for this workspace yet. You can use the advanced manual setup.",
+  "tenant.metaSignup.guidedUnavailable.title":
+    "Guided Meta setup is not available for this workspace yet",
+  "tenant.metaSignup.guidedUnavailable.body":
+    "Connect this number with manual setup instead. You enter its phone-number ID, WhatsApp Business Account ID and a system-user access token from Meta.",
+  "tenant.metaSignup.guidedUnavailable.manual": "Use manual setup",
   "tenant.metaSignup.configurationChanged":
     "Setup changed while you were preparing. Cancel this setup, then reload the page before starting again.",
   "tenant.metaSignup.expired":

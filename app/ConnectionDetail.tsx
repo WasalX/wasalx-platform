@@ -321,6 +321,7 @@ export function ConnectionDetail({
   mutationHeaders,
   updated,
   close,
+  connectAgain,
 }: {
   id: string;
   tenantId: string;
@@ -331,9 +332,12 @@ export function ConnectionDetail({
   mutationHeaders: Record<string, string>;
   updated: (detail: ConnectionDetailRow) => void;
   close: () => void;
+  /** Opens Connect number for a new connection; given only to roles that may connect numbers. */
+  connectAgain?: () => void;
 }) {
   const { t, locale } = useI18n();
   const [detail, setDetail] = useState<ConnectionDetailRow | null>(null);
+  const [checkingState, setCheckingState] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   // Another workspace's connection answers with the same 404 as an unknown one, so both show this one state.
@@ -855,23 +859,8 @@ export function ConnectionDetail({
     dirtyDrafts.size > 0,
     dirtyDrafts,
   );
-  // When the body swaps (loading, not found, failed, loaded) and takes the focused
-  // control with it, focus moves to the new content's heading, never the page body.
-  // A loaded record that turns out to be gone always moves focus to the not-found heading.
   const bodyState = loading ? "loading" : notFound ? "notFound" : loadError && !detail ? "error" : detail ? "loaded" : "empty";
   const shellRef = useRef<HTMLDivElement>(null);
-  const previousBodyState = useRef(bodyState);
-  useLayoutEffect(() => {
-    const previous = previousBodyState.current;
-    previousBodyState.current = bodyState;
-    if (previous === bodyState) return;
-    const active = document.activeElement;
-    const focusLost = !active || active === document.body || active === document.documentElement;
-    if (!focusLost && !(bodyState === "notFound" && previous === "loaded")) return;
-    const shell = shellRef.current;
-    (shell?.querySelector<HTMLElement>("[data-connection-body-heading]") ?? shell?.querySelector<HTMLElement>(".modal-head h2"))
-      ?.focus({ preventScroll: true });
-  }, [bodyState]);
   const canStart = ["PAUSED", "FAILED", "ACTION_REQUIRED"].includes(state);
   const canRestart = [
     "AWAITING_AUTH",
@@ -916,6 +905,52 @@ export function ConnectionDetail({
       ].includes(providerState));
   const authorizationReady =
     canConfigure && state === "AWAITING_AUTH" && !operationPending;
+  // The state-led header offers one next action for the current state (DESIGN.md "Connection detail").
+  const nextAction: "connect" | "start" | "restart" | "check" | "authorize" | "metaAccess" | null =
+    !detail || duplicateIdentity || sessionExpired || metaReconnectOpen ? null
+      : state === "REVOKED" ? connectAgain ? "connect" : null
+      : operationPending || lifecycleTransitionPending ? "check"
+      : !canConfigure ? null
+      : state === "PAUSED" ? "start"
+      : authorizationNeeded && ["AWAITING_AUTH", "ACTION_REQUIRED"].includes(state) ? "authorize"
+      : state === "ACTION_REQUIRED" && detail.provider === "META" ? "metaAccess"
+      : ["FAILED", "DEGRADED", "ACTION_REQUIRED"].includes(state) ? "restart"
+      : null;
+  // A lifecycle control that cannot apply names its reason: the state, or the operation still running.
+  const lifecycleBlockedBy = (applies: boolean) =>
+    !applies ? "connection-lifecycle-reason" : operationPending ? "connection-lifecycle-pending" : undefined;
+  const focusSection = (sectionId: string) => {
+    const heading = document.getElementById(sectionId)?.querySelector<HTMLElement>("h3");
+    heading?.scrollIntoView({ block: "start" });
+    heading?.focus({ preventScroll: true });
+  };
+  const runNextAction = () => {
+    if (nextAction === "connect") connectAgain?.();
+    else if (nextAction === "start" || nextAction === "restart") void runAction(nextAction);
+    else if (nextAction === "authorize") focusSection("connection-authorization");
+    else if (nextAction === "metaAccess") focusSection("connection-meta-access");
+    else if (nextAction === "check") {
+      setCheckingState(true);
+      void refresh().finally(() => setCheckingState(false));
+    }
+  };
+  // When the body swaps (loading, not found, failed, loaded), or a loaded record's next action
+  // changes or goes, and the focused control goes with it, focus moves to the new content's
+  // heading, never the page body. A loaded record that turns out to be gone always moves focus
+  // to the not-found heading.
+  const bodyContent = bodyState === "loaded" ? `loaded:${nextAction ?? "none"}` : bodyState;
+  const previousBody = useRef({ state: bodyState, content: bodyContent });
+  useLayoutEffect(() => {
+    const previous = previousBody.current;
+    previousBody.current = { state: bodyState, content: bodyContent };
+    if (previous.content === bodyContent) return;
+    const active = document.activeElement;
+    const focusLost = !active || active === document.body || active === document.documentElement;
+    if (!focusLost && !(bodyState === "notFound" && previous.state === "loaded")) return;
+    const shell = shellRef.current;
+    (shell?.querySelector<HTMLElement>("[data-connection-body-heading]") ?? shell?.querySelector<HTMLElement>(".modal-head h2"))
+      ?.focus({ preventScroll: true });
+  }, [bodyState, bodyContent]);
 
   useEffect(() => {
     const clear = window.setTimeout(() => {
@@ -1079,9 +1114,19 @@ export function ConnectionDetail({
             <section className="connection-detail-state" aria-labelledby="connection-state-title">
               <div>
                 <Status value={state === "WORKING" && !transportReady ? "CONNECTING" : state} />
-                <h3 id="connection-state-title">{t(guidance.titleKey)}</h3>
+                <h3 id="connection-state-title" tabIndex={-1} data-connection-body-heading>{t(guidance.titleKey)}</h3>
                 <p>{t(guidance.bodyKey)}</p>
               </div>
+              {nextAction ? (
+                <button
+                  type="button"
+                  className="button primary connection-detail-next-action"
+                  disabled={nextAction === "check" ? checkingState : actionPending || authorizationPending}
+                  onClick={runNextAction}
+                >
+                  {t(`tenant.connection.next.${nextAction}`)}
+                </button>
+              ) : null}
             </section>
 
             {detail.provider === "META" && state === "REVOKED" && canConfigure && !sessionExpired ? <Suspense fallback={<SectionLoading quiet={!metaSectionLoaded} />}><MetaNumberRelease
@@ -1148,10 +1193,10 @@ export function ConnectionDetail({
             </section>
 
             {authorizationNeeded ? (
-              <section className="connection-detail-section connection-detail-authorization" aria-labelledby="authorization-title">
+              <section id="connection-authorization" className="connection-detail-section connection-detail-authorization" aria-labelledby="authorization-title">
                 <div className="connection-detail-section-head">
                   <div>
-                    <h3 id="authorization-title">{t("tenant.connection.authorization.title")}</h3>
+                    <h3 id="authorization-title" tabIndex={-1}>{t("tenant.connection.authorization.title")}</h3>
                     <p>{t("tenant.connection.authorization.body")}</p>
                   </div>
                   <span className={`status status-${authorizationTone(authorizationHealthState)}`}><i />{authorizationState(authorizationHealthState, t)}</span>
@@ -1500,7 +1545,7 @@ export function ConnectionDetail({
               </section>
             ) : null}
 
-            {detail.provider === "WAHA" && canReadSettings ? (
+            {detail.provider === "WAHA" && canReadSettings && state !== "REVOKED" ? (
               <WahaGroupInitiationPolicy
                 connectionId={id}
                 canWrite={canWriteSettings}
@@ -1673,7 +1718,7 @@ export function ConnectionDetail({
                     className="button"
                     disabled={metaReconnectOpen || !canStart || operationPending || actionPending || authorizationPending}
                     onClick={() => void runAction("start")}
-                    title={!canStart ? t("tenant.connection.lifecycle.unavailable", { action: t("tenant.connection.lifecycle.action.start"), state: connectionStateText(state, t) }) : undefined}
+                    aria-describedby={lifecycleBlockedBy(canStart)}
                   >
                     {t("tenant.connection.lifecycle.action.start")}
                   </button>
@@ -1682,7 +1727,7 @@ export function ConnectionDetail({
                     className="button"
                     disabled={metaReconnectOpen || !canRestart || operationPending || actionPending || authorizationPending}
                     onClick={() => void runAction("restart")}
-                    title={!canRestart ? t("tenant.connection.lifecycle.unavailable", { action: t("tenant.connection.lifecycle.action.restart"), state: connectionStateText(state, t) }) : undefined}
+                    aria-describedby={lifecycleBlockedBy(canRestart)}
                   >
                     {t("tenant.connection.lifecycle.action.restart")}
                   </button>
@@ -1691,7 +1736,7 @@ export function ConnectionDetail({
                     className="button"
                     disabled={metaReconnectOpen || !canPause || operationPending || actionPending || authorizationPending}
                     onClick={() => void runAction("pause")}
-                    title={!canPause ? t("tenant.connection.lifecycle.unavailable", { action: t("tenant.connection.lifecycle.action.pause"), state: connectionStateText(state, t) }) : undefined}
+                    aria-describedby={lifecycleBlockedBy(canPause)}
                   >
                     {t("tenant.connection.lifecycle.action.pause")}
                   </button>
@@ -1709,15 +1754,25 @@ export function ConnectionDetail({
                       className="button"
                       disabled={metaReconnectOpen || !canSync || operationPending || actionPending || authorizationPending || (detail.provider === "META" && !detail.disclosure_version && !metaGroupsAccepted)}
                       onClick={() => void runAction("sync")}
-                      title={!canSync ? t("tenant.connection.lifecycle.syncUnavailable") : undefined}
+                      aria-describedby={!canSync ? "connection-sync-reason" : lifecycleBlockedBy(true)}
                     >
                       {t("tenant.connection.lifecycle.action.sync")}
                     </button>
                   ) : null}
                 </div>
               )}
+              {canConfigure && !duplicateIdentity && (!canStart || !canRestart || !canPause) ? (
+                <p id="connection-lifecycle-reason" className="connection-detail-note">
+                  {t("tenant.connection.lifecycle.unavailableReason", { state: connectionStateText(state, t) })}
+                </p>
+              ) : null}
+              {canConfigure && !duplicateIdentity && syncRecoveryNeeded && !canSync ? (
+                <p id="connection-sync-reason" className="connection-detail-note">
+                  {t("tenant.connection.lifecycle.syncUnavailable")}
+                </p>
+              ) : null}
               {operationPending ? (
-                <p className="connection-detail-note" role="status">
+                <p id="connection-lifecycle-pending" className="connection-detail-note" role="status">
                   {t("tenant.connection.lifecycle.pending", { action: lifecycleActionText(detail.latest_operation_type), state: connectionStateText(operationState, t) })}
                 </p>
               ) : null}
@@ -1896,10 +1951,10 @@ function MetaCredentialRotation({
   };
 
   return (
-    <section className="connection-detail-section" aria-labelledby={`${inputId}-title`}>
+    <section id="connection-meta-access" className="connection-detail-section" aria-labelledby={`${inputId}-title`}>
       <div className="connection-detail-section-head">
         <div>
-          <h3 id={`${inputId}-title`}>{t("tenant.connection.metaCredential.title")}</h3>
+          <h3 id={`${inputId}-title`} tabIndex={-1}>{t("tenant.connection.metaCredential.title")}</h3>
           <p>{t("tenant.connection.metaCredential.body")}</p>
         </div>
       </div>
@@ -2281,6 +2336,9 @@ export function ConnectionModal({
   const modal = useRef<HTMLDivElement>(null);
   const [metaAccessToken, setMetaAccessToken] = useState("");
   const [metaManual, setMetaManual] = useState(false);
+  // The workspace's guided-setup availability, as reported by the guided step (null until checked).
+  const [guidedSetup, setGuidedSetup] = useState<boolean | null>(null);
+  const guidedStep = step === 2 && provider === "meta" && !metaManual;
   // Field errors are catalogue text linked to their field (WCAG 3.3.1); Continue stays enabled and moves focus to the first one.
   // The name is typed only on step 1, before the Meta setup path is chosen, so every Meta name takes Meta embedded
   // signup's rule, which POST /api/connections also accepts for advanced manual setup. A linked-device name takes the
@@ -2424,7 +2482,7 @@ export function ConnectionModal({
       >
         <div className="modal-head">
           <div>
-            {provider === "meta" && step === 2 && !metaManual ? null : <span className="eyebrow">
+            {guidedStep && guidedSetup !== false ? null : <span className="eyebrow">
               {t("tenant.setup.eyebrow", { step: formatNumber(Math.min(step, 3), locale), total: formatNumber(3, locale) })}
             </span>}
             <h2 data-modal-initial-focus tabIndex={-1}>
@@ -2509,16 +2567,17 @@ export function ConnectionModal({
               <small id="connection-name-help">{t(metaSignupName ? "tenant.metaSignup.nameHelp" : "tenant.setup.name.help")}</small>
             </label>
           </>
-        ) : step === 2 && provider === "meta" && !metaManual ? (
+        ) : guidedStep ? (
           <>
-          <fieldset className="provider-options" disabled={creating}>
+          {guidedSetup === false ? null : <fieldset className="provider-options" disabled={creating}>
             <legend>{t("tenant.metaSignup.addAccess.purposeLabel")}</legend>
             {(["NEW_NUMBER", "ADD_ACCESS"] as const).map(value => <label key={value} className="check">
               <input type="radio" name="meta-connection-purpose" value={value} checked={metaPurpose === value} onChange={() => setMetaPurpose(value)} />
               <span>{t(`tenant.metaSignup.addAccess.purpose.${value}`)}</span>
             </label>)}
-          </fieldset>
+          </fieldset>}
           <Suspense fallback={<SectionLoading />}><MetaSignup name={name} purpose={metaPurpose} mutationHeaders={mutationHeaders} busyChanged={setCreating}
+            guidedAvailability={setGuidedSetup}
             created={(id) => { closeGuard.resetDirty(); void dashboardChanged(); created(id); }}
             back={() => setStep(1)} manual={() => setMetaManual(true)} /></Suspense>
           </>
@@ -2666,7 +2725,7 @@ export function ConnectionModal({
             </div>
           </div>
         ) : null}
-        {step === 2 && provider === "meta" && !metaManual ? null : <div className="modal-actions">
+        {guidedStep ? null : <div className="modal-actions">
           {step < 4 && (
             <button
               type="button"

@@ -50,6 +50,8 @@ type MetaSignupProps = {
   created: (id: string) => void;
   back: () => void;
   manual?: () => void;
+  /** Reports whether this workspace offers guided setup: true, false, or null when it could not be checked. */
+  guidedAvailability?: (available: boolean | null) => void;
   isTargetConnectionRevoked?: () => boolean;
 } & (
   | {
@@ -84,6 +86,7 @@ function MetaSignupSession({
   created,
   back,
   manual,
+  guidedAvailability,
   target,
   isTargetConnectionRevoked,
   purpose = "NEW_NUMBER",
@@ -310,6 +313,7 @@ function MetaSignupSession({
       controller.signal,
       AbortSignal.timeout(20_000),
     ]);
+    let availabilityReported = false;
     try {
       const [capResponse, resumeResponse] = await Promise.all([
         fetch(`${base}/capabilities`, {
@@ -328,6 +332,9 @@ function MetaSignupSession({
       ]);
       if (controller.signal.aborted) return;
       setCapability(cap);
+      // An earlier attempt still open keeps its own status view, so the step stays as it is.
+      guidedAvailability?.(cap.enabled ? true : resumed.attempt ? null : false);
+      availabilityReported = true;
       accept(resumed.attempt);
       setLoading(false);
       if (cap.enabled && cap.sdk) {
@@ -336,6 +343,7 @@ function MetaSignupSession({
       }
     } catch (failure) {
       if (!controller.signal.aborted) {
+        if (!availabilityReported) guidedAvailability?.(null);
         setError(
           failure instanceof Error &&
             [
@@ -741,6 +749,32 @@ function MetaSignupSession({
         )}
       </button>
     ) : null;
+  if (
+    manual &&
+    !reconnect &&
+    !loading &&
+    capability &&
+    !capability.enabled &&
+    !attempt
+  ) {
+    // Guided setup is off for this workspace: state that first and make manual setup the one primary action.
+    return (
+      <section className={styles.setup} aria-labelledby="meta-signup-heading">
+        <h3 id="meta-signup-heading" ref={heading} tabIndex={-1}>
+          {t("tenant.metaSignup.guidedUnavailable.title")}
+        </h3>
+        <p role="status">{t("tenant.metaSignup.guidedUnavailable.body")}</p>
+        <div className={styles.actions}>
+          <button type="button" className="button secondary" onClick={back}>
+            {t("tenant.setup.actions.back")}
+          </button>
+          <button type="button" className="button primary" onClick={manual}>
+            {t("tenant.metaSignup.guidedUnavailable.manual")}
+          </button>
+        </div>
+      </section>
+    );
+  }
   return (
     <section className={styles.setup} aria-labelledby="meta-signup-heading">
       <h3 id="meta-signup-heading" ref={heading} tabIndex={-1}>

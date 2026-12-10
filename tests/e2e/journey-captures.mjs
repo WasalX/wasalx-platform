@@ -36,6 +36,12 @@ const adminCapture = {
   file: "team-actions.fixture.ts",
   title: (theme) => `${adminCaptureTitle} in ${theme}`,
 };
+const connectionStates = {
+  ...standardCapture,
+  file: "connection-detail-states.fixture.ts",
+  title: (theme) =>
+    `Administrator sees each connection state lead with its next step in ${theme}`,
+};
 const metaCostCapture = {
   ...standardCapture,
   file: "meta-cost-captures.fixture.ts",
@@ -99,6 +105,17 @@ const adminCaptures = {
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
+  "connection-state-revoked": connectionStates,
+  "connection-state-paused": connectionStates,
+  "connection-state-connecting": connectionStates,
+  "connection-state-awaiting-auth": connectionStates,
+  "connection-state-failed": connectionStates,
+  "meta-signup-unavailable": {
+    ...standardCapture,
+    file: "meta-signup-unavailable.fixture.ts",
+    title: (theme) =>
+      `Administrator sees manual setup first when guided setup is unavailable in ${theme}`,
+  },
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {

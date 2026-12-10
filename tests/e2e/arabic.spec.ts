@@ -23,6 +23,8 @@ import { registerOperationsScreenshots } from "./operations-screenshots.fixture"
 import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign, verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
+import { registerMetaSignupUnavailableJourneys } from "./meta-signup-unavailable.fixture";
+import { registerConnectionDetailStateJourneys } from "./connection-detail-states.fixture";
 import { registerConnectionRecoveryJourneys, registerConnectionTabletJourneys } from "./connection-recovery.fixture";
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
@@ -514,9 +516,13 @@ registerSliceFourTabletJourneys("ar", role, open, (page, path, status) =>
 registerUrlStateJourneys("ar", role, open);
 registerSettingsControlJourneys("ar", role, open);
 registerConnectionFieldErrorJourneys("ar", role, open);
+registerMetaSignupUnavailableJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);
 registerDialogFocusJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
+registerConnectionDetailStateJourneys("ar", role, open);
 registerConnectionNotFoundJourneys("ar", role, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
