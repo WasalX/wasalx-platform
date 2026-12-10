@@ -352,7 +352,6 @@ registerSliceSixJourneys("en", role, open, (page, path) =>
 );
 if (role === "tenant_owner") {
   registerConnectionListJourneys("en", open);
-  registerMetaSignupUnavailableJourneys("en", open);
   test("owner captures tenant surfaces in light and dark", async ({ page }, testInfo) => {
     await captureTenantDesign(page, testInfo, "en", open);
   });
@@ -2135,3 +2134,4 @@ registerSliceFourTabletJourneys("en", role, open, (page, path) =>
 );
 registerUrlStateJourneys("en", role, open);
 registerSettingsControlJourneys("en", role, open);
+registerMetaSignupUnavailableJourneys("en", role, open);

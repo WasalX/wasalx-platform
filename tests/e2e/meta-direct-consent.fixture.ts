@@ -106,7 +106,8 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   await expect(metaProvider).toBeChecked();
   await dialog.getByLabel(t("tenant.setup.name.label")).fill("Direct Alpha");
   await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
-  await dialog.getByRole("button", { name: t("tenant.metaSignup.manual"), exact: true }).click();
+  // Guided setup is off in this environment, so manual setup is the step's primary button (#1500).
+  await dialog.getByRole("button", { name: t("tenant.metaSignup.guidedUnavailable.manual"), exact: true }).click();
   const optional = dialog.getByRole("checkbox", { name: t("tenant.setup.review.metaGroupsAccept") });
   await expect(optional).not.toBeChecked();
   await dialog.getByLabel(t("tenant.setup.meta.phoneId"), { exact: true }).fill("123456789");
