@@ -43,6 +43,7 @@ import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fi
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
+import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -229,8 +230,6 @@ registerSliceSixJourneys("ar", role, open, (page, path, status) =>
 });
 if (role === "tenant_owner") {
   registerConnectionListJourneys("ar", open);
-  registerMetaSignupUnavailableJourneys("ar", open);
-  registerConnectionDetailStateJourneys("ar", open);
   test("owner captures tenant surfaces in light and dark", async ({ page }, testInfo) => {
     await captureTenantDesign(page, testInfo, "ar", open);
   });
@@ -514,3 +513,6 @@ registerSliceFourTabletJourneys("ar", role, open, (page, path, status) =>
 );
 registerUrlStateJourneys("ar", role, open);
 registerSettingsControlJourneys("ar", role, open);
+registerConnectionFieldErrorJourneys("ar", role, open);
+registerMetaSignupUnavailableJourneys("ar", role, open);
+registerConnectionDetailStateJourneys("ar", role, open);

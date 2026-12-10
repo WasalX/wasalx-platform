@@ -21,12 +21,6 @@ const connections = {
   file: "connection-list.fixture.ts",
   title: (theme) => `Owner captures connections and Meta signup in ${theme}`,
 };
-const connectionStates = {
-  ...standardCapture,
-  file: "connection-detail-states.fixture.ts",
-  title: (theme) =>
-    `Owner sees each connection state lead with its next step in ${theme}`,
-};
 const operations = (area) => ({
   ...standardCapture,
   file: "operations-screenshots.fixture.ts",
@@ -41,6 +35,12 @@ const adminCapture = {
   ...standardCapture,
   file: "team-actions.fixture.ts",
   title: (theme) => `${adminCaptureTitle} in ${theme}`,
+};
+const connectionStates = {
+  ...standardCapture,
+  file: "connection-detail-states.fixture.ts",
+  title: (theme) =>
+    `Administrator sees each connection state lead with its next step in ${theme}`,
 };
 const metaCostCapture = {
   ...standardCapture,
@@ -81,17 +81,6 @@ const applicationCaptures = {
   "connection-authorization": connections,
   "meta-signup-start": connections,
   "meta-signup-return": connections,
-  "connection-state-revoked": connectionStates,
-  "connection-state-paused": connectionStates,
-  "connection-state-connecting": connectionStates,
-  "connection-state-awaiting-auth": connectionStates,
-  "connection-state-failed": connectionStates,
-  "meta-signup-unavailable": {
-    ...standardCapture,
-    file: "meta-signup-unavailable.fixture.ts",
-    title: (theme) =>
-      `Owner sees manual setup first when guided setup is unavailable in ${theme}`,
-  },
 };
 const platformCaptures = {
   "platform-console": platformCapture,
@@ -112,6 +101,17 @@ const adminCaptures = {
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
+  "connection-state-revoked": connectionStates,
+  "connection-state-paused": connectionStates,
+  "connection-state-connecting": connectionStates,
+  "connection-state-awaiting-auth": connectionStates,
+  "connection-state-failed": connectionStates,
+  "meta-signup-unavailable": {
+    ...standardCapture,
+    file: "meta-signup-unavailable.fixture.ts",
+    title: (theme) =>
+      `Administrator sees manual setup first when guided setup is unavailable in ${theme}`,
+  },
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {
