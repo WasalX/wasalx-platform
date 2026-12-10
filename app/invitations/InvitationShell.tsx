@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Locale } from "../../lib/i18n/locales.ts";
-import { BoundaryThemeScope } from "../boundary-preferences.ts";
+import { BoundaryThemeScope } from "../boundary-router.ts";
 import { PublicHeader, type PublicHeaderCopy } from "../PublicHeader";
 
 export function InvitationShell({

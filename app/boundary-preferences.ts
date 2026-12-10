@@ -5,10 +5,8 @@ import {
   createElement,
   useContext,
   useSyncExternalStore,
-  type HTMLAttributes,
   type ReactNode,
 } from "react";
-import { usePathname } from "next/navigation";
 import type { Locale } from "../lib/i18n/locales.ts";
 import {
   recoverySurface,
@@ -43,28 +41,6 @@ export function BoundaryPreferenceSeed({
   children: ReactNode;
 }) {
   return createElement(BoundaryPreferenceContext.Provider, { value }, children);
-}
-
-// Wraps a server-rendered page outside the app shells, such as a sign-in error, loading or not-found screen, in the theme of its surface.
-// The server and the client both take the surface from the request path, so the first paint already has the theme that hydration keeps.
-// The public surface stays light, like the public site. It is marked as a boundary so that readTheme does not take the server-rendered
-// class as the active theme.
-export function BoundaryThemeScope({
-  as = "main",
-  className,
-  ...props
-}: {
-  as?: "main" | "div";
-  className: string;
-} & Omit<HTMLAttributes<HTMLElement>, "className">) {
-  const { surface, theme } = useBoundaryPreferences(
-    recoverySurface(usePathname()),
-  );
-  return createElement(as, {
-    ...props,
-    className: `theme-${surface === "public" ? "light" : theme} ${className}`,
-    "data-boundary-recovery": "",
-  });
 }
 
 export function rememberBoundaryLocale(locale: Locale) {

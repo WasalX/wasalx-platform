@@ -3,7 +3,7 @@ import { textDirection } from "../../../../lib/i18n/locales.ts";
 import { getMessages } from "../../../../lib/i18n/messages/index.ts";
 import { getRequestLocale } from "../../../../lib/i18n/request-locale.ts";
 import { createTranslator } from "../../../../lib/i18n/translate.ts";
-import { BoundaryThemeScope } from "../../../boundary-preferences.ts";
+import { BoundaryThemeScope } from "../../../boundary-router.ts";
 import styles from "../../PlatformBoundary.module.css";
 
 export async function generateMetadata(): Promise<Metadata> {

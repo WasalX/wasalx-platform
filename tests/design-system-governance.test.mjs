@@ -355,6 +355,32 @@ test("Storybook fails accessibility violations and exposes theme exploration", a
   assert.doesNotMatch(vite, /plugins\s*:/u);
 });
 
+// #1497: Storybook builds the stories with no Next runtime (the isolated Vite config above), so no module a story reaches
+// may import a Next module. This is why the router-bound boundary helpers live in app/boundary-router.ts.
+test("no module a story reaches imports a Next module", async () => {
+  const stories = (await readdir(new URL("app/design-system/", root))).filter((file) => /\.stories\.tsx?$/u.test(file)).map((file) => `app/design-system/${file}`);
+  const exists = (path) => readFile(new URL(path, root)).then(() => true, () => false);
+  const seen = new Set();
+  const queue = [...stories];
+  while (queue.length) {
+    const path = queue.shift();
+    if (seen.has(path)) continue;
+    seen.add(path);
+    for (const { fileName } of ts.preProcessFile(await readFile(new URL(path, root), "utf8"), true, true).importedFiles) {
+      assert.doesNotMatch(fileName, /^next(?:\/|$)/u, `${path} imports ${fileName}, which Storybook cannot resolve`);
+      if (!fileName.startsWith(".")) continue;
+      const base = new URL(fileName, new URL(path, root)).href.slice(root.href.length);
+      for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
+        if (/\.(?:[cm]?js|tsx?)$/u.test(candidate) && (await exists(candidate))) {
+          queue.push(candidate);
+          break;
+        }
+      }
+    }
+  }
+  assert.ok(seen.has("app/platform/PlatformConsole.tsx") && seen.has("app/boundary-preferences.ts"), "the walk follows relative imports");
+});
+
 test("stories cover every governed interaction and operational state", async () => {
   const controls = await read("app/design-system/Controls.stories.tsx");
   const operations = await read("app/design-system/OperationalStates.stories.tsx");
@@ -879,7 +905,7 @@ test("no page outside the public site hard-codes its theme", async () => {
 
   // The server and the client take the scope's surface from the same request path, so its first paint is the theme that
   // hydration keeps; no caller can name a surface that differs from its route. The public surface stays light, like the public site.
-  const boundary = await readFile(new URL("app/boundary-preferences.ts", root), "utf8");
+  const boundary = await readFile(new URL("app/boundary-router.ts", root), "utf8");
   assert.match(boundary, /useBoundaryPreferences\(\s*recoverySurface\(usePathname\(\)\),?\s*\)/u);
   assert.match(boundary, /className: `theme-\$\{surface === "public" \? "light" : theme\} \$\{className\}`/u);
   for (const path of sources) {

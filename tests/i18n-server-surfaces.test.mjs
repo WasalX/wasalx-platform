@@ -132,7 +132,7 @@ test("recovery Retry refetches the failed server render instead of replaying it"
     assert.match(source, /\bconst\s+retry\s*=\s*useBoundaryRetry\(\s*reset\s*,?\s*\)/u);
     assert.match(source, /onClick=\{\s*retry\s*\}/u);
   }
-  assert.match(await readFile(new URL("../app/boundary-retry.ts",import.meta.url),"utf8"),/startTransition\(\(\)\s*=>\s*\{\s*router\.refresh\(\);\s*reset\(\);\s*\}\)/u);
+  assert.match(await readFile(new URL("../app/boundary-router.ts",import.meta.url),"utf8"),/startTransition\(\(\)\s*=>\s*\{\s*router\.refresh\(\);\s*reset\(\);\s*\}\)/u);
   // global-error renders outside the App Router context, so only a document reload refetches.
   assert.match(globalError, /onClick=\{\s*\(\s*\)\s*=>\s*window\s*\.location\s*\.reload\(\s*\)\s*\}/u);
 });
