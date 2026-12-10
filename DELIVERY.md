@@ -211,8 +211,9 @@ checkout, publication, or external result.
    and `workflow_run.head_sha == S`.
    Download those exact bytes with
    `gh api "repos/$repo/actions/artifacts/<artifact-id>/zip" > images-manifest.zip` and extract the
-   artifact. Compare `images-manifest-attempt.json`'s `runId`, `runAttempt`, and `manifestSha256` to
-   the source run, attempt, and `sha256sum images-manifest.json`. Require the manifest's
+   artifact. In `images-manifest-attempt.json`, require `runId` and `runAttempt` to match the
+   source run and attempt as strings. For `manifestSha256`, prefix the first field from
+   `sha256sum images-manifest.json` with `sha256:` and require an exact match. Require the manifest's
    `commit == S` and both `Validate the publishing attempt and full source receipt` and
    `Move only fast-forward aliases` to conclude `success`. For each affected alias, require an
    `Advanced` or verified `Kept` result from the move step and the corresponding image in `.images`.
