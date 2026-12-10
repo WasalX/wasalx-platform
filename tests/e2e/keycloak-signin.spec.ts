@@ -9,6 +9,9 @@ import { requireFixtureFile, requireFixtureInput } from './fixture-prerequisites
 const base = process.env.WASALX_AUTH_TEST_ORIGIN;
 const callbackUrl = new URL('http://127.0.0.1:4173/');
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
+// WCAG 2.5.3 Label in Name (#1507) is experimental in axe-core 4.12, so these audits enable it;
+// options() comes first because it replaces runOnly.
+const labelInName = { rules: { 'label-content-name-mismatch': { enabled: true } } };
 
 test.beforeAll(async () => {
   const input = requireFixtureInput('WASALX_AUTH_TEST_ORIGIN');
@@ -116,6 +119,7 @@ for (const locale of ['en', 'ar']) {
     await expect(appearance).toHaveValue('system');
     await expect(appearanceToggle.locator('[data-theme-icon="appearance"]')).toBeVisible();
     await expect(languageToggle).toHaveText(locale === 'ar' ? 'Ar' : 'En');
+    await expect(languageToggle).toHaveAccessibleName(locale === 'ar' ? 'Ar, اللغة' : 'En, Language');
     await page.emulateMedia({ colorScheme: 'light' });
     await expect(page.locator('html')).not.toHaveClass(/pf-v5-theme-dark/);
     await languageToggle.focus();
@@ -244,7 +248,7 @@ for (const locale of ['en', 'ar']) {
             });
             expect(offset.x).toBeLessThanOrEqual(1); expect(offset.y).toBeLessThanOrEqual(1);
           }
-          const violations = (await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations;
+          const violations = (await (await axeOnReady(page)).options(labelInName).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations;
           expect(violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
           await /* capture: sign-in-state */ page.screenshot({ path: info.outputPath(`${state}-${theme}-${width}.png`), fullPage: true });
           if (state === 'signin') {
@@ -262,7 +266,7 @@ for (const locale of ['en', 'ar']) {
                 expect((await readyBoundingBox(button))!.height).toBeGreaterThanOrEqual(44);
                 expect(await button.evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
               }
-              expect((await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map(v => v.id)).toEqual([]);
+              expect((await (await axeOnReady(page)).options(labelInName).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map(v => v.id)).toEqual([]);
               await /* capture: sign-in-menu */ page.screenshot({ path: info.outputPath(`${name}-${theme}-${width}.png`), fullPage: true });
               await menu.locator('summary').press('Escape');
             }
