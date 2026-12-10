@@ -610,11 +610,11 @@ export async function captureTenantDesign(
         expect(Math.abs(general.width - panel.width)).toBeLessThanOrEqual(1);
         await capture("tenant-settings-privacy", privacy);
         // Each privacy table keeps a seeded row's and the long row's status and actions on screen; at 390 px each row
-        // is a card. Above 760 px only the long readback wraps and the row actions keep one line; free-text cells are
+        // is a card. Above 760 px only the long readback wraps and the requests row actions keep one line; free-text cells are
         // capped above 760 px, uncapped on a card, and never overflow their box.
         for (const [name, title, rowText, actions, desktopSingleLine, capped] of [
-          ["tenant-settings-privacy-holds", "tenant.privacy.holds.title", "Active customer dispute and evidence-preservation request", ["tenant.privacy.action.release"], [], ["td small > bdi", ".privacy-safe-text"]],
-          ["tenant-settings-privacy-requests", "tenant.privacy.requests.title", "ABC1234567", ["tenant.privacy.action.inspect", "tenant.privacy.action.download"], [".privacy-row-actions"], ["td small > bdi"]],
+          ["tenant-settings-privacy-holds", "tenant.privacy.holds.title", "Active customer dispute and evidence-preservation request", ["tenant.privacy.action.release"], [], [".privacy-readback > bdi", ".privacy-safe-text"]],
+          ["tenant-settings-privacy-requests", "tenant.privacy.requests.title", "ABC1234567", ["tenant.privacy.action.inspect", "tenant.privacy.action.download"], [".privacy-row-actions"], [".privacy-readback > bdi"]],
         ] as const) {
           const section = privacy.locator("section.privacy-panel").filter({
             has: page.getByRole("heading", { name: messages[title], exact: true }),
@@ -623,11 +623,11 @@ export async function captureTenantDesign(
           const rows = [rowText, longReadback].map((text) => section.getByRole("row").filter({ hasText: text }));
           const tableRules = async () => {
             await expectSingleLine(region.locator("tbody time"), `${name} relative time`);
-            await expectTokenLineSpacing(region.locator("tbody td small > bdi").filter({ hasText: longReadback }), `${name} long readback`);
+            await expectTokenLineSpacing(region.locator("tbody .privacy-readback > bdi").filter({ hasText: longReadback }), `${name} long readback`);
             if (name === "tenant-settings-privacy-holds")
               await expectTokenLineSpacing(region.locator(".privacy-safe-text").filter({ hasText: longReadback }), `${name} long reason`);
             if (!stackedAt(page)) {
-              await expectSingleLine(region.locator("tbody td small > bdi"), `${name} scope readback`, [longReadback]);
+              await expectSingleLine(region.locator("tbody .privacy-readback > bdi"), `${name} scope readback`, [longReadback]);
               for (const selector of desktopSingleLine) await expectSingleLine(region.locator(selector), `${name} ${selector}`);
             }
             for (const selector of capped) await expectFreeTextCells(page, region.locator(selector), `${name} ${selector}`);
