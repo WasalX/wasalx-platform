@@ -370,18 +370,20 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
     assert.match(suite, /import \{ expectAxeClean \} from "\.\.\/helpers\/axe"/u);
     assert.match(suite, /await expectAxeClean\(page\)/u);
   }
-  // Within tests/helpers, the product audit cannot be narrowed (#1486): expectAxeClean
-  // is pinned word for word (tags, the one enabled rule, no include/exclude, rule
-  // changes or legacy mode, every violation asserted empty); axeOnReady's body is
-  // pinned and adds only the caller's selectors, of which expectAxeClean passes none;
-  // and AxeBuilder and the axe packages appear only as that one import and one
-  // construction, so no helper can shadow, patch or replace them. Other test files
-  // are left to ci-gate's review.
+  // Scope (#1486): this guard stops accidental or plain weakening of the axe helpers,
+  // statically here and at runtime in expectAxeClean, which fails unless axe ran Label
+  // in Name and a rule from each WCAG tag. Statically, expectAxeClean is pinned word
+  // for word; axeOnReady's body is pinned and adds only the caller's selectors, of
+  // which expectAxeClean passes none; AxeBuilder, the axe packages and axeOnReady
+  // appear in tests/helpers only where expected; and every import(), require() and
+  // .resolve() there names a plain string. Deliberate subversion inside tests/helpers
+  // is a review matter once #1513 makes ci-gate count tests/helpers as test paths.
   const words = (source) => source.replace(/\s+/gu, " ").trim();
   assert.equal(
     words(axeHelper),
     words(String.raw`import { axeOnReady } from "./browser-readiness.mjs";
       import { expect, type Page } from "@playwright/test";
+
       // WCAG 2.5.3 Label in Name (#1486) is experimental in axe-core 4.12, so these
       // product journeys enable it; options() comes first because it replaces runOnly.
       export async function expectAxeClean(page: Page) {
@@ -391,6 +393,27 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
           .options({ rules: { "label-content-name-mismatch": { enabled: true } } })
           .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
           .analyze();
+        // axe lists every rule it ran under one of these four results, so the audit
+        // must show Label in Name (enabled above) and a rule from each WCAG tag; a
+        // builder that loses the option, a tag or a rule fails here, by whatever route.
+        const ran = new Set(
+          [
+            ...result.passes,
+            ...result.violations,
+            ...result.incomplete,
+            ...result.inapplicable,
+          ].map(({ id }) => id),
+        );
+        expect(
+          [
+            "label-content-name-mismatch",
+            "button-name",
+            "color-contrast",
+            "autocomplete-valid",
+            "target-size",
+          ].filter((id) => !ran.has(id)),
+          "axe must run Label in Name and every WCAG A/AA tag",
+        ).toEqual([]);
         expect(
           result.violations.map(({ id, impact, help, nodes }) => ({
             id,
@@ -432,12 +455,30 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
   for (const entry of await readdir(helpers, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile()) continue;
     const path = join(entry.parentPath, entry.name);
-    const references = (await readFile(path, "utf8")).match(
-      /AxeBuilder|["'`]@?axe-core(?:\/[^"'`]*)?["'`]/gu,
-    );
-    if (references) axeReferences[relative(helpers, path)] = references.length;
+    const source = await readFile(path, "utf8");
+    const name = relative(helpers, path);
+    for (const [kind, pattern] of [
+      ["builder", /AxeBuilder|["'`]@?axe-core(?:\/[^"'`]*)?["'`]/gu],
+      ["axeOnReady", /\baxeOnReady\b/gu],
+    ]) {
+      const count = source.match(pattern)?.length;
+      if (count) axeReferences[`${name} ${kind}`] = count;
+    }
+    if (/\.(?:[cm]?js|ts)$/u.test(name)) {
+      for (const call of source.matchAll(/(?:\bimport|\brequire|\.resolve)\s*\(/gu)) {
+        assert.match(
+          source.slice(call.index + call[0].length),
+          /^\s*(?:\)|(?:"[^"\\\n]*"|'[^'\\\n]*')\s*,?\s*\))/u,
+          `${name}: ${call[0]} must name a plain string`,
+        );
+      }
+    }
   }
-  assert.deepEqual(axeReferences, { "browser-readiness.mjs": 3 });
+  assert.deepEqual(axeReferences, {
+    "axe.ts axeOnReady": 2,
+    "browser-readiness.mjs axeOnReady": 2,
+    "browser-readiness.mjs builder": 3,
+  });
   assert.equal(
     readinessHelper.match(/^import AxeBuilder from "@axe-core\/playwright";$/gmu)?.length,
     1,
