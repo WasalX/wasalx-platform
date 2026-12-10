@@ -11,7 +11,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 - Changes in a [critical class](.github/critical-paths.json), including non-dependency `package.json` changes and weakened test coverage, need one independent full-diff review. Routine dependency updates merge on green required CI and `dependency-review`. The reviewer returns all findings together. Fix and test each finding and its class before pushing again.
 - The project App posts the review as `VERDICT: GO <sha>` or `VERDICT: NO_GO <sha>` using the full reviewed head SHA. The base-branch verifier accepts a GO only while the reviewed critical files match the PR head. The same reviewer re-checks fixes after a NO_GO and any changed critical files after a GO. A GO whose first line names the PR's current head from a reviewer listed in `reviewerAccountIds` automatically re-runs that head's failed `ci-gate` job through the [verdict rerun workflow](.github/workflows/verdict-rerun.yml), when no other job in its latest CI run failed. The workflow logs why it skipped any other verdict comment. A GO posted before that run's `ci-gate` job starts needs no rerun, because `ci-gate` reads it when it runs.
 - Re-run the failed `ci-gate` by hand only where the workflow skips or fails: a GO naming an older head whose critical files match the current head, posted after that head's CI finished; a failed rerun API call; or a GO posted after `ci-gate` failed while other jobs in its run were still running. First check that the GO names the head, or an older head with matching critical files, and that no other job failed, then re-run only the `ci-gate` job. When other jobs failed too, fix them instead; their next run runs `ci-gate` again.
-- For [red-main reverts](#revert-first-red-main-runbook), leave auto-merge off from opening through merge. For other PRs, enable auto-merge at opening when workflows are untouched. Required CI enforces listed reviews. For workflow edits outside a red-main revert, wait for a GO on the current head before enabling auto-merge and switch it off before a later push. Use the reviewed project GitHub App for agent pushes, PRs, and reruns.
+- Before arming auto-merge or merging into `main` through GitHub, CLI, or automation, read the repository's [red-main merge hold](#hold-and-merge). If active, Delivery handles the revert and restores paused auto-merges. Outside the hold, enable auto-merge at opening when workflows are untouched. Required CI enforces listed reviews. For workflow edits, wait for a GO on the current head before enabling auto-merge and switch it off before a later push. Keep revert PRs on manual merge. Use the reviewed project GitHub App for agent pushes, PRs, and reruns.
 
 ## Checks
 
@@ -89,10 +89,165 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 ### Revert-first red main runbook
 
-1. On a red Tier 2 or Tier 3 run, Delivery files a Bug with the run, job, failing step, SHA that step exercised, and any artifact identity it used. Route it to the owning lead. For the installer rehearsal, record the [resolved checkout and publishing run](docs/release.md#nightly-installer-evidence) and the manifest's image digests. Bisect from the newest green ancestor of the exercised SHA. Classify each candidate by the same check on that commit with verified inputs. Reproduce the check when evidence is missing or inconclusive, including cancelled or skipped jobs.
-2. Confirm the same regression on the newest `main` SHA before opening a [manual revert PR](#branching-and-merging) through Tier 1. If a later commit fixed it, record the repair on the Bug and skip the revert. Investigate an unconfirmed repair there. Aim to land the revert within 15 minutes. Once Tier 1 and any required verdict are green, Delivery pauses other `main` merges and new auto-merge arming, disarms pending auto-merges, and lets in-flight merges finish. Merge only while this hold is in effect and the remote `main` tip still equals the verified failing SHA. Run `gh pr merge <pr> --squash --match-head-commit <checked-pr-head>` immediately after that read. Confirm the squash commit's parent is the checked base before lifting the hold. If `main` moved before the merge, lift the hold and check the new tip before restarting this step.
-3. Verify recovery at the revert's squash SHA. For Tier 2, use the green runs from its `main` push. For Tier 3, require a green full `ci.yml` run and every affected standalone Tier 3 workflow to pass. For fresh dispatches, use the project App to push the squash SHA to a temporary branch with `git push origin <sha>:refs/heads/<recovery-branch>` and keep the branch pinned. Run `gh workflow run <workflow> --ref <recovery-branch>` with `-f maintenance_only=false` for `ci.yml`. For `nightly-install.yml`, wait for complete main publication, pass `-f full_nightly=true -f commit=<sha>`, and match the installer summary to that SHA and publication. Dispatch `control-plane-restore.yml` on the same ref if affected. For a workflow that requires a different trigger, use its exact-SHA run or reproduce its affected jobs on that SHA with their verified inputs.
-4. Read each run's `head_sha` with `gh run view <run-id> --json headSha --jq .headSha` and confirm it matches the squash SHA and the relevant jobs passed. A pinned branch run is incident evidence only. [LKGR admission](scripts/release/image-manifest.sh#L259) requires `head_branch == main`. Link the evidence on the Bug, remove the temporary branch, and land the forward fix with regression coverage.
+In the commands below, `$repo` is the platform repository in `owner/name` form. Read workflow
+metadata with `gh api "repos/$repo/actions/runs/$run/attempts/$attempt"`, and read its jobs with
+`gh api --paginate "repos/$repo/actions/runs/$run/attempts/$attempt/jobs?per_page=100"`. Record
+`id`, `run_attempt`, `path`, `event`, and `head_sha` on the Bug, along with the relevant job IDs,
+names, and conclusions and the step names and conclusions. A run's `head_sha` identifies the
+workflow revision. Use the [input checks below](#verify-recovery) when the check consumes another
+checkout, publication, or external result.
+
+#### Identify the regression
+
+1. File the Bug and use `gh run view --job "$job" --log` to identify the failing command, its
+   exercised SHA, its inputs, and its exit or assertion. Require the check itself to have reached a
+   pass or fail. If setup, checkout, publication resolution, or infrastructure prevented execution,
+   record the failed prerequisite and the unexecuted step's `conclusion` or absence. For example,
+   the nightly resolver can report `BLOCKED` before the install rehearsal starts. Route the missing
+   prerequisite to its owner and get a usable result from the same check on a verified SHA and
+   inputs before starting a bisect. Treat cancelled, skipped, and inconclusive results the same way.
+2. Use `git merge-base --is-ancestor <green-sha> <failing-sha>` and the same job, step, and input
+   checks on each candidate to select the newest verified green ancestor and a verified failing
+   endpoint. Run `git bisect start <failing-sha> <green-sha>` and mark candidates with `git bisect
+   good` or `git bisect bad` once that check returns usable evidence. Read
+   `gh api "repos/$repo/git/ref/heads/main" --jq .object.sha` and
+   confirm the same regression on that tip before opening a revert PR. If the check passes, record
+   the fixing commit if identified and investigate on the Bug if the repair is still unknown.
+
+#### Hold and merge
+
+1. Build the revert as one commit with the verified failing `main` tip as its only parent. Open the
+   PR through Tier 1 with auto-merge off and aim to land the revert within 15 minutes. Verify the
+   ready revert's head `H` with `gh pr view <pr> --json headRefOid,baseRefName,autoMergeRequest`,
+   with `baseRefName == "main"` and `autoMergeRequest == null`. Use `git rev-list --parents -n 1 H`
+   and require exactly `H B`, where `B` is the verified failing base. In the passing PR `ci.yml`
+   attempt require `event == "pull_request"`, `head_sha == H`, the matching `pull_requests[]`
+   entry's `head.sha == H` and `base.sha == B`, and `ci-gate` `conclusion == "success"`. Use
+   `gh run view --job <ci-gate-job-id> --log` to confirm `REVIEW_BASE` is `B`. Apply the normal
+   review rules to `H`.
+2. Delivery marks the incident Bug with `gh issue edit <bug> --add-label red-main-merge-hold`. If
+   `gh api "repos/$repo/labels/red-main-merge-hold"` returns 404, have Delivery create it in the
+   repository label settings with that exact name first. All merge paths read
+   `gh api --paginate "repos/$repo/issues?state=all&labels=red-main-merge-hold&per_page=100" --jq '.[].number'`
+   before merging or arming and stop when it returns an issue number or the read fails. Delivery
+   confirms its Bug is the sole result and handles the revert while the hold is active.
+   - List open `main` PR numbers with
+     `gh api --paginate "repos/$repo/pulls?state=open&base=main&per_page=100" --jq '.[].number'`. On
+     each PR, read `gh pr view <pr> --json state,headRefOid,autoMergeRequest`. For each non-null
+     `autoMergeRequest`, record the number, `headRefOid`, and `autoMergeRequest.mergeMethod` on the
+     Bug before `gh pr merge <pr> --disable-auto`. Read back `autoMergeRequest == null` or the PR's
+     terminal `state`. Repeat the census before the revert and record and disarm any requests armed
+     while the hold was taking effect.
+3. Enforce the base match in GitHub for the merge itself. Through the reviewed repository-settings
+   path, create an incident ruleset for `refs/heads/main` with `enforcement: active`, no bypass
+   actors, and a `required_status_checks` rule with `strict_required_status_checks_policy: true`.
+   Copy `required_status_checks` (including `integration_id`) from the active `ci-gate` rule. Use
+   `gh api "repos/$repo/rulesets/<incident-ruleset-id>"` from the settings identity to verify
+   `bypass_actors == []`, `conditions.ref_name.include == ["refs/heads/main"]`,
+   `conditions.ref_name.exclude == []`, and `enforcement == "active"`. Read
+   `gh api "repos/$repo/rules/branches/main"` and require that ruleset ID with the strict rule and
+   the same check context and integration. This check makes GitHub reject a revert head built
+   directly on `B` if another merge advances `main`, even during the merge request. Keep the rule
+   active through the merge readback. If it cannot be verified, stop the attempt and use the exit
+   step.
+4. Read `gh api "repos/$repo/git/ref/heads/main"` again and require `.object.sha == B`. Submit
+   `gh pr merge <pr> --squash --match-head-commit H`. Read
+   `gh pr view <pr> --json state,mergeCommit` to confirm `state == "MERGED"` and get the squash SHA
+   `S` from `mergeCommit.oid`. Use `gh api "repos/$repo/git/commits/$S"` to verify its only
+   `parents[].sha` is `B` and its `tree.sha` equals `H`'s tree. After an ambiguous merge response,
+   use the same reads to resolve the outcome before releasing the hold. If the merge did not land
+   and `main` moved, release the hold and restart with evidence from the new tip and a new tested
+   head.
+5. On every exit, including an aborted or superseded revert, Delivery removes any incident ruleset
+   it created through the same settings path and verifies its ID is absent from
+   `repos/$repo/rules/branches/main`. Run `gh issue edit <bug> --remove-label red-main-merge-hold`
+   and verify the Bug is absent from the hold query.
+   - For every recorded disarm, read
+     `gh pr view <pr> --json state,baseRefName,headRefOid,isDraft,mergeStateStatus,reviewDecision,autoMergeRequest`
+     and `gh pr checks <pr> --required --json name,bucket,link`. Restore only a still-open, ready
+     `main` PR at the recorded head with no current auto-merge whose required checks, merge state,
+     and verdict satisfy [the normal arming rules](#branching-and-merging). A pending check may
+     remain pending where those rules allow it. Send a CI failure, conflict, or missing required
+     verdict to the PR owner with the exact reason. If a PR changed heads, closed, or someone
+     already rearmed it, preserve its new state and record the disposition.
+   - Restore a recorded `SQUASH` request with
+     `gh pr merge <pr> --auto --squash --match-head-commit <recorded-head>`. Verify the same
+     `headRefOid` and `autoMergeRequest.mergeMethod == "SQUASH"`, or `state == "MERGED"` at that
+     head if GitHub merged immediately. Keep the incident Bug open until every saved entry has a
+     readback or an owner for the remaining action.
+
+#### Verify recovery
+
+1. For SHA-driven Tier 2 jobs, read the attempt metadata and require the original workflow `path`,
+   `event == "push"`, `head_branch == "main"`, `head_sha == S`, and success on each affected job and
+   step. For Tier 3 require a green full `ci.yml` attempt and every affected standalone Tier 3
+   workflow. Give the exact main SHA to the Tier 3 dispatcher. If a fresh pinned run is needed, push
+   `S` to a temporary branch with `git push origin "$S:refs/heads/$recovery_branch"` through the
+   project App. Check `gh api "repos/$repo/git/ref/heads/$recovery_branch" --jq .object.sha` equals
+   `S` and keep that ref pinned through evidence collection. Use
+   `gh workflow run <workflow> --ref "$recovery_branch"` with `-f maintenance_only=false` for
+   `ci.yml` and `-f full_nightly=true -f commit="$S"` for `nightly-install.yml` after complete main
+   publication. Dispatch `control-plane-restore.yml` on the same ref if affected. Verify the
+   expected `path`, `head_branch`, `event`, `head_sha == S`, and the relevant job and step
+   conclusions in the attempt. For workflows with different triggers use their matching attempt or
+   reproduce the affected jobs on `S` with verified inputs.
+2. For the nightly installer, use `gh run view --job "$job" --log` to read the
+   `Resolve published images for qualification` and
+   `Rehearse full installation and controlled recreation` steps. Check the resolver's
+   `Exact main publication` or `Selected main publication` SHA and run ID, the checked-out commit,
+   and the rehearsal's `MAIN_SHA` against `S`. Get that publisher's `images-manifest` with
+   `gh run download <publishing-run> --name images-manifest` and verify `images-manifest.json` has
+   `.commit == S` and `.publicationComplete == true`. Record its `.images[].digest` values and
+   require the rehearsal log's `local-registry product=… digests=PASS` to cover that image count.
+   Use the same publication checks for a scheduled or RC-tagged rehearsal whose workflow revision
+   can differ from the installer checkout.
+3. For the alias workflow, use `gh run view --job "$job" --log` to read `SOURCE_SHA`, `SOURCE_RUN`,
+   `SOURCE_ATTEMPT`, and the artifact ID passed to `Download image manifest artifact`. Require
+   `SOURCE_SHA == S` and a successful `workflow_run` attempt of
+   `.github/workflows/main-image-aliases.yml`. Check the source CI run attempt's `id`,
+   `run_attempt`, `head_sha`, `event`, `head_branch`, `path`, and `conclusion` against that tuple
+   and the successful `ci.yml` main push. Read `gh api "repos/$repo/actions/artifacts/<artifact-id>"`
+   and verify `name == "images-manifest"`, `expired == false`, `workflow_run.id == SOURCE_RUN`,
+   and `workflow_run.head_sha == S`.
+   Download those exact bytes with
+   `gh api "repos/$repo/actions/artifacts/<artifact-id>/zip" > images-manifest.zip` and extract the
+   artifact. Compare `images-manifest-attempt.json`'s `runId`, `runAttempt`, and `manifestSha256` to
+   the source run, attempt, and `sha256sum images-manifest.json`. Require the manifest's
+   `commit == S` and both `Validate the publishing attempt and full source receipt` and
+   `Move only fast-forward aliases` to conclude `success`. For each affected alias, require an
+   `Advanced` or verified `Kept` result from the move step and the corresponding image in `.images`.
+   A `Skipped` result for an alias or a skipped move step such as `HELD_PRIOR_ATTEMPT` leaves
+   recovery unverified. Use the source tuple for this comparison because the alias run can check out
+   a later `main` tip.
+4. For CodeQL, verify the successful analysis matrix jobs in the accepted attempt. Set `ref` to its
+   full Git ref. Read
+   `gh api --paginate --method GET "repos/$repo/code-scanning/analyses" -f ref="$ref" -f tool_name=CodeQL -F per_page=100`.
+   For each required `/language:` category in [the workflow matrix](.github/workflows/codeql.yml),
+   use the latest row by `created_at` for that category and its `analysis_key`
+   (`.github/workflows/ci.yml:analyze` for the full CI run or `.github/workflows/codeql.yml:analyze`
+   for the standalone scan). Require `.ref == ref`, `.commit_sha == S`, `.error == ""`, and
+   `.created_at` within that category job's `started_at` and `completed_at` in this attempt. Read
+   `gh api --paginate --method GET "repos/$repo/code-scanning/alerts" -f ref="$ref" -f state=open -F per_page=100`.
+   Require zero alerts with `.rule.security_severity_level` of `high` or `critical` or
+   `.rule.severity` of `error`, case-insensitive. Recheck the latest analysis IDs and the ref's
+   `.object.sha` after the alert read. If either API read fails, analysis coverage is incomplete,
+   IDs changed, or the ref moved from `S`, obtain fresh evidence on the pinned ref. A green
+   `code-scanning-gate` by itself can reflect default-branch alerts.
+5. Bind other external results to the inputs declared by the recovered check. For the Tier 3 add-on
+   gate, use `git show "$S:zammad-addon.json"` and match `repository` and `commit` to the pin in the
+   gate's log. Read the logged run and attempt in the add-on repository with the same Actions API
+   commands. Require `head_branch == "main"`, `head_sha` equal to the logged qualified SHA, and
+   `conclusion == "success"` and that `head_sha` on both gate jobs. Read
+   `gh api repos/<add-on-repo>/compare/<pin>...<qualified-sha>`
+   with `status` of `identical` or `ahead`. Also compare `<qualified-sha>...main` with the same
+   accepted statuses. For another external result, use its producer's attempt metadata and the
+   consumer step's log or immutable receipt to match the observed SHA and input identity before
+   counting it. Keep recovery open when those reads are unavailable or differ.
+6. Link the verified runs, attempts, and input records on the Bug. Pinned branch runs serve as
+   incident evidence. [LKGR admission](scripts/release/image-manifest.sh#L259) requires
+   `head_branch == main`. Delete the temporary ref and use
+   `gh api "repos/$repo/git/ref/heads/$recovery_branch"` to confirm HTTP 404. Land the forward fix
+   with regression coverage.
 
 ### Source checks
 
