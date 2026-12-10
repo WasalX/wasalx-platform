@@ -2,7 +2,7 @@
 
 import "@xyflow/react/dist/style.css";
 
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Background,
   Controls,
@@ -44,26 +44,22 @@ type CanvasNodeData = {
 type CanvasNode = Node<CanvasNodeData, "workflow">;
 type PaletteItem = { label: string; type: BotFlowNode["type"] };
 
-// axe's label-in-name check reads the node's texts as one string and needs it
-// inside the node's name (#1508). The spaces between them keep their words
-// apart (the flex column does not render them). Each text is a bidi isolate,
-// as tenant text runs in either direction; the isolate also stops axe's
-// icon-ligature guess, which takes a kerned first letter such as "Ta" for an
-// icon, from dropping a text. axe ignores the isolates when it compares.
-const isolate = (text: string) => `\u2068${text}\u2069`;
-
+// axe's label-in-name check reads the node's texts as one string, trimming
+// each element's text, and needs it inside the node's name (#1508). The spaces
+// between the elements keep their words apart; the flex column does not render
+// them.
 const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<CanvasNode>) {
   return <div className="workflow-graph-node">
     <Handle type="target" position={data.rtl ? Position.Right : Position.Left} />
-    <span className="workflow-node-type">{isolate(data.title)}</span>{" "}
-    <b><bdi>{isolate(data.description)}</bdi></b>{" "}
-    {data.start ? <small className="workflow-start-badge">{isolate(data.startLabel)}</small> : null}{" "}
-    {data.entryLabel ? <small className="workflow-start-badge">{isolate(data.entryLabel)}</small> : null}{" "}
+    <span className="workflow-node-type">{data.title}</span>{" "}
+    <b><bdi>{data.description}</bdi></b>{" "}
+    {data.start ? <small className="workflow-start-badge">{data.startLabel}</small> : null}{" "}
+    {data.entryLabel ? <small className="workflow-start-badge">{data.entryLabel}</small> : null}{" "}
     {data.overlay ? <small className={`workflow-node-overlay status status-${overlayTone(data.overlay.state)}`}>
-      <i aria-hidden="true" />{isolate(data.overlay.label)}
+      <i aria-hidden="true" />{data.overlay.label}
     </small> : null}
-    {data.outputs.map((output, index) => <span className="workflow-output" key={output.handle}>{" "}
-      <small dir="auto">{isolate(output.label)}</small>
+    {data.outputs.map((output, index) => <Fragment key={output.handle}>{" "}<span className="workflow-output">
+      <small dir="auto">{output.label}</small>
       <Handle
         aria-label={output.label}
         id={output.handle}
@@ -71,7 +67,7 @@ const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<CanvasNode>)
         style={{ top: `${((index + 1) / (data.outputs.length + 1)) * 100}%` }}
         type="source"
       />
-    </span>)}
+    </span></Fragment>)}
   </div>;
 });
 
