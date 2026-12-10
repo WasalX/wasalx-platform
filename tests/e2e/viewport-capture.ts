@@ -29,11 +29,13 @@ export async function captureViewport(
     await expect(
       shown,
       index ? `capture detail ${index}` : "capture subject",
-    ).toBeInViewport({ ratio: index ? undefined : subjectRatio });
+    ).toBeInViewport();
   for (const [index, shown] of fullyVisible.entries())
     await expect(
       shown,
       `capture fully visible detail ${index + 1}`,
     ).toBeInViewport({ ratio: 1 });
+  if (subjectRatio !== undefined)
+    await expect(subject, "capture subject coverage").toBeInViewport({ ratio: subjectRatio });
   return page.screenshot(options);
 }
