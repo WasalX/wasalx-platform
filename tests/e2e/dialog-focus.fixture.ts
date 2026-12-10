@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
 
 // Issue 1495: a dialog opened from a link or a reload, and a dialog whose content
@@ -75,8 +76,7 @@ export function registerDialogFocusJourneys(
     await expectFocusOn(page, rowAction(workspace));
 
     // Opened by keyboard: Escape still returns focus to the control that opened it.
-    await rowAction(workspace).focus();
-    await page.keyboard.press("Enter");
+    await pressWhenReady(rowAction(workspace), "Enter");
     await expect(dialog).toBeVisible();
     await expect(
       dialog.getByRole("heading", { level: 2, name: "Returns desk" }),
@@ -136,8 +136,7 @@ export function registerDialogFocusJourneys(
       name: t("tenant.metaSignup.manual"),
       exact: true,
     });
-    await manual.focus();
-    await page.keyboard.press("Enter");
+    await pressWhenReady(manual, "Enter");
     await expect(manual).toHaveCount(0);
     await expect(dialog.getByLabel(t("tenant.setup.meta.phoneId"), { exact: true })).toBeVisible();
     await expectFocusOn(
