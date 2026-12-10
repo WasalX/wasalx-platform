@@ -55,6 +55,9 @@ spec:
             - { name: REDIS_URL, valueFrom: { secretKeyRef: { name: {{ $service.secretName | quote }}, key: REDIS_URL } } }
 {{- end }}
 {{- if eq $name "api" }}
+{{- if ne $service.zammadHealthCheckIntervalSeconds nil }}
+            - { name: ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS, value: {{ $service.zammadHealthCheckIntervalSeconds | quote }} }
+{{- end }}
             # This is an opaque secret-manager reference used when creating a
             # connection. WAHA worker endpoints and API keys are never exposed
             # to this pod.

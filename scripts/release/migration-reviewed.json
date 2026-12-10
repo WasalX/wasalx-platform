@@ -218,5 +218,6 @@
   {"file": "0217_uuid_replay_digests.sql", "sha256": "16672d979eb0de44be03af62067bcd8ccfd54c63ad1c290c7c5073f77c47199e", "destructive": false},
   {"file": "0218_canonical_audit_targets.sql", "sha256": "4c5c67acc4c90f73ef4a9beb653b037ce8c57bfd94fed711b58b01968e45918a", "destructive": false},
   {"file": "0219_audit_target_lookup_index.sql", "sha256": "7f1e0a4f1cedc163e68801edb265e822c22aba468df366f17bf52c09550d54e1", "destructive": false},
-  {"file": "0220_meta_transition_list_cursor.sql", "sha256": "c574b77d3387e628c43d26d9e595061c9d87b7890f6a31057710adddba22f54d", "destructive": false}
+  {"file": "0220_meta_transition_list_cursor.sql", "sha256": "c574b77d3387e628c43d26d9e595061c9d87b7890f6a31057710adddba22f54d", "destructive": false},
+  {"file": "0221_case_workspace_health.sql", "sha256": "2e7071c21dd1b98c7124184ba89cdad87a88c46019eaa4befc9851016127c127", "destructive": false}
 ]

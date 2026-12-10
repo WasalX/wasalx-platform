@@ -190,6 +190,7 @@ services:
       PUBLIC_PORTAL_BASE_URL: ${PUBLIC_PORTAL_BASE_URL:-http://localhost:3000}
       NOTION_OAUTH_CLIENT_ID: ${NOTION_OAUTH_CLIENT_ID:-}
       NOTION_OAUTH_CLIENT_SECRET_REFERENCE: ${NOTION_OAUTH_CLIENT_SECRET_REFERENCE:-}
+      ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS:
       BOT_HANDOFF_MAX_ATTEMPTS:
     depends_on:
       migrate: { condition: service_completed_successfully }

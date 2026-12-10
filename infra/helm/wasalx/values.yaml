@@ -263,6 +263,7 @@ portal:
   autoscaling: { enabled: false, minReplicas: 2, maxReplicas: 10, targetCPUUtilizationPercentage: 70 }
 api:
   image: wasalx/control-api:dev
+  zammadHealthCheckIntervalSeconds: null
   # In addition to API/database credentials, this Secret must contain a
   # distinct read-only PRIVACY_EXPORT_S3_ACCESS_KEY_ID and
   # PRIVACY_EXPORT_S3_SECRET_ACCESS_KEY for five-minute export URLs, plus the
