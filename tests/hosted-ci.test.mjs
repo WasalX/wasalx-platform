@@ -5350,19 +5350,6 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert.equal(upgrade["runs-on"], shards["runs-on"]);
   assert.equal(upgrade["continue-on-error"], undefined);
   assert.deepEqual(upgrade.steps, shards.steps);
-  const chromiumDeps = shards.steps.find(step => step.name === "Install Chromium system dependencies");
-  assert(chromiumDeps, "Zammad browser compatibility must install Chromium system dependencies");
-  assert.equal(chromiumDeps.if, "matrix.part == 'browser'");
-  assert.equal(chromiumDeps["timeout-minutes"], 7);
-  assert.equal(chromiumDeps["continue-on-error"], undefined);
-  assert.equal(chromiumDeps.run.trimEnd(), [
-    "sudo tee /etc/apt/apt.conf.d/99playwright-downloads >/dev/null <<'APT'",
-    'Acquire::http::Timeout "30";',
-    'Acquire::https::Timeout "30";',
-    'Acquire::Retries "3";',
-    "APT",
-    "pnpm exec playwright install-deps chromium",
-  ].join("\n"));
   const part = shards.steps.find(step => step.run === "pnpm run zammad:compat:browser");
   const outbound = source.steps.find(step => runsFile(step.run ?? "", "tests/outbound-media.test.mjs"));
   assertRequiredZammadStep(part);
@@ -5444,6 +5431,25 @@ pnpm() {
   const typecheck = dockerfile.split(/^RUN /mu).find(run => run.includes("pnpm lint:ts"));
   assert(dockerfile.includes("COPY --chown=1000:1000 --from=typecheck-source /source/ /tmp/typecheck-upstream/"));
   assert.match(typecheck, /prepare-zammad-typecheck\.mjs restore \/opt\/zammad \/tmp\/typecheck-upstream\.json \/tmp\/typecheck-upstream [\s\S]+rm -rf \/tmp\/typecheck-upstream[\s\S]+pnpm lint:ts[\s\S]+prepare-zammad-typecheck\.mjs remove/u);
+});
+
+test("Zammad browser compatibility prepares Chromium without Ubuntu package downloads", async () => {
+  const { jobs } = parse(await read(".github/workflows/zammad-compatibility.yml"));
+  const steps = jobs.compatibility.steps;
+  for (const step of steps) {
+    assert.doesNotMatch(step.run ?? "", /\b(?:apt-get|install-deps)\b/u,
+      "Zammad Chromium setup must not fetch Ubuntu packages during compatibility runs");
+    assert.notEqual(step.uses, "./.github/actions/ci-chromium", "The pinned runtime supplies Chromium itself");
+  }
+
+  const prepare = steps.find(step => step.run === "node scripts/release/zammad-browser-runtime.mjs --prepare");
+  assert(prepare, "The browser lane must prepare the pinned Playwright runtime");
+  assert.equal(prepare.if, "matrix.part == 'browser'");
+  assert.equal(prepare["timeout-minutes"], 7);
+  assert.equal(prepare["continue-on-error"], undefined);
+  const scenario = steps.find(step => step.run === "pnpm run zammad:compat:browser");
+  assert(steps.indexOf(prepare) < steps.indexOf(scenario));
+  assert.equal(scenario.env.WASALX_ZAMMAD_PINNED_BROWSER, "${{ matrix.part == 'browser' && '1' || '' }}");
 });
 
 test("PostgreSQL coverage requires an exact report from every shard", async t => {
