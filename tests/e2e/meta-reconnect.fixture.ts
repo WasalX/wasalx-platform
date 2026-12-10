@@ -360,6 +360,9 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   await expect(tokenField).toBeFocused();
   await tokenField.fill("short");
   await expect(tokenError).toHaveText(t("tenant.setup.fieldErrors.tokenShort"));
+  // The server's token rule also rejects a pasted control character; the form names it first.
+  await tokenField.fill("synthetic-browser-token\u0007value");
+  await expect(tokenError).toHaveText((locale === "ar" ? arabicCommonMessages : englishCommonMessages)["common.forms.controlCharacters"]);
   await replaceToken.click();
   await expect(tokenField).toBeFocused();
   expect(writes).toHaveLength(writesBeforeReplace);

@@ -563,6 +563,12 @@ export function registerRoutingBotActionJourneys(
       );
       await expect(prefix).toBeFocused();
       expect(requests).toHaveLength(0);
+      // The server's label rule also rejects a pasted control character; the form names it first.
+      await prefix.fill("Agent\u0001");
+      await expect(prefixError).toHaveText(t("common.forms.controlCharacters"));
+      await save.click();
+      await expect(prefix).toBeFocused();
+      expect(requests).toHaveLength(0);
       await prefix.fill(` ${label} `);
       await expect(prefixError).toHaveCount(0);
       await expect(prefix).not.toHaveAttribute("aria-invalid", "true");

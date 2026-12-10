@@ -4,6 +4,8 @@ import { backoffMs } from "../packages/core/src/delivery.ts";
 import { isWithinBusinessHours, type BusinessCalendar } from "../packages/core/src/business-hours.ts";
 import { verifyHmac } from "../packages/core/src/security.ts";
 import { isOwnedSecretReference } from "../packages/core/src/secret-reference.ts";
+import { readFile } from "node:fs/promises";
+import { boundedTextProblem, hasControlCharacters, metaAccessTokenProblem, officialGroupTextProblem } from "../packages/core/src/operator-field-rules.ts";
 
 test("business hours use the local date, split shifts and holidays", () => {
   const calendar: BusinessCalendar = {
@@ -49,4 +51,33 @@ test("secret references are bound to their exact owner namespace",()=>{
     ["secret://platform/waha/other",{kind:"exact",expectedReference:"secret://platform/waha/admin"},false],
   ];
   for(const [reference,owner,expected] of cases)assert.equal(isOwnedSecretReference(reference,owner),expected);
+});
+
+test("operator field rules match what the control API accepts, so forms name each rejection first", async () => {
+  // #1510: forms keep their button enabled and check these rules before they send.
+  assert.equal(hasControlCharacters("a\tb"), true);
+  assert.equal(hasControlCharacters("a\tb\nc\rd", true), false);
+  assert.equal(hasControlCharacters("a\u0007b", true), true);
+  assert.equal(hasControlCharacters("a\u007fb"), true);
+  assert.equal(hasControlCharacters("مرحبا 😀"), false);
+  for (const [value, expected] of [
+    ["", "required"], [" Agent:", "required"], ["Agent: ", "required"], [42, "required"],
+    ["Agent:", null], ["و".repeat(80), null], ["😀".repeat(80), null], ["a".repeat(81), "long"], ["Agent\u0001", "control"],
+  ] as const) assert.equal(boundedTextProblem(value, 80), expected, JSON.stringify(value));
+  for (const [value, allowEmpty, expected] of [
+    ["", false, "required"], ["   ", false, "required"], ["", true, null], [null, true, "required"],
+    ["Support\tteam", false, null], ["Line one\nLine two", true, null], ["Support\u0007", false, "control"],
+    ["x".repeat(128), false, null], ["x".repeat(129), false, "long"], [`  ${"x".repeat(128)}  `, false, null],
+  ] as const) assert.equal(officialGroupTextProblem(value, 128, allowEmpty), expected, JSON.stringify(value));
+  for (const [value, expected] of [
+    ["", "required"], [undefined, "required"], ["x".repeat(15), "short"], ["x".repeat(16), null],
+    ["x".repeat(4096), null], ["x".repeat(4097), "long"], [`${"x".repeat(16)}\t`, "control"], [`${"x".repeat(16)} `, null],
+  ] as const) assert.equal(metaAccessTokenProblem(value), expected, String(value).slice(0, 40));
+  // Each server validator calls the shared rule instead of keeping its own copy.
+  for (const [path, rule] of [
+    ["services/control-api/src/connections.controller.ts", /metaAccessTokenProblem\(value\) !== null/u],
+    ["services/control-api/src/meta-groups.client.ts", /officialGroupTextProblem\(value, maximum, allowEmpty\) !== null/u],
+    ["services/control-api/src/bot-flows.service.ts", /boundedTextProblem\(value, maximum\) !== null/u],
+    ["services/control-api/src/tenant-administration.controller.ts", /invitationEmailValid\(email\)[\s\S]*invitationExpiryValid\(days\)/u],
+  ] as const) assert.match(await readFile(new URL(`../${path}`, import.meta.url), "utf8"), rule, path);
 });

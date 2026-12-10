@@ -12,6 +12,17 @@ import { isAbortError } from "../lib/bot-conversations";
 import { connectionAuthorizationState, connectionInboundIsReady, connectionTransportIsReady } from "../lib/connection-readiness.ts";
 import { type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, exactTime, type TenantTranslator, connectionMethod, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, SectionLoading } from "./tenant-ui";
 import { useDialogCloseGuard, DirtyCloseConfirmation } from "./dialog-close-guard";
+import { META_ACCESS_TOKEN_LENGTH, metaAccessTokenProblem, officialGroupTextProblem } from "../packages/core/src/operator-field-rules.ts";
+
+// One catalogue sentence per answer of the control API's own token rule, for Connect number and token replacement.
+function metaAccessTokenError(token: string, t: TenantTranslator, locale: Parameters<typeof formatNumber>[1]) {
+  const problem = metaAccessTokenProblem(token);
+  return problem === "required" ? t("tenant.setup.fieldErrors.tokenRequired")
+    : problem === "short" ? t("tenant.setup.fieldErrors.tokenShort")
+      : problem === "long" ? t("common.forms.tooLong", { max: formatNumber(META_ACCESS_TOKEN_LENGTH.max, locale) })
+        : problem === "control" ? t("common.forms.controlCharacters")
+          : null;
+}
 
 const MetaSignup = lazy(async () => ({ default: (await import("./MetaSignup")).MetaSignup }));
 const MetaNumberRelease = lazy(async () => ({ default: (await import("./MetaNumberRelease")).MetaNumberRelease }));
@@ -1768,7 +1779,7 @@ function MetaCredentialRotation({
   draftChanged: (dirty: boolean) => void;
   rotated: () => Promise<void>;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [accessToken, setAccessToken] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1781,13 +1792,7 @@ function MetaCredentialRotation({
   const helpId = `${inputId}-help`;
   const errorId = `${inputId}-error`;
   // A retry resends the stored attempt; only a new token is checked here (WCAG 3.3.1).
-  const tokenError = attemptToken !== null
-    ? null
-    : !accessToken
-      ? t("tenant.setup.fieldErrors.tokenRequired")
-      : accessToken.length < 16
-        ? t("tenant.setup.fieldErrors.tokenShort")
-        : null;
+  const tokenError = attemptToken !== null ? null : metaAccessTokenError(accessToken, t, locale);
   const shownTokenError = showTokenError ? tokenError : null;
 
   const replace = async () => {
@@ -1950,10 +1955,22 @@ function MetaOfficialGroups({
   const [loadingCapability, setLoadingCapability] = useState(false);
   const [capabilityError, setCapabilityError] = useState<string | null>(null);
   const [subject, setSubject] = useState("");
-  const [showSubjectError, setShowSubjectError] = useState(false);
+  const [showGroupErrors, setShowGroupErrors] = useState(false);
   const subjectInput = useRef<HTMLInputElement>(null);
-  const subjectError = showSubjectError && !subject.trim() ? t("tenant.connection.officialGroups.subjectRequired") : null;
+  const descriptionInput = useRef<HTMLTextAreaElement>(null);
   const [description, setDescription] = useState("");
+  // The control API's own group-text rule (operator-field-rules) decides each catalogue sentence.
+  const groupTextError = (value: string, maximum: number, allowEmpty: boolean) => {
+    const problem = officialGroupTextProblem(value, maximum, allowEmpty);
+    return problem === "required" ? t("tenant.connection.officialGroups.subjectRequired")
+      : problem === "control" ? t("common.forms.controlCharacters")
+        : problem === "long" ? t("common.forms.tooLong", { max: formatNumber(maximum, locale) })
+          : null;
+  };
+  const subjectProblem = groupTextError(subject, 128, false);
+  const descriptionProblem = groupTextError(description, 2048, true);
+  const subjectError = showGroupErrors ? subjectProblem : null;
+  const descriptionError = showGroupErrors ? descriptionProblem : null;
   const [joinApprovalMode, setJoinApprovalMode] = useState<
     "approval_required" | "auto_approve"
   >("approval_required");
@@ -1999,14 +2016,14 @@ function MetaOfficialGroups({
   }, [connectionState, loadCapability, refreshKey, requests]);
 
   const createGroup = async () => {
-    if (!subject.trim()) {
-      // Render the error and its description before focus lands on the subject (WCAG 3.3.1).
-      flushSync(() => setShowSubjectError(true));
-      subjectInput.current?.focus();
+    if (subjectProblem || descriptionProblem) {
+      // Render the errors and their descriptions before focus lands on the first rejected field (WCAG 3.3.1).
+      flushSync(() => setShowGroupErrors(true));
+      (subjectProblem ? subjectInput : descriptionInput).current?.focus();
       return;
     }
     if (!capability?.eligible || !canConfigure || !subject.trim()) return;
-    setShowSubjectError(false);
+    setShowGroupErrors(false);
     setCreating(true);
     setCreateError(null);
     setCreateNotice(null);
@@ -2137,9 +2154,12 @@ function MetaOfficialGroups({
               <label className="meta-description-field">
                 <span>{t("tenant.connection.officialGroups.description")} <small>{t("tenant.connection.optional")}</small></span>
                 <textarea
+                  ref={descriptionInput}
                   dir="auto"
                   value={description}
                   maxLength={2048}
+                  aria-invalid={Boolean(descriptionError) || undefined}
+                  aria-describedby={descriptionError ? "meta-group-description-error" : undefined}
                   onChange={(event) => {
                     const next = event.target.value;
                     setDescription(next);
@@ -2147,6 +2167,7 @@ function MetaOfficialGroups({
                   }}
                   placeholder={t("tenant.connection.officialGroups.descriptionPlaceholder")}
                 />
+                {descriptionError ? <small id="meta-group-description-error" className="field-error">{descriptionError}</small> : null}
               </label>
               <div className="meta-group-actions">
                 <a href={capability.documentationUrl} target="_blank" rel="noreferrer">
@@ -2238,11 +2259,7 @@ export function ConnectionModal({
         : t("tenant.setup.fieldErrors.idDigits", { min: formatNumber(5, locale), max: formatNumber(32, locale) });
   const phoneIdError = metaIdError(metaPhoneNumberId, "tenant.setup.fieldErrors.phoneIdRequired");
   const wabaIdError = metaIdError(metaWabaId, "tenant.setup.fieldErrors.wabaIdRequired");
-  const tokenError = !metaAccessToken
-    ? t("tenant.setup.fieldErrors.tokenRequired")
-    : metaAccessToken.length < 16
-      ? t("tenant.setup.fieldErrors.tokenShort")
-      : null;
+  const tokenError = metaAccessTokenError(metaAccessToken, t, locale);
   const metaConfigurationReady = !phoneIdError && !wabaIdError && !tokenError;
   const acceptError = provider === "waha" && !accepted ? t("tenant.setup.fieldErrors.acceptRequired") : null;
   const shownError = (fieldError: string | null) => (showStepErrors ? fieldError : null);

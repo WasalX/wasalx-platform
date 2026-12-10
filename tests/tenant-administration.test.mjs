@@ -176,6 +176,39 @@ test("invitation rejections identify the email or role field by code", async () 
   }
 });
 
+test("the Team invite form checks the control API's own invitation rule", async () => {
+  // #1510: the form keeps Send enabled and checks before it sends, so it must reject exactly what the server rejects.
+  const contract = await import("../packages/core/src/operator-field-rules.ts");
+  const controller = new TenantAdministrationController({ withTenant: async () => { throw new Error("accepted"); } }, {}, {});
+  const outcome = (body) => controller.invite(ownerRequest, "invite-contract", { role: "agent", ...body }).then(
+    () => "accepted",
+    (error) => (error instanceof BadRequestException ? error.getResponse().code : "accepted"),
+  );
+  const longEmail = `${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`;
+  for (const email of [
+    "invitee@example.test", " Invitee@Example.Test ", "name+team@sub.example.test", "name@support_team.example",
+    "name@example", "name@-example.test", "name@example.test.", "in\u0007vitee@example.test", "", "  ", longEmail,
+  ]) {
+    const server = await outcome({ email, expiresInDays: 7 });
+    assert.equal(contract.invitationEmailValid(email), server === "accepted", `email ${JSON.stringify(email)}`);
+    if (server !== "accepted") assert.equal(server, "INVITATION_EMAIL_INVALID");
+  }
+  for (const typed of ["7", "1", "30", "1e1", "0", "31", "1.5", "-1", "", "abc"]) {
+    // The form sends Number(typed); the server reads that number.
+    const server = await outcome({ email: "invitee@example.test", expiresInDays: Number(typed) });
+    assert.equal(contract.invitationExpiryValid(typed), server === "accepted", `expiry ${JSON.stringify(typed)}`);
+    if (server !== "accepted") assert.equal(server, "INVITATION_EXPIRY_INVALID");
+  }
+  assert.equal(contract.invitationEmailValid("name@support_team.example"), false);
+  assert.equal(contract.invitationExpiryValid("1.5"), false);
+  assert.deepEqual(contract.INVITATION_EXPIRY_DAYS, { min: 1, max: 30, default: 7 });
+  // The form imports the same rule and maps each named rejection to its field.
+  assert.match(app, /from "\.\.\/packages\/core\/src\/operator-field-rules\.ts"/u);
+  assert.match(app, /invitationEmailValid\(email\)/u);
+  assert.match(app, /invitationExpiryValid\(expires\)/u);
+  assert.match(app, /code==="INVITATION_EXPIRY_INVALID"\?"expiry"/u);
+});
+
 test("resend and revoke never mutate an invitation while any delivery is sending", async () => {
   let tokenIssues = 0;
   const invitation = {

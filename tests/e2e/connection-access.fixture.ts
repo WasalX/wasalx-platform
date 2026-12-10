@@ -92,6 +92,12 @@ export function registerConnectionAccessJourneys(
       );
       await expect(subject).toBeFocused();
       expect(requests).toHaveLength(0);
+      // The server's group-text rule also rejects a pasted control character; the form names it first.
+      await subject.fill("Simulated\u0007group");
+      await expect(subjectError).toHaveText(t("common.forms.controlCharacters"));
+      await create.click();
+      await expect(subject).toBeFocused();
+      expect(requests).toHaveLength(0);
       await subject.fill("Simulated support group");
       await expect(subjectError).toHaveCount(0);
       await expect(subject).not.toHaveAttribute("aria-invalid", "true");

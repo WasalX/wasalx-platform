@@ -66,6 +66,8 @@ const unknownInvitation = {
 };
 const invitationsPath = "/api/team/invitations";
 const rejectedEmail = `${"a".repeat(64)}@${Array(4).fill("b".repeat(63)).join(".")}.test`;
+// #1510: the form checks the server's own rule, so a server rejection needs an address the rule accepts.
+const serverRejectedEmail = "server-rejects@example.test";
 const memberPath = `/api/team/members/${member.id}`;
 
 const groupInboxPrimaryId = "41000000-0000-4000-8000-000000000011";
@@ -661,7 +663,7 @@ export function registerTeamActionJourneys(
       });
       await page.route(`**${invitationsPath}`, async (route) => {
         expect(route.request().method()).toBe("POST");
-        expect(route.request().postDataJSON().email).toBe(rejectedEmail);
+        expect(route.request().postDataJSON().email).toBe(serverRejectedEmail);
         await fulfillError(page, route, 400, {
           code: "INVITATION_EMAIL_INVALID",
         });
@@ -1027,16 +1029,19 @@ export function registerTeamActionJourneys(
           exact: true,
         }),
       );
-      await email.fill(rejectedEmail);
+      await email.fill(serverRejectedEmail);
       await invite.getByRole("button", {
         name: t("tenant.team.invite.send"),
         exact: true,
       }).click();
-      const alert = invite.getByRole("alert");
-      // Issue 1037: the copy names the field in running text.
-      await expect(alert).toContainText(t("tenant.team.errors.email"));
+      // Issue 1037: the copy names the field in running text. #1510: a named server
+      // rejection shows under its field, is linked to it and takes focus.
+      const alert = invite.locator("#invite-email-error");
+      await expect(alert).toHaveText(t("tenant.team.errors.email"));
+      await expect(alert).toHaveClass(/field-error/u);
       await expect(email).toHaveAttribute("aria-invalid", "true");
-      await expect(email).toHaveAttribute("aria-describedby", "invite-member-error");
+      await expect(email).toHaveAttribute("aria-describedby", "invite-email-error");
+      await expect(email).toBeFocused();
       await expectDangerField(email);
       await alert.scrollIntoViewIfNeeded();
       await expect(email).toBeInViewport();
@@ -1315,6 +1320,20 @@ export function registerTeamActionJourneys(
         .replace("{min}", formatNumber(1, locale))
         .replace("{max}", formatNumber(30, locale)),
     );
+    // #1510 review: the form rejects what the server rejects, before any request.
+    await email.fill("name@support_team.example");
+    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
+    await email.fill(rejectedEmail);
+    await expectFieldError(email, emailError, "invite-email-error", t("tenant.team.invite.fieldErrors.emailFormat"));
+    await expiry.fill("1.5");
+    await expectFieldError(
+      expiry,
+      expiryError,
+      "invite-expiry-error",
+      t("tenant.team.invite.fieldErrors.expiryRange")
+        .replace("{min}", formatNumber(1, locale))
+        .replace("{max}", formatNumber(30, locale)),
+    );
     await expiry.focus();
     await send.click();
     await expect(email).toBeFocused();
@@ -1333,17 +1352,19 @@ export function registerTeamActionJourneys(
     await expect(send).toBeEnabled();
   });
 
-  for (const field of ["email", "role"] as const) {
+  for (const field of ["email", "role", "expiry"] as const) {
     test(`Team server rejection names the ${field} field`, async ({ page }) => {
       await page.route(`**${invitationsPath}`, async (route) => {
         const body = route.request().postDataJSON();
         if (field === "email") {
-          expect(body.email.length).toBeGreaterThan(320);
-        } else {
+          expect(body.email).toBe(serverRejectedEmail);
+        } else if (field === "role") {
           expect(body.role).toBe("unknown_role");
+        } else {
+          expect(body.expiresInDays).toBe(7);
         }
         await fulfillError(page, route, 400, {
-          code: field === "email" ? "INVITATION_EMAIL_INVALID" : "WORKSPACE_ROLE_INVALID",
+          code: { email: "INVITATION_EMAIL_INVALID", role: "WORKSPACE_ROLE_INVALID", expiry: "INVITATION_EXPIRY_INVALID" }[field],
         });
       });
       await openTeam(page, teamData(true));
@@ -1354,8 +1375,11 @@ export function registerTeamActionJourneys(
       const email = dialog.getByRole("textbox", { name: t("tenant.team.invite.email") });
       const role = dialog.getByRole("combobox", { name: t("tenant.team.invite.role") });
       const send = dialog.getByRole("button", { name: t("tenant.team.invite.send") });
+      const expiry = dialog.getByRole("spinbutton", { name: t("tenant.team.invite.expiry"), exact: true });
       if (field === "email") {
-        await email.fill(rejectedEmail);
+        await email.fill(serverRejectedEmail);
+      } else if (field === "expiry") {
+        await email.fill("invitee@example.test");
       } else {
         await email.fill("invitee@example.test");
         await role.evaluate((select) => {
@@ -1365,16 +1389,26 @@ export function registerTeamActionJourneys(
         await role.selectOption("unknown_role");
       }
       await send.click();
-      await expect(dialog.getByRole("alert")).toContainText(t(`tenant.team.errors.${field}`));
-      const rejected = field === "email" ? email : role;
-      await expect(rejected).toHaveAttribute("aria-invalid", "true");
-      await expect(rejected).toHaveAttribute(
-        "aria-describedby",
-        (await dialog.getByRole("alert").getAttribute("id")) ?? "missing alert id",
+      // #1510: the named rejection shows under its field, linked first, and takes focus; no generic alert.
+      const fieldError = dialog.locator(`#invite-${field}-error`);
+      await expect(fieldError).toHaveText(
+        field === "expiry"
+          ? t("tenant.team.invite.fieldErrors.expiryRange")
+              .replace("{min}", formatNumber(1, locale))
+              .replace("{max}", formatNumber(30, locale))
+          : t(`tenant.team.errors.${field}`),
       );
+      await expect(fieldError).toHaveClass(/field-error/u);
+      await expect(dialog.getByRole("alert")).toHaveCount(0);
+      const rejected = field === "email" ? email : field === "role" ? role : expiry;
+      await expect(rejected).toHaveAttribute("aria-invalid", "true");
+      await expect(rejected).toHaveAttribute("aria-describedby", `invite-${field}-error`);
+      await expect(rejected).toHaveAccessibleDescription(await fieldError.innerText());
+      await expect(rejected).toBeFocused();
       await expectDangerField(rejected);
       if (field === "email") await email.fill("invitee@example.test");
-      else await role.selectOption("agent");
+      else if (field === "role") await role.selectOption("agent");
+      else await expiry.fill("8");
       await expect(rejected).not.toHaveAttribute("aria-invalid");
       await expect(rejected).not.toHaveAttribute("aria-describedby");
     });

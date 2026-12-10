@@ -1433,7 +1433,7 @@ export const englishTenantMessages = {
   "tenant.team.invite.fieldErrors.emailFormat":
     "Enter a full email address, like name@example.com.",
   "tenant.team.invite.fieldErrors.expiryRange":
-    "Enter a number of days from {min} to {max}.",
+    "Enter a whole number of days from {min} to {max}.",
   "tenant.team.invite.send": "Send invitation",
   "tenant.team.member.eyebrow": "ROLE & ACCESS",
   "tenant.team.member.title": "Manage",

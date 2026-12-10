@@ -30,9 +30,9 @@ import { Requires } from "./permission.guard.js";
 import type { TenantRole } from "./rbac.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { listCursor, listLimit, takeListPage } from "./list-pagination.js";
+import { INVITATION_EXPIRY_DAYS, invitationEmailValid, invitationExpiryValid, normalizeInvitationEmail } from "@wasalx/core/operator-field-rules";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-const EMAIL = /^[a-z0-9!#$%&'*+/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/iu;
 const ROLES = new Set<TenantRole>(["tenant_owner", "tenant_admin", "supervisor", "agent", "auditor"]);
 const THEMES = new Set(["LIGHT", "DARK", "SYSTEM"]);
 
@@ -366,7 +366,7 @@ export class TenantAdministrationController {
   ) {
     assertUuid(id, "Invitation ID");
     const idempotencyKey = requireIdempotencyKey(idempotencyHeader);
-    const expiresInDays = integerRange(body.expiresInDays ?? 7, 1, 30, "Invitation expiry");
+    const expiresInDays = invitationExpiry(body.expiresInDays);
     if (body.confirmUnknownDelivery !== undefined && typeof body.confirmUnknownDelivery !== "boolean") {
       throw new BadRequestException("Unknown delivery confirmation must be a boolean");
     }
@@ -680,16 +680,28 @@ function validateWorkspace(body: WorkspaceInput) {
 }
 
 function validateInvite(body: { email?: string; displayName?: string; role?: string; expiresInDays?: number }) {
-  const email = String(body.email ?? "").trim().toLowerCase();
-  if (!EMAIL.test(email) || email.length > 320 || hasControlCharacters(email)) {
+  // The Team invite form checks the same shared rule before it sends (DESIGN.md Inputs).
+  const email = normalizeInvitationEmail(body.email);
+  if (!invitationEmailValid(email)) {
     throw new BadRequestException({ code: "INVITATION_EMAIL_INVALID", message: "A valid invitation email is required" });
   }
   return {
     email,
     displayName: cleanOptional(body.displayName, 120, "Display name"),
     role: requireRole(body.role),
-    expiresInDays: integerRange(body.expiresInDays ?? 7, 1, 30, "Invitation expiry"),
+    expiresInDays: invitationExpiry(body.expiresInDays),
   };
+}
+
+function invitationExpiry(value: unknown) {
+  const days = value ?? INVITATION_EXPIRY_DAYS.default;
+  if (!invitationExpiryValid(days)) {
+    throw new BadRequestException({
+      code: "INVITATION_EXPIRY_INVALID",
+      message: `Invitation expiry must be an integer between ${INVITATION_EXPIRY_DAYS.min} and ${INVITATION_EXPIRY_DAYS.max}`,
+    });
+  }
+  return Number(days);
 }
 
 function invitationResponse(row: InvitationRow, duplicate: boolean) {

@@ -26,6 +26,9 @@ export const arabicCommonMessages = {
   "common.actions.goHome": "الانتقال إلى الصفحة الرئيسية",
   "common.actions.save": "حفظ",
   "common.forms.required": "(مطلوب)",
+  "common.forms.controlCharacters":
+    "احذف أحرف التحكم غير المرئية من هذا النص.",
+  "common.forms.tooLong": "اختصر هذا النص إلى {max} حرف أو أقل.",
   "common.locale.label": "اللغة",
   "common.locale.en": "English",
   "common.locale.ar": "العربية",

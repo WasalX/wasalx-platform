@@ -7,6 +7,7 @@ import {readMetaLegacyMigrationPage,readMetaLegacyMigration,requestMetaLegacyMig
 import {parseMetaLifecycleState,metaLifecycleBlockingReasons,recoverMetaLifecycleReasons,assertMetaLifecycleAccess} from "@wasalx/core/meta-account-relation";
 import {metaBillingDiagnosticBinding,metaBillingDiagnosticProofCurrent,publicMetaBillingDiagnostic,unavailableMetaBillingDiagnostic} from "@wasalx/core/meta-billing-diagnostic";
 import {metaLifecyclePayloadSha256} from "@wasalx/core/meta-account-relation";
+import { metaAccessTokenProblem } from "@wasalx/core/operator-field-rules";
 import {
   BadRequestException,
   Body,
@@ -2063,15 +2064,11 @@ function validatedMetaNumericId(value: unknown, label: string) {
 }
 
 function validatedMetaAccessToken(value: unknown) {
-  if (
-    typeof value !== "string" ||
-    value.length < 16 ||
-    value.length > 4_096 ||
-    hasControlCharacters(value)
-  ) {
+  // The Connect number and token-replacement forms check this same rule before they send.
+  if (metaAccessTokenProblem(value) !== null) {
     throw new BadRequestException("A valid Meta System User access token is required");
   }
-  return value;
+  return value as string;
 }
 
 class IdempotencyReplay extends Error {

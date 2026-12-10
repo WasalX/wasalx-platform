@@ -1381,7 +1381,7 @@ export const arabicTenantMessages = {
   "tenant.team.invite.fieldErrors.emailFormat":
     "أدخل عنوان بريد إلكتروني كاملًا، مثل name@example.com.",
   "tenant.team.invite.fieldErrors.expiryRange":
-    "أدخل عدد أيام من {min} إلى {max}.",
+    "أدخل عددًا صحيحًا من الأيام من {min} إلى {max}.",
   "tenant.team.invite.send": "إرسال الدعوة",
   "tenant.team.member.eyebrow": "الدور والوصول",
   "tenant.team.member.title": "إدارة",
