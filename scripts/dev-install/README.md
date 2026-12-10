@@ -48,7 +48,12 @@ the receiver records each distinct terminal outcome for a CI attempt as a
 separate GitHub deployment. A `DEPLOYED` receipt after a `ROLLED_BACK` receipt
 records success and preserves the rollback in the deployment history. An exact
 replay reuses its deployment. The receiver refuses a changed payload for the
-same attempt and outcome or any missing or unknown stored outcome for the attempt.
+same attempt and outcome. It checks the schema and CI attempt binding of every
+stored receipt for that attempt before selecting by outcome.
+
+Receipt statuses record the outcome and leave other deployments' statuses
+untouched. A CI attempt identifies the publication. Establish which build is
+current from verified DEV cutover evidence, since receipts can arrive out of order.
 
 The relay currently matches its cursor and successful workflow run titles by
 CI attempt ID. Either match can make it acknowledge a later outcome for that

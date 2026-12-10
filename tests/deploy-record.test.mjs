@@ -280,7 +280,7 @@ esac
           const healthy = receipt.result === "DEPLOYED";
           const originalStatus = {
             state: healthy ? "success" : "failure", description: receipt.result,
-            log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/31", auto_inactive: healthy,
+            log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/31", auto_inactive: false,
           };
           assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
           await writeFile(ghCalls, "");
@@ -345,7 +345,7 @@ esac
               assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
               assert.deepEqual(JSON.parse(await readFile(secondStatus, "utf8")), {
                 state: "success", description: "DEPLOYED",
-                log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/32", auto_inactive: true,
+                log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/32", auto_inactive: false,
               });
               await writeFile(ghCalls, "");
               for (const receiptOptions of [runOptions, laterOptions]) {

@@ -5,6 +5,15 @@ dev_receipt_query() {
   shift
   jq "$@" '
     def valid_outcome: IN("DEPLOYED", "GATE_FAILED", "DEPLOY_FAILED", "ROLLED_BACK", "RECOVERY_REQUIRED");
+    def valid_receipt($commit; $id):
+      type == "object" and (keys == ["attempt", "images", "result", "run"])
+      and (.run | type == "number" and . > 0 and . == floor)
+      and (.attempt | type == "number" and . > 0 and . == floor)
+      and $id == ("\($commit)-\(.run)-\(.attempt)")
+      and (.result | valid_outcome)
+      and (.images | type == "array" and length <= 100)
+      and (.result == "GATE_FAILED" or (.images | length > 0))
+      and all(.images[]; type == "string" and test("\\Aghcr\\.io/wasalx/[a-z0-9]+(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}\\z"));
   '"$filter"
 }
 
@@ -12,16 +21,7 @@ validate_dev_receipt() {
   local commit=$1 id=$2 receipt=$3
   dev_receipt_query '
     if length == 1 then .[0] else error("expected one dev receipt") end
-    | if type == "object" and (keys == ["attempt", "images", "result", "run"])
-        and (.run | type == "number" and . > 0 and . == floor)
-        and (.attempt | type == "number" and . > 0 and . == floor)
-        and $id == ("\($commit)-\(.run)-\(.attempt)")
-        and (.result | valid_outcome)
-        and (.images | type == "array" and length <= 100)
-        and (.result == "GATE_FAILED" or (.images | length > 0))
-        and all(.images[]; type == "string" and test("\\Aghcr\\.io/wasalx/[a-z0-9]+(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}\\z"))
-      then .
-      else error("invalid dev receipt") end
+    | if valid_receipt($commit; $id) then . else error("invalid dev receipt") end
   ' -ces --arg commit "$commit" --arg id "$id" <<< "$receipt"
 }
 
@@ -45,13 +45,16 @@ record_dev_receipt() {
     -f sha="$commit" -f environment=dev -f task=deploy:unattended | dev_receipt_query '
       add | map(if (.payload | type) == "string" then .payload |= fromjson else . end)
       | map(select(.payload.receipt_id == $payload.receipt_id))
-      | if all(.[]; .payload.result | valid_outcome)
-        then map(select(.payload.result == $payload.result))
-        else error("invalid stored dev deployment receipt outcome") end
+      | map(
+          if (.payload.result | valid_outcome | not) then error("invalid stored dev deployment receipt outcome")
+          elif (.payload | del(.receipt_id) | valid_receipt($commit; $payload.receipt_id)) then .
+          else error("invalid stored dev deployment receipt") end
+        )
+      | map(select(.payload.result == $payload.result))
       | if length == 0 then ""
         elif length == 1 and .[0].payload == $payload then .[0].id
         else error("conflicting dev deployment receipt") end
-    ' -er --argjson payload "$payload") || return
+    ' -er --arg commit "$commit" --argjson payload "$payload") || return
   if [[ -z "$deployment" ]]; then
     deployment=$(jq -cn --arg ref "$commit" --argjson payload "$payload" '
       {ref: $ref, environment: "dev", task: "deploy:unattended", auto_merge: false,
@@ -68,8 +71,9 @@ record_dev_receipt() {
     any(.[][]; .state == $state and .description == $result) | tostring
   ' <<< "$statuses") || return
   if [[ "$recorded" == false ]]; then
+    # The publication attempt does not prove cutover order across deployments.
     jq -cn --arg state "$state" --arg result "$result" --arg url "$log_url" '
-      {state: $state, description: $result, log_url: $url, auto_inactive: ($state == "success")}
+      {state: $state, description: $result, log_url: $url, auto_inactive: false}
     ' | gh api --method POST "$endpoint/$deployment/statuses" --input - >/dev/null || return
   fi
   jq -r --arg commit "$commit" --arg deployment "$deployment" '
