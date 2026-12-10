@@ -52,6 +52,10 @@ const stateCapture = (title, file) => ({
 const executionFile = "meta-account-transition-execution.spec.ts";
 const recoverExecution = "Account change uses four deliberate actions and recovers the exact saved operation without replay";
 
+const publicSiteSpec = "public-site.spec.ts";
+const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
+const authErrorCapture = { ...standardCapture, file: publicSiteSpec, title: publicAccessTitle };
+
 const applicationCaptures = {
   "workspace-adoption": {
     ...stateCapture("workspace membership linking preserves explicit review and access boundaries"),
@@ -81,20 +85,28 @@ const applicationCaptures = {
   "tenant-cases": tenantDesign,
   "tenant-settings": tenantDesign,
   "tenant-settings-privacy": tenantDesign,
+  "tenant-settings-privacy-holds": tenantDesign,
+  "tenant-settings-privacy-requests": tenantDesign,
+  "tenant-settings-privacy-requests-narrow": { ...tenantDesign, viewports: { desktop: "tablet-820" } },
+  "tenant-privacy-hold-expiry": tenantDesign,
+  "tenant-audit-export": tenantDesign,
   "tenant-groups": tenantDesign,
   "tenant-groups-paused": { ...tenantDesign, viewports: { "mobile-390": "mobile-390" } },
   "invitation-incomplete": {
     ...standardCapture,
     themes: ["light", "dark-preview"],
-    file: "public-site.spec.ts",
-    title: () => "public access pages keep safe invitation fallbacks and keyboard navigation",
+    file: publicSiteSpec,
+    title: publicAccessTitle,
   },
+  "auth-error": authErrorCapture,
+  "platform-auth-error": authErrorCapture,
   "workflow-automation-list": operations("workflow-automation"),
   "workflow-automation-edit": operations("workflow-automation"),
   "client-routing-list": operations("client-routing"),
   "client-routing-edit": operations("client-routing"),
   "message-delivery-list": operations("message-delivery"),
   "message-delivery-detail": operations("message-delivery"),
+  "message-delivery-review": operations("message-delivery"),
   "connections-list": connections,
   "connection-detail": connections,
   "connection-authorization": connections,
@@ -104,6 +116,7 @@ const applicationCaptures = {
 const platformCaptures = {
   "platform-console": platformCapture,
   "platform-stale-write": platformCapture,
+  "platform-meta-routing": platformCapture,
 };
 const adminCaptures = {
   "support-access": adminCapture,
@@ -116,6 +129,7 @@ const adminCaptures = {
   "tenant-rules": adminCapture,
   "tenant-ticket-workflows": adminCapture,
   "tenant-quick-jump": { ...adminCapture, viewports: { desktop: "desktop" } },
+  "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
 };
@@ -196,7 +210,7 @@ export function journeyCapturePaths(locale, shard, cases = []) {
           if (!ownerShard) return true;
           const expected = producer(entry, owner, theme, localeSpec);
           return cases.some(({ project, file, title }) => project === owner &&
-            file === (entry.matchCase || capture === "invitation-incomplete" ? expected.file : localeSpec) &&
+            file === (entry.matchCase || expected.file === publicSiteSpec ? expected.file : localeSpec) &&
             (!entry.matchCase || title === expected.title));
         })
         .map(theme => journeyCapturePath(capture, viewport, theme, locale)),

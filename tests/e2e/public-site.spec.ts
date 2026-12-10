@@ -1,5 +1,5 @@
-import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
-import { expect, test, type Page } from "@playwright/test";
+import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
 import { createDemoWorkspace } from "../../app/marketing-workspace.ts";
 import { englishMarketingMessages } from "../../lib/i18n/messages/en/marketing.ts";
@@ -8,6 +8,10 @@ import { englishAuthMessages } from "../../lib/i18n/messages/en/auth.ts";
 import { arabicAuthMessages } from "../../lib/i18n/messages/ar/auth.ts";
 import { englishInvitationMessages } from "../../lib/i18n/messages/en/invitation.ts";
 import { arabicInvitationMessages } from "../../lib/i18n/messages/ar/invitation.ts";
+import { englishPlatformMessages } from "../../lib/i18n/messages/en/platform.ts";
+import { englishCommonMessages } from "../../lib/i18n/messages/en/common.ts";
+import { arabicCommonMessages } from "../../lib/i18n/messages/ar/common.ts";
+import { arabicPlatformMessages } from "../../lib/i18n/messages/ar/platform.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
 
@@ -1058,4 +1062,94 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
   await page.goto("/auth/error?reason=expired");
   await expect(page.locator("main h1")).toHaveText(arabic ? "انتهت صلاحية تسجيل دخولك" : "Your sign-in expired");
   expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  await assertAuthErrorThemeAndTouch(page, testInfo);
+  await assertNotFoundFirstPaint(page, testInfo);
 });
+
+// #1497: both authentication error pages and the not-found page follow the stored or system theme, and their action is a
+// 44 px target on touch screens. The not-found page takes the theme of the surface its path belongs to; a public path stays
+// light, like the public site, whatever is stored or preferred.
+async function assertAuthErrorThemeAndTouch(page: Page, testInfo: TestInfo) {
+  const authCopy = arabic ? arabicAuthMessages : englishAuthMessages;
+  const platformCopy = arabic ? arabicPlatformMessages : englishPlatformMessages;
+  const commonCopy = arabic ? arabicCommonMessages : englishCommonMessages;
+  const touch = testInfo.project.name === "mobile-390";
+  const notFound = { capture: null, themed: page.getByRole("main"), heading: commonCopy["common.notFound.title"], action: commonCopy["common.actions.goHome"] };
+  const errorPages = [
+    { capture: "auth-error", path: "/auth/error?reason=expired", themed: page.locator(".public-access-shell"), storageKey: "wasalx.theme", heading: authCopy["auth.error.expiredTitle"], action: authCopy["auth.error.action"] },
+    { capture: "platform-auth-error", path: "/platform/auth/error?reason=invalid_state", themed: page.getByRole("main"), storageKey: "wasalx-platform-theme", heading: platformCopy["platform.auth.failed"], action: platformCopy["platform.auth.authenticateAgain"] },
+    { ...notFound, path: "/app/no-such-page", storageKey: "wasalx.theme" },
+    { ...notFound, path: "/platform/no-such-page", storageKey: "wasalx-platform-theme" },
+    { ...notFound, path: "/no-such-page", storageKey: null },
+  ] as const;
+  const themeClass = (theme: string) => new RegExp(`(?:^|\\s)theme-${theme}(?:\\s|$)`, "u");
+  for (const { capture, path, themed, storageKey, heading, action } of errorPages) {
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.goto(path);
+      const main = page.getByRole("main");
+      await expect(main.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+      await expect(page.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
+      // A page on the public surface stays light, like the public site, whatever the system prefers.
+      const expected = storageKey ? theme : "light";
+      await expect(themed).toHaveClass(themeClass(expected));
+      await expect(page.locator("html")).toHaveCSS("color-scheme", expected);
+      expect(await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(touch);
+      const box = await readyBoundingBox(main.getByRole("link", { name: action, exact: true }));
+      expect(box?.height ?? 0, `${path} action height`).toBeGreaterThanOrEqual(touch ? 44 : 24);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+      expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+      if (capture) await page.screenshot({
+        path: journeyCapturePath(capture, testInfo.project.name, theme, locale),
+        fullPage: true,
+        animations: "disabled",
+        caret: "hide",
+        scale: "css",
+      });
+    }
+    if (!storageKey) continue;
+    // A stored choice outranks the system preference, which is still dark here.
+    await page.evaluate((key) => localStorage.setItem(key, "light"), storageKey);
+    await page.reload();
+    await expect(themed).toHaveClass(themeClass("light"));
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+    await page.evaluate((key) => localStorage.removeItem(key), storageKey);
+  }
+}
+
+// #1497: the not-found page paints its surface's theme from the server HTML, before any script runs, so hydration
+// never switches it: the stored tenant theme under /app, the stored platform theme under /platform, and light on a
+// public path (an invitation path or a look-alike such as /apps included) whatever is stored or preferred. Each run stores tenant and platform
+// themes that differ, under both system preferences.
+async function assertNotFoundFirstPaint(page: Page, testInfo: TestInfo) {
+  const commonCopy = arabic ? arabicCommonMessages : englishCommonMessages;
+  const origin = new URL(testInfo.project.use.baseURL!).origin;
+  const opposite = { light: "dark", dark: "light" } as const;
+  let blockedScripts = 0;
+  await page.route("**/*.js", (route) => {
+    blockedScripts += 1;
+    return route.abort();
+  });
+  try {
+    for (const system of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: system });
+      for (const tenant of ["light", "dark"] as const) {
+        const platform = opposite[tenant];
+        await page.context().addCookies([
+          { name: "wasalx_theme", value: tenant, url: origin },
+          { name: "wasalx_platform_theme", value: platform, url: origin },
+        ]);
+        for (const [path, expected] of [["/app/no-such-page", tenant], ["/platform/no-such-page", platform], ["/no-such-page", "light"], ["/apps", "light"], ["/invitations", "light"], ["/invitations/nope", "light"]] as const) {
+          await page.goto(path);
+          await expect(page.getByRole("main").getByRole("heading", { level: 1, name: commonCopy["common.notFound.title"], exact: true })).toBeVisible();
+          await expect(page.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
+          await expect(page.locator("html"), `${path}: system ${system}, tenant ${tenant}, platform ${platform}`).toHaveCSS("color-scheme", expected);
+        }
+      }
+    }
+    expect(blockedScripts, "the first paint is checked without any script").toBeGreaterThan(0);
+  } finally {
+    await page.unroute("**/*.js");
+    await page.context().clearCookies({ name: /^wasalx_(?:platform_)?theme$/u });
+  }
+}

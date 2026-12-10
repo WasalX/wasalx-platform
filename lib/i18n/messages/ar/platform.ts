@@ -440,6 +440,7 @@ export const arabicPlatformMessages = {
   "platform.metaTransition.mode.CUSTOMER": "الدفع بإدارة العميل",
   "platform.metaTransition.mode.WASALX_MANAGED": "الدفع بإدارة WasalX",
   "platform.metaTransition.reviewKind": "الاعتماد المطلوب تسجيله",
+  "platform.metaTransition.reviewKindRequired": "اختر الاعتماد المطلوب تسجيله.",
   "platform.metaTransition.evidence": "بصمة الأدلة التي تمت مراجعتها (SHA-256)",
   "platform.metaTransition.originalGrant":
     "يُحتفظ بالاعتماد التجاري الأصلي. لا يمكن استبدال مصدر الدفع أو الترتيب أو الشروط المستهدفة هنا.",

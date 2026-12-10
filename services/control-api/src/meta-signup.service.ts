@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { PoolClient } from "pg";
 import { metaId, metaSignupChoiceAdmission } from "@wasalx/core/meta-signup";
+import { metaSignupNameProblem } from "@wasalx/core/operator-field-rules";
 import type { MetaCoexistenceConsent, MetaSignupSessionLogRequest } from "@wasalx/core/meta-coexistence-contract";
 import type { MetaCredentialMetadata } from "@wasalx/core/meta-account-relation";
 import { DatabaseService } from "./database.service.js";
@@ -52,7 +53,8 @@ export class MetaSignupService {
       if (body.coexistenceConsent?.version !== "2026-10-07" || typeof body.coexistenceConsent.history !== "boolean"
         || typeof body.coexistenceConsent.contacts !== "boolean" || body.coexistenceConsent.echoes !== true) throw invalid();
     } else if (body.coexistenceConsent !== undefined) throw invalid();
-    if (typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 100 || /\p{Cc}/u.test(body.name)
+    // The Connect number form checks this same name rule before it starts signup.
+    if (metaSignupNameProblem(body.name) !== null
       || body.payerMode !== "CUSTOMER" || typeof body.idempotencyKey !== "string" || !/^[A-Za-z0-9_-]{8,128}$/u.test(body.idempotencyKey)
       || (Object.hasOwn(body, "targetConnectionId") && !uuid(body.targetConnectionId))
       || (Object.hasOwn(body, "purpose") && (body.purpose !== "NEW_NUMBER" && body.purpose !== "ADD_ACCESS"))
