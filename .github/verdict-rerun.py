@@ -1,107 +1,69 @@
-"""Reevaluate a PR's gate when an authorized reviewer changes its verdict."""
+"""Refresh a failed Tier 1 gate when the reviewer App publishes admission."""
 
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
 
 
-POLICY_PATH = Path(__file__).resolve().parent / "critical-paths.json"
 _spec = importlib.util.spec_from_file_location(
-    "critical_review", POLICY_PATH.with_name("critical-review.py")
+    "critical_review", Path(__file__).resolve().with_name("critical-review.py")
 )
 review = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(review)
 CI_WORKFLOW = ".github/workflows/ci.yml"
 GATE_JOB = "ci-gate"
-ACTIONS = frozenset({"created", "edited", "deleted"})
 FAILED = frozenset(
-    {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
+    {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"}
 )
 NOT_STARTED = frozenset({"queued", "pending", "requested", "waiting"})
 POLL_SECONDS = 5
 WAIT_SECONDS = 60
-CANCEL_WAIT_SECONDS = 20
 
 
 class Skip(Exception):
-    """The comment does not call for a ci-gate reevaluation."""
+    """The App status does not call for refreshing a failed ci-gate."""
 
 
-def github(*args, parse=True):
-    result = subprocess.run(
-        ["gh", "api", *args], check=True, stdout=subprocess.PIPE, timeout=20
-    )
-    return json.loads(result.stdout) if parse else None
-
-
-def reviewer_ids(path=POLICY_PATH):
-    return review.reviewer_account_ids(json.loads(Path(path).read_text(encoding="utf-8")))
-
-
-def carries_verdict(body, comment_id):
-    try:
-        return review.parse_verdict(body, comment_id) is not None
-    except ValueError:
-        # A malformed candidate must also supersede an earlier GO.
-        return True
-
-
-def authorize(event, reviewers):
-    issue, comment = event["issue"], event["comment"]
-    action, comment_id = event.get("action"), comment["id"]
-    if action not in ACTIONS:
-        raise Skip(f"comment {comment_id} was {action}")
-    if not issue.get("pull_request"):
-        raise Skip(f"#{issue['number']} is not a pull request")
-    author = (comment.get("user") or {}).get("id")
-    if type(author) is not int or author not in reviewers:
-        raise Skip(f"comment {comment_id} author {author} is not a reviewer")
-    previous = ((event.get("changes") or {}).get("body") or {}).get("from")
-    if not (
-        carries_verdict(comment.get("body"), comment_id)
-        or (action == "edited" and carries_verdict(previous, comment_id))
+def authorize(event, repository, server, account_id):
+    sender = event.get("sender") or {}
+    if sender.get("id") != account_id or sender.get("type") != "Bot":
+        raise Skip("event sender is not the reviewer App")
+    if (event.get("repository") or {}).get("full_name") != repository:
+        raise Skip("status event belongs to a different repository")
+    if (
+        event.get("context") != review.VERDICT_CONTEXT
+        or event.get("state") != "success"
     ):
-        raise Skip(f"comment {comment_id} carries no verdict")
-    return "reevaluate" if action == "created" else "withdraw"
-
-
-def current_target(pr, number, repository):
-    if pr["number"] != number or pr["state"] != "open":
-        raise Skip(f"PR #{number} is not open")
-    head = pr["head"]
-    if (head.get("repo") or {}).get("full_name") != repository:
-        raise Skip(f"PR #{number} comes from a fork")
-    return review.commit_sha(head["sha"]), head["ref"], pr["base"]["ref"]
-
-
-def record_withdrawal(event, repository, reviewers):
-    if authorize(event, reviewers) != "withdraw":
-        raise Skip("a new comment does not need a withdrawal record")
-    number, comment_id = event["issue"]["number"], event["comment"]["id"]
-    repo = f"repos/{repository}"
-    # A closed PR can reopen on the same head, so it still needs the record.
-    if github(f"{repo}/pulls/{number}")["number"] != number:
-        raise ValueError(f"Could not identify PR #{number} for withdrawal")
-    if any(
-        review.withdrawn_comment_id(comment) >= comment_id
-        for comment in review.issue_comments(repo, number)
-    ):
-        return f"Withdrawal of comment {comment_id} is already recorded on PR #{number}"
-    github(
-        "--method", "POST", f"{repo}/issues/{number}/comments",
-        "-f", f"body={review.WITHDRAWAL_PREFIX}{comment_id}", parse=False,
+        raise Skip("status event does not grant admission")
+    sha = review.commit_sha(event["sha"])
+    status_id = event["id"]
+    if type(status_id) is not int or status_id <= 0:
+        raise ValueError("status event has no decision ID")
+    prefix = review.pr_url(server, repository, "")
+    target = re.fullmatch(
+        re.escape(prefix) + r"([1-9][0-9]*)(?:#issuecomment-[1-9][0-9]*)?",
+        event["target_url"],
     )
-    return f"Recorded withdrawal of comment {comment_id} on PR #{number}"
+    if target is None:
+        raise Skip("status has no PR in this repository")
+    number = int(target[1])
+    review.status_decision(
+        event, number, sha, review.pr_url(server, repository, number)
+    )
+    return number, sha, status_id
 
 
-def latest_run(repo, number, target):
+def latest_run(repo, number, target, repository):
     sha, head_ref, base_ref = target
     query = f"event=pull_request&head_sha={sha}&per_page=100"
-    pages = github("--paginate", "--slurp", f"{repo}/actions/workflows/ci.yml/runs?{query}")
+    pages = review.github(
+        "--paginate", "--slurp", f"{repo}/actions/workflows/ci.yml/runs?{query}"
+    )
     runs = [
         run
         for page in pages
@@ -110,111 +72,127 @@ def latest_run(repo, number, target):
         and run["event"] == "pull_request"
         and run["head_sha"] == sha
         and run["head_branch"] == head_ref
-        and [(pr["number"], pr["base"]["ref"]) for pr in run["pull_requests"]]
-        == [(number, base_ref)]
+        and (run.get("repository") or {}).get("full_name") == repository
+        and (run.get("head_repository") or {}).get("full_name") == repository
+        and [
+            (pr["number"], pr["base"]["ref"], pr["head"]["ref"], pr["head"]["sha"])
+            for pr in run["pull_requests"]
+        ]
+        == [(number, base_ref, head_ref, sha)]
     ]
     if not runs:
-        raise Skip(f"no ci pull_request run for PR #{number} exists at {sha}")
-    return max(runs, key=lambda row: row["run_number"])
+        raise Skip(f"no unambiguous ci pull_request run for PR #{number} at {sha}")
+    newest = max(run["run_number"] for run in runs)
+    selected = [run for run in runs if run["run_number"] == newest]
+    if len(selected) != 1:
+        raise Skip(f"PR #{number} has ambiguous ci runs at {sha}")
+    return selected[0]
 
 
-def await_gate(repo, number, target, current):
-    """Wait only when the gate could already have read a superseded verdict."""
+def await_failed_gate(repo, number, target, repository):
     deadline = time.monotonic() + WAIT_SECONDS
-    cancelled_run = None
     while True:
-        run = latest_run(repo, number, target)
-        endpoint = f"{repo}/actions/runs/{run['id']}"
-        pages = github("--paginate", "--slurp", f"{endpoint}/jobs?filter=latest&per_page=100")
+        run = latest_run(repo, number, target, repository)
+        endpoint = f"{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100"
+        pages = review.github("--paginate", "--slurp", endpoint)
         jobs = [job for page in pages for job in page["jobs"]]
         gates = [job for job in jobs if job["name"] == GATE_JOB]
+        if run["status"] != "completed" and (
+            not gates or (len(gates) == 1 and gates[0]["status"] in NOT_STARTED)
+        ):
+            raise Skip(f"run {run['id']} will read the decision when {GATE_JOB} starts")
+        if len(gates) != 1:
+            raise Skip(f"run {run['id']} has {len(gates)} {GATE_JOB} jobs")
+        gate = gates[0]
         if run["status"] == "completed":
-            if len(gates) != 1:
-                raise Skip(f"run {run['id']} has {len(gates)} {GATE_JOB} jobs")
-            return run, jobs, gates[0], cancelled_run == run["id"]
-        if all(gate["status"] in NOT_STARTED for gate in gates):
-            raise Skip(f"run {run['id']} will read the verdict when {GATE_JOB} starts")
+            break
         if time.monotonic() >= deadline:
-            if cancelled_run is not None:
-                raise TimeoutError(f"CI run {run['id']} did not finish after cancellation")
-            if current() != target:
-                raise Skip(f"PR #{number} changed during CI; its new run reads the verdict")
-            try:
-                github("--method", "POST", f"{endpoint}/cancel", parse=False)
-            except subprocess.CalledProcessError:
-                # The run may have completed between the read and the cancel request.
-                if github(endpoint)["status"] != "completed":
-                    raise
-            cancelled_run = run["id"]
-            deadline = time.monotonic() + CANCEL_WAIT_SECONDS
+            raise Skip(f"run {run['id']} is still active")
         time.sleep(POLL_SECONDS)
 
+    if gate["conclusion"] != "failure":
+        raise Skip(f"{GATE_JOB} concluded {gate['conclusion']}")
+    if (
+        any(
+            job["run_id"] != run["id"]
+            or job["head_sha"] != target[0]
+            or job["status"] != "completed"
+            for job in jobs
+        )
+        or gate["run_attempt"] != run["run_attempt"]
+    ):
+        raise Skip(
+            f"run {run['id']} does not match its completed {GATE_JOB} job snapshot"
+        )
+    others = sorted(
+        job["name"] for job in jobs if job is not gate and job["conclusion"] in FAILED
+    )
+    if others:
+        raise Skip(f"run {run['id']} has other failed jobs: {', '.join(others)}")
+    return run, gate
 
-def admission_reason(repo, number, head, reviewers):
-    try:
-        sha = review.reviewed_commit(repo, number, reviewers)
-    except ValueError as reason:
-        return str(reason)
-    if sha != head:
-        return f"GO on {sha} does not name the current head {head}"
-    return None
 
-
-def rerun(event, repository, reviewers):
-    authorize(event, reviewers)
+def rerun(event, repository, server, account_id):
+    number, sha, status_id = authorize(event, repository, server, account_id)
     repo = f"repos/{repository}"
-    number = event["issue"]["number"]
     pull = f"{repo}/pulls/{number}"
+    url = review.pr_url(server, repository, number)
 
     def current():
-        return current_target(github(pull), number, repository)
+        return review.pr_target(review.github(pull), number, repository)
+
+    def require_current_decision():
+        status = review.latest_review_status(repo, number, sha, account_id)
+        if status["id"] != status_id:
+            raise Skip(f"PR #{number} already has a newer reviewer App decision")
+        review.status_decision(status, number, sha, url)
+        if status["state"] != "success":
+            raise Skip(f"PR #{number} does not have a successful reviewer App decision")
 
     target = current()
-    head = target[0]
-    run, jobs, gate, cancelled = await_gate(repo, number, target, current)
-    reason = admission_reason(repo, number, head, reviewers)
-    conclusion = gate["conclusion"]
-    if reason is None:
-        if conclusion not in {"failure", "cancelled"}:
-            raise Skip(f"{GATE_JOB} concluded {conclusion}")
-        others = sorted(
-            job["name"] for job in jobs if job is not gate and job["conclusion"] in FAILED
-        )
-        if others:
-            raise Skip(f"run {run['id']} has other failed jobs: {', '.join(others)}")
-    elif conclusion != "success" and not (cancelled and conclusion == "cancelled"):
-        raise Skip(f"{GATE_JOB} concluded {conclusion}; no admission to withdraw ({reason})")
-
-    if current() != target:
-        raise Skip(f"PR #{number} changed during CI; its new run reads the verdict")
+    if target[0] != sha:
+        raise Skip(f"PR #{number} moved from {sha}")
+    require_current_decision()
+    run, gate = await_failed_gate(repo, number, target, repository)
+    newest = latest_run(repo, number, target, repository)
+    if current() != target or (newest["id"], newest["run_attempt"]) != (
+        run["id"],
+        run["run_attempt"],
+    ):
+        raise Skip(f"PR #{number} or its CI attempt changed during reevaluation")
+    require_current_decision()
     try:
-        github("--method", "POST", f"{repo}/actions/jobs/{gate['id']}/rerun", parse=False)
+        review.github(
+            "--method", "POST", f"{repo}/actions/jobs/{gate['id']}/rerun", parse=False
+        )
     except subprocess.CalledProcessError:
-        newer = latest_run(repo, number, target)
+        newer = latest_run(repo, number, target, repository)
         if newer["id"] == run["id"] and newer["run_attempt"] == run["run_attempt"]:
             raise
-        raise Skip(f"PR #{number} already has a newer CI attempt that reads the verdict") from None
-    result = (
-        f"Requested {GATE_JOB} reevaluation for job {gate['id']} of run {run['id']} "
-        f"for PR #{number} at {head}"
-    )
-    return result if reason is None else f"{result} ({reason})"
+        raise Skip(f"PR #{number} already has a newer CI attempt") from None
+    return f"Requested {GATE_JOB} reevaluation for job {gate['id']} of run {run['id']} for PR #{number} at {sha}"
 
 
 def main(mode="rerun"):
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
-        reviewers = reviewer_ids()
+        repository, server = (
+            os.environ["GITHUB_REPOSITORY"],
+            os.environ["GITHUB_SERVER_URL"],
+        )
+        account_id = review.app_account_id(
+            os.environ.get(review.VERDICT_ACCOUNT_VAR, "")
+        )
         if mode == "authorize":
-            route = authorize(event, reviewers)
-            with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
-                print(f"route={route}", file=output)
+            number, _, _ = authorize(event, repository, server, account_id)
+            with Path(os.environ["GITHUB_OUTPUT"]).open(
+                "a", encoding="utf-8"
+            ) as output:
+                print(f"number={number}", file=output)
             return
-        operation = {"record": record_withdrawal, "rerun": rerun}[mode]
-        result = operation(event, os.environ["GITHUB_REPOSITORY"], reviewers)
+        print(rerun(event, repository, server, account_id))
     except Skip as reason:
-        print(f"No {GATE_JOB} re-run: {reason}")
-        return
+        print(f"No {GATE_JOB} reevaluation: {reason}")
     except (
         KeyError,
         TypeError,
@@ -222,8 +200,7 @@ def main(mode="rerun"):
         OSError,
         subprocess.SubprocessError,
     ) as exc:
-        sys.exit(f"Verdict re-run failed: {exc}")
-    print(result)
+        sys.exit(f"Verdict reevaluation failed: {exc}")
 
 
 if __name__ == "__main__":

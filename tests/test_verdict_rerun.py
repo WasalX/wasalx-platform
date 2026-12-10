@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 
@@ -14,39 +14,42 @@ SCRIPT = Path(__file__).resolve().parents[1] / ".github/verdict-rerun.py"
 spec = importlib.util.spec_from_file_location("verdict_rerun", SCRIPT)
 verdict = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verdict)
+review = verdict.review
 
 REPOSITORY = "example/fixture"
 REPO = "repos/" + REPOSITORY
-REVIEWER = 357558349
-HEAD, OLD = "a" * 40, "b" * 40
-GO = f"VERDICT: GO {HEAD}\nFindings: none"
-FINDINGS = (
-    r"GO verdict in comment 5 must state `Findings: none`; "
-    r"a GO cannot carry findings \(#1470\)"
-)
+SERVER = "https://example.com"
+ACCOUNT = 12345
 NUMBER, RUN, GATE = 104, 9001, 77
+HEAD, OLD = "a" * 40, "b" * 40
 HEAD_REF, BASE_REF = "test/verdict", "main"
+TARGET = (HEAD, HEAD_REF, BASE_REF)
+GO_LINE = f"VERDICT: GO {HEAD}"
+GO = f"{GO_LINE}\nFindings: none"
+PULL_URL = f"{SERVER}/{REPOSITORY}/pull/{NUMBER}"
 PULL = f"{REPO}/pulls/{NUMBER}"
-QUERY = f"event=pull_request&head_sha={HEAD}&per_page=100"
-RUNS = f"{REPO}/actions/workflows/ci.yml/runs?{QUERY}"
+RUNS = f"{REPO}/actions/workflows/ci.yml/runs?event=pull_request&head_sha={HEAD}&per_page=100"
 JOBS = f"{REPO}/actions/runs/{RUN}/jobs?filter=latest&per_page=100"
 RERUN = f"{REPO}/actions/jobs/{GATE}/rerun"
-COMMENTS = f"{REPO}/issues/{NUMBER}/comments"
-COMMENTS_PAGE = f"{COMMENTS}?per_page=100"
-TIME = "2026-01-01T00:00:00Z"
+STATUSES = f"{REPO}/commits/{HEAD}/statuses?per_page=100"
 
 
-def event(body=GO, author=REVIEWER, action="created", pr=True, previous=None):
-    issue = {"number": NUMBER, **({"pull_request": {"url": PULL}} if pr else {})}
+def pr(head=HEAD, head_repo=REPOSITORY, state="open"):
     return {
-        "action": action,
-        "issue": issue,
-        "comment": {"id": 5, "user": {"id": author}, "body": body},
-        **({"changes": {"body": {"from": previous}}} if previous is not None else {}),
+        "number": NUMBER,
+        "state": state,
+        "head": {
+            "sha": head,
+            "ref": HEAD_REF,
+            "repo": head_repo and {"full_name": head_repo},
+        },
+        "base": {"ref": BASE_REF, "repo": {"full_name": REPOSITORY}},
     }
 
 
-def run(number=1, status="completed", sha=HEAD, run_id=RUN, pr_number=NUMBER, attempt=1):
+def run(
+    number=1, status="completed", sha=HEAD, run_id=RUN, pr_number=NUMBER, attempt=1
+):
     return {
         "id": run_id,
         "run_number": number,
@@ -56,385 +59,452 @@ def run(number=1, status="completed", sha=HEAD, run_id=RUN, pr_number=NUMBER, at
         "head_branch": HEAD_REF,
         "status": status,
         "run_attempt": attempt,
-        "pull_requests": [{"number": pr_number, "base": {"ref": BASE_REF}}],
+        "repository": {"full_name": REPOSITORY},
+        "head_repository": {"full_name": REPOSITORY},
+        "pull_requests": [
+            {
+                "number": pr_number,
+                "base": {"ref": BASE_REF},
+                "head": {"ref": HEAD_REF, "sha": sha},
+            }
+        ],
     }
 
 
 def job(name, conclusion, job_id=1, status="completed"):
-    return {"id": job_id, "name": name, "conclusion": conclusion, "status": status}
-
-
-def comment(body=GO, comment_id=5):
     return {
-        "id": comment_id,
-        "user": {"id": REVIEWER},
-        "body": body,
-        "created_at": TIME,
-        "updated_at": TIME,
+        "id": job_id,
+        "name": name,
+        "conclusion": conclusion,
+        "status": status,
+        "run_id": RUN,
+        "run_attempt": 1,
+        "head_sha": HEAD,
     }
 
 
-PASSING = [job("checks (lint)", "success"), job("ci-gate", "success", GATE)]
+def decision(kind="GO", status_id=5, account=ACCOUNT, head=HEAD, number=NUMBER):
+    records = {
+        "GO": ("success", "GO (Findings: none)"),
+        "NOT_REQUIRED": ("success", "review not required"),
+        "NO_GO": ("failure", "NO_GO"),
+        "WITHDRAWN": ("failure", "WITHDRAWN"),
+    }
+    state, description = records[kind]
+    return {
+        "id": status_id,
+        "sha": head,
+        "context": "review-verdict",
+        "state": state,
+        "description": f"PR #{number}: {description} at {head}",
+        "target_url": f"{SERVER}/{REPOSITORY}/pull/{number}",
+        "creator": {"id": account, "type": "Bot"},
+        "sender": {"id": account, "type": "Bot"},
+        "repository": {"full_name": REPOSITORY},
+    }
+
+
+CI_LINT = job("checks (lint)", "success")
+FAILED_GATE = job("ci-gate", "failure", GATE)
+PASSING_GATE = job("ci-gate", "success", GATE)
+
+
+class ReviewRecordTest(unittest.TestCase):
+    def parse(self, source):
+        return review.parse_review_record(source, HEAD, PULL_URL)
+
+    def prepare(self, record, critical=True, moved=False):
+        snapshot = (TARGET, OLD, 1)
+        snapshots = [
+            snapshot,
+            ((OLD, HEAD_REF, BASE_REF), OLD, 1) if moved else snapshot,
+        ]
+        with (
+            patch.object(review, "pr_snapshot", side_effect=snapshots),
+            patch.object(
+                review,
+                "critical_changes",
+                return_value={"infra/production"} if critical else set(),
+            ),
+            redirect_stderr(io.StringIO()),
+        ):
+            return review.prepare_status(REPO, NUMBER, HEAD, SERVER, record)
+
+    def test_go_is_a_closed_source_record_with_an_optional_evidence_line(self):
+        evidence = f"{PULL_URL}#issuecomment-3"
+        for source, expected in (
+            (GO, PULL_URL),
+            (GO + "\n", PULL_URL),
+            (GO.replace("\n", "\r\n") + "\r\n", PULL_URL),
+            (GO + f"\nEvidence: {evidence}\n", evidence),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(self.parse(source), ("GO", expected))
+        result = self.prepare(GO + f"\nEvidence: {evidence}")
+        self.assertEqual(result["context"], "review-verdict")
+        self.assertEqual(result["target_url"], evidence)
+        self.assertEqual(result["state"], "success")
+        self.assertEqual(review.status_decision(result, NUMBER, HEAD, PULL_URL), "GO")
+
+    def test_every_noncanonical_go_is_rejected_by_parser_and_prepared_as_failure(self):
+        for source in (
+            GO_LINE,
+            f"{GO_LINE}\nFindings: 1. rename the helper",
+            f"{GO}\nFindings: none",
+            f"{GO}\nFindings: 2 nits",
+            f"{GO_LINE}\nfindings: none",
+            f"{GO}\n- **Findings:** 1. rename the helper",
+            f"{GO}\nfindings : 1 nit",
+            f"{GO_LINE}\n```\nFindings: none\n```",
+            f"{GO_LINE}\n~~~md\nFindings: none\n~~~",
+            f"{GO_LINE}\n\n    Findings: none",
+            f"{GO_LINE}\n\tFindings: none",
+            f"{GO_LINE}\n<!-- Findings: none -->",
+            f"{GO_LINE}\n> Findings: none",
+            f"{GO_LINE}\nFindings: <!-- note -->none",
+            f"{GO_LINE}\n \tFindings: none",
+            f"{GO_LINE}\n  Findings: none  ",
+            f"{GO}\n1. **Findings:** 2 nits",
+            f"{GO}\n`Findings`： 2 nits",
+            f"{GO}\nFin\u200bdings: 2 nits",
+            f"{GO}\nFindings&#58; 2 nits",
+            f"{GO}\n<strong>Findings</strong>: 2 nits",
+            f"{GO}\n**Findings (non-blocking)**",
+            f"{GO}\n    Findings: a defect",
+            f"{GO_LINE}\n> An old review\nFindings: none",
+            f"{GO_LINE}\n`An old review\nFindings: none\nends here`",
+            f"{GO}\n- Rename the helper",
+            f"{GO}\n[Findings](https://example.com): a defect",
+            f"{GO}\nFind**ings**: a defect",
+            f"[VERDICT](https://example.com): GO {HEAD}\nFindings: none",
+            f"{GO}\nVERDICT: NO_GO {HEAD}",
+            f"\n<!-- second review -->\n{GO}",
+            f"\ufeff{GO}",
+            f" {GO}",
+            f"Review notes\n{GO}",
+            f"Earlier verdict:\n```\n{GO}\n```",
+            f"VER<!-- note -->DICT: GO {HEAD}\nFindings: none",
+            f"VERDICT: GO {HEAD} after fixes\nFindings: none",
+            f"{GO}\nEvidence: {PULL_URL}1#issuecomment-3",
+            f"{GO}\nEvidence: [{PULL_URL}]({PULL_URL})",
+            f"{GO}\nEvidence: {PULL_URL}\nEvidence: {PULL_URL}#issuecomment-3",
+            *(
+                f"VERDICT: GO {sha}\nFindings: none"
+                for sha in (HEAD[:7], HEAD.upper(), HEAD + "a", "g" * 40)
+            ),
+        ):
+            with self.subTest(source=source):
+                with self.assertRaises(ValueError):
+                    self.parse(source)
+                result = self.prepare(source)
+                self.assertEqual(result["state"], "failure")
+                self.assertEqual(
+                    review.status_decision(result, NUMBER, HEAD, PULL_URL), "INVALID"
+                )
+
+    def test_stale_review_fails_without_commit_or_tree_reads(self):
+        with patch.object(review, "github") as github:
+            with self.assertRaisesRegex(ValueError, "does not name the current head"):
+                self.parse(GO.replace(HEAD, OLD))
+            with self.assertRaisesRegex(ValueError, "does not name the current head"):
+                review.status_decision(decision(head=OLD), NUMBER, HEAD, PULL_URL)
+            github.assert_not_called()
+
+    def test_status_preparation_checks_scope_and_snapshot(self):
+        neutral = self.prepare(None, critical=False)
+        self.assertEqual(neutral["state"], "success")
+        self.assertEqual(
+            review.status_decision(neutral, NUMBER, HEAD, PULL_URL), "NOT_REQUIRED"
+        )
+        self.assertEqual(self.prepare(GO, critical=False)["state"], "failure")
+        with self.assertRaisesRegex(ValueError, "needs a review record"):
+            self.prepare(None)
+        with self.assertRaisesRegex(ValueError, "changed during status preparation"):
+            self.prepare(GO, moved=True)
+        for kind in ("NO_GO", "WITHDRAWN"):
+            result = self.prepare(f"VERDICT: {kind} {HEAD}")
+            self.assertEqual(result["state"], "failure")
+            self.assertEqual(
+                review.status_decision(result, NUMBER, HEAD, PULL_URL), kind
+            )
+
+    def test_review_app_account_id_requires_a_positive_integer(self):
+        self.assertEqual(review.app_account_id(str(ACCOUNT)), ACCOUNT)
+        for account in ("", "0", " 1", "1.0", "a"):
+            with self.subTest(account=account), self.assertRaises(ValueError):
+                review.app_account_id(account)
 
 
 class VerdictRerunTest(unittest.TestCase):
-    def rerun(
+    def run_event(
         self,
-        body=GO,
-        author=REVIEWER,
-        action="created",
-        pr=True,
-        head=HEAD,
-        head_repo=REPOSITORY,
-        state="open",
+        event=None,
+        live_pr=None,
+        statuses=None,
         runs=None,
         jobs=None,
-        previous=None,
-        history=None,
+        newer_statuses=None,
         active=False,
         clock=None,
         moved=False,
         concurrent_rerun=False,
     ):
-        if jobs is None:
-            jobs = [job("checks (lint)", "success"), job("ci-gate", "failure", GATE)]
+        event = decision() if event is None else event
         responses = {
-            PULL: {
-                "number": NUMBER,
-                "state": state,
-                "head": {"sha": head, "ref": HEAD_REF, "repo": head_repo and {"full_name": head_repo}},
-                "base": {"ref": BASE_REF},
-            },
+            PULL: pr() if live_pr is None else live_pr,
             RUNS: [{"workflow_runs": [run()] if runs is None else runs}],
-            JOBS: [{"jobs": jobs}],
+            JOBS: [{"jobs": [CI_LINT, FAILED_GATE] if jobs is None else jobs}],
         }
         calls = []
-        comments = [comment(body)] if history is None else list(history)
 
         def github(*args, parse=True):
             calls.append(args)
-            if args[-1] == COMMENTS_PAGE:
-                return [comments]
-            if args[:2] == ("--method", "POST") and args[2] == COMMENTS:
-                receipt_body = next(arg.removeprefix("body=") for arg in args if arg.startswith("body="))
-                comments.append({
-                    **comment(receipt_body, 99),
-                    "user": {"login": "github-actions[bot]", "type": "Bot"},
-                })
-                return None
+            if args[-1] == STATUSES:
+                if (
+                    newer_statuses is not None
+                    and sum(call[-1] == STATUSES for call in calls) > 1
+                ):
+                    return [newer_statuses]
+                return [[decision()] if statuses is None else statuses]
             if args[:2] == ("--method", "POST"):
                 self.assertFalse(parse)
-                if concurrent_rerun and args[2] == RERUN:
+                self.assertEqual(args[2], RERUN)
+                if concurrent_rerun:
                     raise subprocess.CalledProcessError(1, "gh")
                 return None
             if moved and args[-1] == PULL and calls.count((PULL,)) > 1:
-                original = responses[PULL]
-                return {**original, "head": {**original["head"], "sha": OLD}}
-            if concurrent_rerun and args[-1] == RUNS and ("--method", "POST", RERUN) in calls:
+                return pr(head=OLD)
+            if (
+                concurrent_rerun
+                and args[-1] == RUNS
+                and ("--method", "POST", RERUN) in calls
+            ):
                 return [{"workflow_runs": [run(attempt=2)]}]
-            if active and args[-1] == RUNS and calls.count(("--paginate", "--slurp", RUNS)) == 1:
-                return [{"workflow_runs": [run(status="in_progress")]}]
-            if active and args[-1] == JOBS and calls.count(("--paginate", "--slurp", JOBS)) == 1:
-                return [{"jobs": [job("ci-gate", None, GATE, status="in_progress")]}]
-            return responses[args[-1]]
+            endpoint = args[-1]
+            if active and sum(call[-1] == endpoint for call in calls) == 1:
+                if endpoint == RUNS:
+                    return [{"workflow_runs": [run(status="in_progress")]}]
+                if endpoint == JOBS:
+                    return [
+                        {"jobs": [job("ci-gate", None, GATE, status="in_progress")]}
+                    ]
+            return responses[endpoint]
 
         with (
-            patch.object(verdict, "github", github),
-            patch.object(verdict.review, "github", github),
+            patch.object(review, "github", github),
             patch("time.sleep"),
             patch("time.monotonic", side_effect=clock, return_value=0),
         ):
-            event_body = event(body, author, action, pr, previous)
             try:
-                if action in {"edited", "deleted"} and history is not None:
-                    verdict.record_withdrawal(event_body, REPOSITORY, {REVIEWER})
-                result = verdict.rerun(event_body, REPOSITORY, {REVIEWER})
-            except verdict.Skip as reason:
+                result = verdict.rerun(event, REPOSITORY, SERVER, ACCOUNT)
+            except (verdict.Skip, ValueError) as reason:
                 result = reason
         return result, calls
 
-    def assert_skipped(self, reason, **options):
-        result, calls = self.rerun(**options)
-        self.assertIsInstance(result, verdict.Skip)
+    def assert_untouched(self, reason, **options):
+        result, calls = self.run_event(**options)
+        self.assertIsInstance(result, (verdict.Skip, ValueError))
         self.assertRegex(str(result), reason)
-        self.assertNotIn(("--method", "POST", RERUN), calls)
+        self.assertFalse(any(call[:2] == ("--method", "POST") for call in calls))
         return calls
 
-    def test_go_on_current_head_reruns_only_the_failed_gate(self):
-        result, calls = self.rerun(
-            body=f"{GO}\n\nReviewed the full diff.",
-            runs=[run(1, run_id=1), run(2), run(3, sha=OLD, run_id=3)],
+    def test_go_reruns_only_the_current_prs_failed_gate(self):
+        result, calls = self.run_event(
+            runs=[
+                run(1, run_id=1),
+                run(2),
+                run(3, sha=OLD, run_id=3),
+                run(4, run_id=4, pr_number=NUMBER + 1),
+            ]
         )
         self.assertEqual(
             calls,
             [
                 (PULL,),
+                ("--paginate", "--slurp", STATUSES),
                 ("--paginate", "--slurp", RUNS),
                 ("--paginate", "--slurp", JOBS),
-                ("--paginate", "--slurp", COMMENTS_PAGE),
+                ("--paginate", "--slurp", RUNS),
                 (PULL,),
+                ("--paginate", "--slurp", STATUSES),
                 ("--method", "POST", RERUN),
             ],
         )
         self.assertIn(f"job {GATE} of run {RUN} for PR #{NUMBER}", result)
 
-    def test_wrong_author_makes_no_api_call(self):
-        calls = self.assert_skipped("is not a reviewer", author=REVIEWER + 1)
-        self.assertEqual(calls, [])
-        self.assertEqual(self.assert_skipped("is not a reviewer", author=None), [])
-
-    def assert_withdrawn(self, reason, **options):
-        """An invalid or NO_GO newest verdict re-runs a passing gate only."""
-        calls = self.assert_skipped(
-            f"ci-gate concluded failure; no admission to withdraw.*{reason}",
-            **options,
-        )
-        self.assertEqual(calls[0], (PULL,))
-        result, calls = self.rerun(jobs=PASSING, **options)
-        self.assertRegex(result, f"Requested ci-gate reevaluation.*job {GATE} of run {RUN}.*{reason}")
-        self.assertIn(("--method", "POST", RERUN), calls)
-
-    def test_malformed_sha_withdraws_admission(self):
-        for sha in (HEAD[:7], HEAD.upper(), HEAD + "a", "g" * 40):
-            with self.subTest(sha=sha):
-                self.assert_withdrawn("malformed verdict", body="VERDICT: GO " + sha)
-
-    def test_stale_head_reevaluates_the_passing_gate(self):
-        self.assert_withdrawn(
-            f"GO on {OLD} does not name the current head {HEAD}",
-            body=f"VERDICT: GO {OLD}\nFindings: none",
-        )
-
-    def test_go_must_state_findings_none(self):
-        for body in (
-            f"VERDICT: GO {HEAD}",
-            f"VERDICT: GO {HEAD}\nFindings: 1. rename the helper",
-            f"{GO}\nFindings: none",
-            f"{GO}\nFindings: 2 nits",
-            f"VERDICT: GO {HEAD}\nfindings: none",
-            f"{GO}\n- **Findings:** 1. rename the helper",
-            f"{GO}\nfindings : 1 nit",
-            f"VERDICT: GO {HEAD}\n```\nFindings: none\n```",
-            f"VERDICT: GO {HEAD}\n\n    Findings: none",
-            f"VERDICT: GO {HEAD}\n<!-- Findings: none -->",
-            f"VERDICT: GO {HEAD}\n> Findings: none",
-            f"VERDICT: GO {HEAD}\nFindings: <!-- note -->none",
-            f"VERDICT: GO {HEAD}\n \tFindings: none",
-            f"{GO}\n1. **Findings:** 2 nits",
-            f"{GO}\n`Findings`： 2 nits",
-            f"{GO}\nFin\u200bdings: 2 nits",
-            f"{GO}\n**Findings (non-blocking; none needs a change before merge)**",
-        ):
-            with self.subTest(body=body):
-                self.assert_withdrawn(FINDINGS, body=body)
-        for body in (
-            f"VERDICT: GO {HEAD}\n  Findings: none  ",
-            f"VERDICT: GO {HEAD}\r\nFindings: none\r\n",
-            f"{GO}\n```\nVERDICT: NO_GO {OLD}\nFindings: 1. rename\n```",
-            f"{GO}\n> Findings: 2 nits",
-            f"\n<!-- second review -->\n{GO}",
-            f"VERDICT: GO {HEAD}\n<!--\n```\n-->\nFindings: none",
-        ):
-            with self.subTest(body=body):
-                result, _ = self.rerun(body=body)
-                self.assertIn(f"job {GATE} of run {RUN}", result)
-
-    def test_verdict_rules_come_from_the_ci_gate_verifier(self):
-        self.assertEqual(Path(verdict.review.__file__).name, "critical-review.py")
-        self.assertEqual(verdict.review.parse_verdict(GO, 5), ("GO", HEAD))
-        with self.assertRaisesRegex(ValueError, FINDINGS):
-            verdict.review.parse_verdict(f"VERDICT: GO {HEAD}", 5)
-        with self.assertRaisesRegex(ValueError, "malformed verdict in comment 5"):
-            verdict.review.parse_verdict(f"Notes\n{GO}", 5)
-
-    def test_no_go_withdraws_admission(self):
-        for sha in (HEAD, OLD):
-            with self.subTest(sha=sha):
-                self.assert_withdrawn("NO_GO", body=f"VERDICT: NO_GO {sha}")
-        body = f"\ufeffVERDICT: NO_GO {HEAD}"
-        self.assert_withdrawn("NO_GO", body=body, history=[comment(comment_id=4), comment(body)])
-
-    def test_extra_text_withdraws_admission(self):
-        for body in (
-            f"VERDICT: GO {HEAD} after fixes",
-            f" VERDICT: GO {HEAD}",
-            f"VERDICT: GO {HEAD} ",
-            f"Review notes\nVERDICT: GO {HEAD}\nFindings: none",
-            f"{GO}\nVERDICT: NO_GO {HEAD}",
-            f"VER<!-- note -->DICT: GO {HEAD}\nFindings: none",
-        ):
-            with self.subTest(body=body):
-                self.assert_withdrawn("malformed verdict", body=body)
-
-    def test_comment_without_a_verdict_is_ignored(self):
-        for body in (
-            f"verdict: go {HEAD}",
-            "",
-            f"Earlier verdict:\n```\n{GO}\n```",
-            f"> {GO}",
-            f"<!-- {GO} -->",
-        ):
-            with self.subTest(body=body):
-                self.assertEqual(self.assert_skipped("carries no verdict", body=body), [])
-
-    def test_edits_and_deletions_refresh_the_gate(self):
-        older = comment(comment_id=4)
-        self.assert_withdrawn(
-            "comment 5 was withdrawn", action="edited", previous=f"VERDICT: NO_GO {HEAD}",
-            history=[older, comment()],
-        )
-        self.assert_withdrawn(
-            "comment 5 was withdrawn", action="edited", body=f"VERDICT: GO {HEAD}",
-            history=[older, comment(f"VERDICT: GO {HEAD}")],
-        )
-        self.assert_withdrawn("comment 5 was withdrawn", action="deleted", history=[older])
-        self.assert_withdrawn(
-            "comment 5 was withdrawn",
-            action="edited",
-            body="Withdrawn",
-            previous=GO,
-            history=[older, comment("Withdrawn")],
-        )
-        self.assertEqual(
-            self.assert_skipped("carries no verdict", action="deleted", body="Notes"),
-            [],
-        )
-
-    def test_fork_pr_is_ignored(self):
-        self.assert_skipped("from a fork", head_repo="someone/fixture")
-        self.assert_skipped("from a fork", head_repo=None)
-
-    def test_other_actions_issues_and_closed_prs_are_ignored(self):
-        self.assertEqual(self.assert_skipped("not a pull request", pr=False), [])
-        self.assertEqual(self.assert_skipped("was pinned", action="pinned"), [])
-        self.assert_skipped("is not open", state="closed")
-        self.assert_skipped("is not open", state="closed", body=f"VERDICT: NO_GO {HEAD}")
-        self.assert_skipped("from a fork", head_repo=None, action="deleted")
-
-    def test_closed_pr_keeps_its_withdrawal_if_reopened(self):
-        calls = self.assert_skipped(
-            "is not open", action="deleted", state="closed",
-            history=[comment(comment_id=4)],
-        )
-        self.assertIn(
-            ("--method", "POST", COMMENTS, "-f", "body=WasalX review withdrawal: 5"),
-            calls,
-        )
-
-    def test_run_state_decides_whether_the_gate_reruns(self):
-        cases = [
-            ("no ci pull_request run", {"runs": [run(sha=OLD)]}),
-            ("will read the verdict", {"runs": [run(status="in_progress")], "jobs": []}),
+    def test_bad_or_denied_events_make_no_api_call(self):
+        for event, reason in (
+            (decision(account=ACCOUNT + 1), "not the reviewer App"),
             (
-                "will read the verdict",
-                {"runs": [run(status="in_progress")], "jobs": [job("ci-gate", None, GATE, status="pending")]},
+                decision() | {"sender": {"id": ACCOUNT, "type": "User"}},
+                "not the reviewer App",
             ),
-            ("no ci pull_request run", {"runs": [{**run(), "pull_requests": []}]}),
-            ("ci-gate concluded success", {"jobs": [job("ci-gate", "success")]}),
-            ("has 0 ci-gate jobs", {"jobs": [job("checks", "failure")]}),
+            (
+                decision() | {"repository": {"full_name": "fork/fixture"}},
+                "different repository",
+            ),
+            (decision() | {"context": "any"}, "does not grant admission"),
+            (decision("NO_GO"), "does not grant admission"),
+            (decision("WITHDRAWN"), "does not grant admission"),
+            (decision() | {"target_url": SERVER + "/fork/fixture/pull/1"}, "no PR"),
+            (decision() | {"description": f"PR #{NUMBER}: GO at {HEAD}"}, "malformed"),
+            (
+                decision() | {"description": decision()["description"] + " extra"},
+                "malformed",
+            ),
+            (decision() | {"sha": OLD}, "does not name the current head"),
+        ):
+            with self.subTest(event=event):
+                self.assertEqual(self.assert_untouched(reason, event=event), [])
+
+    def test_superseded_event_leaves_an_active_ci_run_intact(self):
+        calls = self.assert_untouched(
+            "newer reviewer App decision",
+            statuses=[decision("NO_GO", status_id=6), decision()],
+            active=True,
+            clock=[0, 61],
+        )
+        self.assertNotIn(("--paginate", "--slurp", RUNS), calls)
+
+    def test_valid_go_leaves_an_active_ci_run_intact(self):
+        self.assert_untouched(
+            "ci-gate concluded success", active=True, jobs=[CI_LINT, PASSING_GATE]
+        )
+        self.assert_untouched("still active", active=True, clock=[0, 61])
+
+    def test_go_superseded_after_run_read_never_reruns_the_gate(self):
+        self.assert_untouched(
+            "newer reviewer App decision",
+            newer_statuses=[decision("WITHDRAWN", status_id=6)],
+        )
+
+    def test_withdrawal_blocks_native_admission_before_or_after_ci_publishes_success(
+        self,
+    ):
+        go, withdrawal = decision(), decision("WITHDRAWN", status_id=6)
+        for phase in ("ci-gate is publishing", "ci-gate has published"):
+            with self.subTest(phase=phase):
+                with patch.object(review, "github", return_value=[[go]]):
+                    snapshot = review.latest_review_status(REPO, NUMBER, HEAD, ACCOUNT)
+                self.assertEqual(
+                    review.status_decision(snapshot, NUMBER, HEAD, PULL_URL), "GO"
+                )
+                with patch.object(review, "github", return_value=[[withdrawal], [go]]):
+                    latest = review.latest_review_status(REPO, NUMBER, HEAD, ACCOUNT)
+                self.assertEqual(
+                    review.status_decision(latest, NUMBER, HEAD, PULL_URL), "WITHDRAWN"
+                )
+                # GitHub requires the bound status independently of cached ci-gate success.
+                self.assertEqual(latest["state"], "failure")
+                self.assert_untouched(
+                    "does not grant admission", event=withdrawal, jobs=[PASSING_GATE]
+                )
+
+    def test_a_foreign_status_cannot_replace_the_app_decision(self):
+        self.assert_untouched(
+            "newer reviewer App decision",
+            statuses=[
+                decision(account=ACCOUNT + 1, status_id=7),
+                decision("NO_GO", status_id=6),
+                decision(),
+            ],
+        )
+        self.assert_untouched(
+            "needs a reviewer App status", statuses=[decision(account=ACCOUNT + 1)]
+        )
+
+    def test_forks_closed_requests_and_moved_heads_are_never_mutated(self):
+        self.assert_untouched("from a fork", live_pr=pr(head_repo="fork/fixture"))
+        self.assert_untouched("from a fork", live_pr=pr(head_repo=None))
+        self.assert_untouched("not open", live_pr=pr(state="closed"))
+        self.assert_untouched("moved from", live_pr=pr(head=OLD))
+        self.assert_untouched("changed during reevaluation", moved=True)
+
+    def test_only_a_completed_failed_gate_in_an_unambiguous_run_is_eligible(self):
+        for reason, options in (
+            ("no unambiguous ci", {"runs": [run(sha=OLD)]}),
+            ("no unambiguous ci", {"runs": [run() | {"pull_requests": []}]}),
+            (
+                "no unambiguous ci",
+                {"runs": [run() | {"pull_requests": run()["pull_requests"] * 2}]},
+            ),
+            (
+                "no unambiguous ci",
+                {"runs": [run() | {"head_repository": {"full_name": "fork/fixture"}}]},
+            ),
+            ("ambiguous ci runs", {"runs": [run(), run(run_id=RUN + 1)]}),
+            (
+                "will read the decision",
+                {"runs": [run(status="in_progress")], "jobs": []},
+            ),
+            (
+                "will read the decision",
+                {
+                    "runs": [run(status="in_progress")],
+                    "jobs": [job("ci-gate", None, GATE, "pending")],
+                },
+            ),
+            ("ci-gate concluded success", {"jobs": [CI_LINT, PASSING_GATE]}),
+            ("2 ci-gate jobs", {"jobs": [FAILED_GATE, PASSING_GATE]}),
+            (
+                "completed ci-gate job snapshot",
+                {"jobs": [FAILED_GATE | {"run_attempt": 2}]},
+            ),
+            (
+                "completed ci-gate job snapshot",
+                {"jobs": [FAILED_GATE | {"run_id": RUN + 1}]},
+            ),
+            (
+                "completed ci-gate job snapshot",
+                {"jobs": [FAILED_GATE | {"head_sha": OLD}]},
+            ),
             (
                 "other failed jobs: privacy / privacy-scan",
                 {
-                    "jobs": [
-                        job("privacy / privacy-scan", "cancelled"),
-                        job("ci-gate", "failure", GATE),
-                    ]
+                    "jobs": [job("privacy / privacy-scan", "cancelled"), FAILED_GATE],
                 },
             ),
-        ]
-        for reason, options in cases:
-            with self.subTest(reason=reason):
-                self.assert_skipped(reason, **options)
+        ):
+            with self.subTest(options=options):
+                self.assert_untouched(reason, **options)
 
-    def test_active_gate_is_reevaluated_after_it_publishes_the_old_result(self):
-        result, calls = self.rerun(body=f"VERDICT: NO_GO {HEAD}", jobs=PASSING, active=True)
-        self.assertIn(f"job {GATE} of run {RUN} for PR #{NUMBER}", result)
-        self.assertEqual(calls.count(("--paginate", "--slurp", JOBS)), 2)
-        self.assertIn(("--method", "POST", RERUN), calls)
-
-    def test_active_gate_can_be_cancelled_and_reevaluated(self):
-        result, calls = self.rerun(
-            body=f"VERDICT: NO_GO {HEAD}", active=True, clock=[0, 61, 61],
-            jobs=[job("ci-gate", "cancelled", GATE)],
-        )
-        cancel = ("--method", "POST", f"{REPO}/actions/runs/{RUN}/cancel")
-        retry = ("--method", "POST", RERUN)
-        self.assertLess(calls.index(cancel), calls.index(retry))
-        self.assertIn(f"job {GATE} of run {RUN}", result)
-
-    def test_superseded_event_leaves_an_active_ci_run_intact(self):
-        _, calls = self.rerun(
-            body=f"VERDICT: NO_GO {HEAD}",
-            history=[comment(f"VERDICT: NO_GO {HEAD}"), comment(comment_id=6)],
-            active=True,
-            clock=[0, 61, 61],
-        )
-        self.assertFalse(any(call[:2] == ("--method", "POST") for call in calls))
-
-    def test_valid_go_leaves_an_active_ci_run_intact(self):
-        _, calls = self.rerun(active=True, clock=[0, 61, 61], jobs=PASSING)
-        self.assertFalse(any(call[:2] == ("--method", "POST") for call in calls))
-
-    def test_moved_head_is_not_reevaluated(self):
-        self.assert_skipped("changed during CI", body=f"VERDICT: NO_GO {HEAD}", jobs=PASSING, moved=True)
-
-    def test_an_already_requested_newer_attempt_owns_reevaluation(self):
-        result, calls = self.rerun(body=f"VERDICT: NO_GO {HEAD}", jobs=PASSING, concurrent_rerun=True)
+    def test_concurrent_rerun_returns_without_a_second_request(self):
+        result, calls = self.run_event(concurrent_rerun=True)
         self.assertIsInstance(result, verdict.Skip)
         self.assertIn("already has a newer CI attempt", str(result))
         self.assertEqual(calls.count(("--method", "POST", RERUN)), 1)
 
-    def test_another_pr_at_the_same_sha_cannot_supersede_this_prs_gate(self):
-        result, calls = self.rerun(
-            body=f"VERDICT: NO_GO {HEAD}",
-            runs=[run(), run(number=2, run_id=RUN + 1, pr_number=NUMBER + 1)],
-            jobs=PASSING,
-        )
-        self.assertIn(f"job {GATE} of run {RUN} for PR #{NUMBER}", result)
-        self.assertIn(("--method", "POST", RERUN), calls)
-
-    def test_authorization_for_all_comment_events(self):
-        for action in ("created", "edited", "deleted"):
-            with self.subTest(action=action):
-                self.assertEqual(self.assert_skipped("is not a reviewer", author=REVIEWER + 1, action=action), [])
-                route = verdict.authorize(event(action=action), {REVIEWER})
-                self.assertEqual(route, "reevaluate" if action == "created" else "withdraw")
-
-    def test_result_describes_a_request_not_a_completed_gate(self):
-        result, _ = self.rerun(body=f"VERDICT: NO_GO {HEAD}", jobs=PASSING)
-        self.assertIn("Requested ci-gate reevaluation", result)
-        self.assertNotIn("withdrew admission", result)
-
-    def test_main_logs_a_skip_and_fails_closed_on_api_errors(self):
+    def test_main_authorizes_with_no_api_access_and_fails_closed_on_read_errors(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "event.json"
-            env = {"GITHUB_EVENT_PATH": str(path), "GITHUB_REPOSITORY": REPOSITORY}
-            path.write_text(json.dumps(event(author=REVIEWER + 1)), encoding="utf-8")
-            output = io.StringIO()
-            with patch.dict(os.environ, env), redirect_stdout(output):
-                verdict.main()
-            self.assertIn("No ci-gate re-run: comment 5 author", output.getvalue())
-
-            path.write_text(json.dumps(event()), encoding="utf-8")
+            output = Path(directory) / "output"
+            env = {
+                "GITHUB_EVENT_PATH": str(path),
+                "GITHUB_REPOSITORY": REPOSITORY,
+                "GITHUB_SERVER_URL": SERVER,
+                "GITHUB_OUTPUT": str(output),
+                "REVIEW_VERDICT_APP_ACCOUNT_ID": str(ACCOUNT),
+            }
+            path.write_text(json.dumps(decision(account=ACCOUNT + 1)), encoding="utf-8")
+            report = io.StringIO()
+            with patch.dict(os.environ, env), redirect_stdout(report):
+                verdict.main("authorize")
+            self.assertIn("not the reviewer App", report.getvalue())
+            self.assertFalse(output.exists())
+            path.write_text(json.dumps(decision()), encoding="utf-8")
             failure = subprocess.CalledProcessError(1, "gh")
             with (
                 patch.dict(os.environ, env),
-                patch.object(verdict, "github", side_effect=failure),
-                self.assertRaises(SystemExit) as exit_,
+                patch.object(review, "github", side_effect=failure) as api,
             ):
-                verdict.main()
-            self.assertIn("Verdict re-run failed", str(exit_.exception.code))
-
-    def test_reviewers_come_from_the_critical_path_policy(self):
-        self.assertIn(REVIEWER, verdict.reviewer_ids())
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "policy.json"
-            for ids in ([], ["1"], [0], [True], None):
-                with self.subTest(ids=ids):
-                    policy = json.dumps({"reviewerAccountIds": ids})
-                    path.write_text(policy, encoding="utf-8")
-                    with self.assertRaises(ValueError):
-                        verdict.reviewer_ids(path)
+                verdict.main("authorize")
+                self.assertEqual(
+                    output.read_text(encoding="utf-8"), f"number={NUMBER}\n"
+                )
+                api.assert_not_called()
+                with self.assertRaises(SystemExit) as exit_:
+                    verdict.main()
+                self.assertIn("Verdict reevaluation failed", str(exit_.exception.code))
 
 
 if __name__ == "__main__":

@@ -3,31 +3,27 @@
 import ast
 import base64
 from collections import Counter
-from datetime import datetime
-import html
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
-import unicodedata
 
 
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
-VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
-# Use rendered labels for detection and the source line for canonical validation.
-FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
-INLINE_TOKEN = re.compile(r"\\[\\`<]|`+|<!--")
-MARKUP_PREFIX = re.compile(r"^\s*(?:(?:[-+*]|#{1,6}|[0-9]{1,9}[.)])\s+|[*_`]+\s*)*")
-LABEL_TAG = re.compile(r"</?(?:b|strong|em|i|code|h[1-6])\b[^>]*>", re.I)
-FINDINGS_FIELD = re.compile(
-    r"findings\s*(?:\([^)]*\)\s*)?[*_`]*\s*(?::|#*\s*$)", re.I
-)
+VERDICT_CONTEXT = "review-verdict"
+VERDICT_ACCOUNT_VAR = "REVIEW_VERDICT_APP_ACCOUNT_ID"
+VERDICT = re.compile(r"VERDICT: (GO|NO_GO|WITHDRAWN) ([0-9a-f]{40})")
 NO_FINDINGS = "Findings: none"
-WITHDRAWAL_PREFIX = "WasalX review withdrawal: "
-WITHDRAWAL = re.compile(WITHDRAWAL_PREFIX + r"([1-9][0-9]*)")
+STATUS_RECORDS = {
+    "GO": ("success", f"GO ({NO_FINDINGS})"),
+    "NOT_REQUIRED": ("success", "review not required"),
+    "NO_GO": ("failure", "NO_GO"),
+    "WITHDRAWN": ("failure", "WITHDRAWN"),
+    "INVALID": ("failure", "INVALID"),
+}
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
@@ -83,9 +79,7 @@ PACKAGE_STRING_DEPENDENCY_FIELDS = frozenset(
         "peerDependencies",
     }
 )
-PACKAGE_DEPENDENCY_FIELDS = PACKAGE_STRING_DEPENDENCY_FIELDS | {
-    "peerDependenciesMeta"
-}
+PACKAGE_DEPENDENCY_FIELDS = PACKAGE_STRING_DEPENDENCY_FIELDS | {"peerDependenciesMeta"}
 QUEUE_ENTRY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -98,11 +92,11 @@ query($owner: String!, $name: String!, $number: Int!) {
 """
 
 
-def github(*args):
+def github(*args, parse=True):
     result = subprocess.run(
         ["gh", "api", *args], check=True, stdout=subprocess.PIPE, timeout=20
     )
-    return json.loads(result.stdout)
+    return json.loads(result.stdout) if parse else None
 
 
 def commit_sha(value):
@@ -117,7 +111,7 @@ def load_policy(repo, base):
         "Accept: application/vnd.github.raw+json",
         f"{repo}/contents/{POLICY_PATH}?ref={base}",
     )
-    ids, classes = reviewer_account_ids(config), config["classes"]
+    classes = config["classes"]
     if not isinstance(classes, dict) or not classes:
         raise ValueError("Missing critical-path classes")
     globs = set()
@@ -146,18 +140,7 @@ def load_policy(repo, base):
     ]
     if not any(pattern.fullmatch(POLICY_PATH) for pattern in patterns):
         raise ValueError("The critical-path configuration must cover its own path")
-    return ids, patterns
-
-
-def reviewer_account_ids(config):
-    ids = config["reviewerAccountIds"]
-    if (
-        not isinstance(ids, list)
-        or not ids
-        or any(type(account_id) is not int or account_id <= 0 for account_id in ids)
-    ):
-        raise ValueError("Invalid reviewerAccountIds in critical-path configuration")
-    return set(ids)
+    return patterns
 
 
 def queue_object(parent, field, number):
@@ -252,38 +235,43 @@ def event_pr(event_name, event, repository, ref, candidate, base):
     return number, head, branch
 
 
-def pr_snapshot(endpoint, number):
-    pr = github(endpoint)
-    count = pr["changed_files"]
-    if (
-        pr["number"] != number
-        or pr["state"] != "open"
-        or type(count) is not int
-        or not 0 <= count <= 3000
+def pr_target(pr, number, repository, *, allow_closed=False):
+    if pr["number"] != number or (
+        pr["state"] != "open" and not (allow_closed and pr["state"] == "closed")
     ):
-        raise ValueError(f"PR #{number} has no complete changed-file snapshot")
-    return (
-        commit_sha(pr["head"]["sha"]),
-        pr["base"]["ref"],
-        commit_sha(pr["base"]["sha"]),
-        count,
+        raise ValueError(f"PR #{number} is not open")
+    if (pr["base"].get("repo") or {}).get("full_name") != repository:
+        raise ValueError(f"PR #{number} targets a different repository")
+    if (pr["head"].get("repo") or {}).get("full_name") != repository:
+        raise ValueError(f"PR #{number} comes from a fork or has no head repository")
+    return commit_sha(pr["head"]["sha"]), pr["head"]["ref"], pr["base"]["ref"]
+
+
+def pr_snapshot(repo, number, *, allow_closed=False):
+    pr = github(f"{repo}/pulls/{number}")
+    target = pr_target(
+        pr, number, repo.removeprefix("repos/"), allow_closed=allow_closed
     )
+    count = pr["changed_files"]
+    if type(count) is not int or not 0 <= count <= 3000:
+        raise ValueError(f"PR #{number} has no complete changed-file snapshot")
+    return target, commit_sha(pr["base"]["sha"]), count
 
 
-def changed_files(endpoint, number, head, branch):
-    snapshot = pr_snapshot(endpoint, number)
-    live_head, live_branch, _, count = snapshot
+def changed_files(repo, number, head, branch):
+    snapshot = pr_snapshot(repo, number)
+    (live_head, _, live_branch), _, count = snapshot
     if live_head != head or live_branch != branch:
         raise ValueError(
             f"PR #{number} no longer matches the event's head or target branch"
         )
-    pages = github("--paginate", "--slurp", f"{endpoint}/files?per_page=100")
+    pages = github("--paginate", "--slurp", f"{repo}/pulls/{number}/files?per_page=100")
     files = [file for page in pages for file in page]
     paths = {file["filename"] for file in files}
     if (
         len(files) != len(paths)
         or len(files) != count
-        or pr_snapshot(endpoint, number) != snapshot
+        or pr_snapshot(repo, number) != snapshot
     ):
         raise ValueError(
             f"PR #{number} changed-file snapshot is incomplete or has moved"
@@ -717,158 +705,127 @@ def weakened_hunk(hunk, config, e2e, old_tests):
     return any(new < old for old, new in zip(removed, added))
 
 
-def without_format_characters(line):
-    return "".join(char for char in line if unicodedata.category(char) != "Cf")
+def app_account_id(value):
+    if not re.fullmatch(r"[1-9][0-9]*", value):
+        raise ValueError(f"Missing or invalid {VERDICT_ACCOUNT_VAR}")
+    return int(value)
 
 
-def visible_html_text(line, in_comment):
-    """Remove HTML comments without interpreting delimiters inside inline code."""
-    parts, pos = [], 0
-    while pos < len(line):
-        if in_comment:
-            end = line.find("-->", pos)
-            if end == -1:
-                break
-            in_comment, pos = False, end + 3
-            continue
-        token = INLINE_TOKEN.search(line, pos)
-        if token is None:
-            parts.append(line[pos:])
-            break
-        parts.append(line[pos:token.start()])
-        pos = token.end()
-        if token[0] == "<!--":
-            in_comment = True
-            continue
-        if token[0].startswith("`"):
-            closing = re.search(rf"(?<!`)`{{{len(token[0])}}}(?!`)", line[pos:])
-            if closing:
-                pos += closing.end()
-        parts.append(line[token.start():pos])
-    return "".join(parts), in_comment
+def pr_url(server, repository, number):
+    return f"{server}/{repository}/pull/{number}"
 
 
-def top_level_lines(body):
-    """Yield source and visible text for each non-empty top-level line."""
-    source = (body or "").removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
-    fence, in_comment = None, False
-    for original in source.split("\n"):
-        line = without_format_characters(original).expandtabs(4)
-        if fence is not None:
-            if re.fullmatch(rf" {{0,3}}{fence[0]}{{{len(fence)},}} *", line):
-                fence = None
-            continue
-        if not in_comment:
-            if line.startswith("    ") or line.lstrip(" ").startswith(">"):
-                continue
-            opening = FENCE.fullmatch(line)
-            if opening and (opening[1][0] == "~" or "`" not in opening[2]):
-                fence = opening[1]
-                continue
-        visible, in_comment = visible_html_text(line, in_comment)
-        if visible.strip():
-            yield original, visible
+def valid_evidence(url, pull_url):
+    return bool(re.fullmatch(re.escape(pull_url) + r"#issuecomment-[1-9][0-9]*", url))
 
 
-def label_text(line):
-    line = unicodedata.normalize("NFKC", without_format_characters(html.unescape(line)))
-    line = LABEL_TAG.sub("", line)
-    line = re.sub(r"\\([-!#+.*_:)`])", r"\1", line)
-    return MARKUP_PREFIX.sub("", line, count=1)
-
-
-def parse_verdict(body, comment_id):
-    """Return a comment's (verdict, sha), or None when it carries no verdict.
-
-    The verdict is the first non-empty top-level line and the only one. A GO
-    means zero findings: its only findings field is the line `Findings: none`
-    (#1470). Anything else raises ValueError.
-    """
-    lines = list(top_level_lines(body))
-    labels = [label_text(visible) for _, visible in lines]
-    verdicts = [index for index, label in enumerate(labels) if label.startswith("VERDICT:")]
-    if not verdicts:
-        return None
-    match = VERDICT.fullmatch(lines[0][0])
-    if not match or verdicts != [0]:
-        raise ValueError(f"malformed verdict in comment {comment_id}")
-    fields = [
-        source.strip() for (source, _), label in zip(lines, labels)
-        if FINDINGS_FIELD.match(label)
-    ]
-    if match[1] == "GO" and fields != [NO_FINDINGS]:
+def parse_review_record(source, head, pull_url):
+    """Parse the complete source record. Review prose lives at the evidence link."""
+    line, *fields = source.replace("\r\n", "\n").removesuffix("\n").split("\n")
+    match = VERDICT.fullmatch(line)
+    if not match:
+        raise ValueError("malformed verdict record")
+    decision, reviewed = match.groups()
+    if reviewed != head:
         raise ValueError(
-            f"GO verdict in comment {comment_id} must state `{NO_FINDINGS}`; "
-            "a GO cannot carry findings (#1470)"
+            f"{decision} on {reviewed} does not name the current head {head}"
         )
-    return match[1], match[2]
+    evidence = pull_url
+    if fields and fields[-1].startswith("Evidence: "):
+        evidence = fields.pop().removeprefix("Evidence: ")
+        if not valid_evidence(evidence, pull_url):
+            raise ValueError("verdict evidence must link to a comment on this PR")
+    if decision == "GO" and fields != [NO_FINDINGS]:
+        raise ValueError(
+            f"GO verdict must state `{NO_FINDINGS}`; a GO cannot carry findings (#1470)"
+        )
+    if decision != "GO" and fields:
+        raise ValueError("malformed verdict record")
+    return decision, evidence
 
 
-def issue_comments(repo, number):
-    pages = github(
-        "--paginate", "--slurp", f"{repo}/issues/{number}/comments?per_page=100"
-    )
-    return [comment for page in pages for comment in page]
+def status_description(number, decision, head):
+    return f"PR #{number}: {STATUS_RECORDS[decision][1]} at {head}"
 
 
-def withdrawn_comment_id(comment):
-    author = comment["user"] or {}
-    if author.get("login") != "github-actions[bot]" or author.get("type") != "Bot":
-        return 0
-    match = WITHDRAWAL.fullmatch(comment["body"] or "")
-    return int(match[1]) if match else 0
-
-
-def reviewed_commit(repo, number, reviewer_ids):
-    comments = issue_comments(repo, number)
-    withdrawn = max(map(withdrawn_comment_id, comments), default=0)
-    # GitHub lists issue comments in ascending ID order across pages. The newest
-    # verdict or withdrawal (ordered by its original comment ID) decides.
-    for comment in reversed(comments):
-        if comment["id"] <= withdrawn:
-            break
-        if (comment["user"] or {}).get("id") not in reviewer_ids:
-            continue
+def prepare_status(repo, number, head, server, record):
+    target, base, _ = pr_snapshot(repo, number, allow_closed=record is not None)
+    if target[0] != head:
+        raise ValueError(f"PR #{number} does not have the expected head {head}")
+    url = pr_url(server, repo.removeprefix("repos/"), number)
+    decision, evidence = "NOT_REQUIRED", url
+    if record is not None:
         try:
-            verdict = parse_verdict(comment["body"], comment["id"])
-        except ValueError as exc:
-            raise ValueError(f"PR #{number}: {exc}") from None
-        if verdict is None:
-            continue
-        created = datetime.fromisoformat(comment["created_at"])
-        updated = datetime.fromisoformat(comment["updated_at"])
-        if updated > created:
-            raise ValueError(f"PR #{number} verdict comment {comment['id']} was edited")
-        if verdict[0] != "GO":
-            raise ValueError(f"PR #{number} has a NO_GO verdict on {verdict[1]}")
-        return verdict[1]
-    if withdrawn:
-        raise ValueError(f"PR #{number} verdict comment {withdrawn} was withdrawn")
-    raise ValueError(f"PR #{number} needs a VERDICT: GO from a configured reviewer")
-
-
-def critical_entries(repo, commit, paths):
-    revision = github(f"{repo}/git/commits/{commit}")
-    if revision["sha"] != commit:
-        raise ValueError(f"Could not identify commit {commit}")
-    tree = commit_sha(revision["tree"]["sha"])
-    response = github(f"{repo}/git/trees/{tree}?recursive=1")
-    if response["sha"] != tree or response["truncated"] is not False:
-        raise ValueError(f"Could not read the complete tree at {commit}")
+            decision, evidence = parse_review_record(record, head, url)
+        except ValueError as reason:
+            print(f"PR #{number} will be blocked: {reason}", file=sys.stderr)
+            decision = "INVALID"
+    if STATUS_RECORDS[decision][0] == "success":
+        critical = critical_changes(repo, number, head, target[2], base)
+        if pr_snapshot(repo, number)[:2] != (target, base):
+            raise ValueError(f"PR #{number} changed during status preparation")
+        if decision == "NOT_REQUIRED" and critical:
+            raise ValueError(f"PR #{number} needs a review record")
+        if decision == "GO" and not critical:
+            print(
+                f"PR #{number} will be blocked: this change needs no independent review",
+                file=sys.stderr,
+            )
+            decision = "INVALID"
     return {
-        item["path"]: (item["mode"], commit_sha(item["sha"]))
-        for item in response["tree"]
-        if item["type"] != "tree" and item["path"] in paths
+        "context": VERDICT_CONTEXT,
+        "state": STATUS_RECORDS[decision][0],
+        "description": status_description(number, decision, head),
+        "target_url": evidence,
     }
 
 
-def check(event_name, event, repository, ref, candidate, base):
-    repo = f"repos/{repository}"
-    number, head, branch = event_pr(
-        event_name, event, repository, ref, commit_sha(candidate), commit_sha(base)
+def latest_review_status(repo, number, head, account_id):
+    # GitHub returns commit statuses newest first, including on equal timestamps.
+    pages = github(
+        "--paginate", "--slurp", f"{repo}/commits/{head}/statuses?per_page=100"
     )
-    reviewer_ids, patterns = load_policy(repo, base)
-    paths, files = changed_files(f"{repo}/pulls/{number}", number, head, branch)
+    for page in pages:
+        for status in page:
+            creator = status.get("creator") or {}
+            if status["context"] == VERDICT_CONTEXT and creator.get("id") == account_id:
+                if (
+                    creator.get("type") != "Bot"
+                    or type(status["id"]) is not int
+                    or status["id"] <= 0
+                ):
+                    raise ValueError(
+                        f"PR #{number} has an invalid reviewer App status identity"
+                    )
+                return status
+    raise ValueError(f"PR #{number} at {head} needs a reviewer App status")
+
+
+def status_decision(status, number, head, url):
+    target = status.get("target_url")
+    if not isinstance(target, str) or (
+        target != url and not valid_evidence(target, url)
+    ):
+        raise ValueError(f"Reviewer App status does not belong to PR #{number}")
+    description = status["description"] or ""
+    _, separator, reviewed = description.rpartition(" at ")
+    if not separator or not SHA.fullmatch(reviewed):
+        raise ValueError(f"PR #{number} has a malformed reviewer App status")
+    if reviewed != head:
+        raise ValueError(
+            f"Reviewer App decision on {reviewed} does not name the current head {head}"
+        )
+    for decision, (state, _) in STATUS_RECORDS.items():
+        if description == status_description(number, decision, head):
+            if status.get("state") == state:
+                return decision
+            break
+    raise ValueError(f"PR #{number} has a malformed reviewer App status")
+
+
+def critical_changes(repo, number, head, branch, base):
+    patterns = load_policy(repo, base)
+    paths, files = changed_files(repo, number, head, branch)
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
     }
@@ -877,7 +834,7 @@ def check(event_name, event, repository, ref, candidate, base):
         print(
             "Test changes requiring independent review:",
             ", ".join(sorted(test_paths)),
-            flush=True,
+            file=sys.stderr,
         )
         critical.update(test_paths)
     manifest_paths = package_manifest_review_paths(files, repo)
@@ -885,35 +842,70 @@ def check(event_name, event, repository, ref, candidate, base):
         print(
             "Package manifest changes requiring independent review:",
             ", ".join(sorted(manifest_paths)),
-            flush=True,
+            file=sys.stderr,
         )
         critical.update(manifest_paths)
+    return critical
+
+
+def check(event_name, event, repository, ref, candidate, base):
+    repo = f"repos/{repository}"
+    number, head, branch = event_pr(
+        event_name, event, repository, ref, commit_sha(candidate), commit_sha(base)
+    )
+    critical = critical_changes(repo, number, head, branch, base)
+    print(f"PR #{number} critical review policy base: {base}.", flush=True)
     if not critical:
         print(f"PR #{number} changes no listed critical paths.")
         return
-
-    reviewed = reviewed_commit(repo, number, reviewer_ids)
-    if reviewed != head:
-        head_entries = critical_entries(repo, head, critical)
-        reviewed_entries = critical_entries(repo, reviewed, critical)
-        if head_entries != reviewed_entries:
-            raise ValueError(
-                f"PR #{number} has changed critical paths since the GO on {reviewed}"
-            )
-        raise ValueError(f"PR #{number} GO on {reviewed} does not name the current head {head}")
-    print(f"PR #{number} head {head} is covered by the GO on {reviewed}.")
+    account = os.environ.get(VERDICT_ACCOUNT_VAR, "")
+    status = latest_review_status(repo, number, head, app_account_id(account))
+    decision = status_decision(
+        status,
+        number,
+        head,
+        pr_url(os.environ["GITHUB_SERVER_URL"], repository, number),
+    )
+    if decision != "GO":
+        raise ValueError(
+            f"PR #{number} at {head} has reviewer App decision {decision}; requires GO"
+        )
+    print(f"PR #{number} head {head} has reviewer App decision {decision}.")
 
 
 if __name__ == "__main__":
     try:
-        check(
-            os.environ["GITHUB_EVENT_NAME"],
-            json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()),
-            os.environ["GITHUB_REPOSITORY"],
-            os.environ["GITHUB_REF"],
-            os.environ["GITHUB_SHA"],
-            os.environ["REVIEW_BASE"],
-        )
+        repository = os.environ["GITHUB_REPOSITORY"]
+        if sys.argv[1:2] == ["prepare-status"] and len(sys.argv) in (4, 5):
+            number, head = int(sys.argv[2]), commit_sha(sys.argv[3])
+            if number <= 0:
+                raise ValueError("Expected a positive PR number")
+            record = (
+                Path(sys.argv[4]).read_bytes().decode("utf-8", errors="replace")
+                if len(sys.argv) == 5
+                else None
+            )
+            payload = prepare_status(
+                f"repos/{repository}",
+                number,
+                head,
+                os.environ["GITHUB_SERVER_URL"],
+                record,
+            )
+            print(json.dumps(payload))
+        elif len(sys.argv) == 1:
+            check(
+                os.environ["GITHUB_EVENT_NAME"],
+                json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()),
+                repository,
+                os.environ["GITHUB_REF"],
+                os.environ["GITHUB_SHA"],
+                os.environ["REVIEW_BASE"],
+            )
+        else:
+            raise ValueError(
+                "Usage: critical-review.py [prepare-status PR HEAD [RECORD]]"
+            )
     except (
         KeyError,
         TypeError,

@@ -1195,6 +1195,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      statuses: read
     steps:
       - name: Require the checks for this event
         env:
@@ -1277,6 +1278,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REVIEW_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          REVIEW_VERDICT_APP_ACCOUNT_ID: ${{ vars.REVIEW_VERDICT_APP_ACCOUNT_ID }}
         run: |
           [[ "$REVIEW_BASE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
