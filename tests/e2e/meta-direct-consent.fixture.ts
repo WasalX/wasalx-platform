@@ -110,8 +110,8 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   await dialog.getByRole("button", { name: t("tenant.metaSignup.guidedUnavailable.manual"), exact: true }).click();
   const optional = dialog.getByRole("checkbox", { name: t("tenant.setup.review.metaGroupsAccept") });
   await expect(optional).not.toBeChecked();
-  await dialog.getByLabel(t("tenant.setup.meta.phoneId"), { exact: true }).fill("123456789");
-  await dialog.getByLabel(t("tenant.setup.meta.wabaId"), { exact: true }).fill("987654321");
+  await dialog.getByRole("textbox", { name: t("tenant.setup.meta.phoneId"), exact: true }).fill("123456789");
+  await dialog.getByRole("textbox", { name: t("tenant.setup.meta.wabaId"), exact: true }).fill("987654321");
   await dialog.getByLabel(t("tenant.setup.meta.token")).fill("synthetic-browser-token-not-a-credential");
   await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
   for (const [index, status] of [409, 503].entries()) {
@@ -137,11 +137,16 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
     expect(successfulCreates).toBe(0);
     await expect(dialog.getByRole("button", { name: t("tenant.setup.actions.view"), exact: true })).toHaveCount(0);
     await dialog.getByRole("button", { name: t("tenant.setup.actions.back"), exact: true }).click();
-    await expect(dialog.getByLabel(t("tenant.setup.meta.phoneId"), { exact: true })).toHaveValue("123456789");
-    await expect(dialog.getByLabel(t("tenant.setup.meta.wabaId"), { exact: true })).toHaveValue("987654321");
+    await expect(dialog.getByRole("textbox", { name: t("tenant.setup.meta.phoneId"), exact: true })).toHaveValue("123456789");
+    await expect(dialog.getByRole("textbox", { name: t("tenant.setup.meta.wabaId"), exact: true })).toHaveValue("987654321");
     const token = dialog.getByLabel(t("tenant.setup.meta.token"));
     await expect(token).toHaveValue("");
-    await expect(dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true })).toBeDisabled();
+    // #1494: Continue names the cleared token and moves focus to it instead of staying silently disabled.
+    await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
+    await expect(dialog.locator("#connection-meta-token-error")).toHaveText(t("tenant.setup.fieldErrors.tokenRequired"));
+    await expect(token).toHaveAttribute("aria-describedby", "connection-meta-token-error connection-meta-token-help");
+    await expect(token).toHaveAttribute("aria-invalid", "true");
+    await expect(token).toBeFocused();
     await token.fill("synthetic-browser-token-not-a-credential");
     await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
   }
