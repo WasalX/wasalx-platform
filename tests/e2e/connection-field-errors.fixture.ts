@@ -22,7 +22,7 @@ export function registerConnectionFieldErrorJourneys(
   const t = createTranslator(
     getMessages(locale) as Readonly<Record<string, string>>,
   );
-  const required = t("tenant.setup.required");
+  const required = t("common.forms.required");
 
   async function expectFieldError(
     dialog: Locator,

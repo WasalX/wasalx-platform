@@ -1403,6 +1403,8 @@ export const englishTenantMessages = {
   "tenant.team.errors.schedule": "Invitation could not be scheduled.",
   "tenant.team.errors.email":
     "Invitation could not be scheduled. Check the email address and try again.",
+  "tenant.team.errors.displayName":
+    "Invitation could not be scheduled. Check the display name and try again.",
   "tenant.team.errors.role":
     "Invitation could not be scheduled. Check the workspace role and try again.",
   "tenant.team.errors.update": "Membership could not be updated.",
@@ -1435,6 +1437,13 @@ export const englishTenantMessages = {
   "tenant.team.invite.name": "Display name",
   "tenant.team.invite.role": "Workspace role",
   "tenant.team.invite.expiry": "Expires in days",
+  "tenant.team.invite.fieldErrors.emailRequired": "Enter an email address.",
+  "tenant.team.invite.fieldErrors.emailFormat":
+    "Enter a full email address, like name@example.com.",
+  "tenant.team.invite.fieldErrors.nameControl":
+    "Remove tabs and other control characters from the display name.",
+  "tenant.team.invite.fieldErrors.expiryRange":
+    "Enter a whole number of days from {min} to {max}.",
   "tenant.team.invite.send": "Send invitation",
   "tenant.team.member.eyebrow": "ROLE & ACCESS",
   "tenant.team.member.title": "Manage",
@@ -1551,7 +1560,6 @@ export const englishTenantMessages = {
     "Retrying is safe: WasalX will not create the same connection twice.",
   "tenant.setup.errors.reenterToken":
     "Go back and re-enter the token; WasalX cleared it after the attempt.",
-  "tenant.setup.required": "(required)",
   "tenant.setup.fieldErrors.nameRequired": "Enter a connection name.",
   "tenant.setup.fieldErrors.nameTooLong":
     "Shorten the name to {max} characters or fewer.",
@@ -2912,6 +2920,7 @@ export const englishTenantMessages = {
   "tenant.connection.officialGroups.requirements":
     "Confirm the subject and join-request setting before creating the group.",
   "tenant.connection.officialGroups.subject": "Group subject",
+  "tenant.connection.officialGroups.subjectRequired": "Enter a group subject.",
   "tenant.connection.officialGroups.subjectPlaceholder":
     "Customer support group",
   "tenant.connection.officialGroups.title": "Official WhatsApp groups",

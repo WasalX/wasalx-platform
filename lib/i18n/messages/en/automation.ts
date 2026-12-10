@@ -347,6 +347,7 @@ export const englishAutomationMessages = {
   "bot.assignments.attribution.help":
     "Choose how the assigned agent is identified in messages sent from direct conversations.",
   "bot.assignments.attribution.prefix": "Agent label",
+  "bot.assignments.attribution.prefixRequired": "Enter an agent label.",
   "bot.assignments.attribution.prefixHelp":
     "Shown immediately before the agent's display name.",
   "bot.assignments.attribution.placement": "Placement",
