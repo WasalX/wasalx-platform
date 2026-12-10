@@ -60,6 +60,29 @@ export async function expectFieldEndButton(field: Locator, button: Locator) {
   expect(inner.right <= textStart + 0.5 || inner.left >= textEnd - 0.5, JSON.stringify(geometry)).toBe(true);
 }
 
+// #1514: a tenant-text field and the control around it take the direction the HTML dir="auto" algorithm gives
+// the value (a probe input with the same value is the oracle), and an empty field follows the page direction.
+export async function expectValueDirection(field: Locator) {
+  const directions = await field.evaluate((input) => {
+    const value = (input as HTMLInputElement).value;
+    const probe = document.createElement("input");
+    probe.dir = "auto";
+    probe.value = value;
+    probe.style.display = "none";
+    document.body.append(probe);
+    const expected = value ? getComputedStyle(probe).direction : getComputedStyle(document.documentElement).direction;
+    probe.remove();
+    return {
+      value,
+      expected,
+      field: getComputedStyle(input).direction,
+      control: getComputedStyle(input.parentElement!).direction,
+    };
+  });
+  expect(directions.field, JSON.stringify(directions)).toBe(directions.expected);
+  expect(directions.control, JSON.stringify(directions)).toBe(directions.expected);
+}
+
 // #1514: the 28 px tablet rail pin keeps a centred 44 x 44 hit area inside the 72 px rail that covers no other control.
 export async function expectRailPinHitArea(pin: Locator) {
   await expect(pin).toBeVisible();

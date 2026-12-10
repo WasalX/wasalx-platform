@@ -515,7 +515,7 @@ function RoutingCatalogSelect({
   const query = search ?? selected?.label ?? (value && options.length ? t("tenant.group.routing.unavailableSelection") : "");
   // The clear button sits at the inline end of .routing-combobox-control, so the control takes the direction the
   // browser resolves for the field's dir="auto" value; the field's reserved end padding is then on the button's side.
-  // An empty field inherits the page direction (#1514).
+  // An empty field drops dir="auto" (which Chromium resolves to ltr), so the field and control follow the page (#1514).
   const inputRef = useRef<HTMLInputElement>(null);
   const controlRef = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -554,7 +554,7 @@ function RoutingCatalogSelect({
           aria-describedby={describedBy}
           aria-activedescendant={open && filtered[activeIndex] ? `${listId}-${filtered[activeIndex].value}` : undefined}
           autoComplete="off"
-          dir="auto"
+          dir={query ? "auto" : undefined}
           value={query}
           disabled={disabled}
           placeholder={placeholder}

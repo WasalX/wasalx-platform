@@ -2,7 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import type { Locale } from "../../lib/i18n/locales";
 import { localeMetadata } from "../../lib/i18n/locales";
 import { waitForTenantView } from "./tenant-view-ready";
-import { expectFieldEndButton } from "./ui-regression.fixture";
+import { expectFieldEndButton, expectValueDirection } from "./ui-regression.fixture";
 import { getMessages, type MessageKey } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
@@ -558,6 +558,11 @@ export function registerSliceSixJourneys(
         active: true,
         serviceIdentityCanCreate: true,
       };
+      // #1514: synthetic names whose direction differs from the page's in one locale or the other.
+      const directionGroups = [
+        { id: "35", name: "+966 11 000", active: true, serviceIdentityCanCreate: true },
+        { id: "36", name: "مكتب الليل", active: true, serviceIdentityCanCreate: true },
+      ];
       const calendarWrites: unknown[] = [];
       await page.route("**/api/zammad/routing-catalogs", async (route) => {
         const upstream = await route.fetch();
@@ -566,7 +571,7 @@ export function registerSliceSixJourneys(
           response: upstream,
           json: {
             ...catalog,
-            groups: [...catalog.groups, afterHoursGroup],
+            groups: [...catalog.groups, afterHoursGroup, ...directionGroups],
             calendars: [...catalog.calendars, calendar],
           },
         });
@@ -707,9 +712,26 @@ export function registerSliceSixJourneys(
           exact: true,
         });
         if (testInfo.project.name === "mobile-390") {
-          // #1514: on a touch phone the 44 px clear target stays inside the field and off its text, in both directions.
-          await clearAfterHours.scrollIntoViewIfNeeded();
-          await expectFieldEndButton(afterHoursDestination, clearAfterHours);
+          // #1514: on a touch phone the 44 px clear target stays inside the field and off its text and caret for a Latin,
+          // a digit-only and an Arabic-script value, and while the focused field is empty, on English and Arabic pages.
+          const expectClearTarget = async () => {
+            await clearAfterHours.scrollIntoViewIfNeeded();
+            await expectFieldEndButton(afterHoursDestination, clearAfterHours);
+            await expectValueDirection(afterHoursDestination);
+          };
+          await expect(afterHoursDestination).toHaveValue(afterHoursGroup.name);
+          await expectClearTarget();
+          for (const group of directionGroups) {
+            await afterHoursDestination.fill(group.name);
+            await dialog.getByRole("option").filter({ hasText: group.name }).click();
+            await expect(afterHoursDestination).toHaveValue(group.name);
+            await expectClearTarget();
+          }
+          await afterHoursDestination.focus();
+          await expect(afterHoursDestination).toHaveValue("");
+          await expectClearTarget();
+          await afterHoursAcknowledgement.focus();
+          await expect(afterHoursDestination).toHaveValue(directionGroups.at(-1)!.name);
         }
         await clearAfterHours.click();
         await afterHoursAcknowledgement.fill("");
