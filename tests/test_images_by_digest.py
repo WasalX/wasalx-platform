@@ -16,7 +16,7 @@ import stat
 import sys
 import tarfile
 import tempfile
-from threading import Event, Thread
+from threading import Event, Thread, current_thread
 import traceback
 import textwrap
 import tomllib
@@ -2204,6 +2204,121 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                             self.assertEqual(kind, "wait")
                             self.assertIsNotNone(timeout, "reaping must be bounded")
 
+    def test_cosign_publisher_notices_cannot_block_the_command(self):
+        command = ("cosign", "attest", "--yes", "example.test/image@sha256:" + "1" * 64)
+        wait_for_event = Event.wait
+        for notice, behaviour in (
+            ("Cosign deadline phase", {"exit_after": None}),
+            ("Actions OIDC identity token request failed", {"returncode": 1, "lines": [
+                "identity token request to provider github-actions failed with status 403: fixture body\n",
+            ]}),
+            ("retrying in", {"returncode": 1, "lines": ["HTTP/1.1 503\n"]}),
+        ):
+            now = 100
+            calling_thread = current_thread()
+            stalled, release = Event(), Event()
+            workers = []
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            class StalledStderr(io.StringIO):
+                def write(self, text):
+                    if notice in text:
+                        if current_thread() is calling_thread:
+                            raise AssertionError(f"{notice} can block the publisher thread")
+                        workers.append(current_thread())
+                        stalled.set()
+                        release.wait()
+                    return super().write(text)
+
+            def wait(event, timeout=None):
+                if current_thread() is not calling_thread or timeout is None:
+                    return wait_for_event(event, timeout)
+                stalled.wait()
+                advance(timeout)
+                return False
+
+            with (self.subTest(notice=notice), redirect_stderr(StalledStderr()) as log,
+                  patch.object(Event, "wait", wait), patch("time.monotonic", side_effect=lambda: now),
+                  patch("time.sleep", side_effect=advance) as sleep,
+                  patch.object(subprocess, "Popen", side_effect=lambda args, stdout, stderr: FakeCosign(
+                      args, stdout, advance=advance, **behaviour,
+                  )) as popen):
+                try:
+                    with self.assertRaisesRegex(RuntimeError, "Cosign .*command budget"):
+                        images.registry_output(*command, timeout=28, budget=60, delays=(2,),
+                                               retry_actions_oidc=True, stack_dump_grace=1)
+                    self.assertTrue(stalled.is_set())
+                    self.assertLessEqual(now - 100, 60)
+                    popen.assert_called_once()
+                    sleep.assert_not_called()
+                    self.assertNotIn("fixture body", log.getvalue())
+                finally:
+                    release.set()
+                    for worker in workers:
+                        worker.join()
+
+    def test_cosign_rechecks_retry_budget_after_the_retry_notice(self):
+        command = ("cosign", "attest", "--yes", "example.test/image@sha256:" + "1" * 64)
+        now = 100
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        class SlowRetryNotice(io.StringIO):
+            def write(self, text):
+                if "retrying in" in text:
+                    advance(0.75)
+                return super().write(text)
+
+        with (redirect_stderr(SlowRetryNotice()), patch("time.monotonic", side_effect=lambda: now),
+              patch("time.sleep", side_effect=advance) as sleep,
+              patch.object(subprocess, "Popen", side_effect=lambda args, stdout, stderr: FakeCosign(
+                  args, stdout, advance=advance, exit_after=None,
+              )) as popen):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                images.registry_output(*command, timeout=28, budget=60, delays=(2,), stack_dump_grace=1)
+            popen.assert_called_once()
+            sleep.assert_not_called()
+
+    def test_cosign_retry_launch_overhead_cannot_shorten_its_attempt(self):
+        command = ("cosign", "attest", "--yes", "example.test/image@sha256:" + "1" * 64)
+        for launch_time in (1, 2):
+            now = 100
+            processes = []
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            def start(args, stdout, stderr):
+                if processes:
+                    advance(launch_time)
+                    process = FakeCosign(args, stdout, advance=advance, exit_after=27.2)
+                else:
+                    process = FakeCosign(args, stdout, advance=advance, exit_after=None, quit_exits=True)
+                processes.append(process)
+                return process
+
+            with (self.subTest(launch_time=launch_time), redirect_stderr(io.StringIO()),
+                  patch.object(subprocess, "Popen", side_effect=start),
+                  patch("time.sleep", side_effect=advance) as sleep, patch("time.monotonic", side_effect=lambda: now)):
+                limits = dict(timeout=28, budget=60, delays=(2,), stack_dump_grace=1)
+                if launch_time == 1:
+                    images.registry_output(*command, **limits)
+                    self.assertEqual(processes[1].events, [("wait", 28)])
+                else:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        images.registry_output(*command, **limits)
+                    retry = processes[1]
+                    self.assertEqual(retry.events[0], ("kill", 0), "stop immediately when launch uses the margin")
+                    self.assertEqual(retry.returncode, -signal.SIGKILL)
+                sleep.assert_called_once_with(2)
+                self.assertLessEqual(now - 100, 60)
+
     def test_signing_deadline_names_the_blocked_phase_after_goroutine_stacks(self):
         commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64
         inspection = {"configDigest": "sha256:" + "2" * 64, "addonLicenses": {}}
@@ -2217,7 +2332,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         keys = "Generating ephemeral keys...\n"
         signing = "Signing artifact...\n"
         pushing = f"Pushing signature to: ghcr.io/wasalx/control-api@{digest}\n"
-        before = 'before "Signing artifact" (registry read, identity token or key setup)'
+        before = 'before "Signing artifact" (Sigstore TUF setup, registry read, identity token or key setup)'
         sigstore = 'after "Signing artifact" (Fulcio, TSA or Rekor)'
         registry = 'after "Pushing signature to:" (registry write)'
         attest_write = "after Signing artifact (Sigstore or registry write; attest prints no push marker)"
@@ -2228,6 +2343,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             ("sign", [keys], before, False, None),
             ("sign", [keys, signing], sigstore, False, None),
             ("sign", progress["sign"], registry, False, None),
+            ("attest", [], before, True, None),
             ("attest", [keys], before, True, None),
             ("attest", progress["attest"], attest_write, True, None),
             ("attest", progress["attest"], None, True, 27.2),
