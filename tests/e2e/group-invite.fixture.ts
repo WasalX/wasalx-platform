@@ -64,10 +64,9 @@ export function registerGroupInviteJourneys(
   role: string,
   open: (page: Page, view: string) => Promise<void>,
 ) {
-  if (role === "tenant_owner") return;
   const label = labels[locale];
   const t = createTranslator(getMessages(locale));
-  const writable = role === "tenant_admin";
+  const writable = role === "tenant_admin" || role === "tenant_owner";
   const opener = (page: Page, name: string) =>
     page.getByRole("button", {
       name: t(
@@ -111,6 +110,183 @@ export function registerGroupInviteJourneys(
   });
 
   inviteTest.describe("Managed groups invite links", () => {
+    if (role === "tenant_owner") {
+      // Owner shard 3/3 runs the tablet project in both locales.
+      inviteTest(
+        "owner gets, copies, reconciles and clears a managed group invite",
+        { tag: ["@tablet", "@tablet-only"] },
+        async ({ invitePage: page }) => {
+          inviteTest.setTimeout(30_000);
+          await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
+          const requests = await observeInviteRequests(page);
+          const eligible = { supported: true, eligible: true };
+          // A capability response also needs an authorized HTTP status.
+          await simulateCapability(page, 403, eligible);
+          await installInviteClipboard(page);
+          let currentLink = links[0];
+          let resetKey: string | undefined;
+          const noStore = { "cache-control": "no-store" };
+          await page.route(`**${invitePath}`, (route) =>
+            route.fulfill({
+              json: { inviteLink: currentLink },
+              headers: noStore,
+            }),
+          );
+          await page.route(`**${resetPath}`, async (route) => {
+            const key = route.request().headers()["idempotency-key"];
+            expect(key).toBeTruthy();
+            if (resetKey === undefined) {
+              resetKey = key;
+              currentLink = links[1];
+              // The simulated provider rotated the link and the receipt was lost.
+              return route.abort("failed");
+            }
+            expect(key).toBe(resetKey);
+            return route.fulfill({
+              json: {
+                inviteLink: currentLink,
+                actionId,
+                duplicate: true,
+              },
+              headers: noStore,
+            });
+          });
+          await open(page, "groups");
+          await expect(page.locator("html")).toHaveAttribute(
+            "dir",
+            localeMetadata[locale].direction,
+          );
+          const groupDrawer = drawer(page);
+          const openGroup = opener(page, group.name);
+          const closeGroup = groupDrawer.getByRole("button", {
+            name: t("tenant.group.configuration.closeLabel"),
+          });
+          const denied = page.waitForResponse(
+            (response) => new URL(response.url()).pathname === capabilityPath,
+          );
+          await openGroup.click();
+          const capability = await denied;
+          expect(capability.status()).toBe(403);
+          expect(await capability.finished()).toBeNull();
+          expect(
+            await capability.request().headerValue("x-wasalx-shell-role"),
+          ).toBe("tenant_owner");
+          await expect(
+            groupDrawer.locator("form.group-config-fields"),
+          ).toBeVisible();
+          const invite = section(page);
+          await expect(invite).toHaveCount(0);
+          expect(requests).toEqual([]);
+          await closeGroup.click();
+          await expect(groupDrawer).toHaveCount(0);
+
+          await simulateCapability(page, 200, eligible);
+          await openGroup.click();
+          const obtain = action(invite, label.get);
+          await expect(obtain).toBeEnabled();
+          expect(requests).toEqual([]);
+          await obtain.click();
+          await expect(action(invite, label.copy)).toBeEnabled();
+          expect(requests).toEqual(["GET"]);
+          expect(await containsInviteInDrawer(groupDrawer)).toBe(false);
+          await expectNoInviteLeak(page);
+          await copyInviteManuallyAndWithClipboard(page, groupDrawer, label);
+
+          const reset = action(invite, label.reset);
+          const confirmation = page.getByRole("alertdialog", {
+            name: label.confirmation,
+            exact: true,
+          });
+          await reset.click();
+          await expect(
+            confirmation.getByText(label.confirmBody, { exact: true }),
+          ).toBeVisible();
+          await action(confirmation, label.keep).click();
+          await expect(confirmation).toHaveCount(0);
+          await expect(reset).toBeFocused();
+          await expectManualLink(invite, label.value, links[0]);
+          expect(requests).toEqual(["GET"]);
+
+          await reset.click();
+          await action(confirmation, label.replace).click();
+          await expect
+            .poll(() => hasInviteAnnouncement(invite, label.unconfirmed))
+            .toBe(true);
+          const retry = action(invite, label.retry);
+          await expect(retry).toBeEnabled();
+          await page.clock.fastForward(30_000);
+          expect(requests).toEqual(["GET", "RESET"]);
+          expect(await containsInviteInDrawer(groupDrawer)).toBe(false);
+          await retry.click();
+          const reconciliation = page.getByRole("alertdialog", {
+            name: label.retryConfirmation,
+            exact: true,
+          });
+          await action(reconciliation, label.retry).click();
+          await expect
+            .poll(() => hasInviteAnnouncement(invite, label.replaced))
+            .toBe(true);
+          await expect(retry).toHaveCount(0);
+          expect(requests).toEqual(["GET", "RESET", "RESET"]);
+          expect(await containsInviteInDrawer(groupDrawer)).toBe(false);
+          const show = action(invite, label.show);
+          await show.click();
+          await expectManualLink(invite, label.value, links[1]);
+
+          // Read the provider's current link again through a fresh drawer.
+          await closeGroup.click();
+          await expect(groupDrawer).toHaveCount(0);
+          await openGroup.click();
+          await obtain.click();
+          await show.click();
+          await expectManualLink(invite, label.value, links[1]);
+          expect(await containsInviteInDrawer(groupDrawer, [links[0]])).toBe(
+            false,
+          );
+          await expectNoInviteLeak(page);
+
+          // Invite recipients open the provider links outside the portal.
+          const recipient = await page.context().newPage();
+          try {
+            await recipient.route(
+              (url) => links.includes(url.href),
+              (route) =>
+                route.fulfill({
+                  status: route.request().url() === currentLink ? 200 : 410,
+                  headers: noStore,
+                  body: "",
+                }),
+            );
+            expect((await recipient.goto(links[0]))?.status()).toBe(410);
+            expect((await recipient.goto(links[1]))?.status()).toBe(200);
+          } finally {
+            await recipient.close();
+          }
+
+          // A simulated protected read expires the session while the link is visible.
+          await simulateCapability(page, 401, { error: "Session expired" });
+          expect(
+            await page.evaluate(
+              async (path) => (await fetch(path)).status,
+              capabilityPath,
+            ),
+          ).toBe(401);
+          await expect(
+            page.getByRole("heading", {
+              name: t("tenant.session.expiredTitle"),
+            }),
+          ).toBeVisible();
+          await expect(groupDrawer).toHaveCount(0);
+          expect(await containsInviteInDrawer(page.locator("body"))).toBe(
+            false,
+          );
+          await expectNoInviteLeak(page);
+          expect(requests).toEqual(["GET", "RESET", "RESET", "GET"]);
+        },
+      );
+      return;
+    }
+
     if (!writable) {
       inviteTest(
         "read-only roles get no invite controls even if the provider is eligible",
@@ -222,24 +398,7 @@ export function registerGroupInviteJourneys(
             headers: { "cache-control": "no-store" },
           }),
         );
-        await page.addInitScript(
-          ({ first }) => {
-            const clipboard = { accepted: false, attempted: 0, matched: 0 };
-            Object.assign(window, { inviteClipboardFixture: clipboard });
-            Object.defineProperty(navigator.clipboard, "writeText", {
-              value: async (value: string) => {
-                clipboard.attempted++;
-                if (value === first) clipboard.matched++;
-                if (!clipboard.accepted)
-                  throw new DOMException(
-                    "Clipboard unavailable",
-                    "NotAllowedError",
-                  );
-              },
-            });
-          },
-          { first: links[0] },
-        );
+        await installInviteClipboard(page);
 
         await open(page, "groups");
         await opener(page, group.name).click();
@@ -258,7 +417,6 @@ export function registerGroupInviteJourneys(
         }
         await obtain.click();
         const copy = action(invite, label.copy);
-        const show = action(invite, label.show);
         await expect(copy).toBeEnabled();
         expect(requests).toEqual(["GET"]);
         expect(await containsInviteInDrawer(drawer(page))).toBe(false);
@@ -301,42 +459,7 @@ export function registerGroupInviteJourneys(
             ),
           ).toBe(true);
         }
-        await copy.click();
-        await expect
-          .poll(() => hasInviteAnnouncement(invite, label.manual))
-          .toBe(true);
-        expect(await hasInviteAnnouncement(invite, label.copied)).toBe(false);
-        expect(await containsInviteInDrawer(drawer(page))).toBe(false);
-        expect(await invite.getByRole("textbox").count()).toBe(0);
-        expect((await show.getAttribute("aria-expanded")) === "false").toBe(
-          true,
-        );
-        await show.click();
-        await expectManualLink(invite, label.value, links[0]);
-        await page.evaluate(() => {
-          (
-            window as Window & {
-              inviteClipboardFixture?: { accepted: boolean };
-            }
-          ).inviteClipboardFixture!.accepted = true;
-        });
-        await copy.click();
-        await expect
-          .poll(() => hasInviteAnnouncement(invite, label.copied))
-          .toBe(true);
-        expect(
-          await page.evaluate(
-            () =>
-              (
-                window as Window & {
-                  inviteClipboardFixture?: {
-                    attempted: number;
-                    matched: number;
-                  };
-                }
-              ).inviteClipboardFixture,
-          ),
-        ).toMatchObject({ attempted: 2, matched: 2 });
+        await copyInviteManuallyAndWithClipboard(page, drawer(page), label);
         await expectNoInviteLeak(page);
 
         await drawer(page)
@@ -670,7 +793,7 @@ async function simulateCapability(
   );
 }
 
-async function containsInviteInDrawer(drawer: Locator) {
+async function containsInviteInDrawer(drawer: Locator, candidates = links) {
   return drawer.evaluate(
     (node, values) =>
       values.some(
@@ -680,8 +803,64 @@ async function containsInviteInDrawer(drawer: Locator) {
             (element as HTMLInputElement).value.includes(value),
           ),
       ),
-    links,
+    candidates,
   );
+}
+
+type InviteClipboard = {
+  accepted: boolean;
+  attempted: number;
+  matched: number;
+};
+type InviteClipboardWindow = Window & {
+  inviteClipboardFixture: InviteClipboard;
+};
+
+async function installInviteClipboard(page: Page) {
+  await page.addInitScript((first) => {
+    const clipboard = { accepted: false, attempted: 0, matched: 0 };
+    Object.assign(window, { inviteClipboardFixture: clipboard });
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      value: async (value: string) => {
+        clipboard.attempted++;
+        if (value === first) clipboard.matched++;
+        if (!clipboard.accepted)
+          throw new DOMException("Clipboard unavailable", "NotAllowedError");
+      },
+    });
+  }, links[0]);
+}
+
+async function copyInviteManuallyAndWithClipboard(
+  page: Page,
+  drawer: Locator,
+  label: (typeof labels)[Locale],
+) {
+  const invite = drawer.getByRole("region", { name: label.title, exact: true });
+  const copy = invite.getByRole("button", { name: label.copy, exact: true });
+  const show = invite.getByRole("button", { name: label.show, exact: true });
+  await copy.click();
+  await expect
+    .poll(() => hasInviteAnnouncement(invite, label.manual))
+    .toBe(true);
+  expect(await hasInviteAnnouncement(invite, label.copied)).toBe(false);
+  expect(await containsInviteInDrawer(drawer)).toBe(false);
+  expect(await invite.getByRole("textbox").count()).toBe(0);
+  expect((await show.getAttribute("aria-expanded")) === "false").toBe(true);
+  await show.click();
+  await expectManualLink(invite, label.value, links[0]);
+  await page.evaluate(() => {
+    (window as InviteClipboardWindow).inviteClipboardFixture.accepted = true;
+  });
+  await copy.click();
+  await expect
+    .poll(() => hasInviteAnnouncement(invite, label.copied))
+    .toBe(true);
+  expect(
+    await page.evaluate(
+      () => (window as InviteClipboardWindow).inviteClipboardFixture,
+    ),
+  ).toMatchObject({ attempted: 2, matched: 2 });
 }
 
 async function expectManualLink(

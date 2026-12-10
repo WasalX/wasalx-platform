@@ -106,4 +106,6 @@ The connection-scoped Meta read and reset under `/api/connections/{connectionId}
 
 Both surfaces recheck eligibility before returning a link. Successful reads and reset replays record the same audit event without the link. Portal responses use `Cache-Control: private, no-store`. Changing the UUID letter case keeps the same reset receipt. Meta invalidates old links on confirmed rotation. If the reset outcome is uncertain, reconcile with the same key and read the current link again. Keep bearer links in transient UI state and out of logs, storage and evidence.
 
+The owner browser journey runs in English and Arabic on the 820 px project. It checks capability denial, concealed obtain, manual and successful copy, reset cancellation, same-key reconciliation after a lost receipt, replacement and old-link rejection by the simulated provider, and clearing the link when the session expires. [Group invite browser journeys](../tests/e2e/group-invite.fixture.ts)
+
 The [signed portal integration test](../tests/multitenant-e2e.test.mjs) uses a disposable provider stub. [Meta Groups API reference](https://developers.facebook.com/documentation/business-messaging/whatsapp/groups/reference#get-and-reset-group-invite-link)
