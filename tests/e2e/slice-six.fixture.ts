@@ -727,7 +727,9 @@ export function registerSliceSixJourneys(
             await expect(afterHoursDestination).toHaveValue(group.name);
             await expectClearTarget();
           }
-          await afterHoursDestination.focus();
+          // Choosing an option leaves the field focused, so empty it the way a person clearing the text would.
+          await afterHoursDestination.fill("");
+          await expect(afterHoursDestination).toBeFocused();
           await expect(afterHoursDestination).toHaveValue("");
           await expectClearTarget();
           await afterHoursAcknowledgement.focus();

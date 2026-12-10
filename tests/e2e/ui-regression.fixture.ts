@@ -69,7 +69,7 @@ export async function expectValueDirection(field: Locator) {
     probe.dir = "auto";
     probe.value = value;
     probe.style.display = "none";
-    document.body.append(probe);
+    document.body.appendChild(probe);
     const expected = value ? getComputedStyle(probe).direction : getComputedStyle(document.documentElement).direction;
     probe.remove();
     return {
