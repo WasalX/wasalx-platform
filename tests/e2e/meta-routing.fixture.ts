@@ -9,7 +9,7 @@ import type {
   MetaCustomerPolicyView,
   MetaTransitionPreviewPage,
 } from "../../lib/control-plane-data";
-import { captureViewport } from "./viewport-capture";
+import { captureViewport, pauseVisibleRefreshForCaptures, setCaptureDocumentVisibility } from "./viewport-capture";
 
 const denials = new WeakMap<Page, { url: string; status: number }[]>();
 
@@ -61,6 +61,7 @@ export async function installMetaRoutingCaptureReads(
   connectionId: string,
   messages: Readonly<Record<string, string>>,
 ) {
+  await pauseVisibleRefreshForCaptures(page);
   const ready = await installMetaPaymentCaptureReads(page, connectionId, messages);
   const policy: MetaCustomerPolicyView = {
     enrolled: false,
@@ -79,9 +80,13 @@ export async function installMetaRoutingCaptureReads(
   return [
     ...ready,
     metaPaymentPolicyResult(page, connectionId, messages["tenant.connection.paymentPolicy.legacy"]),
-    page.locator(`section[aria-labelledby="account-preview-${connectionId}"]`)
-      .getByText(messages["tenant.connection.accountPreview.enrollFirst"], { exact: true }),
+    metaPreviewEnrollmentPrompt(page, connectionId, messages),
   ];
+}
+
+function metaPreviewEnrollmentPrompt(page: Page, connectionId: string, messages: Readonly<Record<string, string>>) {
+  return page.locator(`section[aria-labelledby="account-preview-${connectionId}"]`)
+    .getByText(messages["tenant.connection.accountPreview.enrollFirst"], { exact: true });
 }
 
 async function mockMetaRead(page: Page, connectionId: string, endpoint: string, json: unknown) {
@@ -187,7 +192,34 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
   await expect(section.getByText(formatList([t("role.escalation"), t("role.marketing")], locale), { exact: true })).toBeVisible();
   await expect(section.getByText(t("revoked"), { exact: true })).toBeVisible();
   await expect(section.getByText(t("mode.SIMULATED"), { exact: true })).toBeVisible();
+  // A focus refresh after the first result can still replace the enrollment
+  // prompt. Exercise the loading state with the response held, then park the
+  // refresh scheduler again before framing the routing declaration.
+  const enrollment = metaPreviewEnrollmentPrompt(page, connectionId, messages);
+  await expect(enrollment).toBeVisible();
+  const previewRefresh = Promise.withResolvers<void>();
+  let previewRefreshes = 0;
+  await page.route(`**/api/connections/${connectionId}/meta/account-transitions`, async route => {
+    previewRefreshes++;
+    await previewRefresh.promise;
+    await route.fallback();
+  });
+  await page.evaluate(setCaptureDocumentVisibility, "visible");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  try {
+    await expect.poll(() => previewRefreshes).toBe(1);
+    await expect(enrollment).toBeHidden();
+    await page.evaluate(setCaptureDocumentVisibility, "hidden");
+  } finally {
+    previewRefresh.resolve();
+  }
+  await expect(enrollment).toBeVisible();
+  await page.evaluate(() => new Promise<void>(resolve => {
+    window.dispatchEvent(new Event("focus"));
+    window.requestAnimationFrame(() => resolve());
+  }));
   await testInfo.attach("routing-declaration", { body: await captureViewport(page, section.getByText(t("revoked"), { exact: true }), [section.getByText(t("mode.SIMULATED"), { exact: true })], { ready }), contentType: "image/png" });
+  expect(previewRefreshes, "focus must leave the preview unchanged through capture").toBe(1);
   async function open() {
     await page.goto("/app?view=automation");
     await expect(page.locator('[data-application-ready="true"]')).toBeVisible();

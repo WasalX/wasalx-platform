@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 import ts from "typescript";
 import { captureViewport } from "./e2e/viewport-capture.ts";
+import { captureSavedAccessViewport } from "./e2e/meta-saved-activation-capture.ts";
 
 test("viewport capture waits for a late panel result before measuring or scrolling", async () => {
   const response = Promise.withResolvers();
@@ -40,6 +41,44 @@ test("viewport capture waits for a late panel result before measuring or scrolli
   assert.equal(firstStep, "wait for panel");
   assert.deepEqual(steps, ["panel rendered", "scroll", "screenshot"]);
 });
+
+for (const visit of ["initial", "reopened"]) {
+  test(`saved-access ${visit} capture requires routing before the first layout read`, async () => {
+    const response = Promise.withResolvers();
+    let rendered = false;
+    let measured = false;
+    const page = {
+      evaluate: async () => true,
+      screenshot: async () => Buffer.from(visit),
+    };
+    const result = {
+      _apiName: "Locator",
+      _expect: async () => {
+        await response.promise;
+        rendered = true;
+        return { matches: true };
+      },
+      isVisible: async () => rendered,
+    };
+    const subject = {
+      _apiName: "Locator",
+      _expect: async () => ({ matches: true }),
+      page: () => page,
+      boundingBox: async () => {
+        assert.equal(rendered, true, `${visit} measured before routing rendered`);
+        measured = true;
+        return { x: 0, y: 0, width: 20, height: 20 };
+      },
+      scrollIntoViewIfNeeded: async () => assert.equal(rendered, true),
+    };
+    const frame = await captureSavedAccessViewport(page, subject, [], {
+      result,
+      release: response.resolve,
+    });
+    assert.equal(measured, true);
+    assert.equal(frame.toString(), visit);
+  });
+}
 
 function member(node) {
   if (ts.isPropertyAccessExpression(node)) return node.name.text;

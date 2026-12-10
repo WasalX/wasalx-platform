@@ -15,7 +15,7 @@ import {
   waitForConnectionsDataServices,
   waitForTenantView,
 } from "./tenant-view-ready";
-import { captureViewport } from "./viewport-capture";
+import { captureViewport, pauseVisibleRefreshForCaptures } from "./viewport-capture";
 
 const account = "31000000-0000-4000-8000-000000000001";
 const statement: MetaCostStatementSummary = {
@@ -49,6 +49,7 @@ export function registerMetaCostCaptures(
   for (const theme of ["dark", "light"] as const) {
     test(`${metaCostCaptureTitle} in ${theme}`, async ({ page }, testInfo) => {
       await page.clock.setFixedTime(new Date("2026-10-15T12:00:00.000Z"));
+      await pauseVisibleRefreshForCaptures(page);
       // Exercise the ordering where Meta costs renders before the lazy panel above it.
       const dataServicesChunk = Promise.withResolvers<void>();
       let dataServicesChunkHeld = false;

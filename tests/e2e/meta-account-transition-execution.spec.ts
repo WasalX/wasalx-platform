@@ -2,7 +2,7 @@ import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser
 import {installMetaPaymentCaptureReads,installMetaRoutingReadFixture,metaPaymentPolicyResult} from "./meta-routing.fixture";
 import {createHash} from 'node:crypto';
 import {expect,test,type Page,type Route} from '@playwright/test';
-import {captureViewport} from './viewport-capture';
+import {captureViewport,pauseVisibleRefreshForCaptures} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import type {MetaTransitionExecutionAction,MetaTransitionExecutionView,MetaTransitionPreviewPage,MetaTransitionPreviewView} from '../../packages/core/src/meta-account-transition-contract';
@@ -107,6 +107,7 @@ async function fixture(page:Page){
 }
 
 test('Account change uses four deliberate actions and recovers the exact saved operation without replay',async({page},testInfo)=>{
+  await pauseVisibleRefreshForCaptures(page);
   const f=await fixture(page);
   await page.goto(`/app?view=connections&connection=${connection}`);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
   await expect(section(page).getByRole('heading',{name:copy('execution.title'),exact:true})).toBeVisible();
@@ -181,6 +182,7 @@ test('Account change holds malformed or uncorrelated results and clears inaccess
 });
 
 test('Managed account change requires acceptance of the exact target terms before confirmation',async({page},testInfo)=>{
+  await pauseVisibleRefreshForCaptures(page);
   test.skip(!['tenant_owner','tenant_admin'].includes(role()));
   const f=await fixture(page),documentText='Terms for the reviewed target account.\nشروط الحساب المستهدف. <approval is text>';
   f.set({...f.get(),requestedMode:'WASALX_MANAGED',execution:{...f.get().execution!,requestedMode:'WASALX_MANAGED',terms:null}});
@@ -346,6 +348,7 @@ if (role() === 'tenant_owner') {
 
 
 test('Reserved account change cancellation follows current execution authority without provider work',async({page},testInfo)=>{
+  await pauseVisibleRefreshForCaptures(page);
   const f=await fixture(page);
   f.set({...f.get(),revision:6,canRefresh:false,canCancel:false,execution:{...execution(),revision:6,state:'RESERVED',
     actions:{initiate:false,complete:false,observe:false,reconcile:false,cancel:true},history:[],pendingAction:null}});
@@ -372,6 +375,7 @@ test('Reserved account change cancellation follows current execution authority w
 });
 
 test('Reconciled account history allows a new preview only with current preparation and settled intent',async({page},testInfo)=>{
+  await pauseVisibleRefreshForCaptures(page);
   const f=await fixture(page),history:MetaTransitionExecutionView['history']=[
     {stage:'INITIATE',outcome:'SUCCEEDED',attemptedAt:new Date(Date.now()-120_000).toISOString()},
     {stage:'COMPLETE',outcome:'SUCCEEDED',attemptedAt:new Date(Date.now()-60_000).toISOString()}];
@@ -462,6 +466,7 @@ async function readbackFixture(page:Page,f:Awaited<ReturnType<typeof fixture>>){
 // Root selects these finite contexts using the existing application config.
 test('Account recovery renews exact source read access without replaying or approving migration',async({page},testInfo)=>{
   await page.clock.install();
+  await pauseVisibleRefreshForCaptures(page);
   const f=await fixture(page),r=await readbackFixture(page,f);
   const messages=(locale()==='ar'?arabicTenantMessages:englishTenantMessages) as Record<string,string>;
   const text=(key:string)=>messages[`tenant.metaSignup.${key}`]!;

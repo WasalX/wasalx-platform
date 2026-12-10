@@ -1,6 +1,6 @@
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import {expect,test,type Route,type Download} from '@playwright/test';
-import {captureViewport} from './viewport-capture';
+import {captureViewport,pauseVisibleRefreshForCaptures} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import { waitForConnectionsDataServices, waitForTenantView } from "./tenant-view-ready";
@@ -22,20 +22,30 @@ async function downloadText(download:Download){const stream=await download.creat
 // Real publication, calculation, CSV controller and role enforcement have
 // separate API/actual-stack oracles; this is never financial/live authority.
 test('published statement history preserves exact amounts, unknown quantity and stale-account fences',async({page},testInfo)=>{
+ await page.clock.setFixedTime(new Date('2026-10-15T12:00:00.000Z'));
+ await pauseVisibleRefreshForCaptures(page);
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
  let statementReads=0,oldRoute:Route|undefined,holdOld=false,initial:Route|undefined,detailRoute:Route|undefined,delayDetail=false;
+ const earlierStart='2026-09-01T00:00';
+ const earlierPeriod={...statement,id:'31000000-0000-4000-8000-000000000007',periodFrom:`${earlierStart}:00.000Z`,periodTo:statement.periodFrom,amount:'91.23'};
+ const periodUsage='45.67';
+ let earlierHistory:Route|undefined;
  let usageModule:Route|undefined;
  await page.route(/\/MetaCostUsage-[^/]+\.js$/,route=>{usageModule=route;});
  await page.route('**/api/meta-costs/**',async route=>{
   const url=new URL(route.request().url());
+  const accountId=url.searchParams.get('accountId'),from=url.searchParams.get('from'),to=url.searchParams.get('to');
+  const changedPeriod=accountId===accountA&&from===earlierPeriod.periodFrom&&to===statement.periodTo;
   if(url.pathname.endsWith('/accounts'))return route.fulfill({json:[{id:accountA,names:['Customer service']},{id:accountB,names:['Other account']}]});
   if(url.pathname.endsWith('/statement-export'))return route.fulfill({contentType:'text/csv; charset=utf-8',body:csv});
   if(url.pathname.endsWith(`/statements/${id}`)){if(delayDetail){detailRoute=route;return;}return route.fulfill({json:{id,statement:publication}});}
   if(url.pathname.endsWith('/statements')){
    statementReads++;if(url.searchParams.get('accountId')===accountB){if(holdOld){oldRoute=route;return;}return route.fulfill({json:[]});}
+   if(changedPeriod){earlierHistory=route;return;}
    if(!initial&&statementReads===1){initial=route;return;}return route.fulfill({json:[statement]});
   }
-  return route.fulfill({json:{complete:true,selectedCount:0,selectedSha256:'b'.repeat(64),accountId:url.searchParams.get('accountId'),from:statement.periodFrom,to:statement.periodTo,rows:[],totals:[],coverage:[]}});
+  const totals=changedPeriod?[{purpose:'UPSTREAM_REFERENCE',evidenceMode:'SIMULATED',currency:'USD',minorUnits:2,rounding:'LINE',tariffVersionId:'synthetic-tariff',periodFrom:from,periodTo:to,quantity:1,unroundedAmount:periodUsage,amount:periodUsage,partialPeriod:false}]:[];
+  return route.fulfill({json:{complete:true,selectedCount:totals.length,selectedSha256:'b'.repeat(64),accountId,from,to,rows:[],totals,coverage:[]}});
  });
  await page.goto('/app?view=connections');
  const workspace = await waitForTenantView(page, "connections");
@@ -93,11 +103,20 @@ test('published statement history preserves exact amounts, unknown quantity and 
  await accounts.selectOption(accountA);await expect(panel.getByText('USD '+statement.amount,{exact:true})).toBeVisible();
  await oldRoute!.fulfill({json:[]});await expect(panel.getByText('USD '+statement.amount,{exact:true})).toBeVisible();
  delayDetail=false;
- await disclosure.getByLabel(t('cost.from'),{exact:true}).fill('2026-09-01T00:00');await expect(panel.getByRole('region',{name:t('cost.statement.details'),exact:true})).toHaveCount(0);
+ await panel.getByRole('button',{name:t('cost.statement.details'),exact:true}).click();
+ await expect(detail.getByText('USD '+publication.estimatedAmount,{exact:true})).toBeVisible();
+ await disclosure.getByLabel(t('cost.from'),{exact:true}).fill(earlierStart);
+ await expect(disclosure.getByText('USD '+periodUsage,{exact:true})).toBeVisible();
+ await expect.poll(()=>Boolean(earlierHistory)).toBe(true);
+ await expect(panel.getByRole('status')).toContainText(t('cost.loading'));
+ await earlierHistory!.fulfill({json:[earlierPeriod,statement]});
+ const periodRow=panel.getByRole('row').filter({hasText:'USD '+earlierPeriod.amount});
+ await expect(periodRow).toBeVisible();
+ await expect(panel.getByRole('region',{name:t('cost.statement.details'),exact:true})).toHaveCount(0);
  expect(errors).toEqual([]);
  await expect(disclosure).toHaveJSProperty("open", true);
  expect((await (await axeOnReady(page, "#main-content details[open]")).analyze()).violations).toEqual([]);
- await testInfo.attach(`statement-history-${locale}-${testInfo.project.name}`,{body:await captureViewport(page,panel),contentType:'image/png'});
+ await testInfo.attach(`statement-history-${locale}-${testInfo.project.name}`,{body:await captureViewport(page,periodRow,[panel],{ready:[periodRow]}),contentType:'image/png'});
 });
 
 // Failure paths run for both cost roles outside the owner shard budget (#527).
