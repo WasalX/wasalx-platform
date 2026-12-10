@@ -78,3 +78,12 @@ export function languageTag(locale: Locale) {
 export function textDirection(locale: Locale) {
   return localeMetadata[locale].direction;
 }
+
+const rightToLeftLetter = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/u;
+
+/** The direction `dir="auto"` gives tenant-written text: that of its first letter, or undefined when it has none. */
+export function firstStrongDirection(text: string): "ltr" | "rtl" | undefined {
+  const letter = /\p{L}/u.exec(text)?.[0];
+  if (letter === undefined) return undefined;
+  return rightToLeftLetter.test(letter) ? "rtl" : "ltr";
+}

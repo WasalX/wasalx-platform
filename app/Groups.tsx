@@ -4,6 +4,7 @@ import { InlineConfirmation, ModalDialog } from "./ModalDialog";
 import { GroupInvite } from "./GroupInvite";
 import { useI18n, useRelativeClock } from "./I18nProvider";
 import { formatNumber, formatRelativeTime } from "../lib/i18n/format.ts";
+import { firstStrongDirection } from "../lib/i18n/locales.ts";
 import { operatorFailureMessage, operatorLocalFailure, createLatestRequestFence } from "../lib/operator-ui.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { isAbortError } from "../lib/bot-conversations";
@@ -530,6 +531,7 @@ function RoutingCatalogSelect({
     <div className="routing-catalog-field">
       <label htmlFor={id}><span>{fieldLabel}{optional ? <> <small>{t("tenant.group.routing.optional")}</small></> : null}</span></label>
       <div className="routing-combobox">
+        <span className="routing-combobox-control" dir={firstStrongDirection(query)}>
         <input
           id={id}
           role="combobox"
@@ -540,7 +542,6 @@ function RoutingCatalogSelect({
           aria-describedby={describedBy}
           aria-activedescendant={open && filtered[activeIndex] ? `${listId}-${filtered[activeIndex].value}` : undefined}
           autoComplete="off"
-          dir="auto"
           value={query}
           disabled={disabled}
           placeholder={placeholder}
@@ -555,6 +556,7 @@ function RoutingCatalogSelect({
           }}
         />
         {optional && value && !disabled ? <button type="button" className="routing-combobox-clear" onClick={() => onChange("")} aria-label={t("tenant.group.routing.clear", { field: fieldLabel })}>×</button> : null}
+        </span>
         {open && !disabled ? (
           <div id={listId} className="routing-combobox-options" role="listbox" aria-label={t("tenant.group.routing.options", { field: fieldLabel })}>
             {filtered.length ? filtered.map((option, index) => (
