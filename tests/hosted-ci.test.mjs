@@ -27,6 +27,9 @@ import { fixtureImage } from "./support/ci-fixture-image.mjs";
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const read = file => readFile(join(repository, file), "utf8");
 const cosignAction = "./.github/actions/cosign";
+const pullRequest = "github.event_name == 'pull_request'";
+const branchDispatch = "(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')";
+const calledBranchDispatch = "(github.workflow == 'ci' && " + branchDispatch + ")";
 const fullDispatch = "(github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)";
 const ciDiffEvents = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
 const tier3Events = "github.event_name == 'schedule' || " + fullDispatch;
@@ -47,7 +50,7 @@ const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
 
-test("PR runner slots bound each group's queue and isolate non-PR runs", async () => {
+test("PRs and branch CI dispatches share at most 25 runner slots", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const ci = parse(await read(directory + "/ci.yml")).jobs;
@@ -55,9 +58,14 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   const coreOrder = [0, 4, 2, 5, 1];
   assert.equal(coreOrder.length, ci.checks.strategy.matrix.include.length);
   const appSlots = order => order.map(slot => "app-" + slot);
-  const index = "format('wasalx-pr-app-{0}', fromJSON('" + JSON.stringify(coreOrder) + "')[strategy.job-index])";
+  const matrixRoute = (order, overflow) => "format('wasalx-pr-app-{0}', fromJSON('" + JSON.stringify(order)
+    + "')[strategy.job-index]" + (overflow ? " || " + overflow : "") + ")";
+  const runGroup = (job, prefix) => "format('" + prefix + "-" + (job.strategy
+    ? "{0}-{1}', github.run_id, strategy.job-index)" : "{0}', github.run_id)");
+  const routeGroup = (condition, slot, fallback) => "${{ " + condition + " && " + slot + " || " + fallback + " }}";
+  const prOrDispatch = "(" + pullRequest + " || " + branchDispatch + ")";
   const queues = new Map(Object.entries({
-    "ci.yml:checks": [appSlots(coreOrder), "core-checks", index],
+    "ci.yml:checks": [appSlots(coreOrder), "core-checks", matrixRoute(coreOrder)],
     "ci.yml:changes": [["control"], "changes"],
     "ci.yml:workflow-lint": [["app-3"], "workflow-lint"],
     "ci.yml:portal-http": [["app-6"]],
@@ -70,17 +78,23 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "privacy.yml:privacy-scan": [["app-9"]],
   }));
   const fullSuiteQueues = new Map(Object.entries({
-    "ci.yml:integration": "postgres",
-    "ci.yml:integration-coverage": "integration-coverage",
-    "ci.yml:portal-browser-build": "portal-browser-build",
-    "ci.yml:portal-integration": "portal-integration",
-    "ci.yml:platform-operator-e2e": "platform-operator-e2e",
-    "ci.yml:storybook": "storybook",
-    "ci.yml:keycloak-identity": "keycloak-identity",
-    "zammad-compatibility.yml:compatibility": "zammad-compatibility",
-    "zammad-compatibility.yml:source-checks": "zammad-source-checks",
-    "zammad-compatibility.yml:database-upgrade": "zammad-upgrade",
+    "ci.yml:integration": [[7, 10, 11, 12], "postgres"],
+    "ci.yml:integration-coverage": [[7], "integration-coverage"],
+    "ci.yml:portal-browser-build": [[14], "portal-browser-build"],
+    "ci.yml:portal-integration": [[14, 15], "portal-integration"],
+    "ci.yml:application-e2e": [[13, 14, 15, 16, 17, 18, 19, 20, 21, 7, 10, 11, 12, 19], "application-e2e"],
+    "ci.yml:platform-operator-e2e": [[16, 17], "platform-operator-e2e"],
+    "ci.yml:storybook": [[13], "storybook"],
+    "ci.yml:keycloak-identity": [[18], "keycloak-identity"],
+    "ci.yml:images": [[14, 15, 16, 17, 18, 19, 20, 21], "images", 21],
+    "ci.yml:installer-portal": [[13], "installer-portal"],
+    "ci.yml:code-scanning-gate": [[13], "code-scanning-gate"],
+    "codeql.yml:analyze": [[7, 10, 11, 12, 13], "codeql"],
+    "zammad-compatibility.yml:compatibility": [[20, 21], "zammad-compatibility"],
+    "zammad-compatibility.yml:source-checks": [[18], "zammad-source-checks"],
+    "zammad-compatibility.yml:database-upgrade": [[18], "zammad-upgrade"],
   }));
+  const dispatchSlots = new Set();
   const slotUsers = new Map();
   const jobDependencies = new Map();
   for (const file of files) {
@@ -92,9 +106,16 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       else assert(job["runs-on"], name + " must run on a runner or call a reusable workflow");
       if (locks.has(name)) continue;
       if (fullSuiteQueues.has(name)) {
-        const suffix = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
-        const group = "${{ format('non-pr-" + fullSuiteQueues.get(name) + "-" + suffix + ") }}";
-        assert.deepEqual(job.concurrency, { group, queue: "max" }, name);
+        const [order, nonPr, overflow] = fullSuiteQueues.get(name);
+        const condition = file === "ci.yml" ? branchDispatch : calledBranchDispatch;
+        if (job.strategy && order.length > 1 && !overflow) {
+          const legs = Object.values(job.strategy.matrix).reduce((count, axis) => count * axis.length, 1);
+          assert.equal(order.length, legs, name + " must assign every matrix leg to a pool");
+        }
+        const route = order.length > 1 ? matrixRoute(order, overflow) : "'wasalx-pr-app-" + order[0] + "'";
+        const group = routeGroup(condition, route, runGroup(job, "non-pr-" + nonPr));
+        assert.deepEqual(job.concurrency, { group, queue: "max" }, name + " must use a shared runner pool on branch dispatches");
+        for (const slot of appSlots(overflow ? [...order, overflow] : order)) dispatchSlots.add(slot);
         fullSuiteQueues.delete(name);
         continue;
       }
@@ -107,11 +128,12 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       let group = route ?? slot;
       if (name === "privacy.yml:privacy-scan") {
         assert.equal(ci.privacy.uses, "./.github/workflows/privacy.yml");
+        assert.equal(ci.privacy.if, pullRequest + " || github.event_name == 'merge_group'");
         group = "${{ github.event_name == 'pull_request' && github.workflow == 'ci' && 'wasalx-pr-app-9' || format('privacy-scan-{0}', github.run_id) }}";
       } else if (nonPr) {
-        const fallback = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
-        group = "${{ github.event_name == 'pull_request' && " + (route ?? "'" + slot + "'")
-          + " || format('non-pr-" + nonPr + "-" + fallback + ") }}";
+        const condition = file === "clamav-runtime.yml" ? "(" + pullRequest + " || " + calledBranchDispatch + ")" : prOrDispatch;
+        group = routeGroup(condition, route ?? "'" + slot + "'", runGroup(job, "non-pr-" + nonPr));
+        for (const key of slots) dispatchSlots.add(key);
       } else {
         assert(job.if?.includes("github.event_name == 'pull_request'") || Object.keys(on).every(event => event === "pull_request"), name);
       }
@@ -135,6 +157,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   assert.deepEqual([...queues.keys()], []);
   assert.deepEqual([...fullSuiteQueues.keys()], []);
   assert.equal(slotUsers.size, 12);
+  assert.equal(new Set([...slotUsers.keys(), ...dispatchSlots]).size, 25);
   const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
   const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
@@ -171,7 +194,7 @@ test("CodeQL covers main pushes and Tier 3 within its measured budget", async ()
   assert.equal(analyze["timeout-minutes"], Math.ceil(codeql.p95_minutes * 1.25));
 });
 
-test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
+test("workflow concurrency supersedes prior PR, branch CI dispatch and Tier 2 runs", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const pullRequestWorkflows = [];
@@ -215,6 +238,14 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     }
     if (file === "mirror-images.yml") {
       assert.deepEqual(concurrency, { group: "wasalx-mirror-images", queue: "max" }, file);
+      continue;
+    }
+    if (file === "ci.yml") {
+      assert.deepEqual(concurrency, {
+        group: "wasalx-run-ci-${{ " + pullRequest + " && format('pr-{0}', github.event.pull_request.number) || "
+          + branchDispatch + " && format('dispatch-{0}', github.ref) || format('run-{0}', github.run_id) }}",
+        "cancel-in-progress": "${{ " + pullRequest + " || " + branchDispatch + " }}",
+      }, "ci.yml must cancel older branch dispatches for the same ref and isolate other runs by ID");
       continue;
     }
     const workflow = file.replace(/\.ya?ml$/u, "");
@@ -2463,7 +2494,6 @@ test("Application browser CI shards roles and locales and reuses the portal buil
     { roles: "agent,auditor", shard: "", ...nonOwnerSettings },
   ]);
   assert.equal(application["runs-on"], "ubuntu-24.04");
-  assert.equal(application.concurrency, undefined);
   assert(build.steps.some(step => step.run === "bash .github/build-portal-twice.sh"));
   const run = application.steps.find(step => runsFile(step.run ?? "", "scripts/run-application-e2e.mjs"));
   assert.deepEqual(run.env, {
