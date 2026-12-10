@@ -4,6 +4,8 @@ import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import type { NumberReleaseView } from "../../lib/meta-number-release-intent";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
+import { englishCommonMessages } from "../../lib/i18n/messages/en/common";
+import { arabicCommonMessages } from "../../lib/i18n/messages/ar/common";
 import { captureViewport } from "./viewport-capture";
 
 const expectedReconnectFailures = new WeakMap<Page, { url: string; status: number }[]>();
@@ -137,7 +139,8 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
       await expect(details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toHaveCount(0);
       return null;
     }
-    await expect(details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toBeDisabled();
+    // #1510: Replace stays enabled with an empty token; pressing it names the token (checked at the end of this journey).
+    await expect(details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toBeEnabled();
     await pressWhenReady(button, "Enter");
     return details.locator('section[aria-labelledby="meta-signup-heading"]');
   };
@@ -298,6 +301,9 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   await expect(section!.locator('input[type="password"]')).toHaveCount(0);
   unavailable = true; setView(alpha, null); section = await reopen();
   await expect(section!.getByRole("button", { name: t("tenant.metaSignup.reconnect.prepare"), exact: true })).toHaveCount(0);
+  // Reconnect has no manual fallback, so it keeps its own unavailable status instead of the new-number manual-setup step.
+  await expect(section!.getByText(t("tenant.metaSignup.reconnect.unavailable"), { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: t("tenant.metaSignup.guidedUnavailable.manual"), exact: true })).toHaveCount(0);
   const bounds = await readyBoundingBox(section!); expect(bounds!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
   const axe = await (await axeOnReady(page, 'section[aria-labelledby="meta-signup-heading"]')).analyze();
   expect(axe.violations).toEqual([]);
@@ -337,7 +343,33 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   lifecycle = "WORKING";
   await page.goto(`/app?view=connections&connection=${alpha}`, { waitUntil: "commit" });
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
-  await expect(details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toBeDisabled();
+  // #1510: pressing Replace with no token shows the catalogue error under the field, links it first and focuses the field.
+  const replaceToken = details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true });
+  const tokenField = details.locator(`#meta-access-token-${alpha}`);
+  const tokenError = details.locator(`#meta-access-token-${alpha}-error`);
+  const writesBeforeReplace = writes.length;
+  await expect(details.locator(`#meta-access-token-${alpha}-label`)).toHaveText(
+    `${t("tenant.connection.metaCredential.label")} ${(locale === "ar" ? arabicCommonMessages : englishCommonMessages)["common.forms.required"]}`);
+  await expect(tokenField).toHaveAccessibleName(t("tenant.connection.metaCredential.label"));
+  await expect(tokenError).toHaveCount(0);
+  await expect(replaceToken).toBeEnabled();
+  await replaceToken.click();
+  await expect(tokenError).toHaveText(t("tenant.setup.fieldErrors.tokenRequired"));
+  await expect(tokenError).toBeVisible();
+  expect(await tokenError.evaluate(node => getComputedStyle(node).direction)).toBe(locale === "ar" ? "rtl" : "ltr");
+  await expect(tokenField).toHaveAttribute("aria-invalid", "true");
+  await expect(tokenField).toHaveAttribute("aria-describedby", `meta-access-token-${alpha}-error meta-access-token-${alpha}-help`);
+  await expect(tokenField).toHaveAccessibleDescription(new RegExp(`^${t("tenant.setup.fieldErrors.tokenRequired")}`, "u"));
+  await expect(tokenField).toBeFocused();
+  await tokenField.fill("short");
+  await expect(tokenError).toHaveText(t("tenant.setup.fieldErrors.tokenShort"));
+  // The server's token rule also rejects a pasted control character; the form names it first.
+  await tokenField.fill("synthetic-browser-token\u0007value");
+  await expect(tokenError).toHaveText((locale === "ar" ? arabicCommonMessages : englishCommonMessages)["common.forms.controlCharacters"]);
+  await replaceToken.click();
+  await expect(tokenField).toBeFocused();
+  expect(writes).toHaveLength(writesBeforeReplace);
+  await tokenField.fill("");
   await expect(details.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true })).toHaveCount(0);
   expect(reads.filter(path => path.endsWith("/attempts?targetConnectionId=" + alpha)).length).toBeGreaterThan(0);
   expect(reads.some(path => path.endsWith("/signup/attempts"))).toBe(false);
