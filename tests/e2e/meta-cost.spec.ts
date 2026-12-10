@@ -94,7 +94,10 @@ test("cost usage preserves exact money, role boundaries, account changes and com
   if(testInfo.project.name==="mobile-390"){
    expect(scroll.max).toBeLessThanOrEqual(1);
    const region=await readyBoundingBox(tableScroll),amount=await readyBoundingBox(cost.getByText("USD 12345678901234567890.12",{exact:true}).first());
-   expect(region&&amount&&amount.x>=region.x-1&&amount.x+amount.width<=region.x+region.width+1).toBe(true);
+   expect(region,"the cost table region has a box").not.toBeNull();expect(amount,"the row amount has a box").not.toBeNull();
+   expect(amount!.x,"the amount starts inside the table region").toBeGreaterThanOrEqual(region!.x-1);
+   expect(amount!.x+amount!.width,"the amount ends inside the table region").toBeLessThanOrEqual(region!.x+region!.width+1);
+   expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth),"the page scrolls sideways").toBeLessThanOrEqual(1);
   }
   if(scroll.max>1){
    const key=scroll.rtl?(scroll.left>-scroll.max+1?"ArrowLeft":"ArrowRight"):(scroll.left<scroll.max-1?"ArrowRight":"ArrowLeft");
