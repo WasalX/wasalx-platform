@@ -174,7 +174,10 @@ export function registerMetaSignupUnavailableJourneys(
 
         await manual.click();
         await expect(
-          dialog.getByLabel(t("tenant.setup.meta.phoneId"), { exact: true }),
+          dialog.getByRole("textbox", {
+            name: t("tenant.setup.meta.phoneId"),
+            exact: true,
+          }),
         ).toBeVisible();
         await expect(dialog.getByText(counter, { exact: true })).toBeVisible();
         await expect(dialog.getByRole("heading", { level: 2 })).toBeFocused();
