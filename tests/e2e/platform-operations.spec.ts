@@ -528,14 +528,14 @@ test("the support Review button keeps its label while the request loads", async 
     });
   await expectNameStartsWithLabel(review, label);
   await expect(review).not.toHaveAttribute("aria-busy");
-  await expectAxeClean(page, "#support");
+  await expectAxeClean(page);
 
   await review.click();
   await expect(review).toHaveAttribute("aria-busy", "true");
   await expect(review).toBeDisabled();
   await expect(review).toHaveText(label);
   await expectNameStartsWithLabel(review, label);
-  await expectAxeClean(page, "#support");
+  await expectAxeClean(page);
 
   releaseDetail();
   await expect(

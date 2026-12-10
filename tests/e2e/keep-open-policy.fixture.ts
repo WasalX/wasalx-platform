@@ -183,7 +183,8 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   }
   await canvasNode.press("Escape");
   await expect(canvasNode).not.toHaveClass(/selected/u);
-  await expectAxeClean(page, ".workflow-canvas");
+  // Audits the editor with its workflow canvas, Label in Name included (#1508).
+  await expectAxeClean(page);
   const nextOptions = await editor.locator(`#bot-node-${entryTargets[0]} select[id$="-next"] option`).evaluateAll(items => items.map(item => ({ value: item.getAttribute("value"), label: item.textContent?.trim() })));
   expect(nextOptions).toContainEqual({ value: "handoff", label: handoffLabel });
   const menuOptions = await welcome.getByLabel(t("bot.mainMenu.destination")).locator("option").evaluateAll(items => items.map(item => ({ value: item.getAttribute("value"), label: item.textContent?.trim() })));
