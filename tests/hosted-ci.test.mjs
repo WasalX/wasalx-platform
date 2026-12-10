@@ -4203,9 +4203,9 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
     assert.equal(jobs.changes.steps.find(step => step.name === name).if, ciDiffEvents);
   }
   assert.equal(jobs.changes.steps.find(step => step.id === "selector-base").if, ciDiffEvents);
-  assert.equal(step.env.TIER3, tier3Condition);
-  assert.equal(jobs["clamav-runtime"].if, step.env.TIER3);
-  assert.equal(jobs.codeql.if, step.env.TIER3);
+  assert.equal(step.env.TIER3, "${{ " + tier3Events + " }}");
+  assert.equal(jobs["clamav-runtime"].if, tier3Condition);
+  assert.equal(jobs.codeql.if, tier3Condition);
   assert.deepEqual(jobs.codeql.permissions, { contents: "read", "security-events": "write" });
 
   const required = [

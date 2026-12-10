@@ -1293,7 +1293,9 @@ jobs:
       - name: Require the checks for this event
         env:
           EVENT: ${{ github.event_name }}
-          TIER3: *tier3-full
+          TIER3: >-
+            ${{ github.event_name == 'schedule' ||
+            (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success')) }}
           BRANCH_DISPATCH: ${{ inputs.branch_dispatch && 'true' || 'false' }}
           PUBLICATION_EXPECTED: ${{ github.repository == 'WasalX/wasalx-platform' }}
           PUBLICATION: ${{ needs.publish.result }}
