@@ -1,6 +1,6 @@
 "use client";
 import { createReplaceableRequestController } from "../lib/meta-capability-request";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import type { MetaGroupsCapability } from "../lib/control-plane-data";
 import { ModalDialog } from "./ModalDialog";
@@ -340,6 +340,8 @@ export function ConnectionDetail({
   const [checkingState, setCheckingState] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Another workspace's connection answers with the same 404 as an unknown one, so both show this one state.
+  const [notFound, setNotFound] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState(false);
@@ -423,6 +425,25 @@ export function ConnectionDetail({
           setLoadError(message);
           return;
         }
+        if (response.status === 404) {
+          setDetail(null);
+          setLoadError(null);
+          setNotFound(true);
+          // The record is gone, so nothing in its open forms can be saved: drop them
+          // rather than ask to discard them on close.
+          setDirtyDrafts(new Set());
+          setDisconnecting(false);
+          setConfirmation("");
+          restoreDisconnectFocus.current = false;
+          setPairingOpen(false);
+          setPairingPhone("");
+          setManualAssertion("");
+          setMetaReconnectOpen(false);
+          restoreMetaReconnectFocus.current = false;
+          setMetaGroupsAccepted(false);
+          setRetryIntent(null);
+          return;
+        }
         throw operatorLocalFailure(await apiError(response));
       }
       const nextDetail = (await response.json()) as ConnectionDetailRow;
@@ -436,6 +457,7 @@ export function ConnectionDetail({
       setDetail(nextDetail);
       updated(nextDetail);
       setLoadError(null);
+      setNotFound(false);
       setSessionExpired(false);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
@@ -837,6 +859,8 @@ export function ConnectionDetail({
     dirtyDrafts.size > 0,
     dirtyDrafts,
   );
+  const bodyState = loading ? "loading" : notFound ? "notFound" : loadError && !detail ? "error" : detail ? "loaded" : "empty";
+  const shellRef = useRef<HTMLDivElement>(null);
   const canStart = ["PAUSED", "FAILED", "ACTION_REQUIRED"].includes(state);
   const canRestart = [
     "AWAITING_AUTH",
@@ -910,6 +934,23 @@ export function ConnectionDetail({
       void refresh().finally(() => setCheckingState(false));
     }
   };
+  // When the body swaps (loading, not found, failed, loaded), or a loaded record's next action
+  // changes or goes, and the focused control goes with it, focus moves to the new content's
+  // heading, never the page body. A loaded record that turns out to be gone always moves focus
+  // to the not-found heading.
+  const bodyContent = bodyState === "loaded" ? `loaded:${nextAction ?? "none"}` : bodyState;
+  const previousBody = useRef({ state: bodyState, content: bodyContent });
+  useLayoutEffect(() => {
+    const previous = previousBody.current;
+    previousBody.current = { state: bodyState, content: bodyContent };
+    if (previous.content === bodyContent) return;
+    const active = document.activeElement;
+    const focusLost = !active || active === document.body || active === document.documentElement;
+    if (!focusLost && !(bodyState === "notFound" && previous.state === "loaded")) return;
+    const shell = shellRef.current;
+    (shell?.querySelector<HTMLElement>("[data-connection-body-heading]") ?? shell?.querySelector<HTMLElement>(".modal-head h2"))
+      ?.focus({ preventScroll: true });
+  }, [bodyState, bodyContent]);
 
   useEffect(() => {
     const clear = window.setTimeout(() => {
@@ -1004,16 +1045,16 @@ export function ConnectionDetail({
         if (event.target === event.currentTarget) closeGuard.requestClose();
       }}
     >
-      <div className="modal connection-detail-shell" data-unsaved={dirtyDrafts.size > 0 || undefined}>
+      <div ref={shellRef} className="modal connection-detail-shell" data-unsaved={dirtyDrafts.size > 0 || undefined}>
         <div className="modal-head">
           <div>
             <span className="eyebrow">{t("tenant.connection.control")}</span>
-            <h2>{detail?.name ? <bdi dir="auto">{detail.name}</bdi> : t("tenant.connection.detailsLabel")}</h2>
-            <p>
-              {detail
-                ? <>{connectionMethod(detail.provider, t)} · <bdi dir="ltr">{String(detail.phone_e164 ?? detail.phone ?? t("tenant.connection.numberPending"))}</bdi></>
-                : t("tenant.connection.loadingLatestState")}
-            </p>
+            <h2 tabIndex={-1}>{detail?.name ? <bdi dir="auto">{detail.name}</bdi> : t("tenant.connection.detailsLabel")}</h2>
+            {detail ? (
+              <p>{connectionMethod(detail.provider, t)} · <bdi dir="ltr">{String(detail.phone_e164 ?? detail.phone ?? t("tenant.connection.numberPending"))}</bdi></p>
+            ) : loading ? (
+              <p>{t("tenant.connection.loadingLatestState")}</p>
+            ) : null}
           </div>
           <button type="button" onClick={closeGuard.requestClose} aria-label={t("tenant.connection.closeDetails")}>
             ×
@@ -1029,11 +1070,22 @@ export function ConnectionDetail({
             <b>{t("tenant.connection.loadingState")}</b>
             <small>{t("tenant.connection.loadingStateBody")}</small>
           </div>
+        ) : notFound ? (
+          <div className="connection-detail-error" role="alert">
+            <span className="warning-box" aria-hidden="true">!</span>
+            <div>
+              <h3 tabIndex={-1} data-connection-body-heading>{t("tenant.connection.notFoundTitle")}</h3>
+              <p>{t("tenant.connection.notFoundBody")}</p>
+              <button type="button" className="button small secondary" onClick={closeGuard.requestClose}>
+                {t("tenant.connection.backToConnections")}
+              </button>
+            </div>
+          </div>
         ) : loadError && !detail ? (
           <div className="connection-detail-error" role="alert">
             <span className="warning-box" aria-hidden="true">!</span>
             <div>
-              <b>{t("tenant.connection.unavailable")}</b>
+              <h3 tabIndex={-1} data-connection-body-heading>{t("tenant.connection.unavailable")}</h3>
               <p>{loadError}</p>
               {sessionExpired ? (
                 <a className="button small secondary" href={signInHref}>{t("tenant.connection.signInAgain")}</a>
@@ -1062,7 +1114,7 @@ export function ConnectionDetail({
             <section className="connection-detail-state" aria-labelledby="connection-state-title">
               <div>
                 <Status value={state === "WORKING" && !transportReady ? "CONNECTING" : state} />
-                <h3 id="connection-state-title">{t(guidance.titleKey)}</h3>
+                <h3 id="connection-state-title" tabIndex={-1} data-connection-body-heading>{t(guidance.titleKey)}</h3>
                 <p>{t(guidance.bodyKey)}</p>
               </div>
               {nextAction ? (

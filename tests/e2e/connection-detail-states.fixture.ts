@@ -97,6 +97,8 @@ export function registerConnectionDetailStateJourneys(
       connectionDetailStatesCaptureTitle(theme),
       async ({ page }, testInfo) => {
         let current: (typeof scenarios)[number] = scenarios[0];
+        // A later read can answer with another state, as a check that finds the connection connected.
+        let nextRead: Record<string, unknown> | null = null;
         let detailReads = 0;
         const starts: (string | undefined)[] = [];
         await page.route(
@@ -110,7 +112,7 @@ export function registerConnectionDetailStateJourneys(
                 ...(await response.json()),
                 engine: "GOWS",
                 action_reason: null,
-                ...current.detail,
+                ...(nextRead ?? current.detail),
               },
             });
           },
@@ -239,6 +241,8 @@ export function registerConnectionDetailStateJourneys(
               })
               .click();
             await expect(setup).toHaveCount(0);
+            // Focus comes back to the connection's row action, never the page body.
+            await expect(row.getByRole("button")).toBeFocused();
             continue;
           }
           if (scenario.capture === "connection-state-paused") {
@@ -260,8 +264,20 @@ export function registerConnectionDetailStateJourneys(
             expect(starts).toHaveLength(1);
           } else if (scenario.capture === "connection-state-connecting") {
             const before = detailReads;
+            nextRead = {
+              state: "WORKING",
+              provider_session_state: "WORKING",
+              provider_state: "WORKING",
+              ...operation("START", "SUCCEEDED"),
+            };
             await action.click();
             await expect.poll(() => detailReads).toBeGreaterThan(before);
+            // A connected connection has no next action, so the focused button goes and focus moves to the state title.
+            await expect(header.getByRole("button")).toHaveCount(0);
+            await expect(
+              header.locator("#connection-state-title"),
+            ).toBeFocused();
+            nextRead = null;
           } else if (scenario.capture === "connection-state-awaiting-auth") {
             await action.click();
             await expect(

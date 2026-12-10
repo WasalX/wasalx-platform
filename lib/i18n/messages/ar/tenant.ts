@@ -2834,6 +2834,9 @@ export const arabicTenantMessages = {
   "tenant.connection.seconds": "{count} ثانية",
   "tenant.connection.sessionExpiredStatePreserved":
     "انتهت جلستك. تظل آخر حالة اتصال مؤكدة ظاهرة.",
+  "tenant.connection.backToConnections": "العودة إلى الاتصالات",
+  "tenant.connection.notFoundTitle": "تعذّر العثور على هذا الاتصال",
+  "tenant.connection.notFoundBody": "ربما حُذف، أو ربما يتبع مساحة عمل أخرى.",
   "tenant.connection.signInAgain": "تسجيل الدخول مجددًا",
   "tenant.connection.unavailable": "تفاصيل الاتصال غير متاحة",
   "tenant.group.allConnections": "كل الاتصالات",
