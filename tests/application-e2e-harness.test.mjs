@@ -370,8 +370,13 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
     assert.match(suite, /await expectAxeClean\(page\)/u);
   }
   assert.match(axeHelper, /import \{ axeOnReady \} from "\.\/browser-readiness\.mjs"/u);
-  assert.match(axeHelper, /\(\s*await axeOnReady\(page, \.\.\.selectors\)\s*\)\s*(?:\.options\(\{[^)]*\}\)\s*)?\.withTags\([^)]*\)\s*\.analyze\(\)/u);
-  assert.match(axeHelper, /"label-content-name-mismatch": \{ enabled: true \}/u);
+  // The only axe option allowed enables Label in Name (#1486); no rule can be turned off here.
+  assert.match(
+    axeHelper,
+    /\(\s*await axeOnReady\(page, \.\.\.selectors\)\s*\)\s*\.options\(\{ rules: \{ "label-content-name-mismatch": \{ enabled: true \} \} \}\)\s*\.withTags\([^)]*\)\s*\.analyze\(\)/u,
+  );
+  assert.equal(axeHelper.match(/\.options\(/gu)?.length, 1);
+  assert.doesNotMatch(axeHelper, /disableRules|withRules|exclude\(|enabled: false|runOnly:/u);
   assert.match(config, /output[\s\S]*playwright[\s\S]*application/u);
   assert.match(config, new RegExp(
     String.raw`trace:\s*platformUrl && process\.env\.WASALX_E2E_OPERATOR_FAILURE_DIR\s*\?\s*` +
