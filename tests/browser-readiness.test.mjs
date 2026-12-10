@@ -1089,7 +1089,7 @@ function screenshotFindings(sources, {
   return findings;
 }
 
-const capturePrelude = `import { expect, test, type BrowserContext, type ElementHandle, type Locator, type Page } from "@playwright/test";
+const capturePrelude = `import { expect, test, type BrowserContext, type ElementHandle, type Locator, type Page } from "@playwright/test"; import { captureElement, expectElementScreenshot } from "../helpers/browser-readiness.mjs";
 declare const page: Page, invitePage: Page, context: BrowserContext, panel: Locator, handle: ElementHandle;`;
 const captureFixture = "tests/e2e/sample-screenshot.spec.ts";
 const rawViewportCaptures = (source, path = captureFixture) =>
