@@ -15,10 +15,23 @@ const trace = syntheticBrowserTrace(browser, base, output);
 async function captureReview(page, dialog, locale, state, disabled = false, theme) {
   if (theme) await expect(page.locator("#storybook-root > .wx-story-canvas")).toHaveClass(new RegExp(`\\btheme-${theme}\\b`, "u"));
   const captureState = theme === "dark" ? `${state}-dark` : state;
+  const messages = getMessages(locale);
+  const checkbox = key => dialog.getByRole("checkbox", { name: messages[key], exact: true });
+  const button = key => dialog.getByRole("button", { name: messages[key], exact: true });
+  const confirm = checkbox("serviceAccess.confirm");
+  const grant = checkbox("serviceAccess.fullTeamAccess");
+  const recovery = state.startsWith("grant-unknown");
+  const subject = recovery ? dialog.locator(".settings-validation") : confirm.locator("..");
+  const controls = recovery
+    ? [dialog.getByText(messages["serviceAccess.unknown"], { exact: true }), button("serviceAccess.check"), button("serviceAccess.cancelMissing")]
+    : [confirm, confirm.locator(".."), button("serviceAccess.apply"), button("tenant.team.actions.cancel")];
+  if (state.startsWith("grant-") && !recovery) controls.push(grant, grant.locator(".."));
+  if (state === "grant-busy") controls.push(dialog.getByText(messages["serviceAccess.applyingGrant"], { exact: true }));
   for (const [size,width,height] of [["desktop",1440,1000],["mobile",390,844],["zoom-equivalent",720,500]]) {
     await page.setViewportSize({width,height}); await page.evaluate(()=>document.fonts.ready);
     const check=dialog.getByRole("checkbox").last(); if (!disabled) { await page.keyboard.press("Tab"); await check.focus(); }
-    await captureViewport(page, dialog, [dialog.getByRole("heading").first()], { path: `${output}/service-access-${locale}-${captureState}-${size}.png`, animations: "disabled" });
+    await captureViewport(page, subject, [dialog.getByRole("heading").first()],
+      { path: `${output}/service-access-${locale}-${captureState}-${size}.png`, animations: "disabled" }, controls);
     const result=await dialog.evaluate((root, disabled)=>{
       const errors=[],box=root.querySelector(".modal")??root,r=box.getBoundingClientRect();
       if (r.width > 520 || r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight || box.scrollWidth > box.clientWidth + 1) errors.push(`dialog outer size or overflow (${r.width}px wide)`);

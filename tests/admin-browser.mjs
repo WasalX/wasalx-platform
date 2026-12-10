@@ -80,10 +80,14 @@ async function captureCoherence(test, state, { signature = false, unknown = fals
     await page.setViewportSize({ width, height }); await page.evaluate(() => document.fonts.ready);
     if (mailboxAddress) await expect(page.locator(".mailbox-list").getByText(mailboxAddress, { exact: true })).toBeVisible();
     if (signature) { await page.keyboard.press("Tab"); await page.locator(".settings-form > label > textarea").focus(); }
-    const subject = signature ? page.locator(".settings-form > label > textarea")
+    const recovery = test.button("mailboxes.recheck").locator("..");
+    const recoveryActions = recovery.getByRole("button");
+    if (unknown) await expect(recoveryActions).toHaveCount(4);
+    const subject = unknown ? recovery : signature ? page.locator(".settings-form > label > textarea")
       : mailboxAddress ? page.locator(".mailbox-list").getByText(mailboxAddress, { exact: true })
         : page.locator("main");
-    await captureViewport(page, subject, [], { path: `${output}/${surface}-${locale}-${state}-${size}.png` });
+    await captureViewport(page, subject, [], { path: `${output}/${surface}-${locale}-${state}-${size}.png` },
+      unknown ? await recoveryActions.all() : []);
     await assertFormContainment(test, size);
     const report = await page.locator("main").evaluate((main, { signature, unknown }) => {
       const errors = [], count = { lists: 0, checks: 0, signatures: 0, actions: 0 };

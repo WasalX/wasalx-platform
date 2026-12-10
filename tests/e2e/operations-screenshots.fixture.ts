@@ -431,8 +431,9 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           await expect(source).toBeVisible();
           await expect(owner).toBeVisible();
           await expect(type).toBeVisible();
-          const labels = [source, owner, type].map(select => select.locator(".."));
-          await capture("client-controls", owner.locator(".."), labels);
+          const controls = [source, owner, type];
+          const labels = controls.map(select => select.locator(".."));
+          await capture("client-controls", owner.locator(".."), [...labels, ...controls]);
           const actual = await routingFieldInk(page, await /* capture: routing-editor-pixels */ page.screenshot({ fullPage: true, scale: "css", animations: "disabled", caret: "hide" }));
           expect(actual.length).toBeGreaterThan(0);
           // DESIGN.md: 34 to 38 px fields on a fine pointer; a 44 px touch minimum on a coarse pointer.

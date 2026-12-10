@@ -184,3 +184,43 @@ test("viewport captures use the checked locator list and require visible details
   whole.push(foreign);
   expect((await png).subarray(1, 4).toString()).toBe("PNG");
 });
+
+test("capture details require the select itself inside its visible label", async ({ page }) => {
+  await page.setContent(`
+    <label style="display: block; position: relative; width: 120px">
+      Ownership source
+      <select style="position: absolute; left: 110vw"><option>CRM</option></select>
+    </label>
+  `);
+  const label = page.locator("label");
+  const select = page.getByRole("combobox");
+  await expect(label).toBeInViewport({ ratio: 1 });
+  await expect(select).toBeVisible();
+  await expect(captureViewport(page, label, [], {}, [label])).resolves.toBeTruthy();
+  await expect(captureViewport(page, label, [], {}, [label, select])).rejects.toThrow("whole capture detail 2");
+  await select.evaluate(element => { element.style.position = "static"; });
+  const png = await captureViewport(page, label, [], {}, [label, select]);
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+});
+
+test("capture checks operator controls against their scrollport", async ({ page }) => {
+  for (const controls of [
+    "<button>Quote</button><button>Create ticket</button><button>Link ticket</button>",
+    "<button>Verify</button><button>Recheck</button><button>Activate</button><button>Signature</button>",
+    '<input aria-label="Consent" type="checkbox"><button>Apply</button><button>Cancel</button>',
+  ]) {
+    await page.setContent(`
+      <section style="block-size: 100px; overflow: auto">
+        <div style="block-size: 105px"></div>
+        <div id="actions">${controls}</div>
+      </section>
+    `);
+    const region = page.locator("section");
+    const actions = page.locator("#actions");
+    const details = await actions.locator("button, input").all();
+    await expect(captureViewport(page, region)).resolves.toBeTruthy();
+    await expect(captureViewport(page, region, [], {}, details)).rejects.toThrow("whole capture detail 1");
+    const png = await captureViewport(page, actions, [], {}, details);
+    expect(png.subarray(1, 4).toString()).toBe("PNG");
+  }
+});
