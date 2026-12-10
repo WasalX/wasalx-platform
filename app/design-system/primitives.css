@@ -72,6 +72,13 @@
   cursor: wait;
 }
 
+/* A link styled as a button misses the element-level coarse-pointer rule in globals.css, so the primitive carries its own 44 px minimum (DESIGN.md touch targets). */
+@media (any-pointer: coarse) {
+  .wx-button {
+    min-block-size: 44px;
+  }
+}
+
 .wx-button-primary {
   border-color: var(--wx-color-accent-solid);
   background: var(--wx-color-accent-solid);

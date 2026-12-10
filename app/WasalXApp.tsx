@@ -31,6 +31,7 @@ import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts
 import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
+import { BoundaryThemeScope } from "./boundary-router.ts";
 import { canAccessTenantView, hasOpenModalDialog } from "./quick-jump-access.ts";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
 import { type RecordRow, type ConnectionDetailRow, connectionNotReadyReasonKey, isDuplicateIdentityRejection, RelativeTime, duration, apiError, statusPresentation, Empty, WorkspaceLoading, SectionLoading, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
@@ -199,9 +200,10 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
   if (nextView === "overview") url.searchParams.delete("view");
   else url.searchParams.set("view", nextView);
   for (const key of NAVIGATION_TARGET_KEYS) url.searchParams.delete(key);
+  // Within the Inbox, its own filter and search (`filter`, `q`) stay while a conversation opens or closes.
   if (currentView !== nextView) {
     for (const key of ["tab", "filter", "q"]) url.searchParams.delete(key);
-  } else {
+  } else if (nextView !== "inbox") {
     if (nextView !== "automation" && nextView !== "settings" && nextView !== "team") url.searchParams.delete("tab");
     if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit") {
       url.searchParams.delete("filter");
@@ -405,14 +407,14 @@ export function WasalXApp(props: {
   }, [t, tenantRole]);
   if (tenantRole) return <TenantWasalXApp key={sessionScope} {...props} role={tenantRole} inboxScope={sessionScope} />;
   return (
-    <main className="portal-session-expired theme-dark" lang={locale} dir={direction}>
+    <BoundaryThemeScope className="portal-session-expired" lang={locale} dir={direction}>
       <section role="alert" aria-labelledby="tenant-role-unavailable-title">
         <span aria-hidden="true">!</span>
         <h1 id="tenant-role-unavailable-title">{t("tenant.boundary.error.heading")}</h1>
         <p>{t("tenant.boundary.error.description")}</p>
         <a className="button primary" href="/auth/login?prompt=login&return_to=/app">{t("tenant.session.signIn")}</a>
       </section>
-    </main>
+    </BoundaryThemeScope>
   );
 }
 
