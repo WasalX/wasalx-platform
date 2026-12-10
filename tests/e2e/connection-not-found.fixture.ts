@@ -32,13 +32,23 @@ export function registerConnectionNotFoundJourneys(
   }
 
   async function expectNoLoadingOrRetry(dialog: Locator) {
-    await expect(dialog.getByText(t("tenant.connection.loadingLatestState"))).toHaveCount(0);
-    await expect(dialog.getByText(t("tenant.connection.loadingState"))).toHaveCount(0);
     await expect(
-      dialog.getByRole("button", { name: t("common.actions.retry"), exact: true }),
+      dialog.getByText(t("tenant.connection.loadingLatestState")),
     ).toHaveCount(0);
     await expect(
-      dialog.getByRole("button", { name: t("tenant.connection.retryRefresh"), exact: true }),
+      dialog.getByText(t("tenant.connection.loadingState")),
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", {
+        name: t("common.actions.retry"),
+        exact: true,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      dialog.getByRole("button", {
+        name: t("tenant.connection.retryRefresh"),
+        exact: true,
+      }),
     ).toHaveCount(0);
   }
 
@@ -52,19 +62,36 @@ export function registerConnectionNotFoundJourneys(
       expectFailure(page, `/api/connections/${unknownConnectionId}`, 404);
       return route.fallback();
     });
-    await page.route(`**/api/connections/${otherWorkspaceConnectionId}`, (route) => {
-      expectFailure(page, `/api/connections/${otherWorkspaceConnectionId}`, 404);
-      return route.fulfill({
-        status: 404,
-        json: { code: "CONNECTION_NOT_FOUND", error: "PRIVATE_TEST_SENTINEL" },
-      });
-    });
+    await page.route(
+      `**/api/connections/${otherWorkspaceConnectionId}`,
+      (route) => {
+        expectFailure(
+          page,
+          `/api/connections/${otherWorkspaceConnectionId}`,
+          404,
+        );
+        return route.fulfill({
+          status: 404,
+          json: {
+            code: "CONNECTION_NOT_FOUND",
+            error: "PRIVATE_TEST_SENTINEL",
+          },
+        });
+      },
+    );
 
-    let { workspace, dialog } = await openConnectionLink(page, unknownConnectionId);
+    let { workspace, dialog } = await openConnectionLink(
+      page,
+      unknownConnectionId,
+    );
     const alert = dialog.getByRole("alert");
     await expect(alert).toBeVisible();
-    await expect(alert.getByText(t("tenant.connection.notFoundTitle"), { exact: true })).toBeVisible();
-    await expect(alert.getByText(t("tenant.connection.notFoundBody"), { exact: true })).toBeVisible();
+    await expect(
+      alert.getByText(t("tenant.connection.notFoundTitle"), { exact: true }),
+    ).toBeVisible();
+    await expect(
+      alert.getByText(t("tenant.connection.notFoundBody"), { exact: true }),
+    ).toBeVisible();
     await expect(
       dialog.getByRole("heading", {
         level: 2,
@@ -83,13 +110,24 @@ export function registerConnectionNotFoundJourneys(
 
     await back.click();
     await expect(dialog).toHaveCount(0);
-    await expect.poll(() => new URL(page.url()).searchParams.get("connection")).toBeNull();
+    await expect
+      .poll(() => new URL(page.url()).searchParams.get("connection"))
+      .toBeNull();
     await expect(
-      workspace.getByRole("heading", { level: 1, name: t("tenant.title.connections"), exact: true }),
+      workspace.getByRole("heading", {
+        level: 1,
+        name: t("tenant.title.connections"),
+        exact: true,
+      }),
     ).toBeVisible();
 
-    ({ workspace, dialog } = await openConnectionLink(page, otherWorkspaceConnectionId));
-    await expect(dialog.getByRole("alert")).toContainText(t("tenant.connection.notFoundTitle"));
+    ({ workspace, dialog } = await openConnectionLink(
+      page,
+      otherWorkspaceConnectionId,
+    ));
+    await expect(dialog.getByRole("alert")).toContainText(
+      t("tenant.connection.notFoundTitle"),
+    );
     await expectNoLoadingOrRetry(dialog);
     expect(await dialog.innerText()).toBe(unknownState);
     await expect(dialog).not.toContainText("PRIVATE_TEST_SENTINEL");
@@ -99,22 +137,37 @@ export function registerConnectionNotFoundJourneys(
     page,
   }) => {
     let requests = 0;
-    await page.route(`**/api/connections/${unavailableConnectionId}`, (route) => {
-      requests++;
-      expectFailure(page, `/api/connections/${unavailableConnectionId}`, 503);
-      return route.fulfill({ status: 503, json: { error: "PRIVATE_TEST_SENTINEL" } });
-    });
+    await page.route(
+      `**/api/connections/${unavailableConnectionId}`,
+      (route) => {
+        requests++;
+        expectFailure(page, `/api/connections/${unavailableConnectionId}`, 503);
+        return route.fulfill({
+          status: 503,
+          json: { error: "PRIVATE_TEST_SENTINEL" },
+        });
+      },
+    );
     const { dialog } = await openConnectionLink(page, unavailableConnectionId);
     const alert = dialog.getByRole("alert");
-    await expect(alert.getByText(t("tenant.connection.unavailable"), { exact: true })).toBeVisible();
-    await expect(dialog.getByText(t("tenant.connection.loadingLatestState"))).toHaveCount(0);
+    await expect(
+      alert.getByText(t("tenant.connection.unavailable"), { exact: true }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(t("tenant.connection.loadingLatestState")),
+    ).toHaveCount(0);
     await expect(alert).not.toContainText(t("tenant.connection.notFoundTitle"));
     await expect(alert).not.toContainText("PRIVATE_TEST_SENTINEL");
-    const retry = alert.getByRole("button", { name: t("common.actions.retry"), exact: true });
+    const retry = alert.getByRole("button", {
+      name: t("common.actions.retry"),
+      exact: true,
+    });
     await expect(retry).toBeVisible();
     const before = requests;
     await retry.click();
     await expect.poll(() => requests).toBe(before + 1);
-    await expect(alert.getByText(t("tenant.connection.unavailable"), { exact: true })).toBeVisible();
+    await expect(
+      alert.getByText(t("tenant.connection.unavailable"), { exact: true }),
+    ).toBeVisible();
   });
 }
