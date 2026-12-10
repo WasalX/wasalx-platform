@@ -38,3 +38,43 @@ test("fixture does not retain credential text in returned rows, receipts or evid
   const visible = JSON.stringify({ rows: fixture.mailboxes, receipts: [...fixture.receipts], evidence: fixture.writes });
   for (const value of Object.values(syntheticCredentials)) assert.ok(!visible.includes(value));
 });
+test("the bridge records rejected mutations, including cancellation requests", () => {
+  const fixture = adminFixture();
+  fixture.control.denied = true;
+  for (const [kind, input] of [
+    ["MAILBOX_LIST", {}],
+    ["TEAM_RECEIPT", { operation_id: operation(), cancel_if_missing: false }],
+  ]) {
+    assert.throws(() => fixture.execute(kind, input), { status: 403 });
+  }
+  assert.equal(fixture.mutationAttempts, 0);
+  for (const [kind, input] of [
+    ["MAILBOX_CREATE", { operation_id: operation() }],
+    ["TEAM_RECEIPT", { operation_id: operation(), cancel_if_missing: true }],
+  ]) {
+    assert.throws(() => fixture.execute(kind, input), { status: 403 });
+  }
+  assert.equal(fixture.mutationAttempts, 2);
+  assert.deepEqual(fixture.writes, []);
+});
+
+test("the bridge can hold and mark successful and failed reads", async () => {
+  const fixture = adminFixture();
+  let intercept;
+  await fixture.install({ route: (_path, handle) => { intercept = handle; } });
+  for (const status of [200, 503]) {
+    const operation = "MAILBOX_LIST";
+    if (status === 503) fixture.control.failRead = operation;
+    const held = fixture.hold(operation);
+    const request = { postDataJSON: () => ({ operation, input: {} }) };
+    let reply;
+    const pending = intercept({ request: () => request, fulfill: data => { reply = data; } });
+    assert.equal(await held.entered, request);
+    assert.equal(reply, undefined);
+    held.release();
+    await pending;
+    assert.equal(reply.status, status);
+    assert.equal(reply.headers["x-synthetic-admin-read"], held.readId);
+    if (status === 503) assert.equal(reply.json.code, "TEMPORARY_UNAVAILABLE");
+  }
+});

@@ -220,8 +220,8 @@ test("tenant routes contain no unreviewed visible English literals", async () =>
 test("owner-facing health, access and settings states stay truthful and consistent", async () => {
   const read = path => readFile(new URL(`../${path}`, import.meta.url), "utf8");
   const source = readTenantPortalSource();
-  const [inbox, mailboxes, mailboxAdmin, serviceAccess, routing] = await Promise.all(["app/Inbox.tsx",
-    "app/MailboxSettings.tsx", "app/MailboxAdministration.tsx", "app/ServiceAccess.tsx", "app/NativeRoutingSync.tsx"].map(read));
+  const [inbox, mailboxes, mailboxAdmin, serviceAccess, routing, teams] = await Promise.all(["app/Inbox.tsx",
+    "app/MailboxSettings.tsx", "app/MailboxAdministration.tsx", "app/ServiceAccess.tsx", "app/NativeRoutingSync.tsx", "app/SupportTeams.tsx"].map(read));
   // Zero working connections is never reported as healthy.
   assert.match(source, /const noneWorking = data\.connections\.length > 0 && working === 0;/u);
   assert.match(source, /noneWorking\?t\("tenant\.health\.noWorkingConnections"\):t\("tenant\.overview\.healthy"\)/u);
@@ -235,7 +235,11 @@ test("owner-facing health, access and settings states stay truthful and consiste
   assert.match(source, /owner=\{role === "tenant_owner"\}/u);
   // Settings never label a retry as reloading conversations, nor show an empty state over a load failure.
   for (const file of [mailboxes, mailboxAdmin, serviceAccess]) assert.doesNotMatch(file, /"inbox\.reload"/u);
-  assert.match(mailboxes, /!rows\.length && !error \? <p className="workspace-access-state">\{t\("mailboxes\.empty"\)\}/u);
+  assert.match(mailboxes, /loading \? <p[^>]+>\{t\("mailboxes\.loading"\)\}<\/p> : !rows\.length && !feedbackError \? <p className="workspace-access-state">\{t\("mailboxes\.empty"\)\}/u);
+  assert.match(teams, /loading \? <p[^>]+>\{t\("teamsAdmin\.loading"\)\}<\/p> : !teams\.length && !feedbackError \? <p>\{t\("teamsAdmin\.empty"\)\}/u);
+  for (const [flag, key] of [["canCreate", "setupRequired"], ["mailReady", "templateReview"]]) {
+    assert.ok(mailboxes.includes(`!${flag} && !loading && !feedbackError ? <p className="workspace-access-state" role="status">{t("mailboxes.${key}")}`));
+  }
   // Ticket routing shows one state without internal revision counters.
   assert.doesNotMatch(routing, /desiredRevision, locale|nativeRouting\.(?:revisions|notChecked)/u);
   for (const dictionary of [englishTenantMessages, arabicTenantMessages]) {

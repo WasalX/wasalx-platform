@@ -212,14 +212,14 @@ const refreshRequest = {
   teams: { operation: "TEAM_LIST", input: { limit: 1 } },
   mailbox: { operation: "MAILBOX_LIST", input: {} },
 };
-async function focusCheck({ page }, { operation, input }, { status = 200, code, releasePoll } = {}) {
+async function focusCheck({ page }, { operation, input }, { status = 200, code, releaseHeld } = {}) {
   await timed("focus-check", async () => {
     const [request] = await Promise.all([
       page.waitForRequest(request => request.url().endsWith("/api/inbox")
         && request.method() === "POST" && isDeepStrictEqual(request.postDataJSON(), { operation, input })),
       (async () => {
         await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-        await releasePoll?.();
+        await releaseHeld?.();
       })(),
     ]);
     const response = await request.response();
@@ -238,7 +238,7 @@ async function checkDraftOutage(test, refresh, alertKey) {
     await focusCheck(test, refresh, {
       status: 503,
       code: "TEMPORARY_UNAVAILABLE",
-      releasePoll: async () => {
+      releaseHeld: async () => {
         poll.release();
         assert.equal((await staleRequest.response())?.status(), 200, "The earlier poll succeeds before the focus outage");
       },
@@ -248,12 +248,14 @@ async function checkDraftOutage(test, refresh, alertKey) {
     poll.release();
   }
 }
+const waitForReadCommit = (page, { readId }) => expect(page.locator("main")).toHaveAttribute("data-settled-read", readId);
+
 async function assertCorruptRecovery(test, storageKey) {
   const { button, fixture, page, surface, t } = test;
   const teams = surface === "teams";
   const section = teams ? "teamsAdmin" : "mailboxes";
   const malformed = "{";
-  const writesBeforeReload = fixture.writes.length;
+  const attemptsBeforeReload = fixture.mutationAttempts;
   await expect(page.getByRole("alert")).toHaveCount(0);
   await page.evaluate(({ storageKey, malformed }) => sessionStorage.setItem(storageKey, malformed), { storageKey, malformed });
   // Complete hydration while the new document's list is still loading. The
@@ -271,20 +273,47 @@ async function assertCorruptRecovery(test, storageKey) {
       }
     })(),
   ]);
-  await expect(button(teams ? "teamsAdmin.createTeam" : "mailboxes.create")).toBeDisabled();
-  await expect(button("common.actions.retry")).toBeDisabled();
-  await expect(button(`${section}.check`)).toHaveCount(0);
-  assert.equal(await page.evaluate(key => sessionStorage.getItem(key), storageKey), malformed);
-  assert.equal(fixture.writes.length, writesBeforeReload, "Corrupt recovery sends no writes");
+  const assertStillBlocked = async () => {
+    await expect(page.getByRole("alert")).toHaveText(t(`${section}.corruptRecovery`));
+    await expect(button(teams ? "teamsAdmin.createTeam" : "mailboxes.create")).toBeDisabled();
+    await expect(button("common.actions.retry")).toBeDisabled();
+    await expect(button(`${section}.more`)).toBeDisabled();
+    await expect(button(`${section}.check`)).toHaveCount(0);
+    assert.equal(await page.evaluate(key => sessionStorage.getItem(key), storageKey), malformed);
+    assert.equal(fixture.mutationAttempts, attemptsBeforeReload, "Corrupt recovery sends no mutation attempts");
+  };
+  await assertStillBlocked();
+
+  const refresh = teams ? refreshRequest.teams : refreshRequest.mailbox;
+  const failedRead = fixture.hold(refresh.operation, input => isDeepStrictEqual(input, refresh.input));
+  fixture.control.failRead = refresh.operation;
+  try {
+    await focusCheck(test, refresh, {
+      status: 503,
+      code: "TEMPORARY_UNAVAILABLE",
+      releaseHeld: async () => {
+        await failedRead.entered;
+        failedRead.release();
+      },
+    });
+    await waitForReadCommit(page, failedRead);
+    await assertStillBlocked();
+  } finally {
+    failedRead.release();
+  }
 }
 const mailboxTeamPicker = ({ page, t }) => page.getByRole("combobox", { name: t("mailboxes.team"), exact: true });
-async function assertMailboxTeamOptions(test) {
-  const expected = test.fixture.teams.slice(0, 2).map(({ id, name }) => ({ id, name }));
-  const selector = expected.map(({ id }) => `option[value="${id}"]`).join(", ");
-  const options = mailboxTeamPicker(test).locator(selector);
+async function assertMailboxTeamOptions(test, { legacy, paginated = false } = {}) {
+  const teams = paginated ? test.fixture.teams : test.fixture.teams.slice(0, 2);
+  const expected = [
+    { id: "", name: test.t("mailboxes.chooseTeam") },
+    ...(legacy ? [{ id: legacy.config.team_id, name: legacy.team_name }] : []),
+    ...teams.map(({ id, name }) => ({ id, name })),
+  ];
+  const options = mailboxTeamPicker(test).locator("option");
   await expect.poll(
     () => options.evaluateAll(nodes => nodes.map(option => ({ id: option.value, name: option.label }))),
-    { message: "First-page mailbox team options match the fixture IDs, labels and order" },
+    { message: "All mailbox team options match the fixture IDs, labels and order" },
   ).toEqual(expected);
 }
 async function startVerification(test, mailbox, action = "mailboxes.verify") {
@@ -416,7 +445,12 @@ async function teamsJourney(locale) {
     // Pending read after confirmed denial must never repopulate the old team's data.
     await reload(test);
     const held = fixture.hold("TEAM_SHOW", input => input.team_id === fixture.teams[0].id);
-    await page.getByRole("button", { name: /Synthetic customer support/u }).click();
+    const supportTeam = page.getByRole("button", { name: /Synthetic customer support/u });
+    const assertNoOldTeamEditor = async () => {
+      await expect(page.getByLabel(t("teamsAdmin.name"), { exact: true })).toHaveCount(0);
+      await expect(page.getByText("agent@example.invalid", { exact: true })).toHaveCount(0);
+    };
+    await supportTeam.click();
     const oldRequest = await held.entered;
     fixture.control.denied = true;
     await focusCheck(test, refreshRequest.teams, { status: 403, code: "FORBIDDEN" });
@@ -424,11 +458,14 @@ async function teamsJourney(locale) {
     await expect(page.getByLabel(t("teamsAdmin.name"), { exact: true })).toHaveCount(0);
     held.release();
     assert.equal((await oldRequest.response())?.status(), 200);
-    await page.evaluate(() => new Promise(requestAnimationFrame));
-    await expect(page.getByLabel(t("teamsAdmin.name"), { exact: true })).toHaveCount(0);
-    await expect(page.getByText("agent@example.invalid", { exact: true })).toHaveCount(0);
+    await waitForReadCommit(page, held);
+    await expect(page.getByRole("alert")).toHaveText(t("teamsAdmin.failed"));
+    await expect(supportTeam).toHaveCount(0);
+    await assertNoOldTeamEditor();
     assert.ok(!(await page.locator("body").innerText()).includes("SYNTHETIC_INTERNAL_FAILURE_MUST_NOT_RENDER"));
-    fixture.control.denied = false; await button("common.actions.retry").click(); await expect(page.getByRole("button", { name: /Synthetic customer support/u })).toBeVisible();
+    fixture.control.denied = false; await button("common.actions.retry").click(); await expect(supportTeam).toBeVisible();
+    // A restored list could reveal stale detail that was hidden by the denial.
+    await assertNoOldTeamEditor();
     await assertCorruptRecovery(test, storageKey);
     results.push({ surface: "teams", locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "passed", writes: fixture.writes });
   } catch (failure) { results.push({ surface: "teams", locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "failed", error_class: failure.name }); throw failure; }
@@ -440,20 +477,28 @@ async function mailboxJourney(surface, locale) {
   const storageKey = `wasalx:mailbox-operation:storybook:synthetic-admin-${surface}`;
   const label = key => page.getByLabel(t(key), { exact: true });
   const teamPicker = mailboxTeamPicker(test);
-  const selectedTeam = fixture.teams[0];
+  const [defaultTeam, selectedTeam] = fixture.teams;
+  const legacyMailbox = fixture.mailboxes[0];
+  const paginated = surface === "administration";
   const createdAddress = "qualification.delivery.mailbox.with.a.long.supported.name@example.invalid";
   const createdMailbox = () => fixture.mailboxes.find(row => row.config.email === createdAddress);
   const mailboxButton = email => page.getByRole("button", { name: new RegExp(`^${escaped(email)}\\s`) });
   try {
     await expect(page.getByRole("heading", { name: t("mailboxes.title"), exact: true })).toBeVisible();
     await mailboxButton("support@example.invalid").click();
-    await assertMailboxTeamOptions(test);
+    await assertMailboxTeamOptions(test, { legacy: legacyMailbox });
     await expect(teamPicker).toHaveValue("99");
     await expect(teamPicker.locator("option[value='99']")).toHaveText("Synthetic historical support");
-    if (surface === "administration") { await button("teamsAdmin.more").click(); await expect(teamPicker.locator("option[value='9']")).toHaveText("Synthetic escalation"); }
+    if (paginated) {
+      await button("teamsAdmin.more").click();
+      await assertMailboxTeamOptions(test, { legacy: legacyMailbox, paginated });
+      await expect(teamPicker.locator("option[value='9']")).toHaveText("Synthetic escalation");
+    }
     await pressWhenReady(button("mailboxes.create"), "Enter");
     await label("mailboxes.address").fill(createdAddress); await label("mailboxes.name").fill("Synthetic delivery mailbox");
-    await assertMailboxTeamOptions(test);
+    await assertMailboxTeamOptions(test, { paginated });
+    await expect(teamPicker).toHaveValue(defaultTeam.id);
+    assert.notEqual(selectedTeam.id, defaultTeam.id);
     await teamPicker.selectOption({ label: selectedTeam.name });
     await expect(teamPicker).toHaveValue(selectedTeam.id);
     for (const direction of ["inbound", "outbound"]) {
@@ -538,10 +583,10 @@ async function mailboxJourney(surface, locale) {
     await reload(test); await expect(button("mailboxes.create")).toBeDisabled();
     await expect(page.getByText(t("mailboxes.templateReview"), { exact: true })).toBeVisible();
     await mailboxButton("support@example.invalid").click(); await expect(button("mailboxes.activate")).toBeDisabled();
-    await assertMailboxTeamOptions(test);
+    await assertMailboxTeamOptions(test, { legacy: legacyMailbox });
     fixture.control.setupReady = true; fixture.control.canCreate = true; await reload(test);
     await mailboxButton("support@example.invalid").click();
-    await assertMailboxTeamOptions(test);
+    await assertMailboxTeamOptions(test, { legacy: legacyMailbox });
     // A stale signature response after a denial cannot restore an editor or private body.
     const held = fixture.hold("MAILBOX_SIGNATURE_SHOW", input => input.team_id === fixture.mailboxes[0].config.team_id);
     await button("mailboxes.signature").click();
@@ -552,11 +597,17 @@ async function mailboxJourney(surface, locale) {
     await expect(label("mailboxes.address")).toHaveCount(0);
     held.release();
     assert.equal((await oldRequest.response())?.status(), 200);
-    await page.evaluate(() => new Promise(requestAnimationFrame)); await expect(signature).toHaveCount(0);
+    await waitForReadCommit(page, held);
+    await expect(page.getByRole("alert")).toHaveText(t("mailboxes.failed"));
+    await expect(mailboxButton("support@example.invalid")).toHaveCount(0);
+    await expect(label("mailboxes.address")).toHaveCount(0);
+    await expect(signature).toHaveCount(0);
     await expect(page.getByText("Synthetic legacy signature", { exact: true })).toHaveCount(0);
     for (const secret of Object.values(syntheticCredentials)) assert.ok(!(await page.locator("body").innerText()).includes(secret));
     assert.ok(!(await page.locator("body").innerText()).includes("SYNTHETIC_INTERNAL_FAILURE_MUST_NOT_RENDER"));
     fixture.control.denied = false; await button("common.actions.retry").first().click(); await expect(mailboxButton("support@example.invalid")).toBeVisible();
+    await expect(label("mailboxes.address")).toHaveCount(0);
+    await expect(signature).toHaveCount(0);
     await assertCorruptRecovery(test, storageKey);
     results.push({ surface, locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "passed", writes: fixture.writes });
   } catch (failure) { results.push({ surface, locale, mode: "simulated_bridge", evidence_scope: "exploratory_ui", status: "failed", error_class: failure.name }); throw failure; }
@@ -576,7 +627,7 @@ async function mailboxVerificationTime() {
     .format(new Date(verifiedAt));
   await expect(row.locator('time[datetime="' + verifiedAt + '"]')).toHaveText(localized);
   await row.getByRole("button").click();
-  await assertMailboxTeamOptions(test);
+  await assertMailboxTeamOptions(test, { legacy: test.fixture.mailboxes[0] });
   await trace.closeContext(test.context);
 }
 
@@ -601,7 +652,7 @@ async function mailboxVerificationTimeArabic() {
   assert.ok(box && box.x >= 0 && box.x + box.width <= 390, "verification time must fit a 390 px viewport");
   await expect(page.getByRole("listitem").filter({ hasText: "billing@example.invalid" }).locator("time")).toHaveCount(0);
   await row.getByRole("button").click();
-  await assertMailboxTeamOptions(test);
+  await assertMailboxTeamOptions(test, { legacy: test.fixture.mailboxes[0] });
   await trace.closeContext(test.context);
 }
 
