@@ -10,13 +10,14 @@ import type {
   PlatformOverview,
   TenantOperation,
 } from "../../app/platform/platform-types";
-import { formatNumber } from "../../lib/i18n/format";
+import { formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast, tokenColor } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
+import { frameDateFields } from "./native-date-frame";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
@@ -957,6 +958,58 @@ async function verifyStaleSuspension(
       .getByRole("status")
       .filter({ hasText: t("platform.feedback.accepted") }),
   ).toBeVisible();
+
+  // #1445: the Meta routing observation time repeats its local wall-clock value below the
+  // native field, in the page locale, as the field's description.
+  const connectionId = "73000000-0000-4000-8000-000000000098";
+  await page.route(
+    `**${api}/operations/tenants/${tenant.tenant_id}/connections/${connectionId}/meta-routing-review`,
+    (route) =>
+      route.request().method() === "GET"
+        ? route.fulfill({
+            json: {
+              connectionId,
+              sessionId: "73000000-0000-4000-8000-000000000097",
+              phoneNumberId: "100000000000001",
+              accountId: null,
+              declaration: null,
+              review: null,
+            },
+          })
+        : route.fallback(),
+  );
+  await row
+    .getByRole("button", { name: t("platform.metaRouting.open"), exact: true })
+    .click();
+  const routing = page.getByRole("dialog");
+  await routing
+    .getByRole("textbox", {
+      name: t("platform.metaRouting.connectionReference"),
+      exact: true,
+    })
+    .fill(connectionId);
+  await routing
+    .getByRole("button", { name: t("platform.metaRouting.resolve"), exact: true })
+    .click();
+  const observedAt = routing.getByLabel(t("platform.metaRouting.observedAt"), {
+    exact: true,
+  });
+  await expect(observedAt).not.toHaveAttribute("aria-describedby");
+  await observedAt.fill("2026-11-28T09:30");
+  const observedLine = formatNativeDateValue(
+    "2026-11-28T09:30",
+    "datetime-local",
+    locale,
+  );
+  expect(observedLine).toMatch(locale === "ar" ? /٢٠٢٦/u : /2026/u);
+  await expect(observedAt).toHaveAccessibleDescription(observedLine);
+  const shownLine = page.locator(
+    `[id="${await observedAt.getAttribute("aria-describedby")}"]`,
+  );
+  await expect(shownLine).toHaveText(observedLine);
+  // The input and its value line are both whole in the frame (ratio 1).
+  await frameDateFields(shownLine.locator(".."), [observedAt, shownLine]);
+  await capture("platform-meta-routing", shownLine, observedAt);
 }
 
 for (const theme of ["dark", "light"] as const) {
