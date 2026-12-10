@@ -10,11 +10,12 @@ export async function expectAxeClean(page: Page) {
     .options({ rules: { "label-content-name-mismatch": { enabled: true } } })
     .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
     .analyze();
-  // axe reports the options it ran with as toolOptions, so the audit fails here when
-  // its tags or rules changed by any route: withRules, disableRules, or a builder
-  // that drops options(). The tags are written out again so editing the array above
-  // cannot change this expectation too. Label in Name must also appear in the
-  // results, as proof that it ran.
+  // axe reports the options it ran with as toolOptions; this compares them with the
+  // expected tags and rules, so withRules, disableRules or a dropped options() fail.
+  // A rule changed inside axe itself, such as through axe.configure, does not show
+  // here. The tags are written out again so editing the array above cannot change
+  // this expectation too. Label in Name must also appear in the results, as proof
+  // that it ran.
   expect(
     result.toolOptions,
     "axe must run with the product audit options",
