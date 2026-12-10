@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
 
 // Issue 1496: a connection that cannot be found shows one not-found state, with no
@@ -32,6 +33,32 @@ export function registerConnectionNotFoundJourneys(
     });
     await expect(dialog).toBeVisible();
     return { workspace, dialog };
+  }
+
+  // Without a loaded record the dialog polls its details every 2 s. Holding the clock
+  // from before the page loads, and stepping it only until the dialog mounts, keeps
+  // that poll from running unless a journey advances the clock.
+  async function openConnectionLinkOnHeldClock(page: Page, id: string) {
+    const start = Date.parse("2026-12-01T09:00:00.000Z");
+    await page.clock.install({ time: start });
+    await page.clock.pauseAt(start + 1_000);
+    await page.goto(`/app?view=connections&connection=${id}`);
+    const dialog = page.getByRole("dialog", {
+      name: t("tenant.connection.detailsLabel"),
+      exact: true,
+    });
+    await expect
+      .poll(
+        async () => {
+          await page.clock.runFor(100);
+          return dialog.isVisible();
+        },
+        { message: "Connection details should open" },
+      )
+      .toBe(true);
+    // Run the first detail load, which starts on a zero-delay timer.
+    await page.clock.runFor(32);
+    return dialog;
   }
 
   async function expectFocusOn(page: Page, target: Locator) {
@@ -218,7 +245,10 @@ export function registerConnectionNotFoundJourneys(
         });
       },
     );
-    const { dialog } = await openConnectionLink(page, unavailableConnectionId);
+    const dialog = await openConnectionLinkOnHeldClock(
+      page,
+      unavailableConnectionId,
+    );
     const alert = dialog.getByRole("alert");
     await expect(
       alert.getByText(t("tenant.connection.unavailable"), { exact: true }),
@@ -233,7 +263,9 @@ export function registerConnectionNotFoundJourneys(
       exact: true,
     });
     await expect(retry).toBeVisible();
+    // Only the first load has run; the held clock keeps the poll from adding one.
     const before = requests;
+    expect(before).toBe(1);
     await retry.click();
     await expect.poll(() => requests).toBe(before + 1);
     await expect(
@@ -333,14 +365,16 @@ export function registerConnectionNotFoundJourneys(
         });
       },
     );
-    const { dialog } = await openConnectionLink(page, unavailableConnectionId);
+    const dialog = await openConnectionLinkOnHeldClock(
+      page,
+      unavailableConnectionId,
+    );
     const alert = dialog.getByRole("alert");
     const retry = alert.getByRole("button", {
       name: t("common.actions.retry"),
       exact: true,
     });
-    await retry.focus();
-    await page.keyboard.press("Enter");
+    await pressWhenReady(retry, "Enter");
     // The retry swaps the error for the loading state and back; focus stays on
     // the dialog heading instead of falling to the page body.
     await expectFocusOn(
