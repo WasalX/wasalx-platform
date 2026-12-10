@@ -198,6 +198,13 @@ function dispatchAdmission(workflows) {
   }, "One native admission group must hold the entire branch dispatch");
   assert.equal(admitted.uses, "./.github/workflows/ci.yml");
   assert.deepEqual(admitted.with, { branch_dispatch: true, maintenance_only: "${{ inputs.maintenance_only }}" });
+  const permissionCeiling = { ...workflows.get("ci.yml").jobs.publish.permissions, "security-events": "write" };
+  for (const caller of [qualify, admitted]) {
+    assert.equal(caller["runs-on"], undefined);
+    assert.equal(caller.steps, undefined);
+    assert.equal(caller.secrets, undefined);
+    assert.deepEqual(caller.permissions, permissionCeiling, "The runnerless call must allow only CI's declared permissions");
+  }
   // A concurrency group has one active member. Waiting callers have no runner.
   return 1;
 }
@@ -2373,7 +2380,22 @@ test("hosted fixture consumers authenticate to private GHCR packages before pull
   }
   for (const [file, { jobs }] of workflows) {
     for (const [id, job] of Object.entries(jobs)) {
-      if (fixtureWorkflows.has(job.uses)) assert.equal(job.permissions?.packages, "read", file + ":" + id);
+      if (!fixtureWorkflows.has(job.uses)) continue;
+      if (file === branchAdmissionWorkflow && id === "admitted") {
+        // GitHub validates the publishing job's permission declaration when it
+        // loads CI. Check the actual runner paths admitted for both modes.
+        assert.equal(job.uses, "./.github/workflows/ci.yml");
+        for (const maintenanceOnly of [false, true]) {
+          const runners = dispatchRunners(new Map(workflows), file, { maintenance_only: maintenanceOnly }, dispatchContext());
+          for (const runner of runners) {
+            const fixtureConsumer = consumers.includes(runner.name);
+            if (fixtureConsumer) assert.equal(runner.job.permissions?.packages, "read", runner.name);
+            assert.notEqual(runner.job.permissions?.packages, "write", runner.name);
+          }
+        }
+      } else {
+        assert.equal(job.permissions?.packages, "read", file + ":" + id);
+      }
     }
   }
 });
@@ -5762,8 +5784,9 @@ pnpm() {
 ` + bootstrap.replace("/tmp/zammad-package.json", '"$PIN_MANIFEST"');
   const directory = await mkdtemp(join(tmpdir(), "zammad-toolchain-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  assert.equal(job.with, undefined);
-  assert.deepEqual(compatibility.on, { workflow_call: null });
+  assert.deepEqual(job.with, { branch_dispatch: "${{ inputs.branch_dispatch || false }}" });
+  assert.equal(nightly.jobs["zammad-compatibility"].with, undefined);
+  assert.deepEqual(compatibility.on, { workflow_call: { inputs: { branch_dispatch: { type: "boolean", default: false } } } });
   const pinManifest = join(directory, "package.json").replaceAll("\\", "/");
   const version = "11.21.0";
   for (const packageManager of [undefined, "yarn@1.0.0", "pnpm@latest", "pnpm@11.21.0+sha512.00"]) {
