@@ -1491,6 +1491,24 @@ export const arabicTenantMessages = {
     "إعادة المحاولة آمنة: لن ينشئ WasalX الاتصال نفسه مرتين.",
   "tenant.setup.errors.reenterToken":
     "ارجع وأدخل الرمز مجددًا؛ فقد مسحه WasalX بعد المحاولة.",
+  "tenant.setup.required": "(مطلوب)",
+  "tenant.setup.fieldErrors.nameRequired": "أدخل اسم الاتصال.",
+  "tenant.setup.fieldErrors.nameTooLong":
+    "اختصر الاسم إلى {max} حرف أو أقل.",
+  "tenant.setup.fieldErrors.nameControl":
+    "احذف علامات الجدولة وفواصل الأسطر وأحرف التحكم الأخرى من الاسم.",
+  "tenant.setup.fieldErrors.acceptRequired":
+    "وافق على هذه القيود للمتابعة.",
+  "tenant.setup.fieldErrors.phoneIdRequired":
+    "أدخل معرّف رقم الهاتف من Meta.",
+  "tenant.setup.fieldErrors.wabaIdRequired":
+    "أدخل معرّف حساب WhatsApp Business من Meta.",
+  "tenant.setup.fieldErrors.idDigits":
+    "استخدم من {min} إلى {max} رقمًا، دون حروف أو مسافات.",
+  "tenant.setup.fieldErrors.tokenRequired":
+    "الصق رمز وصول مستخدم النظام.",
+  "tenant.setup.fieldErrors.tokenShort":
+    "هذا الرمز قصير جدًا. الصق الرمز كاملًا.",
   "tenant.setup.actions.close": "إغلاق إعداد الاتصال",
   "tenant.setup.actions.cancel": "إلغاء",
   "tenant.setup.actions.back": "رجوع",

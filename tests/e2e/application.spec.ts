@@ -41,6 +41,7 @@ import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fi
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
+import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -2133,3 +2134,4 @@ registerSliceFourTabletJourneys("en", role, open, (page, path) =>
 );
 registerUrlStateJourneys("en", role, open);
 registerSettingsControlJourneys("en", role, open);
+registerConnectionFieldErrorJourneys("en", role, open);
