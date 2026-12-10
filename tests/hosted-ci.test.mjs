@@ -1343,13 +1343,15 @@ async function checkCiJobTimeouts(t, { read = readCiInput, files, today = new Da
       continue;
     }
     const path = record.workflow ?? timing.workflow;
-    const boundJobs = headWorkflows.get(posix.basename(path)).jobs;
+    const file = posix.basename(path);
+    assert.equal(path, workflowDir + "/" + file, id + " requires a workflow file path");
+    const boundJobs = headWorkflows.get(file).jobs;
     assert.deepEqual(
       boundJobs[record.job ?? id],
       job,
       id + " must bind to its job in " + path,
     );
-    const label = posix.basename(path) + "/" + (record.job ?? id);
+    const label = file + "/" + (record.job ?? id);
     const legs = matrixLegs[id];
     assert.equal(Boolean(job.strategy?.matrix), Boolean(legs), id);
     if (legs) matrixP95(record, legs, id);
@@ -1572,7 +1574,7 @@ function jobLimitFixture(change = () => {}) {
     fixtureTiming(samples(index === 1 ? 500 : 410))])));
   const applicationWork = Object.fromEntries(Object.entries(app.legs).map(([leg, record]) => [leg,
     fixtureTiming(record.samples.map(sample => ({ ...sample, seconds: sample.seconds - 40 })))]));
-  const publishLegs = { "connector-worker": legacy(340), "control-api": legacy(400), portal: legacy(460), zammad: legacy(670) };
+  const publishLegs = { "connector-worker": legacy(340), "control-api": legacy(400), portal: legacy(460), zammad: legacy(700) };
   const timing = {
     workflow: ".github/workflows/ci.yml", runs: 5, first_run: 100, last_run: 104,
     jobs: {
@@ -1593,7 +1595,7 @@ function jobLimitFixture(change = () => {}) {
           { run: 301, job: jobId++, seconds: 600, conclusion: "cancelled" },
         ] },
       } }, ci_only_legs: { [ciOnlyImage]: { ...fixtureWindow, ...fixtureTiming(samples(40)) } } },
-      publish: { ...legacy(670), workflow: publishFile, image_legs: { ...publishLegs,
+      publish: { ...publishLegs.zammad, workflow: publishFile, image_legs: { ...publishLegs,
         zammad: { ...publishLegs.zammad, recent_main_pushes: legacy(600) } },
         recent: fixtureMatrix(Object.fromEntries(Object.entries(publishLegs).map(([leg, { p95_minutes }]) =>
           [leg, fixtureTiming(samples(Math.round(p95_minutes * 60)))]))) },
