@@ -3179,7 +3179,9 @@ test("the workflow accepts a portal integration limit below its cap that fits th
   await checkJobLimitFixture(withLimit(5));
   await assert.rejects(() => checkJobLimitFixture(withLimit(4)), /portal-integration job timeout must cover the download budget/u);
   await checkPortalIntegration(async file => {
-    const workflow = parse(await read(file));
+    const source = await read(file);
+    if (file !== ".github/workflows/ci.yml") return source;
+    const workflow = parse(source);
     workflow.jobs["portal-integration"]["timeout-minutes"] = 5;
     return JSON.stringify(workflow);
   });
