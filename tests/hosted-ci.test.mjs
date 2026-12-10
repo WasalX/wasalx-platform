@@ -3039,6 +3039,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const go = verdict(bareGo.body + "\nFindings: none");
   const priorGo = verdict("VERDICT: GO " + reviewed + "\n\nFindings: none");
   const noGo = verdict("VERDICT: NO_GO " + reviewed);
+  const app = 12345;
+  const server = "https://example.com";
+  const reviewStatus = (number, decision = "GO", id = 1) => ({
+    id, context: "review-verdict", creator: { id: app, type: "Bot" },
+    state: decision === "GO" ? "success" : "failure",
+    description: "PR #" + number + ": " + (decision === "GO" ? "GO (Findings: none)" : decision),
+    target_url: server + "/" + repo + "/pull/" + number,
+  });
   const file = (sha, mode = "100644") => ({ path: filename, type: "blob", mode, sha });
   const tree = (sha, entries) => ({ sha, tree: entries, truncated: false });
   const queuedCommit = (sha, treeSha, parent = base) => ({ sha, tree: { sha: treeSha }, parents: [{ sha: parent }] });
@@ -3048,13 +3056,13 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     files = [changed], comments = [[go]], current = [file(blob)], earlier = current,
     queue = false, badRef = false, staleEntry = false, failure, override = {}, expected,
     liveBase = base, liveBranch = "main", liveHead = head, body = "",
-    retryEndpoint = "", retryMode = "once",
+    retryEndpoint = "", retryMode = "once", statuses, headRepository = repo,
   }) => {
     const number = queue ? 205 : 104;
     const ref = queue
       ? "refs/heads/gh-readonly-queue/main/" + (badRef ? "group-" : "pr-") + number + "-" + head
       : "refs/pull/" + number + "/merge";
-    const pr = { number, state: "open", head: { sha: head }, base: { sha: base, ref: "main" }, changed_files: files.length, body };
+    const pr = { number, state: "open", head: { sha: head, repo: { full_name: headRepository } }, base: { sha: base, ref: "main" }, changed_files: files.length, body };
     const group = { base_ref: "refs/heads/main", base_sha: base, head_sha: candidate, head_ref: ref };
     const pull = origin + "/pulls/" + number;
     const commentsEndpoint = origin + "/issues/" + number + "/comments?per_page=100";
@@ -3062,9 +3070,10 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       [baseDirectory]: installed,
       [origin + "/contents/" + policyPath + "?ref=" + base]: policy,
       [origin + "/contents/.github/critical-review.py?ref=" + base]: script,
-      [pull]: { ...pr, head: { sha: liveHead }, base: { sha: liveBase, ref: liveBranch } },
+      [pull]: { ...pr, head: { ...pr.head, sha: liveHead }, base: { sha: liveBase, ref: liveBranch } },
       [pull + "/files?per_page=100"]: [files],
       [commentsEndpoint]: failure === "foreign-go" ? [] : comments,
+      [origin + "/commits/" + head + "/statuses?per_page=100"]: [statuses ?? []],
       [origin + "/git/commits/" + head]: { sha: head, tree: { sha: headTree } },
       [origin + "/git/commits/" + reviewed]: { sha: reviewed, tree: { sha: reviewedTree } },
       [candidateEndpoint]: queuedCommit(candidate, reviewedTree),
@@ -3090,6 +3099,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     const result = runWorkflowScript(step.run, {
       PATH: directory + ":" + process.env.PATH, REVIEW_FIXTURE: fixture, RUNNER_TEMP: directory,
       REVIEW_BASE: base, GITHUB_REPOSITORY: repo, GITHUB_REF: ref, GITHUB_SHA: candidate,
+      REVIEW_VERDICT_APP_ACCOUNT_ID: String(app), GITHUB_SERVER_URL: server,
       REVIEW_RETRY_ENDPOINT: retryEndpoint, REVIEW_RETRY_MODE: retryMode,
       GITHUB_EVENT_NAME: queue ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: eventPath,
     }, directory);
@@ -3165,6 +3175,22 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }],
     ["verdict from an unlisted account", { comments: [[verdict(go.body, reviewer + 1)]], expected: missing }],
     ["GO on the exact PR head", {}],
+    ["a missing App decision cannot revive a comment GO", { statuses: [], expected: /needs a reviewer App status/u }],
+    ["a native withdrawal wins while an earlier ci-gate result is still green", {
+      statuses: [reviewStatus(104, "WITHDRAWN", 2), reviewStatus(104)], expected: /WITHDRAWN/u,
+    }],
+    ["a deleted receipt cannot revive a GO after a native withdrawal", {
+      comments: [[go]], statuses: [reviewStatus(104, "WITHDRAWN", 2), reviewStatus(104)], expected: /WITHDRAWN/u,
+    }],
+    ["same-second comment edits cannot replace a native NO_GO", {
+      comments: [[{ ...go, updated_at: go.created_at }]], statuses: [reviewStatus(104, "NO_GO", 2)], expected: /NO_GO/u,
+    }],
+    ["a same-head status attached to a different PR cannot admit this PR", {
+      statuses: [reviewStatus(105)], expected: /does not belong to PR #104/u,
+    }],
+    ["the verifier rejects an allowed fork before consulting its verdict", {
+      headRepository: "fork/fixture", statuses: [reviewStatus(104, "NO_GO")], expected: /fork/u,
+    }],
     ["GO on the same PR head after the base advances", { liveBase: reviewed }],
     ["advanced base still requires a verdict under the event policy", { liveBase: reviewed, comments: [], expected: missing }],
     ["a rerun rejects a moved PR head", { liveHead: reviewed, expected: moved }],
