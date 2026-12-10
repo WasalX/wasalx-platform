@@ -52,13 +52,20 @@ test("routing fixture active changes invalidate the prior readback without chang
   const fixture = await fresh();
   await fixture.updateNativeRoutingSync({ action: "SAVE_DEFAULTS", expectedRevision: 0, departmentDefaults: [] }, "save");
   const checked = await fixture.updateNativeRoutingSync({ action: "CHECK", expectedRevision: 1 }, "check");
-  await fixture.toggleGroup("grp_riyadh", false, "Fixture test");
+  const group = (await fixture.getDashboardData()).groups.find(row => row.id === "grp_riyadh");
+  await fixture.toggleGroup(group.id, false, "Fixture test", group.binding_revision, "routing-sync-pause");
   const changed = await fixture.getNativeRoutingSync();
   assert.equal(changed.state, "PENDING");
   assert.equal(changed.desiredRevision, 2);
   assert.equal(changed.appliedRevision, 1);
   assert.equal(changed.observedSha256, checked.observedSha256);
   assert.equal(changed.desiredSha256, null);
+
+  await fixture.toggleGroup(group.id, false, "Fixture test", group.binding_revision, "routing-sync-pause");
+  assert.deepEqual(await fixture.getNativeRoutingSync(), changed);
+  assert.deepEqual((await fixture.getDashboardData()).groups.find(row => row.id === group.id), {
+    ...group, enabled: 0, binding_state: "PAUSED", binding_revision: group.binding_revision + 1,
+  });
 });
 
 test("routing fixture draft creation has no sync effect, activation publishes new intent", async () => {

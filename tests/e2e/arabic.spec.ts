@@ -27,6 +27,7 @@ import { registerConnectionRecoveryJourneys, registerConnectionTabletJourneys } 
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
+import { registerGroupBulkJourneys } from "./group-bulk.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
 import { registerSliceFourRegressionJourneys } from "./slice-four-regressions.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
@@ -497,6 +498,9 @@ registerConnectionAccessJourneys("ar", role, (page, path, status) =>
 registerConnectionTabletJourneys("ar", role, open);
 
 registerGroupInviteJourneys("ar", role, open);
+registerGroupBulkJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);
 registerQuickJumpJourneys("ar", role, open);
 registerSliceFourRegressionJourneys("ar", role, open);
 

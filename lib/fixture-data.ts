@@ -231,6 +231,7 @@ const groups: Array<Record<string, unknown>> = [
     zammad_group: "Riyadh Operations",
     rule_name: "Ten-digit shipment ID",
     enabled: 1,
+    binding_revision: 1,
     members: 38,
     last_message_at: ago(4),
     activation_ready: true,
@@ -245,6 +246,7 @@ const groups: Array<Record<string, unknown>> = [
     zammad_group: "Escalations",
     rule_name: "ABC reference",
     enabled: 1,
+    binding_revision: 1,
     members: 22,
     last_message_at: ago(11),
     activation_ready: true,
@@ -259,6 +261,7 @@ const groups: Array<Record<string, unknown>> = [
     zammad_group: "Linehaul",
     rule_name: "Ten-digit shipment ID",
     enabled: 1,
+    binding_revision: 1,
     members: 17,
     last_message_at: ago(26),
     activation_ready: true,
@@ -273,6 +276,7 @@ const groups: Array<Record<string, unknown>> = [
     zammad_group: "Priority Support",
     rule_name: "VIP prefix",
     enabled: 0,
+    binding_revision: 1,
     members: 12,
     last_message_at: ago(50),
     activation_ready: false,
@@ -287,6 +291,7 @@ const groups: Array<Record<string, unknown>> = [
     zammad_group: "Returns",
     rule_name: "ABC reference",
     enabled: 1,
+    binding_revision: 1,
     members: 29,
     last_message_at: ago(121),
     activation_ready: false,
@@ -3459,6 +3464,7 @@ export async function saveGroupConfiguration(
     media_enabled: Boolean(input.mediaEnabled),
     retention_days: Number(input.retentionDays ?? 30),
     binding_state: state,
+    binding_revision: Number(group.binding_revision) + 1,
     enabled: state === "ACTIVE" ? 1 : 0,
   });
   if (state === "ACTIVE" || wasActive) markNativeRoutingSyncPending();
@@ -3683,18 +3689,34 @@ export async function restartConnection(id: string, actor: string) {
     "Started a safe connection recovery",
   );
 }
-export async function toggleGroup(id: string, enabled: boolean, actor: string) {
+const groupToggleOperations = new Map<string, string>();
+
+export async function toggleGroup(
+  id: string,
+  enabled: boolean,
+  actor: string,
+  expectedRevision: number,
+  idempotencyKey: string,
+) {
+  const fingerprint = JSON.stringify([id, enabled, expectedRevision]);
+  const previous = groupToggleOperations.get(idempotencyKey);
+  if (previous === fingerprint) return;
+  if (previous !== undefined)
+    throw Object.assign(new Error("Idempotency key was already used"), { status: 409 });
   const item = groups.find((row) => row.id === id);
-  if (item) {
-    item.enabled = enabled ? 1 : 0;
-    markNativeRoutingSyncPending();
-  }
+  if (!item || item.binding_revision !== expectedRevision)
+    throw Object.assign(new Error("Configured group binding not found"), { status: 400 });
+  item.enabled = enabled ? 1 : 0;
+  item.binding_state = enabled ? "ACTIVE" : "PAUSED";
+  item.binding_revision = expectedRevision + 1;
+  markNativeRoutingSyncPending();
   record(
     actor,
     enabled ? "group.activated" : "group.paused",
     id,
     enabled ? "Activated group automation" : "Paused group automation",
   );
+  groupToggleOperations.set(idempotencyKey, fingerprint);
 }
 export async function retryDelivery(id: string, actor: string) {
   const item = deliveries.find((row) => row.id === id);

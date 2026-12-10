@@ -430,9 +430,18 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner shards must verify every ${locale} capture exactly once`);
     const admins = { argv, env: { ...env, WASALX_E2E_ROLES: "tenant_admin,supervisor" } };
     const byId = (a, b) => a.id.localeCompare(b.id, "en");
-    const adminParts = adminSuites.flatMap(({ shard }) => discoverBrowserCases(admins, shard)).sort(byId);
+    const adminShardCases = adminSuites.map(({ shard }) => discoverBrowserCases(admins, shard));
+    const adminParts = adminShardCases.flat().sort(byId);
     assert.deepEqual(adminParts, discoverBrowserCases(admins).sort(byId),
       `Administrator and supervisor shards must run every ${locale} case exactly once`);
+    const bulkCases = adminShardCases.flatMap((part, index) => part
+      .filter(row => /^Managed groups (bulk|rejects a bulk selection)\b/u.test(row.title))
+      .map(row => [adminSuites[index].shard, row.id.split("/")[1], row.project, row.expectedStatus]));
+    assert.deepEqual(bulkCases, [
+      [3, "tenant_admin", "tablet-820", "passed"],
+      [3, "tenant_admin", "tablet-820", "passed"],
+      [3, "supervisor", "desktop", "passed"],
+    ], `Managed groups bulk cases must run in the ${locale} administrator and supervisor shard 3/3`);
     const agentAndAuditor = discoverBrowserCases({ argv, env: { ...env, WASALX_E2E_ROLES: "agent,auditor" } });
     assert([...adminParts, ...agentAndAuditor].every(row =>
       row.file !== publicSiteSpec && row.file !== transitionOperatorSpec),

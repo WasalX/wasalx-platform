@@ -221,7 +221,7 @@ export async function restartConnection(id: string, actor: string, idempotencyKe
 }
 
 export async function toggleGroup(id: string, enabled: boolean, actor: string, expectedRevision=0,idempotencyKey="") {
-  if (fixtureMode) return (await fixture()).toggleGroup(id,enabled,actor);
+  if (fixtureMode) return (await fixture()).toggleGroup(id,enabled,actor,expectedRevision,idempotencyKey);
   if (controlPlaneMode) return (await controlPlane()).toggleGroup(id,enabled,actor,expectedRevision,idempotencyKey);
   await initialize();
   const now = new Date().toISOString();
