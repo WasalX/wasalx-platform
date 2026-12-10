@@ -93,6 +93,10 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     ".github/settings.yml": "setting: true",
     ".github/workflows/ci.yml": "name: CI",
     ".github/actions/ci-pnpm/action.yml": "name: Set up pnpm",
+    ".github/actions/ci-pnpm/bootstrap.sh": "#!/bin/bash",
+    "pnpm-workspace.yaml": "packages: []",
+    ".npmrc": "ignore-scripts=true",
+    "patches/fixture.patch": "fixture dependency patch",
     "package.json": "{}",
     "pnpm-lock.yaml": "lockfileVersion: 9",
     "playwright.other.config.ts": "export default {};",
@@ -141,8 +145,12 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   for (const file of [
     ".github/settings.yml",
     ".github/workflows/ci.yml",
+    ".github/actions/ci-pnpm/bootstrap.sh",
     "package.json",
     "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    ".npmrc",
+    "patches/fixture.patch",
     "playwright.other.config.ts",
     "lib/unmapped.ts",
   ]) {

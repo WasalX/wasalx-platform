@@ -20,7 +20,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 - [Main publication](.github/workflows/branch-image.yml) binds a direct squash merge to the PR whose merge SHA matches the main push. It verifies Tier 1 success for that PR's exact head and merge ref before publishing.
 - [Nightly install](.github/workflows/nightly-install.yml) independently rehearses installation and recreation from published images. RC tags trigger a rehearsal for the exact tagged commit. See the [installer evidence rules](docs/release.md#nightly-installer-evidence).
 - The [quarterly restore workflow](.github/workflows/control-plane-restore.yml) tests control-plane PostgreSQL recovery on a disposable runner. Use the [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md#rehearse-recovery) for the separate object-backed rehearsal.
-- The [Zammad browser runtime probe](.github/workflows/ci.yml) measures preparation on affected PRs. It starts Chromium from the same digest-pinned Playwright image used by [Zammad compatibility](.github/workflows/zammad-compatibility.yml) and loads a synthetic loopback page. The full compatibility journeys run in Tier 3 and nightly CI.
+- The [advisory Zammad browser workflow](.github/workflows/zammad-browser-evidence.yml) uses the verified selector and runs the synthetic browser leg on affected PRs. It reports fixture preparation and browser journeys in its own check. Tier 3 and nightly CI run the full [Zammad compatibility workflow](.github/workflows/zammad-compatibility.yml).
 
 ### CI/CD tiers
 
@@ -54,12 +54,13 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | CI | `installer-portal` | 3 | Exercises the portal build from the installer archive. |
 | CI | `publish` | 2 | Publishes candidate image digests for main. |
 | CI | `zammad-compatibility` | 3 | Qualifies the pinned Zammad image and add-on together. |
-| CI | `zammad-browser-runtime` | 1 | Measures preparation of the pinned Chromium runtime on affected PRs. |
 | CI | `clamav-runtime` | 3 | Runs the scanner startup and refresh rehearsal in scheduled and manual Tier 3 runs. |
 | CI | `codeql` | 3 | Runs CodeQL analysis on the scheduled or dispatched Tier 3 commit. |
 | CI | `code-scanning-gate` | 3 | Checks open platform code-scanning alerts after CodeQL and verifies Tier 3 CI and code-scanning qualification for the pinned Zammad add-on commit. Blocking alerts or unavailable evidence fail the gate. |
 | CI | `test-coverage` | 2, 3 | Reports UI coverage on main pushes and unit coverage on scheduled Tier 3 and maintenance-only dispatches. |
 | CI | `ci-gate` | 1, 2, 3 | Requires applicable PR checks and review, main publication, or every scheduled or manual Tier 3 suite job. |
+| [Zammad browser evidence](.github/workflows/zammad-browser-evidence.yml) | `select-zammad-browser` | 1 | Selects advisory evidence through the verified PR diff. |
+| Zammad browser evidence | `zammad-browser` | 1 | Reuses the measured Zammad browser leg and its fixture preparation. |
 | [Branch image](.github/workflows/branch-image.yml) | `queue` | 2 | Verifies admission for the exact main commit before publication, using the merged PR's Tier 1 gate for direct squash merges. |
 | Branch image | `publish` | 2 | Builds, inspects and signs the main image matrix. |
 | Branch image | `manifest` | 2 | Records the published image digests for promotion. |

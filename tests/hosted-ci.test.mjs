@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { delimiter, join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -23,10 +23,12 @@ import { operatorAssertionMessage, operatorCaseProgress } from "./support/operat
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { fixtureImage } from "./support/ci-fixture-image.mjs";
+import { playwrightFixtureImage } from "../scripts/release/ci-browser-runtime.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const read = file => readFile(join(repository, file), "utf8");
 const cosignAction = "./.github/actions/cosign";
+const zammadBrowserSpec = "tests/zammad-image-browser-compat.test.mjs";
 const fullDispatch = "(github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)";
 const ciDiffEvents = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
 const tier3Events = "github.event_name == 'schedule' || " + fullDispatch;
@@ -60,7 +62,6 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "ci.yml:checks": [appSlots(coreOrder), "core-checks", index],
     "ci.yml:changes": [["control"], "changes"],
     "ci.yml:workflow-lint": [["app-3"], "workflow-lint"],
-    "ci.yml:zammad-browser-runtime": [["app-3"]],
     "ci.yml:portal-http": [["app-6"]],
     "ci.yml:infra-validate": [["app-8"], "infra-validate"],
     "ci.yml:dev-install-dryrun": [["app-8"], "dev-install-dryrun"],
@@ -78,7 +79,6 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "ci.yml:platform-operator-e2e": "platform-operator-e2e",
     "ci.yml:storybook": "storybook",
     "ci.yml:keycloak-identity": "keycloak-identity",
-    "zammad-compatibility.yml:compatibility": "zammad-compatibility",
     "zammad-compatibility.yml:source-checks": "zammad-source-checks",
     "zammad-compatibility.yml:database-upgrade": "zammad-upgrade",
   }));
@@ -92,6 +92,14 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       if (job.uses) assert.equal(job["runs-on"], undefined, name);
       else assert(job["runs-on"], name + " must run on a runner or call a reusable workflow");
       if (locks.has(name)) continue;
+      if (name === "zammad-compatibility.yml:compatibility") {
+        assert.deepEqual(job.concurrency, {
+          group: "${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad-browser' || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}",
+          queue: "max",
+        });
+        slotUsers.set("zammad-browser", [{ job: name, pending: 1 }]);
+        continue;
+      }
       if (fullSuiteQueues.has(name)) {
         const suffix = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
         const group = "${{ format('non-pr-" + fullSuiteQueues.get(name) + "-" + suffix + ") }}";
@@ -135,7 +143,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
   assert.deepEqual([...queues.keys()], []);
   assert.deepEqual([...fullSuiteQueues.keys()], []);
-  assert.equal(slotUsers.size, 12);
+  assert.equal(slotUsers.size, 13);
   const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
   const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
@@ -225,7 +233,7 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     }, file);
   }
   assert.deepEqual(pullRequestWorkflows.sort(), [
-    "ci.yml", "clamav-runtime.yml", "control-plane-restore.yml", "privacy.yml", "typescript-comparison.yml",
+    "ci.yml", "clamav-runtime.yml", "control-plane-restore.yml", "privacy.yml", "typescript-comparison.yml", "zammad-browser-evidence.yml",
   ]);
 });
 
@@ -252,7 +260,7 @@ test("control-plane recovery rehearses on quarterly schedules and affected PRs",
 function runsFile(text, file, option) {
   return commands(text).some(command => {
     let w = words(command);
-    if (w[0] === "sudo") w = w.slice(1);
+    if (w[0] === "sudo" || w[0] === "exec") w = w.slice(1);
     const [exe, ...args] = w;
     if (!["node", "python", "python3", "ruby", "bash"].includes(exe) || (option && !args.includes(option))) return false;
     const paths = args.map(arg => arg.replace(/^\.\//u, ""));
@@ -552,8 +560,8 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       }
       case "test:unit":
         return isTestFile(file) && runsFile(command, "scripts/test-unit.mjs");
-      case "zammad:compat:browser":
-        return runsFile(command, "tests/zammad-image-browser-compat.test.mjs")
+      case "zammad-compatibility":
+        return runsFile(command, zammadBrowserSpec)
           && (referencesFile(zammadBrowser, file)
             || (posix.dirname(file) === "tests" && referencesFile(zammadBrowser, posix.basename(file))));
       case "application-e2e":
@@ -655,12 +663,16 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const comparisonWorkflow = workflowDir + "/typescript-comparison.yml";
   const { jobs } = parse(await read(workflow));
   const { jobs: comparison } = parse(await read(comparisonWorkflow));
+  const { jobs: zammadEvidence } = parse(await read(workflowDir + "/zammad-browser-evidence.yml"));
   const seedWorkflow = workflowDir + "/cache-seed.yml";
   const { jobs: seeds } = parse(await read(seedWorkflow));
   assert.deepEqual(Object.keys(seeds).filter(id => Object.hasOwn(jobs, id)), [], "Seed job IDs must stay distinct from ci.yml jobs");
   const measuredJobs = { ...jobs, ...seeds, "typescript-comparison": comparison["typescript-comparison"] };
   // Selection reuses the checkout and diff work timed in the original changes job.
   assert.equal(comparison["select-comparison"]["timeout-minutes"], jobs.changes["timeout-minutes"]);
+  assert.deepEqual(Object.keys(zammadEvidence), ["select-zammad-browser", "zammad-browser"]);
+  assert.equal(zammadEvidence["select-zammad-browser"]["timeout-minutes"], jobs.changes["timeout-minutes"]);
+  assert.equal(zammadEvidence["zammad-browser"].uses, jobs["zammad-compatibility"].uses);
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
   assert.equal(
@@ -1957,7 +1969,7 @@ test("hosted fixture images reach every consumer through the workflow environmen
     [jobs["portal-integration"], "tests/multitenant-e2e.test.mjs", portalExport],
     [jobs["portal-integration"], "tests/platform-invitation-e2e.test.mjs", portalExport],
     [jobs["platform-operator-e2e"], "tests/hosted-platform-operator.mjs", portalExport],
-    [zammad.compatibility, "pnpm run zammad:compat:browser", mailboxExport],
+    [zammad.compatibility, zammadBrowserSpec, mailboxExport],
   ]) {
     const exportAt = job.steps.findIndex(step => step.run?.split("\n").includes(exportLine));
     const runAt = job.steps.findIndex(step => step.run?.includes(run));
@@ -3659,7 +3671,7 @@ test("the delivery tiers table accounts for every job in its workflows", async (
 test("the CI workflow reserves the full suite for schedules, full dispatches and the merge-group fallback", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(Object.keys(jobs).sort(),
-    [...gateJobs, "test-coverage", "zammad-browser-runtime", "ci-gate"].sort());
+    [...gateJobs, "test-coverage", "ci-gate"].sort());
   assert.deepEqual([...jobs["ci-gate"].needs].sort(), [...gateJobs].sort());
   for (const id of fullSuiteJobs) {
     const dependency = {
@@ -3957,10 +3969,10 @@ test("browser jobs share the pinned Chromium archive installer and only main see
   assert.deepEqual(seeds["seed-caches"].steps.find(step => step.uses === action).with, { seed: "true" });
 
   const { jobs: zammadJobs } = parse(await read(".github/workflows/zammad-compatibility.yml"));
-  const browser = zammadJobs.compatibility.steps.find(step => step.uses === action);
-  assert.equal(browser.if, "matrix.part == 'browser'");
-  assert.deepEqual(browser.with, { variant: "shell" });
-  assert.deepEqual(seeds["seed-zammad-cache"].steps.find(step => step.uses === action).with, { variant: "shell", seed: "true" });
+  assert(!zammadJobs.compatibility.steps.some(step => step.uses === action));
+  assert(!seeds["seed-zammad-cache"].steps.some(step => step.uses === action));
+  const zammadSeedInputs = seeds["seed-selection"].steps.find(step => step.id === "select").env.SEED_ZAMMAD_CACHE_INPUTS;
+  assert(!zammadSeedInputs.includes(action.slice(2) + "/"));
   const { inputs, runs: { steps: [pin, restore, install, save] } } = parse(await read(action + "/action.yml"));
   assert.equal(inputs.variant.default, "browser");
   assert.equal(inputs.seed.default, "false");
@@ -5344,14 +5356,17 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert(Object.hasOwn(compatibility.on, "workflow_call"));
   assert.deepEqual(compatibility.permissions, { contents: "read" });
   const { compatibility: shards, "source-checks": source, "database-upgrade": upgrade } = compatibility.jobs;
-  assert.deepEqual(shards.strategy, { "fail-fast": false, "max-parallel": 2, matrix: { part: ["browser", "native"] } });
+  assert.deepEqual(shards.strategy, { "fail-fast": false, "max-parallel": 2, matrix: {
+    part: ["browser", "native"],
+    exclude: "${{ fromJSON(inputs.browser-only && '[{\"part\":\"native\"}]' || '[]') }}",
+  } });
   assert.deepEqual(upgrade.strategy, { matrix: { part: ["upgrade"] } });
   assert.equal(upgrade.needs, "source-checks");
-  assert.equal(upgrade.if, "${{ !cancelled() }}");
+  assert.equal(upgrade.if, "${{ !cancelled() && !inputs.browser-only }}");
   assert.equal(upgrade["runs-on"], shards["runs-on"]);
   assert.equal(upgrade["continue-on-error"], undefined);
   assert.deepEqual(upgrade.steps, shards.steps);
-  const part = shards.steps.find(step => step.run === "pnpm run zammad:compat:browser");
+  const part = shards.steps.find(step => runsFile(step.run ?? "", zammadBrowserSpec));
   const outbound = source.steps.find(step => runsFile(step.run ?? "", "tests/outbound-media.test.mjs"));
   assertRequiredZammadStep(part);
   assertRequiredZammadStep(outbound);
@@ -5360,7 +5375,7 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   for (const [lane, check] of [[shards, part], [source, outbound]]) {
     assert.equal(lane["runs-on"], "ubuntu-24.04");
     assert.equal(lane.needs, undefined);
-    assert.equal(lane.if, undefined);
+    assert.equal(lane.if, lane === source ? "${{ !inputs.browser-only }}" : undefined);
     assert.equal(lane["continue-on-error"], undefined);
     const steps = lane.steps;
     const pnpm = steps.find(step => step.id === "pnpm" && step.uses === "./.github/actions/ci-pnpm");
@@ -5411,7 +5426,9 @@ pnpm() {
   const directory = await mkdtemp(join(tmpdir(), "zammad-toolchain-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   assert.equal(job.with, undefined);
-  assert.deepEqual(compatibility.on, { workflow_call: null });
+  assert.deepEqual(compatibility.on, { workflow_call: { inputs: {
+    "browser-only": { description: "Run the browser leg for advisory PR evidence.", type: "boolean", default: false },
+  } } });
   const pinManifest = join(directory, "package.json").replaceAll("\\", "/");
   const version = "11.21.0";
   for (const packageManager of [undefined, "yarn@1.0.0", "pnpm@latest", "pnpm@11.21.0+sha512.00"]) {
@@ -5434,7 +5451,24 @@ pnpm() {
   assert.match(typecheck, /prepare-zammad-typecheck\.mjs restore \/opt\/zammad \/tmp\/typecheck-upstream\.json \/tmp\/typecheck-upstream [\s\S]+rm -rf \/tmp\/typecheck-upstream[\s\S]+pnpm lint:ts[\s\S]+prepare-zammad-typecheck\.mjs remove/u);
 });
 
-test("Zammad browser compatibility prepares Chromium without Ubuntu package downloads", async () => {
+test("advisory Zammad browser evidence uses verified selection and the measured compatibility leg", async () => {
+  const { on, jobs } = parse(await read(".github/workflows/zammad-browser-evidence.yml"));
+  const { jobs: tierOne } = parse(await read(".github/workflows/ci.yml"));
+  assert.deepEqual(on, { pull_request: { types: ["opened", "synchronize", "reopened", "closed"] } });
+  const select = jobs["select-zammad-browser"];
+  assert.equal(select.if, "github.event.action != 'closed'");
+  assert.deepEqual(select.steps[0].with, { "fetch-depth": 2, "persist-credentials": false });
+  assert.deepEqual(select.steps[1], { id: "selection", env: { BASE: "HEAD^1" }, run: "node scripts/ci-selection.mjs" });
+  assert.equal(select.outputs.needed, "${{ steps.selection.outputs.full == 'false' && steps.selection.outputs.zammad == 'false' && 'false' || 'true' }}");
+  const browser = jobs["zammad-browser"];
+  assert.equal(browser.needs, "select-zammad-browser");
+  assert.equal(browser.if, "${{ !cancelled() && github.event.action != 'closed' && needs.select-zammad-browser.outputs.needed != 'false' }}");
+  assert.equal(browser.uses, tierOne["zammad-compatibility"].uses);
+  assert.deepEqual(browser.with, { "browser-only": true });
+  assert(!Object.hasOwn(tierOne, "zammad-browser"));
+});
+
+test("Zammad browser compatibility prepares Chromium without Ubuntu package downloads", async t => {
   const { jobs } = parse(await read(".github/workflows/zammad-compatibility.yml"));
   const steps = jobs.compatibility.steps;
   for (const step of steps) {
@@ -5443,25 +5477,34 @@ test("Zammad browser compatibility prepares Chromium without Ubuntu package down
     assert.notEqual(step.uses, "./.github/actions/ci-chromium", "The pinned runtime supplies Chromium itself");
   }
 
-  const prepare = steps.find(step => step.run === "node scripts/release/zammad-browser-runtime.mjs --prepare");
+  const prepare = steps.find(step => step.name === "Prepare pinned Zammad Chromium runtime");
   assert(prepare, "The browser lane must prepare the pinned Playwright runtime");
-  const { if: browserOnly, ...runtimeStep } = prepare;
-  assert.equal(browserOnly, "matrix.part == 'browser'");
+  assert.equal(prepare.if, "matrix.part == 'browser'");
   assert.equal(prepare["timeout-minutes"], 7);
   assert.equal(prepare["continue-on-error"], undefined);
-  const scenario = steps.find(step => step.run === "pnpm run zammad:compat:browser");
+  const scenario = steps.find(step => runsFile(step.run ?? "", zammadBrowserSpec));
+  assert.equal(scenario.run, `exec node --experimental-test-isolation=none --test ${zammadBrowserSpec}`);
   assert(steps.indexOf(prepare) < steps.indexOf(scenario));
   assert.equal(scenario.env.WASALX_ZAMMAD_PINNED_BROWSER, "${{ matrix.part == 'browser' && '1' || '' }}");
 
-  const ci = parse(await read(".github/workflows/ci.yml")).jobs;
-  const probe = ci["zammad-browser-runtime"];
-  assert.deepEqual(probe.needs, ["changes", "workflow-lint"]);
-  assert.equal(probe.if, "github.event_name == 'pull_request' && needs.changes.outputs.zammad-browser-runtime == 'true'");
-  assert.equal(ci.changes.outputs["zammad-browser-runtime"], "${{ steps.zammad-browser-runtime.outputs.needed }}");
-  assert.equal(probe["runs-on"], jobs.compatibility["runs-on"]);
-  assert.deepEqual(probe.steps.slice(0, 2), steps.slice(0, 2));
-  assert.equal(probe.steps[2].uses, steps[2].uses);
-  assert.deepEqual(probe.steps.at(-1), runtimeStep);
+  const directory = await mkdtemp(join(tmpdir(), "zammad-chromium-prepare-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const githubEnv = join(directory, "github-env");
+  const { mirror, source } = playwrightFixtureImage();
+  const registry = parse(await read("compose.full.yaml"), { logLevel: "silent" });
+  assert.equal(source, registry["x-ci-fixture-mirrors"]["playwright-runtime"].source);
+  await writeFile(join(directory, "docker"), '#!/usr/bin/env bash\n[[ "$#" == 2 && "$1" == pull && "$2" == "$EXPECTED_MIRROR" ]]\n', { mode: 0o700 });
+  for (const tool of ["apt", "apt-get", "pnpm", "sudo"]) {
+    await writeFile(join(directory, tool), '#!/usr/bin/env bash\necho "Live package installation is forbidden" >&2\nexit 97\n', { mode: 0o700 });
+  }
+  const env = { PATH: directory + delimiter + process.env.PATH, GITHUB_ENV: githubEnv, EXPECTED_MIRROR: mirror };
+  const old = runWorkflowScript("bash -c 'pnpm exec playwright install-deps chromium'", env, repository);
+  assert.equal(old.status, 97);
+  assert.match(old.stderr, /Live package installation is forbidden/u);
+  const result = runWorkflowScript(prepare.run, env, repository);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(await readFile(githubEnv, "utf8"), `WASALX_CI_PLAYWRIGHT_IMAGE=${mirror}\n`);
 });
 
 test("PostgreSQL coverage requires an exact report from every shard", async t => {

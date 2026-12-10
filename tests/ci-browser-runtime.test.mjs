@@ -6,9 +6,11 @@ import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import test from "node:test";
-import { ALLOWED_GATES, PLAYWRIGHT_IMAGE, applicationCpuLimit, ciRuntime, containerName, cpuSnapshot, dockerArguments, rootlessDataRoot, validateInvocation } from "../scripts/release/ci-browser-runtime.mjs";
+import { ALLOWED_GATES, playwrightFixtureImage, applicationCpuLimit, ciRuntime, containerName, cpuSnapshot, dockerArguments, rootlessDataRoot, validateInvocation } from "../scripts/release/ci-browser-runtime.mjs";
 import { managedEnvironment } from "./helpers/quality-workflow-fixture.mjs";
 import { fixtureStderr } from "./support/bounded-command.mjs";
+
+const { source: PLAYWRIGHT_IMAGE, mirror: PLAYWRIGHT_MIRROR } = playwrightFixtureImage();
 
 test("fake Docker keeps Node warnings outside its exact error protocol", t => {
   const root = mkdtempSync(join(tmpdir(), "wasalx-fake-docker-warnings-"));
@@ -201,6 +203,7 @@ async function lifecycle(t, mode, signal) {
   const statePath = join(root, "state.json");
   const actionsPath = join(root, "actions.jsonl");
   const name = containerName(env);
+  const zammad = mode.startsWith("zammad-");
   const id = "c".repeat(64);
   const foreign = { id: "d".repeat(64), running: true };
   writeFileSync(statePath, JSON.stringify({ own: null, foreign }));
@@ -214,15 +217,18 @@ const mode = process.env.BROWSER_CASE;
 const path = process.env.BROWSER_STATE;
 const id = ${JSON.stringify(id)};
 const name = ${JSON.stringify(name)};
-const image = ${JSON.stringify(PLAYWRIGHT_IMAGE)};
+const image = ${JSON.stringify(zammad ? PLAYWRIGHT_MIRROR : PLAYWRIGHT_IMAGE)};
+const zammad = ${zammad};
 const read = () => JSON.parse(readFileSync(path, "utf8"));
 const save = state => writeFileSync(path, JSON.stringify(state));
 appendFileSync(process.env.BROWSER_ACTIONS, JSON.stringify(args) + "\\n");
 if (args[0] === "create") {
-  assert(args.includes("--rm") && args.includes("never") && args.includes(image));
+  assert(args.includes(image));
+  if (zammad) assert(args.includes("--pull=never"));
+  else assert(args.includes("--rm") && args.includes("never"));
   if (mode === "create-failure") process.exit(125);
   const state = read();
-  state.own = { id, running: false };
+  state.own = { id, running: false, name: zammad ? args[args.indexOf("--name") + 1] : name };
   save(state);
   if (mode === "create-pending") {
     process.stderr.write("CREATING\\n");
@@ -237,7 +243,9 @@ if (args[0] === "create") {
   if (mode === "cli-failure") process.exit(42);
   if (["auto-removed", "exit-zero-running", "stopped-retained", "wrong-name", "wrong-image", "inspect-failure", "stop-failure"].includes(mode)) process.exit(0);
   const watcher = watch(dirname(path), () => { if (!read().own?.running) { watcher.close(); process.exit(0); } });
-  process.stdout.write("RUNNING\\n");
+  if (mode === "zammad-startup") process.stderr.write("WAITING FOR ENDPOINT\\n");
+  else if (mode === "zammad-connected") process.stdout.write("ws://127.0.0.1:12345/fixture\\n");
+  else process.stdout.write("RUNNING\\n");
 } else if (args[0] === "inspect") {
   assert.equal(args.at(-1), id);
   if (args.includes("{{json .HostConfig.NanoCpus}}")) {
@@ -247,13 +255,13 @@ if (args[0] === "create") {
   if (mode === "inspect-failure") { process.stderr.write("daemon unavailable\\n"); process.exit(1); }
   const state = read();
   if (!state.own) { process.stderr.write("Error: No such object: " + id + "\\n"); process.exit(1); }
-  process.stdout.write(JSON.stringify([id, mode === "wrong-name" ? "/foreign" : "/" + name, mode === "wrong-image" ? "foreign-image" : image, state.own.running]));
+  process.stdout.write(JSON.stringify([id, mode === "wrong-name" ? "/foreign" : "/" + state.own.name, mode === "wrong-image" ? "foreign-image" : image, state.own.running]));
   }
 } else if (args[0] === "stop") {
   assert.deepEqual(args, ["stop", "--time", "1", id]);
   if (mode === "stop-failure") { process.stderr.write("daemon unavailable\\n"); process.exit(1); }
   const state = read();
-  if (mode === "stopped-retained") state.own.running = false;
+  if (zammad || mode === "stopped-retained") state.own.running = false;
   else state.own = null;
   save(state);
 } else if (args[0] === "ps") {
@@ -269,7 +277,24 @@ if (args[0] === "create") {
 `, { mode: 0o700 });
   const warnings = join(root, "warnings.log");
   const entry = join(root, "entry.mjs");
-  writeFileSync(entry, `import assert from "node:assert/strict";
+  writeFileSync(entry, zammad ? `import assert from "node:assert/strict";
+import { once } from "node:events";
+import { launchPinnedZammadChromium } from ${JSON.stringify(new URL("../scripts/release/zammad-browser-runtime.mjs", import.meta.url).href)};
+process.env.WASALX_CI_PLAYWRIGHT_IMAGE = ${JSON.stringify(PLAYWRIGHT_MIRROR)};
+const cancelled = Promise.race(["SIGINT", "SIGTERM"].map(signal => once(process, signal).then(() => signal)));
+let runtime;
+try {
+  runtime = await launchPinnedZammadChromium(({ url }) => {
+    assert.equal(url, "ws://127.0.0.1:12345/fixture");
+    return { close: async () => {} };
+  });
+  process.stdout.write("CONNECTED\\n");
+} catch (error) {
+  if (error.name !== "AbortError") throw error;
+}
+process.exitCode = await cancelled === "SIGINT" ? 130 : 143;
+await runtime?.close();
+` : `import assert from "node:assert/strict";
 import { runOwnedContainer } from ${JSON.stringify(new URL("../scripts/release/ci-browser-runtime.mjs", import.meta.url).href)};
 const signals = ["SIGINT", "SIGTERM"];
 for (const signal of signals) process.on(signal, () => {});
@@ -292,9 +317,14 @@ assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
   const started = new Promise(done => { ready = done; });
   child.stdout.on("data", chunk => {
     stdout += chunk;
-    if (stdout.includes(mode === "create-pending" ? "CREATING\n" : "RUNNING\n")) ready();
+    if (stdout.includes(zammad ? "CONNECTED\n" : "RUNNING\n")) ready();
   });
-  child.stderr.on("data", chunk => { stderr += chunk; if ((mode === "create-pending" && stderr.includes("CREATING\n")) || (mode === "slow-cpu-inspect" && stderr.includes("CPU_INSPECTING\n"))) ready(); });
+  child.stderr.on("data", chunk => {
+    stderr += chunk;
+    if ((mode === "create-pending" && stderr.includes("CREATING\n"))
+      || (mode === "slow-cpu-inspect" && stderr.includes("CPU_INSPECTING\n"))
+      || (mode === "zammad-startup" && stderr.includes("WAITING FOR ENDPOINT\n"))) ready();
+  });
   const exited = new Promise((done, reject) => { child.once("error", reject); child.once("close", (code, endedBy) => done({ code, signal: endedBy })); });
   let duration;
   if (signal) {
@@ -314,6 +344,14 @@ assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
 }
 
 const native = { skip: process.platform !== "linux", timeout: 15_000 };
+for (const [mode, signal] of [["zammad-startup", "SIGINT"], ["zammad-connected", "SIGTERM"]]) {
+  test(`${signal} settles only the Zammad Chromium container during ${mode.slice(7)}`, native, async t => {
+    const result = await lifecycle(t, mode, signal);
+    assert.equal(result.code, signal === "SIGINT" ? 130 : 143, result.stderr);
+    assert.equal(result.state.own, null);
+    assert.deepEqual(result.actions.map(args => args[0]), ["create", "start", "inspect", "stop", "inspect", "rm", "inspect"]);
+  });
+}
 for (const signal of ["SIGINT", "SIGTERM"]) {
   test(`Bash-entry ${signal} settles only the owned container before fixtures`, native, async t => {
     const result = await lifecycle(t, "running", signal);

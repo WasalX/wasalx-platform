@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { createServer } from "node:http";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { pathToFileURL } from "node:url";
-import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
-import { PLAYWRIGHT_IMAGE } from "./ci-browser-runtime.mjs";
+import {
+  onBrowserCancellation,
+  playwrightFixtureImage,
+  settleOwnedContainer,
+} from "./ci-browser-runtime.mjs";
 
-const runDocker = promisify(execFile);
 const launchTimeout = 30_000;
 const browserServer = `
   const { chromium } = require('@playwright/test');
@@ -21,13 +22,24 @@ const browserServer = `
   });
 `;
 
-export async function launchPinnedZammadChromium() {
+export async function launchPinnedZammadChromium(
+  connect = (endpoint) =>
+    chromium.connect(endpoint.url, { timeout: endpoint.timeout }),
+) {
+  const { mirror: image } = playwrightFixtureImage();
+  assert.equal(
+    process.env.WASALX_CI_PLAYWRIGHT_IMAGE,
+    image,
+    "Preload the Playwright fixture mirror before launching Chromium",
+  );
   const deadline = performance.now() + launchTimeout;
-  const signal = AbortSignal.timeout(launchTimeout);
-  const { stdout } = await runDocker(
+  const name = `wasalx-zammad-chromium-${randomUUID()}`;
+  const created = spawnSync(
     "docker",
     [
       "create",
+      "--name",
+      name,
       "--pull=never",
       "--init",
       "--network=host",
@@ -47,35 +59,68 @@ export async function launchPinnedZammadChromium() {
       `type=bind,src=${resolve("node_modules")},dst=/work/node_modules,readonly`,
       "--entrypoint",
       "node",
-      PLAYWRIGHT_IMAGE,
+      image,
       "-e",
       browserServer,
     ],
-    { signal },
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+      timeout: 5_000,
+      killSignal: "SIGKILL",
+    },
   );
-  const id = stdout.trim();
+  if (created.error) throw created.error;
+  assert.equal(
+    created.status,
+    0,
+    "Docker could not create the pinned Chromium container",
+  );
+  const id = created.stdout.trim();
   assert.match(
     id,
     /^[a-f0-9]{64}$/u,
     "Docker did not return a browser container ID",
   );
 
+  const controller = new AbortController();
+  const signal = AbortSignal.any([
+    controller.signal,
+    AbortSignal.timeout(Math.max(1, Math.ceil(deadline - performance.now()))),
+  ]);
+  let child;
   let browser;
-  let closing;
-  const close = () =>
-    (closing ??= (async () => {
-      try {
-        await browser?.close();
-      } finally {
-        await runDocker("docker", ["rm", "--force", id], {
-          timeout: launchTimeout,
-        });
-      }
-    })());
+  let cleanupError;
+  let settled = false;
+  const settle = (budget) => {
+    if (settled) return;
+    settled = true;
+    try {
+      settleOwnedContainer(id, name, budget, image, false);
+    } catch (error) {
+      cleanupError = error;
+      process.stderr.write(
+        `Zammad Chromium cleanup is unverified: ${error.message}\n`,
+      );
+    } finally {
+      if (child?.exitCode === null && child.signalCode === null)
+        child.kill("SIGKILL");
+    }
+  };
+  const disposeSignals = onBrowserCancellation((received, budget) => {
+    controller.abort(new Error(`Zammad Chromium interrupted by ${received}`));
+    settle(budget);
+  });
+  const close = async () => {
+    settle(6_000);
+    disposeSignals();
+    await browser?.close();
+    if (cleanupError) throw cleanupError;
+  };
 
   try {
-    // The browser shares the runner's loopback so it can reach the published Zammad fixture port.
-    const child = spawn("docker", ["start", "--attach", id], {
+    // The browser shares loopback with the runner to reach the published synthetic Zammad port.
+    child = spawn("docker", ["start", "--attach", id], {
       stdio: ["ignore", "pipe", "inherit"],
     });
     const lines = createInterface({ input: child.stdout });
@@ -97,59 +142,21 @@ export async function launchPinnedZammadChromium() {
       /^ws:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/[A-Za-z0-9_-]+$/u,
       "Pinned Chromium must listen on loopback",
     );
-    const remaining = Math.max(1, Math.ceil(deadline - performance.now()));
-    browser = await chromium.connect(endpoint, { timeout: remaining });
+    browser = await connect({
+      url: endpoint,
+      timeout: Math.max(1, Math.ceil(deadline - performance.now())),
+    });
+    signal.throwIfAborted();
     return { browser, close };
   } catch (error) {
     try {
       await close();
-    } catch (cleanupError) {
+    } catch (cleanup) {
       throw new AggregateError(
-        [error, cleanupError],
+        [error, cleanup],
         "Pinned Chromium launch and cleanup failed",
       );
     }
     throw error;
   }
-}
-
-async function prepare() {
-  const pull = spawn(
-    "docker",
-    ["pull", "--platform=linux/amd64", PLAYWRIGHT_IMAGE],
-    { stdio: "inherit" },
-  );
-  const [status] = await once(pull, "close");
-  assert.equal(status, 0, "Pinned Playwright image pull failed");
-
-  const fixture = createServer((_request, response) => {
-    response.writeHead(200, { "content-type": "text/plain" });
-    response.end("chromium ready");
-  });
-  fixture.listen(0, "127.0.0.1");
-  await once(fixture, "listening");
-  let runtime;
-  try {
-    runtime = await launchPinnedZammadChromium();
-    const page = await runtime.browser.newPage();
-    await page.goto(`http://127.0.0.1:${fixture.address().port}/`, {
-      timeout: launchTimeout,
-    });
-    assert.equal(
-      await page.locator("body").textContent({ timeout: launchTimeout }),
-      "chromium ready",
-    );
-    console.log("Pinned Chromium loaded the synthetic loopback fixture");
-  } finally {
-    fixture.close();
-    await runtime?.close();
-  }
-}
-
-if (
-  process.argv[1] &&
-  import.meta.url === pathToFileURL(process.argv[1]).href
-) {
-  assert.deepEqual(process.argv.slice(2), ["--prepare"]);
-  await prepare();
 }

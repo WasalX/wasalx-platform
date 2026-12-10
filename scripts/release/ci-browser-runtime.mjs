@@ -6,10 +6,18 @@ import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
+import { parse } from "yaml";
 
 import { ciExecutionContext, validateManagedIdentity } from "./ci-execution-context.mjs";
 
-export const PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac";
+export function playwrightFixtureImage() {
+  const contents = readFileSync(new URL("../../compose.full.yaml", import.meta.url), "utf8");
+  const row = parse(contents, { logLevel: "silent" })["x-ci-fixture-mirrors"]?.["playwright-runtime"];
+  assert(row, "Missing playwright-runtime CI fixture");
+  assert.match(row.source, /^mcr\.microsoft\.com\/playwright@sha256:[a-f0-9]{64}$/u, "Invalid Playwright source image pin");
+  assert.match(row.mirror, /^ghcr\.io\/wasalx\/[a-z0-9._-]+$/u, "Invalid Playwright mirror repository");
+  return { source: row.source, mirror: `${row.mirror}@${row.source.split("@")[1]}` };
+}
 export const ALLOWED_GATES = new Set(["visual", "browser,browser-en", "multitenant"]);
 const SHA = /^[a-f0-9]{40}$/u;
 const PNPM_VERSION = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).packageManager.split(/[+@]/u)[1];
@@ -126,7 +134,7 @@ export function dockerArguments({ argv, env, workspace, nodeRoot, pnpmRoot, name
       "-e", `WASALX_CI_FIXTURE_NETWORK=${name}`,
     ] : []),
     ...passed,
-    "--workdir", workspace, "--entrypoint", process.execPath, PLAYWRIGHT_IMAGE,
+    "--workdir", workspace, "--entrypoint", process.execPath, playwrightFixtureImage().source,
     join(workspace, "scripts", "release", "ci-browser-runtime.mjs"), "--inside", ...argv,
   ];
 }
@@ -220,12 +228,13 @@ function rootlessDocker() {
 }
 
 function inspectImage() {
-  const result = spawnSync("docker", ["image", "inspect", PLAYWRIGHT_IMAGE], { encoding: "utf8" });
+  const { source } = playwrightFixtureImage();
+  const result = spawnSync("docker", ["image", "inspect", source], { encoding: "utf8" });
   if (result.error) throw result.error;
   if (result.status !== 0) return null;
   const image = JSON.parse(result.stdout)[0];
   assert(image && image.Os === "linux" && image.Architecture === "amd64", "unexpected Playwright image platform");
-  assert(image.RepoDigests?.includes(PLAYWRIGHT_IMAGE), "Playwright image digest is not locally admitted");
+  assert(image.RepoDigests?.includes(source), "Playwright image digest is not locally admitted");
   return image;
 }
 
@@ -270,7 +279,7 @@ function removeOwnedFixtures(name, remaining) {
   checked("docker", ["rm", "--force", ...owned], options());
 }
 
-function settleOwnedContainer(id, name, budget) {
+export function settleOwnedContainer(id, name, budget, image, cleanupFixtures) {
   const deadline = performance.now() + budget;
   const remaining = () => {
     const milliseconds = Math.ceil(deadline - performance.now());
@@ -290,7 +299,7 @@ function settleOwnedContainer(id, name, budget) {
     const output = docker(["inspect", "--type", "container", "--format", "[{{json .Id}},{{json .Name}},{{json .Config.Image}},{{json .State.Running}}]", id]);
     if (output === null) return null;
     const state = JSON.parse(output);
-    assert.deepEqual(state.slice(0, 3), [id, `/${name}`, PLAYWRIGHT_IMAGE], "owned browser container identity changed");
+    assert.deepEqual(state.slice(0, 3), [id, `/${name}`, image], "owned browser container identity changed");
     assert.equal(typeof state[3], "boolean", "invalid owned browser running state");
     return state[3];
   };
@@ -305,7 +314,18 @@ function settleOwnedContainer(id, name, budget) {
     docker(["rm", id]);
     assert.equal(inspect(), null, "owned browser container removal is unverified");
   }
-  removeOwnedFixtures(name, remaining);
+  if (cleanupFixtures) removeOwnedFixtures(name, remaining);
+}
+
+export function onBrowserCancellation(cancel) {
+  const interrupt = () => cancel("SIGINT", 6_000);
+  const terminate = () => cancel("SIGTERM", 2_000);
+  process.once("SIGINT", interrupt);
+  process.once("SIGTERM", terminate);
+  return () => {
+    process.removeListener("SIGINT", interrupt);
+    process.removeListener("SIGTERM", terminate);
+  };
 }
 
 export async function runOwnedContainer(args, name, daemonNcpu, requestedCpus = 4) {
@@ -315,25 +335,21 @@ export async function runOwnedContainer(args, name, daemonNcpu, requestedCpus = 
   let cancelled;
   let cleaned = false;
   let cleanupError;
-  const cleanup = () => {
+  const cleanup = (budget = 6_000) => {
     if (!id || cleaned) return;
     cleaned = true;
-    try { settleOwnedContainer(id, name, cancelled === "SIGTERM" ? 2_000 : 6_000); }
+    try { settleOwnedContainer(id, name, budget, playwrightFixtureImage().source, true); }
     catch (error) {
       cleanupError = error;
       process.stderr.write(`Browser cleanup failed; settlement is unverified: ${error.message}\n`);
     }
   };
-  const cancel = signal => {
+  const disposeSignals = onBrowserCancellation((signal, budget) => {
     cancelled ??= signal;
-    cleanup();
+    cleanup(budget);
     // This is only our CLI; the daemon container has its own verified cleanup.
     if (child?.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-  };
-  const interrupt = () => cancel("SIGINT");
-  const terminate = () => cancel("SIGTERM");
-  process.once("SIGINT", interrupt);
-  process.once("SIGTERM", terminate);
+  });
   let result;
   let failure;
   try {
@@ -379,8 +395,7 @@ export async function runOwnedContainer(args, name, daemonNcpu, requestedCpus = 
   } finally {
     if (cancelled && !id) process.stderr.write(`Browser creation cancelled before its full container ID was captured; settlement is unverified for ${name}. No container was started by this caller.\n`);
     cleanup();
-    process.removeListener("SIGINT", interrupt);
-    process.removeListener("SIGTERM", terminate);
+    disposeSignals();
   }
   if (cancelled) return cancelled === "SIGINT" ? 130 : 143;
   if (failure) throw failure;

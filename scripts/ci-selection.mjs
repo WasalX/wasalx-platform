@@ -75,6 +75,8 @@ const runners = {
   zammad: [
     ".github/workflows/zammad-compatibility.yml",
     "infra/docker/Dockerfile.zammad",
+    "compose.full.yaml",
+    "scripts/release/image_registry_retry.py",
   ],
   infra: ["scripts/validate-infra.sh"],
   "dev-install": [
