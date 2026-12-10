@@ -5,6 +5,7 @@ import { posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { canAccessTenantView } from "../app/quick-jump-access.ts";
+import { safeNavigationTarget } from "../app/url-view-state.ts";
 import {
   languageTag,
   supportedLocales,
@@ -72,6 +73,11 @@ const isRecord = (value) =>
   Object.getPrototypeOf(value) === null;
 const isFunction = (node) =>
   node && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
+const collectionValues = new WeakMap();
+const collectionMethods = new Map([
+  ["Map", new Set(["get", "set", "has", "delete", "clear"])],
+  ["WeakMap", new Set(["get", "set", "has", "delete"])],
+]);
 const unknownContainers = new WeakSet();
 const messagesFunction = Object.freeze({});
 const localeReaders = new Set([messagesFunction, languageTag, textDirection]);
@@ -323,10 +329,28 @@ function value(node, bindings) {
     )
       return URL.parse(url, baseUrl) ?? undefined;
   }
+  if (
+    ts.isNewExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    !node.arguments?.length &&
+    !bindings.has(node.expression.text) &&
+    collectionMethods.has(node.expression.text)
+  ) {
+    const collection = {};
+    collectionValues.set(
+      collection,
+      collectionMethods.get(node.expression.text),
+    );
+    return collection;
+  }
   if (ts.isObjectLiteralExpression(node)) {
     const object = Object.create(null);
     for (const entry of node.properties) {
-      if (ts.isShorthandPropertyAssignment(entry))
+      if (ts.isSpreadAssignment(entry)) {
+        const source = value(entry.expression, bindings);
+        if (!isRecord(source)) return;
+        Object.assign(object, source);
+      } else if (ts.isShorthandPropertyAssignment(entry))
         object[entry.name.text] = value(entry.name, bindings);
       else if (
         (ts.isPropertyAssignment(entry) || ts.isMethodDeclaration(entry)) &&
@@ -498,7 +522,8 @@ function navigation(url, role) {
     const view = query.get("view") ?? "overview";
     const mode =
       view === "inbox"
-        ? query.get("workspace") === "groups" || query.has("group")
+        ? query.get("workspace") === "groups" ||
+          safeNavigationTarget(query.get("group"), "group")
           ? "groups"
           : "tickets"
         : undefined;
@@ -620,6 +645,7 @@ const navigationMethods = new Set([
   "goto",
   "reload",
   "setContent",
+  "scrollIntoViewIfNeeded",
   "waitForURL",
   "waitForNavigation",
   "dispatchEvent",
@@ -680,7 +706,6 @@ const routeNeutralMethods = new Set([
   "screenshot",
   "viewportSize",
   "boundingBox",
-  "scrollIntoViewIfNeeded",
 ]);
 function awaited(node) {
   let expression = node;
@@ -784,7 +809,6 @@ const browserReadCalls = new Set([
   "parseInt",
   "window.getComputedStyle",
   "window.matchMedia",
-  "window.scrollTo",
 ]);
 const domReadMethods = new Set([
   "closest",
@@ -805,7 +829,10 @@ const browserArrayReads = new Set([
   "map",
   "some",
 ]);
-function readOnly(call, locator) {
+const scrollEvents = ["Scroll", "ScrollEnd"];
+
+function browserOperation(call, locator) {
+  const events = new Set();
   const script = call.arguments.find(isFunction);
   if (!script) return false;
   const locals = new Map();
@@ -911,16 +938,21 @@ function readOnly(call, locator) {
         ts.isIdentifier(target.expression)
           ? target.expression.text + "." + target.name.text
           : target.getText();
-      if (locals.has(head(target)) || !browserReadCalls.has(name)) {
+      if (!locals.has("window") && name === "window.scrollTo") {
+        scrollEvents.forEach((event) => events.add(event));
+      } else if (locals.has(head(target)) || !browserReadCalls.has(name)) {
         if (!ts.isPropertyAccessExpression(target)) return true;
         const method = target.name.text;
         const type = receiverType(target.expression);
-        if (!(
+        if (type === "animation" && method === "cancel") {
+          events.add("AnimationCancel");
+          events.add("TransitionCancel");
+          events.add("Cancel");
+        } else if (!(
           (type === "element" && domReadMethods.has(method)) ||
           (["elements", "animations", "array"].includes(type) &&
             browserArrayReads.has(method)) ||
           (type === "string" && stringMethods.has(method)) ||
-          (type === "animation" && method === "cancel") ||
           (type === "effect" && method === "getComputedTiming")
         ))
           return true;
@@ -943,7 +975,7 @@ function readOnly(call, locator) {
       return true;
     return ts.forEachChild(node, unsafe) === true;
   }
-  return !unsafe(script.body);
+  if (!unsafe(script.body)) return [...events];
 }
 
 // Statement results: control leaves the function on every path, or on some paths.
@@ -1087,6 +1119,7 @@ function collectEvidence(
   record,
 ) {
   const active = new Set();
+  const contexts = new Map();
   const callResults = new Map();
   const modules = new Map();
   const fixturePage = Symbol("Playwright page");
@@ -1149,20 +1182,23 @@ function collectEvidence(
     )
       return;
     const { name, expression: receiver } = expression.expression;
-    if (name.text !== "page" && !locatorBuilders.has(name.text)) return;
+    if (
+      !["context", "page"].includes(name.text) &&
+      !locatorBuilders.has(name.text)
+    )
+      return;
     const target = expressionValue(receiver, scope);
+    if (name.text === "context" && typeof target === "symbol") {
+      if (!contexts.has(target)) contexts.set(target, { contextFor: target });
+      return contexts.get(target);
+    }
     const origin = typeof target === "symbol" ? target : target?.origin;
     if (origin && locatorBuilders.has(name.text)) return { origin };
     if (target?.origin && name.text === "page") return origin;
   }
 
   function pageContext(node, scope) {
-    return (
-      node &&
-      ts.isCallExpression(node) &&
-      propertyAccess(node, "context") &&
-      typeof value(node.expression.expression, scope) === "symbol"
-    );
+    return expressionValue(node, scope)?.contextFor;
   }
 
   function moduleScope(sourceFile) {
@@ -1314,7 +1350,11 @@ function collectEvidence(
       const nested =
         name === "test.beforeEach"
           ? state
-          : { ...state, pages: new Map(state.pages) };
+          : {
+              ...state,
+              pages: new Map(state.pages),
+              listeners: [...(state.listeners ?? [])],
+            };
       const args = name === "test.describe" ? [] : [fixtures, testInfo];
       callHelper(testHelper, testCallback, args, nested, proven);
       return;
@@ -1350,9 +1390,50 @@ function collectEvidence(
     const page = typeof receiverValue === "symbol" ? receiverValue : undefined;
     const locatorPage = page ?? receiverValue?.origin;
     const browser = Boolean(locatorPage && browserMethods.has(method));
-    const listener = Boolean(
-      (page || pageContext(receiver, scope)) && listenerMethods.has(method),
-    );
+    const listenerPage = page ?? receiverValue?.contextFor;
+    const event = argumentsAtCall[0];
+    const callback = argumentsAtCall.at(-1);
+    if (listenerPage && ["off", "removeListener", "unroute"].includes(method)) {
+      const kind = method === "unroute" ? "route" : "event";
+      if (proven && event !== undefined)
+        state.listeners = state.listeners?.filter(
+          (entry) =>
+            entry.receiver !== receiverValue ||
+            entry.kind !== kind ||
+            entry.event !== event ||
+            (kind === "route" && argumentsAtCall.length === 1
+              ? false
+              : !functionValue(callback) || entry.callback !== callback),
+        );
+      return;
+    }
+    if (listenerPage && listenerMethods.has(method)) {
+      const declaration = functionValue(callback);
+      const shadow = {
+        ...state,
+        pages: new Map(state.pages),
+        listeners: [...(state.listeners ?? [])],
+        listenerNavigation: new Set(),
+      };
+      const analyzed =
+        declaration &&
+        callHelper(callback, declaration, undefined, shadow, false);
+      if (!analyzed || shadow.listenerNavigation.size) {
+        (state.listeners ??= []).push({
+          receiver: receiverValue,
+          event,
+          callback,
+          kind:
+            method === "route"
+              ? "route"
+              : ["exposeBinding", "exposeFunction"].includes(method)
+                ? "binding"
+                : "event",
+          pages: analyzed ? shadow.listenerNavigation : undefined,
+        });
+      }
+      return;
+    }
     if (
       browser &&
       method === "evaluate" &&
@@ -1361,24 +1442,8 @@ function collectEvidence(
       return;
     for (const arg of browser ? [] : argumentsAtCall) {
       const declaration = functionValue(arg);
-      if (!declaration) continue;
-      // A registration does not execute its callback now. A known navigation
-      // in that callback can still race later actions.
-      const callbackState = listener
-        ? {
-            ...state,
-            pages: new Map(state.pages),
-            listenerNavigation: new Set(),
-          }
-        : state;
-      if (
-        !callHelper(arg, declaration, undefined, callbackState, false) &&
-        !listener
-      )
-        callbackState.pages.clear();
-      if (listener)
-        for (const changed of callbackState.listenerNavigation)
-          state.pages.delete(changed);
+      if (declaration && !callHelper(arg, declaration, undefined, state, false))
+        state.pages.clear();
     }
     if (
       receiverValue === navigationResponse &&
@@ -1400,7 +1465,23 @@ function collectEvidence(
         method === "waitForURL" && /[{}*]/u.test(url)
           ? undefined
           : navigation(url, role);
-      if (proven && awaited(node) && destination) {
+      const interrupted = state.listeners?.some(
+        (entry) =>
+          (entry.pages?.has(page) ?? true) &&
+          (entry.kind === "route" ||
+            (entry.kind === "event" &&
+              [
+                undefined,
+                "load",
+                "domcontentloaded",
+                "framenavigated",
+                "request",
+                "response",
+                "requestfinished",
+                "requestfailed",
+              ].includes(entry.event))),
+      );
+      if (proven && awaited(node) && destination && !interrupted) {
         state.pages.set(page, destination);
         if (state.viewport) record(state.viewport, destination);
       } else state.pages.delete(page);
@@ -1444,8 +1525,15 @@ function collectEvidence(
       return;
     }
     const action =
-      proven && awaited(node) && exercisedControl(node, scope, value, originOf);
-    const destination = action && state.pages.get(action.origin);
+      proven &&
+      awaited(node) &&
+      !unresolvedSpread &&
+      exercisedControl(node, scope, value, originOf);
+    const pendingNavigation =
+      locatorPage &&
+      state.listeners?.some((entry) => entry.pages?.has(locatorPage) ?? true);
+    const destination =
+      action && !pendingNavigation && state.pages.get(action.origin);
     const control =
       destination && state.viewport
         ? record(state.viewport, destination, {
@@ -1455,22 +1543,34 @@ function collectEvidence(
           })
         : undefined;
     if (locatorPage && (navigationMethods.has(method) || browser)) {
-      // Links and event handlers can navigate, even on a definite match.
-      if (!(
-        control?.staysOnRoute ||
-        (browser &&
-          method !== "addInitScript" &&
-          readOnly(node, receiverValue?.origin))
-      )) {
+      const events =
+        method === "scrollIntoViewIfNeeded"
+          ? scrollEvents
+          : browser && method !== "addInitScript"
+            ? browserOperation(node, receiverValue?.origin)
+            : undefined;
+      const current = state.pages.get(locatorPage);
+      const effects =
+        control ??
+        (events &&
+          current &&
+          (events.length
+            ? record(state.viewport, current, { events })
+            : { staysOnRoute: true }));
+      if (!effects?.staysOnRoute) {
         state.pages.delete(locatorPage);
         state.listenerNavigation?.add(locatorPage);
-      } else if (control?.changesView)
-        state.pages.set(locatorPage, { path: destination.path });
+      } else if (effects.changesView)
+        state.pages.set(locatorPage, {
+          path: current.path,
+          story: current.story,
+        });
       return;
     }
     if (
       action ||
       (member && pureReceiver(target, scope)) ||
+      collectionValues.get(receiverValue)?.has(method) ||
       // API requests share cookies with the page but never navigate it.
       (receiver &&
         ts.isPropertyAccessExpression(receiver) &&
@@ -1478,7 +1578,6 @@ function collectEvidence(
         typeof value(receiver.expression, scope) === "symbol") ||
       (locatorPage && routeNeutralMethods.has(method)) ||
       (method === "page" && receiverValue?.origin) ||
-      listener ||
       (localeReaders.has(helper) &&
         supportedLocales.includes(argumentsAtCall[0])) ||
       (!unresolvedSpread && pureHelper(helper, scope)) ||
@@ -1545,7 +1644,11 @@ function collectEvidence(
     if (passedPage || locatorPage)
       for (const origin of state.pages.keys())
         state.listenerNavigation?.add(origin);
-    if (declaration || !knownData || passedPage) state.pages.clear();
+    if (declaration || !knownData || passedPage) {
+      if (state.listenerNavigation && (locatorPage || passedPage))
+        state.listenerNavigation.add(locatorPage ?? fixturePage);
+      state.pages.clear();
+    }
   }
 
   // Strings, arrays, records and builtin namespaces, even with unknown contents.
@@ -1607,6 +1710,9 @@ function collectEvidence(
       ts.isTypeNode(node) ||
       isFunction(node) ||
       ts.isFunctionDeclaration(node) ||
+      ts.isMethodDeclaration(node) ||
+      ts.isGetAccessorDeclaration(node) ||
+      ts.isSetAccessorDeclaration(node) ||
       ts.isImportDeclaration(node)
     )
       return;
@@ -1807,7 +1913,7 @@ export function uiCoverage({
     messages: Object.values(messages),
   });
   const publishedControls = new Map(
-    [...inventory.routes].map(([route, candidates]) => [
+    [...inventory.routes].map(([route, { controls: candidates }]) => [
       route,
       candidates.filter(({ role }) => role),
     ]),
@@ -1994,7 +2100,7 @@ export function uiCoverage({
                 if (story) {
                   if (!locator) return;
                   const evidence = controlEvidence(
-                    inventory.stories.get(story) ?? [],
+                    inventory.stories.get(story),
                     locator,
                   );
                   if (evidence.match)
@@ -2019,7 +2125,7 @@ export function uiCoverage({
                   return;
                 }
                 const evidence = controlEvidence(
-                  inventory.routes.get(route) ?? [],
+                  inventory.routes.get(route),
                   locator,
                 );
                 if (evidence.match)
@@ -2099,7 +2205,7 @@ function controlReport(screens, rows, inventory) {
     "",
     "Controls are source declarations reachable from an app page or its layouts. Repeated records from one JSX declaration count once per route. The denominator includes conditional controls across roles, viewports and page states.",
     "",
-    "A Playwright action counts when the source identifies its target on a known route or Storybook story. A page-wide strict query can rule out an alternate match when matching markup is guaranteed to be rendered and eligible. Scoped queries need an unambiguous match, and positional queries also need a valid position. Known workspace views narrow the inventory until an operation may change the view. Browser reads and layout checks preserve route evidence. Native link activation, form submission and event handlers that can navigate clear it until the journey establishes a known URL. Story actions can credit the same app control in the visual fixture profile.",
+    "A Playwright action counts when the query proves its rendered target on a known route or story, the element supports the action, and the route remains established. A page-wide strict query can rule out an alternate when a matching element is guaranteed to be present. Positional queries require a proven index. Known workspace views narrow the candidates until an operation may change the view. Layout operations retain route evidence when their events cannot navigate. Native activation or callbacks that may navigate clear route evidence until the journey establishes a known URL. Story actions can credit the same app control in the visual fixture profile.",
     "",
     "| Role | Viewport | Covered/total | " +
       screens.map((route) => `\`${route}\``).join(" | ") +

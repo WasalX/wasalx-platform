@@ -90,3 +90,25 @@ export function syncUrlViewParams(
   window.history.replaceState(window.history.state, "", nextRelative);
   return true;
 }
+
+export function safeNavigationTarget(
+  value: string | null,
+  kind: "connection" | "delivery" | "review" | "ticket" | "group" | "message",
+) {
+  const normalized = value?.trim().replace(/^#/u, "") ?? "";
+  const hasControlCharacter = [...normalized].some((character) => {
+    const codePoint = character.codePointAt(0) ?? 0;
+    return codePoint <= 31 || codePoint === 127;
+  });
+  if (!normalized || normalized.length > 128 || hasControlCharacter)
+    return null;
+  if (kind === "ticket")
+    return /^[1-9][0-9]{0,15}$/u.test(normalized) ? normalized : null;
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
+      normalized,
+    )
+  )
+    return null;
+  return normalized.toLowerCase();
+}

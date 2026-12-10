@@ -118,7 +118,7 @@ test("an action on a non-link control keeps the route; a link changes it", () =>
       await page.getByRole("button", { name: "Finish", exact: true }).click();
     });
   `);
-  assert.deepEqual(result.owner, ["Operations", "Refresh status", "Save"]);
+  assert.deepEqual(result.owner, ["Refresh status", "Save"]);
 });
 
 test("a role gate that returns from a block stops later credit for that role", () => {
@@ -240,9 +240,9 @@ test("scoped locators credit only when no other control on the route can match",
       [],
     ],
     [
-      "the only possible link",
+      "the only possible link still navigates",
       'page.locator("main").getByRole("link", { name: "Operations", exact: true })',
-      ["Operations"],
+      [],
     ],
   ]) {
     await t.test(label, () => {
@@ -318,7 +318,7 @@ test("a click the matcher cannot place clears the route", async (t) => {
   const unknownRole = `
     export default function Page() {
       return <>
-        <button role={kind}>Open</button>
+        <a role={kind} href="/platform">Open</a>
         <button>{t("save")}</button>
       </>;
     }
@@ -535,10 +535,7 @@ test("control handlers can change the route after a definite match", async (t) =
             'export function leave(event) { event.preventDefault(); location.href = "/platform"; }',
         },
       );
-      assert.deepEqual(
-        result.owner,
-        staysOnRoute ? ["Leave", "Save"] : ["Leave"],
-      );
+      assert.deepEqual(result.owner, staysOnRoute ? ["Leave", "Save"] : []);
     });
   }
 });
@@ -559,6 +556,8 @@ function afterControl(action, markup, setup = "") {
           return <>${markup}<button>Save</button></>;
         }
       `,
+      "app/platform/page.tsx":
+        "export default function Platform() { return <button>Save</button>; }",
     },
   ).owner;
 }
@@ -568,7 +567,7 @@ test("a text fill does not submit, but Enter can", async (t) => {
     '<form onSubmit={() => location.assign("/platform")}><label>Filter<input /></label></form>';
   for (const [operation, expected] of [
     ['fill("next")', ["Filter", "Save"]],
-    ['press("Enter")', ["Filter"]],
+    ['press("Enter")', []],
   ]) {
     await t.test(operation, () => {
       assert.deepEqual(
@@ -612,7 +611,9 @@ test("a single possible match only occupies the first and last positions", async
     await t.test(String(index), () => {
       assert.deepEqual(
         afterControl(
-          `await page.getByRole("button", { name: "Leave", exact: true }).nth(${index}).click();`,
+          expected.includes("Leave")
+            ? `await page.getByRole("button", { name: "Leave", exact: true }).nth(${index}).click();`
+            : `await expect(page.getByRole("button", { name: "Leave", exact: true }).nth(${index})).toHaveCount(0);`,
           "<button>Leave</button>",
         ),
         expected,
@@ -628,9 +629,9 @@ test("browser focus can fire navigation and same-named helpers can navigate", as
       [],
     ],
     ["await page.evaluate(() => window.location.pathname);", ["Save"]],
-    ["await actions.replace();", []],
-    ["await actions.on();", []],
-    ["await actions.evaluate();", []],
+    ["await actions.replace();", ["Save"]],
+    ["await actions.on();", ["Save"]],
+    ["await actions.evaluate();", ["Save"]],
   ]) {
     await t.test(action, () => {
       assert.deepEqual(
@@ -792,4 +793,294 @@ test("a history update drops inbox mode even before the view is confirmed", () =
     ).owner,
     ["Group", "Switch"],
   );
+});
+
+test("unrendered or invisible JSX cannot prove the strict target", async (t) => {
+  const alternate =
+    '<button onClick={() => location.assign("/platform")}>{label}</button>';
+  for (const [name, candidate] of [
+    ["unused in the active render", "{show ? candidate : " + alternate + "}"],
+    [
+      "inline display",
+      '<section style={{ display: "none" }}><button>Leave</button></section>' +
+        alternate,
+    ],
+    [
+      "closed details",
+      "<details><summary>Details</summary><button>Leave</button></details>" +
+        alternate,
+    ],
+  ]) {
+    await t.test(name, () => {
+      const result = credited(
+        `
+        test("strict", async ({ page }) => {
+          await page.goto("/");
+          await page.getByRole("button", { name: "Leave", exact: true }).click();
+          await page.getByRole("button", { name: "Save", exact: true }).click();
+        });
+      `,
+        {
+          "app/page.tsx": `export default function Page() {
+          const label = new URLSearchParams(location.search).get("label") ?? "Leave";
+          ${
+            name === "unused in the active render"
+              ? "const show = false; const candidate = <button>Leave</button>;"
+              : ""
+          }
+          return <>${candidate}<button>Save</button></>;
+        }`,
+        },
+      );
+      assert.deepEqual(result.owner, []);
+    });
+  }
+});
+
+test("click effects use browser receivers and native and delegated events", async (t) => {
+  const click =
+    'await page.getByRole("button", { name: "Leave", exact: true }).click();';
+  for (const [label, markup] of [
+    [
+      "assigned receiver",
+      '<button onClick={() => { let loc; loc = window.location; loc.assign("/platform"); }}>Leave</button>',
+    ],
+    [
+      "conditional receiver",
+      '<button onClick={() => { const loc = choose ? window.location : document.location; loc.assign("/platform"); }}>Leave</button>',
+    ],
+    [
+      "mixed receiver",
+      '<button onClick={() => { const loc = choose ? window.location : other; loc.assign("/platform"); }}>Leave</button>',
+    ],
+    [
+      "pointer entry",
+      '<button onPointerOver={() => location.assign("/platform")}>Leave</button>',
+    ],
+    [
+      "event from a spread",
+      '<button {...{ onClick: () => location.assign("/platform") }}>Leave</button>',
+    ],
+    [
+      "native anchor with a button role",
+      '<a href="/platform" role="button">Leave</a>',
+    ],
+    [
+      "submit type from a spread",
+      '<form action="/platform"><button type="button" {...{ type: "submit" }}>Leave</button></form>',
+    ],
+  ]) {
+    await t.test(label, () => {
+      assert.deepEqual(afterControl(click, markup), []);
+    });
+  }
+  assert.deepEqual(
+    afterControl(
+      click,
+      "<button onPointerOver={() => {}} onClick={() => { const loc = { assign() {} }; loc.assign(); }}>Leave</button>",
+    ),
+    ["Leave", "Save"],
+  );
+  assert.deepEqual(afterControl(click, '<a role="button">Leave</a>'), [
+    "Leave",
+    "Save",
+  ]);
+});
+
+test("implicit form submission uses the default submitter", () => {
+  const form =
+    '<form><label>Filter<input /></label><button formAction="/platform">Leave</button></form>';
+  assert.deepEqual(
+    afterControl('await page.getByRole("textbox").press("Enter");', form),
+    [],
+  );
+  assert.deepEqual(
+    afterControl('await page.getByRole("textbox").fill("new");', form),
+    ["Filter", "Save"],
+  );
+});
+
+test("layout operations preserve evidence only when their events stay on the route", async (t) => {
+  for (const [event, action] of [
+    ["scroll", "await page.evaluate(() => window.scrollTo(0, 100));"],
+    [
+      "scroll",
+      'await page.getByRole("button", { name: "Save" }).scrollIntoViewIfNeeded();',
+    ],
+    [
+      "animationcancel",
+      "await page.evaluate(() => { for (const animation of document.getAnimations()) animation.cancel(); });",
+    ],
+  ]) {
+    await t.test(action, () => {
+      const effect = `document.addEventListener("${event}", () => location.assign("/platform"))`;
+      const result = credited(
+        `test("layout", async ({ page }) => {
+        await page.goto("/");
+        ${action}
+        await page.getByRole("button", { name: "Save" }).click();
+      });`,
+        {
+          "app/page.tsx": `export default function Page() {
+        useEffect(() => { ${effect}; }, []);
+        return <button>Save</button>;
+      }`,
+        },
+      );
+      assert.deepEqual(result.owner, []);
+    });
+  }
+});
+
+test("a potentially navigating listener survives a navigation until removed", async (t) => {
+  for (const [label, remove, fires] of [
+    ["still registered", "", true],
+    ["different receiver", 'page.context().off("dialog", listener);', true],
+    ["different event", 'page.off("load", listener);', true],
+    ["removed", 'page.off("dialog", listener);', false],
+  ]) {
+    await t.test(label, () => {
+      const result = credited(
+        `test("listener", async ({ page }) => {
+        const listener = async (dialog) => {
+          await dialog.dismiss();
+          await page.goto("/platform");
+        };
+        page.once("dialog", listener);
+        await page.goto("/");
+        ${remove}
+        await page.getByRole("button", { name: "Leave" }).click();
+        ${fires ? 'await expect(page.getByRole("heading", { name: "Arrived" })).toBeVisible();' : ""}
+        await page.getByRole("button", { name: "Save" }).click();
+      });`,
+        {
+          "app/page.tsx": `export default function Page() {
+          return <><button ${fires ? 'onClick={() => alert("Continue")}' : ""}>Leave</button>
+            <button>Save</button></>;
+        }`,
+          "app/platform/page.tsx":
+            "export default function Platform() { return <><h1>Arrived</h1><button>Save</button></>; }",
+        },
+      );
+      assert.deepEqual(result.owner, fires ? [] : ["Leave", "Save"]);
+    });
+  }
+});
+
+test("declaring a method does not execute its body", async (t) => {
+  for (const [call, expected] of [
+    ["", ["Home only"]],
+    ["await actions.replace();", ["Platform only"]],
+  ]) {
+    await t.test(call || "unused", () => {
+      const result = credited(
+        `test("method", async ({ page }) => {
+        await page.goto("/");
+        const actions = { async replace() {
+          await page.goto("/platform");
+        } };
+        ${call}
+        await page.getByRole("button").click();
+      });`,
+        {
+          "app/page.tsx":
+            "export default function Page() { return <button>Home only</button>; }",
+          "app/platform/page.tsx":
+            "export default function Page() { return <button>Platform only</button>; }",
+        },
+      );
+      assert.deepEqual(result.owner, expected);
+    });
+  }
+});
+
+test("stringifying a copy of the current URL preserves the path only for query and hash changes", async (t) => {
+  for (const [change, stays] of [
+    ['url.searchParams.set("view", "next")', true],
+    ['url.hash = "next"', true],
+    ['url.pathname = "/platform"', false],
+  ]) {
+    await t.test(change, () => {
+      const markup = `<button onClick={() => {
+        const url = new URL(window.location.href);
+        ${change};
+        history.replaceState(null, "", url.toString());
+      }}>Leave</button>`;
+      assert.equal(
+        afterControl(
+          'await page.getByRole("button", { name: "Leave" }).click();',
+          markup,
+        ).includes("Save"),
+        stays,
+      );
+    });
+  }
+});
+
+test("inbox mode follows the valid group target or the explicit workspace", async (t) => {
+  for (const [query, expected] of [
+    ["group=", "Tickets only"],
+    ["group=malformed", "Tickets only"],
+    ["group=12000000-0000-4000-8000-000000000001", "Groups only"],
+    ["workspace=groups&group=", "Groups only"],
+  ]) {
+    await t.test(query, () => {
+      const result = credited(
+        `test("mode", async ({ page }) => {
+        await page.goto("/app?view=inbox&${query}");
+        await expect(page.locator("#main-content")).toHaveAttribute("data-workspace-view-ready", "inbox");
+        await page.getByRole("button", { name: "${expected}", exact: true }).click();
+      });`,
+        {
+          "app/app/page.tsx":
+            'export { InboxWorkspace as default } from "../InboxWorkspace";',
+          "app/InboxWorkspace.tsx": `export function InboxWorkspace({ mode }) {
+          return <main id="main-content">
+            <div hidden={mode !== "tickets"}><button>Tickets only</button></div>
+            <div hidden={mode !== "groups"}><button>Groups only</button></div>
+          </main>;
+        }`,
+        },
+      );
+      assert.deepEqual(result.owner, [expected]);
+    });
+  }
+});
+
+test("an ordered repeat can prove a position within a single declaration", () => {
+  assert.deepEqual(
+    afterControl(
+      'await page.getByRole("button", { name: "Leave" }).nth(1).click();',
+      '{["one", "two"].map((id) => <button key={id}>Leave</button>)}',
+    ),
+    ["Leave", "Save"],
+  );
+  assert.deepEqual(
+    afterControl(
+      'await page.getByRole("button", { name: "Leave" }).nth(1).count();',
+      "<button>Leave</button>",
+    ),
+    ["Save"],
+  );
+});
+
+test("trial options never earn control credit", async (t) => {
+  for (const [expression, prelude, expected] of [
+    ['{ "trial": true }', "", false],
+    ["{ trial }", "const trial = true;", false],
+    ["options", "const options = { trial: true };", false],
+    ["{ ...options }", "const options = { trial: true };", false],
+    ["options", "const options = unknown();", false],
+    ["{ ...options, trial: false }", "const options = { trial: true };", true],
+  ]) {
+    await t.test(expression + prelude, () => {
+      assert.equal(
+        afterControl(
+          `${prelude} await page.getByRole("button", { name: "Leave" }).click(${expression});`,
+          "<button>Leave</button>",
+        ).includes("Leave"),
+        expected,
+      );
+    });
+  }
 });

@@ -98,10 +98,10 @@ test("real application and Storybook tests cover controls in the app inventory",
   // Collection floors: the map once reported 2/1,175 while every role passed dozens of journeys (#1419).
   // These are measured floors for the stricter attribution rules (#1433).
   // Raise them when more controls are proven. QA records any correction in the PR.
-  const totalFloor = 12;
+  const totalFloor = 10;
   const desktopFloors = {
-    tenant_owner: { controls: 8, routes: 7 },
-    tenant_admin: { controls: 6, routes: 2 },
+    tenant_owner: { controls: 7, routes: 7 },
+    tenant_admin: { controls: 4, routes: 2 },
     supervisor: { controls: 2, routes: 1 },
     agent: { controls: 1, routes: 2 },
     auditor: { controls: 3, routes: 1 },
@@ -265,7 +265,7 @@ test("UI control inventory follows pages, layouts and shared components and coun
   const source = {
     "tsconfig.json": `{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }`,
     "app/layout.tsx": `export default function Layout({ children }) {
-      return <><a href="/">Home</a>{children}</>;
+      return <><a href="#home">Home</a>{children}</>;
     }`,
     "app/(tenant)/items/[id]/page.tsx": `
       import { Editor as ItemEditor } from "@/app/components";
@@ -432,7 +432,6 @@ test("UI control inventory follows pages, layouts and shared components and coun
     );
   };
   assert.deepEqual(controlNames("owner", "desktop"), [
-    item + " Operations",
     item + " Review",
     item + " Routing mode",
     item + " Save",
@@ -490,10 +489,11 @@ function reviewFixture(spec, page, files) {
   return { routes: row.covered, names: coveredNames(controls, row, false) };
 }
 
-test("forwarded JSX props that a caller can set neither earn nor block credit", async (t) => {
+test("forwarded JSX props can establish a competing selector match", async (t) => {
   for (const [label, use, expected] of [
     ["other attributes only", '<Region title="Details" />', ["Review"]],
-    ["matching ID", '<Region id="review" />', ["Review"]],
+    ["matching ID", '<Region id="review" />', []],
+    ["different ID", '<Region id="details" />', ["Review"]],
     ["unresolved spread", "<Region {...unknown} />", ["Review"]],
     ["indirect use", "<Region />{render(Region)}", ["Review"]],
   ]) {
@@ -938,7 +938,7 @@ test("unknown locator options block matches; uncertain elements earn no credit",
     ],
     [
       "anchor with spread props",
-      '<a href="/">Home</a><a {...props}>Other</a>',
+      '<a href="#home">Home</a><a {...props}>Other</a>',
       'getByRole("link", { name: "Home" })',
       ["Home"],
     ],
@@ -983,7 +983,7 @@ test("dynamic labels in a reachable component leave other files' controls unname
 });
 
 test("only known interactive declarations enter the inventory", async (t) => {
-  const controls = '<button>Review</button><a href="/">Home</a>';
+  const controls = '<button>Review</button><a href="#home">Home</a>';
   const passive = `<div role={a ? "alert" : b ? "status" : undefined}>Other</div>
     <aside role={(open ? "dialog" : null)}>Other</aside>`;
   const cases = [

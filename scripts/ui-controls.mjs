@@ -91,11 +91,6 @@ function literal(node) {
   if (node.kind === ts.SyntaxKind.FalseKeyword) return false;
 }
 
-function attr(node, name) {
-  const entry = attribute(node, name);
-  return entry && (entry.initializer ? literal(entry.initializer) : true);
-}
-
 function literalAlternatives(node) {
   node = unwrap(node);
   if (!node) return [];
@@ -125,61 +120,84 @@ function literalAlternatives(node) {
   return [literal(node)];
 }
 
-const omittedRole = Symbol("omitted JSX role");
+const omittedAttribute = Symbol("omitted JSX attribute");
 
-function jsxRoles(properties, spreadRoles) {
-  let roles = [omittedRole];
+function effectiveProperty(properties, name, spreadValues) {
+  let values = [omittedAttribute];
   for (const entry of properties) {
-    if (ts.isJsxSpreadAttribute(entry)) {
-      const next = spreadRoles(entry);
-      roles = next.includes(omittedRole)
-        ? [...roles, ...next.filter((role) => role !== omittedRole)]
+    if (ts.isJsxSpreadAttribute(entry) || ts.isSpreadAssignment(entry)) {
+      const next = spreadValues(entry, name);
+      values = next.includes(omittedAttribute)
+        ? [...values, ...next.filter((value) => value !== omittedAttribute)]
         : next;
-    } else if (entry.name.getText() === "role") {
-      roles = entry.initializer
-        ? literalAlternatives(entry.initializer)
-        : [null];
+      continue;
+    }
+    const key = ts.isComputedPropertyName(entry.name)
+      ? literal(entry.name.expression)
+      : entry.name.text;
+    if (key === undefined) values.push(undefined);
+    else if (key === name) {
+      values = [
+        ts.isJsxAttribute(entry)
+          ? (entry.initializer ?? true)
+          : ts.isPropertyAssignment(entry)
+            ? entry.initializer
+            : ts.isShorthandPropertyAssignment(entry)
+              ? entry.name
+              : entry,
+      ];
     }
   }
-  return roles;
+  return [...new Set(values)];
 }
 
 function readAttributes(
   node,
-  spreadMaySet = () => true,
-  spreadRoles = (spread) => [
-    spreadMaySet(spread, "role") ? undefined : omittedRole,
-  ],
+  spreadValues = () => [undefined, omittedAttribute],
 ) {
   const props = opening(node).attributes.properties;
-  const lastSpread = props.findLastIndex(ts.isJsxSpreadAttribute);
-  const attrs = new Map(
-    props
-      .filter(ts.isJsxAttribute)
-      .map((entry) => [entry.name.getText(), attr(node, entry.name.getText())]),
-  );
-  const spreadOverrides = (name) => {
-    const explicit = props.findLastIndex(
-      (entry) => ts.isJsxAttribute(entry) && entry.name.getText() === name,
-    );
-    return (
-      explicit < lastSpread &&
-      props
-        .slice(explicit + 1)
-        .some(
-          (entry) =>
-            ts.isJsxSpreadAttribute(entry) && spreadMaySet(entry, name),
-        )
-    );
+  const cache = new Map();
+  const entries = (name) => {
+    if (!cache.has(name))
+      cache.set(name, effectiveProperty(props, name, spreadValues));
+    return cache.get(name);
   };
+  const values = (name) =>
+    new Set(
+      entries(name).flatMap((entry) =>
+        entry === omittedAttribute
+          ? [null]
+          : entry === true
+            ? [true]
+            : entry
+              ? literalAlternatives(entry)
+              : [undefined],
+      ),
+    );
+  const attrs = {
+    has: (name) => !entries(name).every((entry) => entry === omittedAttribute),
+    get: (name) => {
+      const alternatives = values(name);
+      const [value] = alternatives;
+      if (alternatives.size === 1 && value !== null) return value;
+    },
+  };
+  const spreadOverrides = (name) =>
+    entries(name).some(
+      (entry) =>
+        entry !== omittedAttribute &&
+        entry !== (attribute(node, name)?.initializer ?? true),
+    );
   const uncertainAttr = (name) =>
-    spreadOverrides(name) || (attrs.has(name) && attrs.get(name) === undefined);
-  const roles = new Set(
-    jsxRoles(props, spreadRoles).map((role) =>
-      role === omittedRole ? null : role,
-    ),
-  );
-  return { attrs, spreadOverrides, uncertainAttr, roles };
+    attrs.has(name) && (values(name).size > 1 || values(name).has(undefined));
+  return {
+    attrs,
+    entries,
+    values,
+    spreadOverrides,
+    uncertainAttr,
+    roles: values("role"),
+  };
 }
 
 function forwardedAttributes(declaration) {
@@ -334,11 +352,15 @@ function hidden({ attrs, uncertainAttr }, tag) {
   );
 }
 
-function controlRole(tag, { attrs, uncertainAttr, roles }) {
+function controlRole(node, tag, { attrs, uncertainAttr, roles }) {
   const explicit = roles.size === 1 ? [...roles][0] : undefined;
   if (interactiveRoles.has(explicit)) return explicit;
-  if (tag === "a" && !attrs.has("href"))
-    return attrs.has("onClick") ? "interactive" : undefined;
+  if (
+    tag === "a" &&
+    attrs.get("href") === undefined &&
+    !attribute(node, "href")
+  )
+    return attribute(node, "onClick") ? "interactive" : undefined;
   if (
     (tag === "audio" || tag === "video") &&
     !attrs.get("controls") &&
@@ -355,7 +377,7 @@ function controlRole(tag, { attrs, uncertainAttr, roles }) {
       : "combobox";
   if (nativeRoles.has(tag)) return nativeRoles.get(tag);
   if (
-    attrs.has("onClick") ||
+    attribute(node, "onClick") ||
     [true, "true", "plaintext-only"].includes(attrs.get("contentEditable")) ||
     (attrs.has("tabIndex") && Number(attrs.get("tabIndex")) >= 0)
   )
@@ -384,7 +406,7 @@ const anyInputRole = new Set([
 ]);
 
 // Roles a control can take; null when a role expression or spread is unresolved.
-function possibleRoles(tag, role, { roles, uncertainAttr }) {
+function possibleRoles(tag, role, { roles, uncertainAttr, values }) {
   if (roles.has(undefined)) return null;
   const explicit = [...roles].filter((entry) => entry !== null);
   if (roles.size === 1 && explicit.length === 1 && role === explicit[0])
@@ -395,7 +417,11 @@ function possibleRoles(tag, role, { roles, uncertainAttr }) {
         ? ["link"]
         : []
       : tag === "input" && (uncertainAttr("type") || role === "input")
-        ? [...anyInputRole]
+        ? [...values("type")].flatMap((type) =>
+            type === undefined
+              ? [...anyInputRole]
+              : [inputRoles.get(type ?? "text")].filter(Boolean),
+          )
         : tag === "select" &&
             (uncertainAttr("multiple") || uncertainAttr("size"))
           ? ["listbox", "combobox"]
@@ -569,7 +595,7 @@ function controlDetails(
   labels,
   messages,
   resolve,
-  { attrs, spreadOverrides, uncertainAttr, roles },
+  { attrs, spreadOverrides, uncertainAttr, roles, values },
 ) {
   const file = node.getSourceFile();
   const { line, character } = file.getLineAndCharacterOfPosition(
@@ -635,7 +661,8 @@ function controlDetails(
     attrs,
     uncertainAttr,
     idPattern:
-      !spreadOverrides("id") && idShape(attributeExpression(node, "id")),
+      !spreadOverrides("id") &&
+      idShape(attributeExpression(node, "id"), resolve),
     name: name.known,
     namePrefixes: name.prefixes,
     text: text.known,
@@ -650,7 +677,7 @@ function controlDetails(
       unknownLabel ||
       ariaLabel.prefixes.length > 0 ||
       label.prefixes.length > 0,
-    possibleRoles: possibleRoles(tag, role, { roles, uncertainAttr }),
+    possibleRoles: possibleRoles(tag, role, { roles, uncertainAttr, values }),
     unknownRole:
       !role ||
       roles.has(undefined) ||
@@ -679,7 +706,7 @@ const equalityOperators = new Set([
   ts.SyntaxKind.ExclamationEqualsEqualsToken,
 ]);
 
-function navigationDetector(checker, declarations, componentCallers) {
+function navigationDetector(checker, declarations, componentCallers, writesIn) {
   const symbol = (node) => node && checker.getSymbolAtLocation(node);
   const target = (node) => declarations(symbol(node));
   const global = (node, name) =>
@@ -724,11 +751,42 @@ function navigationDetector(checker, declarations, componentCallers) {
         return { api: "unknown", stable: false };
       if (apis.length)
         return { api: apis[0], stable: binding.stable && names.length === 1 };
+      if (names.includes("open")) return { ...binding, names };
       return;
     }
     if (!binding.names) return { ...binding, names };
   }
-  function browserBinding(node, seen = new Set()) {
+  function assignmentsTo(node) {
+    if (!ts.isIdentifier(node)) return [];
+    const binding = symbol(node);
+    if (!binding) return [];
+    return [
+      ...new Set([
+        node.getSourceFile(),
+        ...target(node).map((entry) => entry.getSourceFile()),
+      ]),
+    ].flatMap((source) => writesIn(source).get(binding) ?? []);
+  }
+  function mergeBindings(bindings) {
+    const known = bindings.find(Boolean);
+    if (!known) return;
+    return bindings.every(
+      (binding) =>
+        binding?.api === known.api &&
+        JSON.stringify(binding.names) === JSON.stringify(known.names),
+    )
+      ? { ...known, stable: bindings.every((binding) => binding.stable) }
+      : { api: "unknown", stable: false };
+  }
+  const bindings = new WeakMap();
+  function browserBinding(node, seen) {
+    if (!node) return;
+    if (seen) return resolveBrowserBinding(node, seen);
+    if (!bindings.has(node))
+      bindings.set(node, resolveBrowserBinding(node, new Set()));
+    return bindings.get(node);
+  }
+  function resolveBrowserBinding(node, seen) {
     node = unwrap(node);
     if (!node || seen.has(node)) return;
     const next = new Set([...seen, node]);
@@ -740,37 +798,48 @@ function navigationDetector(checker, declarations, componentCallers) {
       nextNavigationImport(node.expression, ["useRouter"])
     )
       return { api: "router", stable: true };
+    if (ts.isConditionalExpression(node))
+      return mergeBindings(
+        [node.whenTrue, node.whenFalse].map((part) =>
+          browserBinding(part, next),
+        ),
+      );
+    if (
+      ts.isBinaryExpression(node) &&
+      [
+        ts.SyntaxKind.AmpersandAmpersandToken,
+        ts.SyntaxKind.BarBarToken,
+        ts.SyntaxKind.QuestionQuestionToken,
+        ts.SyntaxKind.EqualsToken,
+      ].includes(node.operatorToken.kind)
+    )
+      return mergeBindings([
+        browserBinding(node.left, next),
+        browserBinding(node.right, next),
+      ]);
     const { receiver, names } = member(node);
     if (receiver) return memberBinding(browserBinding(receiver, next), names);
-    for (const declaration of target(node)) {
-      let binding;
-      if (ts.isVariableDeclaration(declaration)) {
-        binding = browserBinding(declaration.initializer, next);
-      } else if (
+    const assigned = assignmentsTo(node);
+    const initializers = target(node).map((declaration) => {
+      if (ts.isVariableDeclaration(declaration))
+        return browserBinding(declaration.initializer, next);
+      if (
         ts.isBindingElement(declaration) &&
         ts.isObjectBindingPattern(declaration.parent)
       ) {
         const property = declaration.propertyName ?? declaration.name;
-        const keys = ts.isComputedPropertyName(property)
-          ? literalAlternatives(property.expression)
-          : [property.text];
-        binding = memberBinding(
+        return memberBinding(
           browserBinding(declaration.parent.parent.initializer, next),
-          keys,
+          ts.isComputedPropertyName(property)
+            ? literalAlternatives(property.expression)
+            : [property.text],
         );
       }
-      if (binding) {
-        const variable = ts.isBindingElement(declaration)
-          ? declaration.parent.parent
-          : declaration;
-        return {
-          ...binding,
-          stable:
-            binding.stable &&
-            Boolean(variable.parent.flags & ts.NodeFlags.Const),
-        };
-      }
-    }
+    });
+    return mergeBindings([
+      ...initializers,
+      ...assigned.map((entry) => browserBinding(entry, next)),
+    ]);
   }
   const onBrowser = (node, api) => {
     const binding = browserBinding(node);
@@ -782,6 +851,35 @@ function navigationDetector(checker, declarations, componentCallers) {
     node.parent.left === node &&
     node.parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
     node.parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment;
+
+  function safeUrlMember(access) {
+    const { parent, name } = access;
+    if (["search", "hash"].includes(name.text)) return true;
+    if (["href", "pathname"].includes(name.text)) return !writes(access);
+    if (name.text === "toString")
+      return (
+        ts.isCallExpression(parent) &&
+        parent.expression === access &&
+        !parent.arguments.length
+      );
+    return (
+      name.text === "searchParams" &&
+      ts.isPropertyAccessExpression(parent) &&
+      parent.expression === access &&
+      [
+        "set",
+        "append",
+        "delete",
+        "sort",
+        "get",
+        "getAll",
+        "has",
+        "toString",
+      ].includes(parent.name.text) &&
+      ts.isCallExpression(parent.parent) &&
+      parent.parent.expression === parent
+    );
+  }
 
   function isStableUrlBinding(declaration) {
     const binding = symbol(declaration.name);
@@ -804,10 +902,7 @@ function navigationDetector(checker, declarations, componentCallers) {
           ts.isPropertyAccessExpression(parent) &&
           parent.expression === entry
         )
-          return (
-            !["search", "hash", "searchParams"].includes(parent.name.text) &&
-            writes(parent)
-          );
+          return !safeUrlMember(parent);
         if (ts.isNewExpression(parent) && global(parent.expression, "URL"))
           return false;
         if (ts.isCallExpression(parent)) {
@@ -880,6 +975,14 @@ function navigationDetector(checker, declarations, componentCallers) {
     if (ts.isNewExpression(node) && global(node.expression, "URL"))
       return node.arguments?.length === 1 && keeps(node.arguments[0]);
     if (ts.isCallExpression(node)) {
+      const call = member(node.expression);
+      if (
+        call.names.length === 1 &&
+        call.names[0] === "toString" &&
+        !node.arguments.length &&
+        keeps(call.receiver)
+      )
+        return true;
       return target(node.expression).some((declaration) => {
         if (!ts.isFunctionDeclaration(declaration) || !declaration.body)
           return false;
@@ -920,15 +1023,92 @@ function navigationDetector(checker, declarations, componentCallers) {
     });
   }
 
+  const navigationMethods = new Set([...browserApis.values()].flat());
+  function knownData(node, seen = new Set()) {
+    node = unwrap(node);
+    if (!node || seen.has(node)) return false;
+    const type = checker.getTypeAtLocation(node);
+    const primitive =
+      ts.TypeFlags.StringLike |
+      ts.TypeFlags.NumberLike |
+      ts.TypeFlags.BooleanLike |
+      ts.TypeFlags.Null |
+      ts.TypeFlags.Undefined;
+    if (
+      (type.isUnion() ? type.types : [type]).every(
+        (entry) => entry.flags & primitive,
+      )
+    )
+      return true;
+    const browser = browserBinding(node);
+    if (
+      browser?.api === "location" &&
+      browser.names?.length &&
+      browser.names.every((field) =>
+        [
+          "href",
+          "pathname",
+          "search",
+          "hash",
+          "protocol",
+          "host",
+          "hostname",
+          "port",
+          "origin",
+        ].includes(field),
+      )
+    )
+      return true;
+    if (
+      ts.isObjectLiteralExpression(node) ||
+      ts.isArrayLiteralExpression(node) ||
+      ts.isStringLiteralLike(node) ||
+      ts.isTemplateExpression(node) ||
+      global(node, "Object")
+    )
+      return true;
+    if (
+      ts.isNewExpression(node) &&
+      ["URL", "URLSearchParams"].some((name) => global(node.expression, name))
+    )
+      return true;
+    const assigned = assignmentsTo(node);
+    const bindings = target(node);
+    return (
+      bindings.length > 0 &&
+      bindings.every(
+        (entry) =>
+          ts.isVariableDeclaration(entry) &&
+          knownData(entry.initializer, new Set([...seen, node])),
+      ) &&
+      assigned.every((entry) => knownData(entry, new Set([...seen, node])))
+    );
+  }
+
   function navigationCall(call, includeHistory) {
     if (
       nextNavigationImport(call.expression, ["redirect", "permanentRedirect"])
     )
       return true;
     const binding = browserBinding(call.expression);
-    if (!binding) return false;
+    if (!binding) {
+      const { receiver, names } = member(call.expression);
+      const dangerous =
+        names.some((name) => navigationMethods.has(name)) &&
+        !knownData(receiver) &&
+        !target(call.expression).some(
+          (entry) =>
+            ts.isMethodDeclaration(entry) ||
+            ts.isFunctionDeclaration(entry) ||
+            (ts.isPropertyAssignment(entry) &&
+              (ts.isArrowFunction(entry.initializer) ||
+                ts.isFunctionExpression(entry.initializer))),
+        );
+      return dangerous;
+    }
     const { api, names, stable } = binding;
     if (api === "unknown" || !names || names.includes(undefined)) return true;
+    if (api === "window" && names.includes("open")) return true;
     return names.some((name) => {
       if (!browserApis.get(api)?.includes(name)) return false;
       if (
@@ -952,6 +1132,10 @@ function navigationDetector(checker, declarations, componentCallers) {
     function follow(node) {
       node = unwrap(node);
       if (!node || seen.has(node)) return false;
+      if (ts.isFunctionLike(node)) {
+        seen.add(node);
+        return scan(node.body);
+      }
       if (ts.isPropertyAccessExpression(node)) {
         seen.add(node);
         const fromProp = target(node.expression).some(
@@ -959,11 +1143,14 @@ function navigationDetector(checker, declarations, componentCallers) {
             ts.isParameter(declaration) &&
             followProp(declaration, node.name.text),
         );
-        return fromProp || target(node).some(scan);
+        return fromProp || target(node).some(followDeclaration);
       }
       if (ts.isIdentifier(node)) {
         seen.add(node);
-        return target(node).some(scan);
+        return (
+          target(node).some(followDeclaration) ||
+          assignmentsTo(node).some(follow)
+        );
       }
       return scan(node);
     }
@@ -972,11 +1159,22 @@ function navigationDetector(checker, declarations, componentCallers) {
         (caller) => follow(attributeExpression(caller, name)),
       );
     }
+    function followDeclaration(node) {
+      if (ts.isFunctionLike(node)) return follow(node);
+      if (ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node))
+        return follow(node.initializer);
+      return scan(node);
+    }
     function scan(node) {
-      if (!node || seen.has(node) || ts.isTypeNode(node) || jsx(node))
+      if (
+        !node ||
+        seen.has(node) ||
+        ts.isTypeNode(node) ||
+        jsx(node) ||
+        ts.isFunctionLike(node)
+      )
         return false;
       seen.add(node);
-      if (ts.isVariableDeclaration(node)) return follow(node.initializer);
       if (ts.isBindingElement(node) && ts.isParameter(node.parent.parent))
         return followProp(
           node.parent.parent,
@@ -993,6 +1191,11 @@ function navigationDetector(checker, declarations, componentCallers) {
         (navigationCall(node, includeHistory) ||
           follow(node.expression) ||
           node.arguments.some((argument) => {
+            if (
+              ts.isArrowFunction(argument) ||
+              ts.isFunctionExpression(argument)
+            )
+              return follow(argument);
             const binding = browserBinding(argument);
             return (
               binding &&
@@ -1007,7 +1210,7 @@ function navigationDetector(checker, declarations, componentCallers) {
           }))
       )
         return true;
-      if (writes(node)) {
+      if (writes(node) && (!ts.isIdentifier(node) || !symbol(node))) {
         const binding = browserBinding(node);
         if (
           binding?.api === "unknown" ||
@@ -1037,19 +1240,50 @@ function navigationDetector(checker, declarations, componentCallers) {
 }
 
 // A dynamic id keeps its template's literal head and tail; anything else is unbounded.
-function idShape(expression) {
-  return expression && ts.isTemplateExpression(expression)
-    ? {
-        head: expression.head.text,
-        tail: expression.templateSpans.at(-1).literal.text,
-      }
-    : { head: "", tail: "" };
+function idShape(expression, resolve = () => [], seen = new Set()) {
+  expression = unwrap(expression);
+  if (!expression || seen.has(expression))
+    return { head: "", tail: "", middle: [] };
+  const next = new Set([...seen, expression]);
+  if (ts.isIdentifier(expression)) {
+    const [binding] = resolve(expression);
+    if (
+      binding &&
+      ts.isVariableDeclaration(binding) &&
+      binding.parent.flags & ts.NodeFlags.Const
+    )
+      return idShape(binding.initializer, resolve, next);
+  }
+  if (ts.isCallExpression(expression)) {
+    const [helper] = resolve(expression.expression);
+    if (
+      helper &&
+      ts.isFunctionDeclaration(helper) &&
+      helper.body?.statements.length === 1
+    ) {
+      const [result] = helper.body.statements;
+      if (
+        ts.isReturnStatement(result) &&
+        result.expression &&
+        ts.isTemplateExpression(unwrap(result.expression))
+      )
+        return idShape(result.expression, resolve, next);
+    }
+  }
+  if (ts.isTemplateExpression(expression)) {
+    const [tail, ...middle] = expression.templateSpans
+      .map((span) => span.literal.text)
+      .toReversed();
+    return { head: expression.head.text, tail, middle };
+  }
+  return { head: "", tail: "", middle: [] };
 }
 
-const idMatches = ({ head, tail }, id) =>
+const idMatches = ({ head, tail, middle }, id) =>
   id.length >= head.length + tail.length &&
   id.startsWith(head) &&
-  id.endsWith(tail);
+  id.endsWith(tail) &&
+  middle.every((part) => id.includes(part));
 
 const shapesOverlap = (a, b) =>
   (a.head.startsWith(b.head) || b.head.startsWith(a.head)) &&
@@ -1104,7 +1338,20 @@ function labelIndex(elements) {
   return { ids, for: forId, dynamicFor, dynamicTarget };
 }
 
+const pointerEvents = [
+  "MouseOver",
+  "MouseEnter",
+  "MouseMove",
+  "MouseOut",
+  "MouseLeave",
+  "PointerOver",
+  "PointerEnter",
+  "PointerMove",
+  "PointerOut",
+  "PointerLeave",
+];
 const activationEvents = [
+  ...pointerEvents,
   "Click",
   "AuxClick",
   "MouseDown",
@@ -1112,7 +1359,9 @@ const activationEvents = [
   "PointerDown",
   "PointerUp",
   "Focus",
+  "FocusIn",
   "Blur",
+  "FocusOut",
   "Input",
   "Change",
 ];
@@ -1121,7 +1370,9 @@ const keyEvents = [
   "KeyUp",
   "KeyPress",
   "Focus",
+  "FocusIn",
   "Blur",
+  "FocusOut",
   "Input",
   "Change",
 ];
@@ -1132,18 +1383,11 @@ const actionEvents = {
   check: activationEvents,
   uncheck: activationEvents,
   setChecked: activationEvents,
-  fill: ["Input", "Change", "Focus", "Blur"],
-  clear: ["Input", "Change", "Focus", "Blur"],
-  selectOption: ["Input", "Change", "Focus", "Blur"],
+  fill: ["Input", "Change", "Focus", "FocusIn", "Blur", "FocusOut"],
+  clear: ["Input", "Change", "Focus", "FocusIn", "Blur", "FocusOut"],
+  selectOption: ["Input", "Change", "Focus", "FocusIn", "Blur", "FocusOut"],
   setInputFiles: ["Input", "Change"],
-  hover: [
-    "MouseOver",
-    "MouseEnter",
-    "MouseMove",
-    "PointerOver",
-    "PointerEnter",
-    "PointerMove",
-  ],
+  hover: pointerEvents,
   press: keyEvents,
   pressSequentially: keyEvents,
 };
@@ -1233,38 +1477,181 @@ function viewGuards(node, callers, seen = new Set()) {
     : viewGuards(node.parent, callers, seen);
 }
 
-function alwaysRendered(node, roots, callers, attributes, seen = new Set()) {
-  if (!node || seen.has(node)) return false;
+const zeroInstances = { min: 0, max: 0 };
+const unknownInstances = { min: 0, max: Infinity };
+
+function renderOccurrences(sites, context, seen) {
+  const counts = sites.map((site) => renderCount(site, context, new Set(seen)));
+  const records = sites.map((site) => {
+    const conditions = new Map();
+    let returned;
+    for (
+      let child = site, parent = site.parent;
+      parent && !ts.isFunctionLike(parent);
+      child = parent, parent = parent.parent
+    ) {
+      if (ts.isReturnStatement(parent)) returned = parent;
+      if (!ts.isConditionalExpression(parent) || child === parent.condition)
+        continue;
+      let expression = unwrap(parent.condition);
+      const negated =
+        ts.isPrefixUnaryExpression(expression) &&
+        expression.operator === ts.SyntaxKind.ExclamationToken;
+      if (negated) expression = unwrap(expression.operand);
+      if (!ts.isIdentifier(expression)) continue;
+      const binding = context.symbol(expression);
+      if (
+        binding?.declarations?.some(
+          (entry) =>
+            ts.isVariableDeclaration(entry) &&
+            entry.parent.flags & ts.NodeFlags.Const,
+        )
+      )
+        conditions.set(binding, (child === parent.whenTrue) !== negated);
+    }
+    return { returned, conditions };
+  });
+  if (!counts.length) return zeroInstances;
+  const exclusive = records.every(({ returned, conditions }, index) =>
+    records
+      .slice(index + 1)
+      .every(
+        (other) =>
+          (returned &&
+            other.returned &&
+            returned !== other.returned &&
+            enclosingFunction(returned) ===
+              enclosingFunction(other.returned)) ||
+          [...conditions].some(
+            ([binding, condition]) =>
+              other.conditions.has(binding) &&
+              other.conditions.get(binding) !== condition,
+          ),
+      ),
+  );
+  return exclusive
+    ? {
+        min: Math.min(...counts.map(({ min }) => min)),
+        max: Math.max(...counts.map(({ max }) => max)),
+      }
+    : counts.reduce(
+        ({ min, max }, count) => ({
+          min: min + count.min,
+          max: max + count.max,
+        }),
+        zeroInstances,
+      );
+}
+
+// Count live instances along render paths, rather than counting JSX declarations.
+function renderCount(node, context, seen = new Set(), child) {
+  const { roots, callers, attributes, slots, references } = context;
+  if (!node || seen.has(node)) return unknownInstances;
   seen.add(node);
+  const ascend = () => renderCount(node.parent, context, seen, node);
+  const optional = ({ max }) => ({ min: 0, max });
   if (jsx(node)) {
     const props = attributes.get(node);
-    if (
+    const tag = opening(node).tagName.getText();
+    const inactive =
       props &&
-      ["hidden", "aria-hidden", "disabled", "aria-disabled", "inert"].some(
+      (["hidden", "aria-hidden", "disabled", "aria-disabled", "inert"].some(
         (name) =>
           props.uncertainAttr(name) ||
           [true, "true"].includes(props.attrs.get(name)),
-      )
-    )
-      return false;
+      ) ||
+        props.entries("style").some((entry) => {
+          if (entry === omittedAttribute) return false;
+          if (!entry || entry === true) return true;
+          const style = unwrap(entry);
+          return (
+            !style ||
+            !ts.isObjectLiteralExpression(style) ||
+            style.properties.some((property) => {
+              if (
+                !ts.isPropertyAssignment(property) ||
+                ts.isComputedPropertyName(property.name)
+              )
+                return true;
+              const value = literal(property.initializer);
+              return property.name.text === "display"
+                ? value === "none" || value === undefined
+                : property.name.text === "visibility" && value !== "visible";
+            })
+          );
+        }) ||
+        (tag === "details" &&
+          props.attrs.get("open") !== true &&
+          !(
+            child &&
+            jsx(child) &&
+            opening(child).tagName.getText() === "summary"
+          )));
+    if (child && !/^[a-z]/u.test(tag)) {
+      const count = slots(node);
+      if (!count || count.max === 0) return count ?? unknownInstances;
+      const outer = ascend();
+      return outer.max
+        ? { min: outer.min * count.min, max: outer.max * count.max }
+        : zeroInstances;
+    }
+    return inactive ? optional(ascend()) : ascend();
   }
   if (ts.isFunctionLike(node)) {
-    return (
-      roots.includes(node) ||
-      roots.includes(node.parent) ||
-      [...(callers.get(node) ?? [])].some((caller) =>
-        alwaysRendered(
-          caller.parent,
-          roots,
-          callers,
-          attributes,
-          new Set(seen),
+    if (roots.includes(node) || roots.includes(node.parent))
+      return { min: 1, max: 1 };
+    const sites = callers.get(node);
+    if (sites?.size)
+      return renderOccurrences(
+        [...sites].map((caller) =>
+          ts.isJsxOpeningElement(caller) ? caller.parent : caller,
         ),
-      )
-    );
+        context,
+        seen,
+      );
+    const call = node.parent;
+    const directReturn =
+      child === node.body &&
+      (!ts.isBlock(child) ||
+        (child.statements.length === 1 &&
+          ts.isReturnStatement(child.statements[0])));
+    if (
+      directReturn &&
+      ts.isCallExpression(call) &&
+      call.arguments[0] === node &&
+      ts.isPropertyAccessExpression(call.expression) &&
+      call.expression.name.text === "map"
+    ) {
+      const array = unwrap(call.expression.expression);
+      if (
+        array &&
+        ts.isArrayLiteralExpression(array) &&
+        array.elements.every(
+          (entry) =>
+            !ts.isSpreadElement(entry) && !ts.isOmittedExpression(entry),
+        )
+      ) {
+        const { min, max } = renderCount(call.parent, context, seen, call);
+        const count = array.elements.length;
+        return count
+          ? { min: min * count, max: max * count }
+          : { min: 0, max: 0 };
+      }
+    }
+    return unknownInstances;
   }
+  if (
+    ts.isVariableDeclaration(node) &&
+    ts.isIdentifier(node.name) &&
+    child === node.initializer &&
+    node.parent.flags & ts.NodeFlags.Const
+  )
+    return renderOccurrences(
+      references.get(context.symbol(node.name)) ?? [],
+      context,
+      seen,
+    );
   if (ts.isReturnStatement(node) && ts.isBlock(node.parent)) {
-    // A prior branch that can return may omit the later JSX.
     const prior = node.parent.statements.slice(
       0,
       node.parent.statements.indexOf(node),
@@ -1272,17 +1659,29 @@ function alwaysRendered(node, roots, callers, attributes, seen = new Set()) {
     const canReturn = (entry) =>
       ts.isReturnStatement(entry) ||
       (!ts.isFunctionLike(entry) && ts.forEachChild(entry, canReturn));
-    if (prior.some(canReturn)) return false;
+    return prior.some(canReturn) ? optional(ascend()) : ascend();
   }
   if (
     ts.isConditionalExpression(node) ||
     ts.isBinaryExpression(node) ||
     ts.isIfStatement(node) ||
-    ts.isCaseBlock(node) ||
-    ts.isIterationStatement(node, true)
+    ts.isCaseBlock(node)
   )
-    return false;
-  return alwaysRendered(node.parent, roots, callers, attributes, seen);
+    return optional(ascend());
+  if (
+    ts.isJsxFragment(node) ||
+    ts.isJsxExpression(node) ||
+    ts.isReturnStatement(node) ||
+    ts.isIdentifier(node) ||
+    ts.isBlock(node) ||
+    ts.isParenthesizedExpression(node) ||
+    ts.isArrayLiteralExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node)
+  )
+    return ascend();
+  return unknownInstances;
 }
 
 function storyId(part) {
@@ -1310,7 +1709,36 @@ export function controlInventory({ files, read, pageRoute, messages }) {
       .filter((entry) => names.includes(entry.name))
       .flatMap(declarations);
   }
+  const writesBySource = new Map();
+  function writesIn(source) {
+    if (writesBySource.has(source)) return writesBySource.get(source);
+    const bindings = new Map();
+    function visit(node) {
+      if (ts.isTypeNode(node)) return;
+      if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        node.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+      ) {
+        const left = unwrap(node.left);
+        const binding =
+          ts.isIdentifier(left) && checker.getSymbolAtLocation(left);
+        if (binding) {
+          if (!bindings.has(binding)) bindings.set(binding, []);
+          bindings.get(binding).push(node.right);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+    writesBySource.set(source, bindings);
+    return bindings;
+  }
+  const singleRootSurfaces = new WeakMap();
   function collect(roots) {
+    const singleRoot = roots.length === 1 ? roots[0] : undefined;
+    if (singleRoot && singleRootSurfaces.has(singleRoot))
+      return singleRootSurfaces.get(singleRoot);
     const visited = new Set();
     const elements = [];
     const forwarded = new Map();
@@ -1408,171 +1836,421 @@ export function controlInventory({ files, read, pageRoute, messages }) {
             forwarded.get(spread)?.add(undefined);
         }
       }
-    // Prove an attribute absent only when every reachable caller omits it.
-    function spreadMaySet(spread, name, seen = new Set()) {
-      if (seen.has(spread)) return true;
+    function spreadValues(spread, name, seen = new Set()) {
+      if (seen.has(spread)) return [undefined, omittedAttribute];
       const next = new Set([...seen, spread]);
+      const nextSpread = (entry) => spreadValues(entry, name, next);
       const callers = forwarded.get(spread);
       if (callers)
-        return [...callers].some(
-          (caller) =>
-            !caller ||
-            caller.attributes.properties.some((entry) =>
-              ts.isJsxSpreadAttribute(entry)
-                ? spreadMaySet(entry, name, next)
-                : entry.name.getText() === name,
-            ),
+        return [...callers].flatMap((caller) =>
+          caller
+            ? effectiveProperty(caller.attributes.properties, name, nextSpread)
+            : [undefined, omittedAttribute],
         );
-      let source = unwrap(spread.expression);
-      if (ts.isIdentifier(source)) {
-        const [binding] = declarations(checker.getSymbolAtLocation(source));
-        if (
-          binding &&
-          ts.isVariableDeclaration(binding) &&
-          binding.parent.flags & ts.NodeFlags.Const
-        )
-          source = unwrap(binding.initializer);
+      function fromExpression(source, bindings = new Set()) {
+        source = unwrap(source);
+        if (!source || bindings.has(source))
+          return [undefined, omittedAttribute];
+        if (ts.isObjectLiteralExpression(source))
+          return effectiveProperty(source.properties, name, nextSpread);
+        if (ts.isConditionalExpression(source))
+          return [
+            ...fromExpression(source.whenTrue, bindings),
+            ...fromExpression(source.whenFalse, bindings),
+          ];
+        if (ts.isIdentifier(source)) {
+          const [binding] = declarations(checker.getSymbolAtLocation(source));
+          if (
+            binding &&
+            ts.isVariableDeclaration(binding) &&
+            binding.parent.flags & ts.NodeFlags.Const
+          )
+            return fromExpression(
+              binding.initializer,
+              new Set([...bindings, source]),
+            );
+        }
+        return [undefined, omittedAttribute];
       }
-      return (
-        !source ||
-        !ts.isObjectLiteralExpression(source) ||
-        source.properties.some((field) =>
-          ts.isSpreadAssignment(field)
-            ? spreadMaySet(field, name, next)
-            : ts.isComputedPropertyName(field.name) || field.name.text === name,
-        )
-      );
-    }
-    function spreadRoles(spread, seen = new Set()) {
-      if (seen.has(spread)) return [undefined];
-      const callers = forwarded.get(spread);
-      if (!callers)
-        return [spreadMaySet(spread, "role") ? undefined : omittedRole];
-      const next = new Set([...seen, spread]);
-      return [...callers].flatMap((caller) =>
-        !caller
-          ? [undefined]
-          : jsxRoles(caller.attributes.properties, (entry) =>
-              spreadRoles(entry, next),
-            ),
-      );
+      return fromExpression(spread.expression);
     }
     const attributed = elements.map(({ node, tag }) => ({
       node,
       tag,
-      attributes: readAttributes(node, spreadMaySet, spreadRoles),
+      attributes: readAttributes(node, spreadValues),
     }));
     const labels = labelIndex(attributed);
     const mayNavigate = navigationDetector(
       checker,
       declarations,
       componentCallers,
+      writesIn,
     );
     const elementAttributes = new Map(
       attributed.map(({ node, attributes }) => [node, attributes]),
     );
     const resolve = (node) => declarations(checker.getSymbolAtLocation(node));
     const pathEvents = [new Map(), new Map()];
-    function navigatingEvents(node, includeHistory = false) {
+    function navigatingEvent(node, event, includeHistory) {
       const cache = pathEvents[Number(includeHistory)];
-      if (!cache.has(node))
-        cache.set(
-          node,
-          opening(node)
-            .attributes.properties.filter(
-              (entry) =>
-                ts.isJsxAttribute(entry) &&
-                /^on[A-Z]/u.test(entry.name.getText()) &&
-                mayNavigate(
-                  attributeExpression(node, entry.name.getText()),
-                  includeHistory,
-                ),
-            )
-            .map(({ name }) =>
-              name
-                .getText()
-                .slice(2)
-                .replace(/Capture$/u, ""),
-            ),
+      if (!cache.has(node)) cache.set(node, new Map());
+      const events = cache.get(node);
+      if (!events.has(event)) {
+        const props = elementAttributes.get(node);
+        events.set(
+          event,
+          [`on${event}`, `on${event}Capture`].some((name) =>
+            props
+              .entries(name)
+              .some(
+                (entry) =>
+                  entry === undefined ||
+                  (entry !== true &&
+                    entry !== omittedAttribute &&
+                    mayNavigate(unwrap(entry), includeHistory)),
+              ),
+          ),
         );
-      return cache.get(node);
+      }
+      return events.get(event);
     }
-    const forms = new Map(
-      attributed
-        .filter(
-          ({ tag, attributes }) => tag === "form" && attributes.attrs.has("id"),
+    const forms = attributed
+      .filter(({ tag }) => tag === "form")
+      .map(({ node }) => node);
+    function associatedForms(node, path) {
+      const { attrs, uncertainAttr } = elementAttributes.get(node);
+      if (uncertainAttr("form")) return forms;
+      const id = attrs.get("form");
+      if (typeof id === "string")
+        return forms.filter((form) => {
+          const props = elementAttributes.get(form);
+          return props.attrs.get("id") === id || props.uncertainAttr("id");
+        });
+      return path.filter(
+        (entry) => opening(entry).tagName.getText() === "form",
+      );
+    }
+    function canSubmit(tag, { attrs, uncertainAttr }) {
+      const type = String(attrs.get("type") ?? "").toLowerCase();
+      return (
+        (tag === "button" && !["button", "reset"].includes(type)) ||
+        (tag === "input" &&
+          (["submit", "image"].includes(type) || uncertainAttr("type")))
+      );
+    }
+    const submitters = new Map();
+    for (const { node, tag, attributes } of attributed) {
+      if (!canSubmit(tag, attributes)) continue;
+      for (const form of associatedForms(
+        node,
+        eventPath(node, componentCallers),
+      )) {
+        if (!submitters.has(form)) submitters.set(form, []);
+        submitters.get(form).push(node);
+      }
+    }
+    function preventsNativeSubmit(form) {
+      return elementAttributes
+        .get(form)
+        .entries("onSubmit")
+        .every((entry) => {
+          if (!entry || entry === true || entry === omittedAttribute)
+            return false;
+          const handler = unwrap(entry);
+          if (!handler || !ts.isFunctionLike(handler) || !handler.body)
+            return false;
+          const param = handler.parameters[0]?.name;
+          const statement = ts.isBlock(handler.body)
+            ? handler.body.statements[0]
+            : undefined;
+          const call =
+            statement && ts.isExpressionStatement(statement)
+              ? unwrap(statement.expression)
+              : ts.isBlock(handler.body)
+                ? undefined
+                : unwrap(handler.body);
+          return Boolean(
+            param &&
+            ts.isIdentifier(param) &&
+            call &&
+            ts.isCallExpression(call) &&
+            ts.isPropertyAccessExpression(call.expression) &&
+            call.expression.name.text === "preventDefault" &&
+            checker.getSymbolAtLocation(call.expression.expression) ===
+              checker.getSymbolAtLocation(param),
+          );
+        });
+    }
+    function submitNavigation(form, includeHistory, submitter) {
+      const formProps = elementAttributes.get(form);
+      const props = elementAttributes.get(submitter);
+      const method =
+        props?.attrs.get("formMethod") ?? formProps.attrs.get("method");
+      const native = method !== "dialog" && !preventsNativeSubmit(form);
+      return (
+        native ||
+        eventPath(form, componentCallers).some((entry) =>
+          navigatingEvent(entry, "Submit", includeHistory),
+        ) ||
+        (submitter &&
+          activationEvents.some((event) =>
+            eventPath(submitter, componentCallers).some((entry) =>
+              navigatingEvent(entry, event, includeHistory),
+            ),
+          ))
+      );
+    }
+    const registrations = [];
+    for (const node of visited) {
+      let receiver, event, listener, options;
+      if (ts.isCallExpression(node)) {
+        const target = unwrap(node.expression);
+        if (!target) continue;
+        const name = ts.isPropertyAccessExpression(target)
+          ? target.name.text
+          : ts.isElementAccessExpression(target)
+            ? literal(target.argumentExpression)
+            : ts.isIdentifier(target)
+              ? target.text
+              : undefined;
+        if (name !== "addEventListener") continue;
+        receiver = ts.isIdentifier(target) ? undefined : target.expression;
+        event = literal(node.arguments[0]);
+        [, listener, options] = node.arguments;
+      } else if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+      ) {
+        const target = unwrap(node.left);
+        if (
+          !target ||
+          !ts.isPropertyAccessExpression(target) ||
+          !/^on[a-z]+$/u.test(target.name.text)
         )
-        .map(({ node, attributes }) => [attributes.attrs.get("id"), node]),
-    );
-    return attributed
+          continue;
+        receiver = target.expression;
+        event = target.name.text.slice(2);
+        listener = node.right;
+      } else continue;
+      if (!mayNavigate(listener, true)) continue;
+      const globalReceiver =
+        !receiver ||
+        (["window", "document", "globalThis", "self"].includes(
+          receiver.getText(),
+        ) &&
+          !checker.getSymbolAtLocation(receiver));
+      const capture =
+        options &&
+        literal(options) !== false &&
+        (!ts.isObjectLiteralExpression(options) ||
+          effectiveProperty(options.properties, "capture", () => [
+            undefined,
+          ]).some(
+            (entry) => entry !== omittedAttribute && literal(entry) !== false,
+          ));
+      registrations.push({ event, listener, globalReceiver, capture });
+    }
+    const surfaceEvents = new Map();
+    function eventHazard(events, includeHistory, anyElement) {
+      return events.some((event) => {
+        const key = `${event}:${includeHistory}:${anyElement}`;
+        if (!surfaceEvents.has(key))
+          surfaceEvents.set(
+            key,
+            registrations.some(
+              (registration) =>
+                (registration.event === undefined ||
+                  event.toLowerCase() === registration.event) &&
+                !(
+                  registration.globalReceiver &&
+                  !registration.capture &&
+                  ["Blur", "Focus"].includes(event)
+                ) &&
+                mayNavigate(registration.listener, includeHistory),
+            ) ||
+              (anyElement &&
+                attributed.some(
+                  ({ node, tag }) =>
+                    tag && navigatingEvent(node, event, includeHistory),
+                )),
+          );
+        return surfaceEvents.get(key);
+      });
+    }
+    const references = new Map();
+    const symbol = (node) => checker.getSymbolAtLocation(node);
+    for (const node of visited) {
+      if (!ts.isIdentifier(node)) continue;
+      const binding = symbol(node);
+      if (
+        !binding?.declarations?.some(
+          (entry) => ts.isVariableDeclaration(entry) && entry.name !== node,
+        )
+      )
+        continue;
+      if (!references.has(binding)) references.set(binding, []);
+      references.get(binding).push(node);
+    }
+    const slotCounts = new Map();
+    const renderContext = {
+      roots,
+      callers: componentCallers,
+      attributes: elementAttributes,
+      slots,
+      references,
+      symbol,
+    };
+    const reactImport = (node, name) =>
+      symbol(node)?.declarations?.some(
+        (entry) =>
+          ts.isImportSpecifier(entry) &&
+          (entry.propertyName ?? entry.name).text === name &&
+          entry.parent.parent.parent.moduleSpecifier.text === "react",
+      );
+    function slots(node) {
+      if (slotCounts.has(node)) return slotCounts.get(node);
+      const tag = opening(node).tagName;
+      if (reactImport(tag, "Suspense")) return { min: 0, max: 1 };
+      if (reactImport(tag, "Fragment")) return { min: 1, max: 1 };
+      if (
+        ts.isPropertyAccessExpression(tag) &&
+        tag.name.text === "Provider" &&
+        resolve(tag.expression).some((entry) => {
+          const init =
+            ts.isVariableDeclaration(entry) && unwrap(entry.initializer);
+          return (
+            init &&
+            ts.isCallExpression(init) &&
+            reactImport(init.expression, "createContext")
+          );
+        })
+      )
+        return { min: 1, max: 1 };
+      slotCounts.set(node, undefined);
+      const component = resolve(tag).at(0);
+      if (!component || !ts.isFunctionDeclaration(component) || !component.body)
+        return;
+      const props = component.parameters[0]?.name;
+      if (!props) return;
+      const entry = ts.isObjectBindingPattern(props)
+        ? props.elements.find(
+            (binding) =>
+              (binding.propertyName ?? binding.name).getText() === "children",
+          )?.name
+        : props;
+      if (!entry || !ts.isIdentifier(entry)) return;
+      const binding = checker.getSymbolAtLocation(entry);
+      const references = [];
+      let escaped = false;
+      function find(child) {
+        if (ts.isTypeNode(child)) return;
+        if (
+          ts.isIdentifier(child) &&
+          checker.getSymbolAtLocation(child) === binding
+        ) {
+          const member = child.parent;
+          if (entry === props) {
+            if (
+              ts.isPropertyAccessExpression(member) &&
+              member.expression === child
+            ) {
+              if (member.name.text === "children") references.push(member);
+            } else escaped = true;
+          } else references.push(child);
+        } else ts.forEachChild(child, find);
+      }
+      find(component.body);
+      if (escaped) return;
+      const counts = references.map((child) =>
+        renderCount(
+          child.parent,
+          { ...renderContext, roots: [component] },
+          new Set(),
+          child,
+        ),
+      );
+      const count = counts.reduce(
+        ({ min, max }, entry) => ({
+          min: min + entry.min,
+          max: max + entry.max,
+        }),
+        { min: 0, max: 0 },
+      );
+      slotCounts.set(node, count);
+      return count;
+    }
+    const controls = attributed
       .flatMap(({ node, tag, attributes }) => {
         if (!tag || hidden(attributes, tag)) return [];
-        const role = controlRole(tag, attributes);
-        if (!role && !possibleRole(tag, attributes)) return [];
-        const details = controlDetails(
-          node,
-          tag,
-          role,
-          labels,
-          messages,
-          resolve,
-          attributes,
-        );
+        const role = controlRole(node, tag, attributes);
+        const interactive = role || possibleRole(tag, attributes);
+        const details = interactive
+          ? controlDetails(
+              node,
+              tag,
+              role,
+              labels,
+              messages,
+              resolve,
+              attributes,
+            )
+          : {
+              tag,
+              attrs: attributes.attrs,
+              uncertainAttr: attributes.uncertainAttr,
+              selectorOnly: true,
+              idPattern: idShape(attributeExpression(node, "id"), resolve),
+            };
         const path = eventPath(node, componentCallers);
-        details.alwaysRendered = alwaysRendered(
-          node,
-          roots,
-          componentCallers,
-          elementAttributes,
-        );
+        details.renderCount = renderCount(node, renderContext);
         details.views = new Set(viewGuards(node, componentCallers));
-        details.navigationEvents = new Set(
-          path.flatMap((entry) => navigatingEvents(entry)),
+        details.withinLabel = path.some(
+          (entry) => opening(entry).tagName.getText() === "label",
         );
-        details.locationEvents = new Set(
-          path.flatMap((entry) => navigatingEvents(entry, true)),
-        );
-        const formId = attributes.attrs.get("form");
-        const associatedForms = attributes.uncertainAttr("form")
-          ? [...forms.values()]
-          : formId
-            ? [forms.get(formId)]
-            : path;
-        const type = attributes.attrs.get("type");
-        const canSubmit =
-          (tag === "button" && !["button", "reset"].includes(type)) ||
-          (tag === "input" &&
-            (["submit", "image"].includes(type) ||
-              attributes.uncertainAttr("type")));
+        details.links = path
+          .filter((entry) => liveTag(entry, checker) === "a")
+          .map((entry) => elementAttributes.get(entry));
+        details.navigatesOn = (event, includeHistory) =>
+          path.some((entry) => navigatingEvent(entry, event, includeHistory));
+        const associated = associatedForms(node, path);
+        const submits = canSubmit(tag, attributes);
         const fieldCanSubmit =
           tag === "input" &&
-          (["textbox", "searchbox", "spinbutton"].includes(role) ||
-            attributes.uncertainAttr("type"));
-        const submitterAction = attributes.attrs.get("formAction");
-        const submitNavigation = (includeHistory) =>
-          (canSubmit || fieldCanSubmit) &&
-          associatedForms.some((form) => {
-            if (!form || opening(form).tagName.getText() !== "form")
-              return false;
-            const { attrs, uncertainAttr } = elementAttributes.get(form);
-            return (
-              eventPath(form, componentCallers).some((entry) =>
-                navigatingEvents(entry, includeHistory).includes("Submit"),
-              ) ||
-              (canSubmit && attributes.uncertainAttr("formAction")) ||
-              (typeof submitterAction === "string"
-                ? submitterAction !== ""
-                : uncertainAttr("action") || Boolean(attrs.get("action")))
-            );
-          });
-        details.submitNavigation = submitNavigation(false);
-        details.submitChangesLocation = submitNavigation(true);
-        details.submitOnClick = canSubmit;
+          (attributes.uncertainAttr("type") ||
+            [
+              "text",
+              "search",
+              "url",
+              "tel",
+              "email",
+              "password",
+              "date",
+              "month",
+              "week",
+              "time",
+              "datetime-local",
+              "number",
+            ].includes(
+              String(attributes.attrs.get("type") ?? "text").toLowerCase(),
+            ));
+        details.navigatesOnSubmit = (includeHistory, byKey) =>
+          associated.some(
+            (form) =>
+              (submits && submitNavigation(form, includeHistory, node)) ||
+              (byKey &&
+                fieldCanSubmit &&
+                [undefined, ...(submitters.get(form) ?? [])].some((submitter) =>
+                  submitNavigation(form, includeHistory, submitter),
+                )),
+          );
         return [details];
       })
       .sort((a, b) =>
-        a.source.localeCompare(b.source, "en", { numeric: true }),
+        (a.source ?? "").localeCompare(b.source ?? "", "en", { numeric: true }),
       );
+    const surface = { controls, eventHazard };
+    if (singleRoot) singleRootSurfaces.set(singleRoot, surface);
+    return surface;
   }
 
   const layouts = new Map();
@@ -1798,6 +2476,11 @@ function selectorMatch(control, locator, all = false) {
       selector,
       exactMatch,
     );
+  if (
+    control.selectorOnly &&
+    !["locator", "getByTestId", "getByTitle"].includes(locator.locator)
+  )
+    return false;
   switch (locator.locator) {
     case "getByRole": {
       const roles = control.possibleRoles;
@@ -1912,23 +2595,28 @@ export function exercisedControl(call, bindings, value, originOf) {
     originOf,
   );
   const action = call.expression.name.text;
-  const options = call.arguments[0];
-  if (
-    options &&
-    ts.isObjectLiteralExpression(options) &&
-    options.properties.some(
-      (entry) =>
-        ts.isPropertyAssignment(entry) &&
-        entry.name.getText() === "trial" &&
-        value(entry.initializer, bindings) !== false,
-    )
-  )
-    return;
+  const trialIndex =
+    action === "setChecked"
+      ? 1
+      : ["check", "click", "dblclick", "hover", "tap", "uncheck"].includes(
+            action,
+          )
+        ? 0
+        : -1;
+  const options = call.arguments[trialIndex];
+  const resolved = options && value(options, bindings);
+  const performed =
+    !options ||
+    (resolved &&
+      typeof resolved === "object" &&
+      Object.getPrototypeOf(resolved) === null &&
+      (!Object.hasOwn(resolved, "trial") || resolved.trial === false));
   return (
     locator && {
       ...locator,
       action,
-      key: action === "press" ? value(options, bindings) : undefined,
+      performed,
+      key: action === "press" ? value(call.arguments[0], bindings) : undefined,
     }
   );
 }
@@ -1937,18 +2625,55 @@ function mayChangeRoute(control, locator, includeHistory) {
   const keyActivation = keyboardActivation(locator);
   const pointer = pointerActivation.has(locator.action);
   const activates = pointer || keyActivation;
-  const events = includeHistory
-    ? control.locationEvents
-    : control.navigationEvents;
-  const submits = includeHistory
-    ? control.submitChangesLocation
-    : control.submitNavigation;
+  const nativeLink = control.links.some(({ attrs, uncertainAttr }) => {
+    const href = attrs.get("href");
+    return (
+      uncertainAttr("href") ||
+      (typeof href === "string" && (!href.startsWith("#") || includeHistory))
+    );
+  });
   return (
-    (activates && (control.possibleRoles?.has("link") ?? true)) ||
-    (submits && (keyActivation || (pointer && control.submitOnClick))) ||
-    actionEvents[locator.action]?.some((event) => events.has(event)) ||
-    (keyActivation && events.has("Click"))
+    (activates && nativeLink) ||
+    ((keyActivation || pointer) &&
+      control.navigatesOnSubmit(includeHistory, keyActivation)) ||
+    [...(actionEvents[locator.action] ?? []), "Scroll", "ScrollEnd"].some(
+      (event) => control.navigatesOn(event, includeHistory),
+    ) ||
+    (keyActivation && control.navigatesOn("Click", includeHistory))
   );
+}
+
+function fitsAction(control, { action }) {
+  const { tag, attrs, uncertainAttr } = control;
+  if (action === "selectOption") return tag === "select";
+  if (["check", "uncheck", "setChecked"].includes(action))
+    return tag === "input" && ["checkbox", "radio"].includes(attrs.get("type"));
+  if (action === "setInputFiles")
+    return tag === "input" && attrs.get("type") === "file";
+  if (["fill", "clear"].includes(action))
+    return (
+      tag === "textarea" ||
+      (tag === "input" &&
+        !uncertainAttr("type") &&
+        [
+          "text",
+          "search",
+          "tel",
+          "url",
+          "email",
+          "password",
+          "date",
+          "time",
+          "datetime-local",
+          "month",
+          "week",
+          "number",
+          "range",
+          "color",
+        ].includes(attrs.get("type") ?? "text")) ||
+      [true, "true", "plaintext-only"].includes(attrs.get("contentEditable"))
+    );
+  return true;
 }
 
 function locatorMatch(controls, locator) {
@@ -1966,41 +2691,57 @@ function locatorMatch(controls, locator) {
       )
     )
       continue;
-    if (
-      locator.action === "selectOption" &&
-      !["select", "label"].includes(control.tag)
-    )
-      continue;
-    if (
-      ["fill", "clear"].includes(locator.action) &&
-      !["input", "textarea", "label"].includes(control.tag) &&
-      !control.attrs.has("contentEditable") &&
-      !control.uncertainAttr("contentEditable")
-    )
-      continue;
+    if (control.renderCount.max === 0) continue;
     const result = selectorMatch(control, locator);
     if (result === true) definite.push(control);
     else if (result === undefined) possible.push(control);
   }
   const present = definite.some(
     (control) =>
-      control.alwaysRendered && selectorMatch(control, locator, true) === true,
+      control.renderCount.min > 0 &&
+      selectorMatch(control, locator, true) === true,
   );
+  // The passing action rules out elements which cannot perform it. Labels can
+  // retarget to their associated field, so those alternatives still matter.
+  const eligible = (control) =>
+    fitsAction(control, locator) || control.withinLabel;
+  const matches = definite.filter(eligible);
+  const alternatives = possible.filter(eligible);
   const strict = !locator.unchecked;
-  const positionFits =
-    locator.positions?.every((index) => index === 0 || index === -1) ?? true;
+  const [candidate] = matches;
+  const [position, ...picks] = locator.positions ?? [];
+  const positionFits = locator.positions
+    ? Number.isInteger(position) &&
+      (position === 0 ||
+        position === -1 ||
+        (candidate &&
+          (position < 0 ? -position : position + 1) <=
+            candidate.renderCount.min)) &&
+      picks.every((index) => index === 0 || index === -1)
+    : candidate?.renderCount.max === 1;
   const match =
-    definite.length === 1 &&
+    matches.length === 1 &&
+    candidate.renderCount.max !== Infinity &&
     positionFits &&
-    (!possible.length || (strict && present))
-      ? definite[0]
+    (!alternatives.length || (strict && present)) &&
+    fitsAction(candidate, locator) &&
+    locator.performed
+      ? candidate
       : undefined;
   return { match, definite, possible, present, strict };
 }
 
 // An eligible definite match can rule out alternate targets only when
 // Playwright requires a single result for the whole page.
-export function controlEvidence(controls, locator) {
+export function controlEvidence(surface, locator) {
+  const { controls = [], eventHazard } = surface ?? {};
+  if (locator.events)
+    return {
+      staysOnRoute: Boolean(
+        eventHazard && !eventHazard(locator.events, false, true),
+      ),
+      changesView: Boolean(eventHazard?.(locator.events, true, true)),
+    };
   const { match, definite, possible, present, strict } = locatorMatch(
     controls,
     locator,
@@ -2012,14 +2753,26 @@ export function controlEvidence(controls, locator) {
   function mayNavigate(includeHistory) {
     const canNavigate = (control) =>
       mayChangeRoute(control, locator, includeHistory);
+    const events = actionEvents[locator.action] ?? [];
+    if (
+      eventHazard?.(
+        [...events, "Scroll", "ScrollEnd", "HashChange"],
+        includeHistory,
+        false,
+      )
+    )
+      return true;
     if (strict && present && definite.every((control) => !canNavigate(control)))
       return false;
     if (definite.some(canNavigate) || possible.some(canNavigate)) return true;
     return !directlyTargetsControl && activates && controls.some(canNavigate);
   }
+  const staysOnRoute = !mayNavigate(false);
   return {
-    match: match?.role ? match : undefined,
-    staysOnRoute: !mayNavigate(false),
-    changesView: Boolean((locator.view || locator.mode) && mayNavigate(true)),
+    match: staysOnRoute && match?.role ? match : undefined,
+    staysOnRoute,
+    changesView: Boolean(
+      staysOnRoute && (locator.view || locator.mode) && mayNavigate(true),
+    ),
   };
 }
