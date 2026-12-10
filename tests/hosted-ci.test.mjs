@@ -3460,6 +3460,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     engines: { node: ">=22.23.4" },
     exports: { ".": { import: "./dist/index.mjs", default: "./dist/index.cjs" } },
     scripts: { lint: "eslint .", test: "node --test" },
+    config: { offset: 0 },
     dependencies: { react: "19.3.1" },
     devDependencies: { eslint: "9.39.4" },
     prettier: { endOfLine: "auto", semi: false, tabWidth: 2 },
@@ -3530,6 +3531,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["nested int 2 to float 2.0", manifestChange(
       baseManifestLines,
       baseManifestLines.map(line => line.replace('"tabWidth": 2', '"tabWidth": 2.0')),
+    )],
+    ["nested zero to negative zero", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"offset": 0', '"offset": -0')),
+    )],
+    ["escaped config key", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"config":', String.raw`"co\u006efig":`)),
     )],
     ["reordered exports keys", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest,
