@@ -8,7 +8,7 @@ export function setCaptureDocumentVisibility(visibility: DocumentVisibilityState
 // These captures use a committed fixture snapshot. The mount and operator reads
 // still run while the app's focus, visibility and interval refreshes stay idle.
 export function pauseVisibleRefreshForCaptures(page: Page) {
-  return page.addInitScript(setCaptureDocumentVisibility, "hidden");
+  return page.addInitScript(setCaptureDocumentVisibility, "hidden" as const);
 }
 
 export type HeldCaptureRead = { result: Locator; release: () => void };

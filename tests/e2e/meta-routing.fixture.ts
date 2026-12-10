@@ -204,12 +204,12 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
     await previewRefresh.promise;
     await route.fallback();
   });
-  await page.evaluate(setCaptureDocumentVisibility, "visible");
+  await page.evaluate(setCaptureDocumentVisibility, "visible" as const);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   try {
     await expect.poll(() => previewRefreshes).toBe(1);
     await expect(enrollment).toBeHidden();
-    await page.evaluate(setCaptureDocumentVisibility, "hidden");
+    await page.evaluate(setCaptureDocumentVisibility, "hidden" as const);
   } finally {
     previewRefresh.resolve();
   }
