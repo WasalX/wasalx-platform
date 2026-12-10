@@ -362,6 +362,19 @@ class VerdictRerunTest(unittest.TestCase):
         self.assertLess(calls.index(cancel), calls.index(retry))
         self.assertIn(f"job {GATE} of run {RUN}", result)
 
+    def test_superseded_event_leaves_an_active_ci_run_intact(self):
+        _, calls = self.rerun(
+            body=f"VERDICT: NO_GO {HEAD}",
+            history=[comment(f"VERDICT: NO_GO {HEAD}"), comment(comment_id=6)],
+            active=True,
+            clock=[0, 61, 61],
+        )
+        self.assertFalse(any(call[:2] == ("--method", "POST") for call in calls))
+
+    def test_valid_go_leaves_an_active_ci_run_intact(self):
+        _, calls = self.rerun(active=True, clock=[0, 61, 61], jobs=PASSING)
+        self.assertFalse(any(call[:2] == ("--method", "POST") for call in calls))
+
     def test_moved_head_is_not_reevaluated(self):
         self.assert_skipped("changed during CI", body=f"VERDICT: NO_GO {HEAD}", jobs=PASSING, moved=True)
 

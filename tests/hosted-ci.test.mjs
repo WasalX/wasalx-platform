@@ -3248,6 +3248,27 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ]),
     ["GO whose only findings field is a Markdown bullet", { comments: [[verdict(bareGo.body + "\n- Findings: none")]], expected: findings }],
     ["GO whose Findings: none carries more text", { comments: [[verdict(bareGo.body + "\nFindings: none, two nits")]], expected: findings }],
+    ["a findings field in an indented paragraph continuation blocks GO", {
+      comments: [[verdict(go.body + "\n    Findings: a defect")]], expected: findings,
+    }],
+    ["a lazy blockquote continuation cannot attest to a GO", {
+      comments: [[verdict(bareGo.body + "\n> An old review\nFindings: none")]], expected: findings,
+    }],
+    ["multiline inline code cannot attest to a GO", {
+      comments: [[verdict(bareGo.body + "\n`An old review\nFindings: none\nends here`")]], expected: findings,
+    }],
+    ["a finding outside a findings field blocks GO", {
+      comments: [[verdict(go.body + "\n- Rename the helper")]], expected: findings,
+    }],
+    ["a linked findings label blocks GO", {
+      comments: [[verdict(go.body + "\n[Findings](https://example.com): a defect")]], expected: findings,
+    }],
+    ["markup inside the findings label blocks GO", {
+      comments: [[verdict(go.body + "\nFind**ings**: a defect")]], expected: findings,
+    }],
+    ["a newer linked verdict label blocks the preceding GO", {
+      comments: [[go], [verdict("[VERDICT](https://example.com): NO_GO " + head)]], expected: malformed,
+    }],
     ["GO whose findings value only matches after removing inline HTML", {
       comments: [[verdict(bareGo.body + "\nFindings: <!-- note -->none")]], expected: findings,
     }],
@@ -3287,7 +3308,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }],
     ["failed files API call", { failure: "files", expected: apiError }],
     ["failed comments API call", { failure: "comments", expected: apiError }],
-    ["unavailable reviewed commit", { comments: [[priorGo]], failure: "commit", expected: apiError }],
+    ["a stale GO fails with the head mismatch even when no reviewed commit is available", {
+      comments: [[priorGo]], failure: "commit", expected: staleSha,
+    }],
     ["truncated commit tree", {
       comments: [[priorGo]], expected: /complete tree/u,
       override: { [origin + "/git/trees/" + reviewedTree + "?recursive=1"]: { ...tree(reviewedTree, []), truncated: true } },
