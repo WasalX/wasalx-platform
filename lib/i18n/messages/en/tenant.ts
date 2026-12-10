@@ -909,6 +909,12 @@ export const englishTenantMessages = {
   "tenant.deliveries.stopRetry.stopped": "Retry stopped",
   "tenant.navigation.overview": "Overview",
   "tenant.navigation.connections": "Connections",
+  "tenant.navigation.connectionsNeedAction.zero": "Connections, {count} need action",
+  "tenant.navigation.connectionsNeedAction.one": "Connections, {count} needs action",
+  "tenant.navigation.connectionsNeedAction.two": "Connections, {count} need action",
+  "tenant.navigation.connectionsNeedAction.few": "Connections, {count} need action",
+  "tenant.navigation.connectionsNeedAction.many": "Connections, {count} need action",
+  "tenant.navigation.connectionsNeedAction.other": "Connections, {count} need action",
   "tenant.navigation.groups": "Groups",
   "tenant.navigation.routing": "Client routing",
   "tenant.navigation.rules": "Rules",
@@ -1040,7 +1046,7 @@ export const englishTenantMessages = {
   "tenant.connections.linkedAccount": "Linked account",
   "tenant.connections.actionRequiredBody":
     "Administrator review is required before this connection can continue.",
-  "tenant.connections.viewNamed": "View {name} connection details",
+  "tenant.connections.viewNamed": "View details: {name} connection",
   "tenant.connections.emptyTitle": "No connections found",
   "tenant.connections.emptyBody":
     "Try a different search or connect a new WhatsApp number.",
@@ -1397,6 +1403,8 @@ export const englishTenantMessages = {
   "tenant.team.errors.schedule": "Invitation could not be scheduled.",
   "tenant.team.errors.email":
     "Invitation could not be scheduled. Check the email address and try again.",
+  "tenant.team.errors.displayName":
+    "Invitation could not be scheduled. Check the display name and try again.",
   "tenant.team.errors.role":
     "Invitation could not be scheduled. Check the workspace role and try again.",
   "tenant.team.errors.update": "Membership could not be updated.",
@@ -1429,6 +1437,13 @@ export const englishTenantMessages = {
   "tenant.team.invite.name": "Display name",
   "tenant.team.invite.role": "Workspace role",
   "tenant.team.invite.expiry": "Expires in days",
+  "tenant.team.invite.fieldErrors.emailRequired": "Enter an email address.",
+  "tenant.team.invite.fieldErrors.emailFormat":
+    "Enter a full email address, like name@example.com.",
+  "tenant.team.invite.fieldErrors.nameControl":
+    "Remove tabs and other control characters from the display name.",
+  "tenant.team.invite.fieldErrors.expiryRange":
+    "Enter a whole number of days from {min} to {max}.",
   "tenant.team.invite.send": "Send invitation",
   "tenant.team.member.eyebrow": "ROLE & ACCESS",
   "tenant.team.member.title": "Manage",
@@ -1545,7 +1560,6 @@ export const englishTenantMessages = {
     "Retrying is safe: WasalX will not create the same connection twice.",
   "tenant.setup.errors.reenterToken":
     "Go back and re-enter the token; WasalX cleared it after the attempt.",
-  "tenant.setup.required": "(required)",
   "tenant.setup.fieldErrors.nameRequired": "Enter a connection name.",
   "tenant.setup.fieldErrors.nameTooLong":
     "Shorten the name to {max} characters or fewer.",
@@ -2906,6 +2920,7 @@ export const englishTenantMessages = {
   "tenant.connection.officialGroups.requirements":
     "Confirm the subject and join-request setting before creating the group.",
   "tenant.connection.officialGroups.subject": "Group subject",
+  "tenant.connection.officialGroups.subjectRequired": "Enter a group subject.",
   "tenant.connection.officialGroups.subjectPlaceholder":
     "Customer support group",
   "tenant.connection.officialGroups.title": "Official WhatsApp groups",
@@ -2934,6 +2949,10 @@ export const englishTenantMessages = {
   "tenant.connection.seconds": "{count} seconds",
   "tenant.connection.sessionExpiredStatePreserved":
     "Your session ended. The last confirmed connection state remains visible.",
+  "tenant.connection.backToConnections": "Back to connections",
+  "tenant.connection.notFoundTitle": "This connection can’t be found",
+  "tenant.connection.notFoundBody":
+    "It may have been removed, or it may belong to another workspace.",
   "tenant.connection.signInAgain": "Sign in again",
   "tenant.connection.unavailable": "Connection details are unavailable",
   "tenant.group.allConnections": "All connections",
@@ -3713,7 +3732,6 @@ export const englishTenantMessages = {
     "Current ticket account access has not been verified.",
   "tenant.workspaceAccess.observation.checked": "Last checked: {time}",
   "tenant.quickJump.trigger": "Quick jump",
-  "tenant.quickJump.triggerLabel": "Open quick jump",
   "tenant.quickJump.title": "Quick jump",
   "tenant.quickJump.placeholder": "Jump to a view, triage queue, or workspace…",
   "tenant.quickJump.searchLabel": "Filter quick-jump destinations",

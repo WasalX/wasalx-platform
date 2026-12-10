@@ -1,14 +1,17 @@
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { formatNumber } from "../../lib/i18n/format";
 import { languageTag } from "../../lib/i18n/locales";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
+import { interpolateMessage, pluralCategory } from "../../lib/i18n/translate";
 import { expectInterfaceFont } from "./design-evidence.fixture";
 import { computedContrast } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { expectTokenColor, metaSignupJourney } from "./meta-signup.fixture";
 import { captureViewport } from "./viewport-capture";
 import { captureTableAtTablet } from "./tablet-table-capture";
+import { expectNameStartsWithLabel } from "./label-in-name";
 
 type ConnectionFixture = {
   returnsState: "ACTION_REQUIRED" | "PAUSED";
@@ -394,6 +397,31 @@ export function registerConnectionListJourneys(
       caseWorkspaceState: "FAILED",
     });
     await expect(rows).toHaveCount(2);
+    // The sidebar link's name starts with its visible label and count, then says they need action (#1486).
+    // Phones keep the sidebar behind the Menu button, out of the accessibility tree.
+    if (testInfo.project.name !== "mobile-390") {
+      const connectionsLink = page
+        .getByRole("navigation", {
+          name: messages["tenant.navigation.primary"],
+          exact: true,
+        })
+        .locator('a[href="/app?view=connections"]');
+      // Only the Returns desk needs action, so the badge and name say one, in the form the plural rule picks.
+      const actionCount = formatNumber(1, locale);
+      await expect(connectionsLink.locator("em")).toHaveText(actionCount);
+      await expectNameStartsWithLabel(
+        connectionsLink,
+        `${messages["tenant.navigation.connections"]} ${actionCount}`,
+      );
+      await expect(connectionsLink).toHaveAccessibleName(
+        interpolateMessage(
+          messages[
+            `tenant.navigation.connectionsNeedAction.${pluralCategory(locale, 1)}`
+          ],
+          { count: actionCount },
+        ),
+      );
+    }
     const panel = page.getByRole("region", {
       name: messages["tenant.connections.messagingTitle"],
       exact: true,
@@ -420,15 +448,12 @@ export function registerConnectionListJourneys(
           ),
         );
         await expect(row.locator(".status")).toBeInViewport({ ratio: 1 });
-        await expect(
-          row.getByRole("button", {
-            name: messages["tenant.connections.viewNamed"].replace(
-              "{name}",
-              name,
-            ),
-            exact: true,
-          }),
-        ).toBeInViewport({ ratio: 1 });
+        const details = row.getByRole("button", {
+          name: messages["tenant.connections.viewNamed"].replace("{name}", name),
+          exact: true,
+        });
+        await expect(details).toBeInViewport({ ratio: 1 });
+        await expectNameStartsWithLabel(details, messages["tenant.actions.viewDetails"]);
       }
     }
 
