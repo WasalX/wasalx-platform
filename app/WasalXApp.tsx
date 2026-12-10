@@ -29,7 +29,8 @@ import { isAbortError } from "../lib/bot-conversations";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
 import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
-import { BoundaryThemeScope, rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
+import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
+import { BoundaryThemeScope } from "./boundary-theme-scope.ts";
 import { canAccessTenantView, hasOpenModalDialog } from "./quick-jump-access.ts";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
 import { type RecordRow, type ConnectionDetailRow, connectionNotReadyReasonKey, isDuplicateIdentityRejection, RelativeTime, duration, apiError, statusPresentation, Empty, WorkspaceLoading, SectionLoading, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
@@ -404,7 +405,7 @@ export function WasalXApp(props: {
   }, [t, tenantRole]);
   if (tenantRole) return <TenantWasalXApp key={sessionScope} {...props} role={tenantRole} inboxScope={sessionScope} />;
   return (
-    <BoundaryThemeScope surface="tenant" className="portal-session-expired" lang={locale} dir={direction}>
+    <BoundaryThemeScope className="portal-session-expired" lang={locale} dir={direction}>
       <section role="alert" aria-labelledby="tenant-role-unavailable-title">
         <span aria-hidden="true">!</span>
         <h1 id="tenant-role-unavailable-title">{t("tenant.boundary.error.heading")}</h1>

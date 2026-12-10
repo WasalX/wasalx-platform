@@ -3,7 +3,7 @@ import Link from "next/link";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { getRequestLocale } from "../lib/i18n/request-locale.ts";
 import { createTranslator } from "../lib/i18n/translate.ts";
-import { BoundaryThemeScope } from "./boundary-preferences.ts";
+import { BoundaryThemeScope } from "./boundary-theme-scope.ts";
 import styles from "./auth/error/page.module.css";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -19,12 +19,8 @@ export default async function NotFoundPage() {
   const locale = await getRequestLocale();
   const t = createTranslator(getMessages(locale));
   return (
-    // The server cannot see the missing path, so it seeds the tenant theme; once hydrated, the scope takes the stored
-    // or system theme of the surface the path belongs to (tenant, platform or public).
-    <BoundaryThemeScope
-      surface="tenant"
-      className={`wx-design-system ${styles.page}`}
-    >
+    // The scope takes the theme of the surface the missing path belongs to: tenant, platform or public.
+    <BoundaryThemeScope className={`wx-design-system ${styles.page}`}>
       <section className={styles.panel}>
         <div aria-hidden="true" className={styles.icon}>
           ?

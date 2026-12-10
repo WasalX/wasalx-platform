@@ -5,7 +5,6 @@ import {
   createElement,
   useContext,
   useSyncExternalStore,
-  type HTMLAttributes,
   type ReactNode,
 } from "react";
 import { localeFromLanguageTag, type Locale } from "../lib/i18n/locales.ts";
@@ -29,26 +28,6 @@ export function BoundaryPreferenceSeed({
   children: ReactNode;
 }) {
   return createElement(BoundaryPreferenceContext.Provider, { value }, children);
-}
-
-// Wraps a server-rendered page outside the app shells, such as a sign-in error or loading screen, in the stored or system theme of its surface.
-// It is marked as a boundary so that readTheme does not take the server-rendered class as the active theme.
-export function BoundaryThemeScope({
-  surface,
-  as = "main",
-  className,
-  ...props
-}: {
-  surface: Exclude<BoundarySurface, "public">;
-  as?: "main" | "div";
-  className: string;
-} & Omit<HTMLAttributes<HTMLElement>, "className">) {
-  const { theme } = useBoundaryPreferences(surface);
-  return createElement(as, {
-    ...props,
-    className: `theme-${theme} ${className}`,
-    "data-boundary-recovery": "",
-  });
 }
 
 export function recoverySurface(pathname: string): BoundarySurface {

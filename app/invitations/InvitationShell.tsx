@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Locale } from "../../lib/i18n/locales.ts";
-import { BoundaryThemeScope } from "../boundary-preferences.ts";
+import { BoundaryThemeScope } from "../boundary-theme-scope.ts";
 import { PublicHeader, type PublicHeaderCopy } from "../PublicHeader";
 
 export function InvitationShell({
@@ -26,7 +26,6 @@ export function InvitationShell({
   return followTenantTheme ? (
     <BoundaryThemeScope
       as="div"
-      surface="tenant"
       className="wx-design-system public-access-shell"
     >
       {content}

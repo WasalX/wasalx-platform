@@ -70,7 +70,10 @@
   font-family: var(--wx-font-sans);
 }
 
-/* The root canvas takes the theme too, so overscroll and the area past the content never show the browser default. */
+/* The root canvas takes the theme too, so overscroll and the area past the content never show the browser default.
+   `.theme-system` (a page with no stored theme, such as a public not-found page) is dark unless the system prefers light. */
+html:has(.theme-system),
+.theme-system,
 html:has(.theme-dark),
 .theme-dark {
   --wx-color-page: #09090b;
@@ -145,8 +148,50 @@ html:has(.theme-light),
   color-scheme: light;
 }
 
+/* The light values again, for `.theme-system` under a light system preference, so its first paint needs no script. They must equal the `.theme-light` values (tests/design-system-governance.test.mjs). */
+@media (prefers-color-scheme: light) {
+  html:has(.theme-system),
+  .theme-system {
+    --wx-color-page: #f7f7f8;
+    --wx-color-sidebar: #fff;
+    --wx-color-surface: #fff;
+    --wx-color-surface-raised: #f7f7f8;
+    --wx-color-surface-selected: #efeff1;
+    --wx-color-border: #e4e4e7;
+    --wx-color-border-strong: #cfcfd5;
+    --wx-color-text: #18181b;
+    --wx-color-text-muted: #696970;
+    --wx-color-text-subtle: #6f6f76;
+    --wx-color-accent: #6557d8;
+    --wx-color-accent-strong: #5141c8;
+    --wx-color-accent-solid: #6557d8;
+    --wx-color-accent-solid-hover: #5141c8;
+    --wx-color-success: #14744d;
+    --wx-color-warning: #965608;
+    --wx-color-danger: #b73737;
+    --wx-color-danger-solid: #7b2a2a;
+    --wx-color-on-solid: #fff;
+    --wx-color-qr-surface: #fff;
+    --wx-color-provider-waha: #16855a;
+    --wx-color-provider-meta: #1769e0;
+    --wx-color-brand-start: #7968e8;
+    --wx-color-brand-end: #5141c8;
+    --wx-color-accent-wash: rgb(101 87 216 / 9%);
+    --wx-color-overlay: rgb(23 23 28 / 52%);
+    --wx-color-shadow: rgb(23 23 28 / 12%);
+    --wx-color-control-shadow: rgb(23 23 28 / 8%);
+    --wx-color-inset: rgb(255 255 255 / 30%);
+    --wx-color-inset-subtle: rgb(23 23 28 / 3%);
+    --wx-color-avatar-border: rgb(101 87 216 / 30%);
+    --wx-shadow-dialog: 0 1.5rem 5rem var(--wx-color-shadow);
+
+    color-scheme: light;
+  }
+}
+
 .theme-dark,
-.theme-light {
+.theme-light,
+.theme-system {
   --bg: var(--wx-color-page);
   --sidebar: var(--wx-color-sidebar);
   --surface: var(--wx-color-surface);

@@ -872,10 +872,35 @@ test("no page outside the public site hard-codes its theme", async () => {
   // The access-denied and role-unavailable pages share the session-expired page's markup, whose sign-in link the
   // application journeys measure on a touch phone (tests/e2e/slice-three-access.fixture.ts).
   for (const [name, source] of [["access denied", accessDenied], ["role unavailable", application]]) {
-    assert.match(source, /<BoundaryThemeScope surface="tenant" className="portal-session-expired" lang=\{locale\} dir=\{[^}]+\}>\s*<section role="alert"[^>]*>[\s\S]*?<a className="button primary" href="\/auth\/login\?prompt=login&return_to=\/app">/u, name);
+    assert.match(source, /<BoundaryThemeScope className="portal-session-expired" lang=\{locale\} dir=\{[^}]+\}>\s*<section role="alert"[^>]*>[\s\S]*?<a className="button primary" href="\/auth\/login\?prompt=login&return_to=\/app">/u, name);
   }
   assert.match(application, /<main className=\{`portal-session-expired theme-\$\{theme\}`\}[^>]*>\s*<section[^>]*>[\s\S]*?<a className="button primary" href=/u);
-  assert.match(notFound, /<BoundaryThemeScope\s+surface="tenant"\s+className=\{`wx-design-system \$\{styles\.page\}`\}\s*>/u);
+  assert.match(notFound, /<BoundaryThemeScope\s+className=\{`wx-design-system \$\{styles\.page\}`\}\s*>/u);
+
+  // The server and the client take the scope's surface from the same request path, so its first paint is the theme that
+  // hydration keeps; no caller can name a surface that differs from its route.
+  const boundary = await readFile(new URL("app/boundary-theme-scope.ts", root), "utf8");
+  assert.match(boundary, /useBoundaryPreferences\(\s*recoverySurface\(usePathname\(\)\),?\s*\)/u);
+  assert.match(boundary, /className: `theme-\$\{surface === "public" \? "system" : theme\} \$\{className\}`/u);
+  for (const path of sources) {
+    const source = await readFile(new URL(path, root), "utf8");
+    assert.doesNotMatch(source, /<BoundaryThemeScope\b[^>]*\bsurface=/u, `${path}: BoundaryThemeScope takes its surface from the path`);
+  }
+});
+
+// #1497: a page with no stored theme (a public not-found page) paints the system preference from CSS, before any script.
+// Its light values repeat the light theme's, so they must stay equal to them.
+test("the system theme follows the system preference with the light and dark theme values", async () => {
+  const tokens = await readFile(new URL("app/design-system/tokens.css", root), "utf8");
+  // Compare values, not spelling: blank lines are dropped and a short hex color is expanded.
+  const declarations = (block) => block.split("\n").map((line) => line.trim().replace(/#([\da-f])([\da-f])([\da-f])\b/giu, "#$1$1$2$2$3$3")).filter(Boolean);
+  const light = tokens.match(/\nhtml:has\(\.theme-light\),\n\.theme-light \{\n([\s\S]*?)\n\}/u)?.[1];
+  const system = tokens.match(/@media \(prefers-color-scheme: light\) \{\n {2}html:has\(\.theme-system\),\n {2}\.theme-system \{\n([\s\S]*?)\n {2}\}\n\}/u)?.[1];
+  assert.ok(light && system, "tokens.css has the light theme and the light system-preference block");
+  assert.deepEqual(declarations(system), declarations(light));
+  assert.match(tokens, /\nhtml:has\(\.theme-system\),\n\.theme-system,\nhtml:has\(\.theme-dark\),\n\.theme-dark \{/u, "the system theme is dark by default");
+  assert.ok(tokens.indexOf("@media (prefers-color-scheme: light)") > tokens.indexOf("\n.theme-dark {"), "the light system block comes after the dark theme");
+  assert.match(tokens, /\.theme-dark,\n\.theme-light,\n\.theme-system \{\n {2}--bg: var\(--wx-color-page\);/u);
 });
 
 test("active tabs, navigation items and selected controls remain distinguishable with distinct focus rings in forced colors (issue 214)", async () => {

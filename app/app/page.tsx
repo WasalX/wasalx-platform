@@ -9,7 +9,7 @@ import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { getRequestLocale } from "../../lib/i18n/request-locale.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { tenantViewTitle } from "../../lib/tenant-view-titles.ts";
-import { BoundaryThemeScope } from "../boundary-preferences.ts";
+import { BoundaryThemeScope } from "../boundary-theme-scope.ts";
 import { getChatGPTUser } from "../chatgpt-auth";
 import { I18nProvider } from "../I18nProvider";
 import { WasalXApp } from "../WasalXApp";
@@ -31,7 +31,7 @@ export default async function TenantApplicationPage({ searchParams }: { searchPa
     const { dashboard, session } = await loadControlPlanePage(appReturnPath(query));
     if (!dashboard || !session) {
       const t=createTranslator(i18n.messages);
-      return <BoundaryThemeScope surface="tenant" className="portal-session-expired" lang={locale} dir={textDirection(locale)}><section role="alert"><h1>{t("tenant.accessDenied.heading")}</h1><p>{t("tenant.accessDenied.description")}</p><a className="button primary" href="/auth/login?prompt=login&return_to=/app">{t("tenant.session.signIn")}</a></section></BoundaryThemeScope>;
+      return <BoundaryThemeScope className="portal-session-expired" lang={locale} dir={textDirection(locale)}><section role="alert"><h1>{t("tenant.accessDenied.heading")}</h1><p>{t("tenant.accessDenied.description")}</p><a className="button primary" href="/auth/login?prompt=login&return_to=/app">{t("tenant.session.signIn")}</a></section></BoundaryThemeScope>;
     }
     return <I18nProvider {...i18n}><WasalXApp initialData={dashboard} initialView={initialView} user={{ userId: session.userId, displayName: session.displayName, email: session.email, fullName: session.displayName, csrfToken: session.csrfToken, role: session.role }} /></I18nProvider>;
   }

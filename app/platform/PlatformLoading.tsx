@@ -2,14 +2,13 @@ import { textDirection } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import type { Locale } from "../../lib/i18n/locales.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
-import { BoundaryThemeScope } from "../boundary-preferences.ts";
+import { BoundaryThemeScope } from "../boundary-theme-scope.ts";
 import styles from "./PlatformBoundary.module.css";
 
 export function PlatformLoading({ locale }: { locale: Locale }) {
   const t = createTranslator(getMessages(locale));
   return (
     <BoundaryThemeScope
-      surface="platform"
       aria-busy="true"
       aria-label={t("platform.loading")}
       className={`wx-design-system ${styles.loadingPage}`}
