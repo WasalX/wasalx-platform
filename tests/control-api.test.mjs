@@ -7,6 +7,7 @@ import { signServiceJwt } from "../services/connector-worker/dist/packages/core/
 import { AppModule } from "../services/control-api/dist/app.module.js";
 import { PUBLIC_ROUTE } from "../services/control-api/dist/auth.guard.js";
 import { HealthController } from "../services/control-api/dist/health.controller.js";
+import { TenantHealthController } from "../services/control-api/dist/tenant-health.controller.js";
 import { GroupsController } from "../services/control-api/dist/groups.controller.js";
 import { MetaGroupsController } from "../services/control-api/dist/meta-groups.controller.js";
 import { PermissionGuard, Requires } from "../services/control-api/dist/permission.guard.js";
@@ -97,6 +98,30 @@ const secret="zammad-service-test-secret-at-least-32-bytes";
 const tenantId="10000000-0000-4000-8000-000000000001";
 const instanceId="11000000-0000-4000-8000-000000000001";
 const secretReference=`secret://tenants/${tenantId}/zammad/service`;
+
+test("tenant health reports case workspace freshness at three configured intervals", async (t) => {
+  const checkedAt = new Date("2026-10-16T10:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: checkedAt });
+  const controller = new TenantHealthController({
+    rows: async (scope) => {
+      assert.equal(scope, tenantId);
+      return [{ zammad_state: "WORKING", zammad_last_healthy_at: checkedAt }];
+    },
+  }, { intervalSeconds: 120, staleAfterSeconds: 360 });
+  const health = () => controller.health({ principal: { tenantId } });
+
+  t.mock.timers.tick(360_000);
+  assert.deepEqual((await health()).zammad, {
+    state: "WORKING",
+    last_healthy_at: checkedAt,
+    check_interval_seconds: 120,
+    stale_after_seconds: 360,
+    stale: false,
+  });
+  t.mock.timers.tick(1);
+  assert.equal((await health()).zammad.stale, true);
+});
+
 async function token(scope){const now=Math.floor(Date.now()/1000);return signServiceJwt({iss:"wasalx-zammad",aud:"wasalx-control",sub:instanceId,tenant_id:tenantId,instance_id:instanceId,scope,iat:now,exp:now+120,jti:crypto.randomUUID(),zammad_user_id:"2",zammad_group_ids:["4"],zammad_group_admin:false},secret)}
 function serviceAuth(){return new ServiceAuthService({rows:async(id,sql,values)=>{assert.equal(id,tenantId);if(sql.includes("FROM native_membership_projections")){assert.deepEqual(values,[tenantId,instanceId,"2"]);return[]}assert.match(sql,/service_secret_reference/);return values[1]===instanceId?[{id:instanceId,tenant_id:tenantId,service_secret_reference:secretReference}]:[]}},{resolveSigningSecret:async(reference,owner)=>{assert.equal(reference,secretReference);assert.deepEqual(owner,{tenantId,instanceId});return secret}})}
 
