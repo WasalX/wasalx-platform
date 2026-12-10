@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { boundedCommand, fixtureStderr } from "./support/bounded-command.mjs";
@@ -370,10 +370,13 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
     assert.match(suite, /import \{ expectAxeClean \} from "\.\.\/helpers\/axe"/u);
     assert.match(suite, /await expectAxeClean\(page\)/u);
   }
-  // The product audit is pinned word for word, so nothing can narrow what it checks:
-  // no other tags, options, rules, include/exclude scope, configure or legacy mode,
-  // no filter on the violations and no softer assertion (#1486). The audit it builds
-  // on adds only the caller's selectors, and expectAxeClean passes none.
+  // Within tests/helpers, the product audit cannot be narrowed (#1486): expectAxeClean
+  // is pinned word for word (tags, the one enabled rule, no include/exclude, rule
+  // changes or legacy mode, every violation asserted empty); axeOnReady's body is
+  // pinned and adds only the caller's selectors, of which expectAxeClean passes none;
+  // and AxeBuilder and the axe packages appear only as that one import and one
+  // construction, so no helper can shadow, patch or replace them. Other test files
+  // are left to ci-gate's review.
   const words = (source) => source.replace(/\s+/gu, " ").trim();
   assert.equal(
     words(axeHelper),
@@ -424,6 +427,22 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
         return audit;
       }`),
   );
+  const helpers = fileURLToPath(new URL("../tests/helpers/", import.meta.url));
+  const axeReferences = {};
+  for (const entry of await readdir(helpers, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const path = join(entry.parentPath, entry.name);
+    const references = (await readFile(path, "utf8")).match(
+      /AxeBuilder|["'`]@?axe-core(?:\/[^"'`]*)?["'`]/gu,
+    );
+    if (references) axeReferences[relative(helpers, path)] = references.length;
+  }
+  assert.deepEqual(axeReferences, { "browser-readiness.mjs": 3 });
+  assert.equal(
+    readinessHelper.match(/^import AxeBuilder from "@axe-core\/playwright";$/gmu)?.length,
+    1,
+  );
+  assert.equal(readinessHelper.match(/\bnew AxeBuilder\(\{ page \}\)/gu)?.length, 1);
   assert.match(config, /output[\s\S]*playwright[\s\S]*application/u);
   assert.match(config, new RegExp(
     String.raw`trace:\s*platformUrl && process\.env\.WASALX_E2E_OPERATOR_FAILURE_DIR\s*\?\s*` +
