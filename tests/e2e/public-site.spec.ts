@@ -9,6 +9,8 @@ import { arabicAuthMessages } from "../../lib/i18n/messages/ar/auth.ts";
 import { englishInvitationMessages } from "../../lib/i18n/messages/en/invitation.ts";
 import { arabicInvitationMessages } from "../../lib/i18n/messages/ar/invitation.ts";
 import { englishPlatformMessages } from "../../lib/i18n/messages/en/platform.ts";
+import { englishCommonMessages } from "../../lib/i18n/messages/en/common.ts";
+import { arabicCommonMessages } from "../../lib/i18n/messages/ar/common.ts";
 import { arabicPlatformMessages } from "../../lib/i18n/messages/ar/platform.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
@@ -1063,14 +1065,21 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
   await assertAuthErrorThemeAndTouch(page, testInfo);
 });
 
-// #1497: both authentication error pages follow the stored or system theme, and their action is a 44 px target on touch screens.
+// #1497: both authentication error pages and the not-found page follow the stored or system theme, and their action is a
+// 44 px target on touch screens. The not-found page takes the theme of the surface its path belongs to; a public path has no
+// stored choice, so it follows the system preference only.
 async function assertAuthErrorThemeAndTouch(page: Page, testInfo: TestInfo) {
   const authCopy = arabic ? arabicAuthMessages : englishAuthMessages;
   const platformCopy = arabic ? arabicPlatformMessages : englishPlatformMessages;
+  const commonCopy = arabic ? arabicCommonMessages : englishCommonMessages;
   const touch = testInfo.project.name === "mobile-390";
+  const notFound = { capture: null, themed: page.getByRole("main"), heading: commonCopy["common.notFound.title"], action: commonCopy["common.actions.goHome"] };
   const errorPages = [
     { capture: "auth-error", path: "/auth/error?reason=expired", themed: page.locator(".public-access-shell"), storageKey: "wasalx.theme", heading: authCopy["auth.error.expiredTitle"], action: authCopy["auth.error.action"] },
     { capture: "platform-auth-error", path: "/platform/auth/error?reason=invalid_state", themed: page.getByRole("main"), storageKey: "wasalx-platform-theme", heading: platformCopy["platform.auth.failed"], action: platformCopy["platform.auth.authenticateAgain"] },
+    { ...notFound, path: "/app/no-such-page", storageKey: "wasalx.theme" },
+    { ...notFound, path: "/platform/no-such-page", storageKey: "wasalx-platform-theme" },
+    { ...notFound, path: "/no-such-page", storageKey: null },
   ] as const;
   const themeClass = (theme: string) => new RegExp(`(?:^|\\s)theme-${theme}(?:\\s|$)`, "u");
   for (const { capture, path, themed, storageKey, heading, action } of errorPages) {
@@ -1084,10 +1093,10 @@ async function assertAuthErrorThemeAndTouch(page: Page, testInfo: TestInfo) {
       await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
       expect(await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(touch);
       const box = await readyBoundingBox(main.getByRole("link", { name: action, exact: true }));
-      expect(box?.height ?? 0, `${capture} action height`).toBeGreaterThanOrEqual(touch ? 44 : 24);
+      expect(box?.height ?? 0, `${path} action height`).toBeGreaterThanOrEqual(touch ? 44 : 24);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
       expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
-      await page.screenshot({
+      if (capture) await page.screenshot({
         path: journeyCapturePath(capture, testInfo.project.name, theme, locale),
         fullPage: true,
         animations: "disabled",
@@ -1095,6 +1104,7 @@ async function assertAuthErrorThemeAndTouch(page: Page, testInfo: TestInfo) {
         scale: "css",
       });
     }
+    if (!storageKey) continue;
     // A stored choice outranks the system preference, which is still dark here.
     await page.evaluate((key) => localStorage.setItem(key, "light"), storageKey);
     await page.reload();

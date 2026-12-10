@@ -841,6 +841,43 @@ test("mobile form grids avoid RTL overflow, disclosures share focus rings, switc
   assert.match(platformConsole, /\.dialog header>button,\.drawer header>button\s*\{min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*flex:\s*0 0 auto[;}]/u);
 });
 
+// #1497: a link styled as a button gets the same target as a button. It lays out as a box, so its minimum sizes apply in a
+// block flow, and plain `.button` is in the coarse-pointer 44 px height list alongside `button`.
+test("link buttons lay out as boxes and keep the coarse-pointer 44 px height", async () => {
+  const [globals, primitives] = await Promise.all([read("app/globals.css"), read("app/design-system/primitives.css")]);
+  const coarseHeight = globals.match(/@media\(any-pointer:coarse\)\{:is\((button:not\(\.switch\),[^{]*)\)\{min-block-size:44px\}/u);
+  assert.ok(coarseHeight, "globals.css keeps the shared coarse-pointer 44 px height rule");
+  assert.match(coarseHeight[1], /(?:^|,)\.button(?:,|$)/u, "plain .button, not only .button.small, gets the 44 px touch height");
+  assert.match(globals, /:where\(a\.button\)\{display:inline-flex;align-items:center;justify-content:center\}/u);
+  assert.match(primitives, /\.wx-button\s*\{\s*display:\s*inline-flex;/u);
+  assert.match(primitives, /@media \(any-pointer: coarse\)\s*\{\s*\.wx-button\s*\{\s*min-block-size:\s*44px;\s*\}\s*\}/u);
+});
+
+// #1497: pages outside the app shells follow the stored or system theme through BoundaryThemeScope. Only public pages
+// (invitations and the privacy deletion status) keep a fixed light theme.
+test("no page outside the public site hard-codes its theme", async () => {
+  const publicLightPages = new Set(["app/invitations/InvitationShell.tsx", "app/privacy/meta-deletion/MetaDeletionStatus.tsx"]);
+  const sources = (await readdir(new URL("app/", root), { recursive: true }))
+    .filter((path) => /\.tsx$/u.test(path) && !/\.stories\.tsx$/u.test(path))
+    .map((path) => `app/${path.replaceAll("\\", "/")}`);
+  const fixed = [];
+  for (const path of sources) {
+    const source = await readFile(new URL(path, root), "utf8");
+    for (const match of source.matchAll(/className=\{?["`][^"`]*\btheme-(?:dark|light)\b[^"`]*["`]/gu)) fixed.push(`${path}: ${match[0]}`);
+  }
+  assert.deepEqual(fixed.filter((entry) => !publicLightPages.has(entry.split(":")[0])), []);
+  assert.equal(fixed.length, publicLightPages.size, "each public light page keeps its one fixed theme");
+
+  const [accessDenied, application, notFound] = await Promise.all(["app/app/page.tsx", "app/WasalXApp.tsx", "app/not-found.tsx"].map((path) => readFile(new URL(path, root), "utf8")));
+  // The access-denied and role-unavailable pages share the session-expired page's markup, whose sign-in link the
+  // application journeys measure on a touch phone (tests/e2e/slice-three-access.fixture.ts).
+  for (const [name, source] of [["access denied", accessDenied], ["role unavailable", application]]) {
+    assert.match(source, /<BoundaryThemeScope surface="tenant" className="portal-session-expired" lang=\{locale\} dir=\{[^}]+\}>\s*<section role="alert"[^>]*>[\s\S]*?<a className="button primary" href="\/auth\/login\?prompt=login&return_to=\/app">/u, name);
+  }
+  assert.match(application, /<main className=\{`portal-session-expired theme-\$\{theme\}`\}[^>]*>\s*<section[^>]*>[\s\S]*?<a className="button primary" href=/u);
+  assert.match(notFound, /<BoundaryThemeScope\s+surface="tenant"\s+className=\{`wx-design-system \$\{styles\.page\}`\}\s*>/u);
+});
+
 test("active tabs, navigation items and selected controls remain distinguishable with distinct focus rings in forced colors (issue 214)", async () => {
   const [globals, platformConsole, groupInbox, supportTeams, marketing] = await Promise.all([
     "app/globals.css",
