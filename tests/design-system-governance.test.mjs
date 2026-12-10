@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, matchesGlob, posix } from "node:path";
 import { performance } from "node:perf_hooks";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { chromium } from "@playwright/test";
 import { sourceText } from "./helpers/css-source.mjs";
 import { launchSyntheticBrowser } from "./helpers/storybook-browser-launch.mjs";
@@ -356,6 +359,106 @@ test("Storybook fails accessibility violations and exposes theme exploration", a
   assert.match(styles, /GeistMono-Variable\.woff2/u);
   assert.match(vite, /defineConfig\(\{\}\)/u);
   assert.doesNotMatch(vite, /plugins\s*:/u);
+});
+
+// #1497: Storybook builds the stories with no Next runtime (the isolated Vite config above), so no module a story reaches
+// may import a Next module. This is why the router-bound boundary helpers live in app/boundary-router.ts.
+const scriptExtensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+// Vite resolves a TypeScript-style specifier such as ./x.js to ./x.ts when the importer is TypeScript.
+const typeScriptExtensions = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
+
+// Walks every module Storybook loads under base: the stories matching the globs in .storybook/main.ts and the preview and
+// manager modules. It returns each Next import, and each relative import that resolves to no file, as a problem.
+async function storybookNextImportProblems(base) {
+  const exists = (path) => stat(new URL(path, base)).then((entry) => entry.isFile(), () => false);
+  const main = await readFile(new URL(".storybook/main.ts", base), "utf8");
+  const globs = [...(main.match(/stories:\s*\[([^\]]*)\]/u)?.[1] ?? "").matchAll(/["']([^"']+)["']/gu)].map(([, pattern]) => posix.normalize(posix.join(".storybook", pattern)));
+  assert.ok(globs.length > 0, ".storybook/main.ts lists its stories");
+  const roots = (await readdir(new URL(".storybook/", base))).filter((file) => /^(?:preview|manager)\.[cm]?[jt]sx?$/u.test(file)).map((file) => `.storybook/${file}`);
+  for (const glob of globs) {
+    const segments = glob.split("/");
+    const directory = segments.slice(0, segments.findIndex((segment) => /[*?[\]{}()!+@]/u.test(segment))).join("/");
+    for (const file of await readdir(new URL(`${directory}/`, base), { recursive: true })) {
+      const path = `${directory}/${file.replaceAll("\\", "/")}`;
+      if (matchesGlob(path, glob)) roots.push(path);
+    }
+  }
+  const problems = [];
+  const seen = new Set();
+  const queue = [...roots];
+  while (queue.length) {
+    const path = queue.shift();
+    if (seen.has(path)) continue;
+    seen.add(path);
+    for (const { fileName } of ts.preProcessFile(await readFile(new URL(path, base), "utf8"), true, true).importedFiles) {
+      if (/^next(?:\/|$)/u.test(fileName)) problems.push(`${path} imports ${fileName}, which Storybook cannot resolve`);
+      if (!fileName.startsWith(".")) continue;
+      const target = posix.normalize(posix.join(posix.dirname(path), fileName.replace(/[?#].*$/u, "")));
+      const extension = posix.extname(target);
+      const candidates = scriptExtensions.includes(extension)
+        ? [target, ...(typeScriptExtensions[extension] ?? []).map((typeScript) => target.slice(0, -extension.length) + typeScript)]
+        : [...scriptExtensions.map((script) => target + script), ...scriptExtensions.map((script) => `${target}/index${script}`)];
+      let resolved;
+      for (const candidate of candidates) {
+        if (await exists(candidate)) {
+          resolved = candidate;
+          break;
+        }
+      }
+      if (resolved) queue.push(resolved);
+      // A non-script asset such as a stylesheet is not walked, but it must exist too.
+      else if (scriptExtensions.includes(extension) || !extension || !(await exists(target))) problems.push(`${path} imports ${fileName}, which resolves to no file`);
+    }
+  }
+  return { roots, seen, problems };
+}
+
+test("no module a story reaches imports a Next module", async () => {
+  const { roots, seen, problems } = await storybookNextImportProblems(root);
+  assert.deepEqual(problems, []);
+  assert.ok(roots.includes(".storybook/preview.tsx"), "the walk starts from the preview, which Storybook loads with every story");
+  assert.ok(seen.has("app/platform/PlatformConsole.tsx") && seen.has("app/boundary-preferences.ts"), "the walk follows relative imports");
+});
+
+test("the story-import check finds every module Storybook loads and resolves imports as Vite does", async (t) => {
+  const storybook = {
+    ".storybook/main.ts": 'export default { stories: ["../app/design-system/**/*.stories.@(ts|tsx)"] };\n',
+    ".storybook/preview.tsx": 'import "../app/design-system/tokens.css";\nexport default {};\n',
+    "app/design-system/tokens.css": "",
+  };
+  const check = async (files) => {
+    const directory = await mkdtemp(join(tmpdir(), "wasalx-story-imports-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    for (const [path, text] of Object.entries({ ...storybook, ...files })) {
+      await mkdir(dirname(join(directory, path)), { recursive: true });
+      await writeFile(join(directory, path), text);
+    }
+    return (await storybookNextImportProblems(pathToFileURL(`${directory}/`))).problems;
+  };
+  assert.deepEqual(await check({ "app/design-system/Probe.stories.tsx": 'export * from "../probe.ts";\n', "app/probe.ts": "export const probe = 1;\n" }), [], "a clean tree passes");
+  assert.deepEqual(
+    await check({ "app/design-system/nested/Probe.stories.tsx": 'import Link from "next/link";\nexport default { component: Link };\n' }),
+    ["app/design-system/nested/Probe.stories.tsx imports next/link, which Storybook cannot resolve"],
+    "a story in a subfolder",
+  );
+  assert.deepEqual(
+    await check({ "app/design-system/Probe.stories.tsx": 'export * from "../probe.js";\n', "app/probe.ts": 'export { default as Link } from "next/link";\n' }),
+    ["app/probe.ts imports next/link, which Storybook cannot resolve"],
+    "a .js specifier for a .ts module",
+  );
+  assert.deepEqual(
+    await check({ ".storybook/preview.tsx": 'import { usePathname } from "next/navigation";\nexport default { usePathname };\n' }),
+    [".storybook/preview.tsx imports next/navigation, which Storybook cannot resolve"],
+    "the preview",
+  );
+  assert.deepEqual(
+    await check({ "app/design-system/Probe.stories.tsx": 'export * from "../missing.js";\nimport "./missing.css";\n' }),
+    [
+      "app/design-system/Probe.stories.tsx imports ../missing.js, which resolves to no file",
+      "app/design-system/Probe.stories.tsx imports ./missing.css, which resolves to no file",
+    ],
+    "an unresolved relative import fails instead of being skipped",
+  );
 });
 
 test("stories cover every governed interaction and operational state", async () => {
@@ -896,6 +999,53 @@ test("mobile form grids avoid RTL overflow, disclosures share focus rings, switc
   assert.match(globals, /@media\(min-width:761px\) and \(max-width:1000px\) and \(any-pointer:coarse\)\{\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin\{position:relative;min-inline-size:0\}\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin::after\{content:"";position:absolute;inset:50% auto auto 50%;width:44px;height:44px;translate:-50% -50%\}\}/u, "the 28 px rail pin keeps a centred 44 x 44 hit area on coarse pointers");
   assert.match(globals, /@media\(any-pointer:coarse\)\s*\{\.breadcrumb\s*\{min-inline-size:\s*44px\}\}/u);
   assert.match(platformConsole, /\.dialog header>button,\.drawer header>button\s*\{min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*flex:\s*0 0 auto[;}]/u);
+});
+
+// #1497: a link styled as a button gets the same target as a button. It lays out as a box, so its minimum sizes apply in a
+// block flow, and plain `.button` is in the coarse-pointer 44 px height list alongside `button`.
+test("link buttons lay out as boxes and keep the coarse-pointer 44 px height", async () => {
+  const [globals, primitives] = await Promise.all([read("app/globals.css"), read("app/design-system/primitives.css")]);
+  const coarseHeight = globals.match(/@media\(any-pointer:coarse\)\{:is\((button:not\(\.switch\),[^{]*)\)\{min-block-size:44px\}/u);
+  assert.ok(coarseHeight, "globals.css keeps the shared coarse-pointer 44 px height rule");
+  assert.match(coarseHeight[1], /(?:^|,)\.button(?:,|$)/u, "plain .button, not only .button.small, gets the 44 px touch height");
+  assert.match(globals, /:where\(a\.button\)\{display:inline-flex;align-items:center;justify-content:center\}/u);
+  assert.match(primitives, /\.wx-button\s*\{\s*display:\s*inline-flex;/u);
+  assert.match(primitives, /@media \(any-pointer: coarse\)\s*\{\s*\.wx-button\s*\{\s*min-block-size:\s*44px;\s*\}\s*\}/u);
+});
+
+// #1497: pages outside the app shells follow the stored or system theme through BoundaryThemeScope. Only public pages
+// (invitations and the privacy deletion status) keep a fixed light theme.
+test("no page outside the public site hard-codes its theme", async () => {
+  const publicLightPages = new Set(["app/invitations/InvitationShell.tsx", "app/privacy/meta-deletion/MetaDeletionStatus.tsx"]);
+  const sources = (await readdir(new URL("app/", root), { recursive: true }))
+    .filter((path) => /\.tsx$/u.test(path) && !/\.stories\.tsx$/u.test(path))
+    .map((path) => `app/${path.replaceAll("\\", "/")}`);
+  const fixed = [];
+  for (const path of sources) {
+    const source = await readFile(new URL(path, root), "utf8");
+    for (const match of source.matchAll(/className=\{?["`][^"`]*\btheme-(?:dark|light)\b[^"`]*["`]/gu)) fixed.push(`${path}: ${match[0]}`);
+  }
+  assert.deepEqual(fixed.filter((entry) => !publicLightPages.has(entry.split(":")[0])), []);
+  assert.equal(fixed.length, publicLightPages.size, "each public light page keeps its one fixed theme");
+
+  const [accessDenied, application, notFound] = await Promise.all(["app/app/page.tsx", "app/WasalXApp.tsx", "app/not-found.tsx"].map((path) => readFile(new URL(path, root), "utf8")));
+  // The access-denied and role-unavailable pages share the session-expired page's markup, whose sign-in link the
+  // application journeys measure on a touch phone (tests/e2e/slice-three-access.fixture.ts).
+  for (const [name, source] of [["access denied", accessDenied], ["role unavailable", application]]) {
+    assert.match(source, /<BoundaryThemeScope className="portal-session-expired" lang=\{locale\} dir=\{[^}]+\}>\s*<section role="alert"[^>]*>[\s\S]*?<a className="button primary" href="\/auth\/login\?prompt=login&return_to=\/app">/u, name);
+  }
+  assert.match(application, /<main className=\{`portal-session-expired theme-\$\{theme\}`\}[^>]*>\s*<section[^>]*>[\s\S]*?<a className="button primary" href=/u);
+  assert.match(notFound, /<BoundaryThemeScope\s+className=\{`wx-design-system \$\{styles\.page\}`\}\s*>/u);
+
+  // The server and the client take the scope's surface from the same request path, so its first paint is the theme that
+  // hydration keeps; no caller can name a surface that differs from its route. The public surface stays light, like the public site.
+  const boundary = await readFile(new URL("app/boundary-router.ts", root), "utf8");
+  assert.match(boundary, /useBoundaryPreferences\(\s*recoverySurface\(usePathname\(\)\),?\s*\)/u);
+  assert.match(boundary, /className: `theme-\$\{surface === "public" \? "light" : theme\} \$\{className\}`/u);
+  for (const path of sources) {
+    const source = await readFile(new URL(path, root), "utf8");
+    assert.doesNotMatch(source, /<BoundaryThemeScope\b[^>]*\bsurface=/u, `${path}: BoundaryThemeScope takes its surface from the path`);
+  }
 });
 
 test("active tabs, navigation items and selected controls remain distinguishable with distinct focus rings in forced colors (issue 214)", async () => {
