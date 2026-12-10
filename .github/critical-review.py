@@ -17,10 +17,9 @@ VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
-    r"|^tests/(?:.*(?:-(?:browser|postgres(?:-check)?|real-schema-check)\.mjs|"
+    r"|^tests/(?:.*(?:-(?:postgres(?:-check)?|real-schema-check)\.mjs|"
     r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py|hosted-[\w-]+\.mjs|"
     r"fixtures/native-session-state-contract\.rb)$"
-    r"|^scripts/test-(?:[^/]+\.sh|postgres-integration\.mjs|unit\.mjs)$"
 )
 PLAYWRIGHT_CONFIG = re.compile(r"playwright(?:\.[\w-]+)?\.config\.[cm]?[jt]s")
 TEST_DECLARATION = re.compile(
@@ -297,6 +296,12 @@ def patch_lines(file):
     return added, removed, hunks
 
 
+def is_test_support_path(path):
+    return path.startswith("scripts/test-") or (
+        path.startswith("tests/") and not TEST_FILE.search(path)
+    )
+
+
 def test_review_paths(files, repo):
     paths = set()
     removed_checks = {}
@@ -304,7 +309,11 @@ def test_review_paths(files, repo):
     for file in files:
         path, status = file["filename"], file["status"]
         old = file.get("previous_filename", path)
-        if status in {"removed", "renamed"} and TEST_FILE.search(old):
+        if (
+            is_test_support_path(path)
+            or is_test_support_path(old)
+            or (status in {"removed", "renamed"} and TEST_FILE.search(old))
+        ):
             paths.update({old, path})
         config = PLAYWRIGHT_CONFIG.fullmatch(path)
         if status == "removed" or not (

@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r52.
+Follows engineering standard r53.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 
@@ -8,7 +8,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 - Open one ready PR on a short-lived branch targeting `main`. Use a specific imperative title of at most 70 characters, with status tags and dates omitted. Fill out the issue reference, What, Why, Test, and Changelog fields in the [PR template](.github/pull_request_template.md). The [format checker](scripts/pr-format-check.py) runs when a PR opens or changes.
 - Squash-merge directly to `main` on green Tier 1 CI. The required status check is `ci-gate`. Update the branch for a real conflict or when branch protection requires it. The cutover and follow-up consolidated PR admission. [CI cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134) · [CodeQL cutover #1276](https://github.com/WasalX/wasalx-platform/pull/1276)
-- Changes in a [critical class](.github/critical-paths.json), including non-dependency `package.json` changes and weakened test coverage, need one independent full-diff review. Routine dependency updates merge on green required CI and `dependency-review`. The reviewer returns all findings together. Fix and test each finding and its class before pushing again.
+- Changes in a [critical class](.github/critical-paths.json), including non-dependency `package.json` changes and [critical test changes](#test-policy), need one independent full-diff review. Routine dependency updates merge on green required CI and `dependency-review`. The reviewer returns all findings together. Fix and test each finding and its class before pushing again.
 - The project App posts the review as `VERDICT: GO <sha>` or `VERDICT: NO_GO <sha>` using the full reviewed head SHA. The base-branch verifier accepts a GO only while the reviewed critical files match the PR head. The same reviewer re-checks fixes after a NO_GO and any changed critical files after a GO. A GO whose first line names the PR's current head from a reviewer listed in `reviewerAccountIds` automatically re-runs that head's failed `ci-gate` job through the [verdict rerun workflow](.github/workflows/verdict-rerun.yml), when no other job in its latest CI run failed. The workflow logs why it skipped any other verdict comment. A GO posted before that run's `ci-gate` job starts needs no rerun, because `ci-gate` reads it when it runs.
 - Re-run the failed `ci-gate` by hand only where the workflow skips or fails: a GO naming an older head whose critical files match the current head, posted after that head's CI finished; a failed rerun API call; or a GO posted after `ci-gate` failed while other jobs in its run were still running. First check that the GO names the head, or an older head with matching critical files, and that no other job failed, then re-run only the `ci-gate` job. When other jobs failed too, fix them instead; their next run runs `ci-gate` again.
 - Enable auto-merge when opening PRs that leave workflows untouched. Required CI enforces listed reviews. For workflow edits, wait for a GO on the current head before enabling auto-merge and switch it off again before a later push. Use the reviewed project GitHub App for agent pushes, PRs, and reruns.
@@ -110,6 +110,7 @@ WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs fo
 - The [application browser config](playwright.application.config.ts) uses `@tablet` for 820 px coverage. Add `@tablet-only` for cases exclusive to that viewport. See the [verification guide](docs/verification.md) for synthetic journeys.
 - The application config selects the public site in the English and Arabic owner fixture lanes and the Meta transition reviews in the signed-operator lane. Playwright `--list` discovers those cases without fixture files. When running the operator lane, supply the signed storage state and set `WASALX_E2E_REUSE_SERVER=1`. Identity runs require a loopback origin and synthetic credentials, and recovery cases also require the SMTP journal. Execution reports missing prerequisites as errors.
 - Never quarantine, skip, retry, or weaken tests to get green. CI's critical-path review covers deleted tests, lost assertions, new skips, and weakened test settings.
+- Adding, editing, renaming, or removing support files under `tests/` (including helpers, fixtures, and harnesses) or scripts matching `scripts/test-*` always requires independent review.
 
 ## Privacy checks
 

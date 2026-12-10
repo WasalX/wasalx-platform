@@ -264,8 +264,6 @@
       "scripts/run-application-e2e.mjs",
       "scripts/serve-storybook-static.mjs",
       "scripts/storybook-visual-regression.mjs",
-      "scripts/test-postgres-integration.mjs",
-      "scripts/test-unit.mjs",
       "scripts/typescript-comparison/**",
       "scripts/validate-*.rb",
       "scripts/validate-infra.sh",
