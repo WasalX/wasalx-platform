@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   workflow_call:
+    inputs:
+      branch_dispatch:
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -15,7 +19,7 @@ jobs:
   analyze:
     concurrency:
       group: >-
-        ${{ (github.workflow == 'ci' && (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        ${{ inputs.branch_dispatch &&
         format('wasalx-pr-app-{0}', fromJSON('[7,10,11,12,13]')[strategy.job-index]) || format('non-pr-codeql-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04

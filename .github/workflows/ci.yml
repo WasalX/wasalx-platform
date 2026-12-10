@@ -12,6 +12,14 @@ on:
         description: Publish unit coverage without the full suite
         type: boolean
         default: false
+  workflow_call:
+    inputs:
+      branch_dispatch:
+        type: boolean
+        required: true
+      maintenance_only:
+        type: boolean
+        required: true
   schedule:
     - cron: '43 */6 * * *'
     - cron: '43 23 * * *'
@@ -21,9 +29,8 @@ permissions:
 
 concurrency:
   group: >-
-    wasalx-run-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) ||
-    (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') && format('dispatch-{0}', github.ref) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') }}
+    wasalx-run-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
   run:
@@ -34,13 +41,30 @@ env:
   PRE_COMMIT_VERSION: '4.6.2'
 
 jobs:
+  main-dispatch-ref:
+    if: github.event_name == 'workflow_dispatch' && !inputs.branch_dispatch
+    concurrency:
+      group: wasalx-pr-dispatch-ref
+      queue: max
+    runs-on: ubuntu-slim
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Require the main ref with exact casing
+        run: |
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo '::error::Select main, or use the CI branch dispatch workflow for other branches.'
+            exit 1
+          fi
+
   changes:
+    needs: main-dispatch-ref
     if: >-
-      github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)
+      ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success'))) }}
     concurrency:
       group: >-
-        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        ${{ (github.event_name == 'pull_request' || inputs.branch_dispatch) &&
         'wasalx-pr-control' || format('non-pr-changes-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
@@ -126,10 +150,13 @@ jobs:
           fi
 
   workflow-lint:
-    if: github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
+    needs: main-dispatch-ref
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success'))) }}
     concurrency:
       group: >-
-        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        ${{ (github.event_name == 'pull_request' || inputs.branch_dispatch) &&
         'wasalx-pr-app-3' || format('non-pr-workflow-lint-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
@@ -218,12 +245,12 @@ jobs:
         run: bash tests/ci-pnpm-bootstrap.test.sh
 
   storybook:
-    needs: changes
+    needs: [changes, main-dispatch-ref]
     if: &full-suite >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
+      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success'))) }}
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        ${{ inputs.branch_dispatch &&
         'wasalx-pr-app-13' || format('non-pr-storybook-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
@@ -284,15 +311,15 @@ jobs:
           fail-on-severity: high
 
   dev-install-dryrun:
-    needs: [changes, infra-validate]
+    needs: [changes, infra-validate, main-dispatch-ref]
     if: >-
-      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success')) ||
       github.event_name == 'merge_group' ||
       (github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.dev-install != 'false'))) }}
     concurrency:
       group: >-
-        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        ${{ (github.event_name == 'pull_request' || inputs.branch_dispatch) &&
         'wasalx-pr-app-8' || format('non-pr-dev-install-dryrun-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
@@ -325,14 +352,14 @@ jobs:
         run: python3 -I -B scripts/dev-install/test_pull_agent.py
 
   checks:
-    needs: changes
+    needs: [changes, main-dispatch-ref]
     if: >-
-      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success')) ||
       ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.checks != 'false')) }}
     name: ${{ matrix.name }}
     concurrency:
       group: >-
-        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        ${{ (github.event_name == 'pull_request' || inputs.branch_dispatch) &&
         format('wasalx-pr-app-{0}', fromJSON('[0,4,2,5,1]')[strategy.job-index]) || format('non-pr-core-checks-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     env:
@@ -531,12 +558,12 @@ jobs:
         run: node scripts/hosted-ci.mjs unit "$SHARD" 2
 
   integration:
-    needs: changes
+    needs: [changes, main-dispatch-ref]
     if: *full-suite
     name: PostgreSQL ${{ matrix.shard }}/4
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        ${{ inputs.branch_dispatch &&
         format('wasalx-pr-app-{0}', fromJSON('[7,10,11,12]')[strategy.job-index]) || format('non-pr-postgres-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
@@ -626,11 +653,11 @@ jobs:
         run: node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
 
   portal-browser-build:
-    needs: changes
+    needs: [changes, main-dispatch-ref]
     if: *full-suite
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        ${{ inputs.branch_dispatch &&
         'wasalx-pr-app-14' || format('non-pr-portal-browser-build-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
@@ -651,16 +678,16 @@ jobs:
           retention-days: 1
 
   portal-integration:
-    needs: portal-browser-build
+    needs: [portal-browser-build, main-dispatch-ref]
     if: &portal-browser-suite >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success'))) &&
       needs.portal-browser-build.result == 'success' }}
     name: Portal integration (${{ matrix.suite }})
     permissions: {contents: read, packages: read}
     env: *ci-chromium-env
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        ${{ inputs.branch_dispatch &&
         format('wasalx-pr-app-{0}', fromJSON('[14,15]')[strategy.job-index]) || format('non-pr-portal-integration-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
@@ -733,13 +760,13 @@ jobs:
           tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
 
   application-e2e:
-    needs: portal-browser-build
+    needs: [portal-browser-build, main-dispatch-ref]
     if: *portal-browser-suite
     name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
-        format('wasalx-pr-app-{0}', fromJSON('[13,14,15,16,17,18,19,20,21,7,10,11,12,19]')[strategy.job-index]) || format('non-pr-application-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
+        ${{ inputs.branch_dispatch &&
+        format('wasalx-pr-app-{0}', fromJSON('[13,14,15,16,17,18,19,20,20,7,10,11,12,19]')[strategy.job-index]) || format('non-pr-application-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.suite.timeout_minutes }}
@@ -824,13 +851,13 @@ jobs:
           retention-days: 7
 
   platform-operator-e2e:
-    needs: portal-browser-build
+    needs: [portal-browser-build, main-dispatch-ref]
     if: *portal-browser-suite
     name: Platform Operator E2E (${{ matrix.locale }})
     permissions: {contents: read, packages: read}
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        ${{ inputs.branch_dispatch &&
         format('wasalx-pr-app-{0}', fromJSON('[16,17]')[strategy.job-index]) || format('non-pr-platform-operator-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
@@ -886,11 +913,11 @@ jobs:
           retention-days: 7
 
   keycloak-identity:
-    needs: changes
+    needs: [changes, main-dispatch-ref]
     if: *full-suite
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        ${{ inputs.branch_dispatch &&
         'wasalx-pr-app-18' || format('non-pr-keycloak-identity-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
@@ -918,13 +945,13 @@ jobs:
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
 
   integration-coverage:
-    needs: integration
+    needs: [integration, main-dispatch-ref]
     if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success'))) &&
       needs.integration.result != 'skipped' }}
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        ${{ inputs.branch_dispatch &&
         'wasalx-pr-app-7' || format('non-pr-integration-coverage-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-slim
@@ -952,14 +979,14 @@ jobs:
         run: node scripts/postgres-scenario-registry.mjs postgres-scenarios
 
   infra-validate:
-    needs: changes
+    needs: [changes, main-dispatch-ref]
     if: >-
-      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success')) ||
       ((github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
       (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}
     concurrency:
       group: >-
-        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        ${{ (github.event_name == 'pull_request' || inputs.branch_dispatch) &&
         'wasalx-pr-app-8' || format('non-pr-infra-validate-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
@@ -982,15 +1009,15 @@ jobs:
         run: bash scripts/validate-infra.sh --terraform-test-only
 
   images:
-    needs: [changes]
+    needs: [changes, main-dispatch-ref]
     if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success'))) &&
       needs.changes.result == 'success' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
-        format('wasalx-pr-app-{0}', fromJSON('[14,15,16,17,18,19,20,21]')[strategy.job-index] || 21) || format('non-pr-images-{0}-{1}', github.run_id, strategy.job-index) }}
+        ${{ inputs.branch_dispatch &&
+        format('wasalx-pr-app-{0}', fromJSON('[14,15,16,17,18,19,20]')[strategy.job-index] || 20) || format('non-pr-images-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}
@@ -1062,11 +1089,11 @@ jobs:
 
   installer-portal:
     name: Build portal with the installer
-    needs: changes
+    needs: [changes, main-dispatch-ref]
     if: *full-suite
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        ${{ inputs.branch_dispatch &&
         'wasalx-pr-app-13' || format('non-pr-installer-portal-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
@@ -1112,28 +1139,38 @@ jobs:
     uses: ./.github/workflows/branch-image.yml
 
   zammad-compatibility:
-    needs: changes
+    needs: [changes, main-dispatch-ref]
     if: *full-suite
     permissions: {contents: read, packages: read}
     uses: ./.github/workflows/zammad-compatibility.yml
+    with:
+      branch_dispatch: ${{ inputs.branch_dispatch || false }}
 
   clamav-runtime:
-    if: &tier3-full ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) }}
+    needs: main-dispatch-ref
+    if: &tier3-full >-
+      ${{ !cancelled() && (github.event_name == 'schedule' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success'))) }}
     uses: ./.github/workflows/clamav-runtime.yml
+    with:
+      branch_dispatch: ${{ inputs.branch_dispatch || false }}
 
   codeql:
+    needs: main-dispatch-ref
     if: *tier3-full
     permissions:
       contents: read
       security-events: write
     uses: ./.github/workflows/codeql.yml
+    with:
+      branch_dispatch: ${{ inputs.branch_dispatch || false }}
 
   code-scanning-gate:
-    if: *tier3-full
+    if: ${{ !cancelled() && needs.codeql.result == 'success' }}
     needs: [codeql]
     concurrency:
       group: >-
-        ${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main') &&
+        ${{ inputs.branch_dispatch &&
         'wasalx-pr-app-13' || format('non-pr-code-scanning-gate-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-slim
@@ -1152,9 +1189,14 @@ jobs:
           require_addon_tier3_lkgr
 
   test-coverage:
+    needs: main-dispatch-ref
     if: >-
-      (github.event_name == 'push' || github.event.schedule == '43 */6 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))
-      && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
+      ${{ !cancelled() && github.repository == 'WasalX/wasalx-platform' &&
+      (((github.event_name == 'push' || github.event.schedule == '43 */6 * * *') && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_dispatch' && inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success'))) }}
+    concurrency:
+      group: ${{ inputs.branch_dispatch && 'wasalx-pr-app-7' || format('non-pr-test-coverage-{0}', github.run_id) }}
+      queue: max
     name: Test coverage
     runs-on: ubuntu-24.04
     timeout-minutes: 6
@@ -1208,8 +1250,12 @@ jobs:
           retention-days: 7
 
   ci-gate:
-    if: always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
+    if: >-
+      ${{ (inputs.branch_dispatch && !cancelled() || !inputs.branch_dispatch && always()) &&
+      (github.event_name != 'workflow_dispatch' ||
+      (!inputs.maintenance_only && (inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success'))) }}
     needs:
+      - main-dispatch-ref
       - changes
       - workflow-lint
       - privacy
@@ -1235,7 +1281,7 @@ jobs:
       - publish
     concurrency:
       group: >-
-        ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')) &&
+        ${{ (github.event_name == 'pull_request' || inputs.branch_dispatch) &&
         'wasalx-pr-control' || format('non-pr-ci-gate-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-slim
@@ -1248,6 +1294,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           TIER3: *tier3-full
+          BRANCH_DISPATCH: ${{ inputs.branch_dispatch && 'true' || 'false' }}
           PUBLICATION_EXPECTED: ${{ github.repository == 'WasalX/wasalx-platform' }}
           PUBLICATION: ${{ needs.publish.result }}
           REQUIRED_JOBS: ${{ toJSON(needs) }}
@@ -1277,7 +1324,7 @@ jobs:
             exit 1
           fi
 
-          jq -er --arg event "$EVENT" --arg tier3 "$TIER3" '
+          jq -er --arg event "$EVENT" --arg tier3 "$TIER3" --arg branch "$BRANCH_DISPATCH" '
             ["changes", "workflow-lint", "privacy", "dependency-review"] as $pr
             | ["checks", "infra-validate", "dev-install-dryrun"] as $selected
             | ["portal-http"] as $prSelected
@@ -1285,7 +1332,7 @@ jobs:
                "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
                "images", "installer-portal", "zammad-compatibility"] as $suites
             | ["clamav-runtime", "codeql", "code-scanning-gate"] as $qualification
-            | ($pr + $selected + $prSelected + $suites + $qualification + ["publish"]) as $known
+            | ($pr + $selected + $prSelected + $suites + $qualification + ["publish", "main-dispatch-ref"]) as $known
             | . as $needs
             | def selection:
                 $needs.changes.outputs as $outputs
@@ -1305,6 +1352,7 @@ jobs:
                ["changes", "workflow-lint", "privacy"] + $selected + $suites
              elif $tier3 == "true" and ($event == "schedule" or $event == "workflow_dispatch") then
                ["changes", "workflow-lint"] + $selected + $suites + $qualification
+               + (if $event == "workflow_dispatch" and $branch == "false" then ["main-dispatch-ref"] else [] end)
              else error("Unexpected CI event: " + $event)
              end) as $required
             | ($known + keys_unsorted | unique)

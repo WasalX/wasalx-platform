@@ -33,7 +33,8 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 | Workflow | Job | Tier | Why |
 | --- | --- | --- | --- |
-| [CI](.github/workflows/ci.yml) | `changes` | 1, 3 | Selects affected checks on PRs and generates the full catalog in scheduled and manual Tier 3 runs. |
+| [CI](.github/workflows/ci.yml) | `main-dispatch-ref` | 3 | Admits only the exact main branch to a direct manual CI run. |
+| CI | `changes` | 1, 3 | Selects affected checks on PRs and generates the full catalog in scheduled and manual Tier 3 runs. |
 | CI | `workflow-lint` | 1, 3 | Rejects invalid workflows before merge and qualifies the scheduled or dispatched commit. |
 | CI | `storybook` | 3 | Runs Chromium accessibility, RTL and visual journeys. |
 | CI | `privacy` | 1 | Enforces the privacy result before admission. |
@@ -101,9 +102,9 @@ CI preserves applied service migrations and checks that new SQL migration number
 
 ## Hosted runner queue
 
-WasalX uses GitHub-hosted runners. [CI](.github/workflows/ci.yml) supersedes older runs for the same PR or older dispatches on the same non-main ref. PR jobs and non-main CI dispatches share repository concurrency slots, with four `checks` legs allowed per PR. Main dispatches, merge groups, scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
+WasalX uses GitHub-hosted runners. [CI](.github/workflows/ci.yml) supersedes older runs for the same PR, with four `checks` legs allowed per PR. Direct CI dispatch requires the exact `main` branch. Use [CI branch dispatch](.github/workflows/ci-branch-dispatch.yml) for another branch. It hashes the exact ref, so case-distinct branches have separate cancellation groups. Its [admission queue](.github/workflows/ci-branch-admission.yml) admits one full or maintenance branch dispatch at a time to the runner pools shared with PRs. The ref check has its own pool, so a dispatch burst queues before the suite. Main qualification, merge groups, scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
 
-While unmapped failures on `main` remain open on the project board, a PR that changes browser-tested surfaces is armed only after a GO and a green Tier 3 dispatch of [`ci.yml`](.github/workflows/ci.yml) on its exact head.
+While unmapped failures on `main` remain open on the project board, a PR that changes browser-tested surfaces is armed only after a GO and a green full [CI branch dispatch](.github/workflows/ci-branch-dispatch.yml) on its exact head.
 
 ## Test policy
 
