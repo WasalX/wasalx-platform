@@ -55,6 +55,7 @@ const recoverExecution = "Account change uses four deliberate actions and recove
 const publicSiteSpec = "public-site.spec.ts";
 const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
 const authErrorCapture = { ...standardCapture, file: publicSiteSpec, title: publicAccessTitle };
+const clientRoutingCapture = { ...operations("client-routing"), matchCase: true };
 
 const applicationCaptures = {
   "workspace-adoption": {
@@ -102,8 +103,9 @@ const applicationCaptures = {
   "platform-auth-error": authErrorCapture,
   "workflow-automation-list": operations("workflow-automation"),
   "workflow-automation-edit": operations("workflow-automation"),
-  "client-routing-list": operations("client-routing"),
-  "client-routing-edit": operations("client-routing"),
+  "client-routing-list": clientRoutingCapture,
+  "client-routing-edit": clientRoutingCapture,
+  "client-routing-client-controls": clientRoutingCapture,
   "message-delivery-list": operations("message-delivery"),
   "message-delivery-detail": operations("message-delivery"),
   "message-delivery-review": operations("message-delivery"),

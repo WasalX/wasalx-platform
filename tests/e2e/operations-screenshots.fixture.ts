@@ -174,7 +174,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
             .click();
         }
 
-        const capture = async (state: string, ready: Locator) => {
+        const capture = async (state: string, ready: Locator, wholeDetails: Locator[] = []) => {
           await expect(ready).toBeVisible();
           await expect(application).toHaveCSS("color-scheme", theme);
           // The root canvas follows the theme, so a full-page capture never ends in a white band.
@@ -331,7 +331,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           } as const;
           return fullPage
             ? /* capture: operations-list */ page.screenshot({ ...options, fullPage: true })
-            : captureViewport(page, ready, screen.detailElements?.(ready) ?? [], options);
+            : captureViewport(page, ready, screen.detailElements?.(ready) ?? [], options, wholeDetails);
         };
         await capture("list", screen.listReady(page));
         if (screen.area === "message-delivery") {
@@ -426,9 +426,13 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           const editorSelect = (key: "routing.editor.ownershipSource" | "routing.editor.supportOwner" | "routing.editor.type") =>
             clients.getByRole("combobox", { name: messages[key], exact: true }).first();
           const source = editorSelect("routing.editor.ownershipSource");
+          const owner = editorSelect("routing.editor.supportOwner");
+          const type = editorSelect("routing.editor.type");
           await expect(source).toBeVisible();
-          await expect(editorSelect("routing.editor.supportOwner")).toBeVisible();
-          await expect(editorSelect("routing.editor.type")).toBeVisible();
+          await expect(owner).toBeVisible();
+          await expect(type).toBeVisible();
+          const labels = [source, owner, type].map(select => select.locator(".."));
+          await capture("client-controls", owner.locator(".."), labels);
           const actual = await routingFieldInk(page, await /* capture: routing-editor-pixels */ page.screenshot({ fullPage: true, scale: "css", animations: "disabled", caret: "hide" }));
           expect(actual.length).toBeGreaterThan(0);
           // DESIGN.md: 34 to 38 px fields on a fine pointer; a 44 px touch minimum on a coarse pointer.

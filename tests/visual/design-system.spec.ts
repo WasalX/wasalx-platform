@@ -139,3 +139,27 @@ test("viewport captures reject cropped options and require whole controls when r
   await control.scrollIntoViewIfNeeded();
   await expect(captureViewport(page, subject, [], {}, [control])).resolves.toBeTruthy();
 });
+
+test("viewport captures validate the page and preserve the checked subject", async ({ page, context }) => {
+  await page.setContent("<button>Review</button>");
+  const subject = page.getByRole("button", { name: "Review" });
+  const otherPage = await context.newPage();
+  await otherPage.setContent("<button>Different page</button>");
+  const foreign = otherPage.getByRole("button");
+
+  for (const capture of [
+    () => captureViewport(page, foreign),
+    () => captureViewport(page, subject, [foreign]),
+    () => captureViewport(page, subject, [], {}, [foreign]),
+  ]) {
+    await expect(capture()).rejects.toThrow("same page");
+  }
+  const style = { animations: "disabled", style: "button { visibility: hidden }" } as const;
+  const mask = { scale: "css", mask: [subject] } as const;
+  const maskColor = { scale: "css", maskColor: "transparent" } as const;
+  for (const options of [style, { ...mask }, maskColor]) {
+    await expect(captureViewport(page, subject, [], options)).rejects.toThrow("screenshot option");
+  }
+  const png = await captureViewport(page, subject, [subject], { animations: "disabled", scale: "css" }, [subject]);
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+});

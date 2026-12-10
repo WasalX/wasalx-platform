@@ -106,6 +106,10 @@ export async function axeOnReady(page, ...selectors) {
   return audit;
 }
 
+const viewportScreenshotOptions = /** @type {const} */ ([
+  "animations", "caret", "omitBackground", "path", "quality", "scale", "timeout", "type",
+]);
+
 /**
  * Scroll to and settle the subject. Large subjects and ordinary details must
  * intersect the viewport; controls in wholeDetails must fit, including inside
@@ -113,12 +117,20 @@ export async function axeOnReady(page, ...selectors) {
  * @param {import("@playwright/test").Page} page
  * @param {import("@playwright/test").Locator} subject
  * @param {import("@playwright/test").Locator[]} details
- * @param {Omit<NonNullable<Parameters<import("@playwright/test").Page["screenshot"]>[0]>, "clip" | "fullPage">} options
+ * @param {Pick<NonNullable<Parameters<import("@playwright/test").Page["screenshot"]>[0]>, typeof viewportScreenshotOptions[number]>} options
  * @param {import("@playwright/test").Locator[]} wholeDetails
  */
 export async function captureViewport(page, subject, details = [], options = {}, wholeDetails = []) {
+  for (const target of [subject, ...details, ...wholeDetails]) {
+    if (target.page() !== page) throw new Error("captureViewport requires all locators to belong to the same page");
+  }
   const screenshotOptions = { ...options };
-  if ("clip" in options || "fullPage" in options || "clip" in screenshotOptions || "fullPage" in screenshotOptions) {
+  for (const key of new Set([...Object.keys(options), ...Object.keys(screenshotOptions)])) {
+    if (!viewportScreenshotOptions.some(option => option === key)) {
+      throw new Error(`captureViewport requires an uncropped viewport. Unsupported screenshot option: ${key}`);
+    }
+  }
+  if ("clip" in options || "fullPage" in options) {
     throw new Error("captureViewport requires an uncropped viewport");
   }
   await readyBoundingBox(subject);

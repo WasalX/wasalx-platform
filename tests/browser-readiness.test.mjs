@@ -663,6 +663,8 @@ const documentCaptures = {
   },
   "tests/e2e/operations-screenshots.fixture.ts": {
     "operations-list": "The list document is the subject",
+    "routing-pixel-reference": "Full-page pixels in document coordinates measure routing-field ink",
+    "routing-editor-pixels": "Full-page pixels in document coordinates measure live routing-field ink",
   },
   "tests/visual/storybook-ci.spec.ts": {
     "story-recovery": "The ready or recovered story is the canvas document",
@@ -673,10 +675,6 @@ const documentCaptures = {
   },
 };
 const nonDesignCaptures = {
-  "tests/e2e/operations-screenshots.fixture.ts": {
-    "routing-pixel-reference": "Full-page pixels in document coordinates measure routing-field ink",
-    "routing-editor-pixels": "Full-page pixels in document coordinates measure live routing-field ink",
-  },
   "tests/zammad-image-browser-compat.test.mjs": {
     "desktop-ticket-failure": "Diagnostic screenshot on failure",
     "mobile-ticket-failure": "Diagnostic screenshot on failure",
@@ -725,7 +723,52 @@ const unwrap = node => {
   return node;
 };
 
-function inspect(file, path, checker, bound) {
+// Index syntactic callees first. Only resolve signatures for a function whose
+// parameter must be traced, including imports renamed at the call site.
+function argumentLookup(files, checker) {
+  let candidates;
+  const resolved = new Map();
+  return parameter => {
+    const target = parameter.parent;
+    const name = target.name ?? (ts.isVariableDeclaration(target.parent) ? target.parent.name : undefined);
+    if (!name || !ts.isIdentifier(name)) return [];
+    if (!candidates) {
+      candidates = new Map();
+      for (const file of files) {
+        const aliases = new Map();
+        const calls = [];
+        function collect(node) {
+          if (ts.isImportSpecifier(node) && node.propertyName) aliases.set(node.name.text, node.propertyName.text);
+          if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+            const value = unwrap(node.initializer);
+            if (value && ts.isIdentifier(value)) aliases.set(node.name.text, value.text);
+          }
+          if (ts.isCallExpression(node) && node.arguments.length) calls.push(node);
+          ts.forEachChild(node, collect);
+        }
+        collect(file);
+        for (const call of calls) {
+          const callee = unwrap(call.expression);
+          const memberName = ts.isIdentifier(callee) ? callee.text : member(callee);
+          const seen = new Set();
+          for (let name = memberName; name !== undefined && !seen.has(name); name = aliases.get(name)) {
+            seen.add(name);
+            if (!candidates.has(name)) candidates.set(name, []);
+            candidates.get(name).push(call);
+          }
+        }
+      }
+    }
+    if (!resolved.has(target)) {
+      resolved.set(target, (candidates.get(name.text) ?? [])
+        .filter(call => checker.getResolvedSignature(call)?.declaration === target));
+    }
+    const index = target.parameters.indexOf(parameter);
+    return resolved.get(target).map(call => call.arguments[index]);
+  };
+}
+
+function inspect(file, path, checker, bound, suppliedArguments) {
   const findings = [];
   const allowed = { ...documentCaptures[path], ...nonDesignCaptures[path] };
   const seenSites = new Set();
@@ -735,6 +778,9 @@ function inspect(file, path, checker, bound) {
     findings.push(`${path}:${line + 1}:${character + 1} ${message}`);
   };
   function declaration(node) {
+    if (node.parent && ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node) {
+      return checker.getShorthandAssignmentValueSymbol(node.parent)?.valueDeclaration;
+    }
     let symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
     if (symbol?.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
     return symbol?.valueDeclaration;
@@ -772,49 +818,147 @@ function inspect(file, path, checker, bound) {
     if (ts.isIdentifier(name)) return name.text;
     return literal(ts.isComputedPropertyName(name) ? name.expression : name);
   }
-  // A mutable options object can change after its initializer. Allow stable
-  // local records whose uses are limited to option spreads and capture calls.
-  function unescapedOptions(node) {
+  const accessName = node => ts.isPropertyAccessExpression(node) ? node.name.text
+    : ts.isElementAccessExpression(node) ? literal(node.argumentExpression) : undefined;
+  let identifiers;
+  function references(declared) {
+    if (!identifiers) {
+      identifiers = new Map();
+      function collect(node) {
+        if (ts.isIdentifier(node)) {
+          if (!identifiers.has(node.text)) identifiers.set(node.text, []);
+          identifiers.get(node.text).push(node);
+        }
+        ts.forEachChild(node, collect);
+      }
+      collect(file);
+    }
+    return (identifiers.get(declared.name.text) ?? []).filter(node => node !== declared.name && declaration(node) === declared);
+  }
+  // A const binding can still hold a mutable object. Trace a record only when
+  // its uses cannot change its properties or escape to code that could.
+  function unescapedConstant(node, readOnlyUse) {
     const declared = declaration(node);
     const initializer = constant(node);
     if (!initializer || declared.getSourceFile() !== file || !ts.isIdentifier(declared.name) ||
       ts.getCombinedModifierFlags(declared.parent.parent) & ts.ModifierFlags.Export) return;
-    let escaped = false;
-    function visit(node) {
-      if (escaped) return;
-      if (ts.isIdentifier(node) && node !== declared.name && node.text === declared.name.text && declaration(node) === declared) {
-        const parent = node.parent;
-        if (!ts.isSpreadAssignment(parent) && !(ts.isCallExpression(parent) &&
-          parent.arguments.includes(node) && screenshotMethods.includes(accessName(parent.expression)))) escaped = true;
-      }
-      ts.forEachChild(node, visit);
-    }
-    visit(file);
-    if (!escaped) return initializer;
+    if (references(declared).every(readOnlyUse)) return initializer;
   }
-  function fullPage(node, seen = new Set()) {
+  function optionUse(node) {
+    const parent = node.parent;
+    if (ts.isSpreadAssignment(parent)) return true;
+    if (!ts.isCallExpression(parent)) return false;
+    if (parent.arguments.includes(node) && screenshotMethods.includes(accessName(parent.expression))) return true;
+    if (parent.arguments[3] !== node) return false;
+    const helper = declaration(unwrap(parent.expression));
+    return helper?.name?.getText() === "captureViewport" &&
+      normalized(relative(root, helper.getSourceFile().fileName)) === sharedCapture;
+  }
+  const unknownOption = Symbol("unknown screenshot option");
+  const absentOption = Symbol("absent screenshot option");
+  function optionValue(node, seen = new Set()) {
     node = unwrap(node);
-    if (!node || seen.has(node)) return "unknown";
+    if (!node || seen.has(node)) return unknownOption;
     seen = new Set(seen).add(node);
-    if (!ts.isObjectLiteralExpression(node)) return fullPage(unescapedOptions(node), seen);
+    if (ts.isVoidExpression(node) || ts.isIdentifier(node) && node.text === "undefined" && !declaration(node)) return undefined;
+    return literal(node) ?? optionValue(constant(node), seen);
+  }
+  function screenshotOption(node, option, seen = new Set()) {
+    node = unwrap(node);
+    if (!node || seen.has(node)) return unknownOption;
+    seen = new Set(seen).add(node);
+    if (!ts.isObjectLiteralExpression(node)) return screenshotOption(unescapedConstant(node, optionUse), option, seen);
     for (const property of [...node.properties].reverse()) {
       if (ts.isSpreadAssignment(property)) {
-        const value = fullPage(property.expression, seen);
-        if (value !== "absent") return value;
+        const value = screenshotOption(property.expression, option, seen);
+        if (value !== absentOption) return value;
         continue;
       }
       const name = key(property.name);
-      if (name === undefined) return "unknown";
-      if (name !== "fullPage") continue;
-      if (ts.isPropertyAssignment(property)) return literal(property.initializer);
+      if (name === undefined) return unknownOption;
+      if (name !== option) continue;
+      if (ts.isPropertyAssignment(property)) return optionValue(property.initializer);
       if (ts.isShorthandPropertyAssignment(property)) {
         const declared = checker.getShorthandAssignmentValueSymbol(property)?.valueDeclaration;
         return declared && ts.isVariableDeclaration(declared) && declared.parent.flags & ts.NodeFlags.Const
-          ? literal(declared.initializer) : "unknown";
+          ? optionValue(declared.initializer) : unknownOption;
       }
-      return "unknown";
+      return unknownOption;
     }
-    return "absent";
+    return absentOption;
+  }
+  function writeTarget(node) {
+    // An assignment target can also sit inside an assignment pattern.
+    for (let target = node, use = target.parent; use; target = use, use = target.parent) {
+      if (ts.isDeleteExpression(use) || ts.isPostfixUnaryExpression(use) ||
+        ts.isPrefixUnaryExpression(use) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(use.operator)) return true;
+      if (ts.isBinaryExpression(use) && use.left === target &&
+        use.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+        use.operatorToken.kind <= ts.SyntaxKind.LastAssignment) return true;
+      if ((ts.isForInStatement(use) || ts.isForOfStatement(use)) && use.initializer === target) return true;
+      if (!(ts.isPropertyAccessExpression(use) || ts.isElementAccessExpression(use) ||
+        ts.isParenthesizedExpression(use) || ts.isObjectLiteralExpression(use) ||
+        ts.isArrayLiteralExpression(use) || ts.isPropertyAssignment(use) ||
+        ts.isAsExpression(use) || ts.isNonNullExpression(use))) break;
+    }
+    return false;
+  }
+  function recordRead(reference) {
+    const parent = reference.parent;
+    if (ts.isVariableDeclaration(parent) && parent.initializer === reference) {
+      return ts.isObjectBindingPattern(parent.name) || ts.isArrayBindingPattern(parent.name);
+    }
+    return (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+      parent.expression === reference && !writeTarget(parent) &&
+      !(ts.isCallExpression(parent.parent) && parent.parent.expression === parent);
+  }
+  function recordValue(node, name, seen = new Set()) {
+    node = unwrap(node);
+    if (!node || name === undefined || seen.has(node)) return;
+    seen = new Set(seen).add(node);
+    if (ts.isArrayLiteralExpression(node)) {
+      const index = Number(name);
+      const items = node.elements.slice(0, index + 1);
+      if (String(index) === name && Number.isInteger(index) && index >= 0 &&
+        !items.some(ts.isSpreadElement)) return items[index];
+    }
+    if (ts.isObjectLiteralExpression(node)) {
+      for (const property of [...node.properties].reverse()) {
+        if (ts.isSpreadAssignment(property) || key(property.name) === undefined) return;
+        if (key(property.name) !== name) continue;
+        if (ts.isPropertyAssignment(property)) return property.initializer;
+        if (ts.isShorthandPropertyAssignment(property)) {
+          const value = checker.getShorthandAssignmentValueSymbol(property)?.valueDeclaration;
+          if (value && ts.isVariableDeclaration(value) && value.parent.flags & ts.NodeFlags.Const) return value.initializer;
+        }
+        return;
+      }
+      return;
+    }
+    return recordValue(unescapedConstant(node, recordRead), name, seen);
+  }
+  function bindingKey(binding) {
+    return ts.isArrayBindingPattern(binding.parent)
+      ? String(binding.parent.elements.indexOf(binding))
+      : key(binding.propertyName ?? binding.name);
+  }
+  function bindingSource(binding, argumentsByParameter = new Map()) {
+    const container = binding.parent.parent;
+    if (argumentsByParameter.has(container)) return argumentsByParameter.get(container);
+    if (ts.isBindingElement(container)) return bindingValue(container, argumentsByParameter);
+    if (ts.isVariableDeclaration(container) && container.parent.flags & ts.NodeFlags.Const) return container.initializer;
+  }
+  function bindingValue(binding, argumentsByParameter) {
+    if (!binding.dotDotDotToken && !binding.initializer) {
+      return recordValue(bindingSource(binding, argumentsByParameter), bindingKey(binding));
+    }
+  }
+  function referenceValue(node, declared, argumentsByParameter) {
+    if (declared && ts.isBindingElement(declared)) return bindingValue(declared, argumentsByParameter);
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      return recordValue(node.expression, accessName(node));
+    }
+    return constant(node);
   }
   function hasType(node, names) {
     const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
@@ -852,14 +996,28 @@ function inspect(file, path, checker, bound) {
     seen = new Set(seen).add(node);
     const declared = declaration(node);
     const next = value => proven(value, names, seen, argumentsByParameter);
+    if (declared && (ts.isParameter(declared) || ts.isBindingElement(declared)) &&
+      ts.isIdentifier(declared.name) && declared.getSourceFile() === file && references(declared).some(writeTarget)) return false;
     if (argumentsByParameter.has(declared)) return next(argumentsByParameter.get(declared));
     if (ts.isConditionalExpression(node)) return next(node.whenTrue) && next(node.whenFalse);
-    if (declared && ts.isVariableDeclaration(declared) && declared.initializer && declared.parent.flags & ts.NodeFlags.Const) {
-      return next(declared.initializer);
+    const value = referenceValue(node, declared, argumentsByParameter);
+    if (value) return next(value);
+    if (declared && ts.isBindingElement(declared)) {
+      const parameter = declared.parent.parent;
+      const callback = parameter.parent;
+      if (ts.isParameter(parameter)) {
+        const args = suppliedArguments(parameter);
+        if (args.length) return args.every(arg => next(bindingValue(declared, new Map([[parameter, arg]]))));
+        if (ts.isCallExpression(callback.parent) && fromPlaywright(callTarget(callback.parent))) return hasType(node, names);
+      }
+      return false;
     }
-    if (declared && (ts.isPropertyAssignment(declared) || ts.isPropertyDeclaration(declared)) && declared.initializer) {
-      return next(declared.initializer);
+    if (declared && ts.isParameter(declared)) {
+      const args = suppliedArguments(declared);
+      if (args.length) return args.every(arg => next(arg ?? declared.initializer));
     }
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+      !fromPlaywright(declared)) return false;
     if (ts.isCallExpression(node) && !fromPlaywright(callTarget(node))) {
       const values = returns(node, (value, bindings) =>
         proven(value, names, seen, new Map([...argumentsByParameter, ...bindings])));
@@ -885,7 +1043,7 @@ function inspect(file, path, checker, bound) {
     seen = new Set(seen).add(node);
     const declared = declaration(node);
     if (argumentsByParameter.has(declared)) return assertionTargets(argumentsByParameter.get(declared), seen, argumentsByParameter);
-    const initializer = constant(node);
+    const initializer = referenceValue(node, declared, argumentsByParameter);
     if (initializer) return assertionTargets(initializer, seen, argumentsByParameter);
     if (ts.isConditionalExpression(node)) {
       return [node.whenTrue, node.whenFalse].flatMap(value => assertionTargets(value, seen, argumentsByParameter));
@@ -922,55 +1080,78 @@ function inspect(file, path, checker, bound) {
     const snapshotName = firstType && (Boolean(firstType.flags & ts.TypeFlags.StringLike) ||
       checker.isArrayType(firstType) || checker.isTupleType(firstType));
     const options = name === "toHaveScreenshot" && snapshotName ? second : first;
-    const measurementOrFailure = marker && Object.hasOwn(nonDesignCaptures[path] ?? {}, marker);
+    const isDiagnostic = marker && Object.hasOwn(nonDesignCaptures[path] ?? {}, marker);
+    const clip = screenshotOption(options, "clip");
+    const uncropped = clip === absentOption || clip === undefined;
     if (marker && Object.hasOwn(allowed, marker) && !seenSites.has(marker) && call &&
-      (measurementOrFailure || name && hasOrigin(pageTypes) && fullPage(options) === true)) {
+      (isDiagnostic || name && hasOrigin(pageTypes) && uncropped && screenshotOption(options, "fullPage") === true)) {
       seenSites.add(marker);
       return;
     }
     report(node, "Use captureViewport, or prove this is a named document or diagnostic capture.");
   }
-  function mayBeScreenshot(receiver) {
+  const typeParts = type => type.isUnion() ? type.types : [type];
+  const primitiveFlags = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BigIntLike |
+    ts.TypeFlags.BooleanLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void;
+  function methodProperties(receiver, name) {
+    const type = checker.getTypeAtLocation(receiver);
+    return typeParts(type).map(part => checker.getPropertyOfType(part, name));
+  }
+  function isDataProperty(property, receiver) {
+    return property && typeParts(checker.getTypeOfSymbolAtLocation(property, receiver))
+      .every(part => part.flags & primitiveFlags);
+  }
+  function isDataField(receiver, name) {
     if (!receiver) return false;
-    const type = checker.getTypeAtLocation(unwrap(receiver));
-    return screenshotMethods.some(name => checker.getPropertyOfType(type, name) ||
-      (type.isUnion() && type.types.some(part => checker.getPropertyOfType(part, name))));
+    if (methodProperties(receiver, name).every(property => isDataProperty(property, receiver))) return true;
+    const records = ts.isParameter(receiver) ? suppliedArguments(receiver) : [receiver];
+    return records.length > 0 && records.every(record => {
+      const value = unwrap(recordValue(record, name));
+      return value && (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value) ||
+        typeParts(checker.getTypeAtLocation(value)).every(part => part.flags & primitiveFlags));
+    });
+  }
+  function mayBeScreenshot(receiver, seen = new Set()) {
+    receiver = unwrap(receiver);
+    if (!receiver || seen.has(receiver)) return false;
+    seen = new Set(seen).add(receiver);
+    const type = checker.getTypeAtLocation(receiver);
+    if (screenshotMethods.some(name => typeParts(type).some(part => {
+      const property = checker.getPropertyOfType(part, name);
+      return property && !isDataProperty(property, receiver);
+    }))) return true;
+    const declared = ts.isParameter(receiver) ? receiver : declaration(receiver);
+    if (declared && ts.isParameter(declared) &&
+      (!declared.type || type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))) {
+      return suppliedArguments(declared).some(arg => mayBeScreenshot(arg, seen));
+    }
+    if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) {
+      return mayBeScreenshot(referenceValue(receiver, declared), seen);
+    }
+    return false;
   }
   function check(node, receiver, name, call) {
-    if (screenshotMethods.includes(name) || name === undefined && mayBeScreenshot(receiver)) {
+    receiver = unwrap(receiver);
+    if (screenshotMethods.includes(name) && !isDataField(receiver, name) ||
+      name === undefined && mayBeScreenshot(receiver)) {
       access(node, receiver, name, call);
     }
   }
-  const accessName = node => ts.isPropertyAccessExpression(node) ? node.name.text
-    : ts.isElementAccessExpression(node) ? literal(node.argumentExpression) : undefined;
+  function reflectObject(node, seen = new Set()) {
+    node = unwrap(node);
+    if (!node || seen.has(node)) return false;
+    const declared = declaration(node);
+    if (declared?.getSourceFile().isDeclarationFile && declared.name?.getText() === "Reflect") return true;
+    return reflectObject(referenceValue(node, declared), new Set(seen).add(node));
+  }
   function reflectGet(node, seen = new Set()) {
     node = unwrap(node);
     if (!node || seen.has(node)) return false;
-    if (accessName(node) === "get") {
-      const receiver = node.expression;
-      return ts.isIdentifier(receiver) && receiver.text === "Reflect" ||
-        accessName(receiver) === "Reflect" && receiver.expression.getText() === "globalThis";
-    }
-    return reflectGet(constant(node), new Set(seen).add(node));
-  }
-  function bindingCanBeMethod(name) {
-    const type = checker.getTypeAtLocation(name);
-    if (type.getCallSignatures().length) return true;
-    if (!ts.isIdentifier(name)) return false;
-    const binding = declaration(name);
-    let called = false;
-    function visit(node) {
-      if (called) return;
-      if (ts.isCallExpression(node)) {
-        const expression = unwrap(node.expression);
-        const receiver = ["apply", "bind", "call"].includes(accessName(expression))
-          ? unwrap(expression.expression) : expression;
-        called = ts.isIdentifier(receiver) && receiver.text === name.text && declaration(receiver) === binding;
-      }
-      ts.forEachChild(node, visit);
-    }
-    visit(file);
-    return called;
+    if (accessName(node) === "get" && reflectObject(node.expression)) return true;
+    const declared = declaration(node);
+    if (declared && ts.isBindingElement(declared) && bindingKey(declared) === "get" &&
+      reflectObject(bindingSource(declared))) return true;
+    return reflectGet(referenceValue(node, declared), new Set(seen).add(node));
   }
   function visit(node) {
     if (path === sharedCapture && ts.isFunctionDeclaration(node) && node.name?.text === "captureViewport") return;
@@ -982,8 +1163,10 @@ function inspect(file, path, checker, bound) {
     if (ts.isObjectBindingPattern(node)) {
       for (const property of node.elements) {
         const name = key(property.propertyName ?? property.name);
-        const receiver = node.parent.initializer;
-        if (!property.dotDotDotToken && (receiver || screenshotMethods.includes(name) && bindingCanBeMethod(property.name))) {
+        const container = node.parent;
+        const receiver = ts.isParameter(container) ? container
+          : ts.isBindingElement(container) ? bindingValue(container) ?? container : container.initializer;
+        if (!property.dotDotDotToken && receiver) {
           check(property, receiver, name);
         }
       }
@@ -994,8 +1177,16 @@ function inspect(file, path, checker, bound) {
         if (!ts.isSpreadAssignment(property)) check(property, node.right, key(property.name));
       }
     }
-    if (ts.isCallExpression(node) && node.arguments[0] && reflectGet(node.expression)) {
-      check(node, node.arguments[0], literal(node.arguments[1]));
+    if (ts.isCallExpression(node) && node.arguments.length) {
+      const expression = unwrap(node.expression);
+      const invocation = accessName(expression);
+      if (reflectGet(expression)) {
+        check(node, node.arguments[0], literal(node.arguments[1]));
+      } else if (["apply", "bind", "call"].includes(invocation) && reflectGet(expression.expression)) {
+        const args = invocation === "apply" ? unwrap(node.arguments[1]) : undefined;
+        const [receiver, key] = args && ts.isArrayLiteralExpression(args) ? args.elements : node.arguments.slice(1);
+        if (receiver) check(node, receiver, literal(key));
+      }
     }
     ts.forEachChild(node, visit);
   }
@@ -1019,15 +1210,19 @@ function screenshotFindings(sources, {
     roots.map(path => normalized(resolve(root, path))),
   );
   const checker = program.getTypeChecker();
+  const files = program.getSourceFiles().filter(file => {
+    const path = normalized(relative(root, file.fileName));
+    return !path.startsWith("../") && !file.isDeclarationFile && !externalPath.test(path) &&
+      (!repository || sources.has(path));
+  });
+  const suppliedArguments = argumentLookup(files, checker);
   const findings = [];
   const scanned = new Set();
-  for (const file of program.getSourceFiles()) {
+  for (const file of files) {
     const path = normalized(relative(root, file.fileName));
-    if (path.startsWith("../") || file.isDeclarationFile || externalPath.test(path)) continue;
-    if (!sources.has(path) && repository) continue;
     assert.equal(file.parseDiagnostics.length, 0, `Cannot inspect screenshots in ${path}: invalid syntax`);
     scanned.add(path);
-    findings.push(...inspect(file, path, checker, bound[path]));
+    findings.push(...inspect(file, path, checker, bound[path], suppliedArguments));
   }
   for (const path of [...Object.keys(bound), ...Object.keys(documentCaptures), ...Object.keys(nonDesignCaptures)]) {
     if ((repository || sources.has(path)) && !scanned.has(path)) findings.push(`${path} is missing from the screenshot scan.`);
@@ -1119,6 +1314,99 @@ const makeFake = (): Locator => page as unknown as Locator; await makeFake().scr
   [3, 4, 5, 6, 7, 8, 10, 12, 14, 20]);
 });
 
+test("viewport capture guard follows reflected methods and computed parameter bindings", () => {
+  rejectedLines(`declare const dynamic: string;
+const api = globalThis.Reflect;
+const { get: readProperty } = api;
+await readProperty(page, "screenshot").call(page);
+function typed({ [dynamic]: shoot }: Page) { return shoot(); }
+function inferred({ [dynamic]: shoot }) { return shoot(); }
+await inferred(page);
+function lookup(tab) { return tab[dynamic](); }
+await lookup(page);
+const { get } = Reflect;
+await get(panel, "screenshot").call(panel);
+function text({ [dynamic]: field }: Record<string, string>) { return field; }
+function element({ screenshot }: Locator) { return screenshot.call(panel); }
+await element(panel);`, [4, 5, 6, 8]);
+});
+
+test("viewport capture guard proves element origins through immutable bindings and properties", () => {
+  rejectedLines(`const [notAnElement] = [page as unknown as Locator];
+await notAnElement.screenshot();
+await expect(notAnElement).toHaveScreenshot();
+const { child: anotherPage } = { child: page as unknown as Locator };
+await anotherPage.screenshot();
+const changed = { subject: panel };
+changed.subject = page as unknown as Locator;
+await changed.subject.screenshot();
+await expect(changed.subject).toHaveScreenshot();
+const aliased = { subject: panel };
+const writable = aliased;
+writable.subject = page as unknown as Locator;
+await aliased.subject.screenshot();
+const values = [panel] as const;
+const [element] = values;
+const { child: real } = { child: element };
+const record = { subject: real };
+await record.subject.screenshot();
+await expect(real).toHaveScreenshot();
+const match = { assertion: expect(real) };
+const { assertion } = match;
+await assertion.toHaveScreenshot();`, [2, 3, 5, 8, 9, 13]);
+});
+
+test("viewport capture guard traces parameters that are cast or reassigned to a Page", () => {
+  rejectedLines(`function shoot(subject: Locator) { return subject.screenshot(); }
+await shoot(page as unknown as Locator);
+function match({ subject }: { subject: Locator }) { return expect(subject).toHaveScreenshot(); }
+await match({ subject: page as unknown as Locator });
+function reassigned(subject: Locator) {
+  subject = page as unknown as Locator;
+  return expect(subject).toHaveScreenshot();
+}
+await reassigned(panel);
+function valid(subject: Locator) { return subject.screenshot(); }
+await valid(panel);
+function validMatch({ subject }: { subject: Locator }) { return expect(subject).toHaveScreenshot(); }
+await validMatch({ subject: panel });`, [1, 3, 7]);
+});
+
+test("viewport capture guard traces browser arguments and Reflect aliases across modules", () => {
+  const helper = "tests/helpers/indirect-screenshot.mjs";
+  const reader = "tests/helpers/reflection.mjs";
+  const sources = new Map([
+    [captureFixture, `${capturePrelude}
+import { probe as check } from "../helpers/indirect-screenshot.mjs";
+import { read } from "../helpers/reflection.mjs";
+declare const key: string;
+await check(page, key);
+await read(page, "screenshot").call(page);
+await read(panel, "screenshot").call(panel);`],
+    [helper, "export function probe(tab, key) { return tab[key](); }"],
+    [reader, "export const { get: read } = Reflect;"],
+  ]);
+  assert.deepEqual(screenshotFindings(sources).map(finding => finding.split(":").slice(0, 2).join(":")),
+    [`${helper}:1`, `${captureFixture}:7`]);
+});
+
+test("viewport capture guard ignores non-callable screenshot fields", () => {
+  const source = `const artifact = { screenshot: "frame.png", toHaveScreenshot: 3 };
+declare function write(value: unknown): void;
+write(artifact.screenshot);
+write(artifact["screenshot"]);
+write(Reflect.get(artifact, "screenshot"));
+const { toHaveScreenshot } = artifact; write(toHaveScreenshot);
+write(Reflect.get(page, "screenshot"));
+const shot = page.screenshot;
+declare const ambiguous: { screenshot: string | (() => void) };
+write(ambiguous.screenshot);`;
+  rejectedLines(source, [7, 8, 10]);
+  assert.deepEqual(screenshotFindings(new Map([[captureFixture, `${capturePrelude}\n${source}`]]), {
+    bound: { [captureFixture]: { count: 3 } },
+  }), []);
+});
+
 test("viewport capture guard allows a full-page frame only where the document is the subject", () => {
   rejectedLines(`const documentOptions = { fullPage: true, scale: "css" } as const;
 await page.screenshot({ fullPage: true });
@@ -1133,7 +1421,7 @@ await page.screenshot({ ...documentOptions, fullPage: false });`, [2, 3, 4]);
     "{ fullPage: fullPage }",
     "{ fullPage: true as const }",
     "{ ...documentOptions }",
-    "{ ...unknown, [property]: true }",
+    "{ ...unknown, [property]: true, clip: undefined }",
   ];
   const invalid = [
     "{ fullPage: true, [property]: false }",
@@ -1159,6 +1447,33 @@ declare const untyped: any;`;
   assert.equal(rawViewportCaptures(`await /* capture: incomplete-invitation */ expect(page).toHaveScreenshot({ fullPage: false }, { fullPage: true });`, path).length, 2);
   assert.equal(rawViewportCaptures(`const changed = { fullPage: true }; changed.fullPage = false;
   ${named("page", "{ ...changed }")}`, path).length, 2);
+});
+
+test("viewport capture guard requires uncropped document evidence and routing measurements", () => {
+  const crop = "clip: { x: 0, y: 0, width: 2, height: 2 }";
+  const prelude = `const cropped = { fullPage: true, ${crop} };
+declare const unknown: Record<string, unknown>, property: string;`;
+  const operation = "tests/e2e/operations-screenshots.fixture.ts";
+  const sites = [
+    ["tests/e2e/public-site.spec.ts", "incomplete-invitation"],
+    [operation, "operations-list"],
+    [operation, "routing-pixel-reference"],
+    [operation, "routing-editor-pixels"],
+  ];
+  const named = (site, options) => `await /* capture: ${site} */ page.screenshot(${options});`;
+  for (const [path, site] of sites) {
+    const otherSites = sites.filter(([file, name]) => file === path && name !== site)
+      .map(([, name]) => named(name, "{ fullPage: true }")).join("\n");
+    for (const args of [
+      `{ fullPage: true, ${crop} }`, "{ ...cropped }", "{ ...unknown, fullPage: true }",
+      "{ fullPage: true, [property]: undefined }", "{ fullPage: false }",
+    ]) {
+      assert.equal(rawViewportCaptures(`${prelude}\n${otherSites}\n${named(site, args)}`, path).length, 2, `${site} ${args}`);
+    }
+    for (const args of ["{ fullPage: true }", "{ ...cropped, clip: undefined }"]) {
+      assert.deepEqual(rawViewportCaptures(`${prelude}\n${otherSites}\n${named(site, args)}`, path), [], `${site} ${args}`);
+    }
+  }
 });
 
 test("viewport capture guard follows a re-export to an unchecked JS helper", () => {

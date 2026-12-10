@@ -2755,6 +2755,17 @@ test("Successful owner, administrator and platform fixture shards retain every n
     ].map(name => `output/playwright/journey-captures/${name}`));
     const ownerViewports = [...viewports, "tablet-820"];
     const allPaths = journeyCapturePaths(locale);
+    for (const project of viewports) {
+      for (const theme of ["light", "dark"]) {
+        const caseInfo = { project, file: "operations-screenshots.fixture.ts",
+          title: `Owner captures client-routing in ${theme}` };
+        const controls = `output/playwright/journey-captures/client-routing-client-controls-${project}-${theme}-${locale}.png`;
+        const paths = journeyCapturePaths(locale, "tenant-owner", [caseInfo]);
+        assert(paths.includes(controls), controls);
+        assert(paths.includes(`output/playwright/journey-captures/client-routing-edit-${project}-${theme}-${locale}.png`));
+        assert(!journeyCapturePaths(locale, "tenant-owner", [{ ...caseInfo, title: "Another journey" }]).includes(controls));
+      }
+    }
     assert.deepEqual(ownerViewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
     assert.equal(new Set(allPaths).size, allPaths.length);
     const platformPaths = ["platform-console", "platform-stale-write", "platform-meta-routing"].flatMap(screen =>
@@ -2787,7 +2798,8 @@ test("Successful owner, administrator and platform fixture shards retain every n
       assert.equal(complete.status, 0, complete.stderr);
       assert.equal(await readFile(output, "utf8"), `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`);
 
-      const missing = shard === "desktop" ? responsiveShellPaths[0] : paths[0];
+      const missing = shard === "desktop" ? responsiveShellPaths[0] :
+        shard === "mobile-390" ? `output/playwright/journey-captures/client-routing-client-controls-mobile-390-dark-${locale}.png` : paths[0];
       await rename(join(directory, missing), join(directory, missing.replace(/\.png$/u, "-renamed.png")));
       await rm(output);
       const partial = runWorkflowScript(workflow.run, env, directory);
