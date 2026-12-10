@@ -125,9 +125,18 @@ case "$1 $2" in
   'api repos/fixture/deploy-record/actions/runs/17/attempts/2')
     cat run.json
     ;;
+  'api repos/fixture/deploy-record/actions/runs/18/attempts/1')
+    cat newer-run.json
+    ;;
   'api --method')
     case "$3 $6" in
       'GET repos/fixture/deploy-record/deployments')
+        # Complete the newer workflow while the older one is waiting at its lookup.
+        if [[ -v OVERLAP_NEWER_RECEIPT && "$GITHUB_RUN_ID" == 32 ]]; then
+          DEV_RECEIPT_ID='${commit}-18-1' DEV_RECEIPT="$OVERLAP_NEWER_RECEIPT" \
+            GITHUB_RUN_ID=33 GITHUB_STEP_SUMMARY=newer-summary \
+            "$BASH" --noprofile --norc -euo pipefail receipt.sh
+        fi
         jq -cs 'reverse | map([{id, payload}]) | if length == 0 then [[]] else . end' deployments.jsonl
         ;;
       'POST -')
@@ -137,9 +146,17 @@ case "$1 $2" in
             jq -c --argjson id "$id" '. + {id: $id}' >> deployments.jsonl
             printf '{"id":%s,"sha":"%s"}\n' "$id" '${commit}'
             ;;
-          'repos/fixture/deploy-record/deployments/41/statuses'|'repos/fixture/deploy-record/deployments/42/statuses')
+          'repos/fixture/deploy-record/deployments/'*/statuses)
             id=$(basename "$(dirname "$4")")
             cat > "status-$id.json"
+            if jq -e '.state == "success" and .auto_inactive' "status-$id.json" >/dev/null; then
+              for previous in status-*.json; do
+                IFS=- read -r _ previous_id <<< "$(basename "$previous" .json)"
+                if ((previous_id < id)) && jq -e '.state == "success"' "$previous" >/dev/null; then
+                  printf '%s\n' '{"state":"inactive"}' > "$previous"
+                fi
+              done
+            fi
             ;;
           *) exit 2 ;;
         esac
@@ -148,9 +165,13 @@ case "$1 $2" in
     esac
     ;;
   'api --paginate')
-    [[ "$4" =~ ^repos/fixture/deploy-record/deployments/(41|42)/statuses$ ]]
+    [[ "$4" =~ ^repos/fixture/deploy-record/deployments/(41|42|43)/statuses$ ]]
     id=$(basename "$(dirname "$4")")
-    jq -cs '[.]' "status-$id.json"
+    if [[ -f "status-$id.json" ]]; then
+      jq -cs '[.]' "status-$id.json"
+    else
+      echo '[[]]'
+    fi
     ;;
   'run list') echo 123 ;;
   'run view') echo 1 ;;
@@ -277,21 +298,31 @@ esac
           assert.match(conflict.stderr, /conflicting dev deployment receipt/u);
           assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
           if (healthy) {
-            for (const [label, outcome] of [["missing", undefined], ["unknown", "UNRECOGNIZED"]]) {
+            const invalidPayloads = [
+              ["missing outcome", { result: undefined }, /invalid stored dev deployment receipt outcome/u],
+              ["unknown outcome", { result: "UNRECOGNIZED" }, /invalid stored dev deployment receipt outcome/u],
+              ["wrong run", { result: "ROLLED_BACK", run: 18 }, /invalid stored dev deployment receipt/u],
+              ["wrong attempt", { result: "ROLLED_BACK", attempt: 1 }, /invalid stored dev deployment receipt/u],
+              ["invalid digest", { result: "ROLLED_BACK", images: ["invalid"] }, /invalid stored dev deployment receipt/u],
+            ];
+            for (const [label, changes, diagnostic] of invalidPayloads) {
               for (const hasExactReceipt of [false, true]) {
                 const suffix = hasExactReceipt ? " alongside an exact replay" : " before creating a deployment";
-                await scenario.test(`rejects a ${label} stored outcome${suffix}`, async () => {
-                  const invalid = { id: 40, payload: { ...original.payload, result: outcome } };
+                await scenario.test(`rejects stored receipt with ${label}${suffix}`, async () => {
+                  const invalid = { id: 40, payload: { ...original.payload, ...changes } };
                   const rows = hasExactReceipt ? [{ ...invalid, payload: JSON.stringify(invalid.payload) }, original] : [invalid];
                   const history = rows.map(row => JSON.stringify(row)).join("\n") + "\n";
-                  await Promise.all([writeFile(deployments, history), writeFile(ghCalls, ""), writeFile(summary, "")]);
+                  await Promise.all([
+                    writeFile(deployments, history), writeFile(ghCalls, ""), writeFile(summary, ""),
+                    writeFile(firstStatus, JSON.stringify(originalStatus)),
+                  ]);
                   const refusal = spawnSync(bash, args, runOptions);
                   assert.ifError(refusal.error);
                   const calls = await readFile(ghCalls, "utf8");
                   assert.match(calls, /--method GET .*\/deployments/u);
                   assert.doesNotMatch(calls, /--method POST/u);
                   assert.ok(refusal.status > 0, refusal.stderr);
-                  assert.match(refusal.stderr, /invalid stored dev deployment receipt outcome/u);
+                  assert.match(refusal.stderr, diagnostic);
                   assert.equal(await readFile(deployments, "utf8"), history);
                   assert.equal(await readFile(summary, "utf8"), "");
                 });
@@ -324,6 +355,47 @@ esac
               }
               assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
             });
+            const newer = { ...deployed, run: 18, attempt: 1 };
+            const newerOptions = {
+              ...runOptions,
+              env: { ...runOptions.env, DEV_RECEIPT_ID: `${commit}-18-1`, DEV_RECEIPT: JSON.stringify(newer), GITHUB_RUN_ID: "33" },
+            };
+            for (const overlap of [false, true]) {
+              const order = overlap ? "with overlapping receipt workflows" : "after the newer receipt is recorded";
+              await scenario.test(`preserves the newer success ${order}`, async () => {
+                const historicalStatus = join(directory, "status-43.json");
+                await Promise.all([
+                  writeFile(deployments, JSON.stringify(original) + "\n"),
+                  writeFile(firstStatus, JSON.stringify(originalStatus)), writeFile(secondStatus, ""),
+                  writeFile(historicalStatus, ""), writeFile(ghCalls, ""),
+                  writeFile(join(directory, "newer-run.json"), JSON.stringify({ ...greenRun, id: 18, run_attempt: 1 })),
+                ]);
+                if (!overlap) {
+                  const latest = spawnSync(bash, args, newerOptions);
+                  assert.ifError(latest.error);
+                  assert.equal(latest.status, 0, latest.stderr);
+                }
+                const historical = spawnSync(bash, args, {
+                  ...runOptions,
+                  env: {
+                    ...runOptions.env, DEV_RECEIPT: JSON.stringify(deployed), GITHUB_RUN_ID: "32",
+                    ...(overlap && { OVERLAP_NEWER_RECEIPT: JSON.stringify(newer) }),
+                  },
+                });
+                assert.ifError(historical.error);
+                assert.equal(historical.status, 0, historical.stderr);
+                assert.equal(JSON.parse(await readFile(secondStatus, "utf8")).state, "success", "The newer success must stay active");
+                assert.deepEqual(JSON.parse(await readFile(historicalStatus, "utf8")), {
+                  state: "success", description: "DEPLOYED",
+                  log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/32", auto_inactive: false,
+                });
+                const rows = (await readFile(deployments, "utf8")).trimEnd().split("\n").map(row => JSON.parse(row));
+                assert.deepEqual(rows.map(({ id, payload }) => [id, payload.receipt_id, payload.result]), [
+                  [41, `${commit}-17-2`, "ROLLED_BACK"], [42, `${commit}-18-1`, "DEPLOYED"], [43, `${commit}-17-2`, "DEPLOYED"],
+                ]);
+                assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
+              });
+            }
           }
           return;
         }
