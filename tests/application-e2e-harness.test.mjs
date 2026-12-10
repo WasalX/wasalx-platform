@@ -338,6 +338,62 @@ test("browser suites never automatically repeat an unclassified failure", () => 
 
 
 
+// Module loaders in tests/helpers must name their module with a plain string, which
+// may be followed by an options object such as import attributes (#1486). Loaders are
+// import(), require(), require.resolve(), import.meta.resolve() and createRequire()
+// results, called inline or through the name they are assigned to.
+function loaderCallsWithoutPlainNames(source) {
+  const plain = /^\s*(?:"[^"\\\n]*"|'[^'\\\n]*')\s*(?:,\s*\{[^()]*\}\s*)?,?\s*\)/u;
+  const loaders = [String.raw`\bimport`, String.raw`\brequire(?:\.resolve)?`, String.raw`\bimport\.meta\.resolve`];
+  for (const [, name] of source.matchAll(/\b(?:const|let|var)\s+([A-Za-z_][\w]*)\s*=\s*createRequire\s*\(/gu)) {
+    loaders.push(String.raw`\b${name}(?:\.resolve)?`);
+  }
+  const offending = [];
+  for (const call of source.matchAll(new RegExp(String.raw`(?:${loaders.join("|")})\s*\(`, "gu"))) {
+    if (!plain.test(source.slice(call.index + call[0].length))) offending.push(call[0]);
+  }
+  for (const call of source.matchAll(/\bcreateRequire\s*\(/gu)) {
+    let depth = 1;
+    let at = call.index + call[0].length;
+    for (; depth && at < source.length; at += 1) {
+      depth += source[at] === "(" ? 1 : source[at] === ")" ? -1 : 0;
+    }
+    const next = /^\s*(?:\.resolve\s*)?\(/u.exec(source.slice(at));
+    if (next && !plain.test(source.slice(at + next[0].length))) offending.push(`createRequire(…)${next[0].trim()}`);
+  }
+  return offending;
+}
+
+test("helper module loaders must name a plain string", () => {
+  for (const source of [
+    "await Promise.resolve(value);",
+    "deferred.resolve(true); resolve(true);",
+    'const out = path.resolve(dir, "out");',
+    'const data = await import("./data.json", { with: { type: "json" } });',
+    '/** @param {import("@playwright/test").Page} page */',
+    'require("undici"); require.resolve("wrangler/package.json");',
+    'import.meta.resolve("axe-core");',
+    'createRequire(import.meta.url)("undici");',
+    'createRequire(createRequire(require.resolve("wrangler/package.json")).resolve(\n  "miniflare",\n)).resolve("undici");',
+    'const load = createRequire(import.meta.url); load("undici"); load.resolve("undici");',
+  ]) {
+    assert.deepEqual(loaderCallsWithoutPlainNames(source), [], source);
+  }
+  for (const [source, call] of [
+    ['await import(["@axe", "core/playwright"].join("-"));', "import("],
+    ["await import(`@axe-core/${name}`);", "import("],
+    ['require("@axe-core/" + name);', "require("],
+    ["require.resolve(name);", "require.resolve("],
+    ["import.meta.resolve(name);", "import.meta.resolve("],
+    ["createRequire(import.meta.url)(name);", "createRequire(…)("],
+    ["createRequire(import.meta.url).resolve(name);", "createRequire(…).resolve("],
+    ["const load = createRequire(import.meta.url); load(name);", "load("],
+    ["const load = createRequire(import.meta.url); load.resolve(name);", "load.resolve("],
+  ]) {
+    assert.deepEqual(loaderCallsWithoutPlainNames(source), [call], source);
+  }
+});
+
 test("application E2E harness is role-complete, bounded, fixture-only, and artifact-safe", async () => {
   const [config, runner, spec, arabicSpec, axeHelper, readinessHelper, layout, app] = await Promise.all([
     read("playwright.application.config.ts"),
@@ -371,13 +427,15 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
     assert.match(suite, /await expectAxeClean\(page\)/u);
   }
   // Scope (#1486): this guard stops accidental or plain weakening of the axe helpers,
-  // statically here and at runtime in expectAxeClean, which fails unless axe ran Label
-  // in Name and a rule from each WCAG tag. Statically, expectAxeClean is pinned word
-  // for word; axeOnReady's body is pinned and adds only the caller's selectors, of
-  // which expectAxeClean passes none; AxeBuilder, the axe packages and axeOnReady
-  // appear in tests/helpers only where expected; and every import(), require() and
-  // .resolve() there names a plain string. Deliberate subversion inside tests/helpers
-  // is a review matter once #1513 makes ci-gate count tests/helpers as test paths.
+  // statically here and at runtime in expectAxeClean, which fails unless axe reports
+  // that it ran with exactly the product options (these tags and Label in Name
+  // enabled, so no withRules, disableRules or dropped option) and that Label in Name
+  // is in the results. Statically, expectAxeClean is pinned word for word;
+  // axeOnReady's body is pinned and adds only the caller's selectors, of which
+  // expectAxeClean passes none; AxeBuilder, the axe packages and axeOnReady appear in
+  // tests/helpers only where expected; and every module loader there names a plain
+  // string. Deliberate subversion inside tests/helpers is a review matter once #1513
+  // makes ci-gate count tests/helpers as test paths.
   const words = (source) => source.replace(/\s+/gu, " ").trim();
   assert.equal(
     words(axeHelper),
@@ -393,27 +451,31 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
           .options({ rules: { "label-content-name-mismatch": { enabled: true } } })
           .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
           .analyze();
-        // axe lists every rule it ran under one of these four results, so the audit
-        // must show Label in Name (enabled above) and a rule from each WCAG tag; a
-        // builder that loses the option, a tag or a rule fails here, by whatever route.
-        const ran = new Set(
+        // axe reports the options it ran with as toolOptions, so the audit fails here when
+        // its tags or rules changed by any route: withRules, disableRules, or a builder
+        // that drops options(). The tags are written out again so editing the array above
+        // cannot change this expectation too. Label in Name must also appear in the
+        // results, as proof that it ran.
+        expect(
+          result.toolOptions,
+          "axe must run with the product audit options",
+        ).toEqual({
+          runOnly: {
+            type: "tag",
+            values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
+          },
+          rules: { "label-content-name-mismatch": { enabled: true } },
+          reporter: "v1",
+        });
+        expect(
           [
             ...result.passes,
             ...result.violations,
             ...result.incomplete,
             ...result.inapplicable,
-          ].map(({ id }) => id),
-        );
-        expect(
-          [
-            "label-content-name-mismatch",
-            "button-name",
-            "color-contrast",
-            "autocomplete-valid",
-            "target-size",
-          ].filter((id) => !ran.has(id)),
-          "axe must run Label in Name and every WCAG A/AA tag",
-        ).toEqual([]);
+          ].some(({ id }) => id === "label-content-name-mismatch"),
+          "axe must run Label in Name",
+        ).toBe(true);
         expect(
           result.violations.map(({ id, impact, help, nodes }) => ({
             id,
@@ -465,13 +527,7 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
       if (count) axeReferences[`${name} ${kind}`] = count;
     }
     if (/\.(?:[cm]?js|ts)$/u.test(name)) {
-      for (const call of source.matchAll(/(?:\bimport|\brequire|\.resolve)\s*\(/gu)) {
-        assert.match(
-          source.slice(call.index + call[0].length),
-          /^\s*(?:\)|(?:"[^"\\\n]*"|'[^'\\\n]*')\s*,?\s*\))/u,
-          `${name}: ${call[0]} must name a plain string`,
-        );
-      }
+      assert.deepEqual(loaderCallsWithoutPlainNames(source), [], `${name}: module loaders must name a plain string`);
     }
   }
   assert.deepEqual(axeReferences, {
