@@ -17,6 +17,7 @@ test("deploy records only manifests admitted by the selected environment", async
   ]);
   const workflow = parse(source);
   assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
+  assert.equal(workflow["run-name"], "${{ inputs.dev_receipt_id && format('dev receipt {0}', inputs.dev_receipt_id) || github.workflow }}");
   const { environment, ref, dev_receipt: devReceipt, dev_receipt_id: receiptId } = workflow.on.workflow_dispatch.inputs;
   assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ["environment", "ref", "dev_receipt_id", "dev_receipt"]);
   assert.equal(environment.type, "choice");
@@ -127,7 +128,7 @@ case "$1 $2" in
   'api --method')
     case "$3 $6" in
       'GET repos/fixture/deploy-record/deployments')
-        jq -cs '[reverse | map({id, payload})]' deployments.jsonl
+        jq -cs 'reverse | map([{id, payload}]) | if length == 0 then [[]] else . end' deployments.jsonl
         ;;
       'POST -')
         case "$4" in
@@ -275,6 +276,28 @@ esac
           assert.ok(conflict.status > 0, conflict.stderr);
           assert.match(conflict.stderr, /conflicting dev deployment receipt/u);
           assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+          if (healthy) {
+            for (const [label, outcome] of [["missing", undefined], ["unknown", "UNRECOGNIZED"]]) {
+              for (const hasExactReceipt of [false, true]) {
+                const suffix = hasExactReceipt ? " alongside an exact replay" : " before creating a deployment";
+                await scenario.test(`rejects a ${label} stored outcome${suffix}`, async () => {
+                  const invalid = { id: 40, payload: { ...original.payload, result: outcome } };
+                  const rows = hasExactReceipt ? [{ ...invalid, payload: JSON.stringify(invalid.payload) }, original] : [invalid];
+                  const history = rows.map(row => JSON.stringify(row)).join("\n") + "\n";
+                  await Promise.all([writeFile(deployments, history), writeFile(ghCalls, ""), writeFile(summary, "")]);
+                  const refusal = spawnSync(bash, args, runOptions);
+                  assert.ifError(refusal.error);
+                  const calls = await readFile(ghCalls, "utf8");
+                  assert.match(calls, /--method GET .*\/deployments/u);
+                  assert.doesNotMatch(calls, /--method POST/u);
+                  assert.ok(refusal.status > 0, refusal.stderr);
+                  assert.match(refusal.stderr, /invalid stored dev deployment receipt outcome/u);
+                  assert.equal(await readFile(deployments, "utf8"), history);
+                  assert.equal(await readFile(summary, "utf8"), "");
+                });
+              }
+            }
+          }
           if (receipt.result === "ROLLED_BACK") {
             await scenario.test("records a later DEPLOYED result for the same CI attempt", async () => {
               const laterOptions = {
