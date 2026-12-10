@@ -933,6 +933,29 @@ test("each raised limit requires fresh observations in a dedicated measurement P
   });
 });
 
+test("a shared matrix raise needs fresh runs from a leg that supports the raised limit", async t => {
+  for (const label of ["ci.yml/application-e2e owner shards", "ci.yml/images other images", "branch-image.yml/publish other images"]) {
+    await t.test(label, () => {
+      const observations = (offset, seconds) => Array.from({ length: 5 }, (_, index) => ({
+        run: offset + index, job: offset * 10 + index, seconds,
+      }));
+      const oldSlow = observations(10, 230);
+      const freshFast = observations(20, 150);
+      const freshSlow = observations(30, 230);
+      const timing = (workload, samples) => ({ workload, observations: samples,
+        p95Seconds: nearestRankP95(samples.map(({ seconds }) => seconds)) });
+      const findings = slow => jobLimitFindings(new Map([[label, { minutes: 5,
+        ...combinedTiming([timing("slow", slow), timing("fast", freshFast)]),
+      }]]), new Map(), "2026-12-08", {
+        limits: new Map([[label, 4]]), deviations: new Map(), measurementOnly: true,
+        observedJobs: new Set(oldSlow.map(({ job }) => job)),
+      });
+      assert.match(findings(oldSlow).join("\n"), /fresh whole-job observations from at least five runs/u);
+      assert.deepEqual(findings(freshSlow), []);
+    });
+  }
+});
+
 async function checkCiJobTimeouts(t, read = readCiInput) {
   const workflowDir = ".github/workflows";
   const workflow = workflowDir + "/ci.yml";
@@ -1422,6 +1445,25 @@ test("the job timeout guard rejects a recent Unit leg without observations", asy
   await assert.rejects(() => checkCiJobTimeouts(undefined, fixture), /checks recent Unit 2\/2 requires job observations/u);
 });
 
+test("the Unit guard rejects aggregate-only timings presented as individual jobs", async () => {
+  const fixture = timingFixture(timing => {
+    const leg = timing.jobs.checks.unit_recent.legs["Unit 2/2"];
+    leg.samples = leg.samples.map(({ run, job }) => ({ run, job, seconds: Math.round(leg.p95_minutes * 60) }));
+  });
+  await assert.rejects(() => checkCiJobTimeouts(undefined, fixture), /checks recent Unit 2\/2.*job timestamps/u);
+});
+
+test("Portal HTTP shares the browser build limit until it has whole-job evidence", async () => {
+  const fixture = async file => {
+    const source = await read(file);
+    if (file !== ".github/workflows/ci.yml") return source;
+    const workflow = parse(source);
+    workflow.jobs["portal-http"]["timeout-minutes"] = workflow.jobs["portal-browser-build"]["timeout-minutes"] - 1;
+    return JSON.stringify(workflow);
+  };
+  await assert.rejects(() => checkCiJobTimeouts(undefined, fixture), /Portal HTTP.*browser build.*limit/u);
+});
+
 test("the job timeout guard checks that Application E2E work and full timings use the same jobs", async () => {
   const fixture = timingFixture(timing => {
     const [leg] = Object.values(timing.artifact_downloads.job_work["ci.yml/application-e2e"].legs);
@@ -1465,25 +1507,42 @@ test("CodeQL and download jobs without whole-job observations require deviations
           finding.startsWith(label + ":") && finding.includes("has no recorded sample and no deviation")));
     });
   }
-  await t.test("whole manifest jobs supply the cap and the longest success", async () => {
-    const label = "branch-image.yml/manifest";
-    const fixture = tail => {
+  const label = "branch-image.yml/manifest";
+  const fixture = (tail, corrupt = () => {}) => {
       const timing = timingFixture(data => {
-        data.whole_jobs = { ...data.whole_jobs, [label]: {
+        const record = {
           measured_at: "2026-12-08", window_start: "2026-12-08T00:00:00Z", window_end: "2026-12-08T01:00:00Z",
           sample_basis: "Synthetic whole manifest jobs", runs: 5, first_run: 100, last_run: 104,
           p95_minutes: Number((tail / 60).toFixed(4)),
           samples: Array.from({ length: 5 }, (_, index) => ({
-            run: 100 + index, job: 200 + index, seconds: index === 4 ? tail : 225,
+            run: 100 + index, job: 200 + index, seconds: index === 4 ? tail : 225, workflow: "branch-image.yml",
+            job_key: "manifest", matrix_leg: null, conclusion: "success", started_at: "2026-12-08T00:10:00Z",
+            completed_at: new Date(Date.parse("2026-12-08T00:10:00Z") + (index === 4 ? tail : 225) * 1000).toISOString(),
           })),
-        } };
+        };
+        corrupt(record);
+        data.whole_jobs = { ...data.whole_jobs, [label]: record };
       });
       return async file => file === "DELIVERY.md" ? withoutHold(await read(file), label) : timing(file);
-    };
+  };
+  await t.test("whole manifest jobs supply the cap and the longest success", async () => {
     await checkCiJobTimeouts(undefined, fixture(225));
     await assert.rejects(() => checkCiJobTimeouts(undefined, fixture(301)),
       /branch-image\.yml\/manifest: the slowest recorded success took 301 s, above the 5 min limit/u);
   });
+  await t.test("work-only measurements cannot supply the manifest cap", () => assert.rejects(
+    () => checkCiJobTimeouts(undefined, fixture(225, ({ samples }) => {
+      samples[0].completed_at = "2026-12-08T00:14:15Z";
+    })), /manifest.*whole-job duration/u,
+  ));
+  await t.test("measurements from a different workload cannot supply the manifest cap", () => assert.rejects(
+    () => checkCiJobTimeouts(undefined, fixture(225, ({ samples }) => { samples[0].job_key = "publish"; })),
+    /manifest.*workload/u,
+  ));
+  await t.test("measurements without run boundaries cannot supply the manifest cap", () => assert.rejects(
+    () => checkCiJobTimeouts(undefined, fixture(225, record => { delete record.first_run; delete record.last_run; })),
+    /manifest.*run boundaries/u,
+  ));
 });
 
 test("Storybook runs the static and visual browser coverage in the full suite", async () => {
@@ -2862,16 +2921,25 @@ async function checkPortalIntegration(read = readCiInput) {
 
 test("CI gates integration and infrastructure and isolates the signed portal suites", () => checkPortalIntegration());
 
+const lowerPortalIntegrationLimit = source =>
+  source.replace(/(^ {2}portal-integration:\n[^]*?^ {4}timeout-minutes: )6$/mu, (_, declaration) => declaration + "5");
+
 test("the workflow accepts a portal integration limit below its cap that fits the retry floor", async () => {
   const fixture = async file => {
     const source = await read(file);
     if (file !== ".github/workflows/ci.yml") return source;
-    const lowered = source.replace(/(^ {2}portal-integration:\n[^]*?^ {4}timeout-minutes: )6$/mu, (_, declaration) => declaration + "5");
+    const lowered = lowerPortalIntegrationLimit(source);
     assert.notEqual(lowered, source, "The fixture must lower the portal integration timeout");
     return lowered;
   };
   await checkCiJobTimeouts(undefined, fixture);
   await checkPortalIntegration(fixture);
+});
+
+test("the portal integration regression can exercise a valid five-minute baseline", async () => {
+  const source = "jobs:\n  portal-integration:\n    timeout-minutes: 5\n";
+  const fixture = lowerPortalIntegrationLimit(source);
+  assert.equal(parse(fixture).jobs["portal-integration"]["timeout-minutes"], 4);
 });
 
 test("privacy CI enforces the PR opener rule with redacted output", async (t) => {
