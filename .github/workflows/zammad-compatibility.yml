@@ -50,20 +50,10 @@ jobs:
       - &fetch-addon
         name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
-      - name: Install Chromium system dependencies
+      - name: Prepare pinned Zammad Chromium runtime
         if: matrix.part == 'browser'
         timeout-minutes: 7
-        run: |
-          sudo tee /etc/apt/apt.conf.d/99playwright-downloads >/dev/null <<'APT'
-          Acquire::http::Timeout "30";
-          Acquire::https::Timeout "30";
-          Acquire::Retries "3";
-          APT
-          pnpm exec playwright install-deps chromium
-      - if: matrix.part == 'browser'
-        uses: ./.github/actions/ci-chromium
-        with:
-          variant: shell
+        run: node scripts/release/zammad-browser-runtime.mjs --prepare
       - name: Log in to the fixture registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -79,6 +69,7 @@ jobs:
       - name: Run the Zammad compatibility part
         env:
           WASALX_ZAMMAD_COMPATIBILITY_PART: ${{ matrix.part }}
+          WASALX_ZAMMAD_PINNED_BROWSER: ${{ matrix.part == 'browser' && '1' || '' }}
           WASALX_IMAGE_CATALOG: release/installer-images.json
         run: pnpm run zammad:compat:browser
       - name: Upload Zammad agent panel captures

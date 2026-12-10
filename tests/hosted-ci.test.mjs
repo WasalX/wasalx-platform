@@ -60,6 +60,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "ci.yml:checks": [appSlots(coreOrder), "core-checks", index],
     "ci.yml:changes": [["control"], "changes"],
     "ci.yml:workflow-lint": [["app-3"], "workflow-lint"],
+    "ci.yml:zammad-browser-runtime": [["app-3"]],
     "ci.yml:portal-http": [["app-6"]],
     "ci.yml:infra-validate": [["app-8"], "infra-validate"],
     "ci.yml:dev-install-dryrun": [["app-8"], "dev-install-dryrun"],
@@ -3658,7 +3659,7 @@ test("the delivery tiers table accounts for every job in its workflows", async (
 test("the CI workflow reserves the full suite for schedules, full dispatches and the merge-group fallback", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(Object.keys(jobs).sort(),
-    [...gateJobs, "test-coverage", "ci-gate"].sort());
+    [...gateJobs, "test-coverage", "zammad-browser-runtime", "ci-gate"].sort());
   assert.deepEqual([...jobs["ci-gate"].needs].sort(), [...gateJobs].sort());
   for (const id of fullSuiteJobs) {
     const dependency = {
@@ -5444,12 +5445,23 @@ test("Zammad browser compatibility prepares Chromium without Ubuntu package down
 
   const prepare = steps.find(step => step.run === "node scripts/release/zammad-browser-runtime.mjs --prepare");
   assert(prepare, "The browser lane must prepare the pinned Playwright runtime");
-  assert.equal(prepare.if, "matrix.part == 'browser'");
+  const { if: browserOnly, ...runtimeStep } = prepare;
+  assert.equal(browserOnly, "matrix.part == 'browser'");
   assert.equal(prepare["timeout-minutes"], 7);
   assert.equal(prepare["continue-on-error"], undefined);
   const scenario = steps.find(step => step.run === "pnpm run zammad:compat:browser");
   assert(steps.indexOf(prepare) < steps.indexOf(scenario));
   assert.equal(scenario.env.WASALX_ZAMMAD_PINNED_BROWSER, "${{ matrix.part == 'browser' && '1' || '' }}");
+
+  const ci = parse(await read(".github/workflows/ci.yml")).jobs;
+  const probe = ci["zammad-browser-runtime"];
+  assert.deepEqual(probe.needs, ["changes", "workflow-lint"]);
+  assert.equal(probe.if, "github.event_name == 'pull_request' && needs.changes.outputs.zammad-browser-runtime == 'true'");
+  assert.equal(ci.changes.outputs["zammad-browser-runtime"], "${{ steps.zammad-browser-runtime.outputs.needed }}");
+  assert.equal(probe["runs-on"], jobs.compatibility["runs-on"]);
+  assert.deepEqual(probe.steps.slice(0, 2), steps.slice(0, 2));
+  assert.equal(probe.steps[2].uses, steps[2].uses);
+  assert.deepEqual(probe.steps.at(-1), runtimeStep);
 });
 
 test("PostgreSQL coverage requires an exact report from every shard", async t => {

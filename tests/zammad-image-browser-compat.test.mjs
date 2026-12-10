@@ -14,6 +14,7 @@ import { startTicketTemplateFixture } from "./fixtures/zammad-ticket-template-fi
 
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { prepareMailboxFixture } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
+import { launchPinnedZammadChromium } from "../scripts/release/zammad-browser-runtime.mjs";
 import { fixtureImage } from "./support/ci-fixture-image.mjs";
 
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
@@ -698,6 +699,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
   };
   const fixtureEndpointAddress = fixtureEndpoint();
   let browser;
+  let closeBrowser;
   let fixture;
   let templateRuntime;
   let runnerConnected = false;
@@ -1556,7 +1558,12 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     }
 
     process.stdout.write("[Zammad compatibility] Launch Chromium (deadline 30s)\n");
-    browser = await chromium.launch({ headless: true, timeout: 30_000 });
+    if (process.env.WASALX_ZAMMAD_PINNED_BROWSER === "1") {
+      ({ browser, close: closeBrowser } = await launchPinnedZammadChromium());
+    } else {
+      browser = await chromium.launch({ headless: true, timeout: 30_000 });
+      closeBrowser = () => browser.close();
+    }
     const signIn = async (page, username, loginPassword) => {
       await page.goto(`${zammadOrigin}/desktop/login`, { waitUntil: "domcontentloaded" });
       assert.equal(await page.getByRole("link", { name: "Register" }).count(), 0);
@@ -3138,8 +3145,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       login: createCustomerLogin, active: true, customer: true,
     });
     // The final isolated fixture changes service ownership; no browser work may follow it.
-    await browser.close();
-    browser = undefined;
+    await closeBrowser();
+    closeBrowser = undefined;
     if (compatibilityPart === "all") {
       // The native checks change service ownership and must follow all browser work.
       await runNativeChecks({ directory, evidenceDirectory, runStep, runRuntimeStep, mailboxFixture, soleGroupProof });
@@ -3148,7 +3155,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     primaryError = error;
   } finally {
     await settleNativeCompatibility({ project, directory, runnerContainer, runnerConnected, primaryError,
-      closeBrowser: async () => { if (browser) await browser.close(); },
+      closeBrowser: async () => { await closeBrowser?.(); },
       closeFixture: async () => {
         const closeError = fixture && await new Promise(resolve => fixture.close(resolve));
         await Promise.all(fixtureRequests);
