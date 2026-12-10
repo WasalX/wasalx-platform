@@ -2595,22 +2595,42 @@ test("Hosted Keycloak cleanup verifies the prebuilt tag and attempts other resou
   }), []);
 });
 
-test("Hosted browser jobs retain Playwright diagnostics on failure or cancellation", async () => {
+test("Application E2E reports evidence delivery failures independently of Playwright", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const diagnostics = {
-    "application-e2e": {
-      name: "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}",
-      paths: ["output/playwright/application*/*/report/**", "output/playwright/application*/*/results/**"],
-    },
-  };
-  for (const [job, { name, paths }] of Object.entries(diagnostics)) {
-    const upload = jobs[job].steps.find(step =>
-      step.uses?.startsWith("actions/upload-artifact@") && step.if === "failure() || cancelled()");
-    assert(upload, job);
-    assert.equal(upload.with.name, name, job);
-    assert.deepEqual(upload.with.path.trim().split("\n"), paths, job);
-    assert.equal(upload.with["retention-days"], 7, job);
+  const { steps } = jobs["application-e2e"];
+  const uploads = steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
+  assert.equal(uploads.length, 2);
+  const [screenshots, diagnostics] = uploads;
+  assert.equal(
+    diagnostics.if,
+    "(failure() || cancelled()) && (steps.application-fixtures.outcome == 'failure' || steps.application-fixtures.outcome == 'cancelled' || steps.journey-captures.outcome == 'failure')",
+    "an upload failure must not trigger a second upload",
+  );
+  assert.equal(diagnostics.with.name, "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}");
+  assert.deepEqual(diagnostics.with.path.trim().split("\n"), [
+    "output/playwright/application*/*/report/**", "output/playwright/application*/*/results/**",
+  ]);
+  assert.equal(diagnostics.with["retention-days"], 7);
+
+  for (const step of [screenshots, diagnostics]) {
+    assert.equal(step["continue-on-error"], true, "only evidence delivery is nonblocking");
   }
+  const playwright = steps.find(step => step.id === "application-fixtures");
+  assert.equal(playwright?.name, "Test application fixtures");
+  assert.equal(playwright["continue-on-error"], undefined);
+  assert.equal(steps.find(step => step.id === "journey-captures")["continue-on-error"], undefined);
+
+  const report = steps.find(step => step.name === "Report application evidence upload failures");
+  assert(steps.indexOf(report) > steps.indexOf(diagnostics));
+  assert.equal(report.if,
+    "always() && (steps.upload-journey-captures.outcome == 'failure' || steps.upload-playwright-diagnostics.outcome == 'failure')");
+  assert.deepEqual(report.env, {
+    TEST_OUTCOME: "${{ steps.application-fixtures.outcome }}",
+    SCREENSHOT_UPLOAD: "${{ steps.upload-journey-captures.outcome }}",
+    DIAGNOSTICS_UPLOAD: "${{ steps.upload-playwright-diagnostics.outcome }}",
+  });
+  assert.match(report.run, /::warning title=Application E2E evidence upload failed/u);
+  assert.match(report.run, /\$GITHUB_STEP_SUMMARY/u);
 });
 
 test("Storybook and Zammad restrict artifact uploads to failure evidence and passing Zammad panel PNGs", async () => {
@@ -2726,7 +2746,7 @@ test("Successful owner, administrator and platform fixture shards retain every n
   const platformVerify = jobs["platform-operator-e2e"].steps.find(step => step.id === "journey-captures");
   assert.deepEqual(platformVerify.env, { CAPTURE_LOCALE: "${{ matrix.locale }}" });
   const uploads = steps.filter(step =>
-    step.uses?.startsWith("actions/upload-artifact@") && step.if !== "failure() || cancelled()");
+    step.uses?.startsWith("actions/upload-artifact@") && step.with.name.startsWith("application-journey-captures-"));
   assert.equal(uploads.length, 1);
   const [upload] = uploads;
   assert(journeys);
