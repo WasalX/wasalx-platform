@@ -118,6 +118,12 @@ test("Connect number and the invite display name use the server's own rules", as
     ["services/control-api/src/tenant-administration.controller.ts", /invitationDisplayNameProblem\(value\) !== null[\s\S]*?INVITATION_DISPLAY_NAME_INVALID/u],
     ["app/ConnectionDetail.tsx", /connectionNameProblem\(sentName\)/u],
     ["app/ConnectionDetail.tsx", /metaSignupNameProblem\(sentName\)/u],
+    // Every Meta name is typed on step 1, before the setup path is chosen, so it always takes the signup rule.
+    ["app/ConnectionDetail.tsx", /const metaSignupName = provider === "meta";/u],
+    // Embedded signup's Start checks the same rule on the trimmed name it sends, so it never refuses silently.
+    ["app/MetaSignup.tsx", /metaSignupNameProblem\(name\.trim\(\)\) !== null/u],
+    // Token replacement's submit guard checks the same token rule on the token it sends.
+    ["app/ConnectionDetail.tsx", /metaAccessTokenProblem\(token\) !== null/u],
     ["app/ConnectionDetail.tsx", /metaNumericIdProblem\(value\)/u],
     ["app/TeamAccess.tsx", /invitationDisplayNameProblem\(displayName\)/u],
   ] as const) assert.match(await readFile(new URL(`../${path}`, import.meta.url), "utf8"), rule, path);

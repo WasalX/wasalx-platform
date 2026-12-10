@@ -1803,7 +1803,7 @@ function MetaCredentialRotation({
       return;
     }
     const token = attemptToken ?? accessToken;
-    if (!canConfigure || token.length < 16 || pending) return;
+    if (!canConfigure || metaAccessTokenProblem(token) !== null || pending) return;
     setShowTokenError(false);
     setAttemptToken(token);
     setPending(true);
@@ -2231,9 +2231,10 @@ export function ConnectionModal({
   const [metaAccessToken, setMetaAccessToken] = useState("");
   const [metaManual, setMetaManual] = useState(false);
   // Field errors are catalogue text linked to their field (WCAG 3.3.1); Continue stays enabled and moves focus to the first one.
-  // The name is checked with the rule of the endpoint it goes to next: Meta embedded signup, or POST /api/connections
-  // for a linked device and for Meta advanced manual setup. Both forms send the trimmed name.
-  const metaSignupName = provider === "meta" && !metaManual;
+  // The name is typed only on step 1, before the Meta setup path is chosen, so every Meta name takes Meta embedded
+  // signup's rule, which POST /api/connections also accepts for advanced manual setup. A linked-device name takes the
+  // POST /api/connections rule. Embedded signup and this form send the trimmed name, so that is the value checked.
+  const metaSignupName = provider === "meta";
   const nameMaxLength = metaSignupName ? META_SIGNUP_NAME_MAX_LENGTH : CONNECTION_NAME_MAX_LENGTH;
   const sentName = name.trim();
   const nameProblem = metaSignupName ? metaSignupNameProblem(sentName) : connectionNameProblem(sentName);
