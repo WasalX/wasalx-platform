@@ -153,12 +153,13 @@ export default defineConfig({
       : "retain-on-failure",
   },
   projects: [
-    ...[...desktopAndPhone, tabletProject].sort(
-      (left, right) =>
-        Number(right.name === firstProject) - Number(left.name === firstProject),
-    ),
+    ...desktopAndPhone,
+    tabletProject,
     ...groupsCaptureProjects,
-  ],
+  ].sort(
+    (left, right) =>
+      Number(right.name === firstProject) - Number(left.name === firstProject),
+  ),
   webServer: platformUrl ? undefined : {
     command: `"${process.execPath}" --import ./tests/e2e/team-socket-diagnostics.mjs node_modules/vinext/dist/cli.js start -p ${port} -H localhost`,
     stdout: "pipe",
