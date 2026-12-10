@@ -279,9 +279,13 @@ async function assertCorruptRecovery(test, storageKey) {
 }
 const mailboxTeamPicker = ({ page, t }) => page.getByRole("combobox", { name: t("mailboxes.team"), exact: true });
 async function assertMailboxTeamOptions(test) {
-  for (const { id, name } of test.fixture.teams.slice(0, 2)) {
-    await expect(mailboxTeamPicker(test).locator(`option[value="${id}"]`)).toHaveText(name);
-  }
+  const expected = test.fixture.teams.slice(0, 2).map(({ id, name }) => ({ id, name }));
+  const selector = expected.map(({ id }) => `option[value="${id}"]`).join(", ");
+  const options = mailboxTeamPicker(test).locator(selector);
+  await expect.poll(
+    () => options.evaluateAll(nodes => nodes.map(option => ({ id: option.value, name: option.label }))),
+    { message: "First-page mailbox team options match the fixture IDs, labels and order" },
+  ).toEqual(expected);
 }
 async function startVerification(test, mailbox, action = "mailboxes.verify") {
   await test.button(action).click();
