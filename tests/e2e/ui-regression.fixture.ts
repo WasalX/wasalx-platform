@@ -36,6 +36,60 @@ export async function expectTouchTarget(target: Locator) {
   expect(x + width).toBeLessThanOrEqual(390);
 }
 
+// #1514: a button drawn over a field's inline end (such as a combobox clear button) meets the
+// touch target, stays inside the field's box and leaves the field's text area uncovered.
+export async function expectFieldEndButton(field: Locator, button: Locator) {
+  await expectTouchTarget(button);
+  const geometry = await field.evaluate((input, target) => {
+    const style = getComputedStyle(input);
+    const box = input.getBoundingClientRect();
+    const hit = target!.getBoundingClientRect();
+    const px = (value: string) => Number.parseFloat(value) || 0;
+    return {
+      field: { left: box.left, right: box.right, top: box.top, bottom: box.bottom },
+      button: { left: hit.left, right: hit.right, top: hit.top, bottom: hit.bottom },
+      textStart: box.left + px(style.borderLeftWidth) + px(style.paddingLeft),
+      textEnd: box.right - px(style.borderRightWidth) - px(style.paddingRight),
+    };
+  }, await button.elementHandle());
+  const { field: outer, button: inner, textStart, textEnd } = geometry;
+  expect(inner.left, JSON.stringify(geometry)).toBeGreaterThanOrEqual(outer.left - 0.5);
+  expect(inner.right, JSON.stringify(geometry)).toBeLessThanOrEqual(outer.right + 0.5);
+  expect(inner.top, JSON.stringify(geometry)).toBeGreaterThanOrEqual(outer.top - 0.5);
+  expect(inner.bottom, JSON.stringify(geometry)).toBeLessThanOrEqual(outer.bottom + 0.5);
+  expect(inner.right <= textStart + 0.5 || inner.left >= textEnd - 0.5, JSON.stringify(geometry)).toBe(true);
+}
+
+// #1514: the 28 px tablet rail pin keeps a centred 44 x 44 hit area inside the 72 px rail that covers no other control.
+export async function expectRailPinHitArea(pin: Locator) {
+  await expect(pin).toBeVisible();
+  const geometry = await pin.evaluate((element) => {
+    const rail = element.closest(".sidebar")!.getBoundingClientRect();
+    const box = element.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    const area = { left: x - 22, right: x + 22, top: y - 22, bottom: y + 22 };
+    const lands = ([pointX, pointY]: number[]) => {
+      const target = document.elementFromPoint(pointX!, pointY!);
+      return target !== null && (target === element || element.contains(target));
+    };
+    const corners = [[x, y], [x - 21, y - 21], [x + 21, y - 21], [x - 21, y + 21], [x + 21, y + 21]];
+    const covered = [...document.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex]:not([tabindex='-1'])")]
+      .filter((other) => other !== element && !element.contains(other) && !other.contains(element))
+      .filter((other) => {
+        const r = other.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.left < area.right && r.right > area.left && r.top < area.bottom && r.bottom > area.top;
+      })
+      .map((other) => other.outerHTML.slice(0, 120));
+    return { rail: { left: rail.left, right: rail.right, width: rail.width }, area, landed: corners.map(lands), covered };
+  });
+  expect(Math.round(geometry.rail.width)).toBe(72);
+  expect(geometry.area.left, JSON.stringify(geometry)).toBeGreaterThanOrEqual(geometry.rail.left - 0.5);
+  expect(geometry.area.right, JSON.stringify(geometry)).toBeLessThanOrEqual(geometry.rail.right + 0.5);
+  expect(geometry.landed, JSON.stringify(geometry)).toEqual([true, true, true, true, true]);
+  expect(geometry.covered).toEqual([]);
+}
+
 export async function expectArabicMobileFit(scope: Locator) {
   await expect(scope).toBeVisible();
   const layout = await scope.evaluate(async (element) => {

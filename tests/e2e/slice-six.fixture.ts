@@ -2,6 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import type { Locale } from "../../lib/i18n/locales";
 import { localeMetadata } from "../../lib/i18n/locales";
 import { waitForTenantView } from "./tenant-view-ready";
+import { expectFieldEndButton } from "./ui-regression.fixture";
 import { getMessages, type MessageKey } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
@@ -539,7 +540,7 @@ export function registerSliceSixJourneys(
     test("group binding retries after reopening on a stale revision, and history access can be revoked and regranted", async ({
       page,
       request,
-    }) => {
+    }, testInfo) => {
       const initial = await request.get(bindingPath);
       expect(initial.ok()).toBeTruthy();
       const binding = await initial.json();
@@ -699,14 +700,18 @@ export function registerSliceSixJourneys(
           ["ZAMMAD_CALENDAR", calendar.id, afterHoursGroup.id, "We are closed now."],
         ]);
 
-        await dialog
-          .getByRole("button", {
-            name: t("tenant.group.routing.clear", {
-              field: t("tenant.group.configuration.routing.afterHoursDestination"),
-            }),
-            exact: true,
-          })
-          .click();
+        const clearAfterHours = dialog.getByRole("button", {
+          name: t("tenant.group.routing.clear", {
+            field: t("tenant.group.configuration.routing.afterHoursDestination"),
+          }),
+          exact: true,
+        });
+        if (testInfo.project.name === "mobile-390") {
+          // #1514: on a touch phone the 44 px clear target stays inside the field and off its text, in both directions.
+          await clearAfterHours.scrollIntoViewIfNeeded();
+          await expectFieldEndButton(afterHoursDestination, clearAfterHours);
+        }
+        await clearAfterHours.click();
         await afterHoursAcknowledgement.fill("");
         await save.click();
         await expect(
