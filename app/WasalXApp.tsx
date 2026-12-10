@@ -18,6 +18,7 @@ import type { TriggerRule } from "../lib/domain";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { formatInitials, formatNumber } from "../lib/i18n/format.ts";
+import { pluralCategory } from "../lib/i18n/translate.ts";
 import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { readBoundedJson } from "../lib/bounded-json.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
@@ -1258,13 +1259,15 @@ function TenantWasalXApp({
                         }}
                         className={view === id ? "active" : ""}
                         aria-current={view === id ? "page" : undefined}
-                        aria-label={t(key)}
+                        aria-label={id === "connections" && connectionActionCount
+                          ? t(`tenant.navigation.connectionsNeedAction.${pluralCategory(locale, connectionActionCount)}`, { count: formatNumber(connectionActionCount, locale) })
+                          : t(key)}
                         title={t(key)}
                       >
                         <span className="nav-icon"><MarketingIcon name={icon} /></span>
                         <span className="nav-label">{t(key)}</span>
                         {id === "connections" && connectionActionCount ? (
-                          <em>{formatNumber(connectionActionCount, locale)}</em>
+                          <>{" "}<em>{formatNumber(connectionActionCount, locale)}</em></>
                         ) : null}
                       </a>
                     ))}
@@ -1314,11 +1317,9 @@ function TenantWasalXApp({
               <button
                 type="button"
                 className={quickJumpTriggerStyles.trigger}
-                aria-label={t("tenant.quickJump.triggerLabel")}
                 aria-haspopup="dialog"
                 aria-expanded={quickJumpOpen && canOpenQuickJump}
                 aria-keyshortcuts="Control+K Meta+K"
-                title={t("tenant.quickJump.triggerLabel")}
                 disabled={!canOpenQuickJump}
                 onClick={() => {
                   if (!canOpenQuickJump) return;
@@ -1327,7 +1328,7 @@ function TenantWasalXApp({
               >
                 <MarketingIcon name="search" />
                 <span className={quickJumpTriggerStyles.label}>{t("tenant.quickJump.trigger")}</span>
-                <kbd className={quickJumpTriggerStyles.shortcut} aria-hidden="true">{t("common.shortcut.search")}</kbd>
+                <kbd className={quickJumpTriggerStyles.shortcut} data-shortcut={t("common.shortcut.search")} aria-hidden="true" />
               </button>
               <div onClickCapture={() => {
                 try { window.sessionStorage.setItem(LOCALE_FOCUS_KEY, "true"); }

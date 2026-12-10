@@ -340,7 +340,7 @@ test("Arabic data-service connections keep recovery and read-only states clear",
     await expect(connections.locator(".data-connection-list bdi").first()).toHaveText("Northstar المالية");
     await expect(connections.getByText(arabicMessages["tenant.status.connecting"], { exact: true })).toBeVisible();
     await expect(connections.getByText(arabicMessages["tenant.status.revoked"], { exact: true })).toBeVisible();
-    await expect(connections.getByRole("button", { name: "إعادة ربط مراجعة العمليات" })).toBeVisible();
+    await expect(connections.getByRole("button", { name: "إعادة الاتصال: مراجعة العمليات" })).toBeVisible();
   } else {
     await expect(connections.getByText(arabicMessages["routing.integrations.emptyReadOnly"], { exact: true })).toBeVisible();
     await expect(connections.getByRole("button", { name: arabicMessages["routing.integrations.connectNotion"] })).toHaveCount(0);

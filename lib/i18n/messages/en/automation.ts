@@ -48,7 +48,7 @@ export const englishAutomationMessages = {
   "bot.entry.disabled": "Disabled",
   "bot.entry.enabled": "Enabled",
   "bot.entry.remove": "Remove command",
-  "bot.entry.removeRow": "Remove entry command {number}",
+  "bot.entry.removeRow": "Remove command {number}",
   "bot.entry.add": "Add entry command",
   "bot.entry.point": "Entry point",
   "bot.entry.none": "No entry commands",
@@ -826,7 +826,7 @@ export const englishAutomationMessages = {
   "routing.integrations.lastTest": "Latest check",
   "routing.integrations.reauthenticate": "Verify identity",
   "routing.integrations.reconnect": "Connect again",
-  "routing.integrations.reconnectNamed": "Connect {name} again",
+  "routing.integrations.reconnectNamed": "Connect again: {name}",
   "routing.integrations.recoveryConnecting":
     "Authorization is still in progress. Finish it in the opened window, or start again.",
   "routing.integrations.recoveryRevoked":
