@@ -887,9 +887,9 @@ function workflowJobLimits(workflows) {
   return limits;
 }
 
-// Historical summaries lack job timestamps. A new cap must use validated observations, so keep the
-// evidence in any retained summary equal to the evidence already present in the base branch.
-function validateLegacyJobEvidence(timing, base) {
+// New caps require validated observations. Preserve the previous evidence so removing a recent
+// sample cannot make a cut pass on an older measurement.
+function validateJobTimingEvidence(timing, base) {
   const fields = ["p95_minutes", "samples", "max_success", "timeout_evidence", "image_jobs"];
   const keys = record => Object.keys(record ?? {});
   const evidence = record => Object.fromEntries(fields.filter(key => Object.hasOwn(record, key)).map(key => {
@@ -917,6 +917,22 @@ function validateLegacyJobEvidence(timing, base) {
     compare(historical(record), historical(base.jobs[job]), "jobs/" + job);
   }
   compare(timing.main_fast, base.main_fast, "main_fast");
+
+  // Old policy fields duplicated workflow limits or described their retired cutoff calculation.
+  const retiredPolicyFields = new Set(["old_limit_minutes", "cutoff", "timeout_minutes"]);
+  const retain = (current, previous, path) => {
+    const message = path + " must retain base timing evidence";
+    if (previous === null || typeof previous !== "object" || Array.isArray(previous)) {
+      assert.deepEqual(current, previous, message);
+      return;
+    }
+    assert(current && typeof current === "object" && !Array.isArray(current), message);
+    for (const [key, value] of Object.entries(previous)) {
+      if (retiredPolicyFields.has(key) || (path === "timing/timeout_window" && key === "basis")) continue;
+      retain(current[key], value, path + "/" + key);
+    }
+  };
+  retain(timing, base, "timing");
 }
 
 // The PR gate's Unit job checks out the merge commit with its first parent, the base branch. Other jobs that run this
@@ -1108,7 +1124,7 @@ async function checkCiJobTimeouts(t, { read = readCiInput, files, today = new Da
   const measuredJobs = { ...jobs, "seed-caches": seeds["seed-caches"], "seed-zammad-cache": seeds["seed-zammad-cache"],
     "select-comparison": comparison["select-comparison"], "typescript-comparison": comparison["typescript-comparison"] };
   const timing = JSON.parse(await read(timingsPath));
-  if (base?.timing) validateLegacyJobEvidence(timing, base.timing);
+  if (base?.timing) validateJobTimingEvidence(timing, base.timing);
   assert.equal(timing.workflow, workflow);
   assert.equal(
     timing.jobs["typescript-comparison"].workflow,
@@ -1299,7 +1315,8 @@ async function checkCiJobTimeouts(t, { read = readCiInput, files, today = new Da
         downloadMinutes += attempts * timeout;
         index += attempts;
       }
-      const work = downloads.job_work[label];
+      const workRecord = downloads.job_work[label];
+      const work = label === "ci.yml/application-e2e" ? workRecord?.recent : workRecord;
       assert.equal(Boolean(work), downloadMinutes > 0, label);
       if (work) {
         const retryBudget = Math.ceil(measuredP95(work, label) + downloadMinutes);
@@ -1357,7 +1374,7 @@ async function checkCiJobTimeouts(t, { read = readCiInput, files, today = new Da
     assert(Array.isArray(record.samples), "select-comparison requires job observations");
   });
   await t?.test("Application E2E work is measured per current matrix leg", () => {
-    const work = downloads.job_work["ci.yml/application-e2e"];
+    const work = downloads.job_work["ci.yml/application-e2e"].recent;
     assert.deepEqual(Object.keys(work.legs ?? {}).sort(), [...matrixLegs["application-e2e"]].sort());
   });
   for (const [id, job] of Object.entries(measuredJobs)) {
@@ -1691,7 +1708,7 @@ function jobLimitFixture(change = () => {}) {
       }])),
       job_work: {
         "ci.yml/portal-integration": legacy(180), [manifest]: legacy(120), [aliases]: legacy(180),
-        "ci.yml/application-e2e": { ...fixtureMatrix(applicationWork), slowest_leg: appLegs[1] },
+        "ci.yml/application-e2e": { recent: { ...fixtureMatrix(applicationWork), slowest_leg: appLegs[1] } },
       },
     },
     whole_jobs: {},
@@ -1790,7 +1807,7 @@ test("Portal HTTP shares the browser build limit until it has whole-job evidence
 
 test("the job timeout guard checks that Application E2E work and full timings use the same jobs", () => assert.rejects(
   () => checkJobLimitFixture(({ timing }) => {
-    const [leg] = Object.values(timing.artifact_downloads.job_work["ci.yml/application-e2e"].legs);
+    const [leg] = Object.values(timing.artifact_downloads.job_work["ci.yml/application-e2e"].recent.legs);
     leg.samples[0].job = 900_000_000_001;
   }), /Application E2E work and full-job observations differ/u,
 ));
@@ -1798,7 +1815,7 @@ test("the job timeout guard checks that Application E2E work and full timings us
 test("Application E2E work cannot replace an observation used to set the whole-job cap", () => assert.rejects(
   () => checkJobLimitFixture(({ timing }) => {
     const [leg, recent] = Object.entries(timing.jobs["application-e2e"].recent.legs)[0];
-    const work = timing.artifact_downloads.job_work["ci.yml/application-e2e"].legs[leg];
+    const work = timing.artifact_downloads.job_work["ci.yml/application-e2e"].recent.legs[leg];
     const samples = recent.samples.map((sample, index) => index === 0 ? { ...sample, seconds: work.samples[0].seconds } : sample);
     Object.assign(recent, fixtureTiming(samples));
   }), /application-e2e.*whole-job duration must match its job timestamps/u,
