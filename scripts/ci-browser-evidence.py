@@ -1,4 +1,4 @@
-"""Stage required browser captures and keep delivery within the existing job deadline."""
+"""Stage required browser captures and budget qualification evidence delivery."""
 
 import json
 import os
@@ -83,6 +83,19 @@ def upload_minutes(started_at, job_minutes, now):
     return delivery_minutes if 0 <= elapsed <= latest_start else 0
 
 
+def delivery_budget():
+    started_at = os.environ["JOB_STARTED_AT"]
+    minutes = upload_minutes(
+        started_at, int(os.environ["JOB_MINUTES"]), datetime.now(timezone.utc)
+    )
+    reason = (
+        "the remaining job time is too short"
+        if started_at
+        else "the job start time is unavailable"
+    )
+    return minutes, reason
+
+
 def report(reason):
     message = (
         f"{reason} Test outcome: {os.environ['TEST_OUTCOME'] or 'unavailable'}. "
@@ -103,16 +116,8 @@ def plan():
     )
     if kind is None:
         return
-    started_at = os.environ["JOB_STARTED_AT"]
-    minutes = upload_minutes(
-        started_at, int(os.environ["JOB_MINUTES"]), datetime.now(timezone.utc)
-    )
+    minutes, reason = delivery_budget()
     if not minutes:
-        reason = (
-            "the remaining job time is too short"
-            if started_at
-            else "the job start time is unavailable"
-        )
         report(f"{kind.capitalize()} upload was not attempted because {reason}.")
         return
     diagnostics = kind == "diagnostics"
@@ -122,7 +127,25 @@ def plan():
     output("archive", str(diagnostics).lower())
     output("name", name)
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
-        print(f"path<<BROWSER_EVIDENCE_PATHS\n{path}\nBROWSER_EVIDENCE_PATHS", file=stream)
+        print(
+            f"path<<BROWSER_EVIDENCE_PATHS\n{path}\nBROWSER_EVIDENCE_PATHS", file=stream
+        )
+
+
+def plan_nightly():
+    outcome = os.environ["JOB_STATUS"]
+    output("workload_outcome", outcome)
+    minutes, reason = delivery_budget()
+    if minutes:
+        output("timeout_minutes", minutes)
+    elif outcome == "success":
+        raise SystemExit(
+            f"Required nightly proof upload cannot start because {reason}."
+        )
+    else:
+        print(
+            f"::warning::Nightly diagnostics upload was not attempted because {reason}."
+        )
 
 
 if __name__ == "__main__":
@@ -135,10 +158,14 @@ if __name__ == "__main__":
             stage(manifest, required=True)
         case ["plan"]:
             plan()
+        case ["nightly"]:
+            plan_nightly()
         case ["report"]:
             report(
                 f"{os.environ['EVIDENCE_NAME']} upload ended with outcome "
                 f"{os.environ['UPLOAD_OUTCOME']}."
             )
         case _:
-            raise SystemExit("Expected clock, stage <manifest>, plan, or report")
+            raise SystemExit(
+                "Expected clock, stage <manifest>, plan, nightly, or report"
+            )
