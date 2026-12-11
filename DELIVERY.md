@@ -120,6 +120,7 @@ WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs fo
 ## Privacy checks
 
 - Install the private pre-push hook in each agent worktree. Before pushing, scan the outgoing diff, commit text and identities, branch name, and proposed PR title and body. Require the finished marker and zero blocking findings. Use `TZ=UTC` for commit timestamps. Report hit counts only.
+- Run the full private deny list in pre-push. Hosted CI checks public patterns.
 - Outside contributors can run the [public scanner](scripts/public-privacy.py). The [privacy workflow](.github/workflows/privacy.yml) screens PRs for Tier 1 and independently scans pushes, including the resulting squash commit, and changes to PR and issue text. The PR opener must match `PR_OPENER_ALLOWLIST`, whose default includes the project publishing App and Dependabot.
 - The main push scan checks the final squash author and committer. Checking both prospective identities before merge is tracked in [#1572](https://github.com/WasalX/wasalx-platform/issues/1572).
 - Screen issue and comment text before publication and compare the published body with the screened file. If a leak reaches GitHub, check edit history during cleanup and verify each available revision.
@@ -154,6 +155,10 @@ DEV runs the [container installer](scripts/dev-install/README.md#container-insta
 The non-production deploy gate checks build provenance for the admitted digests and verifies pending migrations against the [reviewed ledger](scripts/release/migration-reviewed.json). It refuses a missing entry, a digest mismatch, or a destructive migration. DEV uses synthetic data, so the gate requires no backup. Record the cause and expected fix time within an hour if a deploy is held.
 
 The [deployment workflow](.github/workflows/deploy.yml) records the exact commit, verified digests, and terminal outcome. Failed attempts create a private bug. The owner approves each production deployment through the `prod` environment. Production requires a verified restorable backup, the previous installed state, and post-deployment health checks.
+
+### Production backup and restore evidence
+
+Before the first production start, verify a successful automatic backup and prove one restore using the [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md). Rehearse a restore every quarter after production starts. Record the sanitized scheduled backup receipt, first successful restore, recurring timer readback, and each quarterly restore result under this heading. Keep raw receipts private. [#227](https://github.com/WasalX/wasalx-platform/issues/227)
 
 ### Rollback
 
@@ -191,8 +196,6 @@ The sample preserves existing job-limit evidence. Workflow YAML defines the limi
 
 | Rule | Reason | Review date |
 | --- | --- | --- |
-| CI/CD: Private deny list in hosted CI | Hosted CI uses public patterns because including the private deny list in public CI would expose it. The private hook checks local identities and the full list. | 2026-12-14 |
 | CI/CD and Project definition files: Measure job durations and cap timeouts from p95 | The [sample](.github/ci-timings.json) covers the main image publication matrix. The code-scanning gate has a fixed two-minute API budget and `portal-http` shares the four-minute portal build cap pending hosted timing evidence. Some measured jobs retain explicit headroom for cold builds, retries on external operations, or slow setup. | 2026-12-14 |
-| Security and privacy: Automatic production backups and quarterly restores | This applies only while production is out of service. Before production starts, [#227](https://github.com/WasalX/wasalx-platform/issues/227) requires automatic backups and a verified restore using the [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md). | 2026-12-21 |
 | Design principles: FreeMarker formatter and linter | The Keycloak theme runs in hosted identity checks while compatible tooling for its directives and expressions remains unverified. | 2026-12-21 |
 | Design principles: Dockerfile formatter | Hadolint checks Dockerfiles. Formatting still needs compatibility proof for BuildKit flags and multiline commands. | 2026-12-21 |
