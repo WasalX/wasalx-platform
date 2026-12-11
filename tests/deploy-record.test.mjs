@@ -17,9 +17,11 @@ test("deploy records only manifests admitted by the selected environment", async
   ]);
   const workflow = parse(source);
   assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
-  assert.equal(workflow["run-name"], "${{ inputs.dev_receipt_id && format('dev receipt {0}', inputs.dev_receipt_id) || github.workflow }}");
-  const { environment, ref, dev_receipt: devReceipt, dev_receipt_id: receiptId } = workflow.on.workflow_dispatch.inputs;
-  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ["environment", "ref", "dev_receipt_id", "dev_receipt"]);
+  assert.equal(workflow["run-name"], "${{ inputs.dev_current && format('dev reconciliation {0}', inputs.dev_receipt_id) || inputs.dev_receipt_id && format('dev receipt {0}', inputs.dev_receipt_id) || github.workflow }}");
+  const { environment, ref, dev_receipt: devReceipt, dev_receipt_id: receiptId, dev_current: current } = workflow.on.workflow_dispatch.inputs;
+  assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ["environment", "ref", "dev_receipt_id", "dev_receipt", "dev_current"]);
+  assert.equal(current.type, "boolean");
+  assert.equal(current.default, false);
   assert.equal(environment.type, "choice");
   assert.equal(environment.required, true);
   assert.deepEqual(environment.options, ["dev", "stg", "prod"]);
@@ -31,18 +33,23 @@ test("deploy records only manifests admitted by the selected environment", async
   assert.equal(receiptId.required, false);
 
   assert.deepEqual(workflow.permissions, { contents: "read" });
-  assert.deepEqual(Object.keys(workflow.jobs), ["record", "record-dev-receipt"]);
+  assert.deepEqual(Object.keys(workflow.jobs), ["record", "record-dev-manifest", "record-dev-receipt"]);
   const job = workflow.jobs.record;
   assert.equal(job.environment, "${{ inputs.environment }}");
-  assert.equal(job.if, "${{ !inputs.dev_receipt_id && !inputs.dev_receipt }}");
+  assert.equal(job.if, "${{ inputs.environment != 'dev' && !inputs.dev_receipt_id && !inputs.dev_receipt && !inputs.dev_current }}");
+  const devManifest = workflow.jobs["record-dev-manifest"];
+  assert.equal(devManifest.if, "${{ inputs.environment == 'dev' && !inputs.dev_receipt_id && !inputs.dev_receipt && !inputs.dev_current }}");
+  assert.equal(devManifest.environment, undefined);
+  assert.deepEqual(devManifest.permissions, job.permissions);
+  assert.deepEqual(devManifest.steps, job.steps);
   assert.deepEqual(workflow.concurrency, {
-    group: "deploy-${{ inputs.dev_receipt_id || inputs.environment }}",
+    group: "deploy-${{ inputs.environment }}",
     "cancel-in-progress": false,
     queue: "max",
   });
   assert.deepEqual(job.permissions, { actions: "read", contents: "read" });
   const receiptJob = workflow.jobs["record-dev-receipt"];
-  assert.equal(receiptJob.if, "${{ inputs.dev_receipt_id || inputs.dev_receipt }}");
+  assert.equal(receiptJob.if, "${{ inputs.dev_receipt_id || inputs.dev_receipt || inputs.dev_current }}");
   assert.equal(receiptJob.environment, undefined);
   assert.equal(receiptJob.concurrency, undefined);
   assert.deepEqual(receiptJob.permissions, { actions: "read", contents: "read", deployments: "write" });
@@ -59,6 +66,7 @@ test("deploy records only manifests admitted by the selected environment", async
     ...step.env,
     DEV_RECEIPT_ID: "${{ inputs.dev_receipt_id }}",
     DEV_RECEIPT: "${{ inputs.dev_receipt }}",
+    DEV_CURRENT: "${{ inputs.dev_current }}",
   });
   assert.doesNotMatch(step.run, /\$\{\{/u);
   assert.doesNotMatch(receiptStep.run, /\$\{\{/u);
@@ -134,10 +142,13 @@ case "$1 $2" in
         # Complete the newer workflow while the older one is waiting at its lookup.
         if [[ -v OVERLAP_NEWER_RECEIPT && "$GITHUB_RUN_ID" == 32 ]]; then
           DEV_RECEIPT_ID='${commit}-18-1' DEV_RECEIPT="$OVERLAP_NEWER_RECEIPT" \
-            GITHUB_RUN_ID=33 GITHUB_STEP_SUMMARY=newer-summary \
+            GITHUB_RUN_ID=33 GITHUB_STEP_SUMMARY=newer-summary DEV_CURRENT=true GITHUB_RUN_ATTEMPT=1 \
             "$BASH" --noprofile --norc -euo pipefail receipt.sh
         fi
-        jq -cs 'reverse | map([{id, payload}]) | if length == 0 then [[]] else . end' deployments.jsonl
+        jq -cs --arg scope "$8" '
+          reverse | map([{id, payload}]) | if length == 0 then [[]] else . end
+          | if $scope == "environment=dev" and env.DUPLICATE_DEPLOYMENT_PAGE == "yes" then . + [.[0]] else . end
+        ' deployments.jsonl
         ;;
       'POST -')
         case "$4" in
@@ -174,6 +185,10 @@ case "$1 $2" in
     else
       echo '[[]]'
     fi
+    ;;
+  'api repos/fixture/deploy-record/deployments/'*'/statuses?per_page=1')
+    id=$(basename "$(dirname "$2")")
+    jq -cs '.' "status-$id.json"
     ;;
   'run list') echo 123 ;;
   'run view') echo 1 ;;
@@ -238,6 +253,7 @@ esac
           DEPLOY_ENVIRONMENT: environment,
           DEPLOY_REF: ref,
           ...(receipt && { DEV_RECEIPT_ID: commit + "-17-2", DEV_RECEIPT: JSON.stringify(receipt) }),
+          DEV_CURRENT: "false",
           GITHUB_REF: dispatchRef,
           GITHUB_REPOSITORY: "fixture/deploy-record",
           GITHUB_SERVER_URL: "https://github.example.invalid",
@@ -281,7 +297,7 @@ esac
           assert.deepEqual(JSON.parse(await readFile(deployments, "utf8")), original);
           const healthy = receipt.result === "DEPLOYED";
           const originalStatus = {
-            state: healthy ? "success" : "failure", description: receipt.result,
+            state: healthy ? "inactive" : "failure", description: receipt.result,
             log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/31", auto_inactive: false,
           };
           assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
@@ -371,7 +387,7 @@ esac
               assert.deepEqual(rows, [original, { ...original, id: 42, payload: { ...original.payload, result: "DEPLOYED" } }]);
               assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
               assert.deepEqual(JSON.parse(await readFile(secondStatus, "utf8")), {
-                state: "success", description: "DEPLOYED",
+                state: "inactive", description: "DEPLOYED",
                 log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/32", auto_inactive: false,
               });
               await writeFile(ghCalls, "");
@@ -422,8 +438,29 @@ esac
                 assert.ifError(replay.error);
                 assert.equal(replay.status, 0, replay.stderr);
                 assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+                const restored = markCurrent(first, { GITHUB_RUN_ID: "34" });
+                assert.ifError(restored.error);
+                assert.equal(restored.status, 0, restored.stderr);
+                assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "success");
+                assert.equal(JSON.parse(await readFile(secondStatus, "utf8")).state, "inactive");
               });
             }
+            await scenario.test("refuses ambiguous deployment pages and a stale cutover dispatch", async () => {
+              await writeFile(ghCalls, "");
+              const ambiguous = markCurrent(newerOptions, { DUPLICATE_DEPLOYMENT_PAGE: "yes" });
+              assert.ifError(ambiguous.error);
+              assert.ok(ambiguous.status > 0, ambiguous.stderr);
+              assert.match(ambiguous.stderr, /ambiguous DEV deployment history/u);
+              const stale = markCurrent(newerOptions, { GITHUB_RUN_ATTEMPT: "2" });
+              assert.ifError(stale.error);
+              assert.ok(stale.status > 0, stale.stderr);
+              assert.match(stale.stderr, /requires a fresh dispatch/u);
+              const rollback = markCurrent(runOptions);
+              assert.ifError(rollback.error);
+              assert.ok(rollback.status > 0, rollback.stderr);
+              assert.match(rollback.stderr, /requires a fresh dispatch/u);
+              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+            });
             for (const overlap of [false, true]) {
               const order = overlap ? "with overlapping receipt workflows" : "after the newer receipt is recorded";
               await scenario.test(`preserves the newer success ${order}`, async () => {
@@ -435,7 +472,7 @@ esac
                   writeFile(join(directory, "newer-run.json"), JSON.stringify({ ...greenRun, id: 18, run_attempt: 1 })),
                 ]);
                 if (!overlap) {
-                  const latest = spawnSync(bash, args, newerOptions);
+                  const latest = markCurrent(newerOptions);
                   assert.ifError(latest.error);
                   assert.equal(latest.status, 0, latest.stderr);
                 }
@@ -450,7 +487,7 @@ esac
                 assert.equal(historical.status, 0, historical.stderr);
                 assert.equal(JSON.parse(await readFile(secondStatus, "utf8")).state, "success", "The newer success must stay active");
                 assert.deepEqual(JSON.parse(await readFile(historicalStatus, "utf8")), {
-                  state: "success", description: "DEPLOYED",
+                  state: "inactive", description: "DEPLOYED",
                   log_url: "https://github.example.invalid/fixture/deploy-record/actions/runs/32", auto_inactive: false,
                 });
                 const rows = (await readFile(deployments, "utf8")).trimEnd().split("\n").map(row => JSON.parse(row));
