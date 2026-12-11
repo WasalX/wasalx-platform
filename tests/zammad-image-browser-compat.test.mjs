@@ -2570,6 +2570,18 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     };
     let nativeMobileStorageState;
     let mobilePhase = "navigation";
+    let collectTicketNavigation = () => null;
+    const ticketNavigationNetworkFailures = [];
+    const recordTicketNavigationNetworkFailure = (request, status) => {
+      if (mobilePhase !== "ticket-navigation" || ticketNavigationNetworkFailures.length >= 10) return;
+      const resourceType = request.resourceType();
+      if (!["document", "script", "stylesheet", "fetch", "xhr"].includes(resourceType)) return;
+      ticketNavigationNetworkFailures.push({ resourceType, status });
+    };
+    mobilePage.on("requestfailed", request => recordTicketNavigationNetworkFailure(request, null));
+    mobilePage.on("response", response => {
+      if (response.status() >= 400) recordTicketNavigationNetworkFailure(response.request(), response.status());
+    });
     const channelChooser = mobilePage.getByRole("dialog", {
       name: "Dialog window with selections",
       exact: true,
@@ -2740,10 +2752,46 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
       mobilePhase = "ticket-navigation";
       assert.match(await nativeMobileTicket.getAttribute("href") ?? "", new RegExp(`^/mobile/tickets/${state.ticketId}(?:[?#]|$)`, "u"));
+      collectTicketNavigation = await observeNativeDom(mobilePage, ticketPath => {
+        const listener = new AbortController();
+        const inputs = [];
+        const routes = [];
+        const recordInput = event => {
+          if (!event.isTrusted || (event.type === "keydown" && event.key !== "Enter") || inputs.length >= 8) return;
+          const link = event.target instanceof Element ? event.target.closest("a[href]") : null;
+          inputs.push({ event, ticketLink: link?.pathname === ticketPath });
+        };
+        for (const type of ["keydown", "click"]) {
+          document.addEventListener(type, recordInput, { capture: true, passive: true, signal: listener.signal });
+        }
+        const describeRoute = path => {
+          if (`/mobile${path}` === ticketPath) return "ticket";
+          return path === "/wasalx/groups" ? "groups" : "other";
+        };
+        // Observe Vue Router outcomes from the mounted app alongside the browser input events.
+        const router = document.getElementById("app")?.__vue_app__?.config.globalProperties.$router;
+        const removeAfterEach = router?.afterEach((to, _from, failure) => {
+          if (routes.length < 8) routes.push({ target: describeRoute(to.path), failureType: failure?.type ?? null });
+        });
+        const removeOnError = router?.onError((_error, to) => {
+          if (routes.length < 8) routes.push({ target: describeRoute(to.path), error: true });
+        });
+        return () => {
+          listener.abort();
+          removeAfterEach?.();
+          removeOnError?.();
+          return { routerObserved: Boolean(router), routes, inputs: inputs.map(({ event, ticketLink }) => ({
+            type: event.type, ticketLink, defaultPrevented: event.defaultPrevented,
+          })) };
+        };
+      }, mobileTicketPath);
       // The wheel checks above cover pointer reachability. Activate the link without sharing their pointer state.
       await followNativeRoute(mobilePage, (url) => url.pathname === mobileTicketPath,
         () => pressWhenReady(nativeMobileTicket, "Enter"));
       mobilePhase = "ticket-information-navigation";
+      t.diagnostic(`native mobile ticket navigation ${JSON.stringify({
+        activation: await collectTicketNavigation(), networkFailures: ticketNavigationNetworkFailures,
+      })}`);
       await openNativeMobileTicketInfo(mobilePage, mobileInformationPath);
       mobilePhase = "ticket-operations";
       const operationsTab = mobilePage.getByRole("tab", { name: "WasalX operations", exact: true });
@@ -2885,10 +2933,13 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         ? await readNativeDiagnostic(Promise.all([channelChooser.count(), whatsAppChannel.count(), whatsAppChannel.first().isVisible()])
           .then(([dialogs, options, optionVisible]) => ({ dialogs, options, optionVisible })))
         : null;
+      const ticketNavigation = mobilePhase === "ticket-navigation" ? {
+        activation: await collectTicketNavigation(), networkFailures: ticketNavigationNetworkFailures,
+      } : null;
       await writeFile(join(evidenceDirectory, "native-mobile-public-failure.json"), JSON.stringify({
         phase: mobilePhase,
         kind: error?.name === "TimeoutError" ? "timeout" : error instanceof assert.AssertionError ? "assertion" : "error",
-        chooser,
+        chooser, ticketNavigation,
         checks: mobileFailures.map(({ surface, check }) => ({ surface, check })),
       }, null, 2)).catch(() => t.diagnostic("Unable to retain the public native mobile failure diagnostics."));
       const failureStateBeforeCapture = await mobileState().catch((stateError) => ({ error: String(stateError) }));
