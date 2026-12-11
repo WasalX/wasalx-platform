@@ -159,7 +159,6 @@ case "$1 $2" in
             ;;
           'repos/fixture/deploy-record/deployments/'*/statuses)
             id=$(basename "$(dirname "$4")")
-            cat > "status-$id.json"
             if [[ "$id" == 42 && -v FAIL_CURRENT_STATUS ]]; then exit 1; fi
             tee "status-$id.json" >> "status-history-$id.jsonl"
             if jq -e '.state == "success" and .auto_inactive' "status-$id.json" >/dev/null; then
