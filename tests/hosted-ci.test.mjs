@@ -1857,6 +1857,11 @@ gh() {
       const manifest = join(directory, "wasalx-nightly", "images-manifest.json");
       assert.equal(JSON.parse(await readFile(manifest, "utf8")).commit, selected);
       assert.equal((await readFile(join(directory, "wasalx-nightly", "images-manifest-attempt.json"), "utf8")).trim(), "101");
+      const receipt = JSON.parse(await readFile(join(directory, "wasalx-nightly", "nightly-publication.json"), "utf8"));
+      assert.equal(receipt.commit, selected);
+      assert.equal(receipt.run, "101");
+      assert.match(receipt.artifact, /^[1-9][0-9]*$/u);
+      assert.match(receipt.manifestSha256, /^sha256:[a-f0-9]{64}$/u);
     }
     assert.deepEqual((await readFile(join(directory, "lookups"), "utf8")).trim().split(/\r?\n/u), lookups);
   }

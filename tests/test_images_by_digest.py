@@ -264,6 +264,45 @@ class Tier3PromotionTests(unittest.TestCase):
                 self.assertNotIn("private", result.stdout + result.stderr)
                 self.assertNotIn("partial response", result.stdout + result.stderr)
 
+    def test_code_scanning_binds_alerts_to_the_analyzed_ref(self):
+        ref = "refs/heads/recovery"
+        encoded_ref = "refs%2Fheads%2Frecovery"
+        ref_endpoint = f"repos/{self.repo}/git/ref/heads/recovery"
+        analysis_endpoint = (
+            f"repos/{self.repo}/code-scanning/analyses?ref={encoded_ref}"
+            "&tool_name=CodeQL&per_page=100"
+        )
+        alerts = self.alerts + f"&ref={encoded_ref}"
+        categories = ["actions", "java-kotlin", "javascript-typescript", "python", "ruby"]
+        evidence = [
+            {"id": ident, "ref": ref, "commit_sha": self.commit, "error": "",
+             "category": f"/language:{category}", "analysis_key": ".github/workflows/ci.yml:analyze",
+             "tool": {"name": "CodeQL"}}
+            for ident, category in enumerate(categories, 1)
+        ]
+        ref_at = lambda commit: self.reply({"ref": ref, "object": {"sha": commit}})
+        baseline = {
+            ref_endpoint: ref_at(self.commit) * 2,
+            analysis_endpoint: self.reply(evidence) * 2,
+            alerts: self.reply([[]]),
+            self.alerts: self.reply([[self.alert(1, "high", "warning")]]),
+        }
+        newer = "d" * 40
+        for name, changes, status in (
+            ("clean ref even with default-branch blocker", {}, 0),
+            ("blocking alert on recovery ref", {alerts: self.reply([[self.alert(2, "critical", "note")]])}, 1),
+            ("missing category", {analysis_endpoint: self.reply(evidence[:-1])}, 1),
+            ("newer analysis", {analysis_endpoint: self.reply([evidence[0] | {"commit_sha": newer}, *evidence])}, 1),
+            ("changed analysis", {analysis_endpoint: self.reply(evidence) + self.reply([evidence[0] | {"id": 42}, *evidence[1:]])}, 1),
+            ("ref moved", {ref_endpoint: ref_at(self.commit) + ref_at(newer)}, 1),
+        ):
+            with self.subTest(name=name):
+                result, calls = self.run_gate("require_clean_code_scanning", baseline | changes, ref, self.commit)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                self.assertNotIn(self.alerts, calls)
+                if status == 0:
+                    self.assertIn(alerts, calls)
+
     @staticmethod
     def workflow_run(repo, event, commit, run, attempt):
         return {
