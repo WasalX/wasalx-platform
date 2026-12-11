@@ -149,6 +149,8 @@ case "$1 $2" in
           'repos/fixture/deploy-record/deployments/'*/statuses)
             id=$(basename "$(dirname "$4")")
             cat > "status-$id.json"
+            if [[ "$id" == 42 && -v FAIL_CURRENT_STATUS ]]; then exit 1; fi
+            tee "status-$id.json" >> "status-history-$id.jsonl"
             if jq -e '.state == "success" and .auto_inactive' "status-$id.json" >/dev/null; then
               for previous in status-*.json; do
                 IFS=- read -r _ previous_id <<< "$(basename "$previous" .json)"
@@ -328,6 +330,31 @@ esac
                 });
               }
             }
+            for (const samePayload of [true, false]) {
+              for (const hasExactReceipt of [false, true]) {
+                const kind = samePayload ? "identical" : "conflicting";
+                const context = hasExactReceipt ? "alongside an exact replay" : "before a new outcome";
+                await scenario.test(`rejects ${kind} duplicate rollbacks ${context}`, async () => {
+                  const rollback = { ...original.payload, result: "ROLLED_BACK" };
+                  const other = samePayload ? rollback : { ...rollback, images: [image.replace(/a{64}$/u, "b".repeat(64))] };
+                  const rows = [{ id: 39, payload: rollback }, { id: 40, payload: JSON.stringify(other) }];
+                  if (hasExactReceipt) rows.push(original);
+                  const history = rows.map(row => JSON.stringify(row)).join("\n") + "\n";
+                  await Promise.all([
+                    writeFile(deployments, history), writeFile(ghCalls, ""), writeFile(summary, ""),
+                    writeFile(firstStatus, JSON.stringify(originalStatus)),
+                  ]);
+                  const refusal = spawnSync(bash, args, runOptions);
+                  assert.ifError(refusal.error);
+                  const calls = await readFile(ghCalls, "utf8");
+                  assert.match(calls, /--method GET .*\/deployments/u);
+                  assert.doesNotMatch(calls, /--method POST/u);
+                  assert.ok(refusal.status > 0, refusal.stderr);
+                  assert.match(refusal.stderr, /duplicate stored dev deployment receipt outcome/u);
+                  assert.equal(await readFile(deployments, "utf8"), history);
+                });
+              }
+            }
           }
           if (receipt.result === "ROLLED_BACK") {
             await scenario.test("records a later DEPLOYED result for the same CI attempt", async () => {
@@ -360,6 +387,43 @@ esac
               ...runOptions,
               env: { ...runOptions.env, DEV_RECEIPT_ID: `${commit}-18-1`, DEV_RECEIPT: JSON.stringify(newer), GITHUB_RUN_ID: "33" },
             };
+            const markCurrent = ({ env: receiptEnv, ...receiptOptions }, extraEnv = {}) => spawnSync(bash, args, {
+              ...receiptOptions, env: { ...receiptEnv, DEV_CURRENT: "true", GITHUB_RUN_ATTEMPT: "1", ...extraEnv },
+            });
+            for (const interrupted of [false, true]) {
+              const name = interrupted ? "recovers a partially recorded verified cutover" : "keeps one active deployment across verified cutovers";
+              await scenario.test(name, async () => {
+                const first = { ...runOptions, env: { ...runOptions.env, DEV_RECEIPT: JSON.stringify(deployed) } };
+                await Promise.all([
+                  writeFile(deployments, ""), writeFile(firstStatus, ""), writeFile(secondStatus, ""),
+                  writeFile(join(directory, "status-history-41.jsonl"), ""),
+                  writeFile(join(directory, "newer-run.json"), JSON.stringify({ ...greenRun, id: 18, run_attempt: 1 })),
+                ]);
+                const current = markCurrent(first);
+                assert.ifError(current.error);
+                assert.equal(current.status, 0, current.stderr);
+                assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "success");
+                if (interrupted) {
+                  const failed = markCurrent(newerOptions, { FAIL_CURRENT_STATUS: "yes" });
+                  assert.ifError(failed.error);
+                  assert.ok(failed.status > 0, failed.stderr);
+                  assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "inactive");
+                }
+                const next = markCurrent(newerOptions);
+                assert.ifError(next.error);
+                assert.equal(next.status, 0, next.stderr);
+                assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "inactive");
+                assert.equal(JSON.parse(await readFile(secondStatus, "utf8")).state, "success");
+                const statusHistory = (await readFile(join(directory, "status-history-41.jsonl"), "utf8"))
+                  .trim().split("\n").map(row => JSON.parse(row));
+                assert.deepEqual(statusHistory.map(({ state }) => state), ["success", "inactive"]);
+                await writeFile(ghCalls, "");
+                const replay = markCurrent(newerOptions);
+                assert.ifError(replay.error);
+                assert.equal(replay.status, 0, replay.stderr);
+                assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+              });
+            }
             for (const overlap of [false, true]) {
               const order = overlap ? "with overlapping receipt workflows" : "after the newer receipt is recorded";
               await scenario.test(`preserves the newer success ${order}`, async () => {
