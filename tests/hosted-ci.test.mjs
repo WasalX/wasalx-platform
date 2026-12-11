@@ -1570,10 +1570,10 @@ function jobLimitFixture(change = () => {}) {
     "ci.yml/code-scanning-gate": 2, "ci.yml/ci-gate": 5 };
   const portalTenant = samples(260);
   const portal = fixtureMatrix({ tenant: fixtureTiming(portalTenant), platform: fixtureTiming(samples(200)) });
-  const app = fixtureMatrix(Object.fromEntries(appLegs.map((leg, index) => [leg,
-    fixtureTiming(samples(index === 1 ? 500 : 410))])));
+  const app = fixtureMatrix(Object.fromEntries(appLegs.map((matrix_leg, index) => [matrix_leg,
+    fixtureWholeJob({ workflow: "ci.yml", job_key: "application-e2e", matrix_leg }, samples(index === 1 ? 500 : 410))])));
   const applicationWork = Object.fromEntries(Object.entries(app.legs).map(([leg, record]) => [leg,
-    fixtureTiming(record.samples.map(sample => ({ ...sample, seconds: sample.seconds - 40 })))]));
+    fixtureTiming(record.samples.map(({ run, job, seconds }) => ({ run, job, seconds: seconds - 40 })))]));
   const publishLegs = { "connector-worker": legacy(340), "control-api": legacy(400), portal: legacy(460), zammad: legacy(700) };
   const timing = {
     workflow: ".github/workflows/ci.yml", runs: 5, first_run: 100, last_run: 104,
@@ -1711,6 +1711,15 @@ test("the job timeout guard checks that Application E2E work and full timings us
   }), /Application E2E work and full-job observations differ/u,
 ));
 
+test("Application E2E work cannot replace an observation used to set the whole-job cap", () => assert.rejects(
+  () => checkJobLimitFixture(({ timing }) => {
+    const [leg, recent] = Object.entries(timing.jobs["application-e2e"].recent.legs)[0];
+    const work = timing.artifact_downloads.job_work["ci.yml/application-e2e"].legs[leg];
+    const samples = recent.samples.map((sample, index) => index === 0 ? { ...sample, seconds: work.samples[0].seconds } : sample);
+    Object.assign(recent, fixtureTiming(samples));
+  }), /application-e2e.*whole-job duration must match its job timestamps/u,
+));
+
 test("the Zammad image limit checks each successful upgrade and excludes cancellations", async t => {
   const fixture = (tail, conclusion) => ({ timing }) => {
     const successes = Array.from({ length: 20 }, (_, index) => ({
@@ -1749,6 +1758,30 @@ test("CodeQL and download jobs without whole-job observations require deviations
       error => error.code === "ERR_ASSERTION" && error.actual?.some?.(finding =>
         finding.startsWith(label + ":") && finding.includes("has no recorded sample and no deviation")),
     ));
+  }
+});
+
+test("held jobs require whole-job evidence before their limits can be cut", async t => {
+  const scenarios = [
+    ["codeql.yml", "analyze", 3, 135],
+    ["branch-image.yml", "manifest", 4, 145],
+    ["main-image-aliases.yml", "aliases", 5, 240],
+  ];
+  for (const [workflow, job_key, minutes, seconds] of scenarios) {
+    const label = workflow + "/" + job_key;
+    await t.test(label, async () => {
+      const lower = ({ workflows }) => { workflows[workflow].jobs[job_key]["timeout-minutes"] = minutes; };
+      await assert.rejects(() => checkJobLimitFixture(lower), /must stay at its held limit.*whole-job evidence/u);
+      await checkJobLimitFixture(fixture => {
+        lower(fixture);
+        const { timing, samples } = fixture;
+        const measure = matrix_leg => fixtureWholeJob({ workflow, job_key, matrix_leg }, samples(seconds));
+        timing.whole_jobs[label] = job_key === "analyze"
+          ? { ...fixtureMatrix({ python: measure("python"), ruby: measure("ruby") }), build_mode: "none" }
+          : { ...fixtureWindow, ...measure(null), sample_basis: "Synthetic first-attempt whole jobs" };
+        timing.whole_jobs[label].sample_basis = "Synthetic first-attempt whole jobs";
+      });
+    });
   }
 });
 
