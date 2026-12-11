@@ -24,7 +24,7 @@ BLOCKING = frozenset({"NO_GO", "WITHDRAWN", "INVALID"})
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS decisions (
     pr INTEGER PRIMARY KEY, generation INTEGER NOT NULL, decision TEXT NOT NULL,
-    head TEXT NOT NULL, fingerprint TEXT, evidence TEXT NOT NULL
+    head TEXT NOT NULL, origin TEXT NOT NULL, fingerprint TEXT, evidence TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS candidates (
     sha TEXT PRIMARY KEY, pr INTEGER NOT NULL, head TEXT NOT NULL,
@@ -235,6 +235,21 @@ class Publisher:
             self.repo, scope.number, scope.head, scope.target, scope.base
         )
 
+    def confirmed_go(self, prior):
+        row = self.db.execute(
+            "SELECT * FROM candidates WHERE sha = ? AND pr = ?",
+            (prior["origin"], prior["pr"]),
+        ).fetchone()
+        if not row or row["receipt"] is None:
+            return False
+        origin = read_candidate(row)
+        status = review.latest_review_status(self.repo, origin, self.account)
+        if status["id"] != row["receipt"]:
+            raise Hold(f"PR #{origin.number} review origin differs from the journal")
+        return (
+            review.status_decision(status, origin, self.repository, self.server) == "GO"
+        )
+
     def decide(self, ticket, record):
         number, head = ticket["number"], review.commit_sha(ticket["head"])
         if type(number) is not int or number <= 0:
@@ -274,10 +289,19 @@ class Publisher:
             confirm_current(self.repo, scope)
         with self.db:
             self.db.execute(
-                """INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(pr) DO UPDATE SET
+                """INSERT INTO decisions VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(pr) DO UPDATE SET
                    generation = excluded.generation, decision = excluded.decision,
-                   head = excluded.head, fingerprint = excluded.fingerprint, evidence = excluded.evidence""",
-                (number, ticket["generation"] + 1, choice, head, fingerprint, evidence),
+                   head = excluded.head, origin = excluded.origin,
+                   fingerprint = excluded.fingerprint, evidence = excluded.evidence""",
+                (
+                    number,
+                    ticket["generation"] + 1,
+                    choice,
+                    head,
+                    scope.candidate,
+                    fingerprint,
+                    evidence,
+                ),
             )
         # Current ruleset admission is revoked first. Older recorded candidates
         # also lose their status before a withdrawal can be reported complete.
@@ -305,7 +329,10 @@ class Publisher:
         if paths:
             if not prior or prior["decision"] != "GO":
                 return
-            if critical_fingerprint(self.repo, scope, paths) != prior["fingerprint"]:
+            if (
+                not self.confirmed_go(prior)
+                or critical_fingerprint(self.repo, scope, paths) != prior["fingerprint"]
+            ):
                 return
             decision, evidence = "GO", prior["evidence"]
         else:

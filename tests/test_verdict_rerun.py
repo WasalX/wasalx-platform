@@ -687,6 +687,14 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.latest(CANDIDATE), "failure")
         self.assertEqual(self.latest(newer.candidate), "failure")
 
+    def test_carry_forward_checks_the_original_app_receipt(self):
+        self.writer.decide(self.writer.inspect(SCOPE), GO)
+        newer = SCOPE._replace(candidate="d" * 40, base="e" * 40)
+        self.post(CANDIDATE, "failure", "withdrawal after journal snapshot", PULL_URL)
+        with self.assertRaisesRegex(publisher.Hold, "review origin differs"):
+            self.writer.reconcile_one(newer, self.requests)
+        self.assertNotIn(newer.candidate, self.statuses)
+
     def test_reconcile_admits_routine_opened_updated_and_reopened_candidates(self):
         self.critical = set()
         self.writer.reconcile_one(SCOPE, self.requests)
