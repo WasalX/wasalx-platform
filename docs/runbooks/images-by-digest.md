@@ -65,9 +65,11 @@ The Prometheus publication build has seven minutes for all build attempts and
 backoff. Cosign signing and attestation each have a one-minute command budget
 and a 28-second attempt deadline. A transient failure allows one retry after
 two seconds of backoff when a full attempt and cleanup still fit.
-The budget includes process startup. The attempt clock starts when launch
-returns. If startup leaves too little time for a full attempt and cleanup,
-the publisher kills and reaps the child.
+The publisher supervises the child from fork through exec on the same
+deadline. The attempt clock starts when the executable is ready. If startup
+leaves too little time for a full attempt and cleanup, the publisher sends
+`SIGKILL` and waits to reap the child within the remaining budget. A normal
+exit observed at that cutoff keeps Cosign's status and diagnostic.
 Each attempt streams Cosign's standard output and error with a UTC timestamp
 on every line and withholds any Actions OIDC response body. At the 28-second
 deadline, the publisher sends `SIGQUIT` to a process that is still running so
@@ -76,10 +78,12 @@ the available grace of up to one second, the publisher kills it. Diagnostic
 grace uses the time left after reserving space for work and cleanup. Reaping
 the process, draining its output and writing publisher diagnostics all count
 against the command budget. The publisher rechecks the remaining time before
-backoff and again before launch.
+backoff and again at launch. The backoff notice is conditional. A separate
+line records whether the retry started or was abandoned.
 A normal exit during signal delivery uses Cosign's exit status and full
 diagnostic. Retry classification omits the goroutine dump from a timed-out
-process. Publication stops if cleanup or logging exhausts the budget.
+process. Final signing or attestation errors use the same bounded log path.
+If the runner stops reading, the publisher exits with a failure status.
 The `Cosign deadline phase` line uses progress markers to narrow down where
 Cosign stalled. Before either command prints `Signing artifact`, it may be
 fetching or refreshing Sigstore TUF configuration and trust roots, reading
