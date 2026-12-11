@@ -1308,10 +1308,16 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             # The pull_request payload can retain an older base SHA. Read the
             # protected parent of the test merge commit used by this run.
-            REVIEW_BASE=$(timeout --kill-after=1s 20s gh api \
+            parents=$(timeout --kill-after=1s 20s gh api \
               "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" \
-              --jq '.parents | select(length == 2) | .[0].sha')
-            export REVIEW_BASE
+              --jq '.parents | select(length == 2) | map(.sha) | @tsv')
+            IFS=$'\t' read -r REVIEW_BASE source_head <<< "$parents"
+            [[ "$source_head" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$source_head" == "$(jq -er '.pull_request.head.sha' "$GITHUB_EVENT_PATH")" ]]
+            # The pre-cutover verifier also checks the payload's base field.
+            jq --arg base "$REVIEW_BASE" '.pull_request.base.sha = $base' \
+              "$GITHUB_EVENT_PATH" > "$retry_dir/review-event.json"
+            export REVIEW_BASE GITHUB_EVENT_PATH="$retry_dir/review-event.json"
           fi
           [[ "$REVIEW_BASE" =~ ^[0-9a-f]{40}$ ]]
           review_files() {

@@ -316,11 +316,27 @@ class Publisher:
     def reconcile(self):
         target = review.github(self.repo)["default_branch"]
         requests = open_requests(self.repo, target)
+        counts = {}
+        for row in requests:
+            head = row["head"]["sha"]
+            counts[head] = counts.get(head, 0) + 1
         unresolved = []
         for row in requests:
             number = row["number"]
             if (row["head"].get("repo") or {}).get("full_name") != self.repository:
                 continue
+            known = self.db.execute(
+                "SELECT receipt FROM candidates WHERE sha = ? AND pr = ? AND head = ?",
+                (row.get("merge_commit_sha"), number, row["head"]["sha"]),
+            ).fetchone()
+            if known and known["receipt"] and counts[row["head"]["sha"]] == 1:
+                pending = self.db.execute(
+                    "SELECT 1 FROM candidates WHERE pr = ? AND receipt IS NULL",
+                    (number,),
+                ).fetchone()
+                latest = self.decision(number)
+                if not pending and not (latest and latest["decision"] in BLOCKING):
+                    continue
             try:
                 scope = review.current_scope(self.repo, number)
                 self.reconcile_one(scope, requests)

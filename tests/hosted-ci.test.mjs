@@ -2935,7 +2935,7 @@ test("a thrown readiness probe fails without being retried", { timeout: 2_000 },
   assert.equal(probes, 1);
 });
 
-test("only a reviewer App success authorizes scoped ci-gate reevaluation", async () => {
+test("a reviewer App success or CI completion can reconcile the matching gate", async () => {
   const workflow = parse(await read(".github/workflows/verdict-rerun.yml"));
   assert.deepEqual(workflow.on, { status: null, workflow_run: { workflows: ["ci"], types: ["completed"] } });
   assert.deepEqual(workflow.permissions, {});
@@ -3044,7 +3044,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const run = async ({
     files = [changed], comments, noncritical = false, sourceStatuses,
     queue = false, badRef = false, staleEntry = false, failure, override = {}, expected,
-    liveBase = base, liveBranch = "main", liveHead = head, body = "",
+    eventBase = base, liveBase = base, liveBranch = "main", liveHead = head, body = "",
     retryEndpoint = "", retryMode = "once", statuses, headRepository = repo, reviewerAccount = String(app),
   }) => {
     const number = queue ? 205 : 104;
@@ -3055,7 +3055,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       number, state: "open", changed_files: files.length, body, mergeable: true,
       merge_commit_sha: queue ? directCandidate : candidate,
       head: { sha: head, ref: "fixture", repo: { full_name: headRepository } },
-      base: { sha: base, ref: "main", repo: { full_name: repo, default_branch: "main" } },
+      base: { sha: eventBase, ref: "main", repo: { full_name: repo, default_branch: "main" } },
     };
     const group = { base_ref: "refs/heads/main", base_sha: base, head_sha: candidate, head_ref: ref };
     const pull = origin + "/pulls/" + number;
@@ -3088,7 +3088,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     await writeFile(eventPath, JSON.stringify(queue ? { merge_group: group } : { pull_request: pr }));
     const result = runWorkflowScript(step.run, {
       PATH: directory + ":" + process.env.PATH, REVIEW_FIXTURE: fixture, RUNNER_TEMP: directory,
-      REVIEW_BASE: base, GITHUB_REPOSITORY: repo, GITHUB_REF: ref, GITHUB_SHA: candidate,
+      REVIEW_BASE: eventBase, GITHUB_REPOSITORY: repo, GITHUB_REF: ref, GITHUB_SHA: candidate,
       REVIEW_VERDICT_APP_ACCOUNT_ID: reviewerAccount, GITHUB_SERVER_URL: server,
       REVIEW_RETRY_ENDPOINT: retryEndpoint, REVIEW_RETRY_MODE: retryMode,
       GITHUB_EVENT_NAME: queue ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: eventPath,
@@ -3164,6 +3164,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       statuses: [[{ ...reviewStatus(104), creator: { id: app + 1, type: "Bot" } }]], expected: missing,
     }],
     ["GO on the exact PR test merge", {}],
+    ["the test merge parents establish the base after the event base becomes stale", { eventBase: reviewed }],
     ["a head status cannot admit the test merge", {
       statuses: [], sourceStatuses: [[reviewStatus(104)]], expected: missing,
     }],
