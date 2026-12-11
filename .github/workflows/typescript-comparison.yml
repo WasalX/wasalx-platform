@@ -22,6 +22,9 @@ env:
 jobs:
   select-comparison:
     if: ${{ github.event.action != 'closed' }}
+    concurrency: &comparison-pool
+      group: wasalx-pr-typescript-comparison
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     env:
@@ -55,9 +58,7 @@ jobs:
     # !cancelled() also runs after a skipped selection, so closed events opt out here too.
     if: ${{ !cancelled() && github.event.action != 'closed' && needs.select-comparison.outputs.needed != 'false' }}
     name: TypeScript comparison
-    concurrency:
-      group: wasalx-pr-typescript-comparison
-      queue: max
+    concurrency: *comparison-pool
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     env:

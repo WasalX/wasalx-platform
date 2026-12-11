@@ -3,6 +3,14 @@ name: CI branch dispatch
 on:
   workflow_dispatch:
     inputs:
+      expected_ref:
+        description: Exact branch ref admitted by Delivery
+        type: string
+        required: true
+      expected_sha:
+        description: Full commit SHA admitted by Delivery
+        type: string
+        required: true
       maintenance_only:
         description: Publish unit coverage without the full suite
         type: boolean
@@ -12,6 +20,7 @@ permissions: {}
 
 jobs:
   dispatch-ref:
+    if: ${{ !cancelled() }}
     concurrency:
       group: wasalx-pr-dispatch-ref
       queue: max
@@ -22,9 +31,16 @@ jobs:
     steps:
       - id: ref
         shell: bash
+        env:
+          EXPECTED_REF: ${{ inputs.expected_ref }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           if [[ "$GITHUB_REF" != refs/heads/* || "$GITHUB_REF" == refs/heads/main ]]; then
             echo '::error::Select a non-main branch for CI branch dispatch.'
+            exit 1
+          fi
+          if [[ "$GITHUB_REF" != "$EXPECTED_REF" || "$GITHUB_SHA" != "$EXPECTED_SHA" ]]; then
+            echo '::error::The selected source does not match the ref and commit admitted for dispatch.'
             exit 1
           fi
           # GitHub folds concurrency names to one case. Hash the original ref bytes.

@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   analyze:
+    if: ${{ !cancelled() }}
     concurrency:
       group: >-
         ${{ inputs.branch_dispatch &&

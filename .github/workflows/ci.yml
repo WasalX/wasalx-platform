@@ -8,6 +8,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      expected_sha:
+        description: Full commit SHA admitted by Delivery
+        type: string
+        default: ''
       maintenance_only:
         description: Publish unit coverage without the full suite
         type: boolean
@@ -51,9 +55,15 @@ jobs:
     permissions: {}
     steps:
       - name: Require the main ref with exact casing
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           if [[ "$GITHUB_REF" != refs/heads/main ]]; then
             echo '::error::Select main, or use the CI branch dispatch workflow for other branches.'
+            exit 1
+          fi
+          if [[ -n "$EXPECTED_SHA" && "$GITHUB_SHA" != "$EXPECTED_SHA" ]]; then
+            echo '::error::The main branch moved after dispatch admission.'
             exit 1
           fi
 
@@ -766,7 +776,7 @@ jobs:
     concurrency:
       group: >-
         ${{ inputs.branch_dispatch &&
-        format('wasalx-pr-app-{0}', fromJSON('[13,14,15,16,17,18,19,20,20,7,10,11,12,19]')[strategy.job-index]) || format('non-pr-application-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
+        format('wasalx-pr-app-{0}', fromJSON('[13,14,15,16,17,18,19,19,19,7,10,11,12,19]')[strategy.job-index]) || format('non-pr-application-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.suite.timeout_minutes }}
@@ -1017,7 +1027,7 @@ jobs:
     concurrency:
       group: >-
         ${{ inputs.branch_dispatch &&
-        format('wasalx-pr-app-{0}', fromJSON('[14,15,16,17,18,19,20]')[strategy.job-index] || 20) || format('non-pr-images-{0}-{1}', github.run_id, strategy.job-index) }}
+        format('wasalx-pr-app-{0}', fromJSON('[14,15,16,17,18,19]')[strategy.job-index] || 19) || format('non-pr-images-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}

@@ -20,6 +20,7 @@ concurrency:
 
 jobs:
   compatibility:
+    if: ${{ !cancelled() }}
     permissions: {contents: read, packages: read}
     name: Zammad compatibility (${{ matrix.part }})
     strategy:
@@ -30,7 +31,7 @@ jobs:
     concurrency:
       group: >-
         ${{ inputs.branch_dispatch &&
-        format('wasalx-pr-app-{0}', fromJSON('[19,20]')[strategy.job-index]) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
+        format('wasalx-pr-app-{0}', fromJSON('[18,19]')[strategy.job-index]) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: &compatibility-timeout 39
@@ -107,6 +108,7 @@ jobs:
           retention-days: 7
 
   source-checks:
+    if: ${{ !cancelled() }}
     concurrency:
       group: >-
         ${{ inputs.branch_dispatch &&
