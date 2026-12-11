@@ -5324,9 +5324,12 @@ test("fixture-only PRs select dependency lanes and fail closed on an unmapped he
   const preload = "tests/helpers/operator-input-fixtures.mjs";
   const unmapped = "tests/helpers/unmapped.fixture.mjs";
   const workflow = ".github/workflows/zammad-compatibility.yml";
+  const actionPaths = ["ci-pnpm", "zammad-compat-image", "ci-buildx"]
+    .map(name => `.github/actions/${name}/action.yml`);
   for (const [path, contents] of Object.entries({
     "package.json": await read("package.json"),
     [workflow]: await read(workflow),
+    ...Object.fromEntries(await Promise.all(actionPaths.map(async path => [path, await read(path)]))),
     "tests/multitenant-e2e.test.mjs": 'import "./support/workspace-picker.fixture.mjs";\n',
     "tests/zammad-image-browser-compat.test.mjs": 'import "./fixtures/zammad-ticket-template-fixture.mjs";\n',
     [portal]: "export const fixture = true;\n",
