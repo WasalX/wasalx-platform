@@ -3116,7 +3116,13 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       },
     };
   };
-  const retryConfig = "playwright.application.config.ts";
+  const applicationConfig = "playwright.application.config.ts";
+  const configRename = {
+    filename: "browser.config.ts", previous_filename: applicationConfig, status: "renamed",
+  };
+  const specPath = "tests/e2e/application.spec.ts";
+  const fixturePath = "tests/e2e/connection-access.fixture.ts";
+  const fixtureEntry = { ...file(blob), path: fixturePath };
   const cases = [
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
     ["base policy directory read recovers after one timeout", { retryEndpoint: baseDirectory }],
@@ -3197,11 +3203,37 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["incomplete base installation fails closed", { override: { [baseDirectory]: installed.slice(0, 1) }, expected: 1 }],
     ...[
       ["modified shared axe helper", testPatch(["const root = 'main';"], ["const root = 'body';"], "tests/helpers/axe.ts")],
+      ...[
+        "tests/meta-account-transition-observer-fixture-postgres.mjs",
+        "tests/qualification-fixtures-postgres.mjs",
+        "tests/meta-managed-fixture-producer-postgres.mjs",
+        "tests/helpers/shared.test.mjs",
+        "tests/fixtures/shared.spec.ts",
+        "tests/support/shared-postgres.mjs",
+      ].map(path => ["modified shared support " + path, testPatch(["const fixture = 1;"], ["const fixture = 2;"], path)]),
       ["removed shared fixture", { filename: "tests/helpers/admin-bridge-fixture.mjs", status: "removed" }],
       ["added e2e fixture", { ...testPatch([], ["export const ready = true;"], "tests/e2e/example.fixture.ts"), status: "added" }],
       ["modified browser harness", testPatch([], ["const enabled = true;"], "tests/admin-browser.mjs")],
       ["modified test script", testPatch([], ["# Run the smoke checks."], "scripts/test-docker-stack.sh")],
+      ...["test-container-rollback.py", "test-database-restore.sh", "test-compose-model.mjs"]
+        .map(name => ["modified DEV test harness " + name,
+          testPatch(["# Set up the fixture."], ["# Set up the container fixture."], "scripts/dev-install/" + name)]),
+      ["modified nested test harness",
+        testPatch([], ["# Prepare the scenario."], "scripts/ci/containers/test-recovery.sh")],
       ["helper renamed out of tests", helperRename],
+      ["removed Playwright config", { filename: "playwright.identity.config.ts", status: "removed" }],
+      ["renamed Playwright config", configRename],
+      ["added default Playwright config", {
+        ...testPatch([], ["export default defineConfig({ testMatch: 'one.spec.ts' });"], "playwright.config.mts"),
+        status: "added",
+      }],
+      ...[
+        ["testMatch", '  "meta-cost.spec.ts",'],
+        ["projects", "  tabletProject,"],
+        ["grep", "  grepInvert: tabletOnly,"],
+        ["shards", "  shard: { total: 3, current: 1 },"],
+      ].map(([setting, line]) =>
+        ["reduced Playwright " + setting + " selection", testPatch([line], [], applicationConfig)]),
     ].map(([name, change]) => [name + " requires review", { files: [change], comments: [], expected: missing }]),
     ["a helper rename binds its old path to the verdict", {
       files: [helperRename], comments: [[priorGo]], current: [{ ...file(blob), path: helperRename.filename }],
@@ -3212,8 +3244,41 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       files: [helperRename], comments: [[priorGo]], current: [{ ...file(blob), path: helperRename.filename }],
       earlier: [{ ...file(otherBlob), path: helperRename.filename }], expected: stale,
     }],
+    ...[configRename, {
+      ...configRename, filename: configRename.previous_filename, previous_filename: configRename.filename,
+    }].flatMap(change => [change.filename, change.previous_filename].map(path => [
+      "renaming " + change.previous_filename + " binds " + path + " to the verdict", {
+        files: [change], comments: [[priorGo]],
+        current: [{ ...file(blob), path: change.filename }],
+        earlier: [...(path === change.previous_filename ? [{ ...file(blob), path }] : []),
+          { ...file(path === change.filename ? otherBlob : blob), path: change.filename }],
+        expected: stale,
+      },
+    ])),
+    ...["await expect(locator).toBeVisible();", "test('retained case', run);"].map(check => [
+      "a reviewed fixture cannot offset loss of " + check, {
+        files: [testPatch([check], [], specPath), testPatch([], [check], fixturePath)],
+        comments: [[priorGo]],
+        current: [fixtureEntry, { ...file(blob), path: specPath }],
+        earlier: [fixtureEntry, { ...file(otherBlob), path: specPath }],
+        expected: stale,
+      },
+    ]),
+    ...["scripts/dev-install/README.md", "scripts/test-tools/README.md"].map(path => [
+      "an unrelated script path needs no review " + path, {
+        files: [testPatch([], ["# Document the tools."], path)], failure: "comments",
+      },
+    ]),
     ["adding a test does not require review", {
       files: [testPatch([], ["test('new case', () => assert.ok(result));"])], failure: "comments",
+    }],
+    ["adding an ordinary test file does not require review", {
+      files: [{ ...testPatch([], ["test('new case', () => assert.ok(result));"], "tests/new-case.test.mjs"), status: "added" }],
+      failure: "comments",
+    }],
+    ["adding an assertion to a PostgreSQL scenario does not require review", {
+      files: [testPatch([], ["assert.equal(result, 1);"], "tests/meta-transition-operator-postgres.mjs")],
+      failure: "comments",
     }],
     ["adding an assertion does not require review", {
       files: [testPatch([], ["assert.equal(result, 1);"])], failure: "comments",
@@ -3245,7 +3310,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       failure: "comments",
     }],
     ["retry reductions do not require a verdict", {
-      files: [testPatch(["  retries: 2,"], ["  retries: 1,"], retryConfig)], failure: "comments",
+      files: [testPatch(["  retries: 2,"], ["  retries: 1,"])], failure: "comments",
     }],
     ["removing a timeout after an existing skip preserves the skip marker", {
       files: [testPatch(["test.skip(!ready, 'Fixture required');test.setTimeout(90_000);"],
@@ -3371,11 +3436,11 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["todo", testPatch([], ["test.todo('case');"])],
       ["todo option with a reason", testPatch(["test('case', run);"], ["test('case', {todo: 'pending'}, run);"])],
       ["lowered timeout", testPatch(["test.setTimeout(8_000);"], ["test.setTimeout(4_000);"])],
-      ["increased retries", testPatch(["  retries: 0,"], ["  retries: 2,"], retryConfig)],
-      ["new retries", testPatch([], ["  retries: 0,"], retryConfig)],
-      ["new dynamic retries", testPatch([], ["  retries: process.env.CI ? 2 : 0,"], retryConfig)],
+      ["increased retries", testPatch(["  retries: 0,"], ["  retries: 2,"])],
+      ["new retries", testPatch([], ["  retries: 0,"])],
+      ["new dynamic retries", testPatch([], ["  retries: process.env.CI ? 2 : 0,"])],
       ["increased retries offset by a decrease elsewhere", testPatch(["  retries: 0,", "  retries: 2,"],
-        ["  retries: 2,", "  retries: 0,"], retryConfig)],
+        ["  retries: 2,", "  retries: 0,"])],
       ["test deleted without a replacement", deletion],
       ["test renamed to a support file", renameToSupport],
       ["test with an omitted GitHub patch", withoutPatch],
