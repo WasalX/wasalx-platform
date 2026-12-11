@@ -168,7 +168,7 @@ test("CI browser preparation cannot cold-pull the image", () => {
   const prepare = source.split("function prepare(env) {")[1]?.split("\n}")[0];
   assert(prepare, "browser preparation must exist");
   assert(!prepare.includes('"pull"'), "browser preparation must not pull an image");
-  assert(prepare.indexOf("statfsSync(dockerRootDir)") < prepare.indexOf("inspectImage()"), "free space must be checked before image admission");
+  assert(prepare.indexOf("statfsSync(dockerRootDir)") < prepare.indexOf("inspectImage("), "free space must be checked before image admission");
 });
 
 
@@ -325,7 +325,7 @@ if (process.env.BROWSER_CASE.startsWith("inventory-")) {
   };
   syncBuiltinESMExports();
 }
-try { process.exitCode = await runOwnedContainer(${JSON.stringify(["run", "--rm", "--name", name, "--pull", "never", PLAYWRIGHT_IMAGE])}, ${JSON.stringify(name)}, 8); }
+try { process.exitCode = await runOwnedContainer(${JSON.stringify(["run", "--rm", "--name", name, "--pull", "never", PLAYWRIGHT_IMAGE])}, ${JSON.stringify(name)}, ${JSON.stringify(PLAYWRIGHT_IMAGE)}, 8); }
 catch (error) { process.stderr.write(error.message + "\\n"); process.exitCode = 1; }
 assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
 `);

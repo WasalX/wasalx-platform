@@ -207,6 +207,11 @@ function dependencyGraph(tracked, cwd) {
     const edges = terminal && !action ? entryInputs : new Set();
     if (!terminal || action) dependencies.set(file, edges);
     if (runner) runnerInputs.set(file, entryInputs);
+    if (file === "scripts/build-services.mjs") {
+      // The shared build compiles workspace projects even when their sources already map to other lanes.
+      for (const root of ["packages", "services"])
+        for (const input of directories.get(root) ?? []) edges.add(input);
+    }
     let contents = sources.get(file) ?? read(file);
     if (workflow || action) {
       for (const [, directory] of contents.matchAll(

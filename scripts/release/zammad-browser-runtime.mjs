@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { resolve } from "node:path";
@@ -12,6 +12,8 @@ import {
 } from "./ci-browser-runtime.mjs";
 
 const launchTimeout = 30_000;
+const containerId = /^[a-f0-9]{64}$/u;
+const completeIdLine = /^[a-f0-9]{64}\r?\n$/u;
 const browserServer = `
   const { chromium } = require('@playwright/test');
   chromium.launchServer({ host: '127.0.0.1', headless: true, timeout: ${launchTimeout} }).then(server => {
@@ -34,54 +36,33 @@ export async function launchPinnedZammadChromium(
   );
   const deadline = performance.now() + launchTimeout;
   const name = `wasalx-zammad-chromium-${randomUUID()}`;
-  const created = spawnSync(
-    "docker",
-    [
-      "create",
-      "--name",
-      name,
-      "--pull=never",
-      "--init",
-      "--network=host",
-      "--cap-drop=ALL",
-      "--security-opt=no-new-privileges",
-      "--pids-limit=512",
-      "--shm-size=1g",
-      "--user",
-      `${process.getuid()}:${process.getgid()}`,
-      "--env",
-      "HOME=/tmp",
-      "--env",
-      "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright",
-      "--workdir",
-      "/work",
-      "--mount",
-      `type=bind,src=${resolve("node_modules")},dst=/work/node_modules,readonly`,
-      "--entrypoint",
-      "node",
-      image,
-      "-e",
-      browserServer,
-    ],
-    {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
-      timeout: 5_000,
-      killSignal: "SIGKILL",
-    },
-  );
-  if (created.error) throw created.error;
-  assert.equal(
-    created.status,
-    0,
-    "Docker could not create the pinned Chromium container",
-  );
-  const id = created.stdout.trim();
-  assert.match(
-    id,
-    /^[a-f0-9]{64}$/u,
-    "Docker did not return a browser container ID",
-  );
+  const createArgs = [
+    "create",
+    "--name",
+    name,
+    "--pull=never",
+    "--init",
+    "--network=host",
+    "--cap-drop=ALL",
+    "--security-opt=no-new-privileges",
+    "--pids-limit=512",
+    "--shm-size=1g",
+    "--user",
+    `${process.getuid()}:${process.getgid()}`,
+    "--env",
+    "HOME=/tmp",
+    "--env",
+    "PLAYWRIGHT_BROWSERS_PATH=/ms-playwright",
+    "--workdir",
+    "/work",
+    "--mount",
+    `type=bind,src=${resolve("node_modules")},dst=/work/node_modules,readonly`,
+    "--entrypoint",
+    "node",
+    image,
+    "-e",
+    browserServer,
+  ];
 
   const controller = new AbortController();
   const signal = AbortSignal.any([
@@ -90,14 +71,27 @@ export async function launchPinnedZammadChromium(
   ]);
   let child;
   let browser;
+  let id;
+  let creating = true;
+  let createOutput = "";
+  let createCancellation;
+  let cancellationDeadline = Infinity;
   let cleanupError;
   let settled = false;
-  const settle = (budget) => {
-    if (settled || cleanupError) return;
+  const cleanupBudget = () =>
+    Math.min(
+      6_000,
+      Math.max(1, Math.ceil(cancellationDeadline - performance.now())),
+    );
+  const stopCli = () => {
     if (child?.exitCode === null && child.signalCode === null)
       child.kill("SIGKILL");
+  };
+  const settle = () => {
+    if (!id || settled || cleanupError) return;
+    stopCli();
     try {
-      settleOwnedContainer(id, name, budget, image, false);
+      settleOwnedContainer(id, name, cleanupBudget(), image, false);
       settled = true;
     } catch (error) {
       cleanupError = error;
@@ -107,17 +101,69 @@ export async function launchPinnedZammadChromium(
     }
   };
   const disposeSignals = onBrowserCancellation((received, budget) => {
-    controller.abort(new Error(`Zammad Chromium interrupted by ${received}`));
-    settle(budget);
+    cancellationDeadline = Math.min(
+      cancellationDeadline,
+      performance.now() + budget,
+    );
+    controller.abort(
+      new DOMException(
+        `Zammad Chromium interrupted by ${received}`,
+        "AbortError",
+      ),
+    );
+    if (creating && !completeIdLine.test(createOutput)) {
+      // Keep reading Docker's ID until the signal grace window is nearly exhausted.
+      clearTimeout(createCancellation);
+      createCancellation = setTimeout(
+        stopCli,
+        Math.max(1, cleanupBudget() - 100),
+      );
+    } else if (creating) stopCli();
+    else settle();
   });
   const close = async () => {
-    settle(6_000);
+    settle();
     disposeSignals();
     await browser?.close();
     if (cleanupError) throw cleanupError;
   };
 
   try {
+    child = spawn("docker", createArgs, {
+      stdio: ["ignore", "pipe", "inherit"],
+      timeout: 5_000,
+      killSignal: "SIGKILL",
+    });
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      createOutput += chunk;
+      if (
+        createOutput.length > 256 ||
+        (controller.signal.aborted && completeIdLine.test(createOutput))
+      )
+        stopCli();
+    });
+    let status;
+    try {
+      [status] = await once(child, "close");
+    } finally {
+      clearTimeout(createCancellation);
+      creating = false;
+      const output = createOutput.trim();
+      if (containerId.test(output)) id = output;
+      else
+        process.stderr.write(
+          "No full container ID was captured; settlement is unverified. No Zammad Chromium container was started.\n",
+        );
+    }
+    signal.throwIfAborted();
+    assert.equal(
+      status,
+      0,
+      "Docker could not create the pinned Chromium container",
+    );
+    assert(id, "Docker did not return a browser container ID");
+
     // The browser shares loopback with the runner to reach the published synthetic Zammad port.
     child = spawn("docker", ["start", "--attach", id], {
       stdio: ["ignore", "pipe", "inherit"],
