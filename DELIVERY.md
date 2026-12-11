@@ -178,9 +178,11 @@ The 2026-12-07 cutover sample also recorded these findings:
 - Advisory TypeScript comparison finished last in 27 runs. It ran outside `ci-gate` dependencies. Sharing the CI workflow could delay a failed gate rerun after a review verdict. The comparison now runs in [its own workflow](.github/workflows/typescript-comparison.yml).
 - Both sampled docs-only PRs ran the source-check matrix and reached the gate in 4:00 and 5:14.
 
-The sample preserves existing job-limit evidence. Workflow YAML defines the limits. The portal's [page budgets](DESIGN.md#speed) track operator experience separately from CI timing.
+The portal's [page budgets](DESIGN.md#speed) track operator experience separately from CI timing.
 
-The CI speed work also covers missed runner pickup, setup and time-to-mergeable targets, remaining p95 timeout caps, sparse selection checkout, and prebuilt toolchains [#511](https://github.com/WasalX/wasalx-platform/issues/511). The total always-loaded instruction byte budget and growth check are tracked in [#1564](https://github.com/WasalX/wasalx-platform/issues/1564).
+**CI job timeout limits.** The [job timing sample](.github/ci-timings.json) covers the main image publication matrix. The code-scanning gate has a fixed two-minute API budget, and `portal-http` shares the four-minute portal build cap pending hosted timing evidence. Some measured jobs retain headroom for cold builds, retries on external operations, or slow setup. Workflow YAML defines the limits. Track remaining p95 timeout work in [#511](https://github.com/WasalX/wasalx-platform/issues/511).
+
+The CI speed work also covers missed runner pickup, setup and time-to-mergeable targets, sparse selection checkout, and prebuilt toolchains [#511](https://github.com/WasalX/wasalx-platform/issues/511). The total always-loaded instruction byte budget and growth check are tracked in [#1564](https://github.com/WasalX/wasalx-platform/issues/1564).
 
 ## Deviations
 
