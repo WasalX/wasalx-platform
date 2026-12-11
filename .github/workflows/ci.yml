@@ -1280,7 +1280,6 @@ jobs:
           REVIEW_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           REVIEW_VERDICT_APP_ACCOUNT_ID: ${{ vars.REVIEW_VERDICT_APP_ACCOUNT_ID }}
         run: |
-          [[ "$REVIEW_BASE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
           review_gh=$(command -v gh)
           export REVIEW_GH="$review_gh"
@@ -1306,6 +1305,15 @@ jobs:
           BASH
           chmod +x "$retry_dir/gh"
           export PATH="$retry_dir:$PATH"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            # The pull_request payload can retain an older base SHA. Read the
+            # protected parent of the test merge commit used by this run.
+            REVIEW_BASE=$(timeout --kill-after=1s 20s gh api \
+              "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" \
+              --jq '.parents | select(length == 2) | .[0].sha')
+            export REVIEW_BASE
+          fi
+          [[ "$REVIEW_BASE" =~ ^[0-9a-f]{40}$ ]]
           review_files() {
             timeout --kill-after=1s 20s gh api "repos/$GITHUB_REPOSITORY/contents/.github?ref=$1" --jq '
               [.[] | select(.name == "critical-paths.json" or .name == "critical-review.py") |

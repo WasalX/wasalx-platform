@@ -1,0 +1,8 @@
+[Unit]
+Description=Reconcile WasalX pull request admission through the reviewer App
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/wasalx/review-publisher.env
+ExecStart=/usr/bin/env python3 -I -B ${REVIEW_VERDICT_PROGRAM} reconcile
+UMask=0077

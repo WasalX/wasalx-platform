@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from typing import NamedTuple
 
 
 POLICY_PATH = ".github/critical-paths.json"
@@ -24,6 +25,17 @@ STATUS_RECORDS = {
     "WITHDRAWN": ("failure", "WITHDRAWN"),
     "INVALID": ("failure", "INVALID"),
 }
+
+
+class AdmissionScope(NamedTuple):
+    number: int
+    head: str
+    branch: str
+    target: str
+    base: str
+    candidate: str
+
+
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
@@ -172,12 +184,7 @@ def event_pr(event_name, event, repository, ref, candidate, base):
     if event_name == "pull_request":
         pr = event["pull_request"]
         number, head = pr["number"], pr["head"]["sha"]
-        if (
-            type(number) is not int
-            or number <= 0
-            or pr["base"]["sha"] != base
-            or ref != f"refs/pull/{number}/merge"
-        ):
+        if type(number) is not int or number <= 0 or ref != f"refs/pull/{number}/merge":
             raise ValueError("Pull request does not match the event")
         return number, commit_sha(head), pr["base"]["ref"]
 
@@ -245,6 +252,26 @@ def pr_target(pr, number, repository, *, allow_closed=False):
     if (pr["head"].get("repo") or {}).get("full_name") != repository:
         raise ValueError(f"PR #{number} comes from a fork or has no head repository")
     return commit_sha(pr["head"]["sha"]), pr["head"]["ref"], pr["base"]["ref"]
+
+
+def admission_scope(pr, number, repository):
+    head, branch, target = pr_target(pr, number, repository)
+    if target != pr["base"]["repo"]["default_branch"]:
+        raise ValueError(f"PR #{number} does not use the protected target")
+    candidate = commit_sha(pr["merge_commit_sha"])
+    if pr.get("mergeable") is not True or candidate == head:
+        raise ValueError(f"PR #{number} has no current test merge commit")
+    _, parents = queue_commit_identity(f"repos/{repository}", candidate)
+    if len(parents) != 2 or parents[1] != head or parents[0] == head:
+        raise ValueError(f"PR #{number} test merge does not match its source head")
+    base = parents[0]
+    return AdmissionScope(number, head, branch, target, base, candidate)
+
+
+def current_scope(repo, number):
+    return admission_scope(
+        github(f"{repo}/pulls/{number}"), number, repo.removeprefix("repos/")
+    )
 
 
 def pr_snapshot(repo, number, *, allow_closed=False):
@@ -744,46 +771,14 @@ def parse_review_record(source, head, pull_url):
     return decision, evidence
 
 
-def status_description(number, decision, head):
-    return f"PR #{number}: {STATUS_RECORDS[decision][1]} at {head}"
+def status_description(scope, decision, publication):
+    return f"PR #{scope.number}: {STATUS_RECORDS[decision][1]} {scope.head} {scope.base} {publication}"
 
 
-def prepare_status(repo, number, head, server, record):
-    target, base, _ = pr_snapshot(repo, number, allow_closed=record is not None)
-    if target[0] != head:
-        raise ValueError(f"PR #{number} does not have the expected head {head}")
-    url = pr_url(server, repo.removeprefix("repos/"), number)
-    decision, evidence = "NOT_REQUIRED", url
-    if record is not None:
-        try:
-            decision, evidence = parse_review_record(record, head, url)
-        except ValueError as reason:
-            print(f"PR #{number} will be blocked: {reason}", file=sys.stderr)
-            decision = "INVALID"
-    if STATUS_RECORDS[decision][0] == "success":
-        critical = critical_changes(repo, number, head, target[2], base)
-        if pr_snapshot(repo, number)[:2] != (target, base):
-            raise ValueError(f"PR #{number} changed during status preparation")
-        if decision == "NOT_REQUIRED" and critical:
-            raise ValueError(f"PR #{number} needs a review record")
-        if decision == "GO" and not critical:
-            print(
-                f"PR #{number} will be blocked: this change needs no independent review",
-                file=sys.stderr,
-            )
-            decision = "INVALID"
-    return {
-        "context": VERDICT_CONTEXT,
-        "state": STATUS_RECORDS[decision][0],
-        "description": status_description(number, decision, head),
-        "target_url": evidence,
-    }
-
-
-def latest_review_status(repo, number, head, account_id):
+def reviewer_statuses(repo, candidate, account_id):
     # GitHub returns commit statuses newest first, including on equal timestamps.
     pages = github(
-        "--paginate", "--slurp", f"{repo}/commits/{head}/statuses?per_page=100"
+        "--paginate", "--slurp", f"{repo}/commits/{candidate}/statuses?per_page=100"
     )
     for page in pages:
         for status in page:
@@ -795,32 +790,46 @@ def latest_review_status(repo, number, head, account_id):
                     or status["id"] <= 0
                 ):
                     raise ValueError(
-                        f"PR #{number} has an invalid reviewer App status identity"
+                        f"Test merge {candidate} has an invalid reviewer App identity"
                     )
-                return status
-    raise ValueError(f"PR #{number} at {head} needs a reviewer App status")
+                yield status
 
 
-def status_decision(status, number, head, url):
-    target = status.get("target_url")
-    if not isinstance(target, str) or (
-        target != url and not valid_evidence(target, url)
-    ):
-        raise ValueError(f"Reviewer App status does not belong to PR #{number}")
-    description = status["description"] or ""
-    _, separator, reviewed = description.rpartition(" at ")
-    if not separator or not SHA.fullmatch(reviewed):
-        raise ValueError(f"PR #{number} has a malformed reviewer App status")
-    if reviewed != head:
+def latest_review_status(repo, scope, account_id):
+    status = next(reviewer_statuses(repo, scope.candidate, account_id), None)
+    if status is None:
         raise ValueError(
-            f"Reviewer App decision on {reviewed} does not name the current head {head}"
+            f"PR #{scope.number} at {scope.candidate} needs a reviewer App status"
         )
-    for decision, (state, _) in STATUS_RECORDS.items():
-        if description == status_description(number, decision, head):
-            if status.get("state") == state:
-                return decision
-            break
-    raise ValueError(f"PR #{number} has a malformed reviewer App status")
+    return status
+
+
+def status_pr(status, repository, server):
+    prefix = pr_url(server, repository, "")
+    target = status.get("target_url") or ""
+    match = re.fullmatch(
+        re.escape(prefix) + r"([1-9][0-9]*)(?:#issuecomment-[1-9][0-9]*)?", target
+    )
+    if match is None:
+        raise ValueError("Reviewer App status needs a PR in this repository")
+    return int(match[1])
+
+
+def status_decision(status, scope, repository, server):
+    if status_pr(status, repository, server) != scope.number:
+        raise ValueError(f"Reviewer App status does not belong to PR #{scope.number}")
+    description, _, publication = (status.get("description") or "").rpartition(" ")
+    if re.fullmatch(r"[0-9a-f]{16}", publication):
+        for decision, (state, _) in STATUS_RECORDS.items():
+            if f"{description} {publication}" == status_description(
+                scope, decision, publication
+            ):
+                if status.get("state") == state:
+                    return decision
+                break
+    raise ValueError(
+        f"PR #{scope.number} has a malformed reviewer App status or different review scope"
+    )
 
 
 def critical_changes(repo, number, head, branch, base):
@@ -845,6 +854,11 @@ def critical_changes(repo, number, head, branch, base):
             file=sys.stderr,
         )
         critical.update(manifest_paths)
+    for file in files:
+        if file["status"] == "renamed":
+            pair = {file["filename"], file["previous_filename"]}
+            if critical & pair:
+                critical.update(pair)
     return critical
 
 
@@ -853,59 +867,50 @@ def check(event_name, event, repository, ref, candidate, base):
     number, head, branch = event_pr(
         event_name, event, repository, ref, commit_sha(candidate), commit_sha(base)
     )
+    if event_name == "pull_request":
+        scope = current_scope(repo, number)
+        if (scope.head, scope.target, scope.base, scope.candidate) != (
+            head,
+            branch,
+            base,
+            candidate,
+        ):
+            raise ValueError(
+                f"PR #{number} no longer matches the event's head or target branch and test merge"
+            )
+    else:
+        # WasalX uses direct squash merges. Retain the queue verifier for its own candidate.
+        live = current_scope(repo, number)
+        if (live.head, live.target) != (head, branch):
+            raise ValueError(
+                f"PR #{number} no longer matches the merge-group head or target branch"
+            )
+        scope = live._replace(base=base, candidate=candidate)
     critical = critical_changes(repo, number, head, branch, base)
     print(f"PR #{number} critical review policy base: {base}.", flush=True)
-    if not critical:
-        print(f"PR #{number} changes no listed critical paths.")
-        return
-    account = os.environ.get(VERDICT_ACCOUNT_VAR, "")
-    status = latest_review_status(repo, number, head, app_account_id(account))
+    account = app_account_id(os.environ.get(VERDICT_ACCOUNT_VAR, ""))
+    status = latest_review_status(repo, scope, account)
     decision = status_decision(
-        status,
-        number,
-        head,
-        pr_url(os.environ["GITHUB_SERVER_URL"], repository, number),
+        status, scope, repository, os.environ["GITHUB_SERVER_URL"]
     )
-    if decision != "GO":
+    expected = "GO" if critical else "NOT_REQUIRED"
+    if decision != expected:
         raise ValueError(
-            f"PR #{number} at {head} has reviewer App decision {decision}; requires GO"
+            f"PR #{number} at {head} has reviewer App decision {decision}; requires {expected}"
         )
-    print(f"PR #{number} head {head} has reviewer App decision {decision}.")
+    print(f"PR #{number} test merge {candidate} has reviewer App decision {decision}.")
 
 
 if __name__ == "__main__":
     try:
-        repository = os.environ["GITHUB_REPOSITORY"]
-        if sys.argv[1:2] == ["prepare-status"] and len(sys.argv) in (4, 5):
-            number, head = int(sys.argv[2]), commit_sha(sys.argv[3])
-            if number <= 0:
-                raise ValueError("Expected a positive PR number")
-            record = (
-                Path(sys.argv[4]).read_bytes().decode("utf-8", errors="replace")
-                if len(sys.argv) == 5
-                else None
-            )
-            payload = prepare_status(
-                f"repos/{repository}",
-                number,
-                head,
-                os.environ["GITHUB_SERVER_URL"],
-                record,
-            )
-            print(json.dumps(payload))
-        elif len(sys.argv) == 1:
-            check(
-                os.environ["GITHUB_EVENT_NAME"],
-                json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()),
-                repository,
-                os.environ["GITHUB_REF"],
-                os.environ["GITHUB_SHA"],
-                os.environ["REVIEW_BASE"],
-            )
-        else:
-            raise ValueError(
-                "Usage: critical-review.py [prepare-status PR HEAD [RECORD]]"
-            )
+        check(
+            os.environ["GITHUB_EVENT_NAME"],
+            json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes()),
+            os.environ["GITHUB_REPOSITORY"],
+            os.environ["GITHUB_REF"],
+            os.environ["GITHUB_SHA"],
+            os.environ["REVIEW_BASE"],
+        )
     except (
         KeyError,
         TypeError,

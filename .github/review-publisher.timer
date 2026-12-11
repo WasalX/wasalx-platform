@@ -1,0 +1,9 @@
+[Unit]
+Description=Reconcile opened, updated, reopened and retargeted pull requests
+
+[Timer]
+OnStartupSec=30s
+OnUnitInactiveSec=2min
+
+[Install]
+WantedBy=timers.target

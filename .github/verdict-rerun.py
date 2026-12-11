@@ -4,10 +4,10 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
-import time
+from datetime import datetime
+from typing import NamedTuple
 
 
 _spec = importlib.util.spec_from_file_location(
@@ -20,9 +20,14 @@ GATE_JOB = "ci-gate"
 FAILED = frozenset(
     {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"}
 )
-NOT_STARTED = frozenset({"queued", "pending", "requested", "waiting"})
-POLL_SECONDS = 5
-WAIT_SECONDS = 60
+VERDICT_STEP = "Require the critical-path review verdict"
+
+
+class Trigger(NamedTuple):
+    number: int
+    candidate: str | None = None
+    status_id: int | None = None
+    run: tuple | None = None
 
 
 class Skip(Exception):
@@ -30,32 +35,38 @@ class Skip(Exception):
 
 
 def authorize(event, repository, server, account_id):
+    if (event.get("repository") or {}).get("full_name") != repository:
+        raise Skip("event belongs to a different repository")
+    if "workflow_run" in event:
+        run = event["workflow_run"]
+        if (
+            event.get("action") != "completed"
+            or run["status"] != "completed"
+            or run["conclusion"] != "failure"
+            or run["path"] != CI_WORKFLOW
+            or run["event"] != "pull_request"
+            or (run.get("head_repository") or {}).get("full_name") != repository
+            or (run.get("repository") or {}).get("full_name") != repository
+            or len(run["pull_requests"]) != 1
+        ):
+            raise Skip("completion does not identify a failed same-repository CI run")
+        return Trigger(
+            run["pull_requests"][0]["number"], run=(run["id"], run["run_attempt"])
+        )
+
     sender = event.get("sender") or {}
     if sender.get("id") != account_id or sender.get("type") != "Bot":
         raise Skip("event sender is not the reviewer App")
-    if (event.get("repository") or {}).get("full_name") != repository:
-        raise Skip("status event belongs to a different repository")
     if (
         event.get("context") != review.VERDICT_CONTEXT
         or event.get("state") != "success"
     ):
         raise Skip("status event does not grant admission")
-    sha = review.commit_sha(event["sha"])
+    candidate = review.commit_sha(event["sha"])
     status_id = event["id"]
     if type(status_id) is not int or status_id <= 0:
         raise ValueError("status event has no decision ID")
-    prefix = review.pr_url(server, repository, "")
-    target = re.fullmatch(
-        re.escape(prefix) + r"([1-9][0-9]*)(?:#issuecomment-[1-9][0-9]*)?",
-        event["target_url"],
-    )
-    if target is None:
-        raise Skip("status has no PR in this repository")
-    number = int(target[1])
-    review.status_decision(
-        event, number, sha, review.pr_url(server, repository, number)
-    )
-    return number, sha, status_id
+    return Trigger(review.status_pr(event, repository, server), candidate, status_id)
 
 
 def latest_run(repo, number, target, repository):
@@ -89,33 +100,25 @@ def latest_run(repo, number, target, repository):
     return selected[0]
 
 
-def await_failed_gate(repo, number, target, repository):
-    deadline = time.monotonic() + WAIT_SECONDS
-    while True:
-        run = latest_run(repo, number, target, repository)
-        endpoint = f"{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100"
-        pages = review.github("--paginate", "--slurp", endpoint)
-        jobs = [job for page in pages for job in page["jobs"]]
-        gates = [job for job in jobs if job["name"] == GATE_JOB]
-        if run["status"] != "completed" and (
-            not gates or (len(gates) == 1 and gates[0]["status"] in NOT_STARTED)
-        ):
-            raise Skip(f"run {run['id']} will read the decision when {GATE_JOB} starts")
-        if len(gates) != 1:
-            raise Skip(f"run {run['id']} has {len(gates)} {GATE_JOB} jobs")
-        gate = gates[0]
-        if run["status"] == "completed":
-            break
-        if time.monotonic() >= deadline:
-            raise Skip(f"run {run['id']} is still active")
-        time.sleep(POLL_SECONDS)
+def failed_gate(repo, run, scope, status):
+    if run["status"] != "completed":
+        raise Skip(
+            f"run {run['id']} is active; its completion will reconcile the decision"
+        )
 
+    endpoint = f"{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100"
+    pages = review.github("--paginate", "--slurp", endpoint)
+    jobs = [job for page in pages for job in page["jobs"]]
+    gates = [job for job in jobs if job["name"] == GATE_JOB]
+    if len(gates) != 1:
+        raise Skip(f"run {run['id']} has {len(gates)} {GATE_JOB} jobs")
+    gate = gates[0]
     if gate["conclusion"] != "failure":
         raise Skip(f"{GATE_JOB} concluded {gate['conclusion']}")
     if (
         any(
             job["run_id"] != run["id"]
-            or job["head_sha"] != target[0]
+            or job["head_sha"] != scope.head
             or job["status"] != "completed"
             for job in jobs
         )
@@ -129,48 +132,59 @@ def await_failed_gate(repo, number, target, repository):
     )
     if others:
         raise Skip(f"run {run['id']} has other failed jobs: {', '.join(others)}")
-    return run, gate
+    failures = [step for step in gate["steps"] if step["conclusion"] == "failure"]
+    if len(failures) != 1 or failures[0]["name"] != VERDICT_STEP:
+        raise Skip(f"run {run['id']} did not fail only on its review decision")
+    published = datetime.fromisoformat(status["created_at"])
+    started = datetime.fromisoformat(failures[0]["started_at"])
+    if published < started or (published == started and run["run_attempt"] > 1):
+        raise Skip(
+            f"run {run['id']} had the current decision when the verdict step started"
+        )
+    return gate
+
+
+def attempt(run):
+    return run["id"], run["run_attempt"]
 
 
 def rerun(event, repository, server, account_id):
-    number, sha, status_id = authorize(event, repository, server, account_id)
+    trigger = authorize(event, repository, server, account_id)
     repo = f"repos/{repository}"
-    pull = f"{repo}/pulls/{number}"
-    url = review.pr_url(server, repository, number)
+    scope = review.current_scope(repo, trigger.number)
+    if trigger.candidate is not None and trigger.candidate != scope.candidate:
+        raise Skip(f"PR #{scope.number} has a different test merge candidate")
 
-    def current():
-        return review.pr_target(review.github(pull), number, repository)
-
-    def require_current_decision():
-        status = review.latest_review_status(repo, number, sha, account_id)
-        if status["id"] != status_id:
-            raise Skip(f"PR #{number} already has a newer reviewer App decision")
-        review.status_decision(status, number, sha, url)
+    def current_success():
+        status = review.latest_review_status(repo, scope, account_id)
+        if trigger.status_id is not None and status["id"] != trigger.status_id:
+            raise Skip(f"PR #{scope.number} already has a newer reviewer App decision")
+        review.status_decision(status, scope, repository, server)
         if status["state"] != "success":
-            raise Skip(f"PR #{number} does not have a successful reviewer App decision")
+            raise Skip(f"PR #{scope.number} lacks a successful reviewer App decision")
+        return status
 
-    target = current()
-    if target[0] != sha:
-        raise Skip(f"PR #{number} moved from {sha}")
-    require_current_decision()
-    run, gate = await_failed_gate(repo, number, target, repository)
-    newest = latest_run(repo, number, target, repository)
-    if current() != target or (newest["id"], newest["run_attempt"]) != (
-        run["id"],
-        run["run_attempt"],
+    status = current_success()
+    target = scope.head, scope.branch, scope.target
+    run = latest_run(repo, scope.number, target, repository)
+    if trigger.run is not None and trigger.run != attempt(run):
+        raise Skip(f"PR #{scope.number} completion is for a different CI attempt")
+    gate = failed_gate(repo, run, scope, status)
+    if (
+        review.current_scope(repo, scope.number) != scope
+        or attempt(latest_run(repo, scope.number, target, repository)) != attempt(run)
+        or current_success()["id"] != status["id"]
     ):
-        raise Skip(f"PR #{number} or its CI attempt changed during reevaluation")
-    require_current_decision()
+        raise Skip(f"PR #{scope.number} or its CI attempt changed during reevaluation")
     try:
         review.github(
             "--method", "POST", f"{repo}/actions/jobs/{gate['id']}/rerun", parse=False
         )
     except subprocess.CalledProcessError:
-        newer = latest_run(repo, number, target, repository)
-        if newer["id"] == run["id"] and newer["run_attempt"] == run["run_attempt"]:
+        if attempt(latest_run(repo, scope.number, target, repository)) == attempt(run):
             raise
-        raise Skip(f"PR #{number} already has a newer CI attempt") from None
-    return f"Requested {GATE_JOB} reevaluation for job {gate['id']} of run {run['id']} for PR #{number} at {sha}"
+        raise Skip(f"PR #{scope.number} already has a newer CI attempt") from None
+    return f"Requested {GATE_JOB} reevaluation for job {gate['id']} of run {run['id']} for PR #{scope.number} at {scope.head}"
 
 
 def main(mode="rerun"):
@@ -184,11 +198,11 @@ def main(mode="rerun"):
             os.environ.get(review.VERDICT_ACCOUNT_VAR, "")
         )
         if mode == "authorize":
-            number, _, _ = authorize(event, repository, server, account_id)
+            trigger = authorize(event, repository, server, account_id)
             with Path(os.environ["GITHUB_OUTPUT"]).open(
                 "a", encoding="utf-8"
             ) as output:
-                print(f"number={number}", file=output)
+                print(f"number={trigger.number}", file=output)
             return
         print(rerun(event, repository, server, account_id))
     except Skip as reason:
