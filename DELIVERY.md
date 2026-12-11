@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r52.
+Follows engineering standard r53.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 
@@ -69,6 +69,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 | [Control-plane restore](.github/workflows/control-plane-restore.yml) | `rehearse` | 3 | Restores a synthetic archive with the full control API schema. |
 | [Deploy](.github/workflows/deploy.yml) | `record` | 3 | Records the promotion gate and deploy evidence. |
 | Deploy | `record-dev-receipt` | 3 | Binds the DEV receipt to its deployed revision and image digests. |
+| Deploy | `record-dev-manifest` | 3 | Verifies the DEV manifest without writing a deployment status. |
 | [Main image aliases](.github/workflows/main-image-aliases.yml) | `aliases` | 2 | Advances registry aliases from verified main publication. |
 | [Mirror images](.github/workflows/mirror-images.yml) | `mirror` | 2 | Prepares pinned upstream objects used by main builds and installers. |
 | [Nightly install](.github/workflows/nightly-install.yml) | `nightly-guard` | 3 | Checks whether a recent successful installer run covers the scheduled slot. |
@@ -146,6 +147,14 @@ DEV runs the [container installer](scripts/dev-install/README.md#container-insta
 The non-production deploy gate checks build provenance for the admitted digests and verifies pending migrations against the [reviewed ledger](scripts/release/migration-reviewed.json). It refuses a missing entry, a digest mismatch, or a destructive migration. DEV uses synthetic data, so the gate requires no backup. Record the cause and expected fix time within an hour if a deploy is held.
 
 The [deployment workflow](.github/workflows/deploy.yml) records the exact commit, verified digests, and terminal outcome. Failed attempts create a private bug. The owner approves each production deployment through the `prod` environment. Production requires a verified restorable backup, the previous installed state, and post-deployment health checks.
+
+### Reconcile the current DEV deployment
+
+An unattended receipt records history. A successful receipt received on its own has GitHub status `inactive` with description `DEPLOYED`. The DEV manifest check is also read-only with respect to deployments. Reconcile after each verified DEV cutover or recovery to mark the running deployment active.
+
+1. Hold the DEV deploy lock across verification, dispatch, and GitHub readback. Resolve any unfinished install or recovery first. Compare the running build's commit and image digests with the installer health checks, the active Compose model, and the retained successful receipt for the running cutover. After recovery, use the verified restored build's receipt. Stop if the running build or exact publication attempt is ambiguous.
+2. Start a fresh [deployment workflow](.github/workflows/deploy.yml) dispatch from `main` with environment `dev`, the verified commit in `ref`, the matching `dev_receipt_id`, the exact `dev_receipt`, and `dev_current` enabled. Deploy and receipt runs share a DEV queue. The receiver validates the receipt, appends inactive statuses to superseded unattended successes, and marks only the verified deployment successful. Earlier receipt payloads and statuses remain in history.
+3. Check that the workflow completed, that the exact deployment is the sole unattended DEV deployment whose latest status is `success`, and that its payload matches the verified commit and digests before releasing the lock. If recording stops partway, reverify the running cutover while holding the lock and send a fresh dispatch. Completed status writes are reused. GitHub's rerun action cannot reuse an earlier cutover attestation.
 
 ### Rollback
 

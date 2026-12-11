@@ -209,7 +209,7 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       continue;
     }
     if (file === "deploy.yml" || file === "release.yml") {
-      const group = file === "deploy.yml" ? "deploy-${{ inputs.dev_receipt_id || inputs.environment }}" : "release-${{ github.ref }}";
+      const group = file === "deploy.yml" ? "deploy-${{ inputs.environment }}" : "release-${{ github.ref }}";
       assert.deepEqual(concurrency, { group, "cancel-in-progress": false, queue: "max" }, file);
       continue;
     }
