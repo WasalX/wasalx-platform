@@ -748,6 +748,9 @@ function matrixLimits(expression, key, names, label) {
 
 const jobLimitRule = "CI/CD: Job limits at most p95 x 1.25";
 const pendingJobLimit = "Pending whole-job evidence";
+const jobLimitHoldHeading = "## CI job limit holds";
+const jobLimitHoldColumns = "| Basis | Held limits and reason | Issue | Owner | Due |";
+const jobLimitHoldTable = jobLimitHoldHeading + "\n\n" + jobLimitHoldColumns + "\n| --- | --- | --- | --- | --- |\n";
 
 // A strict ISO calendar date, YYYY-MM-DD, that names a real day.
 function isoCalendarDate(value) {
@@ -760,16 +763,26 @@ function isoCalendarDate(value) {
 
 // Dated DELIVERY.md job-limit holds. Each row names every backticked
 // job limit with the minutes it holds, as "`ci.yml/job` (8 min)".
-function jobLimitDeviations(markdown) {
-  const section = markdown.split(/^## CI job limit holds$/mu)[1]?.split(/^## /mu)[0] ?? "";
+function jobLimitDeviations(markdown, { allowMissing = false } = {}) {
+  const sections = markdown.split(/^## CI job limit holds$/mu);
   const deviations = new Map();
-  for (const line of section.split("\n").filter(row => row.startsWith("| " + jobLimitRule + " |")
-    || row.startsWith("| " + pendingJobLimit + " |"))) {
-    const [rule, reason, review, ...extra] = line.replace(/^\| | \|$/gu, "").split(" | ");
-    assert.deepEqual(extra, [], "A job-limit deviation has three cells: " + line);
-    assert(isoCalendarDate(review), "A job-limit deviation needs a review date: " + line);
-    assert.match(reason, /\[#\d+\]\(https:\/\/github\.com\/WasalX\/wasalx-platform\/issues\/\d+\)/u,
+  if (allowMissing && sections.length === 1) return deviations;
+  assert.equal(sections.length, 2, "DELIVERY.md needs a CI job limit holds section exactly once");
+  const section = sections[1].split(/^## /mu)[0];
+  const generalDeviations = markdown.split(/^## Deviations$/mu)[1]?.split(/^## /mu)[0] ?? "";
+  assert.doesNotMatch(generalDeviations, /^\| (?:CI\/CD(?: and Project definition files)?: (?:Measure job durations and cap timeouts from p95|Job limits at most p95 x 1\.25)|Pending whole-job evidence) \|/mu,
+    "CI job limits belong in the CI job limit holds section");
+  const [header, separator, ...rows] = section.trim().split("\n");
+  assert.equal(header, jobLimitHoldColumns, "Job-limit holds need an Issue, Owner and Due column");
+  assert.equal(separator, "| --- | --- | --- | --- | --- |", "Job-limit holds need a table");
+  for (const line of rows) {
+    const [rule, reason, issue, owner, due, ...extra] = line.replace(/^\| | \|$/gu, "").split(" | ");
+    assert.deepEqual(extra, [], "A job-limit hold has five cells: " + line);
+    assert(rule === jobLimitRule || rule === pendingJobLimit, "A job-limit hold needs a valid basis: " + line);
+    assert(isoCalendarDate(due), "A job-limit hold needs a due date: " + line);
+    assert.match(issue, /^\[#([1-9]\d*)\]\(https:\/\/github\.com\/WasalX\/wasalx-platform\/issues\/\1\)$/u,
       "A job-limit deviation links its follow-up: " + line);
+    assert.match(owner, /^[A-Za-z][A-Za-z0-9 -]*$/u, "A job-limit hold needs an Owner: " + line);
     const labels = [...reason.matchAll(/`([^`]+)`/gu)].map(([, label]) => label);
     assert(labels.length > 0, "A job-limit deviation names its job limits: " + line);
     const held = [...reason.matchAll(/`([^`]+)` \(([1-9]\d*) min[;)]/gu)];
@@ -777,7 +790,7 @@ function jobLimitDeviations(markdown) {
     for (const [, label, minutes] of held) {
       assert(!deviations.has(label), label + " has more than one job-limit deviation");
       const pending = rule === pendingJobLimit;
-      deviations.set(label, { review, minutes: Number(minutes), line, ...(pending && { pending }) });
+      deviations.set(label, { review: due, minutes: Number(minutes), line, ...(pending && { pending }) });
     }
   }
   return deviations;
@@ -923,7 +936,7 @@ function baseBranchJobLimits({ GITHUB_EVENT_NAME: event, GITHUB_JOB: job } = pro
   collectJobIds(timing);
   return {
     limits: workflowJobLimits(workflows),
-    deviations: jobLimitDeviations(git("show", "HEAD^1:DELIVERY.md")),
+    deviations: jobLimitDeviations(git("show", "HEAD^1:DELIVERY.md"), { allowMissing: true }),
     changedFiles: git("diff", "--name-only", "-z", "--no-renames", "HEAD^1", "HEAD").split("\0").filter(Boolean),
     workflows,
     observedJobs,
@@ -948,6 +961,8 @@ function isJobLimitMeasurementChange(base, workflows, limits) {
       && isDeepStrictEqual(workflowWithoutJobLimits(base.workflows.get(file)), workflowWithoutJobLimits(workflows.get(file)));
   });
 }
+
+const fixtureHoldIssue = "[#1](https://github.com/WasalX/wasalx-platform/issues/1)";
 
 test("job limits fail above their cap without an unexpired dated deviation", async t => {
   const label = "ci.yml/example";
@@ -998,28 +1013,31 @@ test("job limits fail above their cap without an unexpired dated deviation", asy
     assert.deepEqual(jobLimitFindings(limit(3, { p95Seconds: 60 }), holds(3), "2026-12-08", base), []);
     assert.deepEqual(jobLimitFindings(limit(4), holds(4), "2026-12-08", base), []);
   });
-  const row = (reason, review = "2026-12-22") =>
-    `## CI job limit holds\n\n| Rule | Reason | Review date |\n| --- | --- | --- |\n| ${jobLimitRule} | ${reason} | ${review} |\n`;
-  const link = "[#1](https://github.com/WasalX/wasalx-platform/issues/1)";
-  const holdsTwo = row("`ci.yml/a` (3 min) and `ci.yml/b` (4 min; its budget needs 2 min) " + link);
+  const row = (reason, due = "2026-12-22", issue = fixtureHoldIssue, owner = "WasalX Delivery") =>
+    jobLimitHoldTable + `| ${jobLimitRule} | ${reason} | ${issue} | ${owner} | ${due} |\n`;
+  const holdsTwo = row("`ci.yml/a` (3 min) and `ci.yml/b` (4 min; its budget needs 2 min)");
   const rowLine = markdown => markdown.split("\n").find(line => line.startsWith("| " + jobLimitRule));
   assert.deepEqual(jobLimitDeviations(holdsTwo), new Map([
     ["ci.yml/a", { review: "2026-12-22", minutes: 3, line: rowLine(holdsTwo) }],
     ["ci.yml/b", { review: "2026-12-22", minutes: 4, line: rowLine(holdsTwo) }],
   ]));
-  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) and `ci.yml/a` (3 min) " + link)), /more than one job-limit deviation/u);
-  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min)")), /links its follow-up/u);
-  assert.throws(() => jobLimitDeviations(row("These limits stay " + link)), /names its job limits/u);
-  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) " + link, "2026-12-2")), /needs a review date/u);
-  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) " + link, "22 December 2026")), /needs a review date/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) and `ci.yml/a` (3 min)")), /more than one job-limit deviation/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min)", undefined, "")), /links its follow-up/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min)", undefined, undefined, "")), /needs an Owner/u);
+  assert.throws(() => jobLimitDeviations("## Deviations\n"), /needs a CI job limit holds section/u);
+  assert.throws(() => jobLimitDeviations("## Deviations\n\n| CI/CD and Project definition files: Measure job durations and cap timeouts from p95 | sample | 2026-12-22 |\n\n"
+    + holdsTwo), /CI job limits belong in the CI job limit holds section/u);
+  assert.throws(() => jobLimitDeviations(row("These limits stay")), /names its job limits/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min)", "2026-12-2")), /needs a due date/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min)", "22 December 2026")), /needs a due date/u);
   // A review date must name a real calendar day, so a row cannot dodge expiry with an impossible date.
   for (const review of ["2026-02-30", "2026-02-29", "2026-04-31", "2026-13-01", "2026-00-10", "2026-12-00", "2026-12-32"]) {
-    assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min) " + link, review)), /needs a review date/u, review);
+    assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (3 min)", review)), /needs a due date/u, review);
   }
-  const leapDay = row("`ci.yml/a` (3 min) " + link, "2028-02-29");
+  const leapDay = row("`ci.yml/a` (3 min)", "2028-02-29");
   assert.deepEqual(jobLimitDeviations(leapDay), new Map([["ci.yml/a", { review: "2028-02-29", minutes: 3, line: rowLine(leapDay) }]]));
-  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` and `ci.yml/b` (4 min) " + link)), /holds minutes for each job limit/u);
-  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (0 min) " + link)), /holds minutes for each job limit/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` and `ci.yml/b` (4 min)")), /holds minutes for each job limit/u);
+  assert.throws(() => jobLimitDeviations(row("`ci.yml/a` (0 min)")), /holds minutes for each job limit/u);
 });
 
 test("each raised limit requires fresh observations in a dedicated measurement PR", async t => {
@@ -1029,7 +1047,8 @@ test("each raised limit requires fresh observations in a dedicated measurement P
   const observations = Array.from({ length: 5 }, (_, index) => ({ run: 20 + index, job: 200 + index, seconds: 140 }));
   const limit = (samples = observations) => new Map([[label, { minutes: 3, p95Seconds: 140, wholeJobObservations: [samples] }]]);
   const noDeviations = new Map();
-  const deviation = reason => jobLimitDeviations(`## CI job limit holds\n\n| ${jobLimitRule} | \`${label}\` (3 min) ${reason} [#1](https://github.com/WasalX/wasalx-platform/issues/1) | 2026-12-22 |\n`);
+  const deviation = reason => jobLimitDeviations(jobLimitHoldTable
+    + `| ${jobLimitRule} | \`${label}\` (3 min) ${reason} | ${fixtureHoldIssue} | WasalX Delivery | 2026-12-22 |\n`);
   const base = { limits: workflow(2), deviations: noDeviations, measurementOnly: true,
     observedJobs: new Set(observations.map(({ job }) => job)) };
   await t.test("unchanged samples cannot authorize a raise", () => {
@@ -1682,9 +1701,9 @@ function jobLimitFixture(change = () => {}) {
     if (file === ".github/ci-timings.json") return JSON.stringify(timing);
     if (file === "scripts/release/product-images.json") return JSON.stringify(images.map(image => ({ image })));
     if (file === "DELIVERY.md") {
-      return "## CI job limit holds\n\n" + Object.entries(holds).map(([label, minutes]) => {
+      return jobLimitHoldTable + Object.entries(holds).map(([label, minutes]) => {
         const rule = label === "ci.yml/ci-gate" ? jobLimitRule : pendingJobLimit;
-        return "| " + rule + " | `" + label + "` (" + minutes + " min) [#1](https://github.com/WasalX/wasalx-platform/issues/1) | 2026-12-22 |";
+        return `| ${rule} | \`${label}\` (${minutes} min) | ${fixtureHoldIssue} | WasalX Delivery | 2026-12-22 |`;
       }).join("\n");
     }
     const workflowFile = posix.basename(file);
