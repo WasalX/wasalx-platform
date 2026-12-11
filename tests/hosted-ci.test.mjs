@@ -565,6 +565,24 @@ const cacheContractRegressions = [
     const build = actions["./.github/actions/ci-pnpm"].runs.steps.find(step => step.name === "Build services");
     build.if += " && github.event_name == 'schedule'";
   }],
+  ["a service fallback output that differs from the key prefix", /service.*fallback.*prefix/iu, (_workflows, actions) => {
+    const key = actions["./.github/actions/ci-pnpm"].runs.steps.find(step => step.id === "build-key");
+    key.run = key.run.replace("prefix=%s", "prefix=legacy-%s");
+  }],
+  ["a different configured store path in the comparison job", /typescript-comparison.*main writer.*cache path/u, workflows => {
+    const job = workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
+    job.env.npm_config_store_dir = "/tmp/isolated-pnpm-store";
+  }],
+  ["a Zammad restore restricted to the seed", /zammad-compatibility.*preceding.*restore/u, (_workflows, actions) => {
+    actions["./.github/actions/zammad-compat-image"].runs.steps.find(step => step.id === "layers").if = "inputs.seed == 'true'";
+  }],
+  ["a lookup-only service restore on PRs", /checks.*preceding.*restore.*services-build/u, (_workflows, actions) => {
+    actions["./.github/actions/ci-pnpm"].runs.steps.find(step => step.id === "services").with["lookup-only"] = true;
+  }],
+  ["a seed checkout skipped on main pushes", /seed-zammad-cache.*checkout/u, workflows => {
+    const seed = workflows["cache-seed.yml"].jobs["seed-zammad-cache"];
+    seed.steps.find(step => step.uses?.startsWith("actions/checkout@")).if = "github.event_name == 'schedule'";
+  }],
 ];
 
 async function readCacheContractInputs() {
@@ -849,6 +867,34 @@ test("reusable workflow calls propagate fixed inputs and defaults", () => {
   workflows["caller.yml"].jobs.call.with = {};
   assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
   workflows["caller.yml"].jobs.call.with.enabled = true;
+  assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+});
+
+test("reusable workflow calls respect PR base branch filters", () => {
+  const caller = { on: { pull_request: { branches: ["main"] } }, jobs: {
+    call: { uses: "./.github/workflows/leaf.yml", if: "github.base_ref == 'release'" },
+  } };
+  const workflows = { "caller.yml": caller, "leaf.yml": { on: { workflow_call: null }, jobs: {} } };
+  assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+  caller.on.pull_request.branches.push("release");
+  assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+});
+
+test("reusable workflow calls resolve inputs on each matrix row", () => {
+  const caller = { on: { pull_request: null }, jobs: {
+    call: {
+      uses: "./.github/workflows/middle.yml",
+      strategy: { matrix: { mode: ["check", "build"] } },
+      with: { enabled: "${{ matrix.mode == 'release' }}" },
+    },
+  } };
+  const middle = {
+    on: { workflow_call: { inputs: { enabled: { type: "boolean" } } } },
+    jobs: { call: { uses: "./.github/workflows/leaf.yml", if: "inputs.enabled" } },
+  };
+  const workflows = { "caller.yml": caller, "middle.yml": middle, "leaf.yml": { on: { workflow_call: null }, jobs: {} } };
+  assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+  caller.jobs.call.strategy.matrix.mode.push("release");
   assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
 });
 
