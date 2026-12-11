@@ -110,6 +110,18 @@ PASSING_GATE = job("ci-gate", "success", GATE)
 
 
 class ReviewRecordTest(unittest.TestCase):
+    def test_candidate_from_same_source_head_is_bound_to_protected_test_merge(self):
+        candidate = "c" * 40
+        row = pr()
+        row["base"].update(sha=OLD, repo={"full_name": REPOSITORY, "default_branch": BASE_REF})
+        row.update(merge_commit_sha=candidate, mergeable=True)
+        with patch.object(review, "github", return_value={"sha": candidate, "tree": {"sha": HEAD}, "parents": [{"sha": OLD}, {"sha": HEAD}]}):
+            scope = review.admission_scope(row, NUMBER, REPOSITORY)
+        self.assertEqual((scope.head, scope.base, scope.candidate), (HEAD, OLD, candidate))
+        row["base"]["ref"] = "other"
+        with self.assertRaisesRegex(ValueError, "protected target"):
+            review.admission_scope(row, NUMBER, REPOSITORY)
+
     def parse(self, source):
         return review.parse_review_record(source, HEAD, PULL_URL)
 
@@ -236,6 +248,16 @@ class ReviewRecordTest(unittest.TestCase):
 
 
 class VerdictRerunTest(unittest.TestCase):
+    def test_ci_completion_routes_the_exact_attempt_for_reconciliation(self):
+        completed = run() | {"conclusion": "failure"}
+        event = {
+            "action": "completed",
+            "repository": {"full_name": REPOSITORY},
+            "workflow_run": completed,
+        }
+        target = verdict.authorize(event, REPOSITORY, SERVER, ACCOUNT)
+        self.assertEqual((target.number, target.run), (NUMBER, (RUN, 1)))
+
     def run_event(
         self,
         event=None,
