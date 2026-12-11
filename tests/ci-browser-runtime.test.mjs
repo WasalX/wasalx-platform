@@ -205,6 +205,7 @@ async function lifecycle(t, mode, signal) {
   const name = containerName(env);
   const zammad = mode.startsWith("zammad-");
   const starting = mode.endsWith("-start-in-flight");
+  const creating = mode === "create-pending" || mode.startsWith("zammad-create-");
   const id = "c".repeat(64);
   const foreign = { id: "d".repeat(64), running: true };
   writeFileSync(statePath, JSON.stringify({ own: null, foreign }));
@@ -221,6 +222,7 @@ const name = ${JSON.stringify(name)};
 const image = ${JSON.stringify(zammad ? PLAYWRIGHT_MIRROR : PLAYWRIGHT_IMAGE)};
 const zammad = ${zammad};
 const starting = ${starting};
+const creating = ${creating};
 const read = () => JSON.parse(readFileSync(path, "utf8"));
 const save = state => writeFileSync(path, JSON.stringify(state));
 appendFileSync(process.env.BROWSER_ACTIONS, JSON.stringify(args) + "\\n");
@@ -232,7 +234,8 @@ if (args[0] === "create") {
   const state = read();
   state.own = { id, running: false, name: zammad ? args[args.indexOf("--name") + 1] : name };
   save(state);
-  if (mode === "create-pending") {
+  if (creating) {
+    if (mode === "zammad-create-known") process.stdout.write(id + "\\n");
     process.stderr.write("CREATING\\n");
     watch(dirname(path), () => {});
   } else process.stdout.write(mode === "malformed-id" ? "bad-id\\n" : id + "\\n");
@@ -303,10 +306,25 @@ try {
 process.exitCode = await cancelled === "SIGINT" ? 130 : 143;
 await runtime?.close();
 ` : `import assert from "node:assert/strict";
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { runOwnedContainer } from ${JSON.stringify(new URL("../scripts/release/ci-browser-runtime.mjs", import.meta.url).href)};
 const signals = ["SIGINT", "SIGTERM"];
 for (const signal of signals) process.on(signal, () => {});
 const before = signals.map(signal => process.listenerCount(signal));
+if (process.env.BROWSER_CASE.startsWith("inventory-")) {
+  const read = fs.readFileSync;
+  fs.readFileSync = (path, ...options) => {
+    if (!(path instanceof URL) || !path.pathname.endsWith("/compose.full.yaml")
+      || !JSON.parse(read(process.env.BROWSER_STATE, "utf8")).own?.running) return read(path, ...options);
+    if (process.env.BROWSER_CASE === "inventory-unreadable") throw new Error("Fixture inventory became unreadable");
+    return read(path, ...options).replace(
+      /mcr\\.microsoft\\.com\\/playwright@sha256:[a-f0-9]{64}/u,
+      "mcr.microsoft.com/playwright@sha256:" + "f".repeat(64),
+    );
+  };
+  syncBuiltinESMExports();
+}
 try { process.exitCode = await runOwnedContainer(${JSON.stringify(["run", "--rm", "--name", name, "--pull", "never", PLAYWRIGHT_IMAGE])}, ${JSON.stringify(name)}, 8); }
 catch (error) { process.stderr.write(error.message + "\\n"); process.exitCode = 1; }
 assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
@@ -329,7 +347,7 @@ assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
   });
   child.stderr.on("data", chunk => {
     stderr += chunk;
-    if ((mode === "create-pending" && stderr.includes("CREATING\n"))
+    if ((creating && stderr.includes("CREATING\n"))
       || (mode === "slow-cpu-inspect" && stderr.includes("CPU_INSPECTING\n"))
       || (mode === "zammad-startup" && stderr.includes("WAITING FOR ENDPOINT\n"))
       || (starting && stderr.includes("START IN FLIGHT\n"))) ready();
@@ -382,6 +400,33 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
     assert.equal(result.actions.at(-1)[0], "rm");
   });
 }
+
+for (const mode of ["inventory-changed", "inventory-unreadable"]) {
+  test(`managed cleanup keeps the launch identity with ${mode}`, native, async t => {
+    const result = await lifecycle(t, mode, "SIGTERM");
+    assert.equal(result.code, 143, result.stderr);
+    assert.equal(result.state.own, null, result.stderr);
+    const removal = result.actions.find(args => args[0] === "rm" && args.at(-1) === result.id);
+    assert.deepEqual(removal, ["rm", "--force", result.id]);
+    assert.doesNotMatch(result.stderr, /settlement is unverified/u);
+  });
+}
+
+test("Zammad settles a full ID received before cancelled Docker create exits", native, async t => {
+  const result = await lifecycle(t, "zammad-create-known", "SIGTERM");
+  assert.equal(result.code, 143, result.stderr);
+  assert.equal(result.state.own, null, result.stderr);
+  assert.deepEqual(result.actions.map(args => args[0]), ["create", "inspect", "rm", "inspect"]);
+  assert.deepEqual(result.actions[2], ["rm", "--force", result.id]);
+});
+
+test("Zammad reports unverified settlement when cancelled create returns no ID", native, async t => {
+  const result = await lifecycle(t, "zammad-create-unknown", "SIGTERM");
+  assert.equal(result.code, 143, result.stderr);
+  assert.equal(result.state.own.running, false);
+  assert.deepEqual(result.actions.map(args => args[0]), ["create"]);
+  assert.match(result.stderr, /full container ID.+settlement is unverified/u);
+});
 
 test("SIGTERM removes the managed browser when Docker start is in flight", native, async t => {
   const result = await lifecycle(t, "managed-start-in-flight", "SIGTERM");

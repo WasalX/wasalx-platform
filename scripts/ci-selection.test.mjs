@@ -172,6 +172,8 @@ test("Zammad selection follows composite build actions and their inputs", (t) =>
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const image = "scripts/zammad-compat-image.mjs";
   const build = "scripts/build-services.mjs";
+  const serviceSource = "services/identity-policy-activator/src/attestation.ts";
+  const packageSource = "packages/core/src/policy.ts";
   const manifest = ".github/actions/ci-pnpm/action.yml";
   const nested = ".github/actions/zammad-compat-image/action.yaml";
   const fixtures = {
@@ -195,6 +197,9 @@ test("Zammad selection follows composite build actions and their inputs", (t) =>
     "package.json": JSON.stringify({ scripts: { "build:services": `node ${build}` } }),
     [image]: "export const image = true;",
     [build]: "export const build = true;",
+    [serviceSource]: "export const attestation = true;",
+    [packageSource]: "export const policy = true;",
+    "scripts/test-postgres-integration.mjs": `import '../${serviceSource}';\nimport '../${packageSource}';`,
     "fixtures/image-input.mjs": "export const fixture = true;",
     "tests/build-inputs.test.mjs": `import '../${image}'; import '../${build}';`,
     "docs/guide.md": "# Guide",
@@ -207,6 +212,8 @@ test("Zammad selection follows composite build actions and their inputs", (t) =>
   const base = git(cwd, "rev-parse", "HEAD");
   for (const file of [image, build, "fixtures/image-input.mjs"])
     assert.deepEqual(selectedLanes(select(cwd, base, file)), ["zammad"], file);
+  for (const file of [serviceSource, packageSource])
+    assert.deepEqual(selectedLanes(select(cwd, base, file)), ["integration", "zammad"], file);
   assert.deepEqual(selectedLanes(select(cwd, base, "docs/guide.md")), []);
 });
 
