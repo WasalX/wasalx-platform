@@ -8,7 +8,8 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
 
 1. **Published by CI.** The successful `main` push builds and inspects the
    21 catalog images from the admitted commit, signs them with keyless
-   Cosign, and records their digests.
+   Cosign, and [verifies each digest's SLSA provenance in the registry](runbooks/images-by-digest.md)
+   before recording the published digests.
    [`release.yml`](../.github/workflows/release.yml) calls
    [`promote-tag.sh`](../scripts/release/promote-tag.sh) to verify and retag
    those digests without rebuilding them. Promotion hashes each alias's raw

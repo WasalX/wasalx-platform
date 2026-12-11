@@ -30,6 +30,12 @@ MISSING_BUNDLE = re.compile(
     r"(?:no valid bundles exist in registry|no signatures found|no attestations found)",
     re.IGNORECASE,
 )
+MISSING_PROVENANCE = re.compile(
+    r"(?:[Ee]rror(?: during command execution)?: )?"
+    r"(?:no matching attestations:|"
+    r"none of the attestations matched the predicate type: slsaprovenance, "
+    r"found: https://sigstore\.dev/cosign/sign/v1)"
+)
 ACTIONS_OIDC_STATUS = re.compile(
     r"\bidentity token request to provider github-actions failed with status ([1-5]\d{2})\b"
 )
@@ -168,6 +174,14 @@ def registry_output(
                 )
             )
             missing_bundle = retry_missing_bundle and MISSING_BUNDLE.fullmatch(reason)
+            # After an upload, Cosign can see no candidates or only the image signature.
+            # A nonempty verification reason or any other diagnostic keeps its normal classification.
+            missing_provenance = (
+                retry_missing_bundle
+                and command[:2] == ("cosign", "verify-attestation")
+                and bool(stripped)
+                and all(MISSING_PROVENANCE.fullmatch(line.strip()) for line in stripped.splitlines())
+            )
             go_proxy = False
             failed_steps = (
                 BUILDKIT_FAILED_STEP.findall(diagnostic) if retry_go_proxy else []
@@ -191,7 +205,7 @@ def registry_output(
                 )
             if oidc_status:
                 transient = oidc_status[1].startswith("5")
-            elif go_proxy:
+            elif go_proxy or missing_provenance:
                 transient = True
             elif TERMINAL.search(diagnostic):
                 transient = False
@@ -214,6 +228,8 @@ def registry_output(
                     failure = "Image push returned unknown blob"
                 elif missing_manifest:
                     failure = "Published image manifest is not yet visible"
+                elif missing_provenance:
+                    failure = f"Cosign registry lookup did not return SLSA provenance for {command[-1]}"
                 elif missing_bundle:
                     failure = "Cosign registry lookup reported missing verification material"
                 elif oidc_status:

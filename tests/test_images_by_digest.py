@@ -1867,9 +1867,12 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             commands.insert(failed_attempt, command)
             with (self.subTest(action=command[1], reason=reason),
                   patch.object(subprocess, "run", side_effect=results) as run,
+                  patch("time.monotonic", return_value=100),
                   patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
                 images.verify_signatures(reference, retry_missing_bundle=True)
                 self.assertEqual([call.args[0] for call in run.call_args_list], commands)
+                self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list],
+                                 [20 if args == attest else None for args in commands])
                 sleep.assert_called_once_with(10)
                 self.assertIn("retrying in 10 seconds", logs.getvalue())
 
@@ -1907,12 +1910,14 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 expected_actions.insert(0, "verify")
             with (self.subTest(action=action, reason=reason, retry_missing_bundle=retry_missing_bundle),
                   patch.object(subprocess, "run", side_effect=results) as run,
+                  patch("time.monotonic", return_value=100),
                   patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
                 with self.assertRaises(RuntimeError) as raised:
                     images.verify_signatures(reference, retry_missing_bundle=retry_missing_bundle)
                 self.assertIn(reference, str(raised.exception))
                 self.assertIn(images.MAIN_PUBLISHER, str(raised.exception))
                 self.assertIn(reason, str(raised.exception))
+                self.assertIn(f"Cosign {action} failed", str(raised.exception))
                 self.assertEqual([call.args[0][1] for call in run.call_args_list], expected_actions)
                 self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
 
