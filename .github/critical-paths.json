@@ -247,6 +247,7 @@
       "scripts/build-zammad-*.sh",
       "scripts/build-zammad-package.mjs",
       "scripts/check-zammad-rails-load.mjs",
+      "scripts/ci-dispatch.sh",
       "scripts/ci-selection.*",
       "scripts/compare-typescript.mjs",
       "scripts/dev-install/pull-verify.mjs",

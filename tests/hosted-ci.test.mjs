@@ -148,13 +148,19 @@ function dispatchContext({ ref = unknown, cancelled = false, event = "workflow_d
   }));
 }
 
+function workflowTriggers(on) {
+  return typeof on === "string" || Array.isArray(on)
+    ? Object.fromEntries([on].flat().map(event => [event, null]))
+    : on;
+}
+
 function reachableRunners(workflows, file, inputs, context, ancestors = [], prefix = "") {
   const workflow = workflows.get(file);
   assert(workflow, "Missing reusable workflow " + file);
   assert(!ancestors.includes(file), "Reusable workflow cycle at " + file);
   const facts = new Map(context);
   facts.set("github.workflow", context.get("github.workflow") ?? workflow.name.toLowerCase());
-  for (const [key, input] of Object.entries(workflow.on.workflow_call?.inputs ?? {})) {
+  for (const [key, input] of Object.entries(workflowTriggers(workflow.on).workflow_call?.inputs ?? {})) {
     facts.set("inputs." + key, inputs[key] ?? input.default ?? false);
   }
   for (const [key, value] of Object.entries(inputs)) facts.set("inputs." + key, value);
@@ -184,9 +190,10 @@ function reachableRunners(workflows, file, inputs, context, ancestors = [], pref
       // routing model before accepting that shape, including in nested callers.
       assert.equal(job.strategy, undefined, name + " may not use a reusable-workflow caller matrix");
       const target = job.uses.match(/^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u)?.[1];
-      assert(target && Object.hasOwn(workflows.get(target)?.on ?? {}, "workflow_call"),
+      const triggers = workflowTriggers(workflows.get(target)?.on) ?? {};
+      assert(target && Object.hasOwn(triggers, "workflow_call"),
         name + " must call an inspectable reusable workflow");
-      const targetInputs = workflows.get(target).on.workflow_call?.inputs ?? {};
+      const targetInputs = triggers.workflow_call?.inputs ?? {};
       const args = Object.fromEntries(Object.entries(job.with ?? {}).map(([key, value]) => {
         assert.equal(targetInputs[key]?.type, "boolean", name + " must declare a boolean workflow input: " + key);
         return [key, evaluateCondition(value, jobFacts)];
@@ -360,10 +367,11 @@ function poolLegs({ name }, { slots, overflow }, matrix) {
 function pullRequestDemand(workflows, routes) {
   const users = new Map();
   for (const [file, workflow] of workflows) {
-    assert(!Object.hasOwn(workflow.on, "pull_request_target"), file + " must use the standard PR event");
-    if (!Object.hasOwn(workflow.on, "pull_request")) continue;
+    const triggers = workflowTriggers(workflow.on);
+    assert(!Object.hasOwn(triggers, "pull_request_target"), file + " must use the standard PR event");
+    if (!Object.hasOwn(triggers, "pull_request")) continue;
     const context = dispatchContext({ event: "pull_request" });
-    const actions = workflow.on.pull_request?.types;
+    const actions = triggers.pull_request?.types;
     if (actions?.length === 1) context.set("github.event.action", actions[0]);
     for (const runner of reachableRunners(workflows, file, {}, context)) {
       const { name } = runner;
@@ -377,17 +385,19 @@ function pullRequestDemand(workflows, routes) {
       if (name === "privacy.yml:privacy-scan") assert.equal(workflow.name.toLowerCase(), "ci", runner.path);
       for (const slot of poolLegs(runner, route, runner.job.strategy?.matrix)) {
         assert.notEqual(slot, editedPrivacyPool, name + " must keep required PR jobs outside the edit-event queue");
-        const entries = users.get(slot) ?? [];
-        entries.push(runner);
+        const entries = users.get(slot) ?? new Map();
+        const entry = entries.get(runner.path) ?? { ...runner, legs: 0 };
+        entry.legs += 1;
+        entries.set(runner.path, entry);
         users.set(slot, entries);
       }
     }
   }
   const overlap = (first, second) => !first.before.has(second.path) && !second.before.has(first.path);
   const maximumPending = ([first, ...rest]) => first
-    ? Math.max(maximumPending(rest), 1 + maximumPending(rest.filter(next => overlap(first, next))))
+    ? Math.max(maximumPending(rest), first.legs + maximumPending(rest.filter(next => overlap(first, next))))
     : 0;
-  return new Map([...users].map(([slot, runners]) => [slot, maximumPending(runners)]));
+  return new Map([...users].map(([slot, runners]) => [slot, maximumPending([...runners.values()])]));
 }
 
 function dispatchDemand(workflows, dispatchRoutes, context, maintenanceOnly, imageMatrix) {
@@ -463,8 +473,10 @@ test("PRs and branch CI dispatches share at most 25 runner slots", async t => {
   reject(() => demand(unpooled, true), unmapped);
 
   const uncoveredPr = structuredClone(workflows);
-  uncoveredPr.get("typescript-comparison.yml").jobs.extra = { "runs-on": "ubuntu-slim" };
-  reject(() => pullRequestDemand(uncoveredPr, pullRequestRoutes), /typescript-comparison\.yml:extra can run on a PR without/u);
+  for (const on of ["pull_request", ["pull_request"], { pull_request: {} }]) {
+    uncoveredPr.set("pr-fixture.yml", { name: "PR fixture", on, jobs: { extra: { "runs-on": "ubuntu-slim" } } });
+    reject(() => pullRequestDemand(uncoveredPr, pullRequestRoutes), /pr-fixture\.yml:extra can run on a PR without/u);
+  }
   const priorRoutes = new Map(pullRequestRoutes);
   priorRoutes.delete("typescript-comparison.yml:select-comparison");
   reject(() => pullRequestDemand(workflows, priorRoutes), /typescript-comparison\.yml:select-comparison can run on a PR without/u);
@@ -6270,7 +6282,7 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   const policy = JSON.parse(await read(path));
   const critical = policy.classes["repo-settings-branch-protection-and-release-gates"];
   for (const name of [".pre-commit-config.yaml", ".rubocop.yml", "eslint.config.*", ".gitignore",
-    "prettier.config.*", "stylelint.config.*", ".prettierignore", ".stylelintignore"]) {
+    "prettier.config.*", "stylelint.config.*", ".prettierignore", ".stylelintignore", "scripts/ci-dispatch.sh"]) {
     assert(critical.includes(name), name);
   }
   assert(!critical.includes("package.json"), "routine package.json dependency updates are filtered in critical-review.py");

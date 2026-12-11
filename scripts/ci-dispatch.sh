@@ -44,7 +44,7 @@ fi
 workflow=ci.yml
 inputs=(-f "maintenance_only=$maintenance" -f "expected_sha=$expected_sha")
 if [[ "$requested_ref" != "$main_ref" ]]; then
-  read -r trusted_ref trusted_sha <<< "$(read_ref "$main_ref")"
+  read -r trusted_ref trusted_sha <<<"$(read_ref "$main_ref")"
   if [[ "$trusted_ref" != "$main_ref" || ! "$trusted_sha" =~ ^[0-9a-f]{40}$ ]]; then
     echo 'Could not verify the trusted main workflow revision.' >&2
     exit 1
@@ -52,7 +52,7 @@ if [[ "$requested_ref" != "$main_ref" ]]; then
   trusted_workflows=$(workflow_entries "$trusted_sha")
   selected_workflows=$(workflow_entries "$expected_sha")
   if [[ "$trusted_workflows" != "$selected_workflows" ]] ||
-    ! jq -e 'any(.[]; .name == "ci-branch-dispatch.yml" and .type == "file")' <<< "$trusted_workflows" >/dev/null; then
+    ! jq -e 'any(.[]; .name == "ci-branch-dispatch.yml" and .type == "file")' <<<"$trusted_workflows" >/dev/null; then
     echo 'Branch carries a different workflow revision. Merge main and qualify the new PR head.' >&2
     exit 1
   fi
