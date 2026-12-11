@@ -11,6 +11,7 @@ import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
+import { gotoWithClientChunksHeld } from "./tenant-view-ready";
 
 const inbox = "/api/inbox";
 const openedAt = "2026-11-25T09:00:00.000Z";
@@ -832,7 +833,14 @@ export function registerSliceOneInboxJourneys(
         [foreign, foreignDraft],
       );
 
-      await page.goto(`/app?view=inbox&ticket=${older.number}`);
+      // The Inbox loads on demand; its CSS module must style the server HTML (#1464).
+      await gotoWithClientChunksHeld(page, `/app?view=inbox&ticket=${older.number}`, async () => {
+        const layout = page.locator("#main-content div[data-selected]:visible");
+        await expect(layout).toBeVisible();
+        const style = await layout.evaluate((node) => { const css = getComputedStyle(node); return { border: `${css.borderTopStyle} ${css.borderTopWidth}`, radius: css.borderTopLeftRadius }; });
+        expect(style.border).toBe("solid 1px");
+        expect(style.radius).not.toBe("0px");
+      });
       await expect(heading(page, older.title)).toBeVisible();
       await expect(message(page)).toHaveValue("");
       await page.goto(`/app?view=inbox&ticket=${first.number}`);

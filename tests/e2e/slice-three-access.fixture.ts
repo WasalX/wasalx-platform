@@ -3,6 +3,8 @@ import type { TeamAccessData } from "../../lib/control-plane-data";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { expectTouchTarget } from "./ui-regression.fixture";
 import { workspaceAccessJourney } from "./workspace-access.fixture";
 
 const returnsConnection =
@@ -136,7 +138,7 @@ export function registerSliceThreeAccessJourneys(
 
   test("a tenant API 401 removes workspace data and offers localized recovery", async ({
     page,
-  }) => {
+  }, testInfo) => {
     await open(page, "connections");
     expectFailure(page, returnsConnection, 401);
     await page.route("**" + returnsConnection, (route) =>
@@ -160,6 +162,18 @@ export function registerSliceThreeAccessJourneys(
     ).toBeFocused();
     const link = page.getByRole("link", { name: t("tenant.session.signIn") });
     await expect(link).toBeVisible();
+    // #1497: the sign-in link is a plain `.button` link in a block section, the markup the tenant access-denied and
+    // role-unavailable pages share. It lays out as a box, so it keeps the 24 px desktop floor and a 44 x 44 touch target.
+    const touch = testInfo.project.name === "mobile-390";
+    expect(
+      await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches),
+    ).toBe(touch);
+    if (touch) await expectTouchTarget(link);
+    else
+      expect(
+        (await readyBoundingBox(link))?.height ?? 0,
+        "sign-in link height",
+      ).toBeGreaterThanOrEqual(24);
     const recovery = new URL((await link.getAttribute("href"))!, page.url());
     expect(recovery.pathname).toBe("/auth/login");
     const intended = new URL(
