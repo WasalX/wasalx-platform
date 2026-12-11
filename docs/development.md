@@ -10,6 +10,8 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - For affected checks, use `pnpm run lint`, `pnpm run typecheck`, and the relevant test runner. For one Node test file, use `node --test tests/<file>.test.mjs` after building its prerequisites.
 - On Windows, put `jq` on your PATH. In Git Bash, run `jq --version` before running `node --test tests/hosted-ci.test.mjs` from the same shell.
 - Run `pnpm run format <paths>` to format JavaScript, TypeScript, or CSS and `pnpm run format:check <paths>` to check formatting. See [source checks](../DELIVERY.md#source-checks) for the other languages.
+- Run `bash .github/run-source-style-freemarker.sh --write <paths>` to format FreeMarker templates. The `freemarker` source hook checks formatting and directive syntax.
+- Run `node .github/run-source-style-dockerfile.mjs --write <paths>` to format Dockerfiles. The `dockerfile-format` source hook checks formatting.
 - Run `bash scripts/test-docker-stack.sh --smoke-model` to check the DEV and smoke Compose models without building images.
   After installing workspace dependencies, build the mailer with `pnpm --filter @wasalx/invitation-mailer... -r build`
   and run `bash scripts/test-docker-stack.sh --preflight` to also check startup against an isolated SMTP sink and webhook

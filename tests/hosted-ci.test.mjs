@@ -5593,7 +5593,7 @@ test("literal matching is case-insensitive", () => assert.equal(containsMatches(
   console.log(`Hidden product change selected and rejected: ${failure}`);
 });
 
-test("source style checks additions, rename destinations, and modified Java", async t => {
+test("source style checks additions, rename destinations, and modified Java and FreeMarker", async t => {
   const { env, jobs } = parse(await read(".github/workflows/ci.yml"));
   const step = jobs.checks.steps.find(step => step.name === "Check source style");
   assert.match(jobs.checks.steps[0].with["fetch-depth"], /matrix\.mode == 'lint' && \(github\.event_name == 'merge_group' && '0' \|\| '2'\)/u);
@@ -5618,6 +5618,7 @@ test("source style checks additions, rename destinations, and modified Java", as
   await write("scripts/filter-source-files.rb", await read("scripts/filter-source-files.rb"));
   await write("existing.ts", "export const version = 1;\n");
   await write("Existing.java", "class Existing {}\n");
+  await write("existing.ftl", "<#-- original -->\n");
   await write("original.txt", "#!/bin/sh\nprintf 'renamed file with identical contents\\n'\n");
   commit();
 
@@ -5628,7 +5629,7 @@ test("source style checks additions, rename destinations, and modified Java", as
   const selected = [
     "button component.tsx", "style.css", "worker.py", "test.rb", "view.sql", "deploy.sh",
     "deploy.ash", "deploy.dash", "deploy.ksh", "deploy.mksh", "deploy.cbsd", "deploy.TCSH", "Gemfile",
-    "scripts/hosted-ci-baseline.mjs", "Added.java", "Dockerfile.worker", "infra/docker/Dockerfile.zammad",
+    "scripts/hosted-ci-baseline.mjs", "Added.java", "added.ftl", "Dockerfile.worker", "infra/docker/Dockerfile.zammad",
     "nested/config.yaml", "nested/settings.yml",
   ];
   for (const path of [...selected, "README.md", "next-env.d.ts", "cloudflare-env.d.ts",
@@ -5643,6 +5644,7 @@ test("source style checks additions, rename destinations, and modified Java", as
   }
   await write("existing.ts", "export const version = 2;\n");
   await write("Existing.java", "class Existing { int version = 2; }\n");
+  await write("existing.ftl", "<#-- updated -->\n");
   await rename(join(directory, "original.txt"), join(directory, "renamed.sh"));
   commit();
   assert.match(git("diff", "--name-status", "HEAD^1", "HEAD"), /^R100\toriginal\.txt\trenamed\.sh$/mu);
@@ -5655,7 +5657,7 @@ test("source style checks additions, rename destinations, and modified Java", as
   const execute = STYLE_BASE => runWorkflowScript(run, { PRE_COMMIT_VERSION: env.PRE_COMMIT_VERSION, STYLE_BASE }, directory);
   const result = execute("HEAD^1");
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.stdout.split("\0").filter(Boolean).sort(), [...selected, "renamed.sh", "Existing.java"].sort());
+  assert.deepEqual(result.stdout.split("\0").filter(Boolean).sort(), [...selected, "renamed.sh", "Existing.java", "existing.ftl"].sort());
   const empty = execute("HEAD");
   assert.equal(empty.status, 0, empty.stderr);
   assert.equal(empty.stdout, "");
@@ -5663,7 +5665,7 @@ test("source style checks additions, rename destinations, and modified Java", as
   const queue = execute(queueBase);
   assert.equal(queue.status, 0, queue.stderr);
   assert.deepEqual(queue.stdout.split("\0").filter(Boolean).sort(),
-    [...selected, "renamed.sh", "Existing.java", "queued.sh"].sort());
+    [...selected, "renamed.sh", "Existing.java", "existing.ftl", "queued.sh"].sort());
   assert.equal(execute("0".repeat(40)).status, 128);
 });
 
@@ -5685,7 +5687,7 @@ test("source hook environments use the same runtime-specific key and save only o
   assert.match(lintRestore.uses, /^actions\/cache\/restore@/u);
   assert.equal(lintRestore.uses, seedRestore.uses);
   assert.deepEqual(lintRestore.with, seedRestore.with);
-  assert.equal(lintRestore.with.key, "pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh') }}");
+  assert.equal(lintRestore.with.key, "pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh') }}");
   assert.deepEqual(lintRestore.with.path.trim().split("\n"), ["~/.cache/pre-commit", ".git/source-hook-pipx"]);
   assert.equal(lintRestore.with["restore-keys"], undefined);
   assert(!checks.some(step => step.uses?.startsWith("actions/cache/save@") && step.with?.path === lintRestore.with.path));
@@ -5700,6 +5702,7 @@ test("source hook environments use the same runtime-specific key and save only o
   assert.match(prepareSourceTools.run, /safe_load_file\("\.pre-commit-config\.yaml"\)/u);
   assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-java\.sh "\$url" "\$digest" --prefetch/u);
   assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-shfmt\.sh --prefetch/u);
+  assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-freemarker\.sh --prefetch/u);
   const hookConfig = parse(await read(".pre-commit-config.yaml"));
   const localHooks = hookConfig.repos.find(repo => repo.repo === "local").hooks;
   const shfmt = localHooks.find(hook => hook.id === "shfmt");

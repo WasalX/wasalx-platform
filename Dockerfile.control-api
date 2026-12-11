@@ -62,6 +62,7 @@ LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
       io.wasalx.source.tree="${WASALX_CANDIDATE_TREE}"
 USER 65532:65532
 EXPOSE 3001
-HEALTHCHECK --interval=20s --timeout=10s --start-period=60s --retries=5 CMD ["node","-e","fetch('http://127.0.0.1:3001/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-ENTRYPOINT ["node","dist/cli.js"]
+HEALTHCHECK --interval=20s --timeout=10s --start-period=60s --retries=5 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3001/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+ENTRYPOINT ["node", "dist/cli.js"]
 CMD ["serve"]

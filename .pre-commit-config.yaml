@@ -48,6 +48,18 @@ repos:
         types: [shell]
         exclude_types: [csh, tcsh, zsh]
         stages: [pre-commit, pre-merge-commit, pre-push, manual]
+      - id: freemarker
+        name: FreeMarker formatting and syntax
+        entry: bash .github/run-source-style-freemarker.sh
+        language: system
+        args: [--check]
+        files: '\.ftl$'
+      - id: dockerfile-format
+        name: Dockerfile formatting
+        entry: node .github/run-source-style-dockerfile.mjs
+        language: system
+        args: [--check]
+        files: '(?i:(^|/)Dockerfile(?:\.[^/]+)?$|\.dockerfile$)'
       - id: hadolint
         name: Hadolint
         entry: docker.io/hadolint/hadolint:v2.15.1-alpine@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 hadolint

@@ -52,6 +52,7 @@ jobs:
             .rubocop.yml
             .github/run-source-style-shellcheck.sh
             .github/run-source-style-shfmt.sh
+            .github/run-source-style-freemarker.sh
             eslint.config.*
             pnpm-lock.yaml
             pnpm-workspace.yaml
@@ -177,7 +178,7 @@ jobs:
           path: &source-hook-cache-path |
             ~/.cache/pre-commit
             .git/source-hook-pipx
-          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh') }}
+          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh') }}
       - name: Install source hook environments
         if: steps.source-hooks-cache.outputs.cache-hit != 'true'
         env:
@@ -196,6 +197,7 @@ jobs:
           done <<< "$pins"
           bash .github/run-source-style-shellcheck.sh --prefetch
           bash .github/run-source-style-shfmt.sh --prefetch
+          bash .github/run-source-style-freemarker.sh --prefetch
       - name: Save source hook environments
         if: steps.source-hooks-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

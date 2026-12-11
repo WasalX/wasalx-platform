@@ -435,7 +435,10 @@ jobs:
           path: |
             ~/.cache/pre-commit
             .git/source-hook-pipx
-          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh') }}
+          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh') }}
+      - name: Prepare the pinned FreeMarker tool
+        if: matrix.mode == 'lint'
+        run: bash .github/run-source-style-freemarker.sh --prefetch
       - name: Check source style
         if: matrix.mode == 'lint'
         shell: bash
@@ -446,10 +449,15 @@ jobs:
           # Pre-commit installs environments before applying its file filters.
           {
             git diff --name-only --no-renames --diff-filter=A -z "$STYLE_BASE" HEAD &&
-              git diff --name-only --no-renames --diff-filter=MT -z "$STYLE_BASE" HEAD -- '*.java'
+              git diff --name-only --no-renames --diff-filter=MT -z "$STYLE_BASE" HEAD -- '*.java' '*.ftl'
           } |
             ruby scripts/filter-source-files.rb |
             xargs -0 -r pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit run --show-diff-on-failure --files
+      - name: Check Dockerfile formatting
+        if: matrix.mode == 'lint'
+        env:
+          PIPX_HOME: *source-hook-pipx
+        run: pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit run dockerfile-format --all-files --show-diff-on-failure
       - name: Prove Java, Dockerfile and YAML source hooks
         if: matrix.mode == 'lint'
         shell: bash
@@ -462,8 +470,13 @@ jobs:
           printf 'class Fixture {}\n' > "$proof/good/Fixture.java"
           printf 'class Fixture{}\n' > "$proof/bad/Fixture.java"
           printf 'import java.util.List;\n\nclass Fixture {}\n' > "$proof/bad/Unused.java"
+          printf '<#if true>\n  <span>Ready</span>\n</#if>\n' > "$proof/good/template.ftl"
+          printf '<#if true>\n<span>Ready</span>\n</#if>\n' > "$proof/bad/template.ftl"
+          printf '<#if true>\n</#list>\n' > "$proof/bad/directive.ftl"
           printf 'FROM scratch\n' > "$proof/good/Dockerfile.fixture"
           printf 'FROM busybox\n' > "$proof/bad/Dockerfile.fixture"
+          printf 'FROM scratch\nCMD ["node", "server.mjs"]\n' > "$proof/good/Dockerfile.style"
+          printf 'FROM scratch\nCMD ["node","server.mjs"]\n' > "$proof/bad/Dockerfile.style"
           printf 'enabled: true\n' > "$proof/good/fixture.yaml"
           printf 'enabled:    true\n' > "$proof/bad/fixture.yaml"
           printf '#!/usr/bin/env bash\nif true; then\n  echo ok\nfi\n' > "$proof/good/fixture.sh"
@@ -484,6 +497,9 @@ jobs:
 
           prove_hook java-format Fixture.java Fixture.java "$proof/bad/Fixture.java"
           prove_hook java-lint Fixture.java Unused.java UnusedImports
+          prove_hook freemarker template.ftl template.ftl 'requires FreeMarker formatting'
+          prove_hook freemarker template.ftl directive.ftl 'does not match the open'
+          prove_hook dockerfile-format Dockerfile.style Dockerfile.style 'requires Dockerfile formatting'
           prove_hook hadolint Dockerfile.fixture Dockerfile.fixture DL3006
           prove_hook prettier fixture.yaml fixture.yaml 'Code style issues found'
           prove_hook shfmt fixture.sh fixture.sh '---'
@@ -506,105 +522,6 @@ jobs:
           fi
           unset GH_TOKEN
           timeout 5s node scripts/pr-size.mjs "$merge_base" "$PR_HEAD"
-      - name: Prove the FreeMarker formatter
-        if: matrix.mode == 'lint'
-        run: |
-          proof="$RUNNER_TEMP/formatter-proof"
-          mkdir -p "$proof"
-          mapfile -d '' templates < <(git ls-files -z -- '*.ftl')
-          test "${#templates[@]}" -gt 0
-          trap 'git restore -- "${templates[@]}"' EXIT
-          offline=(sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- "$(command -v node)")
-          prettier=("${offline[@]}" node_modules/prettier/bin/prettier.cjs --plugin prettier-plugin-freemarker)
-          "${prettier[@]}" --write "${templates[@]}"
-          git diff -- "${templates[@]}" > "$proof/freemarker.patch"
-          "${prettier[@]}" --check "${templates[@]}"
-          if printf '<#if true>\n</#list>\n' | "${prettier[@]}" --stdin-filepath invalid.ftl; then
-            echo '::error::The FreeMarker plug-in accepted mismatched directive tags.'
-            exit 1
-          fi
-      - name: Prove dockerfmt
-        if: ${{ !cancelled() && matrix.mode == 'lint' && steps.pnpm.outcome == 'success' }}
-        run: |
-          proof="$RUNNER_TEMP/formatter-proof"
-          mkdir -p "$proof"
-          mapfile -d '' files < <(git ls-files -z -- ':(glob,icase)**/Dockerfile' ':(glob,icase)**/Dockerfile.*' ':(glob,icase)**/*.dockerfile')
-          test "${#files[@]}" -gt 0
-          trap 'git restore -- "${files[@]}"' EXIT
-          offline=(sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- "$(command -v node)")
-          formatter=("${offline[@]}" node_modules/@reteps/dockerfmt/dist/launcher.js)
-          status=0
-          "${formatter[@]}" --write "${files[@]}" 2> "$proof/dockerfmt-write.log" || status=$?
-          cat "$proof/dockerfmt-write.log"
-          test "$status" -eq 0
-          git diff -- "${files[@]}" > "$proof/dockerfmt.patch"
-          "${formatter[@]}" --check "${files[@]}" 2> "$proof/dockerfmt-check.log"
-          cat "$proof/dockerfmt-check.log"
-          test ! -s "$proof/dockerfmt-write.log"
-          test ! -s "$proof/dockerfmt-check.log"
-      - name: Prove the dprint Dockerfile plug-in
-        if: ${{ !cancelled() && matrix.mode == 'lint' && steps.pnpm.outcome == 'success' }}
-        run: |
-          proof="$RUNNER_TEMP/formatter-proof"
-          mkdir -p "$proof"
-          mapfile -d '' files < <(git ls-files -z -- ':(glob,icase)**/Dockerfile' ':(glob,icase)**/Dockerfile.*' ':(glob,icase)**/*.dockerfile')
-          test "${#files[@]}" -gt 0
-          trap 'git restore -- "${files[@]}"' EXIT
-          sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- "$(command -v node)" --input-type=module - "${files[@]}" <<'JS'
-          import { readFileSync, writeFileSync } from "node:fs";
-          import dockerfile from "@dprint/dockerfile";
-          import { createContext } from "@dprint/formatter";
-
-          const formatter = createContext().addPlugin(readFileSync(dockerfile.getPath()));
-          const diagnostics = formatter.getConfigDiagnostics();
-          if (diagnostics.length) throw new Error(JSON.stringify(diagnostics));
-          let failures = 0;
-          for (const filePath of process.argv.slice(2)) {
-            try {
-              const fileText = formatter.formatText({ filePath, fileText: readFileSync(filePath, "utf8") });
-              if (formatter.formatText({ filePath, fileText }) !== fileText) {
-                throw new Error("formatting changed on the second pass");
-              }
-              writeFileSync(filePath, fileText);
-            } catch (error) {
-              console.error(`${filePath}: ${error.message}`);
-              failures++;
-            }
-          }
-          if (failures) process.exitCode = 1;
-          JS
-          git diff -- "${files[@]}" > "$proof/dprint.patch"
-      - name: Prove pinned FreeMarker IntelliSense formatting and linting
-        if: ${{ !cancelled() && matrix.mode == 'lint' && steps.pnpm.outcome == 'success' }}
-        run: |
-          proof="$RUNNER_TEMP/formatter-proof"
-          mkdir -p "$proof"
-          export PRE_COMMIT_HOME="$RUNNER_TEMP/freemarker-cache"
-          formatter=.github/run-source-style-freemarker.sh
-          bash "$formatter" --prefetch
-          offline=(sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" --
-            env "PRE_COMMIT_HOME=$PRE_COMMIT_HOME" "PATH=$PATH" bash "$formatter")
-          mapfile -d '' templates < <(git ls-files -z -- '*.ftl')
-          test "${#templates[@]}" -gt 0
-          trap 'git restore -- "${templates[@]}"' EXIT
-          "${offline[@]}" --write "${templates[@]}"
-          git diff -- "${templates[@]}" > "$proof/freemarker-intellisense.patch"
-          git diff -w --exit-code -- "${templates[@]}"
-          "${offline[@]}" --check "${templates[@]}"
-          printf '<#if true>\n</#list>\n' > "$RUNNER_TEMP/invalid.ftl"
-          status=0
-          "${offline[@]}" --check "$RUNNER_TEMP/invalid.ftl" > "$proof/freemarker-invalid.log" 2>&1 || status=$?
-          cat "$proof/freemarker-invalid.log"
-          test "$status" -eq 1
-          grep -E 'does not match|Unexpected closing tag' "$proof/freemarker-invalid.log"
-      - name: Upload formatter proof
-        if: ${{ !cancelled() && matrix.mode == 'lint' && steps.pnpm.outcome == 'success' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: formatter-proof
-          path: ${{ runner.temp }}/formatter-proof
-          if-no-files-found: error
-          retention-days: 7
       - name: Typecheck
         if: matrix.mode == 'typecheck'
         run: pnpm exec tsc --noEmit

@@ -45,7 +45,6 @@ RUN node scripts/build-zammad-package.mjs \
       '94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e369275f9ce163f' \
       'build/zammad/wasalx-0.5.100.zpm' | sha256sum --check --strict
 
-
 # Reuse the hardened runtime and unaffected zlib pin used by the other services.
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS runtime
 COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh
@@ -75,4 +74,4 @@ ARG WASALX_CANDIDATE_TREE=unfrozen
 LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
       io.wasalx.source.tree="${WASALX_CANDIDATE_TREE}"
 USER 1000:1000
-ENTRYPOINT ["node","dist/bootstrap.js"]
+ENTRYPOINT ["node", "dist/bootstrap.js"]

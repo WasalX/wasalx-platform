@@ -49,5 +49,6 @@ LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
       io.wasalx.source.tree="${WASALX_CANDIDATE_TREE}"
 USER 65532:65532
 EXPOSE 8092
-HEALTHCHECK --interval=20s --timeout=3s --start-period=15s --retries=3 CMD ["node","-e","require('https').get({hostname:'127.0.0.1',port:8092,path:'/health/live',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
-ENTRYPOINT ["node","dist/bootstrap.js"]
+HEALTHCHECK --interval=20s --timeout=3s --start-period=15s --retries=3 \
+  CMD ["node", "-e", "require('https').get({hostname:'127.0.0.1',port:8092,path:'/health/live',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+ENTRYPOINT ["node", "dist/bootstrap.js"]
