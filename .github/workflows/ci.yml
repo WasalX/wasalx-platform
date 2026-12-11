@@ -506,6 +506,82 @@ jobs:
           fi
           unset GH_TOKEN
           timeout 5s node scripts/pr-size.mjs "$merge_base" "$PR_HEAD"
+      - name: Prove the FreeMarker formatter
+        if: matrix.mode == 'lint'
+        run: |
+          proof="$RUNNER_TEMP/formatter-proof"
+          mkdir -p "$proof"
+          mapfile -d '' templates < <(git ls-files -z -- '*.ftl')
+          test "${#templates[@]}" -gt 0
+          trap 'git restore -- "${templates[@]}"' EXIT
+          offline=(sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- "$(command -v node)")
+          prettier=("${offline[@]}" node_modules/prettier/bin/prettier.cjs --plugin prettier-plugin-freemarker)
+          "${prettier[@]}" --write "${templates[@]}"
+          git diff -- "${templates[@]}" > "$proof/freemarker.patch"
+          "${prettier[@]}" --check "${templates[@]}"
+          if printf '<#if true>\n</#list>\n' | "${prettier[@]}" --stdin-filepath invalid.ftl; then
+            echo '::error::The FreeMarker plug-in accepted mismatched directive tags.'
+            exit 1
+          fi
+      - name: Prove dockerfmt
+        if: ${{ !cancelled() && matrix.mode == 'lint' && steps.pnpm.outcome == 'success' }}
+        run: |
+          proof="$RUNNER_TEMP/formatter-proof"
+          mkdir -p "$proof"
+          mapfile -d '' files < <(git ls-files -z -- ':(glob,icase)**/Dockerfile' ':(glob,icase)**/Dockerfile.*' ':(glob,icase)**/*.dockerfile')
+          test "${#files[@]}" -gt 0
+          trap 'git restore -- "${files[@]}"' EXIT
+          offline=(sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- "$(command -v node)")
+          formatter=("${offline[@]}" node_modules/@reteps/dockerfmt/dist/launcher.js)
+          status=0
+          "${formatter[@]}" --write "${files[@]}" 2> "$proof/dockerfmt-write.log" || status=$?
+          cat "$proof/dockerfmt-write.log"
+          test "$status" -eq 0
+          git diff -- "${files[@]}" > "$proof/dockerfmt.patch"
+          "${formatter[@]}" --check "${files[@]}" 2> "$proof/dockerfmt-check.log"
+          cat "$proof/dockerfmt-check.log"
+          test ! -s "$proof/dockerfmt-write.log"
+          test ! -s "$proof/dockerfmt-check.log"
+      - name: Prove the dprint Dockerfile plug-in
+        if: ${{ !cancelled() && matrix.mode == 'lint' && steps.pnpm.outcome == 'success' }}
+        run: |
+          proof="$RUNNER_TEMP/formatter-proof"
+          mkdir -p "$proof"
+          mapfile -d '' files < <(git ls-files -z -- ':(glob,icase)**/Dockerfile' ':(glob,icase)**/Dockerfile.*' ':(glob,icase)**/*.dockerfile')
+          test "${#files[@]}" -gt 0
+          trap 'git restore -- "${files[@]}"' EXIT
+          sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- "$(command -v node)" --input-type=module - "${files[@]}" <<'JS'
+          import { readFileSync, writeFileSync } from "node:fs";
+          import dockerfile from "@dprint/dockerfile";
+          import { createContext } from "@dprint/formatter";
+
+          const formatter = createContext().addPlugin(readFileSync(dockerfile.getPath()));
+          const diagnostics = formatter.getConfigDiagnostics();
+          if (diagnostics.length) throw new Error(JSON.stringify(diagnostics));
+          let failures = 0;
+          for (const filePath of process.argv.slice(2)) {
+            try {
+              const fileText = formatter.formatText({ filePath, fileText: readFileSync(filePath, "utf8") });
+              if (formatter.formatText({ filePath, fileText }) !== fileText) {
+                throw new Error("formatting changed on the second pass");
+              }
+              writeFileSync(filePath, fileText);
+            } catch (error) {
+              console.error(`${filePath}: ${error.message}`);
+              failures++;
+            }
+          }
+          if (failures) process.exitCode = 1;
+          JS
+          git diff -- "${files[@]}" > "$proof/dprint.patch"
+      - name: Upload formatter proof
+        if: ${{ !cancelled() && matrix.mode == 'lint' && steps.pnpm.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: formatter-proof
+          path: ${{ runner.temp }}/formatter-proof
+          if-no-files-found: error
+          retention-days: 7
       - name: Typecheck
         if: matrix.mode == 'typecheck'
         run: pnpm exec tsc --noEmit
