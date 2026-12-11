@@ -4,10 +4,6 @@ dev_receipt_query() {
   local filter=$1
   shift
   jq "$@" '
-    def dev_deployment_rows:
-      if type != "array" or length == 0 or any(.[]; type != "array")
-        then error("invalid DEV deployment pages") else add end;
-    def valid_deployment_id: type == "number" and . > 0 and . == floor;
     def valid_outcome: IN("DEPLOYED", "GATE_FAILED", "DEPLOY_FAILED", "ROLLED_BACK", "RECOVERY_REQUIRED");
     def valid_receipt($commit; $id):
       type == "object" and (keys == ["attempt", "images", "result", "run"])
@@ -29,60 +25,12 @@ validate_dev_receipt() {
   ' -ces --arg commit "$commit" --arg id "$id" <<< "$receipt"
 }
 
-post_dev_deployment_status() {
-  local endpoint=$1 deployment=$2 state=$3 description=$4
-  local log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-  jq -cn --arg state "$state" --arg description "$description" --arg url "$log_url" '
-    {state: $state, description: $description, log_url: $url, auto_inactive: false}
-  ' | gh api --method POST "$endpoint/$deployment/statuses" --input - >/dev/null
-}
-
-reconcile_dev_deployments() {
-  local endpoint=$1 target=$2 deployments id statuses latest target_state=
-  local -a superseded=()
-
-  # This operation shares the DEV workflow queue with historical receipts.
-  # The caller holds the host cutover fence until this workflow completes.
-  deployments=$(gh api --method GET --paginate --slurp "$endpoint" \
-    -f environment=dev -f task=deploy:unattended -f per_page=100 | dev_receipt_query '
-      dev_deployment_rows | map(.id)
-      | if all(.[]; valid_deployment_id)
-          and length == (unique | length) and index($target) != null
-        then .[] else error("ambiguous DEV deployment history") end
-    ' -er --argjson target "$target") || return
-  while IFS= read -r id; do
-    statuses=$(gh api "$endpoint/$id/statuses?per_page=1") || return
-    latest=$(jq -er '
-      if . == [] then ""
-      elif type == "array" and length == 1 and (.[0].state |
-        IN("error", "failure", "inactive", "in_progress", "queued", "pending", "success"))
-      then .[0].state else error("invalid latest DEV deployment status") end
-    ' <<<"$statuses") || return
-    if [[ "$id" == "$target" ]]; then
-      target_state=$latest
-    elif [[ "$latest" == success ]]; then
-      superseded+=("$id")
-    fi
-  done <<<"$deployments"
-
-  for id in "${superseded[@]}"; do
-    post_dev_deployment_status "$endpoint" "$id" inactive "Superseded by verified DEV cutover" || return
-  done
-  if [[ "$target_state" != success ]]; then
-    post_dev_deployment_status "$endpoint" "$target" success DEPLOYED || return
-  fi
-}
-
 record_dev_receipt() {
-  local commit=${1,,} id=$2 receipt=$3 current=${4:-false} result run attempt run_info
-  local endpoint deployment payload state statuses recorded
+  local commit=${1,,} id=$2 receipt=$3 result run attempt run_info
+  local endpoint deployment payload state log_url statuses recorded
   receipt=$(validate_dev_receipt "$commit" "$id" "$receipt") || return
   require_main_ancestor "$commit" || return
   read -r run attempt result < <(jq -r '[.run, .attempt, .result] | @tsv' <<< "$receipt") || return
-  if [[ "$current" == true && ( "$result" != DEPLOYED || "${GITHUB_RUN_ATTEMPT:-}" != 1 ) ]]; then
-    echo '::error::DEV reconciliation requires a fresh dispatch with a verified DEPLOYED receipt' >&2
-    return 1
-  fi
   run_info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt") || return
   jq -e --arg commit "$commit" --arg repo "$GITHUB_REPOSITORY" --argjson run "$run" --argjson attempt "$attempt" '
     .head_sha == $commit and .head_repository.full_name == $repo and .head_branch == "main"
@@ -95,17 +43,13 @@ record_dev_receipt() {
   # Keep each terminal result in its own deployment so a successful install preserves the rollback history.
   deployment=$(gh api --method GET --paginate --slurp "$endpoint" \
     -f sha="$commit" -f environment=dev -f task=deploy:unattended | dev_receipt_query '
-      dev_deployment_rows | map(if (.payload | type) == "string" then .payload |= fromjson else . end)
+      add | map(if (.payload | type) == "string" then .payload |= fromjson else . end)
       | map(select(.payload.receipt_id == $payload.receipt_id))
       | map(
           if (.payload.result | valid_outcome | not) then error("invalid stored dev deployment receipt outcome")
-          elif (.id | valid_deployment_id)
-            and (.payload | del(.receipt_id) | valid_receipt($commit; $payload.receipt_id)) then .
+          elif (.payload | del(.receipt_id) | valid_receipt($commit; $payload.receipt_id)) then .
           else error("invalid stored dev deployment receipt") end
         )
-      | if (group_by(.payload.result) | any(.[]; length > 1))
-          or (map(.id) | length != (unique | length))
-        then error("duplicate stored dev deployment receipt outcome") else . end
       | map(select(.payload.result == $payload.result))
       | if length == 0 then ""
         elif length == 1 and .[0].payload == $payload then .[0].id
@@ -119,19 +63,18 @@ record_dev_receipt() {
   fi
   [[ "$deployment" =~ ^[1-9][0-9]*$ ]] || return 1
 
-  if [[ "$current" == true ]]; then
-    reconcile_dev_deployments "$endpoint" "$deployment" || return
-  else
-    state=failure
-    if [[ "$result" == DEPLOYED ]]; then state=inactive; fi
-    statuses=$(gh api --paginate --slurp "$endpoint/$deployment/statuses") || return
-    recorded=$(jq -er --arg state "$state" --arg result "$result" '
-      any(.[][]; .description == $result
-        and (.state == $state or ($result == "DEPLOYED" and .state == "success"))) | tostring
-    ' <<< "$statuses") || return
-    if [[ "$recorded" == false ]]; then
-      post_dev_deployment_status "$endpoint" "$deployment" "$state" "$result" || return
-    fi
+  state=failure
+  if [[ "$result" == DEPLOYED ]]; then state=success; fi
+  log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  statuses=$(gh api --paginate --slurp "$endpoint/$deployment/statuses") || return
+  recorded=$(jq -er --arg state "$state" --arg result "$result" '
+    any(.[][]; .state == $state and .description == $result) | tostring
+  ' <<< "$statuses") || return
+  if [[ "$recorded" == false ]]; then
+    # The publication attempt does not prove cutover order across deployments.
+    jq -cn --arg state "$state" --arg result "$result" --arg url "$log_url" '
+      {state: $state, description: $result, log_url: $url, auto_inactive: false}
+    ' | gh api --method POST "$endpoint/$deployment/statuses" --input - >/dev/null || return
   fi
   jq -r --arg commit "$commit" --arg deployment "$deployment" '
     "### dev deployment \(.result)\n\nCommit `\($commit)` · CI run \(.run) attempt \(.attempt) · Deployment \($deployment)\n",
