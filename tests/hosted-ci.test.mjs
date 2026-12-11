@@ -1464,6 +1464,30 @@ test("nightly runs the isolated held inspection and real three-database rollback
     "${{ runner.temp }}/wasalx-nightly/diagnostics/");
 });
 
+test("nightly proof delivery stays blocking and cannot trigger diagnostics", async () => {
+  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const job = jobs["nightly-install"];
+  const { steps } = job;
+  const proof = steps.find(step => step.with?.name === "nightly-container-proofs");
+  const diagnostics = steps.find(step => step.with?.name === "nightly-install-diagnostics");
+  assert.equal(diagnostics.if,
+    "failure() && steps.evidence-budget.outputs.workload_outcome == 'failure' && steps.evidence-budget.outputs.timeout_minutes != ''",
+    "only a genuine rehearsal or cleanup failure can select diagnostic delivery");
+  const budget = steps.find(step => step.id === "evidence-budget");
+  const cleanup = steps.find(step => runsFile(step.run ?? "", "scripts/release/installer-nightly.sh", "cleanup"));
+  assert(steps.indexOf(cleanup) < steps.indexOf(budget) && steps.indexOf(budget) < steps.indexOf(proof));
+  assert.equal(budget.env.JOB_STATUS, "${{ job.status }}");
+  assert.equal(budget.env.JOB_MINUTES, job["timeout-minutes"]);
+  assert.equal(budget.env.JOB_STARTED_AT, "${{ steps.evidence-clock.outputs.started_at }}");
+  assert.match(budget.run, /ci-browser-evidence[.]py" nightly$/u);
+  assert.equal(budget["continue-on-error"], undefined);
+  assert.equal(proof.if, "success() && steps.evidence-budget.outputs.workload_outcome == 'success'");
+  assert.equal(proof["continue-on-error"], undefined);
+  for (const upload of [proof, diagnostics]) {
+    assert.equal(upload["timeout-minutes"], "${{ fromJSON(steps.evidence-budget.outputs.timeout_minutes) }}");
+  }
+});
+
 test("nightly rollback publishes a redacted test report with its exit status", async t => {
   const directory = await mkdtemp(join(tmpdir(), "nightly-rollback-diagnostic-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2720,7 +2744,8 @@ with TemporaryDirectory() as directory:
         uploader_ends = Clock.elapsed + timeout * 60
         assert deadline - uploader_ends == 30
         with patch.dict(os.environ, {"EVIDENCE_NAME": "captures.zip", "UPLOAD_OUTCOME": "failure"}):
-            evidence["report"]()
+            with patch("sys.argv", ["ci-browser-evidence.py", "report"]):
+                run_path("scripts/ci-browser-evidence.py", run_name="__main__")
         assert "Test outcome: success. Capture verification: success." in summary.read_text()
         assert "name=diagnostics" not in output.read_text()
 
@@ -2755,6 +2780,28 @@ with TemporaryDirectory() as directory:
             with patch.dict(os.environ, {"JOB_STATUS": outcome, "UPLOAD_OUTCOME": outcome}):
                 evidence["plan"]()
             assert not output.exists()
+
+    with patch.dict(os.environ, env), patch.dict(evidence["plan_nightly"].__globals__, {"datetime": Clock}):
+        Clock.elapsed = 570
+        for workload in ("success", "failure"):
+            with patch.dict(os.environ, {"JOB_STATUS": workload}):
+                evidence["plan_nightly"]()
+            # A proof upload can fail later. The recorded success still prevents diagnostics.
+            assert output.read_text().splitlines() == [f"workload_outcome={workload}", "timeout_minutes=1"]
+            output.unlink()
+
+        Clock.elapsed += 1
+        try:
+            evidence["plan_nightly"]()
+        except SystemExit as error:
+            assert "proof upload" in str(error).lower()
+        else:
+            raise AssertionError("required nightly proof delivery was silently skipped")
+        assert output.read_text().splitlines() == ["workload_outcome=success"]
+        output.unlink()
+        with patch.dict(os.environ, {"JOB_STATUS": "failure"}):
+            evidence["plan_nightly"]()
+        assert output.read_text().splitlines() == ["workload_outcome=failure"]
 `], { cwd: repository, encoding: "utf8", windowsHide: true });
   assert.match(result, /::warning title=Browser evidence delivery failed::/u);
 });
@@ -5918,9 +5965,17 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
 });
 
-test("the Zammad compatibility image helper requires critical-path review", async () => {
+test("qualification producers and their evidence helpers require critical-path review", async () => {
   const { classes } = JSON.parse(await read(".github/critical-paths.json"));
-  assert(classes["repo-settings-branch-protection-and-release-gates"].includes("scripts/zammad-compat-image.mjs"));
+  const releaseGates = classes["repo-settings-branch-protection-and-release-gates"];
+  for (const path of [
+    "scripts/ci-browser-evidence.py",
+    "scripts/dev-install/test-container-rollback.py",
+    "scripts/release/installer-nightly.sh",
+    "scripts/zammad-compat-image.mjs",
+    "tests/e2e/journey-captures.mjs",
+    "tests/zammad-image-browser-compat.test.mjs",
+  ]) assert(releaseGates.some(glob => posix.matchesGlob(path, glob)), path);
 });
 
 test("host review covers production and outside access while DEV credentials stay critical", async () => {
