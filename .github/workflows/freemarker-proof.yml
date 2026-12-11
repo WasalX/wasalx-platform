@@ -1,0 +1,51 @@
+name: FreeMarker browser proof
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/freemarker-proof.yml
+
+permissions:
+  contents: read
+
+jobs:
+  formatted-keycloak-identity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.wrangler/ci-chromium
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - name: Format the Keycloak templates before rendering
+        run: |
+          mapfile -d '' templates < <(git ls-files -z -- '*.ftl')
+          test "${#templates[@]}" -gt 0
+          bash .github/run-source-style-freemarker.sh --write "${templates[@]}"
+          bash .github/run-source-style-freemarker.sh --check "${templates[@]}"
+          git diff --stat -- "${templates[@]}"
+      - uses: ./.github/actions/ci-pnpm
+      - uses: ./.github/actions/ci-chromium
+        with:
+          browsers-path: ${{ github.workspace }}/.wrangler/ci-chromium
+      - uses: ./.github/actions/ci-buildx
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.26.3
+          buildkitd-config: .github/buildkit.toml
+          cache-binary: false
+          cleanup: false
+      - name: Exercise the rendered templates in Keycloak
+        env:
+          KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
+            --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
+            --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
+          node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"

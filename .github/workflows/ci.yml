@@ -574,6 +574,29 @@ jobs:
           if (failures) process.exitCode = 1;
           JS
           git diff -- "${files[@]}" > "$proof/dprint.patch"
+      - name: Prove pinned FreeMarker IntelliSense formatting and linting
+        if: ${{ !cancelled() && matrix.mode == 'lint' && steps.pnpm.outcome == 'success' }}
+        run: |
+          proof="$RUNNER_TEMP/formatter-proof"
+          mkdir -p "$proof"
+          export PRE_COMMIT_HOME="$RUNNER_TEMP/freemarker-cache"
+          formatter=.github/run-source-style-freemarker.sh
+          bash "$formatter" --prefetch
+          offline=(sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" --
+            env "PRE_COMMIT_HOME=$PRE_COMMIT_HOME" "PATH=$PATH" bash "$formatter")
+          mapfile -d '' templates < <(git ls-files -z -- '*.ftl')
+          test "${#templates[@]}" -gt 0
+          trap 'git restore -- "${templates[@]}"' EXIT
+          "${offline[@]}" --write "${templates[@]}"
+          git diff -- "${templates[@]}" > "$proof/freemarker-intellisense.patch"
+          git diff -w --exit-code -- "${templates[@]}"
+          "${offline[@]}" --check "${templates[@]}"
+          printf '<#if true>\n</#list>\n' > "$RUNNER_TEMP/invalid.ftl"
+          status=0
+          "${offline[@]}" --check "$RUNNER_TEMP/invalid.ftl" > "$proof/freemarker-invalid.log" 2>&1 || status=$?
+          cat "$proof/freemarker-invalid.log"
+          test "$status" -eq 1
+          grep -E 'does not match|Unexpected closing tag' "$proof/freemarker-invalid.log"
       - name: Upload formatter proof
         if: ${{ !cancelled() && matrix.mode == 'lint' && steps.pnpm.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
