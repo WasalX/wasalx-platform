@@ -1847,11 +1847,17 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         verify = ("cosign", "verify", *common, reference)
         attest = ("cosign", "verify-attestation", *common, "--type", "slsaprovenance", reference)
         missing_bundle = "no valid bundles exist in registry"
+        only_image_signature = (
+            "none of the attestations matched the predicate type: slsaprovenance, "
+            "found: https://sigstore.dev/cosign/sign/v1"
+        )
         for command, reason in (
             (verify, missing_bundle),
             (attest, missing_bundle),
             (verify, "no signatures found"),
             (attest, "no attestations found"),
+            (attest, "no matching attestations: "),
+            (attest, only_image_signature),
         ):
             diagnostic = f"Error: {reason}\nerror during command execution: {reason}\n".encode()
             commands = [verify, attest]
@@ -1861,14 +1867,19 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             commands.insert(failed_attempt, command)
             with (self.subTest(action=command[1], reason=reason),
                   patch.object(subprocess, "run", side_effect=results) as run,
-                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
+                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
                 images.verify_signatures(reference, retry_missing_bundle=True)
                 self.assertEqual([call.args[0] for call in run.call_args_list], commands)
                 sleep.assert_called_once_with(10)
+                self.assertIn("retrying in 10 seconds", logs.getvalue())
 
     def test_verification_failure_identifies_the_image_and_expected_signer(self):
         reference = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
         missing = "no valid bundles exist in registry"
+        only_image_signature = (
+            "none of the attestations matched the predicate type: slsaprovenance, "
+            "found: https://sigstore.dev/cosign/sign/v1"
+        )
         for action, reason, retry_missing_bundle, delays in [
             ("verify", missing, True, [10, 20]),
             ("verify", missing, False, []),
@@ -1877,6 +1888,14 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             ("verify-attestation", "no attestations found", False, []),
             ("verify", "no matching signatures", True, []),
             ("verify-attestation", "no matching attestations", True, []),
+            ("verify-attestation", "no matching attestations:", True, [10, 20]),
+            ("verify-attestation", only_image_signature, True, [10, 20]),
+            ("verify-attestation", "no matching attestations:", False, []),
+            ("verify-attestation", only_image_signature, False, []),
+            ("verify", "no matching attestations:", True, []),
+            ("verify-attestation", "no matching attestations: certificate identity mismatch", True, []),
+            ("verify-attestation", "certificate identity mismatch\nError: no matching attestations:", True, []),
+            ("verify-attestation", only_image_signature.replace("https://sigstore.dev/cosign/sign/v1", "custom"), True, []),
         ]:
             diagnostic = f"Error: {reason}\n".encode()
             failure = subprocess.CalledProcessError(1, ("cosign", action), stderr=diagnostic)
