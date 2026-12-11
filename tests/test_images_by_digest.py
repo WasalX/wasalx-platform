@@ -2193,6 +2193,40 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             run.assert_called_once_with(inspect, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=4)
             sleep.assert_not_called()
 
+    def test_fixture_activation_requires_protected_staging_and_exact_manifest(self):
+        manifest = b'{"schemaVersion":2,"layers":[]}'
+        digest = images.sha256(manifest)
+        name = "playwright-runtime"
+        repository = "ghcr.io/wasalx/ci-playwright"
+        upstream = "mcr.microsoft.com/playwright"
+        active = f"{repository}@{digest}"
+        current = (name, upstream, active, None)
+        old = (name, upstream, f"{repository}@sha256:" + "a" * 64, f"{upstream}@{digest}")
+        inspect = ("docker", "buildx", "imagetools", "inspect", "--raw", active)
+        with patch.object(subprocess, "run") as run:
+            for previous in [[], [(*old[:3], None)], [(name, upstream, f"ghcr.io/wasalx/other@{digest}", None)]]:
+                with self.subTest(previous=previous), self.assertRaisesRegex(ValueError, "stage this"):
+                    mirrors.verify_fixture(name, [current], previous)
+            with self.assertRaisesRegex(ValueError, "missing from the inventory"):
+                mirrors.verify_fixture(name, [], [old])
+            run.assert_not_called()
+
+        for previous in [[current], [old]]:
+            with (patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(inspect, 0, stdout=manifest)) as run,
+                  redirect_stdout(io.StringIO()) as output):
+                mirrors.verify_fixture(name, [current], previous)
+            run.assert_called_once_with(inspect, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
+            self.assertEqual(output.getvalue().strip(), f"Verified {active}")
+
+        for message in [b"manifest unknown", b"unauthorized", b"unexpected HTTP status: 429"]:
+            with (self.subTest(message=message), patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, inspect, stderr=message)) as run,
+                  redirect_stderr(io.StringIO()), self.assertRaises(subprocess.CalledProcessError)):
+                mirrors.verify_fixture(name, [current], [old])
+            run.assert_called_once()
+        with (patch.object(subprocess, "run", return_value=subprocess.CompletedProcess(inspect, 0, stdout=b"wrong bytes")),
+              self.assertRaisesRegex(ValueError, "Digest mismatch")):
+            mirrors.verify_fixture(name, [current], [old])
+
     def test_active_mirror_retries_transient_registry_errors_within_budget(self):
         manifest = b'{"schemaVersion":2,"layers":[]}'
         digest = images.sha256(manifest)

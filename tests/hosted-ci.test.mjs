@@ -1960,6 +1960,41 @@ ${step.run}`, { BASE: base, DIFF: diff, VERIFY: verify, SHA: sha });
   assert.doesNotMatch(dependabot, /manual ghcr\.io\/wasalx mirror dispatch/u);
 });
 
+test("required CI verifies the protected Playwright fixture using read-only registry access", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const { changes, "ci-gate": gate } = jobs;
+  assert(gate.needs.includes("changes"));
+  assert.deepEqual(changes.permissions, { contents: "read", packages: "read" });
+  const at = changes.steps.findIndex(step => step.name === "Verify the staged Playwright fixture mirror");
+  assert(at > 0);
+  const verify = changes.steps[at];
+  const login = changes.steps[at - 1];
+  assert.match(login.uses, /^docker\/login-action@[a-f0-9]{40}$/u);
+  assert.deepEqual(login.with, { registry: "ghcr.io", username: "${{ github.actor }}", password: "${{ github.token }}" });
+  assert.equal(login.if, verify.if);
+  assert.equal(verify.if, "(" + ciDiffEvents + ") && (steps.selection.outputs.full != 'false' || steps.selection.outputs.zammad != 'false')");
+  assert.equal(verify["continue-on-error"], undefined);
+  assert.equal(verify.env.DOCKER_CONFIG, login.env.DOCKER_CONFIG);
+  assert.equal(verify.env.BASE, "${{ steps.selector-base.outputs.sha }}");
+  for (const [base, manifestStatus, status] of [["HEAD^1", 0, 0], ["HEAD^1", 1, 1], ["", 0, 1]]) {
+    const sha = "a".repeat(40);
+    const result = runWorkflowScript(`
+git() {
+  [[ "$*" == 'rev-parse --verify HEAD^1^{commit}' ]] || exit 99
+  echo "$SHA"
+}
+timeout() {
+  [[ "$*" == "30s python3 -B scripts/release/installer-mirror-images.py verify-fixture playwright-runtime --base $SHA" ]] || exit 98
+  echo inspected
+  return "$MANIFEST_STATUS"
+}
+${verify.run}`, { BASE: base, MANIFEST_STATUS: manifestStatus, SHA: sha });
+    assert.ifError(result.error);
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(result.stdout.includes("inspected"), Boolean(base));
+  }
+});
+
 test("hosted fixture images reach every consumer through the workflow environment", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const { jobs: zammad } = parse(await read(".github/workflows/zammad-compatibility.yml"));

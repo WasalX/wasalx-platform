@@ -204,6 +204,7 @@ async function lifecycle(t, mode, signal) {
   const actionsPath = join(root, "actions.jsonl");
   const name = containerName(env);
   const zammad = mode.startsWith("zammad-");
+  const starting = mode.endsWith("-start-in-flight");
   const id = "c".repeat(64);
   const foreign = { id: "d".repeat(64), running: true };
   writeFileSync(statePath, JSON.stringify({ own: null, foreign }));
@@ -219,6 +220,7 @@ const id = ${JSON.stringify(id)};
 const name = ${JSON.stringify(name)};
 const image = ${JSON.stringify(zammad ? PLAYWRIGHT_MIRROR : PLAYWRIGHT_IMAGE)};
 const zammad = ${zammad};
+const starting = ${starting};
 const read = () => JSON.parse(readFileSync(path, "utf8"));
 const save = state => writeFileSync(path, JSON.stringify(state));
 appendFileSync(process.env.BROWSER_ACTIONS, JSON.stringify(args) + "\\n");
@@ -237,13 +239,14 @@ if (args[0] === "create") {
 } else if (args[0] === "start") {
   assert.deepEqual(args, ["start", "--attach", id]);
   const state = read();
-  state.own.running = true;
+  state.own.running = !starting;
   save(state);
   if (mode === "auto-removed") { state.own = null; save(state); }
   if (mode === "cli-failure") process.exit(42);
-  if (["auto-removed", "exit-zero-running", "stopped-retained", "wrong-name", "wrong-image", "inspect-failure", "stop-failure"].includes(mode)) process.exit(0);
+  if (["auto-removed", "exit-zero-running", "stopped-retained", "wrong-name", "wrong-image", "inspect-failure", "remove-failure"].includes(mode)) process.exit(0);
   const watcher = watch(dirname(path), () => { if (!read().own?.running) { watcher.close(); process.exit(0); } });
-  if (mode === "zammad-startup") process.stderr.write("WAITING FOR ENDPOINT\\n");
+  if (starting) process.stderr.write("START IN FLIGHT\\n");
+  else if (mode === "zammad-startup") process.stderr.write("WAITING FOR ENDPOINT\\n");
   else if (mode === "zammad-connected") process.stdout.write("ws://127.0.0.1:12345/fixture\\n");
   else process.stdout.write("RUNNING\\n");
 } else if (args[0] === "inspect") {
@@ -255,23 +258,28 @@ if (args[0] === "create") {
   if (mode === "inspect-failure") { process.stderr.write("daemon unavailable\\n"); process.exit(1); }
   const state = read();
   if (!state.own) { process.stderr.write("Error: No such object: " + id + "\\n"); process.exit(1); }
-  process.stdout.write(JSON.stringify([id, mode === "wrong-name" ? "/foreign" : "/" + state.own.name, mode === "wrong-image" ? "foreign-image" : image, state.own.running]));
+  const { running } = state.own;
+  if (starting) {
+    // The daemon accepts start just after inspect sampled the stopped state.
+    state.own.running = true;
+    save(state);
   }
-} else if (args[0] === "stop") {
-  assert.deepEqual(args, ["stop", "--time", "1", id]);
-  if (mode === "stop-failure") { process.stderr.write("daemon unavailable\\n"); process.exit(1); }
-  const state = read();
-  if (zammad || mode === "stopped-retained") state.own.running = false;
-  else state.own = null;
-  save(state);
+  const identity = [id, mode === "wrong-name" ? "/foreign" : "/" + state.own.name, mode === "wrong-image" ? "foreign-image" : image];
+  if (args[4].includes(".State.Running")) identity.push(running);
+  process.stdout.write(JSON.stringify(identity));
+  }
 } else if (args[0] === "ps") {
   assert.deepEqual(args, ["ps", "--all", "--quiet", "--filter", "label=io.wasalx.ci-browser-owner=" + name]);
   if (mode === "slow-fixtures") watch(dirname(path), () => {});
   else process.stdout.write("e".repeat(64) + "\\n");
 } else if (args[0] === "rm") {
-  if (args[1] === id) {
-    assert.deepEqual(args, ["rm", id]);
-    const state = read(); assert.equal(state.own.running, false); state.own = null; save(state);
+  if (args.at(-1) === id) {
+    assert.deepEqual(args, ["rm", "--force", id]);
+    const state = read();
+    if (starting) assert.equal(state.own.running, true);
+    if (mode === "remove-failure") { process.stderr.write("daemon unavailable\\n"); process.exit(1); }
+    state.own = null;
+    save(state);
   } else assert.deepEqual(args, ["rm", "--force", "e".repeat(64)]);
 } else assert.fail("unexpected Docker command");
 `, { mode: 0o700 });
@@ -323,7 +331,8 @@ assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
     stderr += chunk;
     if ((mode === "create-pending" && stderr.includes("CREATING\n"))
       || (mode === "slow-cpu-inspect" && stderr.includes("CPU_INSPECTING\n"))
-      || (mode === "zammad-startup" && stderr.includes("WAITING FOR ENDPOINT\n"))) ready();
+      || (mode === "zammad-startup" && stderr.includes("WAITING FOR ENDPOINT\n"))
+      || (starting && stderr.includes("START IN FLIGHT\n"))) ready();
   });
   const exited = new Promise((done, reject) => { child.once("error", reject); child.once("close", (code, endedBy) => done({ code, signal: endedBy })); });
   let duration;
@@ -344,12 +353,20 @@ assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
 }
 
 const native = { skip: process.platform !== "linux", timeout: 15_000 };
-for (const [mode, signal] of [["zammad-startup", "SIGINT"], ["zammad-connected", "SIGTERM"]]) {
+for (const [mode, signal] of [
+  ["zammad-start-in-flight", "SIGTERM"],
+  ["zammad-startup", "SIGINT"],
+  ["zammad-connected", "SIGTERM"],
+]) {
   test(`${signal} settles only the Zammad Chromium container during ${mode.slice(7)}`, native, async t => {
     const result = await lifecycle(t, mode, signal);
     assert.equal(result.code, signal === "SIGINT" ? 130 : 143, result.stderr);
     assert.equal(result.state.own, null);
-    assert.deepEqual(result.actions.map(args => args[0]), ["create", "start", "inspect", "stop", "inspect", "rm", "inspect"]);
+    assert.deepEqual(result.actions, [
+      result.actions[0], ["start", "--attach", result.id], result.actions[2],
+      ["rm", "--force", result.id], result.actions[2],
+    ]);
+    assert.equal(result.actions[2][0], "inspect");
   });
 }
 for (const signal of ["SIGINT", "SIGTERM"]) {
@@ -358,19 +375,28 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
     assert.equal(result.code, signal === "SIGINT" ? 130 : 143, result.stderr);
     assert.equal(result.signal, null);
     assert.equal(result.state.own, null);
-    const stop = result.actions.findIndex(args => args[0] === "stop");
+    const remove = result.actions.findIndex(args => args[0] === "rm" && args.at(-1) === result.id);
     const fixtures = result.actions.findIndex(args => args[0] === "ps");
-    assert(stop > 0 && fixtures > stop);
-    assert.equal(result.actions.filter(args => args[0] === "stop").length, 1);
+    assert(remove > 0 && fixtures > remove);
+    assert.deepEqual(result.actions[remove], ["rm", "--force", result.id]);
     assert.equal(result.actions.at(-1)[0], "rm");
   });
 }
+
+test("SIGTERM removes the managed browser when Docker start is in flight", native, async t => {
+  const result = await lifecycle(t, "managed-start-in-flight", "SIGTERM");
+  assert.equal(result.code, 143, result.stderr);
+  assert.equal(result.state.own, null);
+  const remove = result.actions.findIndex(args => args[0] === "rm" && args.at(-1) === result.id);
+  assert.deepEqual(result.actions[remove], ["rm", "--force", result.id]);
+  assert.equal(result.actions[remove + 1][0], "inspect");
+});
 
 test("attached CLI failure settles the daemon container and preserves its exit status", native, async t => {
   const result = await lifecycle(t, "cli-failure");
   assert.equal(result.code, 42, result.stderr);
   assert.equal(result.state.own, null);
-  assert(result.actions.some(args => args[0] === "stop"));
+  assert(result.actions.some(args => args[0] === "rm" && args.at(-1) === result.id));
 });
 
 test("successful and auto-removed containers both finish exact-owned cleanup", native, async t => {
@@ -378,7 +404,8 @@ test("successful and auto-removed containers both finish exact-owned cleanup", n
     const result = await lifecycle(t, mode);
     assert.equal(result.code, 0, result.stderr);
     assert.equal(result.state.own, null);
-    assert.equal(result.actions.filter(args => args[0] === "stop").length, mode === "auto-removed" ? 0 : 1);
+    const removals = result.actions.filter(args => args[0] === "rm" && args.at(-1) === result.id);
+    assert.equal(removals.length, mode === "auto-removed" ? 0 : 1);
   }
 });
 
@@ -407,13 +434,13 @@ test("SIGTERM during CPU inspection settles the created container without starti
 });
 
 test("cleanup failure cannot turn a successful attached CLI into success", native, async t => {
-  const result = await lifecycle(t, "stop-failure");
+  const result = await lifecycle(t, "remove-failure");
   assert.equal(result.code, 1);
   assert.match(result.stderr, /settlement is unverified/u);
   assert.equal(result.state.own.running, true);
 });
 
-test("SIGTERM stops the outer container before bounded slow fixture cleanup", native, async t => {
+test("SIGTERM removes the outer container before bounded slow fixture cleanup", native, async t => {
   const result = await lifecycle(t, "slow-fixtures", "SIGTERM");
   assert.equal(result.code, 143, result.stderr);
   assert.equal(result.state.own, null);

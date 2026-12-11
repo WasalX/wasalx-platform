@@ -21,6 +21,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 - [Nightly install](.github/workflows/nightly-install.yml) independently rehearses installation and recreation from published images. RC tags trigger a rehearsal for the exact tagged commit. See the [installer evidence rules](docs/release.md#nightly-installer-evidence).
 - The [quarterly restore workflow](.github/workflows/control-plane-restore.yml) tests control-plane PostgreSQL recovery on a disposable runner. Use the [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md#rehearse-recovery) for the separate object-backed rehearsal.
 - The [advisory Zammad browser workflow](.github/workflows/zammad-browser-evidence.yml) uses the verified selector and runs the synthetic browser leg on affected PRs. It reports fixture preparation and browser journeys in its own check. Tier 3 and nightly CI run the full [Zammad compatibility workflow](.github/workflows/zammad-compatibility.yml).
+- Stage new Playwright fixture pins in the [Compose inventory](compose.full.yaml) on `main` and wait for [mirror publication](.github/workflows/mirror-images.yml) before activating them. Required CI verifies that the active digest is present in the protected base inventory and available through an authenticated registry read.
 
 ### CI/CD tiers
 

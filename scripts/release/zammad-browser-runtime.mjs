@@ -93,18 +93,17 @@ export async function launchPinnedZammadChromium(
   let cleanupError;
   let settled = false;
   const settle = (budget) => {
-    if (settled) return;
-    settled = true;
+    if (settled || cleanupError) return;
+    if (child?.exitCode === null && child.signalCode === null)
+      child.kill("SIGKILL");
     try {
       settleOwnedContainer(id, name, budget, image, false);
+      settled = true;
     } catch (error) {
       cleanupError = error;
       process.stderr.write(
         `Zammad Chromium cleanup is unverified: ${error.message}\n`,
       );
-    } finally {
-      if (child?.exitCode === null && child.signalCode === null)
-        child.kill("SIGKILL");
     }
   };
   const disposeSignals = onBrowserCancellation((received, budget) => {

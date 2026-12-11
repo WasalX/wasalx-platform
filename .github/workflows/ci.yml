@@ -33,6 +33,7 @@ env:
 
 jobs:
   changes:
+    permissions: {contents: read, packages: read}
     if: >-
       github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)
@@ -120,6 +121,25 @@ jobs:
             # Leave time in the one-minute changes job for checkout and selection.
             timeout 40s python3 -B scripts/release/installer-mirror-images.py verify --base "$base_sha"
           fi
+      - name: Log in to the CI fixture registry for admission
+        if: &zammad-fixture-admission >-
+          (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+          (steps.selection.outputs.full != 'false' || steps.selection.outputs.zammad != 'false')
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/admission-fixture-docker
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify the staged Playwright fixture mirror
+        if: *zammad-fixture-admission
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/admission-fixture-docker
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          base_sha=$(git rev-parse --verify "${BASE:?Missing protected base}^{commit}")
+          timeout 30s python3 -B scripts/release/installer-mirror-images.py verify-fixture playwright-runtime --base "$base_sha"
 
   workflow-lint:
     if: github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)

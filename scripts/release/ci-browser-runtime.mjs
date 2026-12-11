@@ -296,22 +296,15 @@ export function settleOwnedContainer(id, name, budget, image, cleanupFixtures) {
     return (result.stdout ?? "").trim();
   };
   const inspect = () => {
-    const output = docker(["inspect", "--type", "container", "--format", "[{{json .Id}},{{json .Name}},{{json .Config.Image}},{{json .State.Running}}]", id]);
+    const output = docker(["inspect", "--type", "container", "--format", "[{{json .Id}},{{json .Name}},{{json .Config.Image}}]", id]);
     if (output === null) return null;
     const state = JSON.parse(output);
-    assert.deepEqual(state.slice(0, 3), [id, `/${name}`, image], "owned browser container identity changed");
-    assert.equal(typeof state[3], "boolean", "invalid owned browser running state");
-    return state[3];
+    assert.deepEqual(state, [id, `/${name}`, image], "owned browser container identity changed");
+    return state;
   };
-  // Stop the exact outer container before fixtures, within Actions' signal grace.
-  let running = inspect();
-  if (running === true) {
-    docker(["stop", "--time", "1", id]);
-    running = inspect();
-  }
-  assert.notEqual(running, true, "owned browser container is still running");
-  if (running === false) {
-    docker(["rm", id]);
+  // Force removal is serialized by Docker with start and covers either running state.
+  if (inspect() !== null) {
+    docker(["rm", "--force", id]);
     assert.equal(inspect(), null, "owned browser container removal is unverified");
   }
   if (cleanupFixtures) removeOwnedFixtures(name, remaining);
@@ -336,19 +329,19 @@ export async function runOwnedContainer(args, name, daemonNcpu, requestedCpus = 
   let cleaned = false;
   let cleanupError;
   const cleanup = (budget = 6_000) => {
-    if (!id || cleaned) return;
-    cleaned = true;
+    if (!id || cleaned || cleanupError) return;
     try { settleOwnedContainer(id, name, budget, playwrightFixtureImage().source, true); }
     catch (error) {
       cleanupError = error;
       process.stderr.write(`Browser cleanup failed; settlement is unverified: ${error.message}\n`);
     }
+    cleaned = !cleanupError;
   };
   const disposeSignals = onBrowserCancellation((signal, budget) => {
     cancelled ??= signal;
-    cleanup(budget);
     // This is only our CLI; the daemon container has its own verified cleanup.
     if (child?.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    cleanup(budget);
   });
   let result;
   let failure;

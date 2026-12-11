@@ -188,10 +188,12 @@ function dependencyGraph(tracked, cwd) {
   for (const file of tracked) {
     const runner = runnerFiles.has(file);
     const terminal = fullInput.test(file);
+    const workflow = file.startsWith(".github/workflows/");
+    const action = /^\.github\/actions\/.+\/action\.ya?ml$/u.test(file);
     const dockerfile = /(?:^|\/)Dockerfile(?:\.|$)/u.test(file);
     const source =
       /\.(?:[cm]?[jt]sx?|py|rb|sh|css|[jt]oml|json|ya?ml|hcl)$/u.test(file);
-    if ((terminal && !runner) || (!source && !dockerfile)) continue;
+    if ((terminal && !runner && !action) || (!source && !dockerfile)) continue;
 
     // A runner declaration can seed a lane without passing reach to other lanes.
     const entryInputs = new Set();
@@ -202,12 +204,33 @@ function dependencyGraph(tracked, cwd) {
       for (const input of directories.get(directory) ?? [])
         if (include(input)) entryInputs.add(input);
     };
-    const edges = terminal ? entryInputs : new Set();
-    if (!terminal) dependencies.set(file, edges);
+    const edges = terminal && !action ? entryInputs : new Set();
+    if (!terminal || action) dependencies.set(file, edges);
     if (runner) runnerInputs.set(file, entryInputs);
     let contents = sources.get(file) ?? read(file);
-    const workflow = file.startsWith(".github/workflows/");
-    if (workflow) {
+    if (workflow || action) {
+      for (const [, directory] of contents.matchAll(
+        /^ +(?:- +)?uses: *['"]?(\.\/\.github\/actions\/[\w./-]+)(?=['"\s]|$)/gmu,
+      )) {
+        const candidates = ["action.yml", "action.yaml"].map((name) =>
+          posix.join(directory, name),
+        );
+        const manifest = candidates.find((candidate) => tracked.has(candidate));
+        if (!manifest) throw new Error(`missing local action manifest (${directory})`);
+        edges.add(manifest);
+      }
+      if (action) {
+        for (const [, args] of contents.matchAll(/\bhashFiles\(([^}]*)\)/gu)) {
+          for (const [, path] of args.matchAll(/'([^']+)'/gu)) {
+            if (!path.includes("*")) {
+              if (tracked.has(path)) edges.add(path);
+              continue;
+            }
+            for (const input of tracked)
+              if (posix.matchesGlob(input, path)) edges.add(input);
+          }
+        }
+      }
       const scripts = tracked.has("package.json")
         ? JSON.parse(read("package.json")).scripts
         : {};
@@ -217,7 +240,7 @@ function dependencyGraph(tracked, cwd) {
         ),
       ]
         .map(([, , command, block]) => {
-          const script = /^pnpm run (\S+)$/u.exec(command)?.[1];
+          const script = /^pnpm run ([\w:-]+)(?:\s|$)/u.exec(command)?.[1];
           if (script) return scripts?.[script] ?? command;
           return /^[|>]/u.test(command) ? block : command;
         })
@@ -372,7 +395,7 @@ function dependencyGraph(tracked, cwd) {
       const local = posix.join(posix.dirname(file), token);
       const path =
         token.startsWith("@/") ||
-        (token.startsWith("./") && (workflow || preloads.has(token)))
+        (token.startsWith("./") && (workflow || action || preloads.has(token)))
           ? token.slice(2)
           : token;
       if (runner && !dockerfile && token.endsWith("/")) {

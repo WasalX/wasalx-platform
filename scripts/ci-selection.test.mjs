@@ -167,6 +167,49 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   assert.equal(planSelection("push", base, cwd).full, true);
 });
 
+test("Zammad selection follows composite build actions and their inputs", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ci-selection-zammad-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const image = "scripts/zammad-compat-image.mjs";
+  const build = "scripts/build-services.mjs";
+  const manifest = ".github/actions/ci-pnpm/action.yml";
+  const nested = ".github/actions/zammad-compat-image/action.yaml";
+  const fixtures = {
+    ".github/workflows/zammad-compatibility.yml": `
+      steps:
+        - uses: ./.github/actions/ci-pnpm
+    `,
+    [manifest]: `
+      steps:
+        - uses: './.github/actions/zammad-compat-image'
+        - run: pnpm run build:services --build
+    `,
+    [nested]: `
+      steps:
+        - name: Resolve image inputs
+          env:
+            INPUTS: \${{ hashFiles('fixtures/*.mjs') }}
+          run: |
+            node ${image}
+    `,
+    "package.json": JSON.stringify({ scripts: { "build:services": `node ${build}` } }),
+    [image]: "export const image = true;",
+    [build]: "export const build = true;",
+    "fixtures/image-input.mjs": "export const fixture = true;",
+    "tests/build-inputs.test.mjs": `import '../${image}'; import '../${build}';`,
+    "docs/guide.md": "# Guide",
+  };
+  for (const [file, contents] of Object.entries(fixtures))
+    write(join(cwd, file), contents);
+  git(cwd, "init", "--quiet");
+  git(cwd, "add", ".");
+  git(cwd, "commit", "--quiet", "-m", "Base");
+  const base = git(cwd, "rev-parse", "HEAD");
+  for (const file of [image, build, "fixtures/image-input.mjs"])
+    assert.deepEqual(selectedLanes(select(cwd, base, file)), ["zammad"], file);
+  assert.deepEqual(selectedLanes(select(cwd, base, "docs/guide.md")), []);
+});
+
 test("portal runners trace worker, Vite build plugin, drizzle, and hosting inputs", async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "ci-selection-portal-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
