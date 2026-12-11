@@ -97,7 +97,9 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 The [source hooks](.pre-commit-config.yaml) cover supported JavaScript, TypeScript, CSS, YAML, Python, Ruby, shell, SQL, Java, and Dockerfile changes. Use `pre-commit run --files <paths>` for the applicable local hooks and see the [development commands](docs/development.md). The infrastructure job validates Compose, Helm, and OpenTofu.
 
-The pre-push hook still needs to run affected fast checks [#1561](https://github.com/WasalX/wasalx-platform/issues/1561). Missing non-workflow YAML and HCL lint, the remaining whole-tree style baselines, and SQLFluff coverage for control API migrations are tracked in [#876](https://github.com/WasalX/wasalx-platform/issues/876).
+The private pre-push hook runs the deny check. It still needs to run affected fast checks [#1561](https://github.com/WasalX/wasalx-platform/issues/1561).
+
+Prettier formats non-workflow YAML, actionlint checks workflow YAML, and OpenTofu checks HCL formatting and validity. Missing non-workflow YAML and HCL lint, the remaining whole-tree style baselines, and SQLFluff coverage for control API migrations are tracked in [#876](https://github.com/WasalX/wasalx-platform/issues/876).
 
 CI preserves applied service migrations and checks that new SQL migration numbers are consecutive against current `main`. Each control API migration adds its SHA-256 and reviewed destructive flag to the [migration ledger](scripts/release/migration-reviewed.json).
 
@@ -140,7 +142,7 @@ DEV runs the [container installer](scripts/dev-install/README.md#container-insta
 - Keep the publishable image inventory in [`scripts/release/product-images.json`](scripts/release/product-images.json). Main CI builds, inspects, signs, and records the digest of each published image. The [release workflow](.github/workflows/release.yml) promotes the same digests. The [main alias workflow](.github/workflows/main-image-aliases.yml) provides discovery aliases.
 - Stage an object-storage update by setting the service's `staged` reference in the [full Compose inventory](compose.full.yaml) to its configured fallback image at the new digest. After the [main mirror job](.github/workflows/mirror-images.yml) verifies that digest, switch the active reference to the verified mirror and clear `staged` in a second PR. CI fixture mirror changes follow the same staged process with an authenticated pull.
 - Follow the [release acceptance and note rules](docs/release.md) for RC evidence, stable promotion, and the published manifest.
-- GitHub artifact attestation for signing and verification is pending the stable v0.2.0 release [#1562](https://github.com/WasalX/wasalx-platform/issues/1562).
+- Main publication attests and verifies the DEV Compose model with GitHub artifact attestations. RC promotion also uses GitHub CLI to verify the Cosign provenance bundles stored with the images. Stable promotion verifies image signatures and provenance with Cosign. Work on native GitHub attestations for admitted image digests starts after v0.2.0 ships [#1562](https://github.com/WasalX/wasalx-platform/issues/1562).
 
 ## Deploys
 
@@ -169,7 +171,9 @@ Use the [security policy](SECURITY.md) for private vulnerability reporting and [
 
 ## Speed and quality gates
 
-The [CI timing sample](.github/ci-timings.json) records 145 post-cutover first attempts, created from 2026-12-07 00:52Z to 2026-12-08 08:25Z and measured on 2026-12-08. From run creation to `ci-gate` completion, p50 was **5:33** and p95 was **15:01** (15.0 min). That is down 36% from the pre-cutover **23:24** (23.4 min) but up from the 30-run cutover sample of 2026-12-07 (p50 **4:32**, p95 **10:17**). That sample left out runs cancelled on their first attempt, as this one does, and four runs rerun before its snapshot. Counting those four reruns on their first attempts, as this sample counts reruns, its window has 34 runs with p50 4:33 and the same p95 of 10:17. The Tier 1 targets remain p50 under 1 minute and p95 at most 2 minutes. `ci-gate` passed on 62 first attempts and failed on 83. Runs cancelled on their first attempt are excluded. [Tier 1 cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134) · [CI speed #511](https://github.com/WasalX/wasalx-platform/issues/511)
+The [CI timing sample](.github/ci-timings.json) records 145 post-cutover first attempts, created from 2026-12-07 00:52Z to 2026-12-08 08:25Z and measured on 2026-12-08. From run creation to `ci-gate` completion, p50 was **5:33** and p95 was **15:01** (15.0 min). That is down 36% from the pre-cutover **23:24** (23.4 min) but up from the 30-run cutover sample of 2026-12-07 (p50 **4:32**, p95 **10:17**). That sample left out runs cancelled on their first attempt, as this one does, and four runs rerun before its snapshot. Counting those four reruns on their first attempts, as this sample counts reruns, its window has 34 runs with p50 4:33 and the same p95 of 10:17. `ci-gate` passed on 62 first attempts and failed on 83. Runs cancelled on their first attempt are excluded. [Tier 1 cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134)
+
+Tier 1 targets are runner pickup under 5 seconds, job setup under 15 seconds, and PR feedback and time to mergeable at p50 under 1 minute and p95 at most 2 minutes [#511](https://github.com/WasalX/wasalx-platform/issues/511).
 
 The 2026-12-07 cutover sample also recorded these findings:
 
@@ -182,7 +186,7 @@ The portal's [page budgets](DESIGN.md#speed) track operator experience separatel
 
 **CI job timeout limits.** The [job timing sample](.github/ci-timings.json) covers the main image publication matrix. The code-scanning gate has a fixed two-minute API budget, and `portal-http` shares the four-minute portal build cap pending hosted timing evidence. Some measured jobs retain headroom for cold builds, retries on external operations, or slow setup. Workflow YAML defines the limits. Track remaining p95 timeout work in [#511](https://github.com/WasalX/wasalx-platform/issues/511).
 
-The CI speed work also covers missed runner pickup, setup and time-to-mergeable targets, sparse selection checkout, and prebuilt toolchains [#511](https://github.com/WasalX/wasalx-platform/issues/511). The total always-loaded instruction byte budget and growth check are tracked in [#1564](https://github.com/WasalX/wasalx-platform/issues/1564).
+Sparse checkout for selection and prebuilt toolchains are also tracked in [#511](https://github.com/WasalX/wasalx-platform/issues/511). Hosted tests limit `AGENTS.md` size. The total always-loaded instruction byte budget and growth check are tracked in [#1564](https://github.com/WasalX/wasalx-platform/issues/1564).
 
 ## Deviations
 
