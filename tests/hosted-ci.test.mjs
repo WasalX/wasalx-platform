@@ -379,8 +379,13 @@ function assertSeedStep(entry, label, miss) {
 
 const cacheMiss = entries => Object.fromEntries(entries.filter(({ step }) => cacheRestore(step) && step.id)
   .map(({ step }) => [`steps.${step.id}.outputs.cache-hit`, ""]));
-const lookupOnly = (entry, context) =>
-  String(expressionValue(entry.step.with["lookup-only"], actionContext(entry, context))).toLowerCase() === "true";
+function lookupOnly(entry, context) {
+  const input = entry.step.with["lookup-only"];
+  if (input === undefined) return false;
+  const value = String(expressionValue(input, actionContext(entry, context))).toLowerCase();
+  if (value === "true" || value === "false") return value === "true";
+  return undefined;
+}
 const stepLabel = ({ step }) => step.name ?? step.id ?? step.uses;
 const stepEnvironment = entry => ({ ...entry.call?.step.env, ...entry.step.env });
 const reachable = (entry, context) => entryConditions(entry, context).every(({ condition, context: values }) =>
@@ -403,15 +408,20 @@ function cacheLegs(workflows, actions, storeSettings) {
 }
 
 const checkoutStep = ({ step }) => step.uses?.startsWith("actions/checkout@");
-function cacheCheckout(entry, context, root) {
+function checkoutAt(entry, context, root) {
   if (!checkoutStep(entry)) return false;
+  const input = entry.step.with?.path ?? ".";
+  const path = expressionValue(input, actionContext(entry, context));
+  return typeof path === "string" && posix.normalize(path).replace(/\/$/u, "") === posix.normalize(root || ".");
+}
+
+function cacheCheckout(entry, context, root) {
+  if (!checkoutAt(entry, context, root)) return false;
   const { with: inputs = {} } = entry.step;
-  const values = actionContext(entry, context);
-  const path = expressionValue(inputs.path, values) ?? inputs.path ?? ".";
   const defaultRef = !inputs.ref || expression(inputs.ref) === "github.sha";
-  const sameRepo = !inputs.repository || expressionValue(inputs.repository, values) === context["github.repository"];
-  return typeof path === "string" && posix.normalize(path) === posix.normalize(root || ".") &&
-    defaultRef && sameRepo && !inputs["sparse-checkout"] && !inputs.filter;
+  const actualRepo = expressionValue(inputs.repository, actionContext(entry, context));
+  const sameRepo = !inputs.repository || actualRepo === context["github.repository"];
+  return defaultRef && sameRepo && !inputs["sparse-checkout"] && !inputs.filter;
 }
 
 const storeConfigKeys = /^(?:store-?dir|userconfig|globalconfig|global-?dir|prefix|workspace-?dir|dir|global)$/iu;
@@ -487,10 +497,13 @@ function storeBootstrap(leg, entry, verifiedProducers) {
   if (output && !/printf ['"]store=%s\\n/u.test(producer.step.run)) return undefined;
   const directory = producer.step["working-directory"] ??
     (producer.call ? undefined : job.defaults?.run?.["working-directory"] ?? workflow.defaults?.run?.["working-directory"]);
-  const root = posix.normalize(expressionValue(directory, actionContext(producer, context)) ?? (directory || "."));
-  assert(root !== ".." && !root.startsWith("../") && !posix.isAbsolute(root), `${label} must resolve its pnpm cache path inside its checkout`);
-  const checkout = preceding.find(item => cacheCheckout(item, context, root));
-  assert(checkout, `${label} needs a checkout of the current tree at ${root} for its pnpm cache path`);
+  const workingDirectory = posix.normalize(expressionValue(directory, actionContext(producer, context)) ?? (directory || "."));
+  assert(workingDirectory !== ".." && !workingDirectory.startsWith("../") && !posix.isAbsolute(workingDirectory),
+    `${label} must resolve its pnpm cache path inside its checkout`);
+  const root = workingDirectory.replace(/\/$/u, "");
+  const checkout = entries.slice(0, entries.indexOf(producer)).findLast(item => checkoutAt(item, context, root));
+  assert(checkout && cacheCheckout(checkout, context, root),
+    `${label} needs a checkout of the current tree at ${root} before resolving its pnpm cache path`);
   const settings = storePathContext(leg, producer, root);
   if (!verifiedProducers.has(producer.step)) {
     verifyStoreOutput(producer.step, output ? "store" : variable);
@@ -651,10 +664,14 @@ function verifySeedPrerequisites(leg, signature, restore, save, population, cont
       `${cacheLabel} needs ${name} before and whenever ${stepLabel(consumer)} runs on main pushes`);
     return prerequisite;
   };
+  const requireCheckout = consumer => {
+    const checkout = requireBefore(consumer, item => checkoutAt(item, context, "."), "checkout of the current tree");
+    assert(cacheCheckout(checkout, context, "."), `${cacheLabel} must check out the current tree before ${stepLabel(consumer)}`);
+  };
   const required = new Set([restore, save, ...population, ...signature.dependencies.map(({ producer }) => producer)]);
   for (const entry of required) {
     if (checkoutStep(entry)) continue;
-    requireBefore(entry, item => cacheCheckout(item, context, "."), "checkout of the current tree");
+    requireCheckout(entry);
     const run = entry.step.run ?? "";
     if (/\b(?:node|pnpm)\s/u.test(run)) requireBefore(entry, item => nodeSetup(item.step), "setup-node");
     const action = entry.call?.step.uses;
@@ -664,7 +681,7 @@ function verifySeedPrerequisites(leg, signature, restore, save, population, cont
       const install = requireBefore(entry, item => item.call?.step.uses === "./.github/actions/ci-pnpm" &&
         actionContext(item, context)["inputs.task"] === "install" && /\bpnpm install\b/u.test(item.step.run ?? ""),
       "workspace dependency installation");
-      requireBefore(install, item => cacheCheckout(item, context, "."), "checkout of the current tree");
+      requireCheckout(install);
     }
     if (action === "./.github/actions/zammad-compat-image" && run.includes("'docker', ['buildx'")) {
       const fetch = requireBefore(entry, item => /\bpnpm run zammad:fetch\b/u.test(item.step.run ?? ""), "pinned add-on fetch");
@@ -703,6 +720,7 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
       const save = saves.find(entry => runsWith(entry, restore, context));
       assert(save, `${cacheLabel} needs a main writer on a cache miss`);
       const lookup = lookupOnly(restore, context);
+      assert.notEqual(lookup, undefined, `${cacheLabel} cannot resolve lookup-only on a main-push miss`);
       assert(runsWith(restore, save, context) && (save === restore || entries.indexOf(restore) < entries.indexOf(save)),
         `${cacheLabel} needs a restore before saving on main pushes`);
       if (save !== restore) {
@@ -731,7 +749,7 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
     const downloads = [];
     const expected = new Map();
     for (const restore of entries.filter(({ step }) => cacheRestore(step))) {
-      const download = !lookupOnly(restore, context) && reachable(restore, miss);
+      const download = lookupOnly(restore, miss) === false && reachable(restore, miss);
       const reads = expectsCacheReaders(restore, context);
       if (!download && !reads) continue;
       const signature = cacheSignature(leg, restore, verifiedProducers);
@@ -835,6 +853,14 @@ test("a repository-relative pnpm store differs across checkout locations", async
   configs["pnpm-workspace.yaml"] += "\nstoreDir: .pnpm-store\n";
   assert.throws(() => assertWorkflowCacheContracts(workflows, actions, scripts, configs),
     /typescript-comparison.*main writer.*cache path/u);
+});
+
+test("a conditional cache lookup does not supply files on a reader miss", async () => {
+  const [workflows, actions, scripts, configs] = await readCacheContractInputs();
+  const restore = actions["./.github/actions/ci-pnpm"].runs.steps.find(step => step.id === "services");
+  restore.with["lookup-only"] = "${{ steps.modules.outputs.cache-hit != 'true' }}";
+  assert.throws(() => assertWorkflowCacheContracts(workflows, actions, scripts, configs),
+    /checks.*preceding.*restore.*services-build/u);
 });
 
 test("service-build cache pins follow active composite steps and matrix rows", () => {
