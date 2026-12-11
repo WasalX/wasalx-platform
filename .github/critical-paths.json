@@ -226,6 +226,22 @@
       "services/tenant-provisioner/src/kubernetes.ts",
       "services/workspace-provider/src/kubernetes.ts"
     ],
+    "test-support-and-coverage-selection": [
+      "playwright.config.*",
+      "playwright.*.config.*",
+      "scripts/**/test-*",
+      "scripts/dev-install/seed-qualification-fixtures.mjs",
+      "scripts/dev-install/seed-qualification-tickets.rb",
+      "scripts/fixtures/**",
+      "tests/**/fixtures/**",
+      "tests/**/helpers/**",
+      "tests/**/support/**",
+      "tests/**/*.fixture.*",
+      "tests/**/*-fixture-postgres.mjs",
+      "tests/**/*-fixtures-postgres.mjs",
+      "tests/meta-managed-fixture-producer-postgres.mjs",
+      "tests/meta-managed-funding-postgres.mjs"
+    ],
     "repo-settings-branch-protection-and-release-gates": [
       ".eslintignore",
       ".eslintrc*",

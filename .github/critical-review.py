@@ -12,16 +12,15 @@ import sys
 
 
 POLICY_PATH = ".github/critical-paths.json"
+TEST_SUPPORT_CLASS = "test-support-and-coverage-selection"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
     r"|^tests/(?:.*(?:-(?:postgres(?:-check)?|real-schema-check)\.mjs|"
-    r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py|hosted-[\w-]+\.mjs|"
-    r"fixtures/native-session-state-contract\.rb)$"
+    r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py|hosted-[\w-]+\.mjs)$"
 )
-PLAYWRIGHT_CONFIG = re.compile(r"playwright(?:\.[\w-]+)?\.config\.[cm]?[jt]s")
 TEST_DECLARATION = re.compile(
     r"\b(?:test|it)(?:\s*\.\s*(?:skip\)|skip|only|todo))?\(\s*"
     r"(?P<quote>['\"`])(?P<title>(?:\\.|(?!(?P=quote)).)*)(?P=quote)"
@@ -111,7 +110,7 @@ def load_policy(repo, base):
         raise ValueError("Invalid reviewerAccountIds in critical-path configuration")
     if not isinstance(classes, dict) or not classes:
         raise ValueError("Missing critical-path classes")
-    globs = set()
+    patterns_by_class = {}
     for name, paths in classes.items():
         if (
             not isinstance(paths, list)
@@ -124,20 +123,22 @@ def load_policy(repo, base):
             )
         ):
             raise ValueError(f"Invalid paths in critical class {name}")
-        globs.update(paths)
-    patterns = [
-        re.compile(
-            re.escape(path)
-            .replace(r"\*\*/", "(?:.*/)?")
-            .replace(r"\*\*", ".*")
-            .replace(r"\*", "[^/]*"),
-            re.DOTALL,
-        )
-        for path in sorted(globs)
-    ]
+        patterns_by_class[name] = [
+            re.compile(
+                re.escape(path)
+                .replace(r"\*\*/", "(?:.*/)?")
+                .replace(r"\*\*", ".*")
+                .replace(r"\*", "[^/]*"),
+                re.DOTALL,
+            )
+            for path in paths
+        ]
+    patterns = [pattern for group in patterns_by_class.values() for pattern in group]
     if not any(pattern.fullmatch(POLICY_PATH) for pattern in patterns):
         raise ValueError("The critical-path configuration must cover its own path")
-    return set(ids), patterns
+    if TEST_SUPPORT_CLASS not in patterns_by_class:
+        raise ValueError(f"Missing critical class {TEST_SUPPORT_CLASS}")
+    return set(ids), patterns, patterns_by_class[TEST_SUPPORT_CLASS]
 
 
 def queue_object(parent, field, number):
@@ -296,29 +297,26 @@ def patch_lines(file):
     return added, removed, hunks
 
 
-def is_test_support_path(path):
-    return path.startswith("scripts/test-") or (
+def is_test_support_path(path, support_patterns):
+    return any(pattern.fullmatch(path) for pattern in support_patterns) or (
         path.startswith("tests/") and not TEST_FILE.search(path)
     )
 
 
-def test_review_paths(files, repo):
+def test_review_paths(files, repo, support_patterns):
     paths = set()
     removed_checks = {}
     new_checks = Counter()
     for file in files:
         path, status = file["filename"], file["status"]
         old = file.get("previous_filename", path)
-        if (
-            is_test_support_path(path)
-            or is_test_support_path(old)
-            or (status in {"removed", "renamed"} and TEST_FILE.search(old))
-        ):
+        if any(is_test_support_path(name, support_patterns) for name in {old, path}):
+            # Runner inputs and shared support cannot replace checks in runnable tests.
             paths.update({old, path})
-        config = PLAYWRIGHT_CONFIG.fullmatch(path)
-        if status == "removed" or not (
-            config or TEST_FILE.search(path) or path.startswith("tests/e2e/")
-        ):
+            continue
+        if status in {"removed", "renamed"} and TEST_FILE.search(old):
+            paths.update({old, path})
+        if status == "removed" or not TEST_FILE.search(path):
             continue
         patch = patch_lines(file) if file.get("patch") and status != "changed" else None
         # Bind the path to the review when GitHub does not supply a complete patch.
@@ -328,7 +326,7 @@ def test_review_paths(files, repo):
         added, removed, hunks = patch
         old_tests = declarations(removed)
         if any(
-            weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)
+            weakened_hunk(hunk, path.startswith("tests/e2e/"), old_tests)
             for _, hunk in hunks
         ):
             paths.add(path)
@@ -682,18 +680,16 @@ def retries_increased(before, after):
     )
 
 
-def timeouts(lines, config):
+def timeouts(lines):
     return sorted(
         int(number.replace("_", ""))
         for line in lines
         for name, number in TIMEOUT.findall(line)
-        if config
-        or name.startswith(("test", "t."))
-        or re.search(r"\b(?:test|it)\(", line)
+        if name.startswith(("test", "t.")) or re.search(r"\b(?:test|it)\(", line)
     )
 
 
-def weakened_hunk(hunk, config, e2e, old_tests):
+def weakened_hunk(hunk, e2e, old_tests):
     old = "\n".join(line[1:] for line in hunk if line.startswith((" ", "-")))
     new_lines = [line for line in hunk if line.startswith((" ", "+"))]
     new = "\n".join(line[1:] for line in new_lines)
@@ -702,8 +698,8 @@ def weakened_hunk(hunk, config, e2e, old_tests):
     current = Counter(marker for marker, row in disabled(new) if row not in partitions)
     if current - previous or retries_increased(old, new):
         return True
-    removed = timeouts((line[1:] for line in hunk if line.startswith("-")), config)
-    added = timeouts((line[1:] for line in hunk if line.startswith("+")), config)
+    removed = timeouts(line[1:] for line in hunk if line.startswith("-"))
+    added = timeouts(line[1:] for line in hunk if line.startswith("+"))
     return any(new < old for old, new in zip(removed, added))
 
 
@@ -753,12 +749,12 @@ def check(event_name, event, repository, ref, candidate, base):
     number, head, branch = event_pr(
         event_name, event, repository, ref, commit_sha(candidate), commit_sha(base)
     )
-    reviewer_ids, patterns = load_policy(repo, base)
+    reviewer_ids, patterns, support_patterns = load_policy(repo, base)
     paths, files = changed_files(f"{repo}/pulls/{number}", number, head, branch)
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
     }
-    test_paths = test_review_paths(files, repo)
+    test_paths = test_review_paths(files, repo, support_patterns)
     if test_paths:
         print(
             "Test changes requiring independent review:",

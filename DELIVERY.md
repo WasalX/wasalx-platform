@@ -110,7 +110,7 @@ WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs fo
 - The [application browser config](playwright.application.config.ts) uses `@tablet` for 820 px coverage. Add `@tablet-only` for cases exclusive to that viewport. See the [verification guide](docs/verification.md) for synthetic journeys.
 - The application config selects the public site in the English and Arabic owner fixture lanes and the Meta transition reviews in the signed-operator lane. Playwright `--list` discovers those cases without fixture files. When running the operator lane, supply the signed storage state and set `WASALX_E2E_REUSE_SERVER=1`. Identity runs require a loopback origin and synthetic credentials, and recovery cases also require the SMTP journal. Execution reports missing prerequisites as errors.
 - Never quarantine, skip, retry, or weaken tests to get green. CI's critical-path review covers deleted tests, lost assertions, new skips, and weakened test settings.
-- Adding, editing, renaming, or removing support files under `tests/` (including helpers, fixtures, and harnesses) or scripts matching `scripts/test-*` always requires independent review.
+- Changes to shared test support and runner configuration require independent review. Listed runner configs, harnesses, and support paths take precedence over test filenames. The verifier also covers other support files under `tests/`. Review binds both sides of a rename. Only ordinary test files can supply replacement assertions or declarations when checks move. [Critical-path policy](.github/critical-paths.json)
 
 ## Privacy checks
 

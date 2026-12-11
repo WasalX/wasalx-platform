@@ -3273,7 +3273,10 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       files: [testPatch([], ["test('new case', () => assert.ok(result));"])], failure: "comments",
     }],
     ["adding an ordinary test file does not require review", {
-      files: [{ ...testPatch([], ["test('new case', () => assert.ok(result));"], "tests/new-case.test.mjs"), status: "added" }],
+      files: [{
+        filename: "tests/new-case.test.mjs", status: "added", additions: 1, deletions: 0,
+        patch: "@@ -0,0 +1 @@\n+test('new case', () => assert.ok(result));",
+      }],
       failure: "comments",
     }],
     ["adding an assertion to a PostgreSQL scenario does not require review", {
