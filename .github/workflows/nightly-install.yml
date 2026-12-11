@@ -117,7 +117,7 @@ jobs:
       !cancelled() && needs.nightly-guard.outputs.skip != 'true' &&
       github.repository == 'WasalX/wasalx-platform' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
-    permissions: {contents: read, packages: read}
+    permissions: {actions: read, contents: read, packages: read}
     uses: ./.github/workflows/zammad-compatibility.yml
 
   docker-smoke:
