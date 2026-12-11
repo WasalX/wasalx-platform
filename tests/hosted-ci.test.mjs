@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 import { collectFile, collectionFiles, inventory, isTestFile, shardFiles, validateTimings } from "../scripts/hosted-ci.mjs";
 import { redactDiagnosticLog } from "../scripts/release/installer-stages.mjs";
@@ -82,8 +84,12 @@ function conditionResult(condition, values) {
     if (comparison) {
       const [, key, operator, literal] = comparison;
       const actual = expressionAtom(key, values);
-      if (actual === undefined) return undefined;
       const expected = expressionAtom(literal, values);
+      if (actual === undefined) {
+        const baseRef = ["github.base_ref", "github.event.pull_request.base.ref"].includes(key);
+        return baseRef && typeof expected === "string" && values.baseFilters &&
+          !branchFilter(...values.baseFilters)(expected) ? operator === "!=" : undefined;
+      }
       return (String(actual).toLowerCase() === String(expected).toLowerCase()) === (operator === "==");
     }
     const result = expressionAtom(value, values);
@@ -116,8 +122,29 @@ const defaultActivities = {
   pull_request_target: ["opened", "synchronize", "reopened"],
   merge_group: ["checks_requested"],
 };
-const matchesMain = patterns => patterns.reduce((matched, pattern) =>
-  hashFilesPattern(pattern.replace(/^!/u, "")).test("main") ? !pattern.startsWith("!") : matched, false);
+const literalRef = pattern => !["!", "*", "+", "?", "[", "]", "\\"].some(char => pattern.includes(char));
+
+function branchFilter(branches, ignored) {
+  return branch => {
+    if (ignored) return !ignored.some(pattern => actionsBranchPattern(pattern).test(branch));
+    if (!branches) return true;
+    return branches.reduce((included, pattern) =>
+      actionsBranchPattern(pattern.replace(/^!/u, "")).test(branch) ? !pattern.startsWith("!") : included, false);
+  };
+}
+
+function actionsBranchPattern(pattern) {
+  // Actions branch globs use + and ? to repeat the preceding match, and * excludes slash.
+  const parts = pattern.match(/\\.|\*\*\/?|\[[^\]]+\]|./gu) ?? [];
+  return new RegExp("^" + parts.map(part => {
+    if (part === "**/") return "(?:.*/)?";
+    if (part === "**") return ".*";
+    if (part === "*") return "[^/]*";
+    if (part === "+" || part === "?") return part;
+    if (part.startsWith("[") && part.endsWith("]")) return part;
+    return (part.startsWith("\\") ? part.slice(1) : part).replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+  }).join("") + "$", "u");
+}
 
 function triggerContexts(event, filters) {
   const context = { ...eventContext(event), "github.repository": mainRepository };
@@ -125,12 +152,19 @@ function triggerContexts(event, filters) {
     return filters.map(({ cron }) => ({ ...context, "github.ref": mainRef, "github.event.schedule": cron }));
   }
   const activities = filters?.types ?? defaultActivities[event];
+  const { branches, "branches-ignore": ignored, tags, "tags-ignore": ignoredTags } = filters ?? {};
+  if (event === "pull_request" || event === "pull_request_target") {
+    const base = branches?.every(literalRef) ? branches.map(ref => ({
+      "github.base_ref": ref, "github.event.pull_request.base.ref": ref,
+    })) : [{}];
+    return activities.flatMap(action => base.map(values => ({
+      ...context, ...values, "github.event.action": action, baseFilters: [branches, ignored],
+    })));
+  }
   if (activities) return activities.map(action => ({ ...context, "github.event.action": action }));
   if (event !== "push") return [context];
-  const { branches, "branches-ignore": ignored, tags, "tags-ignore": ignoredTags } = filters ?? {};
-  const main = branches ? matchesMain(branches) : !(tags || ignoredTags || (ignored && matchesMain(ignored)));
-  const literal = pattern => !["!", "*", "+", "?", "[", "]", "\\"].some(char => pattern.includes(char));
-  if (!ignored && !ignoredTags && (branches || tags) && [...(branches ?? []), ...(tags ?? [])].every(literal)) {
+  const main = (branches || ignored || !(tags || ignoredTags)) && branchFilter(branches, ignored)("main");
+  if (!ignored && !ignoredTags && (branches || tags) && [...(branches ?? []), ...(tags ?? [])].every(literalRef)) {
     return [
       ...(branches ?? []).map(branch => ({ ...context, "github.ref": `refs/heads/${branch}` })),
       ...(tags ?? []).map(tag => ({ ...context, "github.ref": `refs/tags/${tag}` })),
@@ -160,11 +194,14 @@ function workflowContexts(workflows) {
       if (!called || conditionResult(job.if, context) === false) continue;
       assert(workflows[called] && Object.hasOwn(workflows[called].on, "workflow_call"), `${file} calls ${called}`);
       const event = Object.fromEntries(Object.entries(context).filter(([key]) => !key.startsWith("inputs.")));
-      const inputs = Object.entries(workflows[called].on.workflow_call?.inputs ?? {}).map(([id, input]) => [
-        `inputs.${id}`,
-        expressionValue(job.with?.[id] ?? input.default ?? { boolean: false, number: 0, string: "" }[input.type], context),
-      ]);
-      add(called, { ...event, ...Object.fromEntries(inputs.filter(([, value]) => value !== undefined)) });
+      for (const row of matrixRows(job.strategy?.matrix)) {
+        const caller = { ...context, ...matrixContext(row) };
+        const inputs = Object.entries(workflows[called].on.workflow_call?.inputs ?? {}).map(([id, input]) => [
+          `inputs.${id}`,
+          expressionValue(job.with?.[id] ?? input.default ?? { boolean: false, number: 0, string: "" }[input.type], caller),
+        ]);
+        add(called, { ...event, ...Object.fromEntries(inputs.filter(([, value]) => value !== undefined)) });
+      }
     }
   }
   return contexts;
@@ -198,14 +235,21 @@ function expandedSteps(steps, actions) {
   });
 }
 
+function matrixContext(row, prefix = "matrix") {
+  return Object.fromEntries(Object.entries(row).flatMap(([key, value]) => {
+    const path = `${prefix}.${key}`;
+    return value && typeof value === "object" ? Object.entries(matrixContext(value, path)) : [[path, value]];
+  }));
+}
+
 function matrixRows(matrix = {}) {
   if (typeof matrix === "string") return [{}];
   const { include = [], exclude = [], ...axes } = matrix;
-  const matches = (row, values) => Object.entries(values).every(([name, value]) => row[name] === value);
+  const matches = (row, values) => Object.entries(values).every(([name, value]) => isDeepStrictEqual(row[name], value));
   const combinations = Object.entries(axes).reduce((rows, [name, values]) =>
     rows.flatMap(row => values.map(value => ({ ...row, [name]: value }))), [{}]);
   const base = Object.keys(axes).length ? combinations.filter(row => !exclude.some(values => matches(row, values))) : [];
-  const fits = (row, values) => Object.keys(axes).every(name => !Object.hasOwn(values, name) || row[name] === values[name]);
+  const fits = (row, values) => Object.keys(axes).every(name => !Object.hasOwn(values, name) || isDeepStrictEqual(row[name], values[name]));
   return [
     ...base.map(row => Object.assign({}, row, ...include.filter(values => fits(row, values)))),
     ...include.filter(values => !base.some(row => fits(row, values))),
@@ -284,7 +328,7 @@ function serviceBuildPins(job, contexts, actions, label) {
     const event = eventValues["github.event_name"];
     if (conditionResult(job.if, eventValues) === false) continue;
     for (const row of matrixRows(job.strategy?.matrix)) {
-      const context = { ...eventValues, ...Object.fromEntries(Object.entries(row).map(([key, value]) => [`matrix.${key}`, value])) };
+      const context = { ...eventValues, ...matrixContext(row) };
       for (const { entry, sources } of operations) {
         const reachable = entryConditions(entry, context).every(({ condition, context: values }) =>
           conditionResult(condition, values) !== false);
@@ -338,10 +382,11 @@ const cacheMiss = entries => Object.fromEntries(entries.filter(({ step }) => cac
 const lookupOnly = (entry, context) =>
   String(expressionValue(entry.step.with["lookup-only"], actionContext(entry, context))).toLowerCase() === "true";
 const stepLabel = ({ step }) => step.name ?? step.id ?? step.uses;
+const stepEnvironment = entry => ({ ...entry.call?.step.env, ...entry.step.env });
 const reachable = (entry, context) => entryConditions(entry, context).every(({ condition, context: values }) =>
   conditionResult(condition, values) !== false);
 
-function cacheLegs(workflows, actions) {
+function cacheLegs(workflows, actions, storeSettings) {
   const contexts = workflowContexts(workflows);
   return Object.entries(workflows).flatMap(([file, workflow]) => Object.entries(workflow.jobs).flatMap(([id, job]) => {
     const entries = expandedSteps(job.steps, actions);
@@ -350,44 +395,153 @@ function cacheLegs(workflows, actions) {
     return [...contexts[file].values()].flatMap(event => {
       if (conditionResult(job.if, event) === false) return [];
       return matrixRows(job.strategy?.matrix).map(row => ({
-        file, job, entries, label: `${file}:${id} (${event["github.event_name"]}, ${JSON.stringify(row)})`,
-        context: { ...env, ...event, ...Object.fromEntries(Object.entries(row).map(([key, value]) => [`matrix.${key}`, value])) },
+        file, workflow, job, entries, storeSettings, label: `${file}:${id} (${event["github.event_name"]}, ${JSON.stringify(row)})`,
+        context: { ...env, ...event, ...matrixContext(row) },
       }));
     });
   }));
 }
 
-// Both store restores ask the same bootstrap script for the absolute path. The comparison job hashes a checkout
-// below the workspace; hashFiles sees the same tracked files there as it does at the root checkout in the seed.
-function storeBootstrap(entries, entry) {
-  const path = expression(entry.step.with.path);
-  const [, stepId, output] = /^steps\.([\w-]+)\.outputs\.(store)$/u.exec(path) ?? [];
-  const preceding = entries.slice(0, entries.indexOf(entry));
-  const bootstrap = /\bstore=\$\(bash \.github\/actions\/ci-pnpm\/bootstrap\.sh\)/u;
-  if (stepId && output) {
-    const producer = outputProducer(preceding, entry.call, stepId, output);
-    if (bootstrap.test(producer?.step.run ?? "") && /printf ['"]store=%s\\n/u.test(producer.step.run)) {
-      return { producer, root: "", checkout: undefined };
-    }
-  }
-  const variable = /^env\.(\w+)$/u.exec(path)?.[1];
-  if (!variable) return undefined;
-  const producer = preceding.find(item => item.call === entry.call && bootstrap.test(item.step.run ?? "") &&
-    item.step.run.includes(`printf '${variable}=%s\\n' "$store" >> "$GITHUB_ENV"`));
-  if (!producer) return undefined;
-  const root = producer.step["working-directory"] ?? "";
-  const checkout = root && preceding.find(({ step }) => step.uses?.startsWith("actions/checkout@") &&
-    step.with?.path === root && !step.with?.ref && !step.with?.repository);
-  assert(!root || checkout, `${stepLabel(entry)} needs the candidate checkout at ${root}`);
-  return { producer, root, checkout };
+const checkoutStep = ({ step }) => step.uses?.startsWith("actions/checkout@");
+function cacheCheckout(entry, context, root) {
+  if (!checkoutStep(entry)) return false;
+  const { with: inputs = {} } = entry.step;
+  const values = actionContext(entry, context);
+  const path = expressionValue(inputs.path, values) ?? inputs.path ?? ".";
+  const defaultRef = !inputs.ref || expression(inputs.ref) === "github.sha";
+  const sameRepo = !inputs.repository || expressionValue(inputs.repository, values) === context["github.repository"];
+  return typeof path === "string" && posix.normalize(path) === posix.normalize(root || ".") &&
+    defaultRef && sameRepo && !inputs["sparse-checkout"] && !inputs.filter;
 }
 
-function cacheSignature(leg, entry) {
+const storeConfigKeys = /^(?:store-?dir|userconfig|globalconfig|global-?dir|prefix|workspace-?dir|dir|global)$/iu;
+const storePathSetting = key => /^(?:HOME|USERPROFILE|LOCALAPPDATA|APPDATA|PNPM_HOME|PNPM_STORE_DIR|XDG_(?:DATA|CONFIG|CACHE)_HOME)$/iu.test(key) ||
+  (/^(?:NPM|PNPM)_CONFIG_/iu.test(key) && storeConfigKeys.test(key.replace(/^(?:NPM|PNPM)_CONFIG_/iu, "").replaceAll("_", "-")));
+
+function checkedInStoreSettings(configs) {
+  const workspace = parse(configs["pnpm-workspace.yaml"] ?? "") ?? {};
+  const manifest = JSON.parse(configs["package.json"] ?? "{}").pnpm ?? {};
+  const npmrc = (configs[".npmrc"] ?? "").split(/\r?\n/u).flatMap(line => {
+    const match = /^\s*([\w-]+)\s*=\s*(.*?)\s*$/u.exec(line);
+    return match ? [[match[1], match[2]]] : [];
+  });
+  return Object.entries({ ...manifest, ...Object.fromEntries(npmrc), ...workspace })
+    .filter(([key]) => storeConfigKeys.test(key));
+}
+
+function storePathContext(leg, producer, root) {
+  const { context, entries, label, storeSettings } = leg;
+  const values = actionContext(producer, context);
+  const overrides = Object.fromEntries(Object.entries(values).flatMap(([key, value]) => {
+    const name = key.slice("env.".length);
+    return key.startsWith("env.") && storePathSetting(name) ? [[name.toUpperCase(), value]] : [];
+  }));
+  for (const [key, value] of Object.entries(stepEnvironment(producer))) {
+    if (storePathSetting(key)) overrides[key.toUpperCase()] = value;
+  }
+  const dynamic = entries.slice(0, entries.indexOf(producer)).filter(entry => reachable(entry, context)).flatMap(({ step }) =>
+    (step.run ?? "").split("\n").filter(line => line.includes("GITHUB_ENV") &&
+      (line.match(/[A-Z_][A-Z0-9_-]*/giu) ?? []).some(storePathSetting)));
+  // Relative overrides are interpreted in the directory that runs pnpm. The default store is runner-wide.
+  const settings = [...storeSettings, ...Object.entries(overrides)].sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => {
+    const resolved = expressionValue(value, values) ?? value;
+    return [key, resolved, typeof resolved === "string" && posix.isAbsolute(resolved) ? "" : root];
+  });
+  assert(!dynamic.length, `${label} has a dynamic pnpm cache path setting before ${stepLabel(producer)}`);
+  return settings;
+}
+
+function verifyStoreOutput(step, outputVariable) {
+  const directory = mkdtempSync(join(tmpdir(), "pnpm-cache-path-"));
+  try {
+    const actionDir = join(directory, ".github", "actions", "ci-pnpm");
+    mkdirSync(actionDir, { recursive: true });
+    writeFileSync(join(actionDir, "bootstrap.sh"), 'printf "%s\\n" "$FIXTURE_STORE_PATH"\n');
+    const output = join(directory, "output").replaceAll("\\", "/");
+    const path = "/fixture/cache/store with spaces";
+    const result = runWorkflowScript(step.run, {
+      GITHUB_ENV: output, GITHUB_OUTPUT: output, FIXTURE_STORE_PATH: path, MODULES_HASH: "fixture-dependency-hash",
+    }, directory);
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const values = readFileSync(output, "utf8").split(/\r?\n/u).filter(line => line.startsWith(outputVariable + "="));
+    assert.deepEqual(values, [`${outputVariable}=${path}`], "The pnpm cache path must be the absolute path returned by bootstrap");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+// The root checkout and comparison checkout use the same bootstrap and versioned pnpm configuration.
+function storeBootstrap(leg, entry, verifiedProducers) {
+  const { context, entries, job, workflow, label } = leg;
+  const path = expression(entry.step.with.path);
+  const output = /^steps\.([\w-]+)\.outputs\.store$/u.exec(path);
+  const variable = /^env\.(\w+)$/u.exec(path)?.[1];
+  if (variable && Object.hasOwn(stepEnvironment(entry), variable)) return undefined;
+  const preceding = entries.slice(0, entries.indexOf(entry));
+  const bootstrap = /\bstore=\$\(bash \.github\/actions\/ci-pnpm\/bootstrap\.sh\)/u;
+  const producer = output ? outputProducer(preceding, entry.call, output[1], "store") :
+    variable && preceding.find(item => item.call === entry.call && bootstrap.test(item.step.run ?? "") &&
+      item.step.run.includes(`printf '${variable}=%s\\n' "$store" >> "$GITHUB_ENV"`));
+  if (!bootstrap.test(producer?.step.run ?? "")) return undefined;
+  if (output && !/printf ['"]store=%s\\n/u.test(producer.step.run)) return undefined;
+  const directory = producer.step["working-directory"] ??
+    (producer.call ? undefined : job.defaults?.run?.["working-directory"] ?? workflow.defaults?.run?.["working-directory"]);
+  const root = posix.normalize(expressionValue(directory, actionContext(producer, context)) ?? (directory || "."));
+  assert(root !== ".." && !root.startsWith("../") && !posix.isAbsolute(root), `${label} must resolve its pnpm cache path inside its checkout`);
+  const checkout = preceding.find(item => cacheCheckout(item, context, root));
+  assert(checkout, `${label} needs a checkout of the current tree at ${root} for its pnpm cache path`);
+  const settings = storePathContext(leg, producer, root);
+  if (!verifiedProducers.has(producer.step)) {
+    verifyStoreOutput(producer.step, output ? "store" : variable);
+    verifiedProducers.add(producer.step);
+  }
+  return { producer, root: root === "." ? "" : root, checkout, settings };
+}
+
+function verifyServiceFallback(producer) {
+  const directory = mkdtempSync(join(tmpdir(), "service-cache-keys-"));
+  try {
+    const file = "fixture.ts";
+    const output = join(directory, "outputs");
+    const git = args => execFileSync("git", args, { cwd: directory, windowsHide: true });
+    git(["init", "--quiet", "--template="]);
+    const emit = (name, source, { dependency = "dependency", config = "build-config", event = "pull_request" } = {}) => {
+      writeFileSync(join(directory, name), source);
+      git(["add", "--", name]);
+      writeFileSync(output, "");
+      const result = runWorkflowScript(producer.step.run, {
+        GITHUB_OUTPUT: output.replaceAll("\\", "/"), DEPENDENCY_KEY: dependency, BUILD_CONFIG: config,
+        GITHUB_EVENT_NAME: event, GITHUB_REF: event === "push" ? mainRef : "refs/pull/1/merge",
+      }, directory);
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      return Object.fromEntries(readFileSync(output, "utf8").trimEnd().split(/\r?\n/u).map(line => line.split("=")));
+    };
+    const main = emit(file, "export const value = 1;\n", { event: "push" });
+    const pr = emit(file, "export const value = 2;\n");
+    assert([main, pr].every(({ key, prefix }) => prefix && key?.startsWith(prefix) && key.length > prefix.length),
+      "The service fallback prefix must be emitted as a proper prefix of both cache keys");
+    assert.equal(pr.prefix, main.prefix, "The service fallback prefix stays compatible after a content-only change");
+    assert.notEqual(pr.key, main.key, "The service exact key changes with source content");
+    const layout = emit("another.ts", "export const added = true;\n");
+    assert.notEqual(layout.prefix, pr.prefix, "The service fallback prefix changes with the source layout");
+    const dependencies = emit("another.ts", "export const added = true;\n", { dependency: "other-dependency" });
+    assert.notEqual(dependencies.prefix, layout.prefix, "The service fallback prefix changes with dependencies");
+    const configuration = emit("another.ts", "export const added = true;\n", { dependency: "other-dependency", config: "other-config" });
+    assert.notEqual(configuration.prefix, dependencies.prefix, "The service fallback prefix changes with build configuration");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+function cacheSignature(leg, entry, verifiedProducers) {
   const { context, entries, label } = leg;
-  const store = storeBootstrap(entries, entry);
+  const store = storeBootstrap(leg, entry, verifiedProducers);
   const dependencies = [];
   const resolve = (text, consumer) => String(text ?? "").replace(/\$\{\{\s*([\s\S]*?)\s*\}\}/gu, (_, source) => {
-    const values = actionContext(consumer, context);
+    const env = Object.fromEntries(Object.entries(stepEnvironment(consumer)).map(([key, value]) => [`env.${key}`, value]));
+    const values = { ...actionContext(consumer, context), ...env };
     const fallback = /^(.+?)\s*&&\s*(steps\.[\w-]+\.outputs\.[\w-]+)\s*\|\|\s*''$/u.exec(source);
     if (fallback && conditionResult(fallback[1], values) === false) return "";
     const direct = fallback && conditionResult(fallback[1], values) === true ? fallback[2] : source;
@@ -415,8 +569,14 @@ function cacheSignature(leg, entry) {
         dependencies.push({ producer: setup, consumer: producer });
       }
       const digest = createHash("sha256").update(JSON.stringify({ run, environment, node })).digest("hex");
-      // A producer that emits both a prefix and its full key uses the same inputs for both.
-      return output === "prefix" ? `<${digest}:` : `<${digest}:${output}>`;
+      if (output === "prefix" && run?.includes("services-build-")) {
+        if (!verifiedProducers.has(producer.step)) {
+          verifyServiceFallback(producer);
+          verifiedProducers.add(producer.step);
+        }
+        return `<${digest}:key`;
+      }
+      return `<${digest}:${output}>`;
     });
     return resolved === direct || /^hashFiles\(/u.test(direct) ? `\${{ ${resolved} }}` : resolved;
   });
@@ -424,11 +584,11 @@ function cacheSignature(leg, entry) {
   const keyText = store?.root ? key.replaceAll(`'${store.root}/`, "'") : key;
   if (store) {
     dependencies.push({ producer: store.producer, consumer: entry });
-    if (store.checkout) dependencies.push({ producer: store.checkout, consumer: store.producer });
+    dependencies.push({ producer: store.checkout, consumer: store.producer });
   }
   return {
     key: resolve(keyText, entry),
-    path: store ? "pnpm store path" : resolve(path, entry).trim(),
+    path: store ? `pnpm store path ${JSON.stringify(store.settings)}` : resolve(path, entry).trim(),
     prefixes: resolve(restoreKeys, entry).trim().split(/\n\s*/u).filter(Boolean),
     dependencies,
     name: keyText.match(/^[\w-]+/u)?.[0] ?? dependencies.map(({ producer }) =>
@@ -439,27 +599,40 @@ function cacheSignature(leg, entry) {
 
 function cacheUsers(entries, restore, signature, context, scripts) {
   // pnpm install and the service compiler access their caches implicitly.
-  const usesPnpmStore = signature.path === "pnpm store path";
+  const usesPnpmStore = signature.path.startsWith("pnpm store path ");
   const locations = cachePathTokens(signature.path).map(location =>
     location.replace(/^\$\{\{\s*runner\.temp\s*\}\}\//u, ""));
   return entries.filter(entry => {
     const { step, call, localCall } = entry;
-    if (!step.run || localCall) return false;
+    if (localCall || cacheRestore(step) || cacheSave(step)) return false;
+    const run = (step.run ?? "").replaceAll(/^\s*timeout [^\n]*? (?=bash )/gmu, "");
     if (usesPnpmStore || signature.path.split("\n").includes("node_modules")) {
-      return call === restore.call && /\bpnpm install\b/u.test(step.run);
+      return call === restore.call && /\bpnpm install\b/u.test(run);
     }
     if (signature.name.startsWith("services-build-")) {
       const task = actionContext(entry, context)["inputs.task"];
-      return task === "build" && /\bpnpm run build:services\b/u.test(step.run);
+      const saveBuild = actionContext(restore, context)["inputs.task"] === "save-build";
+      return (call === restore.call || saveBuild) && task === "build" && /\bpnpm run build:services\b/u.test(run);
     }
-    const payload = [step.run, ...Object.values(step.env ?? {})].map(value =>
-      String(inputValue(entry, value)).replace(/\$\{\{\s*inputs\.([\w-]+)\s*\}\}/gu, (_, id) =>
-        entry.call?.step.with?.[id] ?? entry.action?.inputs?.[id]?.default ?? "")).join("\n");
-    const run = step.run.replaceAll(/^\s*timeout [^\n]*? (?=bash )/gmu, "");
+    const values = actionContext(entry, context);
+    const payload = [run, ...Object.values(stepEnvironment(entry)), ...Object.values(step.with ?? {})].map(value =>
+      String(value ?? "").replace(/\$\{\{\s*((?:inputs|matrix)\.[\w.-]+)\s*\}\}/gu, (match, token) =>
+        values[token] ?? match)).join("\n");
     const accessed = location => payload.includes(location) || Object.entries(scripts).some(([file, text]) =>
       text.includes(location) && runsFile(run, file));
     return locations.some(accessed);
   });
+}
+
+// These actions have explicit modes that build new outputs or check an existing key without consuming a cache.
+function expectsCacheReaders(restore, context) {
+  const values = actionContext(restore, context);
+  if (restore.call?.step.uses === "./.github/actions/ci-pnpm") {
+    if (values["inputs.task"] === "install") return ["modules", "store"].includes(restore.step.id);
+    return restore.step.id === "services" && values["inputs.task"] === "build" &&
+      values["inputs.force-build"] !== "true" && ["pull_request", "merge_group"].includes(context["github.event_name"]);
+  }
+  return restore.call?.step.uses !== "./.github/actions/zammad-compat-image" || values["inputs.seed"] !== "true";
 }
 
 function verifyCacheDependencies(signature, context, label) {
@@ -469,9 +642,49 @@ function verifyCacheDependencies(signature, context, label) {
   }
 }
 
-function assertWorkflowCacheContracts(workflows, actions, scripts) {
-  const legs = cacheLegs(workflows, actions);
+function verifySeedPrerequisites(leg, signature, restore, save, population, context, actions) {
+  const { entries, label } = leg;
+  const cacheLabel = `${label} ${signature.name}`;
+  const requireBefore = (consumer, matches, name) => {
+    const prerequisite = entries.slice(0, entries.indexOf(consumer)).findLast(matches);
+    assert(prerequisite && runsWith(prerequisite, consumer, context),
+      `${cacheLabel} needs ${name} before and whenever ${stepLabel(consumer)} runs on main pushes`);
+    return prerequisite;
+  };
+  const required = new Set([restore, save, ...population, ...signature.dependencies.map(({ producer }) => producer)]);
+  for (const entry of required) {
+    if (checkoutStep(entry)) continue;
+    requireBefore(entry, item => cacheCheckout(item, context, "."), "checkout of the current tree");
+    const run = entry.step.run ?? "";
+    if (/\b(?:node|pnpm)\s/u.test(run)) requireBefore(entry, item => nodeSetup(item.step), "setup-node");
+    const action = entry.call?.step.uses;
+    const usesWorkspace = /\bpnpm run\b/u.test(run) || action === "./.github/actions/zammad-compat-image" ||
+      (action === "./.github/actions/ci-chromium" && /\bnode\s/u.test(run));
+    if (usesWorkspace) {
+      const install = requireBefore(entry, item => item.call?.step.uses === "./.github/actions/ci-pnpm" &&
+        actionContext(item, context)["inputs.task"] === "install" && /\bpnpm install\b/u.test(item.step.run ?? ""),
+      "workspace dependency installation");
+      requireBefore(install, item => cacheCheckout(item, context, "."), "checkout of the current tree");
+    }
+    if (action === "./.github/actions/zammad-compat-image" && run.includes("'docker', ['buildx'")) {
+      const fetch = requireBefore(entry, item => /\bpnpm run zammad:fetch\b/u.test(item.step.run ?? ""), "pinned add-on fetch");
+      requireBefore(fetch, item => nodeSetup(item.step), "setup-node");
+      const builder = requireBefore(entry, item => item.call === entry.call &&
+        item.step.uses?.startsWith("docker/setup-buildx-action@"), "BuildKit setup");
+      const installer = requireBefore(builder, item => item.call === entry.call &&
+        item.step.uses === "./.github/actions/ci-buildx", "Buildx installation");
+      const [call, ...steps] = expandedSteps([installer.step], actions);
+      const prepare = steps.find(({ step }) => step.run?.includes("scripts/release/prepare-buildx-cache.sh"));
+      assert(prepare && runsWith(prepare, call, actionContext(installer, context)),
+        `${cacheLabel} needs Buildx archive preparation before BuildKit setup`);
+    }
+  }
+}
+
+function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
+  const legs = cacheLegs(workflows, actions, checkedInStoreSettings(configs));
   const writers = [];
+  const verifiedProducers = new Set();
   for (const leg of legs) {
     const { entries, label } = leg;
     if (leg.context["github.event_name"] !== "push" || leg.context["github.ref"] !== mainRef) continue;
@@ -482,7 +695,7 @@ function assertWorkflowCacheContracts(workflows, actions, scripts) {
         reachable(restore, { ...context, ...eventContext(event) }));
       if (!canRunOnMain || (!seedJob && !restore.step.with["lookup-only"] &&
           !entries.some(entry => cacheSave(entry.step) && entry.call === restore.call && reachable(entry, context)))) continue;
-      const signature = cacheSignature(leg, restore);
+      const signature = cacheSignature(leg, restore, verifiedProducers);
       const cacheLabel = `${label} ${signature.name}`;
       const saves = entries.filter(entry => cacheSave(entry.step) && entry.call === restore.call &&
         (entry === restore || entry.step.with.key === restore.step.with.key ||
@@ -496,7 +709,7 @@ function assertWorkflowCacheContracts(workflows, actions, scripts) {
         const hit = { ...context, [`steps.${restore.step.id}.outputs.cache-hit`]: "true" };
         assert(!reachable(save, hit), `${cacheLabel} saves only on a miss`);
       }
-      const saved = cacheSignature(leg, save);
+      const saved = cacheSignature(leg, save, verifiedProducers);
       assert.deepEqual([saved.path, saved.key], [signature.path, signature.key], `${cacheLabel} saves its restored path and key`);
       verifyCacheDependencies(signature, context, cacheLabel);
       verifyCacheDependencies(saved, context, cacheLabel);
@@ -507,6 +720,7 @@ function assertWorkflowCacheContracts(workflows, actions, scripts) {
       for (const entry of population) {
         assert(runsWith(entry, save, context), `${cacheLabel} needs ${stepLabel(entry)} for cache population on main pushes`);
       }
+      verifySeedPrerequisites(leg, saved, restore, save, population, context, actions);
       writers.push(saved);
     }
   }
@@ -514,27 +728,32 @@ function assertWorkflowCacheContracts(workflows, actions, scripts) {
   for (const leg of legs) {
     const { entries, label, context } = leg;
     const miss = { ...context, ...cacheMiss(entries) };
+    const downloads = [];
+    const expected = new Map();
     for (const restore of entries.filter(({ step }) => cacheRestore(step))) {
-      const values = actionContext(restore, context);
-      if (lookupOnly(restore, context)) continue;
-      const active = reachable(restore, miss);
-      const otherEvent = ["pull_request", "merge_group", "push", "schedule", "workflow_dispatch"].some(event =>
-        reachable(restore, { ...miss, ...eventContext(event) }));
-      if (!active && !otherEvent && restore.call) continue;
-      const signature = cacheSignature(leg, restore);
-      const readers = cacheUsers(entries, restore, signature, context, scripts);
-      const serviceBuildWithoutRestore = signature.name.startsWith("services-build-") &&
-        (!["pull_request", "merge_group"].includes(context["github.event_name"]) || values["inputs.force-build"] === "true");
-      if (!serviceBuildWithoutRestore) {
-        for (const reader of readers.filter(entry => reachable(entry, miss))) {
-          assert(entries.indexOf(restore) < entries.indexOf(reader) && runsWith(restore, reader, miss),
-            `${label} needs ${stepLabel(reader)} to have a preceding restore for ${signature.name}`);
-        }
+      const download = !lookupOnly(restore, context) && reachable(restore, miss);
+      const reads = expectsCacheReaders(restore, context);
+      if (!download && !reads) continue;
+      const signature = cacheSignature(leg, restore, verifiedProducers);
+      if (download) downloads.push({ restore, signature });
+      if (!reads) continue;
+      for (const reader of cacheUsers(entries, restore, signature, context, scripts)) {
+        if (reachable(reader, miss)) expected.set(reader, [...(expected.get(reader) ?? []), signature]);
       }
-      if (!active) continue;
+    }
+    for (const [reader, signatures] of expected) {
+      for (const signature of signatures) {
+        assert(downloads.some(({ restore, signature: downloaded }) =>
+          downloaded.key === signature.key && downloaded.path === signature.path &&
+          entries.indexOf(restore) < entries.indexOf(reader) && runsWith(restore, reader, miss)),
+        `${label} needs ${stepLabel(reader)} to have a preceding downloading restore for ${signature.name}`);
+      }
+    }
+    for (const { signature } of downloads) {
       verifyCacheDependencies(signature, miss, `${label} ${signature.name}`);
       assert(writers.some(writer => writer.path === signature.path && writer.runner === signature.runner &&
-        writer.key === signature.key && signature.prefixes.every(prefix => writer.key.startsWith(prefix))),
+        writer.key === signature.key && signature.prefixes.every(prefix =>
+          writer.key.startsWith(prefix) && writer.key.length > prefix.length)),
       `${label} ${signature.name} needs a compatible main writer for its key inputs, runtime and cache path`);
     }
   }
@@ -586,10 +805,17 @@ const cacheContractRegressions = [
 ];
 
 async function readCacheContractInputs() {
-  const files = execFileSync("git", ["ls-files", "-z", "--", "*.sh"], { cwd: repository, encoding: "utf8" })
-    .split("\0").filter(Boolean);
-  const [workflows, actions, scripts] = await Promise.all([readWorkflows(), readLocalActions(), Promise.all(files.map(read))]);
-  return [workflows, actions, Object.fromEntries(files.map((file, index) => [file, scripts[index]]))];
+  const configs = new Set([".npmrc", "package.json", "pnpm-workspace.yaml"]);
+  const files = execFileSync("git", ["ls-files", "-z", "--", "*.sh", ...configs], {
+    cwd: repository, encoding: "utf8",
+  }).split("\0").filter(Boolean);
+  const [workflows, actions, sources] = await Promise.all([readWorkflows(), readLocalActions(), Promise.all(files.map(read))]);
+  const scriptFiles = {};
+  const configFiles = {};
+  for (const [index, file] of files.entries()) {
+    (configs.has(file) ? configFiles : scriptFiles)[file] = sources[index];
+  }
+  return [workflows, actions, scriptFiles, configFiles];
 }
 
 test("active CI cache restores and their readers have complete main writers", async () => {
@@ -598,11 +824,18 @@ test("active CI cache restores and their readers have complete main writers", as
 
 for (const [name, diagnostic, mutate] of cacheContractRegressions) {
   test("cache contracts reject " + name, async () => {
-    const [workflows, actions, scripts] = await readCacheContractInputs();
+    const [workflows, actions, scripts, configs] = await readCacheContractInputs();
     mutate(workflows, actions);
-    assert.throws(() => assertWorkflowCacheContracts(workflows, actions, scripts), diagnostic);
+    assert.throws(() => assertWorkflowCacheContracts(workflows, actions, scripts, configs), diagnostic);
   });
 }
+
+test("a repository-relative pnpm store differs across checkout locations", async () => {
+  const [workflows, actions, scripts, configs] = await readCacheContractInputs();
+  configs["pnpm-workspace.yaml"] += "\nstoreDir: .pnpm-store\n";
+  assert.throws(() => assertWorkflowCacheContracts(workflows, actions, scripts, configs),
+    /typescript-comparison.*main writer.*cache path/u);
+});
 
 test("service-build cache pins follow active composite steps and matrix rows", () => {
   const action = "./.github/actions/fixture";
@@ -877,6 +1110,13 @@ test("reusable workflow calls respect PR base branch filters", () => {
   const workflows = { "caller.yml": caller, "leaf.yml": { on: { workflow_call: null }, jobs: {} } };
   assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
   caller.on.pull_request.branches.push("release");
+  assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+  caller.on.pull_request = { branches: ["**", "!release*"] };
+  assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+  caller.on.pull_request = { "branches-ignore": ["release"] };
+  caller.jobs.call.if = "github.event.pull_request.base.ref == 'release'";
+  assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+  caller.jobs.call.if = "github.event.pull_request.base.ref == 'main'";
   assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
 });
 
@@ -5025,6 +5265,10 @@ test("main pushes that change a cache-key input seed that cache", async t => {
   const inputsVariable = id => id.toUpperCase().replaceAll("-", "_") + "_INPUTS";
   assert.deepEqual(selection.outputs, Object.fromEntries(seedJobs.map(id => [id, "${{ steps.select.outputs." + id + " }}"])));
   assert.deepEqual(selection.steps[0].with, { "fetch-depth": 2, "persist-credentials": false });
+  const checkout = { step: selection.steps[0] };
+  const main = { ...eventContext("push"), "github.ref": mainRef, "github.repository": mainRepository };
+  assert(cacheCheckout(checkout, main, ".") && runsWith(checkout, { step: select }, main),
+    "seed-selection needs the current tree and its parent on main pushes");
   assert.equal(select.env.EVENT, "${{ github.event_name }}");
   assert.equal(select.env.BEFORE, "${{ github.event.before }}");
   const listed = new Map(seedJobs.map(id => {
