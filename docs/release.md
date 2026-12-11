@@ -43,8 +43,9 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
    and deployment outcome. Require passing smoke, the held-service proofs and
    a rollback to the previous release followed by a health check. Record the
    rehearsal with the DEV deployment. Track the
-   [per-RC rollback rehearsal gap](../DELIVERY.md#deviations) until that evidence
-   is available. Complete a 24-hour soak with no new blocking findings.
+   [per-RC rollback rehearsal gap](https://github.com/WasalX/wasalx-platform/issues/235)
+   until that evidence is available. Complete a 24-hour soak with no new blocking
+   findings.
 5. **Approved through the production gate.** The owner approves each production
    deployment as the `prod` GitHub environment's required reviewer. That
    approval gives GO for the deployment. See [Deploys](../DELIVERY.md#deploys).
