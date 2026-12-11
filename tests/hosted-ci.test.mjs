@@ -897,10 +897,8 @@ function validateLegacyJobEvidence(timing, base) {
       }
     }
   };
-  const historical = record => {
-    const { recent, unit_recent, ci_only_legs, ...rest } = record ?? {};
-    return rest;
-  };
+  const refreshed = new Set(["recent", "unit_recent", "ci_only_legs"]);
+  const historical = record => Object.fromEntries(Object.entries(record ?? {}).filter(([key]) => !refreshed.has(key)));
   for (const [job, record] of Object.entries(timing.jobs)) {
     if (job === "select-comparison") continue;
     compare(historical(record), historical(base.jobs[job]), "jobs/" + job);
