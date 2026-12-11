@@ -1896,6 +1896,65 @@ test("legacy timing summaries cannot supply changed whole-job evidence", () => {
     /portal-browser-build must refresh timing through validated whole-job evidence/u);
 });
 
+test("pull requests retain base timing evidence before a limit can use a fallback", async t => {
+  const fixture = change => jobLimitFixture(data => {
+    const { ci, workflows, timing, samples } = data;
+    const comparison = workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
+    const comparisonTiming = timing.jobs["typescript-comparison"];
+    ci.changes = { "timeout-minutes": 2 };
+    timing.jobs.changes = {
+      runs: 5, first_run: 100, last_run: 104, p95_minutes: 0.2167,
+      max_success: { run: 104, job: 1000, seconds: 54 },
+      recent: { ...fixtureWindow,
+        ...fixtureWholeJob({ workflow: "ci.yml", job_key: "changes" }, samples(74)) },
+    };
+    comparison["timeout-minutes"] = 9;
+    comparisonTiming.p95_minutes = 5.2;
+    comparisonTiming.recent = { ...fixtureWindow,
+      ...fixtureWholeJob({ workflow: "typescript-comparison.yml", job_key: "typescript-comparison" }, samples(430)) };
+    const integrationLeg = fixtureWholeJob({ workflow: "ci.yml", job_key: "integration", matrix_leg: "1" }, samples(90));
+    timing.whole_jobs["ci.yml/integration"] = fixtureMatrix({ 1: integrationLeg });
+    change?.(data);
+  });
+  const previous = fixture();
+  const workflows = new Map(previous.files.map(file => [file, parse(previous.read(".github/workflows/" + file))]));
+  const base = {
+    workflows, limits: workflowJobLimits(workflows), deviations: jobLimitDeviations(previous.read("DELIVERY.md")),
+    changedFiles: [".github/ci-timings.json"], observedJobs: new Set(),
+    timing: JSON.parse(previous.read(".github/ci-timings.json")),
+  };
+  const check = change => checkCiJobTimeouts(undefined, { ...fixture(change), base });
+  await t.test("changes cannot drop its refreshed sample and cut to one minute", () => assert.rejects(
+    () => check(({ ci, timing }) => {
+      delete timing.jobs.changes.recent;
+      ci.changes["timeout-minutes"] = 1;
+    }), /jobs\/changes\/recent.*must retain base timing evidence/u,
+  ));
+  await t.test("TypeScript comparison cannot drop its refreshed sample and fall back to seven minutes", () => assert.rejects(
+    () => check(({ workflows, timing }) => {
+      delete timing.jobs["typescript-comparison"].recent;
+      workflows["typescript-comparison.yml"].jobs["typescript-comparison"]["timeout-minutes"] = 7;
+    }), /jobs\/typescript-comparison\/recent.*must retain base timing evidence/u,
+  ));
+  await t.test("a whole-job sample cannot be dropped to cut a limit using an older sample", () => assert.rejects(
+    () => check(({ ci, timing }) => {
+      delete timing.whole_jobs["ci.yml/integration"];
+      ci.integration["timeout-minutes"] = 1;
+    }), /whole_jobs\/ci\.yml\/integration.*must retain base timing evidence/u,
+  ));
+  await t.test("a refreshed record keeps its original job durations", () => assert.rejects(
+    () => check(({ timing }) => {
+      const sample = timing.jobs.changes.recent.samples[0];
+      sample.seconds = 70;
+      sample.completed_at = "2026-12-08T00:11:10.000Z";
+    }), /jobs\/changes\/recent\/samples.*must retain base timing evidence/u,
+  ));
+  await t.test("a valid whole-job record may be added while retaining the base samples", () => check(({ timing, samples }) => {
+    timing.whole_jobs["ci.yml/portal-browser-build"] = { ...fixtureWindow,
+      ...fixtureWholeJob({ workflow: "ci.yml", job_key: "portal-browser-build" }, samples(185)) };
+  }));
+});
+
 test("whole-job evidence determines the limit cap and longest success", async t => {
   const fixture = (tail, corrupt = () => {}, seconds = 225) => ({ timing, holds, samples }) => {
     const label = "branch-image.yml/manifest";
