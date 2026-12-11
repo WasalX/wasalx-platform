@@ -27,23 +27,13 @@ import { fixtureImage } from "./support/ci-fixture-image.mjs";
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const read = file => readFile(join(repository, file), "utf8");
 const cosignAction = "./.github/actions/cosign";
-const pullRequest = "github.event_name == 'pull_request'";
-const branchDispatch = "inputs.branch_dispatch";
-const dispatchAuthorized = "(inputs.branch_dispatch || needs.main-dispatch-ref.result == 'success')";
-const fullDispatch = "(github.event_name == 'workflow_dispatch' && !inputs.maintenance_only && " + dispatchAuthorized + ")";
-const tier3Condition = "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch + ") }}";
-const selectionCondition = "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || " + fullDispatch + ") }}";
-const gateCondition = "${{ (inputs.branch_dispatch && !cancelled() || !inputs.branch_dispatch && always()) && "
-  + "(github.event_name != 'workflow_dispatch' || (!inputs.maintenance_only && " + dispatchAuthorized + ")) }}";
-const branchDispatchWorkflow = "ci-branch-dispatch.yml";
-const branchAdmissionWorkflow = "ci-branch-admission.yml";
-const refPool = "dispatch-ref";
-const editedPrivacyPool = "privacy-edited";
-const branchDispatchControls = new Set([branchDispatchWorkflow + ":qualify", branchAdmissionWorkflow + ":admitted"]);
+const fullDispatch = "(github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)";
 const ciDiffEvents = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
 const tier3Events = "github.event_name == 'schedule' || " + fullDispatch;
 const fullSuiteEvents = "(github.event_name == 'merge_group' || " + tier3Events + ")";
 const fullSuiteCondition = "${{ !cancelled() && " + fullSuiteEvents + " }}";
+const gateCondition = "always() && (!inputs.branch_dispatch || !cancelled()) && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)";
+const branchDispatchWorkflow = "ci-branch-dispatch.yml";
 const requiredPrJobs = ["changes", "workflow-lint", "privacy", "dependency-review"];
 const selectedPrJobs = ["checks", "infra-validate", "dev-install-dryrun"];
 const prOnlySelectedJobs = ["portal-http"];
@@ -53,216 +43,24 @@ const fullSuiteJobs = [
   "images", "installer-portal", "zammad-compatibility",
 ];
 const qualificationJobs = ["clamav-runtime", "codeql", "code-scanning-gate"];
-const gateJobs = [...requiredPrJobs, ...selectedPrJobs, ...prOnlySelectedJobs, ...fullSuiteJobs, ...qualificationJobs, "publish", "main-dispatch-ref"];
+const gateJobs = [...requiredPrJobs, ...selectedPrJobs, ...prOnlySelectedJobs, ...fullSuiteJobs, ...qualificationJobs, "publish"];
 const applicationCapturePart = "${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}";
 const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
   ([, doubleQuoted, singleQuoted, bare]) => doubleQuoted ?? singleQuoted ?? bare);
 
-async function readWorkflows() {
+test("PR runner slots bound each group's queue and isolate non-PR runs", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
-  return new Map(await Promise.all(files.map(async file => [file, parse(await read(join(directory, file)))])));
-}
-
-function matrixLegs(matrix) {
-  const { include = [] } = matrix;
-  const values = Object.entries(matrix).filter(([key]) => key !== "include" && key !== "exclude").map(([, axis]) => axis);
-  assert(values.every(Array.isArray), "Unknown matrix shape");
-  // Added include rows can add legs and exclusions can only lower demand.
-  return (values.length ? values.reduce((count, axis) => count * axis.length, 1) : 0) + include.length;
-}
-
-const unknown = Symbol("job outcome");
-const truth = value => value === unknown ? unknown : Boolean(value);
-const both = (left, right) => left === false || right === false ? false
-  : left === unknown || right === unknown ? unknown : true;
-const either = (left, right) => left === true || right === true ? true
-  : left === unknown || right === unknown ? unknown : false;
-
-// Evaluate the job predicates used by CI. Unknown suite results conservatively
-// keep jobs reachable. An unsupported expression fails the guard.
-function evaluateCondition(source, context) {
-  if (source === undefined) return true;
-  if (typeof source === "boolean") return source;
-  const expression = source.replace(/^\$\{\{\s*|\s*\}\}$/gu, "");
-  const tokens = expression.match(/'[^']*'|[\w][\w.-]*\(\)|[\w][\w.-]*|&&|\|\||==|!=|[!()]|[^\s]/gu) ?? [];
-  let index = 0;
-  function atom() {
-    const token = tokens[index++];
-    if (token === "!") {
-      const value = truth(atom());
-      return value === unknown ? unknown : !value;
-    }
-    if (token === "(") {
-      const value = disjunction();
-      assert.equal(tokens[index++], ")", expression);
-      return value;
-    }
-    if (token?.startsWith("'")) return token.slice(1, -1).toLowerCase();
-    if (token === "true" || token === "false") return token === "true";
-    if (context.has(token)) return context.get(token);
-    if (token?.startsWith("needs.") || token?.startsWith("github.")) return unknown;
-    assert.fail("Unsupported workflow condition token " + token + " in " + expression);
-  }
-  function comparison() {
-    const left = atom();
-    const operator = tokens[index];
-    if (operator !== "==" && operator !== "!=") return left;
-    index += 1;
-    const right = atom();
-    if (left === unknown || right === unknown) return unknown;
-    const equal = String(left).toLowerCase() === String(right).toLowerCase();
-    return operator === "==" ? equal : !equal;
-  }
-  function conjunction() {
-    let value = comparison();
-    while (tokens[index] === "&&") {
-      index += 1;
-      value = both(truth(value), truth(comparison()));
-    }
-    return value;
-  }
-  function disjunction() {
-    let value = conjunction();
-    while (tokens[index] === "||") {
-      index += 1;
-      value = either(truth(value), truth(conjunction()));
-    }
-    return value;
-  }
-  const result = disjunction();
-  assert.equal(index, tokens.length, expression);
-  return truth(result);
-}
-
-function dispatchContext({ ref = unknown, cancelled = false, event = "workflow_dispatch" } = {}) {
-  return new Map(Object.entries({
-    "github.event_name": event,
-    "github.event.action": unknown,
-    "github.event.schedule": "",
-    "github.ref": ref,
-    "github.repository": "WasalX/wasalx-platform",
-    "always()": true,
-    "cancelled()": cancelled,
-  }));
-}
-
-function workflowTriggers(on) {
-  return typeof on === "string" || Array.isArray(on)
-    ? Object.fromEntries([on].flat().map(event => [event, null]))
-    : on;
-}
-
-function reachableRunners(workflows, file, inputs, context, ancestors = [], prefix = "") {
-  const workflow = workflows.get(file);
-  assert(workflow, "Missing reusable workflow " + file);
-  assert(!ancestors.includes(file), "Reusable workflow cycle at " + file);
-  const facts = new Map(context);
-  facts.set("github.workflow", context.get("github.workflow") ?? workflow.name.toLowerCase());
-  for (const [key, input] of Object.entries(workflowTriggers(workflow.on).workflow_call?.inputs ?? {})) {
-    facts.set("inputs." + key, inputs[key] ?? input.default ?? false);
-  }
-  for (const [key, value] of Object.entries(inputs)) facts.set("inputs." + key, value);
-  const expanded = new Map();
-  function visit(id, upstream = []) {
-    if (expanded.has(id)) return expanded.get(id);
-    const job = workflow.jobs[id];
-    const name = file + ":" + id;
-    assert(job && !upstream.includes(id), name + " must have valid dependencies");
-    const jobFacts = new Map(facts);
-    const before = new Set();
-    for (const need of [job.needs ?? []].flat()) {
-      const upstreamJob = visit(need, [...upstream, id]);
-      const key = "needs." + need + ".result";
-      if (!jobFacts.has(key)) jobFacts.set(key, upstreamJob.possible ? unknown : "skipped");
-      for (const runner of upstreamJob.runners) {
-        before.add(runner.path);
-        for (const predecessor of runner.before) before.add(predecessor);
-      }
-      for (const predecessor of upstreamJob.before) before.add(predecessor);
-    }
-    const possible = evaluateCondition(job.if, jobFacts) !== false;
-    const path = prefix + name;
-    let runners = [];
-    if (possible && job.uses) {
-      // A caller matrix can start independent reusable graphs. Require a bounded
-      // routing model before accepting that shape, including in nested callers.
-      assert.equal(job.strategy, undefined, name + " may not use a reusable-workflow caller matrix");
-      const target = job.uses.match(/^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u)?.[1];
-      const triggers = workflowTriggers(workflows.get(target)?.on) ?? {};
-      assert(target && Object.hasOwn(triggers, "workflow_call"),
-        name + " must call an inspectable reusable workflow");
-      const targetInputs = triggers.workflow_call?.inputs ?? {};
-      const args = Object.fromEntries(Object.entries(job.with ?? {}).map(([key, value]) => {
-        assert.equal(targetInputs[key]?.type, "boolean", name + " must declare a boolean workflow input: " + key);
-        return [key, evaluateCondition(value, jobFacts)];
-      }));
-      runners = reachableRunners(workflows, target, args, facts, [...ancestors, file], path + " > ")
-        .map(runner => ({ ...runner, before: new Set([...before, ...runner.before]) }));
-    } else if (possible) {
-      runners = [{ name, job, path, before, facts: jobFacts }];
-    }
-    const result = { possible, runners, before };
-    expanded.set(id, result);
-    return result;
-  }
-  return Object.keys(workflow.jobs).flatMap(id => visit(id).runners);
-}
-
-function dispatchAdmission(workflows) {
-  const dispatch = workflows.get(branchDispatchWorkflow);
-  assert(dispatch?.on.workflow_dispatch, "Branch dispatch must have a dedicated, case-safe entry point");
-  for (const field of ["expected_ref", "expected_sha"]) {
-    assert.deepEqual(dispatch.on.workflow_dispatch.inputs[field], {
-      description: field === "expected_ref" ? "Exact branch ref admitted by Delivery" : "Full commit SHA admitted by Delivery",
-      type: "string", required: true,
-    });
-  }
-  const { qualify, "dispatch-ref": ref } = dispatch.jobs;
-  assert.deepEqual(qualify.concurrency, {
-    group: "wasalx-run-ci-ref-${{ needs.dispatch-ref.outputs.key }}", "cancel-in-progress": true,
-  }, "An exact ref must supersede only earlier dispatches on that ref");
-  assert.equal(qualify.needs, "dispatch-ref");
-  assert.equal(qualify.if, "${{ !cancelled() && needs.dispatch-ref.outputs.key != '' }}");
-  assert.equal(ref.outputs.key, "${{ steps.ref.outputs.key }}");
-  assert.equal(qualify.uses, "./.github/workflows/" + branchAdmissionWorkflow);
-  assert.deepEqual(qualify.with, { maintenance_only: "${{ inputs.maintenance_only }}" });
-  const admission = workflows.get(branchAdmissionWorkflow);
-  assert.deepEqual(Object.keys(admission?.on ?? {}), ["workflow_call"]);
-  assert.deepEqual(Object.keys(admission.jobs), ["admitted"]);
-  const { admitted } = admission.jobs;
-  assert.deepEqual(admitted.concurrency, {
-    group: "wasalx-run-ci-branch-admission", "cancel-in-progress": false, queue: "max",
-  }, "One native admission group must hold the entire branch dispatch");
-  assert.equal(admitted.uses, "./.github/workflows/ci.yml");
-  assert.equal(admitted.if, "${{ !cancelled() }}");
-  assert.deepEqual(admitted.with, { branch_dispatch: true, maintenance_only: "${{ inputs.maintenance_only }}" });
-  const permissionCeiling = { ...workflows.get("ci.yml").jobs.publish.permissions, "security-events": "write" };
-  for (const caller of [qualify, admitted]) {
-    assert.equal(caller["runs-on"], undefined);
-    assert.equal(caller.steps, undefined);
-    assert.equal(caller.secrets, undefined);
-    assert.deepEqual(caller.permissions, permissionCeiling, "The runnerless call must allow only CI's declared permissions");
-  }
-  // A concurrency group has one active member. Waiting callers have no runner.
-  return 1;
-}
-
-function runnerPools(workflows) {
-  const ci = workflows.get("ci.yml").jobs;
-  const locks = new Set(["ci.yml:publish", "main-image-aliases.yml:aliases", "nightly-install.yml:nightly-guard"]);
+  const ci = parse(await read(directory + "/ci.yml")).jobs;
+  const locks = new Set(["ci.yml:publish", "main-image-aliases.yml:aliases", "nightly-install.yml:nightly-guard",
+    branchDispatchWorkflow + ":qualify"]);
   const coreOrder = [0, 4, 2, 5, 1];
   assert.equal(coreOrder.length, ci.checks.strategy.matrix.include.length);
   const appSlots = order => order.map(slot => "app-" + slot);
-  const matrixRoute = (order, overflow) => "format('wasalx-pr-app-{0}', fromJSON('" + JSON.stringify(order)
-    + "')[strategy.job-index]" + (overflow ? " || " + overflow : "") + ")";
-  const runGroup = (job, prefix) => "format('" + prefix + "-" + (job.strategy
-    ? "{0}-{1}', github.run_id, strategy.job-index)" : "{0}', github.run_id)");
-  const routeGroup = (condition, slot, fallback) => "${{ " + condition + " && " + slot + " || " + fallback + " }}";
-  const prOrDispatch = "(" + pullRequest + " || " + branchDispatch + ")";
+  const index = "format('wasalx-pr-app-{0}', fromJSON('" + JSON.stringify(coreOrder) + "')[strategy.job-index])";
   const queues = new Map(Object.entries({
-    "ci.yml:checks": [appSlots(coreOrder), "core-checks", matrixRoute(coreOrder)],
+    "ci.yml:checks": [appSlots(coreOrder), "core-checks", index],
     "ci.yml:changes": [["control"], "changes"],
     "ci.yml:workflow-lint": [["app-3"], "workflow-lint"],
     "ci.yml:portal-http": [["app-6"]],
@@ -270,55 +68,37 @@ function runnerPools(workflows) {
     "ci.yml:dev-install-dryrun": [["app-8"], "dev-install-dryrun"],
     "ci.yml:dependency-review": [["control"]],
     "ci.yml:ci-gate": [["control"], "ci-gate"],
-    "typescript-comparison.yml:select-comparison": [["typescript-comparison"]],
     "typescript-comparison.yml:typescript-comparison": [["typescript-comparison"]],
-    "control-plane-restore.yml:rehearse": [["app-10"], "control-plane-restore"],
     "clamav-runtime.yml:clamav-runtime": [["clamav"], "clamav"],
     "privacy.yml:privacy-scan": [["app-9"]],
   }));
-  const dispatchQueues = new Map(Object.entries({
-    "ci.yml:integration": [[7, 10, 11, 12], "postgres"],
-    "ci.yml:integration-coverage": [[7], "integration-coverage"],
-    "ci.yml:portal-browser-build": [[14], "portal-browser-build"],
-    "ci.yml:portal-integration": [[14, 15], "portal-integration"],
-    "ci.yml:application-e2e": [[13, 14, 15, 16, 17, 18, 19, 19, 19, 7, 10, 11, 12, 19], "application-e2e"],
-    "ci.yml:platform-operator-e2e": [[16, 17], "platform-operator-e2e"],
-    "ci.yml:storybook": [[13], "storybook"],
-    "ci.yml:test-coverage": [[7], "test-coverage"],
-    "ci.yml:keycloak-identity": [[18], "keycloak-identity"],
-    "ci.yml:images": [[14, 15, 16, 17, 18, 19], "images", 19],
-    "ci.yml:installer-portal": [[13], "installer-portal"],
-    "ci.yml:code-scanning-gate": [[13], "code-scanning-gate"],
-    "codeql.yml:analyze": [[7, 10, 11, 12, 13], "codeql"],
-    "zammad-compatibility.yml:compatibility": [[18, 19], "zammad-compatibility"],
-    "zammad-compatibility.yml:source-checks": [[18], "zammad-source-checks"],
-    "zammad-compatibility.yml:database-upgrade": [[18], "zammad-upgrade"],
+  const fullSuiteQueues = new Map(Object.entries({
+    "ci.yml:integration": "postgres",
+    "ci.yml:integration-coverage": "integration-coverage",
+    "ci.yml:portal-browser-build": "portal-browser-build",
+    "ci.yml:portal-integration": "portal-integration",
+    "ci.yml:platform-operator-e2e": "platform-operator-e2e",
+    "ci.yml:storybook": "storybook",
+    "ci.yml:keycloak-identity": "keycloak-identity",
+    "zammad-compatibility.yml:compatibility": "zammad-compatibility",
+    "zammad-compatibility.yml:source-checks": "zammad-source-checks",
+    "zammad-compatibility.yml:database-upgrade": "zammad-upgrade",
   }));
-  const dispatchRoutes = new Map();
-  const refJobs = new Set(["ci.yml:main-dispatch-ref", branchDispatchWorkflow + ":dispatch-ref"]);
-  const pullRequestRoutes = new Map();
-  for (const [file, { jobs, on }] of workflows) {
+  const slotUsers = new Map();
+  const jobDependencies = new Map();
+  for (const file of files) {
+    const { jobs, on } = parse(await read(join(directory, file)));
     for (const [id, job] of Object.entries(jobs)) {
       const name = file + ":" + id;
+      jobDependencies.set(name, [job.needs ?? []].flat().map(need => file + ":" + need));
       if (job.uses) assert.equal(job["runs-on"], undefined, name);
       else assert(job["runs-on"], name + " must run on a runner or call a reusable workflow");
       if (locks.has(name)) continue;
-      if (refJobs.has(name)) {
-        assert.deepEqual(job.concurrency, { group: "wasalx-pr-" + refPool, queue: "max" }, name);
-        dispatchRoutes.set(name, { slots: [refPool] });
-        continue;
-      }
-      if (branchDispatchControls.has(name)) continue;
-      if (dispatchQueues.has(name)) {
-        const [order, nonPr, overflow] = dispatchQueues.get(name);
-        if (job.strategy && order.length > 1 && !overflow) {
-          assert.equal(order.length, matrixLegs(job.strategy.matrix), name + " must assign every matrix leg to a pool");
-        }
-        const route = order.length > 1 ? matrixRoute(order, overflow) : "'wasalx-pr-app-" + order[0] + "'";
-        const group = routeGroup(branchDispatch, route, runGroup(job, "non-pr-" + nonPr));
-        assert.deepEqual(job.concurrency, { group, queue: "max" }, name + " must use a shared runner pool on branch dispatches");
-        dispatchRoutes.set(name, { slots: appSlots(order), overflow: overflow && "app-" + overflow });
-        dispatchQueues.delete(name);
+      if (fullSuiteQueues.has(name)) {
+        const suffix = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
+        const group = "${{ format('non-pr-" + fullSuiteQueues.get(name) + "-" + suffix + ") }}";
+        assert.deepEqual(job.concurrency, { group, queue: "max" }, name);
+        fullSuiteQueues.delete(name);
         continue;
       }
       if (!queues.has(name)) {
@@ -330,346 +110,139 @@ function runnerPools(workflows) {
       let group = route ?? slot;
       if (name === "privacy.yml:privacy-scan") {
         assert.equal(ci.privacy.uses, "./.github/workflows/privacy.yml");
-        assert.equal(ci.privacy.if, pullRequest + " || github.event_name == 'merge_group'");
-        group = "${{ github.event_name == 'pull_request' && (github.workflow == 'ci' && 'wasalx-pr-app-9' || 'wasalx-pr-"
-          + editedPrivacyPool + "') || format('privacy-scan-{0}', github.run_id) }}";
-      } else if (file === "control-plane-restore.yml") {
-        group = routeGroup(pullRequest, "'" + slot + "'", runGroup(job, "non-pr-" + nonPr));
+        group = "${{ github.event_name == 'pull_request' && github.workflow == 'ci' && 'wasalx-pr-app-9' || format('privacy-scan-{0}', github.run_id) }}";
       } else if (nonPr) {
-        group = routeGroup(prOrDispatch, route ?? "'" + slot + "'", runGroup(job, "non-pr-" + nonPr));
-        dispatchRoutes.set(name, { slots });
+        const fallback = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
+        group = "${{ github.event_name == 'pull_request' && " + (route ?? "'" + slot + "'")
+          + " || format('non-pr-" + nonPr + "-" + fallback + ") }}";
       } else {
         assert(job.if?.includes("github.event_name == 'pull_request'") || Object.keys(on).every(event => event === "pull_request"), name);
       }
       assert.deepEqual(job.concurrency, { group, queue: "max" }, name);
-      pullRequestRoutes.set(name, { slots });
+      const strategy = job.strategy;
+      const parallel = strategy?.["max-parallel"] ?? 1;
+      const prParallel = Number.isInteger(parallel) ? parallel
+        : Number(parallel.match(/github\.event_name == 'pull_request' && (\d+) \|\|/u)?.[1]);
+      assert(Number.isInteger(prParallel) && prParallel > 0, name);
+      for (const key of new Set(slots)) {
+        const legs = slots.length === 1 && strategy ? prParallel : slots.filter(value => value === key).length;
+        if (!slotUsers.has(key)) slotUsers.set(key, []);
+        slotUsers.get(key).push({
+          job: name === "privacy.yml:privacy-scan" ? "ci.yml:privacy" : name,
+          pending: Math.min(legs, prParallel),
+        });
+      }
       queues.delete(name);
     }
   }
   assert.deepEqual([...queues.keys()], []);
-  assert.deepEqual([...dispatchQueues.keys()], []);
-  const allRoutes = [...pullRequestRoutes.values(), ...dispatchRoutes.values()];
-  const slots = new Set(allRoutes.flatMap(({ slots, overflow }) => overflow ? [...slots, overflow] : slots));
-  slots.add(editedPrivacyPool);
-  assert.equal(slots.size, 25);
-  return { dispatchRoutes, pullRequestRoutes };
-}
-
-function poolLegs({ name }, { slots, overflow }, matrix) {
-  const legs = matrix ? matrixLegs(matrix) : 1;
-  return Array.from({ length: legs }, (_, index) => {
-    const slot = slots.length === 1 ? slots[0] : slots[index] ?? overflow;
-    assert(slot, name + " has no pool for matrix leg " + index);
-    return slot;
-  });
-}
-
-function pullRequestDemand(workflows, routes) {
-  const users = new Map();
-  for (const [file, workflow] of workflows) {
-    const triggers = workflowTriggers(workflow.on);
-    assert(!Object.hasOwn(triggers, "pull_request_target"), file + " must use the standard PR event");
-    if (!Object.hasOwn(triggers, "pull_request")) continue;
-    const context = dispatchContext({ event: "pull_request" });
-    const actions = triggers.pull_request?.types;
-    if (actions?.length === 1) context.set("github.event.action", actions[0]);
-    for (const runner of reachableRunners(workflows, file, {}, context)) {
-      const { name } = runner;
-      const route = routes.get(name);
-      assert(route, name + " can run on a PR without a shared runner pool");
-      if (file === "privacy.yml" && name === "privacy.yml:privacy-scan") {
-        assert.deepEqual(actions, ["edited"], "Standalone edit events have their own runner slot");
-        assert.equal(runner.job.strategy, undefined, "Standalone edit events use one runner");
-        continue;
-      }
-      if (name === "privacy.yml:privacy-scan") assert.equal(workflow.name.toLowerCase(), "ci", runner.path);
-      for (const slot of poolLegs(runner, route, runner.job.strategy?.matrix)) {
-        assert.notEqual(slot, editedPrivacyPool, name + " must keep required PR jobs outside the edit-event queue");
-        const entries = users.get(slot) ?? new Map();
-        const entry = entries.get(runner.path) ?? { ...runner, legs: 0 };
-        entry.legs += 1;
-        entries.set(runner.path, entry);
-        users.set(slot, entries);
-      }
-    }
-  }
-  const overlap = (first, second) => !first.before.has(second.path) && !second.before.has(first.path);
+  assert.deepEqual([...fullSuiteQueues.keys()], []);
+  assert.equal(slotUsers.size, 12);
+  const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
+    .some(need => need === upstream || dependsOn(need, upstream));
+  const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
   const maximumPending = ([first, ...rest]) => first
-    ? Math.max(maximumPending(rest), first.legs + maximumPending(rest.filter(next => overlap(first, next))))
+    ? Math.max(maximumPending(rest), first.pending + maximumPending(rest.filter(next => overlap(first, next))))
     : 0;
-  return new Map([...users].map(([slot, runners]) => [slot, maximumPending([...runners.values()])]));
-}
-
-function dispatchDemand(workflows, dispatchRoutes, context, maintenanceOnly, imageMatrix) {
-  const runners = reachableRunners(workflows, branchDispatchWorkflow, { maintenance_only: maintenanceOnly }, context);
-  const pools = new Map();
-  for (const runner of runners) {
-    const { name, job, facts } = runner;
-    const route = dispatchRoutes.get(name);
-    assert(route, name + " can run on a branch dispatch without a shared runner pool");
-    assert.equal(evaluateCondition(job.if, new Map([...facts, ["cancelled()", true]])), false,
-      name + " must release its pool on supersession");
-    // The ref probe is queued before admission on its own pool.
-    if (route.slots[0] === refPool) continue;
-    assert.equal(facts.get(branchDispatch), true, name + " must inherit branch dispatch routing");
-    for (const [permission, access] of Object.entries(job.permissions ?? {})) {
-      if (access === "write") assert(name === "codeql.yml:analyze" && permission === "security-events",
-        name + " must not have publication permissions on branch dispatch");
-    }
-    const matrix = name === "ci.yml:images" ? imageMatrix : job.strategy?.matrix;
-    for (const slot of poolLegs(runner, route, matrix)) {
-      assert.notEqual(slot, editedPrivacyPool, name + " must keep dispatch jobs outside the edit-event queue");
-      pools.set(slot, (pools.get(slot) ?? 0) + 1);
-    }
-  }
-  return pools;
-}
-
-function requireSafePendingDemand(perPullRequest, modes, admittedDispatches) {
   const openPullRequestCeiling = 80;
-  const slots = new Set([...perPullRequest.keys(), ...modes.flatMap(mode => [...mode.keys()])]);
-  for (const slot of slots) {
-    const prDemand = (perPullRequest.get(slot) ?? 0) * openPullRequestCeiling;
-    const dispatchDemand = Math.max(...modes.map(mode => mode.get(slot) ?? 0)) * admittedDispatches;
-    const pending = prDemand + dispatchDemand;
-    assert(pending < 100, slot + " can queue " + pending + " jobs (" + prDemand + " PR, " + dispatchDemand + " dispatch)");
+  for (const [slot, users] of slotUsers) {
+    const pending = maximumPending(users) * openPullRequestCeiling;
+    assert(pending < 100, slot + " can queue " + pending + " jobs");
   }
-}
-
-test("PRs and branch CI dispatches share at most 25 runner slots", async t => {
-  const workflows = await readWorkflows();
-  const admitted = dispatchAdmission(workflows);
-  const { dispatchRoutes, pullRequestRoutes } = runnerPools(workflows);
-  const perPullRequest = pullRequestDemand(workflows, pullRequestRoutes);
-  assert.equal(perPullRequest.get("typescript-comparison"), 1, "The comparison selector precedes the comparison in the same pool");
-  const context = dispatchContext();
-  const imageMatrix = JSON.parse(execFileSync("python3", ["-B", "scripts/release/images-by-digest.py", "matrix", "--ci"],
-    { cwd: repository, encoding: "utf8" }));
-  const demand = (source, maintenanceOnly) => dispatchDemand(source, dispatchRoutes, context, maintenanceOnly, imageMatrix);
-  const full = demand(workflows, false);
-  const maintenance = demand(workflows, true);
-  assert(perPullRequest.get("control") > 0 && full.get("control") > 0);
-  assert(full.get("app-13") >= 3, "Storybook, installer and matrix jobs must count against the same pool");
-  assert.equal(full.get("clamav"), 1, "Reusable ClamAV must count against the full dispatch");
-  assert.deepEqual([...maintenance], [["app-7", 1]], "Maintenance dispatch is pooled coverage only");
-  requireSafePendingDemand(perPullRequest, [full, maintenance], admitted);
-  assert.throws(() => requireSafePendingDemand(perPullRequest, [full, maintenance], 20), /control can queue/u);
-
-  const unpooled = structuredClone(workflows);
-  unpooled.get("clamav-runtime.yml").jobs.extra = {
-    if: "github.ref == 'refs/heads/qualification'",
-    "runs-on": "ubuntu-slim",
-  };
-  const reject = (check, pattern) => assert.throws(check, failure => {
-    t.diagnostic(failure.message);
-    return pattern.test(failure.message);
-  });
-  const unmapped = /clamav-runtime\.yml:extra can run .* without a shared runner pool/u;
-  reject(() => demand(unpooled, false), unmapped);
-  const caller = unpooled.get(branchAdmissionWorkflow).jobs.admitted;
-  unpooled.get(branchAdmissionWorkflow).jobs["maintenance-call"] = {
-    ...caller, if: "${{ inputs.maintenance_only }}", uses: "./.github/workflows/clamav-runtime.yml", with: { branch_dispatch: true },
-  };
-  reject(() => demand(unpooled, true), unmapped);
-
-  const uncoveredPr = structuredClone(workflows);
-  for (const on of ["pull_request", ["pull_request"], { pull_request: {} }]) {
-    uncoveredPr.set("pr-fixture.yml", { name: "PR fixture", on, jobs: { extra: { "runs-on": "ubuntu-slim" } } });
-    reject(() => pullRequestDemand(uncoveredPr, pullRequestRoutes), /pr-fixture\.yml:extra can run on a PR without/u);
-  }
-  const priorRoutes = new Map(pullRequestRoutes);
-  priorRoutes.delete("typescript-comparison.yml:select-comparison");
-  reject(() => pullRequestDemand(workflows, priorRoutes), /typescript-comparison\.yml:select-comparison can run on a PR without/u);
-
-  const unbounded = structuredClone(workflows);
-  unbounded.get("ci.yml").jobs.codeql.strategy = { matrix: { lane: ["first", "second"] } };
-  reject(() => demand(unbounded, false), /ci\.yml:codeql may not use a reusable-workflow caller matrix/u);
-  unbounded.get("ci.yml").jobs.codeql.if = "${{ inputs.maintenance_only }}";
-  reject(() => demand(unbounded, true), /ci\.yml:codeql may not use a reusable-workflow caller matrix/u);
-
-  const keepsRunning = structuredClone(workflows);
-  keepsRunning.get("zammad-compatibility.yml").jobs["source-checks"].if = "always()";
-  reject(() => demand(keepsRunning, false), /zammad-compatibility\.yml:source-checks must release its pool on supersession/u);
-  keepsRunning.get("ci.yml").jobs["test-coverage"].if = "${{ always() && inputs.maintenance_only }}";
-  reject(() => demand(keepsRunning, true), /ci\.yml:test-coverage must release its pool on supersession/u);
 });
 
-function assertDirectDispatchRef(workflows, ref, maintenanceOnly) {
-  const ci = workflows.get("ci.yml");
-  const probe = ci.jobs["main-dispatch-ref"];
-  assert(probe, "ci.yml must validate the exact main ref before entering a manual suite");
-  const outcome = runWorkflowScript(probe.steps[0].run, { GITHUB_REF: ref, GITHUB_SHA: "a".repeat(40), EXPECTED_SHA: "" });
-  assert.ifError(outcome.error);
-  const main = ref === "refs/heads/main";
-  assert.equal(outcome.status, main ? 0 : 1, outcome.stderr);
-  const context = dispatchContext({ ref });
-  context.set("needs.main-dispatch-ref.result", main ? "success" : "failure");
-  const runners = reachableRunners(workflows, "ci.yml", { maintenance_only: maintenanceOnly }, context)
-    .map(({ name }) => name);
-  if (!main) assert.deepEqual(runners, ["ci.yml:main-dispatch-ref"], ref + " cannot enter the main dispatch suite");
-  else if (maintenanceOnly) assert.deepEqual(runners, ["ci.yml:main-dispatch-ref", "ci.yml:test-coverage"]);
-  else assert(runners.includes("codeql.yml:analyze") && runners.includes("ci.yml:ci-gate"));
+function simultaneousMatrixLegs(strategy, job) {
+  if (!strategy) return 1;
+  const limit = strategy["max-parallel"];
+  let maxParallel = limit;
+  if (typeof limit === "string") {
+    assert.match(limit, /^\$\{\{ (?:github\.event_name == '[a-z_]+' && [1-9]\d* \|\| )+[1-9]\d* \}\}$/u, job);
+    maxParallel = Math.max(...limit.match(/\d+/gu).map(Number));
+  }
+  assert(limit === undefined || (Number.isSafeInteger(maxParallel) && maxParallel > 0), job + " needs a positive matrix cap");
+  const { matrix } = strategy;
+  if (typeof matrix === "string") {
+    assert(maxParallel, job + " needs a max-parallel cap for a dynamic matrix");
+    return maxParallel;
+  }
+  assert(matrix && typeof matrix === "object" && !Array.isArray(matrix), job + " must declare a matrix");
+  const axes = Object.entries(matrix).filter(([key]) => key !== "include" && key !== "exclude");
+  assert(axes.every(([, values]) => Array.isArray(values)), job + " needs an inspectable matrix");
+  // Include rows can add legs. Exclusions can only reduce the bound.
+  const legs = (axes.length ? axes.reduce((count, [, values]) => count * values.length, 1) : 0) + (matrix.include?.length ?? 0);
+  return maxParallel ? Math.min(legs, maxParallel) : legs;
 }
 
-function assertDispatchGateCancellation(ci) {
-  const gate = ci.jobs["ci-gate"];
-  const duringDispatch = new Map([...dispatchContext(), ["inputs.branch_dispatch", true], ["inputs.maintenance_only", false]]);
-  const failedSuite = new Map([...duringDispatch, ["needs.integration.result", "failure"]]);
-  assert.equal(evaluateCondition(gate.if, failedSuite), true, "An active branch dispatch must report a suite failure");
-  const superseded = new Map([...duringDispatch, ["cancelled()", true]]);
-  assert.equal(evaluateCondition(gate.if, superseded), false, "A superseded branch dispatch gate must release its pool");
-  for (const id of ["integration", "clamav-runtime", "codeql"]) {
-    assert.equal(evaluateCondition(ci.jobs[id].if, superseded), false, id + " must stop on supersession");
-  }
-  for (const event of ["pull_request", "merge_group", "push", "schedule", "workflow_dispatch"]) {
-    const ordinaryRun = new Map([...dispatchContext({ event, cancelled: true }), ["inputs.branch_dispatch", false],
-      ["inputs.maintenance_only", false], ["needs.main-dispatch-ref.result", "success"]]);
-    assert.equal(evaluateCondition(gate.if, ordinaryRun), true, event + " retains its gate cancellation behavior");
-  }
+function runnerBound(workflows, file, callers = []) {
+  assert(!callers.includes(file), "Recursive reusable workflow call: " + file);
+  const workflow = workflows.get(file);
+  assert(workflow, "Workflow cannot be inspected: " + file);
+  return Object.entries(workflow.jobs).reduce((total, [id, job]) => {
+    const name = file + ":" + id;
+    const legs = simultaneousMatrixLegs(job.strategy, name);
+    if (job["runs-on"]) return total + legs;
+    const called = job.uses?.match(/^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u)?.[1];
+    assert(called, name + " needs a local, inspectable reusable workflow");
+    return total + legs * runnerBound(workflows, called, [...callers, file]);
+  }, 0);
 }
 
-test("CI dispatch admission preserves ref case and supersession releases the gate and suite", async t => {
-  const workflows = await readWorkflows();
+function assertRunnerPool(workflows, file, pool) {
+  const bound = runnerBound(workflows, file);
+  assert(bound < pool, file + " can run " + bound + " jobs against a runner pool of " + pool);
+}
+
+test("Each hosted workflow run fits below the runner pool", async t => {
+  const directory = ".github/workflows";
+  const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  const workflows = new Map(await Promise.all(files.map(async file => [file, parse(await read(directory + "/" + file))])));
+  const { runnerPoolSize: pool } = JSON.parse(await read("scripts/hosted-ci-config.json"));
+  assert(Number.isSafeInteger(pool) && pool > 0);
+  for (const file of files) assertRunnerPool(workflows, file, pool);
+
+  const runner = { "runs-on": "ubuntu-24.04", strategy: { matrix: { platform: ["first", "second"] } } };
+  const fixed = new Map([
+    ["caller.yml", { jobs: { call: { uses: "./.github/workflows/called.yml", strategy: { matrix: { suite: [1, 2] } } } } }],
+    ["called.yml", { jobs: { runner } }],
+  ]);
+  assertRunnerPool(fixed, "caller.yml", 5);
+  assert.throws(() => assertRunnerPool(fixed, "caller.yml", 4), failure => {
+    t.diagnostic(failure.message);
+    return /caller\.yml can run 4 jobs against a runner pool of 4/u.test(failure.message);
+  });
+  runner.strategy.matrix = "${{ fromJSON(needs.changes.outputs.matrix) }}";
+  assert.throws(() => runnerBound(fixed, "caller.yml"), /needs a max-parallel cap for a dynamic matrix/u);
+  runner.strategy["max-parallel"] = 1;
+  assert.equal(runnerBound(fixed, "caller.yml"), 2);
+});
+
+test("CI branch dispatch supersedes only the exact ref", async t => {
+  const workflow = parse(await read(".github/workflows/" + branchDispatchWorkflow));
+  const { qualify, "dispatch-ref": probe } = workflow.jobs;
+  assert.equal(qualify.uses, "./.github/workflows/ci.yml", "Branch CI must call the suite directly");
+  assert.deepEqual(qualify.concurrency, {
+    group: "wasalx-run-ci-ref-${{ needs.dispatch-ref.outputs.key }}", "cancel-in-progress": true,
+  });
+  assert.deepEqual(qualify.with, { branch_dispatch: true });
+  assert.equal(qualify.needs, "dispatch-ref");
+  assert.equal(probe.concurrency, undefined, "Ref probes must not contend across runs");
+  assert.equal(probe.outputs.key, "${{ steps.ref.outputs.key }}");
   const dir = await mkdtemp(join(tmpdir(), "ci-dispatch-ref-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const probe = workflows.get(branchDispatchWorkflow).jobs["dispatch-ref"].steps[0].run;
-  const sha = "a".repeat(40);
-  const directProbe = workflows.get("ci.yml").jobs["main-dispatch-ref"].steps[0].run;
-  const movedMain = runWorkflowScript(directProbe, { GITHUB_REF: "refs/heads/main", GITHUB_SHA: sha, EXPECTED_SHA: "b".repeat(40) });
-  assert.equal(movedMain.status, 1, movedMain.stderr);
-  assert.match(movedMain.stdout, /main branch moved/u);
-  const keys = new Set();
-  for (const ref of ["refs/heads/main", "refs/heads/Main", "refs/heads/topic/QA", "refs/heads/topic/qa", "refs/tags/main"]) {
-    for (const maintenanceOnly of [false, true]) assertDirectDispatchRef(workflows, ref, maintenanceOnly);
-    const output = join(dir, "output");
+  const output = join(dir, "output").replaceAll("\\", "/");
+  for (const ref of ["refs/heads/Main", "refs/heads/topic/QA", "refs/heads/topic/qa", "refs/heads/main", "refs/tags/main"]) {
     await writeFile(output, "");
-    const result = runWorkflowScript(probe, {
-      GITHUB_REF: ref, GITHUB_OUTPUT: output, GITHUB_SHA: sha, EXPECTED_REF: ref, EXPECTED_SHA: sha,
-    });
+    const result = runWorkflowScript(probe.steps[0].run, { GITHUB_REF: ref, GITHUB_OUTPUT: output });
     assert.ifError(result.error);
-    const body = await readFile(output, "utf8");
-    const branch = ref.startsWith("refs/heads/") && ref !== "refs/heads/main";
-    assert.equal(result.status, branch ? 0 : 1, result.stderr);
-    if (!branch) {
-      assert.equal(body, "");
-      continue;
-    }
-    const key = createHash("sha256").update(ref).digest("hex");
-    assert.equal(body, "key=" + key + "\n");
-    keys.add(body.toLowerCase());
-    for (const maintenanceOnly of [false, true]) {
-      const context = dispatchContext({ ref });
-      context.set("needs.dispatch-ref.outputs.key", key);
-      const runners = reachableRunners(workflows, branchDispatchWorkflow, { maintenance_only: maintenanceOnly }, context)
-        .map(({ name }) => name);
-      assert(runners.includes(maintenanceOnly ? "ci.yml:test-coverage" : "clamav-runtime.yml:clamav-runtime"), ref);
-      assert(!runners.includes("ci.yml:main-dispatch-ref"), ref);
-    }
-    for (const mismatch of [{ EXPECTED_REF: "refs/heads/Other" }, { EXPECTED_SHA: "b".repeat(40) }]) {
-      await writeFile(output, "");
-      const rejected = runWorkflowScript(probe, {
-        GITHUB_REF: ref, GITHUB_OUTPUT: output, GITHUB_SHA: sha, EXPECTED_REF: ref, EXPECTED_SHA: sha, ...mismatch,
-      });
-      assert.equal(rejected.status, 1, rejected.stderr);
-      assert.equal(await readFile(output, "utf8"), "", "A moved ref cannot enter the hosted queue");
-    }
+    const accepted = ref.startsWith("refs/heads/") && ref !== "refs/heads/main";
+    assert.equal(result.status, accepted ? 0 : 1, result.stderr);
+    const hash = createHash("sha256").update(ref).digest("hex");
+    assert.equal(await readFile(output, "utf8"), accepted ? "key=" + hash + "\n" : "");
   }
-  assert.equal(keys.size, 3, "Ref keys must remain distinct after GitHub folds group names");
-  assertDispatchGateCancellation(workflows.get("ci.yml"));
-
-  if (process.env.GITHUB_EVENT_NAME === "pull_request") {
-    const git = (...args) => execFileSync("git", args, { cwd: repository, encoding: "utf8" });
-    const revision = git("rev-parse", "HEAD^1").trim();
-    const files = git("ls-tree", "--name-only", revision + ":.github/workflows").trim().split("\n");
-    const base = new Map(["ci.yml", branchDispatchWorkflow, branchAdmissionWorkflow].filter(file => files.includes(file)).map(file => [
-      file, parse(git("show", revision + ":.github/workflows/" + file)),
-    ]));
-    if (base.has(branchDispatchWorkflow)) dispatchAdmission(base);
-    else {
-      for (const [check, pattern] of [
-        [() => assertDirectDispatchRef(base, "refs/heads/Main", true), /validate the exact main ref/u],
-        [() => dispatchAdmission(base), /dedicated, case-safe entry point/u],
-        [() => assertDispatchGateCancellation(base.get("ci.yml")), /superseded branch dispatch gate/u],
-      ]) {
-        assert.throws(check, failure => {
-          t.diagnostic("Pre-fix workflow fixture from " + revision + ":\n" + failure.stack);
-          return pattern.test(failure.message);
-        });
-      }
-    }
-  }
-});
-
-test("Delivery dispatches only a verified branch and workflow revision", async t => {
-  const directory = await mkdtemp(join(tmpdir(), "trusted-ci-dispatch-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const app = join(directory, "app.py");
-  const output = join(directory, "dispatch.json");
-  const main = "a".repeat(40);
-  const head = "b".repeat(40);
-  const old = "c".repeat(40);
-  const mainFiles = [
-    { name: "ci-branch-dispatch.yml", sha: "1".repeat(40), type: "file" },
-    { name: "ci.yml", sha: "2".repeat(40), type: "file" },
-  ];
-  const reference = "refs/heads/topic/QA";
-  const mainRef = "refs/heads/main";
-  const dead = "refs/heads/old";
-  const refs = { [mainRef]: main, [reference]: head, "refs/heads/Main": head, [dead]: old };
-  await writeFile(app, `
-import json, os, sys
-from pathlib import Path
-from urllib.parse import unquote
-root = "repos/WasalX/wasalx-platform/"
-assert sys.argv[1:5] == ["--org", "WasalX", "--repo", "wasalx-platform"]
-args = sys.argv[5:]
-if args[:2] == ["gh", "api"]:
-    endpoint = unquote(args[2])
-    if endpoint.startswith(root + "git/ref/"):
-        ref = "refs/" + endpoint.removeprefix(root + "git/ref/")
-        print(ref, json.loads(os.environ["FIXTURE_REFS"])[ref])
-    elif endpoint.startswith(root + "contents/.github/workflows?ref="):
-        print(json.dumps(json.loads(os.environ["FIXTURE_WORKFLOWS"])[endpoint.split("=")[1]]))
-    else:
-        raise SystemExit("unexpected App API read")
-elif args[:5] == ["--permissions", "actions=write", "gh", "workflow", "run"]:
-    Path(os.environ["FIXTURE_OUTPUT"]).write_text(json.dumps(args[5:]))
-else:
-    raise SystemExit("unexpected App operation")
-`);
-  const script = await read("scripts/ci-dispatch.sh");
-  for (const [ref, sha, status, selected, diagnostic] of [
-    [reference, head, 0, branchDispatchWorkflow],
-    ["refs/heads/Main", head, 0, branchDispatchWorkflow],
-    [mainRef, main, 0, "ci.yml"],
-    [reference, old, 1, null, /no longer matches the queued commit/u],
-    [dead, old, 1, null, /carries a different workflow revision/u],
-    ["refs/tags/main", main, 2, null, /requires an exact branch ref/u],
-  ]) {
-    await rm(output, { force: true });
-    const env = {
-      FIXTURE_APP: app, FIXTURE_REF: ref, FIXTURE_SHA: sha, FIXTURE_OUTPUT: output,
-      FIXTURE_REFS: JSON.stringify(refs),
-      FIXTURE_WORKFLOWS: JSON.stringify({
-        [main]: mainFiles,
-        [head]: mainFiles,
-        [old]: [{ name: "ci.yml", sha: "3".repeat(40), type: "file" }],
-      }),
-    };
-    const outcome = runWorkflowScript('set -- "$FIXTURE_APP" "$FIXTURE_REF" "$FIXTURE_SHA" false\n' + script, env);
-    assert.ifError(outcome.error);
-    assert.equal(outcome.status, status, outcome.stderr);
-    if (selected) {
-      const args = JSON.parse(await readFile(output, "utf8"));
-      const inputs = ["-f", "maintenance_only=false", "-f", "expected_sha=" + sha];
-      if (selected === branchDispatchWorkflow) inputs.push("-f", "expected_ref=" + ref);
-      assert.deepEqual(args, [selected, "-R", "WasalX/wasalx-platform", "--ref", ref.slice("refs/heads/".length), ...inputs]);
-    } else {
-      assert.match(outcome.stderr, diagnostic);
-      await assert.rejects(stat(output), { code: "ENOENT" });
-      t.diagnostic(outcome.stderr.trim());
-    }
-  }
+  assert.notEqual(
+    createHash("sha256").update("refs/heads/topic/QA").digest("hex"),
+    createHash("sha256").update("refs/heads/topic/qa").digest("hex"),
+  );
 });
 
 test("GitHub Actions workflow display names are unique", async () => {
@@ -686,9 +259,7 @@ test("GitHub Actions workflow display names are unique", async () => {
 
 test("CodeQL covers main pushes and Tier 3 within its measured budget", async () => {
   const { on, jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
-  assert.deepEqual(on, {
-    push: { branches: ["main"] }, workflow_call: { inputs: { branch_dispatch: { type: "boolean", default: false } } },
-  });
+  assert.deepEqual(on, { push: { branches: ["main"] }, workflow_call: null });
   assert.equal(analyze.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 1 || 5 }}");
   assert.deepEqual(analyze.strategy.matrix.language, [
     "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
@@ -697,7 +268,7 @@ test("CodeQL covers main pushes and Tier 3 within its measured budget", async ()
   assert.equal(analyze["timeout-minutes"], Math.ceil(codeql.p95_minutes * 1.25));
 });
 
-test("workflow concurrency supersedes prior PR, branch CI dispatch and Tier 2 runs", async () => {
+test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const pullRequestWorkflows = [];
@@ -734,6 +305,10 @@ test("workflow concurrency supersedes prior PR, branch CI dispatch and Tier 2 ru
       assert.deepEqual(concurrency, { group: "privacy-${{ github.run_id }}", "cancel-in-progress": false });
       continue;
     }
+    if (file === branchDispatchWorkflow) {
+      assert.equal(concurrency, undefined, "GitHub must resolve case-sensitive refs before grouping runs");
+      continue;
+    }
     if (file === "deploy.yml" || file === "release.yml") {
       const group = file === "deploy.yml" ? "deploy-${{ inputs.dev_receipt_id || inputs.environment }}" : "release-${{ github.ref }}";
       assert.deepEqual(concurrency, { group, "cancel-in-progress": false, queue: "max" }, file);
@@ -741,10 +316,6 @@ test("workflow concurrency supersedes prior PR, branch CI dispatch and Tier 2 ru
     }
     if (file === "mirror-images.yml") {
       assert.deepEqual(concurrency, { group: "wasalx-mirror-images", queue: "max" }, file);
-      continue;
-    }
-    if ([branchDispatchWorkflow, branchAdmissionWorkflow].includes(file)) {
-      assert.equal(concurrency, undefined, file);
       continue;
     }
     const workflow = file.replace(/\.ya?ml$/u, "");
@@ -1204,7 +775,6 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   // Unmeasured jobs use a bounded initial budget until hosted ci.yml runs exist.
   const fixedBudgets = {
     "code-scanning-gate": 2,
-    "main-dispatch-ref": 1,
     "portal-http": jobs["portal-browser-build"]["timeout-minutes"],
     // One shallow checkout and one local diff; measured once main pushes have run cache-seed.yml.
     "seed-selection": 1,
@@ -1533,7 +1103,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
 
 test("Storybook runs the static and visual browser coverage in the full suite", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  assert.deepEqual(jobs.storybook.needs, ["changes", "main-dispatch-ref"]);
+  assert.equal(jobs.storybook.needs, "changes");
   assert.equal(jobs.storybook.if, fullSuiteCondition);
   assert(jobs.storybook.steps.some(({ run }) =>
     run && runsFile(run, "scripts/storybook-visual-regression.mjs", "--update-snapshots=none")
@@ -1614,7 +1184,6 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async t =>
   assert.equal(job["continue-on-error"], undefined);
   const checkouts = job.steps.filter(step => step.uses?.startsWith("actions/checkout@"));
   assert.deepEqual(checkouts.map(step => step.with.path), ["candidate", "baseline"]);
-  assert.equal(checkouts[0].with["fetch-depth"], 2, "The comparison unit suite needs the candidate's merge base");
   assert.equal(checkouts[1].with.ref, "${{ github.event.pull_request.base.sha }}");
   const unit = job.steps.find(step => step.name === "Run the unit suite on TypeScript 7 output");
   assert.equal(unit.if, "${{ !cancelled() && steps.compare.outputs.emit == 'different' }}");
@@ -2567,22 +2136,7 @@ test("hosted fixture consumers authenticate to private GHCR packages before pull
   }
   for (const [file, { jobs }] of workflows) {
     for (const [id, job] of Object.entries(jobs)) {
-      if (!fixtureWorkflows.has(job.uses)) continue;
-      if (file === branchAdmissionWorkflow && id === "admitted") {
-        // GitHub validates the publishing job's permission declaration when it
-        // loads CI. Check the actual runner paths admitted for both modes.
-        assert.equal(job.uses, "./.github/workflows/ci.yml");
-        for (const maintenanceOnly of [false, true]) {
-          const runners = reachableRunners(new Map(workflows), file, { maintenance_only: maintenanceOnly }, dispatchContext());
-          for (const runner of runners) {
-            const fixtureConsumer = consumers.includes(runner.name);
-            if (fixtureConsumer) assert.equal(runner.job.permissions?.packages, "read", runner.name);
-            assert.notEqual(runner.job.permissions?.packages, "write", runner.name);
-          }
-        }
-      } else {
-        assert.equal(job.permissions?.packages, "read", file + ":" + id);
-      }
+      if (fixtureWorkflows.has(job.uses)) assert.equal(job.permissions?.packages, "read", file + ":" + id);
     }
   }
 });
@@ -2594,7 +2148,7 @@ test("workflow lint requires verified tools, both embedded diagnostics, and clea
   const cache = job.steps.find(step => step.id === "workflow-tool-cache");
   const prepare = job.steps.find(step => step.name === "Prepare pinned workflow lint tools");
   const step = job.steps.find(step => step.name === "Lint workflows with actionlint");
-  assert.equal(job.if, selectionCondition);
+  assert.equal(job.if, "github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)");
   assert.equal(job["continue-on-error"], undefined);
   assert.equal(step.if, undefined);
   assert.equal(step["continue-on-error"], undefined);
@@ -2815,9 +2369,9 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert(Object.hasOwn(on, "workflow_dispatch"));
   assert(Object.hasOwn(on, "merge_group"));
   assert.deepEqual(on.push.branches, ["main"]);
-  assert.deepEqual(integration.needs, ["changes", "main-dispatch-ref"]);
+  assert.equal(integration.needs, "changes");
   assert.equal(integration.if, fullSuiteCondition);
-  assert.deepEqual(portal.needs, ["portal-browser-build", "main-dispatch-ref"]);
+  assert.equal(portal.needs, "portal-browser-build");
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
   assert.deepEqual(portal.strategy, {
     "fail-fast": false,
@@ -2827,7 +2381,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   const portalTiming = JSON.parse(await read(".github/ci-timings.json")).jobs["portal-integration"];
   assert.equal(portal["timeout-minutes"], Math.max(5, timeoutFromRunEvidence(portalTiming)));
   assert.equal(portal["continue-on-error"], undefined);
-  assert.deepEqual(coverage.needs, ["integration", "main-dispatch-ref"]);
+  assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, {
     "fail-fast": false,
     "max-parallel": "${{ github.event_name == 'schedule' && 1 || 4 }}",
@@ -2868,7 +2422,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert(dryrun.steps.indexOf(devCompose) < dryrun.steps.indexOf(startupStep));
   assert.match(devCompose.run, /WASALX_TEST_COMPOSE=%s\\nWASALX_DEV_COMPOSE_BINARY=%s/u);
   assert.equal(portal.steps.find(step => step.name === devCompose.name)?.run, devCompose.run);
-  assert.deepEqual(dryrun.needs, ["changes", "infra-validate", "main-dispatch-ref"]);
+  assert.deepEqual(dryrun.needs, ["changes", "infra-validate"]);
   assert.equal(
     jobs.changes.outputs["dev-install"],
     "${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.dev-install == 'false') && 'false' || 'true' }}",
@@ -2915,7 +2469,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.equal(metadataWorkflow.jobs["privacy-scan"].steps.find(step => step.uses?.startsWith("actions/checkout@")).with["fetch-depth"],
     "${{ (github.event_name == 'issues' || env.PR_METADATA_ONLY == 'true') && '1' || '0' }}");
   assert(gate.needs.includes("installer-portal"));
-  assert.deepEqual(jobs.checks.needs, ["changes", "main-dispatch-ref"]);
+  assert.equal(jobs.checks.needs, "changes");
   assert.equal(jobs.checks.if, "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch +
     " || ((" + ciDiffEvents + ") && needs.changes.outputs.checks != 'false')) }}");
   assert.match(jobs.checks.if, /needs\.changes\.outputs\.checks != 'false'/u);
@@ -2962,8 +2516,8 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   const operator = jobs["platform-operator-e2e"];
   assert(jobs["ci-gate"].needs.includes("application-e2e"));
   assert(jobs["ci-gate"].needs.includes("platform-operator-e2e"));
-  assert.deepEqual(operator.needs, ["portal-browser-build", "main-dispatch-ref"]);
-  assert.deepEqual(build.needs, ["changes", "main-dispatch-ref"]);
+  assert.equal(operator.needs, "portal-browser-build");
+  assert.equal(build.needs, "changes");
   assert.match(jobs["dependency-review"].if, /github\.event_name == 'pull_request'/u);
   assert.equal(operator.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 1 || 2 }}");
   assert.deepEqual(operator.strategy.matrix.locale, application.strategy.matrix.locale);
@@ -2995,7 +2549,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorFailureUpload));
   assert.equal(operatorFailureUpload.with["if-no-files-found"], "warn");
   assert.equal(operatorFailureUpload.with["retention-days"], 7);
-  assert.deepEqual(application.needs, ["portal-browser-build", "main-dispatch-ref"]);
+  assert.equal(application.needs, "portal-browser-build");
   assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 12 }}");
   const { locale, suite } = application.strategy.matrix;
   assert.deepEqual(locale, ["en", "ar"]);
@@ -3010,6 +2564,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
     { roles: "agent,auditor", shard: "", ...nonOwnerSettings },
   ]);
   assert.equal(application["runs-on"], "ubuntu-24.04");
+  assert.equal(application.concurrency, undefined);
   assert(build.steps.some(step => step.run === "bash .github/build-portal-twice.sh"));
   const run = application.steps.find(step => runsFile(step.run ?? "", "scripts/run-application-e2e.mjs"));
   assert.deepEqual(run.env, {
@@ -3078,7 +2633,7 @@ test("Hosted operator diagnostics retain only allowed step labels and bounded ob
 test("Hosted Keycloak identity job builds the project image and requires the isolated cases", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const job = jobs["keycloak-identity"];
-  assert.deepEqual(job.needs, ["changes", "main-dispatch-ref"]);
+  assert.equal(job.needs, "changes");
   assert.equal(job.if, fullSuiteCondition);
   const run = job.steps.find(step => runsFile(step.run ?? "", "tests/hosted-keycloak-identity.mjs"));
   assert.match(run.run, /^docker buildx build --load --file Dockerfile\.foundation-keycloak /u);
@@ -4219,12 +3774,11 @@ test("the CI workflow reserves the full suite for schedules, full dispatches and
     assert.equal(jobs[id]["continue-on-error"], undefined, id);
   }
   for (const id of qualificationJobs) {
-    assert.equal(jobs[id].if, id === "code-scanning-gate"
-      ? "${{ !cancelled() && needs.codeql.result == 'success' }}" : tier3Condition, id);
+    assert.equal(jobs[id].if, "${{ " + tier3Events + " }}", id);
     assert.equal(jobs[id]["continue-on-error"], undefined, id);
   }
-  assert.equal(jobs.changes.if, selectionCondition);
-  assert.equal(jobs["workflow-lint"].if, selectionCondition);
+  assert.equal(jobs.changes.if, ciDiffEvents + " || " + tier3Events);
+  assert.equal(jobs["workflow-lint"].if, "github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)");
   assert.equal(jobs.privacy.if, ciDiffEvents);
   assert.equal(jobs["dependency-review"].if, "${{ !cancelled() && github.event_name == 'pull_request' }}");
   assert.equal(jobs["ci-gate"].steps[0].env.REQUIRED_JOBS, "${{ toJSON(needs) }}");
@@ -4276,7 +3830,7 @@ ${lint.run}`, {});
   pr.changes.outputs = selection;
   const runResults = (event, needs, prelude = "curl() { return 1; }\n", env = {}) =>
     runWorkflowScript(prelude + run, {
-      EVENT: event, TIER3: "false", BRANCH_DISPATCH: "false", REQUIRED_JOBS: JSON.stringify(needs), GITHUB_STEP_SUMMARY: summary, ...env,
+      EVENT: event, TIER3: "false", REQUIRED_JOBS: JSON.stringify(needs), GITHUB_STEP_SUMMARY: summary, ...env,
     });
   const verify = (event, needs, status, diagnostic) => {
     const outcome = runResults(event, needs);
@@ -4396,7 +3950,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
   const gate = jobs["ci-gate"];
   const [step] = gate.steps;
   assert.equal(on.schedule.length, 2);
-  assert.equal(jobs.changes.if, selectionCondition);
+  assert.equal(jobs.changes.if, ciDiffEvents + " || " + tier3Events);
   assert.equal(gate.if, gateCondition);
   assert.deepEqual(planSelection("schedule", ""), {
     full: true, checks: true, lanes: {}, reason: "full suite for schedule",
@@ -4413,8 +3967,8 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
   }
   assert.equal(jobs.changes.steps.find(step => step.id === "selector-base").if, ciDiffEvents);
   assert.equal(step.env.TIER3, "${{ " + tier3Events + " }}");
-  assert.equal(jobs["clamav-runtime"].if, tier3Condition);
-  assert.equal(jobs.codeql.if, tier3Condition);
+  assert.equal(jobs["clamav-runtime"].if, step.env.TIER3);
+  assert.equal(jobs.codeql.if, step.env.TIER3);
   assert.deepEqual(jobs.codeql.permissions, { contents: "read", "security-events": "write" });
 
   const required = [
@@ -4424,7 +3978,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
     "zammad-compatibility", ...qualificationJobs,
   ];
   const inapplicable = [
-    "privacy", "dependency-review", "portal-http", "publish", "main-dispatch-ref",
+    "privacy", "dependency-review", "portal-http", "publish",
   ];
   assert.deepEqual([...gate.needs].sort(), [...required, ...inapplicable].sort());
   const results = Object.fromEntries(gate.needs.map(id => [id, {
@@ -4433,37 +3987,31 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
   const directory = await mkdtemp(join(tmpdir(), "tier3-gate-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const summary = join(directory, "summary.md");
-  const run = (event, needs, tier3 = "true", branchDispatch = false) => runWorkflowScript(step.run, {
-    EVENT: event, TIER3: tier3, BRANCH_DISPATCH: String(branchDispatch), REQUIRED_JOBS: JSON.stringify(needs), GITHUB_STEP_SUMMARY: summary,
+  const run = (event, needs, tier3 = "true") => runWorkflowScript(step.run, {
+    EVENT: event, TIER3: tier3, REQUIRED_JOBS: JSON.stringify(needs), GITHUB_STEP_SUMMARY: summary,
   });
-  const check = (event, needs, status, diagnostic, branchDispatch = false) => {
-    const outcome = run(event, needs, "true", branchDispatch);
+  const check = (event, needs, status, diagnostic) => {
+    const outcome = run(event, needs);
     assert.ifError(outcome.error);
     assert.equal(outcome.status, status, outcome.stderr);
     if (diagnostic) assert(outcome.stderr.includes(diagnostic), outcome.stderr);
   };
   check("schedule", results, 0);
-  const mainDispatchResults = { ...results, "main-dispatch-ref": { result: "success" } };
-  check("workflow_dispatch", mainDispatchResults, 0);
+  check("workflow_dispatch", results, 0);
   assert.equal(await readFile(summary, "utf8"), "Scheduled Tier 3 checks passed.\nManual Tier 3 checks passed.\n");
-  check("workflow_dispatch", results, 0, undefined, true);
-  check("workflow_dispatch", results, 5, "main-dispatch-ref: expected success, got skipped");
-  check("workflow_dispatch", mainDispatchResults, 5, "main-dispatch-ref: expected skipped, got success", true);
-  for (const [event, outcomes, branchDispatch] of [
-    ["schedule", results, false], ["workflow_dispatch", mainDispatchResults, false], ["workflow_dispatch", results, true],
-  ]) {
+  for (const event of ["schedule", "workflow_dispatch"]) {
     for (const id of required) {
       for (const result of ["skipped", "cancelled", "failure"]) {
-        check(event, { ...outcomes, [id]: { result } }, 5, id + ": expected success, got " + result, branchDispatch);
+        check(event, { ...results, [id]: { result } }, 5, id + ": expected success, got " + result);
       }
-      const missing = { ...outcomes };
+      const missing = { ...results };
       delete missing[id];
-      check(event, missing, 5, id + ": expected success, got missing", branchDispatch);
+      check(event, missing, 5, id + ": expected success, got missing");
     }
-    for (const id of inapplicable.filter(id => outcomes[id].result === "skipped")) {
-      check(event, { ...outcomes, [id]: { result: "success" } }, 5, id + ": expected skipped, got success", branchDispatch);
+    for (const id of inapplicable) {
+      check(event, { ...results, [id]: { result: "success" } }, 5, id + ": expected skipped, got success");
     }
-    assert.notEqual(run(event, outcomes, "false", branchDispatch).status, 0);
+    assert.notEqual(run(event, results, "false").status, 0);
   }
 });
 
@@ -4471,7 +4019,7 @@ test("code-scanning admission runs only after Tier 3 CodeQL and before RC promot
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const job = jobs["code-scanning-gate"];
   assert(job, "Missing Tier 3 code-scanning-gate");
-  assert.equal(job.if, "${{ !cancelled() && needs.codeql.result == 'success' }}");
+  assert.equal(job.if, jobs.codeql.if);
   assert.deepEqual(job.needs, ["codeql"]);
   assert.equal(job["runs-on"], "ubuntu-slim");
   assert.equal(job["timeout-minutes"], 2);
@@ -4659,6 +4207,10 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   assert.deepEqual(on.workflow_dispatch.inputs.maintenance_only, {
     description: "Publish unit coverage without the full suite", type: "boolean", default: false,
   });
+  const mainMaintenance = mainPush.replace("github.event_name == 'push'",
+    "(github.event.schedule == '43 */6 * * *' || (github.event_name == 'workflow_dispatch' && inputs.maintenance_only))");
+  const mainPushOrMaintenance = mainMaintenance.replace("(github.event.schedule",
+    "(github.event_name == 'push' || github.event.schedule");
   // Seed jobs run in cache-seed.yml when seed selection finds a changed key input on a main push, and on every
   // maintenance run there. ci.yml writes no cache, so a failed seed never changes its run conclusion.
   const seedJobs = ["seed-caches", "seed-zammad-cache"];
@@ -4671,9 +4223,10 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   assert.deepEqual(cacheWriters(jobs), []);
   assert.deepEqual(cacheWriters(seedJobDefinitions).sort(), seedJobs);
   const coverage = jobs["test-coverage"];
-  assert.equal(coverage.if, "${{ !cancelled() && github.repository == 'WasalX/wasalx-platform' && "
-    + "(((github.event_name == 'push' || github.event.schedule == '43 */6 * * *') && github.ref == 'refs/heads/main') || "
-    + "(github.event_name == 'workflow_dispatch' && inputs.maintenance_only && " + dispatchAuthorized + ")) }}");
+  assert.equal(coverage.if, mainPushOrMaintenance);
+  const maintenanceDispatch = "(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)";
+  assert.deepEqual(Object.keys(jobs).filter(id => jobs[id].if.includes(maintenanceDispatch)
+    && !jobs[id].if.includes("!" + maintenanceDispatch)), ["test-coverage"]);
   assert.equal(jobs["ci-gate"].if, gateCondition);
   const coverageSteps = coverage.steps.slice(3);
   assert.equal(coverageSteps.length, 7);
@@ -4702,10 +4255,9 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     "application-e2e": "needs.portal-browser-build.result == 'success'",
     "platform-operator-e2e": "needs.portal-browser-build.result == 'success'",
     "integration-coverage": "needs.integration.result != 'skipped'",
-    "code-scanning-gate": "needs.codeql.result == 'success'",
   };
   for (const [id, job] of Object.entries(jobs)) {
-    if (pushJobs.includes(id) || ["ci-gate", "test-coverage", "main-dispatch-ref"].includes(id)) continue;
+    if (pushJobs.includes(id) || ["ci-gate", "test-coverage"].includes(id)) continue;
     assert.doesNotMatch(job.if, /github\.event_name == 'push'/u, id);
     if (job.if.includes("github.event_name == 'workflow_dispatch'") || job.if.includes("github.event_name != 'push'")) {
       assert(job.if.includes("maintenance_only"), id);
@@ -5310,7 +4862,7 @@ test("the full image matrix and main publication share pinned build tools", asyn
   const branch = parse(await read(".github/workflows/branch-image.yml")).jobs;
   const { images, "ci-gate": gate, publish } = jobs;
   assert(gate.needs.includes("images"));
-  assert.deepEqual(images.needs, ["changes", "main-dispatch-ref"]);
+  assert.deepEqual(images.needs, ["changes"]);
   assert.equal(images.if, "${{ !cancelled() && " + fullSuiteEvents + " && needs.changes.result == 'success' }}");
   assert.equal(images.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 8 }}");
   assert.equal(images.strategy["fail-fast"], false);
@@ -5779,7 +5331,7 @@ test("PR infrastructure validation selects affected paths and runs on diff error
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const { "infra-validate": job, "ci-gate": gate, changes } = jobs;
   assert(!Object.hasOwn(jobs, "terraform-test"));
-  assert.deepEqual(job.needs, ["changes", "main-dispatch-ref"]);
+  assert.equal(job.needs, "changes");
   assert.equal(job.if, "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch +
     " || ((" + ciDiffEvents + ") && (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}");
   assert.deepEqual(job.permissions, { contents: "read" });
@@ -5882,7 +5434,7 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   const nightly = parse(await read(".github/workflows/nightly-install.yml"));
   const compatibility = parse(await read(workflow));
   const job = jobs["zammad-compatibility"];
-  assert.deepEqual(job.needs, ["changes", "main-dispatch-ref"]);
+  assert.equal(job.needs, "changes");
   assert.equal(job.if, fullSuiteCondition);
   assert.equal(job.uses, `./${workflow}`);
   assert(jobs["ci-gate"].needs.includes("zammad-compatibility"));
@@ -5921,7 +5473,7 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   for (const [lane, check] of [[shards, part], [source, outbound]]) {
     assert.equal(lane["runs-on"], "ubuntu-24.04");
     assert.equal(lane.needs, undefined);
-    assert.equal(lane.if, "${{ !cancelled() }}");
+    assert.equal(lane.if, undefined);
     assert.equal(lane["continue-on-error"], undefined);
     const steps = lane.steps;
     const pnpm = steps.find(step => step.id === "pnpm" && step.uses === "./.github/actions/ci-pnpm");
@@ -5971,9 +5523,8 @@ pnpm() {
 ` + bootstrap.replace("/tmp/zammad-package.json", '"$PIN_MANIFEST"');
   const directory = await mkdtemp(join(tmpdir(), "zammad-toolchain-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  assert.deepEqual(job.with, { branch_dispatch: "${{ inputs.branch_dispatch || false }}" });
-  assert.equal(nightly.jobs["zammad-compatibility"].with, undefined);
-  assert.deepEqual(compatibility.on, { workflow_call: { inputs: { branch_dispatch: { type: "boolean", default: false } } } });
+  assert.equal(job.with, undefined);
+  assert.deepEqual(compatibility.on, { workflow_call: null });
   const pinManifest = join(directory, "package.json").replaceAll("\\", "/");
   const version = "11.21.0";
   for (const packageManager of [undefined, "yarn@1.0.0", "pnpm@latest", "pnpm@11.21.0+sha512.00"]) {
@@ -6282,7 +5833,7 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   const policy = JSON.parse(await read(path));
   const critical = policy.classes["repo-settings-branch-protection-and-release-gates"];
   for (const name of [".pre-commit-config.yaml", ".rubocop.yml", "eslint.config.*", ".gitignore",
-    "prettier.config.*", "stylelint.config.*", ".prettierignore", ".stylelintignore", "scripts/ci-dispatch.sh"]) {
+    "prettier.config.*", "stylelint.config.*", ".prettierignore", ".stylelintignore"]) {
     assert(critical.includes(name), name);
   }
   assert(!critical.includes("package.json"), "routine package.json dependency updates are filtered in critical-review.py");
