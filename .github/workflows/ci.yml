@@ -1102,7 +1102,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           source scripts/release/image-manifest.sh
-          require_clean_code_scanning
+          require_clean_code_scanning "$GITHUB_REF" "$GITHUB_SHA"
           require_addon_tier3_lkgr
 
   test-coverage:

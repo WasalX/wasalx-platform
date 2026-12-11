@@ -1758,6 +1758,7 @@ test("nightly binds qualification to a complete main publication", async t => {
   git("remote", "add", "origin", ".");
   const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
   const publication = jobs["nightly-install"].steps.find(step => step.id === "publication");
+  const rehearsal = jobs["nightly-install"].steps.find(step => step.name === "Rehearse full installation and controlled recreation");
   await writeFile(join(directory, "scripts", "release", "image-manifest.sh"), await read("scripts/release/image-manifest.sh"));
   const ghFixture = String.raw`
 date() {
@@ -1769,7 +1770,7 @@ install() {
 }
 gh() {
   case "$1 $2" in
-    "api repos/$GITHUB_REPOSITORY/compare/$BASE...main") echo ahead ;;
+    "api repos/$GITHUB_REPOSITORY/compare/"*"...main") echo ahead ;;
     'run list')
       [[ "$*" == *"--workflow ci.yml --branch main --event push --commit "*"--status success --limit 1"* ]] || return 2
       while [[ "$1" != --commit ]]; do shift; done
@@ -1783,21 +1784,47 @@ gh() {
       esac
       ;;
     'run view') if [[ "$3" == 104 ]]; then echo 0; else echo 1; fi ;;
-    "api repos/$GITHUB_REPOSITORY/actions/runs/103/artifacts?name=images-manifest") echo 0 ;;
-    "api repos/$GITHUB_REPOSITORY/actions/runs/"*"/artifacts?name=images-manifest") echo 1 ;;
-    'run download')
-      local commit=$READY images='{"zammad":{}}' pending='{}' complete=true
-      [[ "$3" != 102 ]] || { commit=$INCOMPLETE; images='{}'; pending='{"zammad":{}}'; complete=false; }
-      [[ "$INVALID" != true ]] || commit=$SIDE
-      local downloaded_run=$3
-      while [[ "$1" != --dir ]]; do shift; done
-      [[ ! -e "$2/images-manifest.json" && ! -e "$2/images-manifest-attempt.json" ]] || return 18
-      printf '%s\n' "$downloaded_run" > "$2/images-manifest-attempt.json"
-      printf '{"schemaVersion":1,"repository":"%s","platform":"linux/amd64","commit":"%s","tree":"%s","images":%s,"pending":%s,"publicationComplete":%s}\n' \
-        "$GITHUB_REPOSITORY" "$commit" "$(git rev-parse "$commit^{tree}")" "$images" "$pending" "$complete" > "$2/images-manifest.json"
+    "api repos/$GITHUB_REPOSITORY/actions/runs/103/artifacts?name=images-manifest")
+      echo '{"total_count":1,"artifacts":[{"id":103,"name":"images-manifest","expired":true}]}' ;;
+    "api repos/$GITHUB_REPOSITORY/actions/runs/"*"/artifacts?name=images-manifest")
+      local run
+      run=$(cut -d/ -f6 <<< "$2")
+      printf '{"total_count":1,"artifacts":[{"id":%s,"name":"images-manifest","expired":false}]}\n' "$run" ;;
+    "api repos/$GITHUB_REPOSITORY/actions/artifacts/"*"/zip")
+      cut -d/ -f6 <<< "$2" ;;
+    "api repos/$GITHUB_REPOSITORY/actions/runs/101/attempts/1")
+      printf '{"id":101,"run_attempt":1,"head_sha":"%s","head_branch":"main","head_repository":{"full_name":"%s"},"path":".github/workflows/ci.yml","event":"push","status":"completed","conclusion":"success"}\n' \
+        "$READY" "$GITHUB_REPOSITORY" ;;
+    'api --paginate')
+      [[ "$*" == "api --paginate --slurp repos/$GITHUB_REPOSITORY/actions/runs/101/attempts/1/jobs?per_page=100" ]] || return 2
+      printf '[{"total_count":1,"jobs":[{"name":"publish / Image digest manifest","head_sha":"%s","status":"completed","conclusion":"success"}]}]\n' "$READY"
       ;;
     *) return 2 ;;
   esac
+}
+unzip() {
+  local artifact commit=$READY pending='{}' complete=true manifest
+  local images='{"zammad":{"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+  artifact=$(<"$2")
+  [[ "$artifact" != 102 ]] || { commit=$INCOMPLETE; images='{}'; pending='{"zammad":{}}'; complete=false; }
+  [[ "$INVALID" != true ]] || commit=$SIDE
+  manifest=$(printf '{"schemaVersion":1,"repository":"%s","platform":"linux/amd64","commit":"%s","tree":"%s","images":%s,"pending":%s,"publicationComplete":%s}' \
+    "$GITHUB_REPOSITORY" "$commit" "$(git rev-parse "$commit^{tree}")" "$images" "$pending" "$complete")
+  case "$3" in
+    images-manifest.json) printf '%s\n' "$manifest" ;;
+    images-manifest-attempt.json)
+      local checksum
+      checksum=$(printf '%s\n' "$manifest" | sha256sum)
+      read -r checksum _ <<< "$checksum"
+      [[ "$BAD_HASH" != true ]] || checksum=bad
+      printf '{"runId":"%s","runAttempt":"1","manifestSha256":"sha256:%s"}\n' "$artifact" "$checksum" ;;
+    *) return 2 ;;
+  esac
+}
+# The workflow's API wrapper uses timeout around gh, which is a shell fixture here.
+timeout() {
+  shift 2
+  "$@"
 }
 `;
   const blocked = reason => `BLOCKED: Exact main publication for ${base} is unavailable (${reason}).`;
@@ -1821,12 +1848,13 @@ gh() {
       { ready: commits[1], expired: base, lookups: [base], summary: blocked("no available images-manifest artifact") },
       { ready: commits[1], noJob: base, lookups: [base], summary: blocked("no successful Image digest manifest job") },
       { ready: base, invalid: true, lookups: [base], status: 5, reason: "Invalid nightly publication manifest" },
+      { ready: base, badHash: true, lookups: [base], reason: "Nightly publication attempt or manifest digest does not match" },
     ].map(scenario => ({ event: "workflow_dispatch", input: base, ...scenario })),
-    { event: "push", ready: base, selected: base, lookups: [base] },
-    { event: "push", ready: commits[1], lookups: [base], reason: "No green main CI push run for the commit" },
+    { event: "push", ready: base, selected: base, lookups: [base], summary: exact },
+    { event: "push", ready: commits[1], lookups: [base], summary: blocked("no green main CI push run") },
   ];
   const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
-  for (const { ready, selected, incomplete = "", expired = "", noJob = "", lookupError = "", invalid = false,
+  for (const { ready, selected, incomplete = "", expired = "", noJob = "", lookupError = "", invalid = false, badHash = false,
     event, input = "", lookups, status = selected ? 0 : 1, reason, summary = "" } of cases) {
     const head = event === "workflow_dispatch" ? dispatchHead : base;
     const tagPush = event === "push";
@@ -1838,7 +1866,7 @@ gh() {
     const result = spawnSync(bash, ["--noprofile", "--norc", "-euo", "pipefail", "-c", ghFixture + publication.run], {
       ...options, timeout: 10_000, env: {
         ...process.env, GITHUB_REPOSITORY: "fixture/nightly", BASE: base, SIDE: side, READY: ready, INCOMPLETE: incomplete,
-        EXPIRED: expired, NO_JOB: noJob, LOOKUP_ERROR: lookupError, INVALID: String(invalid),
+        EXPIRED: expired, NO_JOB: noJob, LOOKUP_ERROR: lookupError, INVALID: String(invalid), BAD_HASH: String(badHash),
         GITHUB_EVENT_NAME: event, GITHUB_REF_TYPE: tagPush ? "tag" : "branch",
         GITHUB_REF: tagPush ? `refs/tags/${tag}`
           : event === "workflow_dispatch" ? "refs/heads/candidate" : "refs/heads/main",
@@ -1856,12 +1884,30 @@ gh() {
     if (selected) {
       const manifest = join(directory, "wasalx-nightly", "images-manifest.json");
       assert.equal(JSON.parse(await readFile(manifest, "utf8")).commit, selected);
-      assert.equal((await readFile(join(directory, "wasalx-nightly", "images-manifest-attempt.json"), "utf8")).trim(), "101");
+      assert.equal(JSON.parse(await readFile(join(directory, "wasalx-nightly", "images-manifest-attempt.json"), "utf8")).runId, "101");
       const receipt = JSON.parse(await readFile(join(directory, "wasalx-nightly", "nightly-publication.json"), "utf8"));
       assert.equal(receipt.commit, selected);
       assert.equal(receipt.run, "101");
-      assert.match(receipt.artifact, /^[1-9][0-9]*$/u);
+      assert.equal(receipt.attempt, "1");
+      assert.equal(receipt.artifact, "101");
       assert.match(receipt.manifestSha256, /^sha256:[a-f0-9]{64}$/u);
+      assert.match(receipt.receiptSha256, /^sha256:[a-f0-9]{64}$/u);
+      assert.match(receipt.imageDigestsSha256, /^sha256:[a-f0-9]{64}$/u);
+      assert.ok(result.stderr.includes("Installer publication: " + JSON.stringify(receipt)));
+      assert.ok(result.stdout.includes("Installer checkout: ref="));
+      const rehearse = () => spawnSync(bash, ["--noprofile", "--norc", "-euo", "pipefail", "-c", `
+bash() { [[ "$*" == 'scripts/release/installer-nightly.sh' ]] && echo 'fixture rehearsal ran'; }
+` + rehearsal.run], { ...options, timeout: 10_000, env: { ...process.env, RUNNER_TEMP: "." } });
+      const passed = rehearse();
+      assert.ifError(passed.error);
+      assert.equal(passed.status, 0, passed.stderr);
+      assert.match(passed.stdout, /fixture rehearsal ran/u);
+      assert.ok(passed.stdout.includes("Installer rehearsed publication: " + JSON.stringify(receipt)));
+      await writeFile(manifest, "{}");
+      const changed = rehearse();
+      assert.ifError(changed.error);
+      assert.notEqual(changed.status, 0);
+      assert.equal(changed.stdout, "");
     }
     assert.deepEqual((await readFile(join(directory, "lookups"), "utf8")).trim().split(/\r?\n/u), lookups);
   }
@@ -3934,7 +3980,7 @@ test("code-scanning admission runs only after Tier 3 CodeQL and before RC promot
   assert.equal(scan.env.GH_TOKEN, "${{ github.token }}");
   assert.deepEqual(scan.run.trim().split("\n"), [
     "source scripts/release/image-manifest.sh",
-    "require_clean_code_scanning",
+    'require_clean_code_scanning "$GITHUB_REF" "$GITHUB_SHA"',
     "require_addon_tier3_lkgr",
   ]);
 
@@ -3942,6 +3988,11 @@ test("code-scanning admission runs only after Tier 3 CodeQL and before RC promot
   assert.equal(release.stg.permissions["security-events"], "read");
   assert.equal(release.prod.permissions["security-events"], undefined);
   const promote = await read("scripts/release/promote-tag.sh");
+  const codeql = parse(await read(".github/workflows/codeql.yml"));
+  const manifest = await read("scripts/release/image-manifest.sh");
+  const gateLanguages = manifest.match(/(\["actions"[^\n]+\]) as \$languages/u);
+  assert.ok(gateLanguages);
+  assert.deepEqual(JSON.parse(gateLanguages[1]), codeql.jobs.analyze.strategy.matrix.language);
   assert.match(promote, /if \[\[ "\$GITHUB_REF_NAME" == v\*-rc\.\* \]\]; then\n {2}require_tier3_lkgr "\$commit"\nfi/u);
   assert(promote.indexOf("require_tier3_lkgr") < promote.indexOf("download_main_image_manifest"));
 });

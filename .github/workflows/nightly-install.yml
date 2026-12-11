@@ -181,7 +181,8 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
             commit=$(git rev-parse HEAD)
             require_tag_commit "$GITHUB_REF" "$commit"
-            download_main_image_manifest "$commit" "$work"
+            resolved_commit=$(download_nightly_image_manifest "$commit" "$work")
+            test "$resolved_commit" = "$commit"
           else
             if [[ -n "$DISPATCH_COMMIT" ]]; then
               commit=$(download_nightly_image_manifest "$DISPATCH_COMMIT" "$work")
@@ -190,6 +191,9 @@ jobs:
             fi
             git checkout --detach "$commit"
           fi
+          checkout=$(git rev-parse HEAD)
+          test "$checkout" = "$commit"
+          printf 'Installer checkout: ref=%s commit=%s\n' "$GITHUB_REF" "$checkout"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -225,7 +229,16 @@ jobs:
           MAIN_SHA: ${{ steps.publication.outputs.commit }}
           TRUSTED_ROOT: ${{ steps.trust.outputs.root }}
           DOCKER_CONFIG: *fixture-docker-config
-        run: bash scripts/release/installer-nightly.sh
+        run: |
+          work="$RUNNER_TEMP/wasalx-nightly"
+          checksum=$(sha256sum "$work/images-manifest.json")
+          binding=$(sha256sum "$work/images-manifest-attempt.json")
+          receipt=$(jq -ce --arg commit "$(git rev-parse HEAD)" --arg hash "sha256:${checksum%% *}" \
+            --arg binding "sha256:${binding%% *}" \
+            'select(.commit == $commit and .manifestSha256 == $hash and .receiptSha256 == $binding)' \
+            "$work/nightly-publication.json")
+          bash scripts/release/installer-nightly.sh
+          printf 'Installer rehearsed publication: %s\n' "$receipt"
       - name: Rehearse fresh held services in an isolated DEV project
         timeout-minutes: 15
         env:

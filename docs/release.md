@@ -27,8 +27,11 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
    repository each have zero open high or critical CodeQL and Dependabot alerts.
    In full Tier 3 CI, `code-scanning-gate` runs after CodeQL and blocks on any
    open platform alert with high or critical security severity or error rule
-   severity. The gate also requires successful `ci-gate` and `code-scanning-gate`
-   jobs in the same scheduled or full manual Tier 3 attempt on add-on `main`.
+   severity on the analyzed ref. It requires every CodeQL language to report
+   analyses for the qualification SHA, and the ref and analysis IDs to stay
+   stable during the alert read. The gate also requires successful `ci-gate`
+   and `code-scanning-gate` jobs in the same scheduled or full manual Tier 3
+   attempt on add-on `main`.
    That run's SHA must be the pinned add-on commit or a descendant, and it must
    still be on the add-on repository's canonical `main` history. The gate reads
    one page of successful runs per event and checks up to the ten newest
@@ -104,6 +107,12 @@ search finds no eligible publication, the rehearsal fails and reports `BLOCKED`.
 The installer checks out the selected SHA and uses that commit's images.
 Manual runs with a commit input require the complete publication for that exact
 main SHA. RC tag runs require the publication for the commit the tag resolves to.
+All three paths log the checked-out SHA and the publication's run, attempt,
+immutable artifact ID, manifest and attempt receipt hashes, and image digest
+set hash. The successful full installation logs the same receipt after
+verifying the manifest it used.
+See the [recovery checks](../DELIVERY.md#verify-recovery) to compare the receipt
+with the downloaded artifact.
 
 A failed pull verification or rehearsal logs the failing command, exit code,
 and a redacted reason. The diagnostics artifact keeps phase timings and

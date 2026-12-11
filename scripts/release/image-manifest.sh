@@ -111,9 +111,52 @@ read_paginated_github_api() {
   read_github_api --paginate --slurp "$1"
 }
 
+codeql_analysis_ids() {
+  local endpoint=$1 ref=$2 commit=$3 response
+  response=$(timeout --kill-after=1s 10s gh api "$endpoint") || return
+  jq -ces --arg ref "$ref" --arg commit "$commit" '
+    ["actions", "java-kotlin", "javascript-typescript", "python", "ruby"] as $languages
+    | if length != 1 or (.[0] | type != "array" or length > 100 or any(.[]; type != "object")) then
+        error("Invalid CodeQL analyses")
+      else .[0] end
+    | map(select(.analysis_key == ".github/workflows/ci.yml:analyze")) as $rows
+    | [$languages[] as $language
+      | (first($rows[] | select(.category == ("/language:" + $language))) // error("Missing CodeQL category"))
+      | if .ref == $ref and .commit_sha == $commit and .error == "" and .tool.name == "CodeQL"
+          and (.id | type == "number" and . > 0 and . == floor)
+        then .id else error("CodeQL analysis does not match the qualification commit") end]
+  ' <<< "$response" 2>/dev/null
+}
+
+require_code_scanning_ref() {
+  local endpoint=$1 ref=$2 commit=$3 response
+  response=$(timeout --kill-after=1s 10s gh api "$endpoint") || return
+  jq -e --arg ref "$ref" --arg commit "$commit" \
+    '.ref == $ref and .object.sha == $commit' <<< "$response" >/dev/null
+}
+
 require_clean_code_scanning() {
   local endpoint="repos/$GITHUB_REPOSITORY/code-scanning/alerts?state=open&per_page=100"
+  local ref=${1-} commit=${2-} encoded ref_endpoint analyses_endpoint before after
   local response blockers count
+  if (( $# != 0 )); then
+    # The alert API filters by ref. Bind that view to the SHA before and after reading it.
+    if [[ $# != 2 || "$ref" != refs/heads/* || ! "$commit" =~ ^[a-f0-9]{40}$ ]] ||
+      ! git check-ref-format "$ref"; then
+      echo '::error::Code scanning requires a branch ref and full commit SHA' >&2
+      return 1
+    fi
+    encoded=$(jq -nr --arg ref "$ref" '$ref | @uri') || return
+    ref_endpoint=$(jq -nr --arg ref "${ref#refs/}" '$ref | split("/") | map(@uri) | join("/")') || return
+    ref_endpoint="repos/$GITHUB_REPOSITORY/git/ref/$ref_endpoint"
+    analyses_endpoint="repos/$GITHUB_REPOSITORY/code-scanning/analyses?ref=$encoded&tool_name=CodeQL&per_page=100"
+    endpoint+="&ref=$encoded"
+    if ! require_code_scanning_ref "$ref_endpoint" "$ref" "$commit" ||
+      ! before=$(codeql_analysis_ids "$analyses_endpoint" "$ref" "$commit"); then
+      echo '::error::CodeQL evidence is unavailable, incomplete, or superseded on the qualification ref' >&2
+      return 1
+    fi
+  fi
   response=$(read_paginated_github_api "$endpoint") || {
     echo '::error::Could not read open code-scanning alerts' >&2
     return 1
@@ -141,6 +184,14 @@ require_clean_code_scanning() {
   if ((count > 0)); then
     jq -c '.[]' <<<"$blockers"
     return 1
+  fi
+  if [[ -n "$ref" ]]; then
+    if ! after=$(codeql_analysis_ids "$analyses_endpoint" "$ref" "$commit") ||
+      [[ "$before" != "$after" ]] || ! require_code_scanning_ref "$ref_endpoint" "$ref" "$commit"; then
+      echo '::error::CodeQL evidence or qualification ref changed during the alert check' >&2
+      return 1
+    fi
+    printf 'CodeQL alerts checked on %s at %s, analysis IDs %s\n' "$ref" "$commit" "$before"
   fi
 }
 
@@ -309,8 +360,59 @@ download_main_image_manifest() {
   gh run download "$run" --repo "$GITHUB_REPOSITORY" --name images-manifest --dir "$directory"
 }
 
+download_nightly_publication_artifact() (
+  local directory=$2 endpoint="repos/$GITHUB_REPOSITORY/actions/artifacts/$1/zip"
+  local member
+  archive=$(mktemp "$directory/images-manifest.XXXXXX") || return
+  trap 'rm -f -- "$archive"' EXIT
+  gh api "$endpoint" > "$archive" || return
+  for member in images-manifest.json images-manifest-attempt.json; do
+    unzip -p "$archive" "$member" > "$directory/$member" || return
+  done
+)
+
+record_nightly_publication() {
+  local commit=$1 run=$2 artifact=$3 directory=$4 attempt hash digests binding_hash source jobs receipt
+  local manifest="$directory/images-manifest.json"
+  local binding="$directory/images-manifest-attempt.json"
+  hash=$(sha256sum "$manifest") || return
+  hash="sha256:${hash%% *}"
+  digests=$(jq -ecS '
+    .images | map_values(.digest | select(type == "string" and test("\\Asha256:[0-9a-f]{64}\\z"))) as $digests
+    | if ($digests | length) == length and length > 0 then $digests
+      else error("Invalid nightly image digest set") end
+  ' "$manifest") || return
+  digests=$(sha256sum <<< "$digests") || return
+  digests="sha256:${digests%% *}"
+  attempt=$(jq -ers --arg run "$run" --arg hash "$hash" '
+    select(length == 1) | .[0] | select(.runId == $run and .manifestSha256 == $hash)
+    | .runAttempt | strings | select(test("\\A[1-9][0-9]*\\z"))
+  ' "$binding") || {
+    echo '::error::Nightly publication attempt or manifest digest does not match' >&2
+    return 1
+  }
+  binding_hash=$(sha256sum "$binding") || return
+  local endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt"
+  source=$(gh api "$endpoint") || return
+  jq -e --arg repo "$GITHUB_REPOSITORY" --arg commit "$commit" --argjson run "$run" --argjson attempt "$attempt" '
+    .id == $run and .run_attempt == $attempt and .path == ".github/workflows/ci.yml" and
+    .head_repository.full_name == $repo and .head_sha == $commit and .head_branch == "main" and
+    .event == "push" and .status == "completed" and .conclusion == "success"
+  ' <<< "$source" >/dev/null || return
+  jobs=$(tier3_records "$endpoint/jobs?per_page=100" jobs) || return
+  jq -e --arg commit "$commit" '
+    map(select(.name == "publish / Image digest manifest")) | length == 1 and
+    all(.[]; .head_sha == $commit and .status == "completed" and .conclusion == "success")
+  ' <<< "$jobs" >/dev/null || return
+  receipt=$(jq -cn --arg commit "$commit" --arg run "$run" --arg attempt "$attempt" --arg artifact "$artifact" \
+    --arg manifestSha256 "$hash" --arg imageDigestsSha256 "$digests" --arg receiptSha256 "sha256:${binding_hash%% *}" \
+    '{$commit, $run, $attempt, $artifact, $manifestSha256, $imageDigestsSha256, $receiptSha256}') || return
+  printf '%s\n' "$receipt" > "$directory/nightly-publication.json" || return
+  printf 'Installer publication: %s\n' "$receipt" >&2
+}
+
 download_nightly_image_manifest() {
-  local base=$1 directory=$2 mode=${3:-exact} candidates commit committed_at run jobs artifacts tree catalog complete reason summary
+  local base=$1 directory=$2 mode=${3:-exact} candidates commit committed_at run jobs artifact tree catalog complete reason summary
   local now cutoff examined=0
   local -r max_age_hours=24 max_commits=50
   local manifest="$directory/images-manifest.json"
@@ -347,16 +449,19 @@ download_nightly_image_manifest() {
       continue
     fi
     [[ "$jobs" == 1 ]] || return 1
-    artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=images-manifest" \
-      --jq '[.artifacts[] | select(.expired == false)] | length') || return
-    if [[ "$artifacts" == 0 ]]; then
+    artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?name=images-manifest" | jq -er '
+      if (.artifacts | type) != "array" or .total_count != (.artifacts | length) then error("Invalid manifest artifact list")
+      else [.artifacts[] | select(.expired == false)] end
+      | if length == 0 then "" elif length == 1 and .[0].name == "images-manifest" and
+          (.[0].id | type == "number" and . > 0 and . == floor) then .[0].id
+        else error("Expected one immutable manifest artifact") end
+    ') || return
+    if [[ -z "$artifact" ]]; then
       reason='no available images-manifest artifact'
       echo "Nightly publication unavailable for $commit ($reason)" >&2
       continue
     fi
-    [[ "$artifacts" == 1 ]] || return 1
-
-    gh run download "$run" --repo "$GITHUB_REPOSITORY" --name images-manifest --dir "$directory" >&2 || return
+    download_nightly_publication_artifact "$artifact" "$directory" >&2 || return
     tree=$(git rev-parse "$commit^{tree}") || return
     catalog=$(git show "$commit:scripts/release/product-images.json") || return
     complete=$(jq -ers --arg commit "$commit" --arg tree "$tree" --arg repo "$GITHUB_REPOSITORY" \
@@ -375,6 +480,8 @@ download_nightly_image_manifest() {
       rm -f -- "$directory/images-manifest-attempt.json" "$directory/dev-compose.json" || return
       continue
     fi
+
+    record_nightly_publication "$commit" "$run" "$artifact" "$directory" || return
 
     if [[ "$mode" == latest ]]; then
       summary="Selected main publication $commit (run $run), skipped $((examined - 1)) newer commits."

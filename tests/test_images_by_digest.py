@@ -280,7 +280,9 @@ class Tier3PromotionTests(unittest.TestCase):
              "tool": {"name": "CodeQL"}}
             for ident, category in enumerate(categories, 1)
         ]
-        ref_at = lambda commit: self.reply({"ref": ref, "object": {"sha": commit}})
+        def ref_at(commit):
+            return self.reply({"ref": ref, "object": {"sha": commit}})
+
         baseline = {
             ref_endpoint: ref_at(self.commit) * 2,
             analysis_endpoint: self.reply(evidence) * 2,
