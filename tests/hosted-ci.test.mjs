@@ -218,6 +218,7 @@ test("Each hosted workflow run fits below the runner pool", async t => {
 
 test("CI branch dispatch supersedes only the exact ref", async t => {
   const workflow = parse(await read(".github/workflows/" + branchDispatchWorkflow));
+  assert.deepEqual(workflow.on, { workflow_dispatch: null });
   const { qualify, "dispatch-ref": probe } = workflow.jobs;
   assert.equal(qualify.uses, "./.github/workflows/ci.yml", "Branch CI must call the suite directly");
   assert.deepEqual(qualify.concurrency, {
@@ -230,6 +231,7 @@ test("CI branch dispatch supersedes only the exact ref", async t => {
   const dir = await mkdtemp(join(tmpdir(), "ci-dispatch-ref-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const output = join(dir, "output").replaceAll("\\", "/");
+  const keys = new Map();
   for (const ref of ["refs/heads/Main", "refs/heads/topic/QA", "refs/heads/topic/qa", "refs/heads/main", "refs/tags/main"]) {
     await writeFile(output, "");
     const result = runWorkflowScript(probe.steps[0].run, { GITHUB_REF: ref, GITHUB_OUTPUT: output });
@@ -237,12 +239,21 @@ test("CI branch dispatch supersedes only the exact ref", async t => {
     const accepted = ref.startsWith("refs/heads/") && ref !== "refs/heads/main";
     assert.equal(result.status, accepted ? 0 : 1, result.stderr);
     const hash = createHash("sha256").update(ref).digest("hex");
-    assert.equal(await readFile(output, "utf8"), accepted ? "key=" + hash + "\n" : "");
+    const actual = await readFile(output, "utf8");
+    assert.equal(actual, accepted ? "key=" + hash + "\n" : "");
+    if (accepted) keys.set(ref, actual.trim().slice("key=".length));
   }
-  assert.notEqual(
-    createHash("sha256").update("refs/heads/topic/QA").digest("hex"),
-    createHash("sha256").update("refs/heads/topic/qa").digest("hex"),
-  );
+  function assertDifferentGroups(groupKey, first, second) {
+    assert.notEqual(groupKey(first).toLowerCase(), groupKey(second).toLowerCase(),
+      "Case-distinct refs must keep separate GitHub concurrency groups");
+  }
+  const upper = "refs/heads/topic/QA";
+  const lower = "refs/heads/topic/qa";
+  assert.throws(() => assertDifferentGroups(ref => ref, upper, lower), failure => {
+    t.diagnostic(failure.message);
+    return /Case-distinct refs must keep separate/u.test(failure.message);
+  });
+  assertDifferentGroups(ref => keys.get(ref), upper, lower);
 });
 
 test("GitHub Actions workflow display names are unique", async () => {

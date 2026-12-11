@@ -2,10 +2,6 @@ name: Zammad compatibility
 
 on:
   workflow_call:
-    inputs:
-      branch_dispatch:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -20,7 +16,6 @@ concurrency:
 
 jobs:
   compatibility:
-    if: ${{ !cancelled() }}
     permissions: {contents: read, packages: read}
     name: Zammad compatibility (${{ matrix.part }})
     strategy:
@@ -29,9 +24,7 @@ jobs:
       matrix:
         part: [browser, native]
     concurrency:
-      group: >-
-        ${{ inputs.branch_dispatch &&
-        format('wasalx-pr-app-{0}', fromJSON('[18,19]')[strategy.job-index]) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: ${{ format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: &compatibility-timeout 39
@@ -108,11 +101,8 @@ jobs:
           retention-days: 7
 
   source-checks:
-    if: ${{ !cancelled() }}
     concurrency:
-      group: >-
-        ${{ inputs.branch_dispatch &&
-        'wasalx-pr-app-18' || format('non-pr-zammad-source-checks-{0}', github.run_id) }}
+      group: ${{ format('non-pr-zammad-source-checks-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -141,9 +131,7 @@ jobs:
       matrix:
         part: [upgrade]
     concurrency:
-      group: >-
-        ${{ inputs.branch_dispatch &&
-        'wasalx-pr-app-18' || format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: ${{ format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: *compatibility-timeout

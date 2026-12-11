@@ -9,10 +9,6 @@ on:
       - tests/ci-clamav-runtime.py
       - .github/workflows/clamav-runtime.yml
   workflow_call:
-    inputs:
-      branch_dispatch:
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -23,11 +19,8 @@ concurrency:
 
 jobs:
   clamav-runtime:
-    if: ${{ !cancelled() }}
     concurrency:
-      group: >-
-        ${{ (github.event_name == 'pull_request' || inputs.branch_dispatch) &&
-        'wasalx-pr-clamav' || format('non-pr-clamav-{0}', github.run_id) }}
+      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-clamav' || format('non-pr-clamav-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3

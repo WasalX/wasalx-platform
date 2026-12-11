@@ -22,9 +22,6 @@ env:
 jobs:
   select-comparison:
     if: ${{ github.event.action != 'closed' }}
-    concurrency: &comparison-pool
-      group: wasalx-pr-typescript-comparison
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     env:
@@ -58,7 +55,9 @@ jobs:
     # !cancelled() also runs after a skipped selection, so closed events opt out here too.
     if: ${{ !cancelled() && github.event.action != 'closed' && needs.select-comparison.outputs.needed != 'false' }}
     name: TypeScript comparison
-    concurrency: *comparison-pool
+    concurrency:
+      group: wasalx-pr-typescript-comparison
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 9
     env:
@@ -68,8 +67,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: candidate
-          # The unit guard replays the workflows from the merge commit's first parent.
-          fetch-depth: 2
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

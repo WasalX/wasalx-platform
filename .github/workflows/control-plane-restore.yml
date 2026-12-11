@@ -23,9 +23,6 @@ concurrency:
 
 jobs:
   rehearse:
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-10' || format('non-pr-control-plane-restore-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
