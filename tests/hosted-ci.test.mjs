@@ -3434,8 +3434,12 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     afterLines,
     { filename = "package.json", blobResponse = {}, fileOverride = {} } = {},
   ) => {
+    const mergeBase = "3".repeat(40);
+    const mergeBaseTree = "4".repeat(40);
     const hunkLines = [...beforeLines.map(line => "-" + line), ...afterLines.map(line => "+" + line)];
-    const source = afterLines.join("\n") + "\n";
+    const manifestBlob = (sha, lines) => ({
+      sha, encoding: "base64", content: Buffer.from(lines.join("\n") + "\n").toString("base64"),
+    });
     return {
       files: [{
         filename,
@@ -3447,9 +3451,13 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         ...fileOverride,
       }],
       override: {
-        [origin + "/git/blobs/" + blob]: {
-          sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64"), ...blobResponse,
-        },
+        [origin + "/compare/" + base + "..." + head + "?per_page=1"]: { merge_base_commit: { sha: mergeBase } },
+        [origin + "/git/commits/" + mergeBase]: { sha: mergeBase, tree: { sha: mergeBaseTree } },
+        [origin + "/git/trees/" + mergeBaseTree + "?recursive=1"]: tree(mergeBaseTree, [
+          { ...file(otherBlob), path: filename },
+        ]),
+        [origin + "/git/blobs/" + otherBlob]: manifestBlob(otherBlob, beforeLines),
+        [origin + "/git/blobs/" + blob]: { ...manifestBlob(blob, afterLines), ...blobResponse },
       },
     };
   };
@@ -3476,11 +3484,18 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const manifestLines = value => JSON.stringify(value, null, 2).split("\n");
   const baseManifestLines = manifestLines(baseManifest);
   const serviceManifestLines = manifestLines(serviceManifest);
+  const crlfConfigLines = baseManifestLines.map(line =>
+    line === '  "config": {' ? line + "\r" : line);
+  const bumpReact = lines => lines.map(line => line.replace('"react": "19.3.1"', '"react": "19.3.2"'));
+  const crlfRemoval = manifestChange(crlfConfigLines, bumpReact(baseManifestLines));
+  const [crlfRemovalFile] = crlfRemoval.files;
+  const normalizedRemovalPatch = crlfRemovalFile.patch.replaceAll("\r\n", "\n");
 
   for (const [name, input] of [
     ["dependencies bump", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest, dependencies: { react: "19.3.2" },
     }))],
+    ["dependencies bump with unchanged CRLF in a config value", manifestChange(crlfConfigLines, bumpReact(crlfConfigLines))],
     ["devDependencies bump", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest, devDependencies: { eslint: "9.39.5" },
     }))],
@@ -3539,6 +3554,20 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["escaped config key", manifestChange(
       baseManifestLines,
       baseManifestLines.map(line => line.replace('"config":', String.raw`"co\u006efig":`)),
+    )],
+    ["LF to CRLF inside a config value", manifestChange(baseManifestLines, crlfConfigLines)],
+    ["CRLF to LF inside a config value with a dependency bump", crlfRemoval],
+    ["CRLF removal hidden by a normalized patch with a dependency bump", {
+      ...crlfRemoval,
+      files: [{ ...crlfRemovalFile, patch: normalizedRemovalPatch }],
+    }],
+    ["bare CR inside a config value", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"offset": 0', '"offset":\r0')),
+    )],
+    ["tab indentation inside a config value", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('    "offset":', '\t"offset":')),
     )],
     ["reordered exports keys", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest,

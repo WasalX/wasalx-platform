@@ -61,7 +61,6 @@ PATCH_HUNK = re.compile(
 )
 COUNT = re.compile(r"\d(?:_?\d)*")
 PACKAGE_MANIFEST = "package.json"
-JSON_WHITESPACE = re.compile(r"[ \t\n\r]*")
 PACKAGE_STRING_DEPENDENCY_FIELDS = frozenset(
     {
         "dependencies",
@@ -524,26 +523,26 @@ def parse_unique_json_object(source):
     return parsed
 
 
-def package_manifest_sections(source):
-    manifest = parse_unique_json_object(source)
-    decoder = json.JSONDecoder()
-    non_dependencies = []
-    dependencies = {}
-    separator = JSON_WHITESPACE.match(source).end()
-    # Walk the validated object for spans. Decoded values can lose source spelling.
-    for field, value in manifest.items():
-        start = JSON_WHITESPACE.match(source, separator + 1).end()
-        _, key_end = decoder.raw_decode(source, start)
-        colon = JSON_WHITESPACE.match(source, key_end).end()
-        value_start = JSON_WHITESPACE.match(source, colon + 1).end()
-        _, value_end = decoder.raw_decode(source, value_start)
-        member = source[start:value_end]
-        separator = JSON_WHITESPACE.match(source, value_end).end()
-        if field in PACKAGE_DEPENDENCY_FIELDS:
-            dependencies[field] = (member, value)
-        else:
-            non_dependencies.append(member)
-    return non_dependencies, dependencies
+def exact_json_value(value):
+    if isinstance(value, dict):
+        return (
+            "object",
+            tuple((key, exact_json_value(item)) for key, item in value.items()),
+        )
+    if isinstance(value, list):
+        return ("array", tuple(exact_json_value(item) for item in value))
+    if isinstance(value, float):
+        # Preserve float distinct from int/bool and distinguish 0.0 from -0.0.
+        return ("float", repr(value))
+    return (type(value).__name__, value)
+
+
+def non_dependency_manifest_signature(manifest):
+    return tuple(
+        (key, exact_json_value(value))
+        for key, value in manifest.items()
+        if key not in PACKAGE_DEPENDENCY_FIELDS
+    )
 
 
 def valid_dependency_section(field, value):
@@ -581,16 +580,22 @@ def package_manifest_requires_review(repo, file):
         return True
     before_text, after_text = reconstructed
     try:
-        before_fields, before_dependencies = package_manifest_sections(before_text)
-        after_fields, after_dependencies = package_manifest_sections(after_text)
+        before = parse_unique_json_object(before_text)
+        after = parse_unique_json_object(after_text)
     except ValueError:
         return True
-    if before_fields != after_fields:
+    if non_dependency_manifest_signature(before) != non_dependency_manifest_signature(
+        after
+    ):
         return True
     return any(
-        (field not in before_dependencies or before_dependencies[field][0] != member)
-        and not valid_dependency_section(field, value)
-        for field, (member, value) in after_dependencies.items()
+        field in after
+        and (
+            field not in before
+            or exact_json_value(before[field]) != exact_json_value(after[field])
+        )
+        and not valid_dependency_section(field, after[field])
+        for field in PACKAGE_DEPENDENCY_FIELDS
     )
 
 
