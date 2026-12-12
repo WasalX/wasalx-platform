@@ -159,7 +159,10 @@ case "$1 $2" in
             ;;
           'repos/fixture/deploy-record/deployments/'*/statuses)
             id=$(basename "$(dirname "$4")")
-            if [[ "$id" == 42 && -v FAIL_CURRENT_STATUS ]]; then exit 1; fi
+            if [[ "$id" == 42 && -v FAIL_CURRENT_STATUS ]]; then
+              cat >/dev/null
+              exit 1
+            fi
             tee "status-$id.json" >> "status-history-$id.jsonl"
             if jq -e '.state == "success" and .auto_inactive' "status-$id.json" >/dev/null; then
               for previous in status-*.json; do
@@ -372,6 +375,48 @@ esac
             }
           }
           if (receipt.result === "ROLLED_BACK") {
+            const legacyImages = ["zammad", "zammad-nginx"].map(name => `ghcr.io/wasalx/${name}@${digest}`);
+            const canonicalImages = [...legacyImages].sort();
+            const withImages = images => spawnSync(bash, args, {
+              ...runOptions, env: { ...runOptions.env, DEV_RECEIPT: JSON.stringify({ ...receipt, images }) },
+            });
+            await scenario.test("replays legacy image reference order without writes", async () => {
+              const legacy = { ...original, payload: { ...original.payload, images: legacyImages } };
+              const history = JSON.stringify(legacy) + "\n";
+              const status = JSON.stringify(originalStatus);
+              try {
+                await Promise.all([writeFile(deployments, history), writeFile(ghCalls, ""), writeFile(firstStatus, status)]);
+                const replay = withImages(canonicalImages);
+                assert.ifError(replay.error);
+                assert.equal(replay.status, 0, replay.stderr);
+                for (const differentImages of [
+                  [canonicalImages[0], canonicalImages[1].replace(/a{64}$/u, "b".repeat(64))],
+                  [canonicalImages[0], canonicalImages[0], canonicalImages[1]],
+                ]) {
+                  const conflict = withImages(differentImages);
+                  assert.ifError(conflict.error);
+                  assert.ok(conflict.status > 0, conflict.stderr);
+                  assert.match(conflict.stderr, /conflicting dev deployment receipt/u);
+                }
+                assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+                assert.equal(await readFile(deployments, "utf8"), history);
+                assert.equal(await readFile(firstStatus, "utf8"), status);
+              } finally {
+                await writeFile(deployments, JSON.stringify(original) + "\n");
+              }
+            });
+            await scenario.test("stores new receipts in complete image reference order", async () => {
+              try {
+                await Promise.all([writeFile(deployments, ""), writeFile(firstStatus, "")]);
+                const fresh = withImages(legacyImages);
+                assert.ifError(fresh.error);
+                assert.equal(fresh.status, 0, fresh.stderr);
+                const stored = JSON.parse(await readFile(deployments, "utf8"));
+                assert.deepEqual(stored.payload.images, canonicalImages);
+              } finally {
+                await Promise.all([writeFile(deployments, JSON.stringify(original) + "\n"), writeFile(firstStatus, JSON.stringify(originalStatus))]);
+              }
+            });
             await scenario.test("records a later DEPLOYED result for the same CI attempt", async () => {
               const laterOptions = {
                 ...runOptions,
@@ -423,6 +468,7 @@ esac
                   assert.ifError(failed.error);
                   assert.ok(failed.status > 0, failed.stderr);
                   assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "inactive");
+                  assert.equal(await readFile(secondStatus, "utf8"), "");
                 }
                 const next = markCurrent(newerOptions);
                 assert.ifError(next.error);
