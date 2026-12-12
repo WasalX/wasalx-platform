@@ -1790,13 +1790,13 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
 });
 
-function simultaneousMatrixLegs(strategy, job) {
+function simultaneousMatrixLegs(strategy, job, context) {
   if (!strategy) return 1;
   const limit = strategy["max-parallel"];
   let maxParallel = limit;
   if (typeof limit === "string") {
     assert.match(limit, /^\$\{\{ (?:github\.event_name == '[a-z_]+' && [1-9]\d* \|\| )+[1-9]\d* \}\}$/u, job);
-    maxParallel = Math.max(...limit.match(/\d+/gu).map(Number));
+    maxParallel = expressionValue(limit, context) ?? Math.max(...limit.match(/\d+/gu).map(Number));
   }
   assert(limit === undefined || (Number.isSafeInteger(maxParallel) && maxParallel > 0), job + " needs a positive matrix cap");
   const { matrix } = strategy;
@@ -1811,21 +1811,63 @@ function simultaneousMatrixLegs(strategy, job) {
   assert(axes.every(([, values]) => Array.isArray(values)), job + " needs an inspectable matrix");
   // Include rows can add legs. Exclusions can only reduce the bound.
   const legs = (axes.length ? axes.reduce((count, [, values]) => count * values.length, 1) : 0) + (matrix.include?.length ?? 0);
-  return maxParallel ? Math.min(legs, maxParallel) : legs;
+  const bound = maxParallel ? Math.min(legs, maxParallel) : legs;
+  assert(Number.isSafeInteger(bound) && bound > 0, job + " needs a positive matrix bound");
+  return bound;
 }
 
-function runnerBound(workflows, file, callers = []) {
+// At any instant the active jobs are pairwise unordered by needs. Count the
+// maximum weight of such a set, treating each reusable call as its own peak.
+function maximumOverlap(jobs, ancestors) {
+  const overlaps = (first, second) => !ancestors.get(first.id).has(second.id) && !ancestors.get(second.id).has(first.id);
+  const peak = ([first, ...rest]) => {
+    if (!first) return 0;
+    const concurrent = rest.filter(second => overlaps(first, second));
+    const withFirst = first.runners + peak(concurrent);
+    return concurrent.length === rest.length ? withFirst : Math.max(withFirst, peak(rest));
+  };
+  return peak(jobs);
+}
+
+function runnerBound(workflows, file, context, callers = []) {
   assert(!callers.includes(file), "Recursive reusable workflow call: " + file);
   const workflow = workflows.get(file);
-  assert(workflow, "Workflow cannot be inspected: " + file);
-  return Object.entries(workflow.jobs).reduce((total, [id, job]) => {
+  assert(workflow?.jobs, "Workflow cannot be inspected: " + file);
+  const dependencies = new Map(Object.entries(workflow.jobs).map(([id, job]) => [id, [job.needs ?? []].flat()]));
+  const jobs = Object.entries(workflow.jobs).flatMap(([id, job]) => {
     const name = file + ":" + id;
-    const legs = simultaneousMatrixLegs(job.strategy, name);
-    if (job["runs-on"]) return total + legs;
+    // Unknown guards can run, including after upstream failure or cancellation.
+    if (context && conditionResult(job.if, context) === false) return [];
+    const legs = simultaneousMatrixLegs(job.strategy, name, context);
+    if (job["runs-on"]) return [{ id, runners: legs }];
     const called = job.uses?.match(/^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u)?.[1];
     assert(called, name + " needs a local, inspectable reusable workflow");
-    return total + legs * runnerBound(workflows, called, [...callers, file]);
-  }, 0);
+    // A callee inherits the caller's event. Its input values are conservatively
+    // unknown, since they belong to the call and may vary by matrix leg.
+    const event = context && Object.fromEntries(Object.entries(context).filter(([key]) => !key.startsWith("inputs.")));
+    return [{ id, runners: legs * runnerBound(workflows, called, event, [...callers, file]) }];
+  });
+  const reachable = new Set(jobs.map(job => job.id));
+  const ancestors = new Map();
+  const upstream = (id, path = []) => {
+    assert(dependencies.has(id), file + " needs unknown job " + id);
+    assert(!path.includes(id), file + " has cyclic needs at " + id);
+    if (!ancestors.has(id)) {
+      const result = new Set();
+      for (const need of dependencies.get(id)) {
+        const parents = upstream(need, [...path, id]);
+        result.add(need);
+        // Do not assume that an unreachable job provides a transitive barrier.
+        if (reachable.has(need)) for (const parent of parents) result.add(parent);
+      }
+      ancestors.set(id, result);
+    }
+    return ancestors.get(id);
+  };
+  for (const id of dependencies.keys()) upstream(id);
+  // Keep the old whole-pool check conservative even without an event context.
+  if (!context) return jobs.reduce((total, job) => total + job.runners, 0);
+  return maximumOverlap(jobs, ancestors);
 }
 
 function assertRunnerPool(workflows, file, pool) {
@@ -1910,8 +1952,26 @@ test("Runner bounds include nested calls and jobs that run after failed dependen
   assert.equal(runnerBound(workflows, "root.yml", context), 7);
   workflows.get("nested.yml").jobs.extra = runner;
   assert.equal(runnerBound(workflows, "root.yml", context), 9);
+  const { jobs } = workflows.get("root.yml");
+  jobs.report.strategy.matrix.shard = Array.from({ length: 10 }, (_, index) => index + 1);
+  assert.equal(runnerBound(workflows, "root.yml", context), 11);
+  jobs.report.if = "failure() || cancelled()";
+  assert.equal(runnerBound(workflows, "root.yml", context), 11);
+  jobs.independent.if = "vars.RUN_CHECK == 'true'";
+  assert.equal(runnerBound(workflows, "root.yml", context), 11);
   delete shards.strategy["max-parallel"];
   assert.throws(() => runnerBound(workflows, "root.yml", context), /needs a max-parallel cap for a dynamic matrix/u);
+});
+
+test("Runner bounds reject uninspectable workflow calls and cyclic dependencies", () => {
+  const runner = { "runs-on": "ubuntu-24.04" };
+  const jobs = { first: { ...runner, needs: "second" }, second: runner };
+  const workflows = new Map([["root.yml", { jobs }]]);
+  const context = eventContext("workflow_dispatch");
+  jobs.second = { uses: "./.github/workflows/missing.yml" };
+  assert.throws(() => runnerBound(workflows, "root.yml", context), /Workflow cannot be inspected: missing.yml/u);
+  jobs.second = { ...runner, needs: "first" };
+  assert.throws(() => runnerBound(workflows, "root.yml", context), /has cyclic needs/u);
 });
 
 test("CI dispatch uses a single entry point without a ref probe", async () => {
