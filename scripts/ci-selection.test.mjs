@@ -404,9 +404,12 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     assert(lanes.includes("portal-http"), lanes.join(", "));
   const devInstall = (lanes) =>
     assert(lanes.includes("dev-install"), lanes.join(", "));
+  const zammad = (lanes) => assert(lanes.includes("zammad"), lanes.join(", "));
   const noPortalHttp = (lanes) =>
     assert(!lanes.includes("portal-http"), lanes.join(", "));
   const cases = [
+    ["tests/native-close-rails-scenario.rb", zammad],
+    ["release/installer-images.json", zammad],
     ["tests/e2e/team-actions.fixture.ts", onlyApplication],
     [
       "app/api/team/route.ts",

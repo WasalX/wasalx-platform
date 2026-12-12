@@ -198,7 +198,7 @@ test("database browsers share only their owned offline namespace and CI socket",
 
 
 // Real Bash/Node signals, with an isolated fake daemon: no Docker socket is used.
-async function lifecycle(t, mode, signal) {
+async function lifecycle(t, mode, signal, census = "") {
   const root = mkdtempSync(join(tmpdir(), "wasalx-browser-lifecycle-"));
   const statePath = join(root, "state.json");
   const actionsPath = join(root, "actions.jsonl");
@@ -250,7 +250,7 @@ if (args[0] === "create") {
   const watcher = watch(dirname(path), () => { if (!read().own?.running) { watcher.close(); process.exit(0); } });
   if (starting) process.stderr.write("START IN FLIGHT\\n");
   else if (mode === "zammad-startup") process.stderr.write("WAITING FOR ENDPOINT\\n");
-  else if (mode === "zammad-connected") process.stdout.write("ws://127.0.0.1:12345/fixture\\n");
+  else if (mode === "zammad-connected" || mode.startsWith("zammad-census-")) process.stdout.write("ws://127.0.0.1:12345/fixture\\n");
   else process.stdout.write("RUNNING\\n");
 } else if (args[0] === "inspect") {
   assert.equal(args.at(-1), id);
@@ -290,6 +290,7 @@ if (args[0] === "create") {
   const entry = join(root, "entry.mjs");
   writeFileSync(entry, zammad ? `import assert from "node:assert/strict";
 import { once } from "node:events";
+import { readFileSync } from "node:fs";
 import { launchPinnedZammadChromium } from ${JSON.stringify(new URL("../scripts/release/zammad-browser-runtime.mjs", import.meta.url).href)};
 process.env.WASALX_CI_PLAYWRIGHT_IMAGE = ${JSON.stringify(PLAYWRIGHT_MIRROR)};
 const cancelled = Promise.race(["SIGINT", "SIGTERM"].map(signal => once(process, signal).then(() => signal)));
@@ -299,7 +300,9 @@ try {
     assert.equal(url, "ws://127.0.0.1:12345/fixture");
     return { close: async () => {} };
   });
-  process.stdout.write("CONNECTED\\n");
+  if (process.env.BROWSER_CASE.startsWith("zammad-census-")) {
+    ${census}
+  } else process.stdout.write("CONNECTED\\n");
 } catch (error) {
   if (error.name !== "AbortError") throw error;
 }
@@ -371,6 +374,43 @@ assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
 }
 
 const native = { skip: process.platform !== "linux", timeout: 15_000 };
+for (const held of ["ps", "inspect"]) {
+  test(`SIGTERM removes the Zammad browser while Docker ${held} is pending`, native, async t => {
+    const source = readFileSync(new URL("./zammad-image-browser-compat.test.mjs", import.meta.url), "utf8");
+    const start = source.indexOf("const containerIds = ");
+    const end = source.indexOf("const actualCaps = ", start);
+    assert(start >= 0 && end > start);
+    const census = source.slice(start, end);
+    assert.doesNotMatch(census, /\b(?:docker|execFileSync|spawnSync)\(/u, "synchronous census blocks browser cancellation");
+    // Exercise the compatibility job's actual calls, holding the selected command until signal cleanup completes.
+    const result = await lifecycle(t, `zammad-census-${held}`, "SIGTERM", `
+      const directory = "fixture", project = "fixture";
+      const hold = async command => {
+        if (command !== ${JSON.stringify(held)}) return;
+        process.stdout.write("CONNECTED\\n");
+        await cancelled;
+        assert.equal(JSON.parse(readFileSync(process.env.BROWSER_STATE, "utf8")).own, null);
+      };
+      const runCompose = async (dir, name, args, timeout) => {
+        assert.deepEqual([dir, name, args, timeout], [directory, project, ["ps", "--all", "--quiet"], 120_000]);
+        await hold("ps");
+        return "fixture-id";
+      };
+      const runDocker = async (args, timeout) => {
+        assert.deepEqual([args, timeout], [["inspect", "fixture-id"], 20_000]);
+        await hold("inspect");
+        return { stdout: "[]" };
+      };
+      ${census}
+      assert.deepEqual(containers, []);
+    `);
+    assert.equal(result.code, 143, result.stderr);
+    assert.equal(result.state.own, null);
+    assert.deepEqual(result.actions.map(args => args[0]), ["create", "start", "inspect", "rm", "inspect"]);
+    assert.deepEqual(result.actions[3], ["rm", "--force", result.id]);
+  });
+}
+
 for (const [mode, signal] of [
   ["zammad-start-in-flight", "SIGTERM"],
   ["zammad-startup", "SIGINT"],
