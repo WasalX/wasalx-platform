@@ -98,12 +98,16 @@ the label mapping for Added, Fixed, Breaking & Upgrade Notes, and Security.
 
 ## Nightly installer evidence
 
-Scheduled runs and manual runs without a commit input take a bounded walk of
-`main` and select the newest commit from the last 24 hours with green push CI
-and a publication manifest with zero pending rows. The job summary records the
-selected SHA, publishing run, and number of newer commits skipped. If the
-search finds no eligible publication, the rehearsal fails and reports `BLOCKED`.
-The installer checks out the selected SHA and uses that commit's images.
+Scheduled runs and manual runs without a commit input search up to 50
+first-parent commits on `main`. They select the newest commit with green main
+push CI and an available publication manifest with zero pending rows. The
+fallback window extends 24 hours back from the main tip's commit time, so a
+fully published tip stays eligible when main is quiet. A red or incomplete
+publication can fall back to an eligible older commit within that window. The
+job summary records the selected SHA, publishing run, and number of newer
+commits skipped. If the search finds no eligible publication, the rehearsal
+fails and reports `BLOCKED`. The installer checks out the selected SHA and
+uses that commit's images.
 Manual runs with a commit input require the complete publication for that exact
 main SHA. RC tag runs require the publication for the commit the tag resolves to.
 

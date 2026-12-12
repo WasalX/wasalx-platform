@@ -1826,13 +1826,20 @@ gh() {
   const blocked = reason => `BLOCKED: Exact main publication for ${base} is unavailable (${reason}).`;
   const exact = `Exact main publication ${base} is complete (run 101).`;
   const latest = (commit, skipped) => `Selected main publication ${commit} (run 101), skipped ${skipped} newer commits.`;
-  const noRecent = "BLOCKED: No complete green main publication from the last 24 hours (searched up to 50 first-parent main commits).";
+  const noRecent = "BLOCKED: No complete green publication within 24 hours of the main tip (searched up to 50 first-parent main commits).";
+  const quietNow = now + 2 * 86_400_000;
   const cases = [
     ...["schedule", "workflow_dispatch"].flatMap(event => [
       { event, ready: base, selected: base, lookups: [base], summary: latest(base, 0) },
       { event, ready: commits[1], selected: commits[1], lookups: commits.slice(0, 2), summary: latest(commits[1], 1) },
       { event, ready: commits[4], incomplete: commits[1], expired: commits[2], noJob: commits[3],
         selected: commits[4], lookups: commits.slice(0, 5), summary: latest(commits[4], 4) },
+      { event, clock: quietNow, ready: base, selected: base, lookups: [base], summary: latest(base, 0) },
+      { event, clock: quietNow, ready: commits[4], incomplete: commits[1], expired: commits[2], noJob: commits[3],
+        selected: commits[4], lookups: commits.slice(0, 5), summary: latest(commits[4], 4),
+        reason: `Nightly publication unavailable for ${base} (no green main CI push run)` },
+      { event, clock: quietNow, ready: commits[5], incomplete: base, lookups: commits.slice(0, 5), summary: noRecent,
+        reason: `Nightly publication unavailable for ${base} (images-manifest is incomplete)` },
       { event, ready: side, lookups: commits.slice(0, 5), summary: noRecent },
       { event, ready: commits[1], lookupError: base, lookups: [base], status: 17 },
       { event, ready: commits[5], lookups: commits.slice(0, 5), summary: noRecent },
@@ -1850,7 +1857,7 @@ gh() {
   ];
   const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
   for (const { ready, selected, incomplete = "", expired = "", noJob = "", lookupError = "", invalid = false,
-    event, input = "", lookups, status = selected ? 0 : 1, reason, summary = "" } of cases) {
+    event, clock = now, input = "", lookups, status = selected ? 0 : 1, reason, summary = "" } of cases) {
     const head = event === "workflow_dispatch" ? dispatchHead : base;
     const tagPush = event === "push";
     git("checkout", "--quiet", "--detach", head);
@@ -1865,7 +1872,7 @@ gh() {
         GITHUB_EVENT_NAME: event, GITHUB_REF_TYPE: tagPush ? "tag" : "branch",
         GITHUB_REF: tagPush ? `refs/tags/${tag}`
           : event === "workflow_dispatch" ? "refs/heads/candidate" : "refs/heads/main",
-        DISPATCH_COMMIT: input, NOW: String(now / 1000),
+        DISPATCH_COMMIT: input, NOW: String(clock / 1000),
         GITHUB_OUTPUT: "publication-output", GITHUB_STEP_SUMMARY: "publication-summary", RUNNER_TEMP: ".",
       },
     });
