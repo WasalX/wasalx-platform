@@ -389,14 +389,70 @@ def declaration_key(match):
 JS_TOKEN = re.compile(
     r"(?P<ignore>\s+|//[^\r\n\u2028\u2029]*|/\*.*?\*/)"
     r"""|'(?:\\.|[^'\\\r\n])*'|"(?:\\.|[^"\\\r\n])*"|"""
-    r"[\w$]+|=>|\?\.|\+\+|--|&&|\|\||\?\?|\*\*|.",
+    r"[\w$]+|=>|\?\.|\.\.\.|\+\+|--|===|!==|==|!=|<=|>=|&&|\|\||\?\?|\*\*|.",
     re.DOTALL,
 )
 JS_TEMPLATE = re.compile(r"\\.|`|\$\{", re.DOTALL)
 JS_REGEX = re.compile(r"/(?:\\.|[^/\\[\r\n]|\[(?:\\.|[^\]\\\r\n])*\])+/[a-z]*")
 JS_PAIRS = {"(": ")", "[": "]", "{": "}"}
-REGEX_PREFIX = {"(", "[", "{", ",", ":", "=", "=>", "!", "?", "return"}
+REGEX_PREFIX = {
+    "(",
+    "[",
+    "{",
+    ",",
+    ":",
+    ";",
+    "=",
+    "=>",
+    "!",
+    "?",
+    "~",
+    "...",
+    "+",
+    "-",
+    "*",
+    "**",
+    "/",
+    "/=",
+    "%",
+    "&",
+    "|",
+    "^",
+    "&&",
+    "||",
+    "??",
+    "<",
+    ">",
+    "<=",
+    ">=",
+    "==",
+    "===",
+    "!=",
+    "!==",
+    "return",
+    "throw",
+    "case",
+    "typeof",
+    "void",
+    "delete",
+    "yield",
+    "await",
+    "in",
+    "instanceof",
+}
+CONTROL_CONDITION = {"if", "while", "for", "with", "switch", "catch"}
+JS_WORD = re.compile(r"[\w$]+")
 CHECK_NAME = re.compile(r"assert(?:_\w+|[A-Z]\w+)?|expect|refute(?:_\w+)?")
+
+
+def control_condition(tokens, opening):
+    if tokens[opening - 2 : opening] == ["for", "await"]:
+        return True
+    return (
+        opening > 0
+        and tokens[opening - 1] in CONTROL_CONDITION
+        and (opening < 2 or tokens[opening - 2] not in {".", "?."})
+    )
 
 
 def javascript_checks(source):
@@ -417,6 +473,7 @@ def javascript_checks(source):
         tokens = []
         stack = []
         ends = {}
+        control_end = False
         while position < len(source):
             match = JS_TOKEN.match(source, position)
             position = match.end()
@@ -425,26 +482,31 @@ def javascript_checks(source):
             value = match[0]
             if value == "}" and substitution and not stack:
                 break
+            closes_control = False
             if value == "`":
                 position = template(position)
                 value = source[match.start() : position]
             elif value in {"'", '"', "\\"}:
                 raise ValueError("Uncertain JavaScript literal")
             elif value == "/":
-                # Slash is ambiguous outside a clear expression prefix.
-                if tokens and tokens[-1] not in REGEX_PREFIX:
-                    raise ValueError("Ambiguous slash")
-                literal = JS_REGEX.match(source, match.start())
-                if not literal or source.startswith("/*", match.start()):
-                    raise ValueError("Uncertain regular expression")
-                value, position = literal[0], literal.end()
+                if javascript_division(tokens, control_end):
+                    if source.startswith("=", position):
+                        value, position = "/=", position + 1
+                else:
+                    literal = JS_REGEX.match(source, match.start())
+                    if not literal or source.startswith("/*", match.start()):
+                        raise ValueError("Uncertain regular expression")
+                    value, position = literal[0], literal.end()
             elif value in JS_PAIRS:
                 stack.append((len(tokens), JS_PAIRS[value]))
             elif value in JS_PAIRS.values():
                 if not stack or stack[-1][1] != value:
                     raise ValueError("Unmatched delimiter")
-                ends[stack.pop()[0]] = len(tokens) + 1
+                opening, _ = stack.pop()
+                ends[opening] = len(tokens) + 1
+                closes_control = value == ")" and control_condition(tokens, opening)
             tokens.append(value)
+            control_end = closes_control
         else:
             if substitution:
                 raise ValueError("Unterminated substitution")
@@ -457,7 +519,25 @@ def javascript_checks(source):
     return checks
 
 
-def javascript_declaration(tokens, index):
+def javascript_division(tokens, control_end):
+    if not tokens:
+        return False
+    previous = tokens[-1]
+    member = len(tokens) > 1 and tokens[-2] in {".", "?."}
+    if previous in REGEX_PREFIX and not member:
+        return False
+    if not control_end and (
+        previous in {")", "]"}
+        or JS_WORD.fullmatch(previous)
+        or (len(previous) > 1 and previous.startswith(("'", '"', "`", "/")))
+    ):
+        return True
+    # A closing brace can end either a block or an expression. A closing
+    # control condition can introduce a statement instead of ending a call.
+    raise ValueError("Ambiguous slash")
+
+
+def javascript_declaration(tokens, ends, index):
     # A regular expression's .test("text") and test.describe("group")
     # cannot replace an executable case. Keep Node's t.test and the
     # application's (role ? test : test.skip)("title", ...) partitions.
@@ -475,18 +555,23 @@ def javascript_declaration(tokens, index):
         cursor += 2
     if tokens[cursor : cursor + 1] != ["("]:
         return None
-    title = tokens[cursor + 1]
-    if title[0] not in {"'", '"', "`"}:
+    end = ends[cursor] - 1
+    start = cursor + 1
+    cursor = start
+    while cursor < end and tokens[cursor] != ",":
+        cursor = ends.get(cursor, cursor + 1)
+    title = tokens[start:cursor]
+    if not title:
         return None
-    if tokens[cursor + 2] not in {",", ")"}:
-        raise ValueError("Uncertain test title")
-    return (kind, title[1:-1])
+    if len(title) == 1 and title[0][0] in {"'", '"'}:
+        return (kind, title[0][1:-1])
+    return (kind, tuple(title))
 
 
 def javascript_calls(tokens, ends):
     for index, name in enumerate(tokens):
         if name in {"test", "it"}:
-            declaration = javascript_declaration(tokens, index)
+            declaration = javascript_declaration(tokens, ends, index)
             if declaration:
                 yield declaration
             continue
@@ -536,13 +621,19 @@ def source_checks(path, source):
             return javascript_checks(source)
     except (SyntaxError, ValueError, RecursionError):
         return None
-    # Unsupported syntax must never earn credit from literal fixture text.
-    if any(
-        TEST_DECLARATION.search(line) or ASSERTION.search(line)
-        for line in source.splitlines()
-    ):
-        return None
-    return Counter()
+    # Retain line matching for the remaining runners. Its keys cannot stand
+    # in for a parsed JavaScript or Python check.
+    counts = Counter()
+    language = Path(path).suffix
+    for line in source.splitlines():
+        if line.lstrip().startswith(("//", "#", "*")):
+            continue
+        for match in TEST_DECLARATION.finditer(line):
+            counts[language, declaration_key(match)] += 1
+        for match in ASSERTION.finditer(line):
+            key = re.sub(r"\s+", "", line[match.start() :])
+            counts[language, "assertion", key] += 1
+    return counts
 
 
 def expression(source, start):
