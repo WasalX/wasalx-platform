@@ -3141,11 +3141,6 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const secondInstaller = "tests/installer-hosted-images.test.mjs";
   const exportTest = "tests/csv-export-portal.test.mjs";
   const responseCheck = "assert.equal(response.status, 200);";
-  // Reproduce the original helper and rollback classifications against the base of #1547.
-  const originalBase = {
-    [origin + "/contents/" + policyPath + "?ref=" + base]: JSON.parse(await read("tests/fixtures/review-base/critical-paths.json")),
-    [origin + "/contents/.github/critical-review.py?ref=" + base]: await read("tests/fixtures/review-base/critical-review.py"),
-  };
   const cases = [
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
     ["base policy directory read recovers after one timeout", { retryEndpoint: baseDirectory }],
@@ -3226,7 +3221,6 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["incomplete base installation fails closed", { override: { [baseDirectory]: installed.slice(0, 1) }, expected: 1 }],
     ["modified shared axe helper requires review", {
       files: [axeEdit], comments: [], expected: missing,
-      override: originalBase,
     }],
     ...[
       "scripts/dev-install/test_container_install.py",
@@ -3234,10 +3228,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       "scripts/dev-install/test_pull_agent.py",
       "tests/ci-clamav-runtime.py",
     ].map(filename => {
-      const change = pythonChange(["-    candidates = [1, 2]", "+    candidates = [1]"], [], {
-        filename,
-      });
-      if (filename.endsWith("/test-container-rollback.py")) Object.assign(change.override, originalBase);
+      const change = pythonChange(["-    candidates = [1, 2]", "+    candidates = [1]"], [], { filename });
       return ["setup-only edit to " + filename + " requires review", { ...change, comments: [], expected: missing }];
     }),
     ...[

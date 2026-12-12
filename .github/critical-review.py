@@ -20,7 +20,7 @@ TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
     r"|^tests/(?:.*(?:-(?:postgres(?:-check)?|real-schema-check)\.mjs|"
-    r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py|hosted-[\w-]+\.mjs)$"
+    r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py)$"
 )
 TEST_DECLARATION = re.compile(
     r"\b(?:test|it)(?:\s*\.\s*(?:skip\)|skip|only|todo))?\(\s*"
@@ -307,8 +307,9 @@ def is_test_support_path(path, support_patterns):
 
 def test_review_paths(files, repo, support_patterns):
     paths = set()
-    removed_checks = {}
-    new_checks = Counter()
+    losses = {}
+    total_losses = Counter()
+    replacements = Counter()
     for file in files:
         path, status = file["filename"], file["status"]
         old = file.get("previous_filename", path)
@@ -334,13 +335,18 @@ def test_review_paths(files, repo, support_patterns):
             paths.add(path)
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
-        removed_checks[path] = old_tests + assertions(removed)
-        new_checks.update(declarations(added) + assertions(added))
+        # Match local edits first so reformatting cannot cover a loss elsewhere.
+        before = old_tests + assertions(removed)
+        after = declarations(added) + assertions(added)
+        losses[path] = before - after
+        total_losses.update(losses[path])
+        replacements.update(after - before)
 
-    for path, removed in removed_checks.items():
-        if removed - new_checks:
+    # A shortfall cannot be attributed to one source by the order of the diff.
+    missing = total_losses - replacements
+    for path, lost in losses.items():
+        if lost.keys() & missing.keys():
             paths.add(path)
-        new_checks.subtract(removed)
     return paths
 
 
