@@ -66,10 +66,23 @@ const eventContext = event => ({ "github.event_name": event, ...(event !== "sche
 
 function expressionAtom(text, values) {
   if (Object.hasOwn(values, text)) return values[text];
+  if (text === "null") return null;
   if (text === "true" || text === "false") return text === "true";
   if (/^'(?:[^']|'')*'$/u.test(text)) return text.slice(1, -1).replaceAll("''", "'");
   if (/^-?\d+$/u.test(text)) return Number(text);
   return undefined;
+}
+
+// Actions folds case for two strings. Different scalar types compare numerically,
+// so a missing output equals false but the string "false" becomes NaN.
+function actionsEqual(left, right) {
+  if (typeof left === "string" && typeof right === "string") return left.toLowerCase() === right.toLowerCase();
+  if (typeof left === typeof right) return left === right;
+  const numeric = value => {
+    if (typeof value !== "string" || !value.trim()) return Number(value);
+    return /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/iu.test(value.trim()) ? Number(value) : NaN;
+  };
+  return numeric(left) === numeric(right);
 }
 
 // Prove conditions only from known event, matrix and input values. Leave runtime expressions unknown.
@@ -98,7 +111,7 @@ function evaluateExpression(condition, context) {
         return baseRef && typeof expected === "string" && values.baseFilters &&
           !branchFilter(...values.baseFilters)(expected) ? operator === "!=" : undefined;
       }
-      return (String(actual).toLowerCase() === String(expected).toLowerCase()) === (operator === "==");
+      return actionsEqual(actual, expected) === (operator === "==");
     }
     return expressionAtom(value, values);
   };
@@ -455,6 +468,33 @@ function cacheLegs(workflows, actions, storeSettings) {
 }
 
 const checkoutStep = ({ step }) => step.uses?.startsWith("actions/checkout@");
+function cleansCache(entry, signature, context) {
+  // Treat an explicit git clean as workspace-wide when its pathspec is unknown.
+  const clean = /\bgit\s+(?:-C\s+\S+\s+)?clean\b/u.test(entry.step.run ?? "");
+  if (!(checkoutStep(entry) || clean) || !reachable(entry, context)) return false;
+  const values = actionContext(entry, context);
+  const inputs = entry.step.with ?? {};
+  if (String(expressionValue(inputs.clean, values)).toLowerCase() === "false") return false;
+  const target = expressionValue(inputs.path ?? ".", values);
+  if (typeof target !== "string") return true;
+  const root = posix.normalize(target).replace(/\/$/u, "");
+  // The default store and runner-owned archives live outside the checkout.
+  if (signature.store) return signature.store.settings.length > 0;
+  return signature.path.split(/\n\s*/u).some(path => {
+    const location = path.replace(/^\$\{\{\s*github\.workspace\s*\}\}\//u, "");
+    if (/^(?:~\/|\$\{\{\s*runner\.temp\s*\}\}\/)/u.test(location)) return false;
+    // A glob can match anywhere under its last literal parent.
+    const literal = [];
+    for (const part of location.split("/")) {
+      if (["*", "?", "["].some(token => part.includes(token))) break;
+      literal.push(part);
+    }
+    const directory = posix.normalize(literal.join("/") || ".");
+    const contains = (parent, child) => parent === "." || child === parent || child.startsWith(parent + "/");
+    return contains(root, directory) || contains(directory, root);
+  });
+}
+
 function checkoutAt(entry, context, root) {
   if (!checkoutStep(entry)) return false;
   const input = entry.step.with?.path ?? ".";
@@ -486,13 +526,22 @@ function checkedInStoreSettings(configs) {
     .filter(([key]) => storeConfigKeys.test(key));
 }
 
+const pnpmInstall = /\bpnpm\b[^\n]*?\binstall(?=[\s'"]|$)/u;
+function supportedStoreInstall(line) {
+  // Only the literal install flags used in CI are proven to leave the store unchanged.
+  // Remove quotes around whole flags only. Dynamic arguments and split words fail closed.
+  const command = line.trim().replace(/(['"])(--[\w=-]+)\1/gu, "$2");
+  return /^(?:time |COREPACK_ENABLE_NETWORK=0 )?pnpm install --frozen-lockfile (?:--offline|--fetch-retries=\d+)(?: --cache-dir "\$PNPM_CACHE_DIR")?$/u.test(command);
+}
+
 function storePathContext(leg, producer, root) {
   const { context, entries, label, storeSettings } = leg;
   const values = actionContext(producer, context);
   const command = producer.step.run ?? "";
   const changesStore = /(?:^|\s)(?:--(?:config\.)?(?:store-?dir|dir|workspace-dir|global-dir|userconfig|globalconfig|prefix)|-C)(?:=|\s|$)|\bpnpm\s+config\s+set\b/imu;
   const assignments = [...command.matchAll(/\b([\w-]+)=/gu)].map(match => match[1]);
-  assert(!changesStore.test(command) && !assignments.some(storePathSetting),
+  const installs = command.split("\n").filter(line => pnpmInstall.test(line));
+  assert(installs.every(supportedStoreInstall) && !changesStore.test(command) && !assignments.some(storePathSetting),
     `${label} must use the bootstrap store path in ${stepLabel(producer)}`);
   const overrides = Object.fromEntries(Object.entries(values).flatMap(([key, value]) => {
     const name = key.slice("env.".length);
@@ -691,6 +740,13 @@ function cacheSignature(leg, entry, verifiedProducers) {
     dependencies.push({ producer: store.checkout, consumer: store.producer });
   }
   const template = resolve(keyText, entry);
+  if (store) {
+    const lockHashes = [...template.matchAll(/\$\{\{ hashFiles\(([^)]*)\) \}\}/gu)]
+      .filter(([, inputs]) => inputs.includes("'pnpm-lock.yaml'"));
+    assert(lockHashes.length, `${label} must include the lockfile in the pnpm store key`);
+    const lockfile = context["github.event_name"] === "pull_request" ? "changed" : "main";
+    for (const [hash] of lockHashes) rendered.set(hash, createHash("sha256").update(hash + lockfile).digest("hex"));
+  }
   const prefixes = render(resolve(restoreKeys, entry)).trim().split(/\n\s*/u).filter(Boolean);
   return {
     template, key: render(template), store,
@@ -703,7 +759,6 @@ function cacheSignature(leg, entry, verifiedProducers) {
   };
 }
 
-const pnpmInstall = /\bpnpm\s+(?:-[^\n]*?\s+)?install(?:\s|$)/u;
 function cacheUsers(entries, restore, signature, context, scripts) {
   // pnpm install and the service compiler access their caches implicitly.
   const usesPnpmStore = signature.path.startsWith("pnpm store path ");
@@ -799,8 +854,9 @@ function verifySeedPrerequisites(leg, signature, restore, save, population, cont
   }
   for (const entry of population) {
     const end = save === restore ? entries.length : entries.indexOf(save);
-    assert(!entries.slice(entries.indexOf(entry) + 1, end).some(item => checkoutStep(item) && reachable(item, context)),
-      `${cacheLabel} cannot check out again between population and save`);
+    assert(!entries.slice(entries.indexOf(entry) + 1, end).some(item =>
+      (checkoutStep(item) && reachable(item, context)) || cleansCache(item, signature, context)),
+    `${cacheLabel} cannot clean or check out again between population and save`);
   }
   const requireBefore = (consumer, matches, name) => {
     const prerequisite = entries.slice(0, entries.indexOf(consumer)).findLast(matches);
@@ -841,12 +897,14 @@ function verifySeedPrerequisites(leg, signature, restore, save, population, cont
   }
 }
 
-function selectionContext(jobs, event) {
+function selectionContext(workflow, event) {
   const values = { ...eventContext(event), "github.ref": mainRef, "github.repository": mainRepository };
-  const selection = jobs["seed-selection"];
+  const selection = workflow.jobs["seed-selection"];
   const select = selection.steps.find(step => step.id === "select");
   assert.equal(conditionResult(selection.if, values), true, `seed-selection must run on ${event}`);
   assert(select && conditionResult(select.if, values) === true, `seed-selection must run select on ${event}`);
+  const leg = { workflow, job: selection, context: values, label: "seed-selection" };
+  assert.equal(workingRoot(leg, { step: select }), ".", "seed-selection must run select from the checkout root");
   const checkout = { step: selection.steps[0] };
   assert(cacheCheckout(checkout, values, ".") && runsWith(checkout, { step: select }, values) &&
     selection.steps.indexOf(select) > 0, `seed-selection needs the current tree before select on ${event}`);
@@ -855,7 +913,7 @@ function selectionContext(jobs, event) {
 
 function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
   const seed = workflows["cache-seed.yml"];
-  for (const event of Object.keys(seed.on)) selectionContext(seed.jobs, event);
+  for (const event of Object.keys(seed.on)) selectionContext(seed, event);
   const legs = cacheLegs(workflows, actions, checkedInStoreSettings(configs));
   const writers = [];
   const verifiedProducers = new Map();
@@ -909,7 +967,9 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
     }
   }
 
-  for (const leg of legs) {
+  // Report broken PR consumers before maintenance runs that read the same cache.
+  const prReader = leg => leg.context["github.event_name"] === "pull_request";
+  for (const leg of legs.toSorted((a, b) => Number(prReader(b)) - Number(prReader(a)))) {
     const { entries, label, context } = leg;
     const downloads = [];
     const expected = [];
@@ -937,9 +997,11 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
     }
     for (const { reader, signature, scope } of expected) {
       verifyCacheAccess(leg, signature, reader, scripts);
+      const before = entries.slice(0, entries.indexOf(reader));
+      const lastClean = before.findLastIndex(entry => cleansCache(entry, signature, context));
       assert(downloads.some(({ restore, signature: downloaded }) =>
         downloaded.key === signature.key && downloaded.path === signature.path &&
-        restore.call === scope && entries.indexOf(restore) < entries.indexOf(reader) && runsWith(restore, reader, context)),
+        restore.call === scope && before.indexOf(restore) > lastClean && runsWith(restore, reader, context)),
       `${label} needs ${stepLabel(reader)} to have a preceding downloading restore for ${signature.name}`);
     }
   }
@@ -1116,6 +1178,44 @@ test("Actions compares cache-hit outputs as strings or coerces mixed operands to
       assert.equal(conditionResult("steps.cache.outputs.cache-hit == " + literal, values), expected[index], hit + " == " + literal);
       assert.equal(conditionResult(literal + " != steps.cache.outputs.cache-hit", values), !expected[index], literal + " != " + hit);
     }
+  }
+});
+
+test("only a reachable clean overlapping the cache invalidates a reader download", async () => {
+  const [workflows, actions, scripts, configs] = await readCacheContractInputs();
+  const { steps } = workflows["ci.yml"].jobs["infra-validate"];
+  const restore = steps.find(cacheRestore);
+  const checkout = steps[0];
+  const signature = { path: restore.with.path };
+  const pr = eventContext("pull_request");
+  const cleans = step => cleansCache({ step }, signature, pr);
+  assert(cleans(checkout));
+  assert(cleans({ run: "git clean -ffdx" }));
+  assert(!cleans({ ...checkout, if: "github.event_name == 'push'" }));
+  assert(!cleans({ ...checkout, with: { clean: false } }));
+  assert(!cleans({ ...checkout, with: { path: "unrelated" } }));
+  assert(!cleansCache({ step: checkout }, { path: "${{ runner.temp }}/tools" }, pr));
+  steps.splice(steps.indexOf(restore) + 1, 0, structuredClone(checkout), structuredClone(restore));
+  assertWorkflowCacheContracts(workflows, actions, scripts, configs);
+});
+
+test("selector directory precedence allows an explicit checkout root", async () => {
+  const workflow = parse(await read(".github/workflows/cache-seed.yml"));
+  const job = workflow.jobs["seed-selection"];
+  workflow.defaults.run["working-directory"] = "scripts";
+  job.defaults = { run: { "working-directory": "./" } };
+  selectionContext(workflow, "push");
+  job.defaults.run["working-directory"] = "scripts";
+  job.steps.find(step => step.id === "select")["working-directory"] = ".";
+  selectionContext(workflow, "push");
+});
+
+test("pnpm installs allow literal cache flags and reject unproven arguments", () => {
+  const install = 'pnpm install "--frozen-lockfile" --fetch-retries=2';
+  assert(supportedStoreInstall(install));
+  assert(supportedStoreInstall(install + ' --cache-dir "$PNPM_CACHE_DIR"'));
+  for (const extra of ['"--store-dir=.elsewhere"', "'--store-dir' .elsewhere", '--store-"dir"=elsewhere', '"$EXTRA"']) {
+    assert(!supportedStoreInstall(install + " " + extra), extra);
   }
 });
 
@@ -5595,7 +5695,8 @@ const hashFilesPattern = pattern => new RegExp("^" + pattern.split(/(\*\*\/|\/\*
 
 test("main pushes that change a cache-key input seed that cache", async t => {
   const workflow = ".github/workflows/cache-seed.yml";
-  const { jobs } = parse(await read(workflow));
+  const seedWorkflow = parse(await read(workflow));
+  const { jobs } = seedWorkflow;
   const compose = await read("compose.full.yaml");
   const selection = jobs["seed-selection"];
   const select = selection.steps.find(step => step.id === "select");
@@ -5642,7 +5743,7 @@ test("main pushes that change a cache-key input seed that cache", async t => {
     "Service-build jobs pin different Node versions: " + JSON.stringify(serviceBuildNode));
   for (const job of [fastSaver, jobs["seed-caches"]]) {
     const entries = expandedSteps(job.steps, actions);
-    const mainMiss = cacheScenarios(entries, selectionContext(jobs, "push"))[0];
+    const mainMiss = cacheScenarios(entries, selectionContext(seedWorkflow, "push"))[0];
     const operations = serviceBuildOperations(entries);
     const savesOnMainMiss = operations.some(({ entry }) => cacheSave(entry.step) &&
       entryConditions(entry, mainMiss).every(({ condition, context }) => conditionResult(condition, context) === true));
@@ -5726,7 +5827,7 @@ test("main pushes that change a cache-key input seed that cache", async t => {
   };
   const run = async (event, before = git("rev-parse", "HEAD^")) => {
     await writeFile(output, "");
-    const context = { ...selectionContext(jobs, event), "github.event.before": before };
+    const context = { ...selectionContext(seedWorkflow, event), "github.event.before": before };
     const env = Object.fromEntries(Object.entries(select.env).map(([key, value]) => [key, expressionValue(value, context)]));
     env.GITHUB_OUTPUT = output;
     const result = runWorkflowScript(select.run, env, directory);
