@@ -376,15 +376,24 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   const postgresHarness = "scripts/test-postgres-integration.mjs";
   const postgresSource = await read(postgresHarness);
   const postgresImports = new Set();
+  const dispatchers = new Set();
   if (runsFile(runnerText("integration"), postgresHarness, "--shard")) {
     postgresImports.add(postgresHarness);
     for (const entry of postgresImports) {
-      for (const [, relative] of (await read(entry)).matchAll(/^import\s+(?:[^;]*?\sfrom\s+)?["'](\.{1,2}\/[^"']+)["']/gmu)) {
+      for (const [statement, relative] of (await read(entry)).matchAll(/^import\s+(?:[^;]*?\sfrom\s+)?["'](\.{1,2}\/[^"']+)["']/gmu)) {
         const dependency = posix.join(posix.dirname(entry), relative);
         if (dependency.startsWith("tests/") && trackedSet.has(dependency)) postgresImports.add(dependency);
+        if (dependency.startsWith("tests/") && isSelectionTest(dependency) && /\bverify[A-Z]/u.test(statement)) {
+          dispatchers.add(entry);
+        }
       }
     }
   }
+  await t.test("PostgreSQL callers of other suites are registered as test support", async () => {
+    const { classes } = JSON.parse(await read(".github/critical-paths.json"));
+    const support = classes["test-support-and-coverage-selection"];
+    assert.deepEqual([...dispatchers].filter(path => !support.some(glob => posix.matchesGlob(path, glob))), []);
+  });
   const [validation, zammadImage, zammadBrowser, application, identity, storybook, visualHarness, storybookRunner, applicationRunner] =
     await Promise.all(["scripts/validate-infra.sh", "infra/docker/Dockerfile.zammad", "tests/zammad-image-browser-compat.test.mjs",
       "playwright.application.config.ts", "playwright.identity.config.ts", "playwright.storybook.config.ts",
@@ -3142,7 +3151,45 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const secondInstaller = "tests/installer-hosted-images.test.mjs";
   const exportTest = "tests/csv-export-portal.test.mjs";
   const responseCheck = "assert.equal(response.status, 200);";
+  // Include paths that reverted to base and no longer appear in the PR patch.
+  const reviewedTests = (files, edits, expected = stale) => {
+    const override = {};
+    const snapshot = side => {
+      const entries = new Map(files.filter(change => change.status !== "removed")
+        .map(change => [change.filename, { ...file(blob), path: change.filename }]));
+      for (const [path, versions] of Object.entries(edits)) {
+        const source = versions[side];
+        if (source === null) {
+          entries.delete(path);
+          continue;
+        }
+        const content = gitBlob(source);
+        override[blobEndpoint(content.sha)] = content;
+        entries.set(path, { ...file(content.sha), path });
+      }
+      return [...entries.values()];
+    };
+    return { files, comments: [[priorGo]], earlier: snapshot(0), current: snapshot(1), override, expected };
+  };
+  const postgresDispatchers = [
+    ["list-paging", "for (const [name, verify] of suites) {", "for (const [name, verify] of suites.slice(3)) {"],
+    ["meta-account-policy", "verifyMetaTransitionPreview"],
+    ["meta-coexistence", "verifyCoexistenceNativePrivacy"],
+    ["meta-cost-lookup-orchestration", "verifyMetaCostSchemaPrivileges"],
+    ["meta-cost", "verifyMetaManagedFixtureProducers"],
+    ["meta-direct-identity", "verifyMetaRoutingEffects"],
+    ["meta-managed-software", "verifyMetaManagedDomain"],
+    ["meta-number-release", "verifyMetaPrimaryDelivery"],
+    ["meta-signup", "verifyMetaCoexistence"],
+    ["meta-transition-operator", "verifyMetaTransitionListPaging"],
+    ["native-membership", "verifyNativeMembershipPaging"],
+    ["owned-work-restoration", "verifyFutureConnectionOperations"],
+    ["participant-identity", "verifyQuarantineConflictIndex"],
+  ];
   const suiteLaunchers = [
+    ...postgresDispatchers.map(([name, call, replacement]) => [
+      "tests/" + name + "-postgres.mjs", replacement ? call : "await " + call + "(options);", replacement ?? "void options;",
+    ]),
     ["tests/visual/inbox-synthetic.spec.ts", "for (const { surface, script, observedSeconds } of journeys) {",
       "for (const { surface, script, observedSeconds } of journeys.slice(0, 4)) {"],
     ["tests/visual/storybook-ci.spec.ts", "for (const [storyId, entry] of stories) {", "for (const [storyId, entry] of stories.slice(1)) {"],
@@ -3198,6 +3245,16 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       comments: [[priorGo]], expected: /complete tree/u,
       override: { [origin + "/git/trees/" + reviewedTree + "?recursive=1"]: { ...tree(reviewedTree, []), truncated: true } },
     }],
+    ["truncated head tree cannot certify a moved check", {
+      files: [deletion], comments: [[priorGo]], expected: /complete tree/u,
+      override: { [origin + "/git/trees/" + headTree + "?recursive=1"]: { ...tree(headTree, []), truncated: true } },
+    }],
+    ...["reviewed", "head"].map((side, index) => {
+      const versions = ["assert.ok(ready);\n", "assert.ok(ready);\nassert.ok(result);\n"];
+      const input = reviewedTests([deletion], { [secondInstaller]: versions }, /Git blob contents did not match/u);
+      input.override[blobEndpoint(gitBlob(versions[index]).sha)].content = gitBlob("different").content;
+      return ["a replacement with mismatched " + side + " blob bytes fails closed", input];
+    }),
     ["incomplete file snapshot", { failure: "snapshot", expected: /snapshot is incomplete/u }],
     ["queue entry selects its own PR and head", { queue: true }],
     ["docs-only queue entry ignores earlier entries", { queue: true, files: [docs], failure: "comments" }],
@@ -3340,6 +3397,36 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       "a reviewed runner cannot replace an export check in " + runner,
       reviewedLoss([testPatch([responseCheck], [], exportTest), testPatch([], [responseCheck], runner)], exportTest),
     ]),
+    ...["assert.equal(calls, 0);", "test('role pool', run);"].flatMap(check => {
+      const wrapper = "tests/application-e2e-harness.test.mjs";
+      const workspace = "tests/portal-workspace.test.mjs";
+      const roleLoss = testPatch([check], [], wrapper);
+      const otherLoss = testPatch([check], [], workspace);
+      const extracted = testPatch([], [check], testFile);
+      const removed = { ...roleLoss, status: "removed", patch: "@@ -1 +0,0 @@\n-" + check };
+      const sourceCases = [
+        ["edited", roleLoss],
+        ["deleted", removed],
+        ["deleted without a patch", { ...removed, patch: undefined }],
+        ["missing patch", { ...roleLoss, patch: undefined }],
+        ["partial patch", { ...roleLoss, deletions: 2 }],
+        ["renamed", { ...roleLoss, status: "renamed", previous_filename: wrapper, filename: "tests/roles.test.mjs" }],
+        ["renamed out of tests", { previous_filename: wrapper, filename: "tools/roles.mjs", status: "renamed" }],
+        ["PostgreSQL dispatcher", { ...roleLoss, filename: "tests/list-paging-postgres.mjs" }],
+        ["browser runner", { ...roleLoss, filename: "tests/admin-browser.mjs" }],
+        ["integration runner", { ...roleLoss, filename: "scripts/test-postgres-integration.mjs" }],
+      ].map(([kind, source]) => [
+        "loss in runnable support (" + kind + ") consumes the extracted " + check,
+        reviewedLoss([source, extracted, otherLoss], workspace),
+      ]);
+      return [
+        ...sourceCases,
+        ["intact extraction from support preserves " + check,
+          reviewedTests([roleLoss, extracted], { [testFile]: [check, check] }, 0)],
+        ["ordinary test loses " + check + " after extraction from support",
+          reviewedTests([otherLoss, extracted, roleLoss], { [workspace]: [check, ""], [testFile]: [check, check] })],
+      ];
+    }),
     ...["assert.equal(result.status, 0);", "test('installer case', run);"].flatMap(check => {
       const loss = testPatch([check], [], firstInstaller);
       const reindent = testPatch([check], ["  " + check], secondInstaller);
@@ -3354,7 +3441,34 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         patch: "@@ -0,0 +1,2 @@\n+" + check + "\n+" + check,
       };
       const repeatedDeletion = { ...deleted, deletions: 2, patch: "@@ -1,2 +0,0 @@\n-" + check + "\n-" + check };
-      return [false, true].flatMap(reverse => {
+      const note = "// moved test\n";
+      const destinationText = note + check + "\n";
+      const residual = testPatch([], [note.trim()], testFile);
+      const reverted = reviewedTests([deleted], { [testFile]: [destinationText, note] });
+      // GitHub's compare endpoint lists at most 300 changed files.
+      reverted.earlier.unshift(...Array.from({ length: 301 }, (_, i) => ({ ...file(blob), path: "docs/" + i + ".md" })));
+      const destinationCases = [
+        ["lost replacement at a changed destination", reviewedTests([deleted, residual], { [testFile]: [destinationText, note] })],
+        ["replacement destination disappeared", reviewedTests([deleted], { [testFile]: [destinationText, null] })],
+        ["replacement destination reverted to base beyond 300 paths", reverted],
+        ["one of two copies at destination disappeared", reviewedTests([repeatedDeletion, replacement], {
+          [testFile]: [destinationText + check + "\n", destinationText],
+        })],
+        ["replacement moved again to support", reviewedTests([deleted, testPatch([], [check], fixturePath)], {
+          [testFile]: [destinationText, null], [fixturePath]: [note, destinationText],
+        })],
+        ["replacement moved again to another ordinary test", reviewedTests([deleted, replacement], {
+          [secondInstaller]: [destinationText, note], [testFile]: [note, destinationText],
+        }, 0)],
+        ["unrelated addition at an intact destination", reviewedTests([deleted, testPatch([], [check, "assert.ok(ready);"])], {
+          [testFile]: [destinationText, destinationText + "assert.ok(ready);\n"],
+        }, 0)],
+        ["intact replacement with unrelated new test", reviewedTests([deleted, replacement,
+          { ...testPatch([], ["test('extra', run);"], secondInstaller), status: "added" }], {
+          [testFile]: [destinationText, destinationText], [secondInstaller]: [null, "test('extra', run);\n"],
+        }, 0)],
+      ].map(([label, input]) => [label + " for " + check, input]);
+      return destinationCases.concat([false, true].flatMap(reverse => {
         const order = reverse ? "second file first" : "first file first";
         const local = reverse ? [reindent, loss] : [loss, reindent];
         const sources = reverse ? [otherLoss, loss] : [loss, otherLoss];
@@ -3371,10 +3485,10 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
             kind + " cannot mask loss of " + check + " with " + order,
             reviewedLoss([axeEdit, ...(reverse ? [otherLoss, source] : [source, otherLoss]), destination], secondInstaller),
           ]),
-          ["a complete deletion and a separate loss can both move " + check + " with " + order, {
-            ...reviewedLoss([axeEdit, ...(reverse ? [otherLoss, deleted] : [deleted, otherLoss]), doubleReplacement], secondInstaller),
-            expected: 0,
-          }],
+          ["a complete deletion and a separate loss can both move " + check + " with " + order,
+            reviewedTests([axeEdit, ...(reverse ? [otherLoss, deleted] : [deleted, otherLoss]), doubleReplacement], {
+              [secondInstaller]: [destinationText, note], [testFile]: [check + "\n", check + "\n" + check + "\n"],
+            }, 0)],
           ["reindent cannot offset loss of " + check + " with " + order,
             reviewedLoss([axeEdit, ...local], firstInstaller)],
           ...[firstInstaller, secondInstaller].map(path => [
@@ -3382,7 +3496,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
             reviewedLoss([axeEdit, ...sources, replacement], path),
           ]),
         ];
-      });
+      }));
     }),
     ...["scripts/dev-install/README.md", "scripts/test-tools/README.md", "scripts/contracts/README.md"].map(path => [
       "an unrelated script path needs no review " + path, {
@@ -3400,7 +3514,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       failure: "comments",
     }],
     ["adding an assertion to a PostgreSQL scenario does not require review", {
-      files: [testPatch([], ["assert.equal(result, 1);"], "tests/meta-transition-operator-postgres.mjs")],
+      files: [testPatch([], ["assert.equal(result, 1);"], "tests/meta-transition-list-paging-postgres.mjs")],
       failure: "comments",
     }],
     ["adding an assertion does not require review", {
