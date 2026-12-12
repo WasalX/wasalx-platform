@@ -16,8 +16,12 @@ import unicodedata
 
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
+# Without a colon, require the decision and SHA together to distinguish a
+# malformed decision from a discussion of the verdict format.
 VERDICT_CANDIDATE = re.compile(
-    r"(?:[\W_]|[0-9]+[.)]|\[x\])*verdict[\W_]*:", re.IGNORECASE
+    r"(?:[\W_]|[0-9]+[.)]|\[x\])*verdict[\W_]*"
+    rf"(?::|(?:no[\W_]*)?go[\W_]+{SHA.pattern}\b)",
+    re.IGNORECASE,
 )
 INLINE_MARKS = str.maketrans("∶꞉ː", ":::", "*_~`")
 VERDICT = re.compile(rf"VERDICT: (GO|NO_GO) ({SHA.pattern})")
@@ -757,15 +761,25 @@ class LabelText(HTMLParser):
 def skip_destination(chars, opening):
     closing = ")" if opening == "(" else "]"
     depth = 0
+    quote = None
+    after_space = False
     for _, token in chars:
         if token == "\\":
             next(chars, None)
+        elif quote:
+            if token == quote:
+                quote = None
+        elif opening == "(" and depth == 1 and after_space and token in ("'", '"'):
+            # A quoted title follows whitespace outside the URL. Its
+            # parentheses are text, even when they are unbalanced.
+            quote = token
         elif token == opening:
             depth += 1
         elif token == closing:
             depth -= 1
             if not depth:
                 return
+        after_space = token.isspace()
 
 
 def link_text(line):
