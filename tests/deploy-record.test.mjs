@@ -78,6 +78,7 @@ test("deploy records only manifests admitted by the selected environment", async
   assert.match(step.run, /require_tag_commit "\$GITHUB_REF" "\$commit"\s+gh release download "\$DEPLOY_REF" .*--pattern images-manifest\.json/u);
   assert.match(step.run, /download_main_image_manifest "\$commit" "\$directory"/u);
   assert.match(helper, /compare\/\$commit\.\.\.main/u);
+  assert.match(helper, /^# WasalX DEV receipt protocol: attempt-outcome\/sorted-images-v1$/mu);
   assert.match(helper, /--workflow ci\.yml --branch main[^\n]*\n\s*--event push --commit "\$commit" --status success/u);
   assert.match(helper, /\.name == "publish \/ Image digest manifest" and \.conclusion == "success"/u);
   assert.match(helper, /gh run download "\$run" .*--name images-manifest/u);

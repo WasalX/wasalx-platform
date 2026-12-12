@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
+# WasalX DEV receipt protocol: attempt-outcome/sorted-images-v1
+
 dev_receipt_query() {
   local filter=$1
   shift
@@ -25,7 +27,7 @@ validate_dev_receipt() {
   local commit=$1 id=$2 receipt=$3
   dev_receipt_query '
     if length == 1 then .[0] else error("expected one dev receipt") end
-    | if valid_receipt($commit; $id) then . else error("invalid dev receipt") end
+    | if valid_receipt($commit; $id) then .images |= sort else error("invalid dev receipt") end
   ' -ces --arg commit "$commit" --arg id "$id" <<< "$receipt"
 }
 
@@ -108,7 +110,7 @@ record_dev_receipt() {
         then error("duplicate stored dev deployment receipt outcome") else . end
       | map(select(.payload.result == $payload.result))
       | if length == 0 then ""
-        elif length == 1 and .[0].payload == $payload then .[0].id
+        elif length == 1 and (.[0].payload | .images |= sort) == $payload then .[0].id
         else error("conflicting dev deployment receipt") end
     ' -er --arg commit "$commit" --argjson payload "$payload") || return
   if [[ -z "$deployment" ]]; then

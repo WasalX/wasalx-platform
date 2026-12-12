@@ -46,10 +46,12 @@ workflow recording and opens a private Bug for Delivery when it processes a fail
 For receipts that reach the [deployment workflow](../../.github/workflows/deploy.yml),
 the receiver records each distinct terminal outcome for a CI attempt as a
 separate GitHub deployment. A `DEPLOYED` receipt after a `ROLLED_BACK` receipt
-records success and preserves the rollback in the deployment history. An exact
-replay reuses its deployment. Before selecting by outcome, the receiver checks
-the schema and CI attempt binding of all stored receipts for that attempt and
-refuses duplicate deployments for any outcome.
+preserves both outcomes in the deployment history. The
+receiver sorts complete image references before writing or comparing a receipt.
+A replay with the same references in a different order reuses its deployment.
+Before selecting by outcome, the receiver checks the schema and CI attempt
+binding of all stored receipts for that attempt and refuses duplicate
+deployments for any outcome.
 
 Receipt statuses record historical outcomes. Use the
 [DEV reconciliation procedure](../../DELIVERY.md#reconcile-the-current-dev-deployment)
