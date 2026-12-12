@@ -2483,6 +2483,30 @@ test("nightly runs the isolated held inspection and real three-database rollback
     "${{ runner.temp }}/wasalx-nightly/diagnostics/");
 });
 
+test("nightly proof delivery stays blocking and cannot trigger diagnostics", async () => {
+  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const job = jobs["nightly-install"];
+  const { steps } = job;
+  const proof = steps.find(step => step.with?.name === "nightly-container-proofs");
+  const diagnostics = steps.find(step => step.with?.name === "nightly-install-diagnostics");
+  assert.equal(diagnostics.if,
+    "failure() && steps.evidence-budget.outputs.workload_outcome == 'failure' && steps.evidence-budget.outputs.timeout_minutes != ''",
+    "only a genuine rehearsal or cleanup failure can select diagnostic delivery");
+  const budget = steps.find(step => step.id === "evidence-budget");
+  const cleanup = steps.find(step => runsFile(step.run ?? "", "scripts/release/installer-nightly.sh", "cleanup"));
+  assert(steps.indexOf(cleanup) < steps.indexOf(budget) && steps.indexOf(budget) < steps.indexOf(proof));
+  assert.equal(budget.env.JOB_STATUS, "${{ job.status }}");
+  assert.equal(budget.env.JOB_MINUTES, job["timeout-minutes"]);
+  assert.equal(budget.env.JOB_STARTED_AT, "${{ steps.evidence-clock.outputs.started_at }}");
+  assert.match(budget.run, /ci-browser-evidence[.]py" nightly$/u);
+  assert.equal(budget["continue-on-error"], undefined);
+  assert.equal(proof.if, "success() && steps.evidence-budget.outputs.workload_outcome == 'success'");
+  assert.equal(proof["continue-on-error"], undefined);
+  for (const upload of [proof, diagnostics]) {
+    assert.equal(upload["timeout-minutes"], "${{ fromJSON(steps.evidence-budget.outputs.timeout_minutes) }}");
+  }
+});
+
 test("nightly rollback publishes a redacted test report with its exit status", async t => {
   const directory = await mkdtemp(join(tmpdir(), "nightly-rollback-diagnostic-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2821,13 +2845,20 @@ gh() {
   const blocked = reason => `BLOCKED: Exact main publication for ${base} is unavailable (${reason}).`;
   const exact = `Exact main publication ${base} is complete (run 101).`;
   const latest = (commit, skipped) => `Selected main publication ${commit} (run 101), skipped ${skipped} newer commits.`;
-  const noRecent = "BLOCKED: No complete green main publication from the last 24 hours (searched up to 50 first-parent main commits).";
+  const noRecent = "BLOCKED: No complete green publication within 24 hours of the main tip (searched up to 50 first-parent main commits).";
+  const quietNow = now + 2 * 86_400_000;
   const cases = [
     ...["schedule", "workflow_dispatch"].flatMap(event => [
       { event, ready: base, selected: base, lookups: [base], summary: latest(base, 0) },
       { event, ready: commits[1], selected: commits[1], lookups: commits.slice(0, 2), summary: latest(commits[1], 1) },
       { event, ready: commits[4], incomplete: commits[1], expired: commits[2], noJob: commits[3],
         selected: commits[4], lookups: commits.slice(0, 5), summary: latest(commits[4], 4) },
+      { event, clock: quietNow, ready: base, selected: base, lookups: [base], summary: latest(base, 0) },
+      { event, clock: quietNow, ready: commits[4], incomplete: commits[1], expired: commits[2], noJob: commits[3],
+        selected: commits[4], lookups: commits.slice(0, 5), summary: latest(commits[4], 4),
+        reason: `Nightly publication unavailable for ${base} (no green main CI push run)` },
+      { event, clock: quietNow, ready: commits[5], incomplete: base, lookups: commits.slice(0, 5), summary: noRecent,
+        reason: `Nightly publication unavailable for ${base} (images-manifest is incomplete)` },
       { event, ready: side, lookups: commits.slice(0, 5), summary: noRecent },
       { event, ready: commits[1], lookupError: base, lookups: [base], status: 17 },
       { event, ready: commits[5], lookups: commits.slice(0, 5), summary: noRecent },
@@ -2845,7 +2876,7 @@ gh() {
   ];
   const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
   for (const { ready, selected, incomplete = "", expired = "", noJob = "", lookupError = "", invalid = false,
-    event, input = "", lookups, status = selected ? 0 : 1, reason, summary = "" } of cases) {
+    event, clock = now, input = "", lookups, status = selected ? 0 : 1, reason, summary = "" } of cases) {
     const head = event === "workflow_dispatch" ? dispatchHead : base;
     const tagPush = event === "push";
     git("checkout", "--quiet", "--detach", head);
@@ -2860,7 +2891,7 @@ gh() {
         GITHUB_EVENT_NAME: event, GITHUB_REF_TYPE: tagPush ? "tag" : "branch",
         GITHUB_REF: tagPush ? `refs/tags/${tag}`
           : event === "workflow_dispatch" ? "refs/heads/candidate" : "refs/heads/main",
-        DISPATCH_COMMIT: input, NOW: String(now / 1000),
+        DISPATCH_COMMIT: input, NOW: String(clock / 1000),
         GITHUB_OUTPUT: "publication-output", GITHUB_STEP_SUMMARY: "publication-summary", RUNNER_TEMP: ".",
       },
     });
@@ -3455,32 +3486,11 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.deepEqual(operator.strategy.matrix.locale, application.strategy.matrix.locale);
   const operatorRun = operator.steps.find(step => runsFile(step.run ?? "", "tests/hosted-platform-operator.mjs"));
   const operatorCapture = operator.steps.find(step => step.id === "journey-captures");
-  const operatorUploads = operator.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
   assert(operatorRun && operatorCapture);
-  assert.equal(operatorUploads.length, 2);
-  const [operatorUpload, operatorFailureUpload] = operatorUploads;
   assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorCapture));
-  assert(operator.steps.indexOf(operatorCapture) < operator.steps.indexOf(operatorUpload));
   assert.equal(operatorCapture.if, undefined);
-  assert.equal(operatorUpload.if, undefined);
-  assert.deepEqual(operatorUpload.with, {
-    name: "application-journey-captures-${{ matrix.locale }}-platform",
-    path: "${{ steps.journey-captures.outputs.paths }}",
-    "if-no-files-found": "error",
-    "retention-days": 7,
-  });
   assert.equal(operatorRun.id, "operator-cases");
   assert.equal(operatorRun.env.WASALX_E2E_OPERATOR_FAILURE_DIR, "${{ runner.temp }}/platform-operator-failure");
-  assert.equal(operatorFailureUpload.if,
-    "failure() && steps.operator-cases.outcome == 'failure' && steps.operator-cases.outputs.diagnostics != ''");
-  assert.equal(operatorFailureUpload.with.name, "platform-operator-failure-${{ matrix.locale }}");
-  assert.deepEqual(operatorFailureUpload.with.path.trim().split("\n"), [
-    "${{ steps.operator-cases.outputs.diagnostics }}/*-test-failed-*.png",
-    "${{ steps.operator-cases.outputs.diagnostics }}/*-trace.zip",
-  ]);
-  assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorFailureUpload));
-  assert.equal(operatorFailureUpload.with["if-no-files-found"], "warn");
-  assert.equal(operatorFailureUpload.with["retention-days"], 7);
   assert.equal(application.needs, "portal-browser-build");
   assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 12 }}");
   const { locale, suite } = application.strategy.matrix;
@@ -3628,64 +3638,255 @@ test("Hosted Keycloak cleanup verifies the prebuilt tag and attempts other resou
   }), []);
 });
 
-test("Hosted browser jobs retain Playwright diagnostics on failure or cancellation", async () => {
-  const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const diagnostics = {
-    "application-e2e": {
-      name: "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}",
-      paths: ["output/playwright/application*/*/report/**", "output/playwright/application*/*/results/**"],
-    },
-  };
-  for (const [job, { name, paths }] of Object.entries(diagnostics)) {
-    const upload = jobs[job].steps.find(step =>
-      step.uses?.startsWith("actions/upload-artifact@") && step.if === "failure() || cancelled()");
-    assert(upload, job);
-    assert.equal(upload.with.name, name, job);
-    assert.deepEqual(upload.with.path.trim().split("\n"), paths, job);
-    assert.equal(upload.with["retention-days"], 7, job);
-  }
-});
-
-test("Storybook and Zammad restrict artifact uploads to failure evidence and passing Zammad panel PNGs", async () => {
+test("Browser capture jobs make only bounded artifact delivery advisory", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const zammad = parse(await read(".github/workflows/zammad-compatibility.yml"));
-  const artifactUploads = job => job.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
-  const assertFailureUpload = (step, name, paths) => {
-    assert.equal(step.if, "failure()", name);
-    assert.equal(step.with.name, name);
-    assert.deepEqual(step.with.path.trim().split("\n"), paths);
-    assert.equal(step.with["retention-days"], 7);
-  };
+  const nightly = parse(await read(".github/workflows/nightly-install.yml"));
+  for (const parent of [jobs, nightly.jobs]) {
+    assert.equal(parent["zammad-compatibility"].permissions.actions, "read");
+  }
 
-  const storybookUploads = artifactUploads(jobs.storybook);
-  assert.equal(storybookUploads.length, 1, "storybook-audit");
-  assertFailureUpload(storybookUploads[0], "storybook-audit", [
+  const cases = [
+    [jobs["application-e2e"], "application-fixtures", "application-journey-captures-${{ matrix.locale }}-" + applicationCapturePart,
+      "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}",
+      ["output/playwright/application*/*/report/**", "output/playwright/application*/*/results/**"]],
+    [jobs["platform-operator-e2e"], "operator-cases", "application-journey-captures-${{ matrix.locale }}-platform",
+      "platform-operator-failure-${{ matrix.locale }}", [
+        "${{ steps.operator-cases.outputs.diagnostics }}/*-test-failed-*.png",
+        "${{ steps.operator-cases.outputs.diagnostics }}/*-trace.zip",
+      ]],
+    ...[zammad.jobs.compatibility, zammad.jobs["database-upgrade"]].map(job => [
+      job, "compatibility-tests", "zammad-agent-panel-captures", "zammad-compatibility-failure-${{ matrix.part }}", [
+        "output/zammad-compat/*/native-*-failure.json",
+        "output/zammad-compat/*/native-*-failure.png",
+        "output/zammad-compat/*/cleanup-diagnostics.json",
+      ],
+    ]),
+  ];
+
+  function assertDeliveryContract(job, testId, captureName, diagnosticName, diagnosticPaths) {
+    const { steps } = job;
+    const uploads = steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
+    assert.equal(uploads.length, 1, "each producer gets one delivery attempt");
+    const [upload] = uploads;
+    const clock = steps.find(step => step.id === "evidence-clock");
+    const testStep = steps.find(step => step.id === testId);
+    const verifier = steps.find(step => step.id === "journey-captures");
+    const plan = steps.find(step => step.id === "browser-evidence");
+    const report = steps.find(step => step.name === "Report browser evidence delivery failure");
+    const phases = [clock, testStep, verifier, plan, upload, report].map(step => steps.indexOf(step));
+    assert(phases.every((position, index) => position >= 0 && (!index || position > phases[index - 1])));
+    assert.equal(job.permissions.actions, "read");
+    assert.equal(clock.env.CHECK_RUN_ID, "${{ job.check_run_id }}");
+    assert.match(clock.run, /^timeout --kill-after=1s 5s .*ci-browser-evidence[.]py clock$/u);
+    assert.equal(job["continue-on-error"], undefined);
+    assert.equal(testStep["continue-on-error"], undefined);
+    assert.equal(verifier["continue-on-error"], undefined, "local capture failures must block the job");
+    assert.equal(verifier.env.CAPTURE_NAME, captureName);
+    assert.match(verifier.run, /ci-browser-evidence[.]py" stage/u);
+    const producerRan = testId === "operator-cases"
+      ? "steps.operator-cases.outputs.diagnostics != ''" : "steps." + testId + ".outcome != 'skipped'";
+    assert.equal(plan.if, "always() && " + producerRan);
+    assert.equal(plan.env.JOB_MINUTES, job["timeout-minutes"]);
+    assert.equal(plan.env.JOB_STARTED_AT, "${{ steps.evidence-clock.outputs.started_at }}");
+    assert.equal(plan.env.JOB_STATUS, "${{ job.status }}");
+    assert.equal(plan.env.TEST_OUTCOME, "${{ steps." + testId + ".outcome }}");
+    assert.equal(plan.env.VERIFY_OUTCOME, "${{ steps.journey-captures.outcome }}");
+    assert.equal(plan.env.CAPTURE_ARCHIVE, "${{ steps.journey-captures.outputs.archive }}");
+    assert.equal(plan.env.DIAGNOSTIC_NAME, diagnosticName);
+    assert.deepEqual(plan.env.DIAGNOSTIC_PATHS.trim().split("\n"), diagnosticPaths);
+    assert.equal(plan.run, "python3 -I -B scripts/ci-browser-evidence.py plan");
+    assert.equal(upload.id, "upload-browser-evidence");
+    assert.equal(upload.if, "always() && steps.browser-evidence.outputs.path != ''");
+    assert.equal(upload["timeout-minutes"], "${{ fromJSON(steps.browser-evidence.outputs.timeout_minutes) }}",
+      "artifact service stalls must end before the job deadline");
+    assert.equal(upload["continue-on-error"], true);
+    assert.deepEqual(upload.with, {
+      name: "${{ steps.browser-evidence.outputs.name }}",
+      path: "${{ steps.browser-evidence.outputs.path }}",
+      archive: "${{ steps.browser-evidence.outputs.archive }}",
+      "if-no-files-found": "${{ steps.browser-evidence.outputs.archive == 'true' && 'warn' || 'error' }}",
+      "retention-days": 7,
+    });
+    assert.equal(report.if,
+      "always() && (steps.upload-browser-evidence.outcome == 'failure' || steps.upload-browser-evidence.outcome == 'cancelled')");
+    assert.deepEqual(report.env, {
+      TEST_OUTCOME: "${{ steps." + testId + ".outcome }}",
+      VERIFY_OUTCOME: "${{ steps.journey-captures.outcome }}",
+      EVIDENCE_NAME: "${{ steps.browser-evidence.outputs.name }}",
+      UPLOAD_OUTCOME: "${{ steps.upload-browser-evidence.outcome }}",
+    });
+    assert.equal(report.run, "python3 -I -B scripts/ci-browser-evidence.py report");
+  }
+
+  for (const [job, ...contract] of cases) {
+    assertDeliveryContract(job, ...contract);
+    const unbounded = structuredClone(job);
+    delete unbounded.steps.find(step => step.id === "upload-browser-evidence")["timeout-minutes"];
+    assert.throws(() => assertDeliveryContract(unbounded, ...contract), /before the job deadline/u);
+    const additionalUpload = structuredClone(job);
+    additionalUpload.steps.push(additionalUpload.steps.find(step => step.id === "upload-browser-evidence"));
+    assert.throws(() => assertDeliveryContract(additionalUpload, ...contract), /one delivery attempt/u);
+  }
+
+  const zammadRun = zammad.jobs.compatibility.steps.find(step => step.id === "compatibility-tests");
+  const zammadStage = zammad.jobs.compatibility.steps.find(step => step.id === "journey-captures");
+  assert.equal(zammadStage.if, "success() && matrix.part == 'browser'");
+  assert.equal(zammadStage.env.WASALX_ZAMMAD_CAPTURE_MANIFEST, "${{ runner.temp }}/zammad-agent-panel-paths");
+  assert.equal(zammadStage.env.WASALX_ZAMMAD_CAPTURE_MANIFEST, zammadRun.env.WASALX_ZAMMAD_CAPTURE_MANIFEST);
+  assert.match(zammadStage.run, /stage "\$WASALX_ZAMMAD_CAPTURE_MANIFEST" --require$/u);
+});
+
+test("Browser evidence reserves reporting time and uses raw test and verifier outcomes", () => {
+  const result = execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c", `
+from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+from runpy import run_path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+evidence = run_path("scripts/ci-browser-evidence.py")
+start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+class Clock(datetime):
+    elapsed = 0
+
+    @classmethod
+    def now(cls, tz):
+        return start + timedelta(seconds=cls.elapsed)
+
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    output = root / "output"
+    summary = root / "summary"
+    env = {
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "JOB_STARTED_AT": start.isoformat(),
+        "JOB_MINUTES": "11",
+        "JOB_STATUS": "success",
+        "TEST_OUTCOME": "success",
+        "VERIFY_OUTCOME": "success",
+        "CAPTURE_ARCHIVE": str(root / "captures.zip"),
+        "DIAGNOSTIC_NAME": "diagnostics",
+        "DIAGNOSTIC_PATHS": "report/**",
+    }
+    with patch.dict(os.environ, env), patch.dict(evidence["plan"].__globals__, {"datetime": Clock}):
+        Clock.elapsed = 570
+        evidence["plan"]()
+        planned = output.read_text()
+        timeout = next(int(line.split("=")[1]) for line in planned.splitlines() if line.startswith("timeout_minutes="))
+        assert timeout == 1 and "archive=false" in planned
+        assert "name=captures.zip" in planned
+        # Model a transport that never returns before the Actions step deadline.
+        deadline = 11 * 60
+        uploader_ends = Clock.elapsed + timeout * 60
+        assert deadline - uploader_ends == 30
+        with patch.dict(os.environ, {"EVIDENCE_NAME": "captures.zip", "UPLOAD_OUTCOME": "failure"}):
+            with patch("sys.argv", ["ci-browser-evidence.py", "report"]):
+                run_path("scripts/ci-browser-evidence.py", run_name="__main__")
+        assert "Test outcome: success. Capture verification: success." in summary.read_text()
+        assert "name=diagnostics" not in output.read_text()
+
+        output.unlink()
+        Clock.elapsed += 1
+        evidence["plan"]()
+        assert not output.exists()
+        assert "remaining job time is too short" in summary.read_text()
+        with patch.dict(os.environ, {"JOB_STARTED_AT": ""}):
+            evidence["plan"]()
+        assert not output.exists()
+        assert "job start time is unavailable" in summary.read_text()
+
+        Clock.elapsed = 45
+        for test, verifier, job_status in [
+            ("failure", "skipped", "failure"),
+            ("cancelled", "skipped", "cancelled"),
+            ("success", "failure", "failure"),
+            ("success", "cancelled", "cancelled"),
+        ]:
+            with patch.dict(os.environ, {
+                "TEST_OUTCOME": test, "VERIFY_OUTCOME": verifier, "JOB_STATUS": job_status,
+            }):
+                evidence["plan"]()
+            planned = output.read_text()
+            assert "name=diagnostics" in planned and "archive=true" in planned
+            assert "report/**" in planned and "captures.zip" not in planned
+            output.unlink()
+
+        # Upload and job status alone cannot make diagnostics eligible.
+        for outcome in ("failure", "cancelled"):
+            with patch.dict(os.environ, {"JOB_STATUS": outcome, "UPLOAD_OUTCOME": outcome}):
+                evidence["plan"]()
+            assert not output.exists()
+
+    with patch.dict(os.environ, env), patch.dict(evidence["plan_nightly"].__globals__, {"datetime": Clock}):
+        Clock.elapsed = 570
+        for workload in ("success", "failure"):
+            with patch.dict(os.environ, {"JOB_STATUS": workload}):
+                evidence["plan_nightly"]()
+            # A proof upload can fail later. The recorded success still prevents diagnostics.
+            assert output.read_text().splitlines() == [f"workload_outcome={workload}", "timeout_minutes=1"]
+            output.unlink()
+
+        Clock.elapsed += 1
+        try:
+            evidence["plan_nightly"]()
+        except SystemExit as error:
+            assert "proof upload" in str(error).lower()
+        else:
+            raise AssertionError("required nightly proof delivery was silently skipped")
+        assert output.read_text().splitlines() == ["workload_outcome=success"]
+        output.unlink()
+        with patch.dict(os.environ, {"JOB_STATUS": "failure"}):
+            evidence["plan_nightly"]()
+        assert output.read_text().splitlines() == ["workload_outcome=failure"]
+`], { cwd: repository, encoding: "utf8", windowsHide: true });
+  assert.match(result, /::warning title=Browser evidence delivery failed::/u);
+});
+
+test("Browser capture staging fails if a nonempty required file cannot be opened", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "capture-read-failure-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "unreadable.png"), "synthetic capture");
+  execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c", `
+import builtins
+from pathlib import Path
+from runpy import run_path
+from unittest.mock import patch
+
+stage = run_path(${JSON.stringify(join(repository, "scripts/ci-browser-evidence.py"))})["stage_capture_archive"]
+source = Path("unreadable.png")
+assert source.is_file() and source.stat().st_size > 0
+original_open = builtins.open
+
+def denied_open(file, *args, **kwargs):
+    if isinstance(file, (str, Path)) and Path(file) == source:
+        raise PermissionError("injected capture read failure")
+    return original_open(file, *args, **kwargs)
+
+with patch("builtins.open", side_effect=denied_open):
+    try:
+        stage([str(source)], Path("captures.zip"))
+    except PermissionError as error:
+        assert "injected capture read failure" in str(error)
+    else:
+        raise AssertionError("an unreadable required capture was accepted")
+`], { cwd: directory, windowsHide: true });
+});
+
+test("Storybook uploads only failure evidence", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const uploads = jobs.storybook.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
+  assert.equal(uploads.length, 1);
+  const [upload] = uploads;
+  assert.equal(upload.if, "failure()");
+  assert.equal(upload.with.name, "storybook-audit");
+  assert.deepEqual(upload.with.path.trim().split("\n"), [
     "test-results/storybook", "output/playwright/design-system", "output/playwright/inbox/synthetic",
   ]);
-
-  const captureName = "zammad-agent-panel-captures";
-  const assertZammadUploads = (uploads) => {
-    assert.equal(uploads.length, 2, "Zammad artifact upload count");
-    const capture = uploads.find(step => step.with?.name === captureName);
-    assert(capture, captureName);
-    assertFailureUpload(uploads.find(step => step !== capture), "zammad-compatibility-failure-${{ matrix.part }}", [
-      "output/zammad-compat/*/native-*-failure.json",
-      "output/zammad-compat/*/native-*-failure.png",
-      "output/zammad-compat/*/cleanup-diagnostics.json",
-    ]);
-    assert.equal(capture.if, "matrix.part == 'browser'", captureName);
-    assert.equal(capture.with.path, "output/zammad-compat/*/agent-panel/*.png", "Zammad capture path");
-    assert.equal(capture.with["if-no-files-found"], "error", captureName);
-    assert.equal(capture.with["retention-days"], 7, captureName);
-  };
-
-  const zammadUploads = artifactUploads(zammad.jobs.compatibility);
-  assertZammadUploads(zammadUploads);
-
-  const widenedUploads = structuredClone(zammadUploads);
-  widenedUploads.find(step => step.with.name === captureName).with.path = "output/zammad-compat/*/agent-panel/*";
-  assert.throws(() => assertZammadUploads(widenedUploads), /Zammad capture path/u);
-  assert.throws(() => assertZammadUploads([...zammadUploads, zammadUploads[0]]), /Zammad artifact upload count/u);
+  assert.equal(upload.with["retention-days"], 7);
 });
 
 test("Operator log assertion messages omit values and locator details", () => {
@@ -3757,28 +3958,60 @@ test("Successful owner, administrator and platform fixture shards retain every n
   const journeys = steps.find(step => step.name === "Test application fixtures");
   const verify = steps.find(step => step.id === "journey-captures");
   const platformVerify = jobs["platform-operator-e2e"].steps.find(step => step.id === "journey-captures");
-  assert.deepEqual(platformVerify.env, { CAPTURE_LOCALE: "${{ matrix.locale }}" });
-  const uploads = steps.filter(step =>
-    step.uses?.startsWith("actions/upload-artifact@") && step.if !== "failure() || cancelled()");
-  assert.equal(uploads.length, 1);
-  const [upload] = uploads;
+  const zammad = parse(await read(".github/workflows/zammad-compatibility.yml"));
+  const zammadVerify = zammad.jobs.compatibility.steps.find(step => step.id === "journey-captures");
+  assert.equal(platformVerify.env.CAPTURE_LOCALE, "${{ matrix.locale }}");
   assert(journeys);
   assert(verify);
   assert.equal(verify.if, "success() && matrix.suite.shard");
-  assert.equal(upload.if, "success() && steps.journey-captures.outputs.paths != ''");
   assert(steps.indexOf(verify) > steps.indexOf(journeys));
-  assert(steps.indexOf(upload) > steps.indexOf(verify));
-  assert.equal(upload.with.name, "application-journey-captures-${{ matrix.locale }}-" + applicationCapturePart);
-  assert.equal(upload.with.path, "${{ steps.journey-captures.outputs.paths }}");
-  assert.equal(upload.with["if-no-files-found"], "error");
-  assert.equal(upload.with["retention-days"], 7);
-  assert.deepEqual(verify.env, {
-    CAPTURE_LOCALE: "${{ matrix.locale }}",
-    CAPTURE_PART: applicationCapturePart,
-  });
+  assert.equal(verify.env.CAPTURE_LOCALE, "${{ matrix.locale }}");
+  assert.equal(verify.env.CAPTURE_PART, applicationCapturePart);
 
   const directory = await mkdtemp(join(tmpdir(), "journey-captures-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  function captureEnv(locale, part, output) {
+    return {
+      CAPTURE_LOCALE: locale,
+      CAPTURE_PART: part,
+      CAPTURE_NAME: `fixture-${locale}-${part}`,
+      GITHUB_OUTPUT: output,
+      GITHUB_WORKSPACE: repository,
+      RUNNER_TEMP: directory,
+    };
+  }
+  async function verifyArchive(env, paths) {
+    const archive = join(directory, env.CAPTURE_NAME + ".zip");
+    assert.equal((await readFile(env.GITHUB_OUTPUT, "utf8")).trim(), `archive=${archive}`);
+    const members = execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c", `
+import json
+import sys
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as archive:
+    assert all(archive.read(member) == b"synthetic capture" for member in archive.namelist())
+    print(json.dumps(archive.namelist()))
+`, archive], { encoding: "utf8", windowsHide: true });
+    assert.deepEqual(JSON.parse(members), paths.map(path => posix.basename(path)));
+    await rm(archive);
+    await rm(env.GITHUB_OUTPUT);
+  }
+
+  const zammadPaths = ["panel-light.png", "panel-dark.png"];
+  for (const path of zammadPaths) await writeFile(join(directory, path), "synthetic capture");
+  const zammadEnv = {
+    ...captureEnv("ar", "zammad", join(directory, "zammad-output")),
+    WASALX_ZAMMAD_CAPTURE_MANIFEST: join(directory, "zammad-capture-paths"),
+  };
+  await writeFile(zammadEnv.WASALX_ZAMMAD_CAPTURE_MANIFEST, zammadPaths.join("\n") + "\n");
+  const zammadArchive = runWorkflowScript(zammadVerify.run, zammadEnv, directory);
+  assert.equal(zammadArchive.status, 0, zammadArchive.stderr);
+  await verifyArchive(zammadEnv, zammadPaths);
+  await writeFile(zammadEnv.WASALX_ZAMMAD_CAPTURE_MANIFEST, "");
+  const emptyZammad = runWorkflowScript(zammadVerify.run, zammadEnv, directory);
+  assert.equal(emptyZammad.status, 1, emptyZammad.stderr);
+  assert.match(emptyZammad.stderr, /Expected at least one browser capture/u);
+  await assert.rejects(readFile(zammadEnv.GITHUB_OUTPUT), { code: "ENOENT" });
 
   for (const locale of ["en", "ar"]) {
     const viewports = ["desktop", "mobile-390"];
@@ -3809,15 +4042,14 @@ test("Successful owner, administrator and platform fixture shards retain every n
       }
 
       const output = join(directory, "outputs");
-      const env = { CAPTURE_LOCALE: locale, CAPTURE_PART: shard, GITHUB_OUTPUT: output, GITHUB_WORKSPACE: repository };
+      const env = captureEnv(locale, shard, output);
       const workflow = shard === "platform" ? platformVerify : verify;
       const complete = runWorkflowScript(workflow.run, env, directory);
       assert.equal(complete.status, 0, complete.stderr);
-      assert.equal(await readFile(output, "utf8"), `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`);
+      await verifyArchive(env, paths);
 
       const missing = shard === "desktop" ? responsiveShellPaths[0] : paths[0];
       await rename(join(directory, missing), join(directory, missing.replace(/\.png$/u, "-renamed.png")));
-      await rm(output);
       const partial = runWorkflowScript(workflow.run, env, directory);
       assert.equal(partial.status, 1, partial.stderr);
       assert(partial.stderr.includes(missing), partial.stderr);
@@ -3850,12 +4082,11 @@ test("Successful owner, administrator and platform fixture shards retain every n
         assert(!allPaths.includes(path) && !platformPaths.includes(path));
         await writeFile(join(directory, path), "synthetic capture");
       }
-      const env = { CAPTURE_LOCALE: locale, CAPTURE_PART: part, GITHUB_OUTPUT: output, GITHUB_WORKSPACE: repository };
+      const env = captureEnv(locale, part, output);
       const complete = runWorkflowScript(verify.run, env, directory);
       assert.equal(complete.status, 0, complete.stderr);
       if (paths.length) {
-        assert.equal(await readFile(output, "utf8"), `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`);
-        await rm(output);
+        await verifyArchive(env, paths);
         await rm(join(directory, paths[0]));
         const partial = runWorkflowScript(verify.run, env, directory);
         assert.equal(partial.status, 1, partial.stderr);
@@ -4040,6 +4271,12 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const noGo = verdict("VERDICT: NO_GO " + reviewed);
   const file = (sha, mode = "100644") => ({ path: filename, type: "blob", mode, sha });
   const tree = (sha, entries) => ({ sha, tree: entries, truncated: false });
+  const blobEndpoint = sha => origin + "/git/blobs/" + sha;
+  const gitBlob = source => {
+    const bytes = Buffer.from(source);
+    const sha = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    return { sha, encoding: "base64", content: bytes.toString("base64") };
+  };
   const queuedCommit = (sha, treeSha, parent = base) => ({ sha, tree: { sha: treeSha }, parents: [{ sha: parent }] });
   const candidateEndpoint = origin + "/git/commits/" + candidate;
 
@@ -4124,7 +4361,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
   const skipTest = "self.skipTest('Native Node required')";
-  const pythonChange = (changes, tail = [], blobResponse = {}) => {
+  const pythonChange = (changes, tail = [], { source: blobSource, ...blobResponse } = {}) => {
     const lines = ["     pass", ...changes];
     const hunk = testHunk(lines, pythonTest);
     const oldCount = lines.length - hunk.additions;
@@ -4135,14 +4372,13 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ...tail,
       "",
     ].join("\n");
+    const headBlob = gitBlob(blobSource ?? source);
     return {
       files: [{
-        ...hunk, sha: blob, patch: ["@@ -2," + oldCount + " +2," + newCount + " @@", ...lines].join("\n"),
+        ...hunk, sha: headBlob.sha, patch: ["@@ -2," + oldCount + " +2," + newCount + " @@", ...lines].join("\n"),
       }],
       override: {
-        [origin + "/git/blobs/" + blob]: {
-          sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64"), ...blobResponse,
-        },
+        [blobEndpoint(headBlob.sha)]: { ...headBlob, ...blobResponse },
       },
     };
   };
@@ -4290,7 +4526,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }],
     ...[
       ["Python patch does not match the head blob", pythonChange(["+    result = run()"], [], {
-        content: Buffer.from("def test_fixture(self):\n    pass\n    result = other()\n").toString("base64"),
+        source: "def test_fixture(self):\n    pass\n    result = other()\n",
       })],
       ["Python blob has an unexpected encoding", pythonChange(["+    result = run()"], [], { encoding: "utf-8" })],
       ["Python head blob does not parse", pythonChange(["+    result = ("])],
@@ -4462,37 +4698,48 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }));
   }
 
+  const manifestBlob = lines => gitBlob(lines.join("\n") + "\n");
   const manifestChange = (
     beforeLines,
     afterLines,
-    { filename = "package.json", blobResponse = {}, fileOverride = {} } = {},
+    { filename = "package.json", beforeBlobResponse = {}, blobResponse = {}, fileOverride = {} } = {},
   ) => {
+    const mergeBase = "3".repeat(40);
+    const mergeBaseTree = "4".repeat(40);
     const hunkLines = [...beforeLines.map(line => "-" + line), ...afterLines.map(line => "+" + line)];
-    const source = afterLines.join("\n") + "\n";
+    const beforeBlob = manifestBlob(beforeLines);
+    const headBlob = manifestBlob(afterLines);
     return {
       files: [{
         filename,
         status: "modified",
-        sha: blob,
+        sha: headBlob.sha,
         additions: afterLines.length,
         deletions: beforeLines.length,
         patch: [`@@ -1,${beforeLines.length} +1,${afterLines.length} @@`, ...hunkLines].join("\n"),
         ...fileOverride,
       }],
+      current: [{ ...file(headBlob.sha), path: filename }],
       override: {
-        [origin + "/git/blobs/" + blob]: {
-          sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64"), ...blobResponse,
-        },
+        [origin + "/compare/" + base + "..." + head + "?per_page=1"]: { merge_base_commit: { sha: mergeBase } },
+        [origin + "/git/commits/" + mergeBase]: { sha: mergeBase, tree: { sha: mergeBaseTree } },
+        [origin + "/git/trees/" + mergeBaseTree + "?recursive=1"]: tree(mergeBaseTree, [
+          { ...file(beforeBlob.sha), path: filename },
+        ]),
+        [blobEndpoint(beforeBlob.sha)]: { ...beforeBlob, ...beforeBlobResponse },
+        [blobEndpoint(headBlob.sha)]: { ...headBlob, ...blobResponse },
       },
     };
   };
   const baseManifest = {
     name: "fixture",
+    description: "Café fixture",
     private: true,
     packageManager: "pnpm@11.21.0",
     engines: { node: ">=22.23.4" },
     exports: { ".": { import: "./dist/index.mjs", default: "./dist/index.cjs" } },
     scripts: { lint: "eslint .", test: "node --test" },
+    config: { offset: 0 },
     dependencies: { react: "19.3.1" },
     devDependencies: { eslint: "9.39.4" },
     prettier: { endOfLine: "auto", semi: false, tabWidth: 2 },
@@ -4508,11 +4755,18 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const manifestLines = value => JSON.stringify(value, null, 2).split("\n");
   const baseManifestLines = manifestLines(baseManifest);
   const serviceManifestLines = manifestLines(serviceManifest);
+  const crlfConfigLines = baseManifestLines.map(line =>
+    line === '  "config": {' ? line + "\r" : line);
+  const bumpReact = lines => lines.map(line => line.replace('"react": "19.3.1"', '"react": "19.3.2"'));
+  const dependencyBumpLines = bumpReact(baseManifestLines);
+  const dependencyBlob = manifestBlob(dependencyBumpLines);
+  const crlfRemoval = manifestChange(crlfConfigLines, bumpReact(baseManifestLines));
+  const [crlfRemovalFile] = crlfRemoval.files;
+  const normalizedRemovalPatch = crlfRemovalFile.patch.replaceAll("\r\n", "\n");
 
   for (const [name, input] of [
-    ["dependencies bump", manifestChange(baseManifestLines, manifestLines({
-      ...baseManifest, dependencies: { react: "19.3.2" },
-    }))],
+    ["dependencies bump", manifestChange(baseManifestLines, dependencyBumpLines)],
+    ["dependencies bump with unchanged CRLF in a config value", manifestChange(crlfConfigLines, bumpReact(crlfConfigLines))],
     ["devDependencies bump", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest, devDependencies: { eslint: "9.39.5" },
     }))],
@@ -4535,14 +4789,34 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }
   }
 
-  const scriptEdit = manifestChange(baseManifestLines, manifestLines({
+  const scriptEditLines = manifestLines({
     ...baseManifest,
     scripts: { ...baseManifest.scripts, lint: "true" },
-  }));
+  });
+  const scriptEdit = manifestChange(baseManifestLines, scriptEditLines);
   const serviceScriptEdit = manifestChange(serviceManifestLines, manifestLines({
     ...serviceManifest,
     scripts: { ...serviceManifest.scripts, build: "true" },
   }), { filename: serviceManifestPath });
+  for (const [name, input, expected] of [
+    ["mismatched head blob content", manifestChange(baseManifestLines, scriptEditLines, {
+      blobResponse: { content: dependencyBlob.content },
+    }), /Git blob contents did not match/u],
+    ["mismatched merge-base blob content", manifestChange(scriptEditLines, dependencyBumpLines, {
+      beforeBlobResponse: { content: manifestBlob(baseManifestLines).content },
+    }), /Git blob contents did not match/u],
+    ["changed-file blob disagrees with the head tree", {
+      ...scriptEdit,
+      files: [{ ...scriptEdit.files[0], sha: dependencyBlob.sha }],
+      override: { ...scriptEdit.override, [blobEndpoint(dependencyBlob.sha)]: dependencyBlob },
+    }, /PR file blob does not match the head tree/u],
+  ]) {
+    for (const queue of [false, true]) {
+      await t.test(`package.json ${name} blocks admission${queue ? " in queue" : " on PR"}`, () => run({
+        ...input, queue, comments: [], expected,
+      }));
+    }
+  }
   for (const [name, input] of [
     ["scripts change", scriptEdit],
     ["workspace service scripts.build change", serviceScriptEdit],
@@ -4563,6 +4837,28 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["nested int 2 to float 2.0", manifestChange(
       baseManifestLines,
       baseManifestLines.map(line => line.replace('"tabWidth": 2', '"tabWidth": 2.0')),
+    )],
+    ["nested zero to negative zero", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"offset": 0', '"offset": -0')),
+    )],
+    ["escaped config key", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"config":', String.raw`"co\u006efig":`)),
+    )],
+    ["LF to CRLF inside a config value", manifestChange(baseManifestLines, crlfConfigLines)],
+    ["CRLF to LF inside a config value with a dependency bump", crlfRemoval],
+    ["CRLF removal hidden by a normalized patch with a dependency bump", {
+      ...crlfRemoval,
+      files: [{ ...crlfRemovalFile, patch: normalizedRemovalPatch }],
+    }],
+    ["bare CR inside a config value", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"offset": 0', '"offset":\r0')),
+    )],
+    ["tab indentation inside a config value", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('    "offset":', '\t"offset":')),
     )],
     ["reordered exports keys", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest,
@@ -4604,9 +4900,6 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       "}",
     ])],
     ["malformed JSON", manifestChange(baseManifestLines, ["{ invalid"])],
-    ["mismatched head blob", manifestChange(baseManifestLines, manifestLines({
-      ...baseManifest, dependencies: { react: "19.3.2" },
-    }), { blobResponse: { content: Buffer.from('{"scripts":{"lint":"true"}}\n').toString("base64") } })],
     ["unexpected blob encoding", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest, dependencies: { react: "19.3.2" },
     }), { blobResponse: { encoding: "utf-8" } })],
@@ -4629,16 +4922,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     await run({
       ...scriptEdit,
       comments: [[priorGo]],
-      current: [{ ...file(blob), path: "package.json" }],
-      earlier: [{ ...file(otherBlob), path: "package.json" }],
+      earlier: [{ ...file(manifestBlob(baseManifestLines).sha), path: "package.json" }],
       expected: stale,
     });
     await run(serviceScriptEdit);
     await run({
       ...serviceScriptEdit,
       comments: [[priorGo]],
-      current: [{ ...file(blob), path: serviceManifestPath }],
-      earlier: [{ ...file(otherBlob), path: serviceManifestPath }],
+      earlier: [{ ...file(manifestBlob(serviceManifestLines).sha), path: serviceManifestPath }],
       expected: stale,
     });
   });
@@ -6623,13 +6914,16 @@ test("literal matching is case-insensitive", () => assert.equal(containsMatches(
   console.log(`Hidden product change selected and rejected: ${failure}`);
 });
 
-test("source style checks additions, rename destinations, and modified Java", async t => {
+test("source style checks additions, rename destinations, and modified Java, FreeMarker, and Dockerfiles", async t => {
   const { env, jobs } = parse(await read(".github/workflows/ci.yml"));
   const step = jobs.checks.steps.find(step => step.name === "Check source style");
   assert.match(jobs.checks.steps[0].with["fetch-depth"], /matrix\.mode == 'lint' && \(github\.event_name == 'merge_group' && '0' \|\| '2'\)/u);
   assert.equal(step.if, "matrix.mode == 'lint'");
   assert.equal(step.env.STYLE_BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}");
   assert.match(jobs.checks.if, /needs\.changes\.outputs\.checks != 'false'/u);
+  const hooks = parse(await read(".pre-commit-config.yaml")).repos.find(({ repo }) => repo === "local").hooks;
+  assert.equal(hooks.find(({ id }) => id === "dockerfile-format").files,
+    hooks.find(({ id }) => id === "hadolint").files);
 
   const directory = await mkdtemp(join(tmpdir(), "source-style-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -6648,7 +6942,11 @@ test("source style checks additions, rename destinations, and modified Java", as
   await write("scripts/filter-source-files.rb", await read("scripts/filter-source-files.rb"));
   await write("existing.ts", "export const version = 1;\n");
   await write("Existing.java", "class Existing {}\n");
+  await write("existing.ftl", "<#-- original -->\n");
   await write("original.txt", "#!/bin/sh\nprintf 'renamed file with identical contents\\n'\n");
+  const modifiedDockerfiles = ["Dockerfile", "nested/Dockerfile.worker", "nested/worker.DOCKERFILE"];
+  for (const path of modifiedDockerfiles) await write(path, "FROM scratch\n");
+  await write("old-dockerfile.txt", "FROM scratch\nCMD [\"rename\"]\n");
   commit();
 
   const queueBase = git("rev-parse", "HEAD").trim();
@@ -6658,8 +6956,8 @@ test("source style checks additions, rename destinations, and modified Java", as
   const selected = [
     "button component.tsx", "style.css", "worker.py", "test.rb", "view.sql", "deploy.sh",
     "deploy.ash", "deploy.dash", "deploy.ksh", "deploy.mksh", "deploy.cbsd", "deploy.TCSH", "Gemfile",
-    "scripts/hosted-ci-baseline.mjs", "Added.java", "Dockerfile.worker", "infra/docker/Dockerfile.zammad",
-    "nested/config.yaml", "nested/settings.yml",
+    "scripts/hosted-ci-baseline.mjs", "Added.java", "added.ftl", "Dockerfile.worker", "infra/docker/Dockerfile.zammad",
+    "nested/config.yaml", "nested/settings.yml", "nested/added.dockerfile",
   ];
   for (const path of [...selected, "README.md", "next-env.d.ts", "cloudflare-env.d.ts",
     "services/control-api/migrations/000_fixture.SQL"]) {
@@ -6673,7 +6971,10 @@ test("source style checks additions, rename destinations, and modified Java", as
   }
   await write("existing.ts", "export const version = 2;\n");
   await write("Existing.java", "class Existing { int version = 2; }\n");
+  await write("existing.ftl", "<#-- updated -->\n");
+  for (const path of modifiedDockerfiles) await write(path, "FROM scratch\nCMD [\"updated\"]\n");
   await rename(join(directory, "original.txt"), join(directory, "renamed.sh"));
+  await rename(join(directory, "old-dockerfile.txt"), join(directory, "nested/Dockerfile.renamed"));
   commit();
   assert.match(git("diff", "--name-status", "HEAD^1", "HEAD"), /^R100\toriginal\.txt\trenamed\.sh$/mu);
 
@@ -6685,7 +6986,9 @@ test("source style checks additions, rename destinations, and modified Java", as
   const execute = STYLE_BASE => runWorkflowScript(run, { PRE_COMMIT_VERSION: env.PRE_COMMIT_VERSION, STYLE_BASE }, directory);
   const result = execute("HEAD^1");
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.stdout.split("\0").filter(Boolean).sort(), [...selected, "renamed.sh", "Existing.java"].sort());
+  const expected = [...selected, "renamed.sh", "Existing.java", "existing.ftl",
+    ...modifiedDockerfiles, "nested/Dockerfile.renamed"];
+  assert.deepEqual(result.stdout.split("\0").filter(Boolean).sort(), expected.sort());
   const empty = execute("HEAD");
   assert.equal(empty.status, 0, empty.stderr);
   assert.equal(empty.stdout, "");
@@ -6693,7 +6996,7 @@ test("source style checks additions, rename destinations, and modified Java", as
   const queue = execute(queueBase);
   assert.equal(queue.status, 0, queue.stderr);
   assert.deepEqual(queue.stdout.split("\0").filter(Boolean).sort(),
-    [...selected, "renamed.sh", "Existing.java", "queued.sh"].sort());
+    [...expected, "queued.sh"].sort());
   assert.equal(execute("0".repeat(40)).status, 128);
 });
 
@@ -6715,7 +7018,7 @@ test("source hook environments use the same runtime-specific key and save only o
   assert.match(lintRestore.uses, /^actions\/cache\/restore@/u);
   assert.equal(lintRestore.uses, seedRestore.uses);
   assert.deepEqual(lintRestore.with, seedRestore.with);
-  assert.equal(lintRestore.with.key, "pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh') }}");
+  assert.equal(lintRestore.with.key, "pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}");
   assert.deepEqual(lintRestore.with.path.trim().split("\n"), ["~/.cache/pre-commit", ".git/source-hook-pipx"]);
   assert.equal(lintRestore.with["restore-keys"], undefined);
   assert(!checks.some(step => step.uses?.startsWith("actions/cache/save@") && step.with?.path === lintRestore.with.path));
@@ -6727,9 +7030,10 @@ test("source hook environments use the same runtime-specific key and save only o
   assert.equal(save.if, install.if);
   const prepareSourceTools = seed.find(step => step.name === "Prepare pinned source-hook tools");
   assert(seed.indexOf(seedRestore) < seed.indexOf(install) && seed.indexOf(install) < seed.indexOf(prepareSourceTools) && seed.indexOf(prepareSourceTools) < seed.indexOf(save));
-  assert.match(prepareSourceTools.run, /safe_load_file\("\.pre-commit-config\.yaml"\)/u);
+  assert.match(prepareSourceTools.run, /safe_load_file\("\.pre-commit-config\.yaml", aliases: true\)/u);
   assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-java\.sh "\$url" "\$digest" --prefetch/u);
   assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-shfmt\.sh --prefetch/u);
+  assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-freemarker\.sh --prefetch/u);
   const hookConfig = parse(await read(".pre-commit-config.yaml"));
   const localHooks = hookConfig.repos.find(repo => repo.repo === "local").hooks;
   const shfmt = localHooks.find(hook => hook.id === "shfmt");
@@ -6771,9 +7075,17 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
 });
 
-test("the Zammad compatibility image helper requires critical-path review", async () => {
+test("qualification producers and their evidence helpers require critical-path review", async () => {
   const { classes } = JSON.parse(await read(".github/critical-paths.json"));
-  assert(classes["repo-settings-branch-protection-and-release-gates"].includes("scripts/zammad-compat-image.mjs"));
+  const releaseGates = classes["repo-settings-branch-protection-and-release-gates"];
+  for (const path of [
+    "scripts/ci-browser-evidence.py",
+    "scripts/dev-install/test-container-rollback.py",
+    "scripts/release/installer-nightly.sh",
+    "scripts/zammad-compat-image.mjs",
+    "tests/e2e/journey-captures.mjs",
+    "tests/zammad-image-browser-compat.test.mjs",
+  ]) assert(releaseGates.some(glob => posix.matchesGlob(path, glob)), path);
 });
 
 test("host review covers production and outside access while DEV credentials stay critical", async () => {

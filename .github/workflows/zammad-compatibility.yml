@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   compatibility:
-    permissions: {contents: read, packages: read}
+    permissions: {actions: read, contents: read, packages: read}
     name: Zammad compatibility (${{ matrix.part }})
     strategy:
       fail-fast: false
@@ -27,12 +27,19 @@ jobs:
       group: ${{ format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 31
+    timeout-minutes: &compatibility-timeout 31
     steps: &compatibility-steps
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Read the browser job start time
+        id: evidence-clock
+        continue-on-error: true
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: timeout --kill-after=1s 5s python3 -I -B scripts/ci-browser-evidence.py clock
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -77,28 +84,57 @@ jobs:
           echo "WASALX_CI_MAILBOX_IMAGE=$mailbox_image" >> "$GITHUB_ENV"
       - uses: ./.github/actions/zammad-compat-image
       - name: Run the Zammad compatibility part
+        id: compatibility-tests
         env:
           WASALX_ZAMMAD_COMPATIBILITY_PART: ${{ matrix.part }}
           WASALX_IMAGE_CATALOG: release/installer-images.json
+          WASALX_ZAMMAD_CAPTURE_MANIFEST: &zammad-capture-manifest ${{ runner.temp }}/zammad-agent-panel-paths
         run: pnpm run zammad:compat:browser
-      - name: Upload Zammad agent panel captures
-        if: matrix.part == 'browser'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: zammad-agent-panel-captures
-          path: output/zammad-compat/*/agent-panel/*.png
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: zammad-compatibility-failure-${{ matrix.part }}
-          path: |
+      - name: Verify and stage Zammad agent panel captures
+        id: journey-captures
+        if: success() && matrix.part == 'browser'
+        env:
+          CAPTURE_NAME: zammad-agent-panel-captures
+          WASALX_ZAMMAD_CAPTURE_MANIFEST: *zammad-capture-manifest
+        run: python3 -I -B "$GITHUB_WORKSPACE/scripts/ci-browser-evidence.py" stage "$WASALX_ZAMMAD_CAPTURE_MANIFEST" --require
+      - name: Plan browser evidence delivery
+        id: browser-evidence
+        if: always() && steps.compatibility-tests.outcome != 'skipped'
+        env:
+          JOB_MINUTES: *compatibility-timeout
+          JOB_STARTED_AT: ${{ steps.evidence-clock.outputs.started_at }}
+          JOB_STATUS: ${{ job.status }}
+          TEST_OUTCOME: ${{ steps.compatibility-tests.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          CAPTURE_ARCHIVE: ${{ steps.journey-captures.outputs.archive }}
+          DIAGNOSTIC_NAME: zammad-compatibility-failure-${{ matrix.part }}
+          DIAGNOSTIC_PATHS: |
             output/zammad-compat/*/native-*-failure.json
             output/zammad-compat/*/native-*-failure.png
             output/zammad-compat/*/cleanup-diagnostics.json
-          if-no-files-found: ignore
+        run: python3 -I -B scripts/ci-browser-evidence.py plan
+      - name: Upload browser evidence
+        id: upload-browser-evidence
+        if: always() && steps.browser-evidence.outputs.path != ''
+        timeout-minutes: ${{ fromJSON(steps.browser-evidence.outputs.timeout_minutes) }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.browser-evidence.outputs.name }}
+          path: ${{ steps.browser-evidence.outputs.path }}
+          archive: ${{ steps.browser-evidence.outputs.archive }}
+          if-no-files-found: ${{ steps.browser-evidence.outputs.archive == 'true' && 'warn' || 'error' }}
           retention-days: 7
+      - name: Report browser evidence delivery failure
+        if: >-
+          always() && (steps.upload-browser-evidence.outcome == 'failure' ||
+          steps.upload-browser-evidence.outcome == 'cancelled')
+        env:
+          TEST_OUTCOME: ${{ steps.compatibility-tests.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          EVIDENCE_NAME: ${{ steps.browser-evidence.outputs.name }}
+          UPLOAD_OUTCOME: ${{ steps.upload-browser-evidence.outcome }}
+        run: python3 -I -B scripts/ci-browser-evidence.py report
 
   source-checks:
     concurrency:
@@ -123,7 +159,7 @@ jobs:
         run: node --test tests/zammad-sidebar-component-harness.test.mjs
 
   database-upgrade:
-    permissions: {contents: read, packages: read}
+    permissions: {actions: read, contents: read, packages: read}
     name: Zammad compatibility (${{ matrix.part }})
     needs: source-checks
     if: ${{ !cancelled() }}

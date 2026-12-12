@@ -2910,6 +2910,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     await setNativeLocale(bootstrapEmail, "en-us");
     const captureDirectory = join(evidenceDirectory, "agent-panel");
     await mkdir(captureDirectory, { recursive: true });
+    const capturePaths = [];
     const captureAgentPanel = async (capturePage, scenario) => {
       const locale = scenario.locale === "ar" ? "ar" : "en";
       const arabic = locale === "ar";
@@ -2947,6 +2948,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
           const path = join(captureDirectory, `${screen}-${viewport}-${theme}-${locale}.png`);
           const png = await capturePage.screenshot({ path, animations: "disabled" });
           assert.ok(png.length > 0, `Empty screenshot for ${screen}/${viewport}/${theme}/${locale}`);
+          capturePaths.push(path);
         }
       };
 
@@ -3103,6 +3105,8 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       } finally { await matrixContext.close(); }
     }
     assert.equal((await readdir(captureDirectory)).filter(name => name.endsWith(".png")).length, 40);
+    const captureManifest = process.env.WASALX_ZAMMAD_CAPTURE_MANIFEST;
+    if (captureManifest) await writeFile(captureManifest, capturePaths.join("\n") + "\n");
     state.liveMessages = [];
     await setNativeLocale(agentEmail, "en-us");
     const containerIds = docker(directory, project, "ps", "--all", "--quiet").split(/\s+/u).filter(Boolean);

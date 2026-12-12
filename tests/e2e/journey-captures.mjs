@@ -1,4 +1,4 @@
-import { appendFileSync, lstatSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserReportPath, browserShard } from "../../scripts/release/browser-shards.mjs";
@@ -216,20 +216,5 @@ if (
   } else {
     paths = journeyCapturePaths(locale, part);
   }
-  const missing = paths.filter((path) => {
-    const file = lstatSync(path, { throwIfNoEntry: false });
-    return !file?.isFile() || !file.size;
-  });
-  if (missing.length) {
-    process.stderr.write(
-      `Missing or empty journey captures:\n${missing.join("\n")}\n`,
-    );
-    process.exitCode = 1;
-  } else if (paths.length) {
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`,
-    );
-    process.stdout.write(`Verified ${paths.length} journey captures.\n`);
-  }
+  if (paths.length) process.stdout.write(paths.join("\n") + "\n");
 }
