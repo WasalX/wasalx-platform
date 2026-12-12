@@ -36,9 +36,9 @@ MISSING_BUNDLE = re.compile(
 )
 MISSING_PROVENANCE = re.compile(
     r"(?:[Ee]rror(?: during command execution)?: )?"
-    r"(?:no matching attestations:|"
+    r"(?:no matching attestations: ?|"
     r"none of the attestations matched the predicate type: slsaprovenance, "
-    r"found: https://sigstore\.dev/cosign/sign/v1)"
+    r"found: (?P<sign>https://sigstore\.dev/cosign/sign/v1)(?:,(?P=sign))*)"
 )
 ACTIONS_OIDC_STATUS = re.compile(
     r"\bidentity token request to provider github-actions failed with status ([1-5]\d{2})\b"
@@ -56,7 +56,8 @@ TERMINAL = re.compile(
     HTTP_STATUS + r"(?:400|401|403|404|405|409|422)\b"
     r"|\b(?:unauthorized|denied|forbidden|authentication required|invalid credentials|manifest unknown|"
     r"digest mismatch|checksum mismatch|signature verification failed|no matching signatures|"
-    r"no matching attestations|certificate identity mismatch|invalid provenance|x509|"
+    r"no matching attestations|none of the attestations matched the predicate type|"
+    r"certificate identity mismatch|invalid provenance|x509|"
     r"did not complete successfully: exit code)\b",
     re.IGNORECASE,
 )
@@ -614,13 +615,14 @@ def retry_registry_output(
                 )
             )
             missing_bundle = retry_missing_bundle and MISSING_BUNDLE.fullmatch(reason)
-            # After an upload, Cosign can see no candidates or only the image signature.
-            # A nonempty verification reason or any other diagnostic keeps its normal classification.
+            # A lost upload response can leave several referrers for the same
+            # signature. Cosign lists one predicate per verified referrer.
             missing_provenance = (
                 retry_missing_bundle
                 and command[:2] == ("cosign", "verify-attestation")
+                and command[-3:-1] == ("--type", "slsaprovenance")
                 and bool(stripped)
-                and all(MISSING_PROVENANCE.fullmatch(line.strip()) for line in stripped.splitlines())
+                and all(MISSING_PROVENANCE.fullmatch(line) for line in diagnostic.splitlines())
             )
             go_proxy = False
             failed_steps = (
