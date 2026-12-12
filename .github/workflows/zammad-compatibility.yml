@@ -28,6 +28,8 @@ jobs:
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: &compatibility-timeout 31
+    env:
+      JOB_MINUTES: *compatibility-timeout
     steps: &compatibility-steps
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -101,7 +103,6 @@ jobs:
         id: browser-evidence
         if: always() && steps.compatibility-tests.outcome != 'skipped'
         env:
-          JOB_MINUTES: *compatibility-timeout
           JOB_STARTED_AT: ${{ steps.evidence-clock.outputs.started_at }}
           JOB_STATUS: ${{ job.status }}
           TEST_OUTCOME: ${{ steps.compatibility-tests.outcome }}
@@ -170,5 +171,7 @@ jobs:
       group: ${{ format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 39
+    timeout-minutes: &upgrade-timeout 39
+    env:
+      JOB_MINUTES: *upgrade-timeout
     steps: *compatibility-steps

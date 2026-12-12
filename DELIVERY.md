@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r53.
+Follows engineering standard r54.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 
@@ -192,19 +192,27 @@ The 2026-12-07 cutover sample also recorded these findings:
 - Advisory TypeScript comparison finished last in 27 runs. It ran outside `ci-gate` dependencies. Sharing the CI workflow could delay a failed gate rerun after a review verdict. The comparison now runs in [its own workflow](.github/workflows/typescript-comparison.yml).
 - Both sampled docs-only PRs ran the source-check matrix and reached the gate in 4:00 and 5:14.
 
-Workflow YAML defines the job limits. The [sample](.github/ci-timings.json) records their measurements, including those for the main image publication matrix. `tests/hosted-ci.test.mjs` checks each limit against its cap, the whole-job p95 x 1.25 rounded up. Every recorded success and any download retry floor must fit the limit. The retry floor uses job work with download time removed, plus the configured time for all download attempts. A limit above its cap needs an unexpired [job-limit hold](#ci-job-limit-holds). A limit awaiting whole-job evidence stays at its held value until validated observations for its own workload support a cut.
+Workflow YAML defines the job limits. The [sample](.github/ci-timings.json) records their measurements, including those for the main image publication matrix. `tests/hosted-ci.test.mjs` checks each limit against its cap, the whole-job p95 x 1.25 rounded up. Every recorded success for the current workload and any download retry floor must fit the limit. The retry floor uses job work with download time removed, plus the configured time for all download attempts. A limit above its cap needs an unexpired [job-limit hold](#ci-job-limit-holds). A limit awaiting whole-job evidence stays at its held value until validated observations for its own workload support a cut.
 
-Add whole-job measurements under `whole_jobs`, keyed by the job-limit label. Record the workflow file, job key, matrix leg, run ID, job ID, first-attempt success and UTC start and completion timestamps from GitHub Actions. Include both observed run IDs at the boundaries and the UTC observation window. The same validation applies to refreshed timing records. Retain all base timing evidence at its recorded paths so existing observations still apply to a cut. A raise requires its own PR changing the sample and the applicable workflow limits. At least five new runs of the same workload must independently support the raised limit. For a shared matrix limit, compute that p95 within one leg. The applicable job-limit hold must match the base branch.
+Add whole-job measurements under `whole_jobs`, keyed by the job-limit label. Keep the first window and append later windows in an array at the same key. Record the workflow file, job key, matrix leg, run ID, job ID, first-attempt success and UTC start and completion timestamps from GitHub Actions. Include both observed run IDs at the boundaries and the UTC observation window. Each matrix window covers every applicable leg separately. The guard recomputes the p95 from each leg's observations and preserves earlier job-limit evidence. PR feedback and nightly stage measurements refresh independently.
+
+A raise requires its own PR changing the sample and the applicable workflow limits. At least five distinct runs of the same workload must start after its base observation window and have run IDs beyond that window. Their p95 must support the raise within one leg. The applicable job-limit hold must match the base branch.
+
+When a reviewed change removes a slow path, record its UTC boundary in the guard. A complete whole-job window after that change replaces both the previous p95 and the previous maximum. Keep the earlier measurements for audit. The Portal build boundary is the [removal of Chromium installation](https://github.com/WasalX/wasalx-platform/pull/1049). The other slow paths remain held for their reviewed fixes and measurements.
 
 Portal HTTP shares the portal browser build limit until it has its own whole-job sample. The code-scanning gate reserves two minutes for its API budget. The portal's [page budgets](DESIGN.md#speed) track operator experience separately from CI timing.
 
 The cache seed job stays at 3 minutes. Its recent whole-job sample has a 170-second p95, a 4-minute cap and 10 seconds of headroom under the current limit. [Cache seed investigation](https://github.com/WasalX/wasalx-platform/issues/1443#issuecomment-7521782900)
 
+## Deviations
+
+The [CI job limit holds](#ci-job-limit-holds) record the affected rule, reason and review date for each held limit.
+
 ## CI job limit holds
 
 | Basis | Held limits and reason | Issue | Owner | Due |
 | --- | --- | --- | --- | --- |
-| CI/CD: Job limits at most p95 x 1.25 | Recorded successful runs took longer than the cap, so these limits stay until the cause of each slow tail is known: `ci.yml/portal-browser-build` (4 min), `ci.yml/keycloak-identity` (8 min), `ci.yml/integration-coverage` (4 min; its download retry budget also needs 3 min), `ci.yml/installer-portal` (5 min), `ci.yml/checks Collection and Typecheck` (4 min) and `ci.yml/checks Lint` (6 min). | [#1443](https://github.com/WasalX/wasalx-platform/issues/1443) | WasalX Delivery | 2026-12-22 |
+| CI/CD: Job limits at most p95 x 1.25 | Recorded successes exceeded the cap. The `ci.yml/portal-browser-build` (4 min) hold awaits post-change evidence and a separate Portal HTTP sample. The other holds cover `ci.yml/keycloak-identity` (8 min), `ci.yml/integration-coverage` (4 min) with a 3 min download retry floor, `ci.yml/installer-portal` (5 min), `ci.yml/checks Collection and Typecheck` (4 min) and `ci.yml/checks Lint` (6 min). | [#1443](https://github.com/WasalX/wasalx-platform/issues/1443) | WasalX Delivery | 2026-12-22 |
 | Pending whole-job evidence | `branch-image.yml/manifest` (5 min) and `main-image-aliases.yml/aliases` (10 min) await whole-job measurements. Their download retry floors are 2 and 5 min respectively. | [#1443](https://github.com/WasalX/wasalx-platform/issues/1443) | WasalX Delivery | 2026-12-22 |
 | CI/CD: Job limits at most p95 x 1.25 | The held timeout `ci.yml/ci-gate` (5 min) covers its unmeasured review-step budget. | [#1443](https://github.com/WasalX/wasalx-platform/issues/1443) | WasalX Delivery | 2026-12-22 |
 | Pending whole-job evidence | `codeql.yml/analyze` (6 min) awaits whole-job measurements for each language with build-mode none. The retired default setup ran different steps. | [#1443](https://github.com/WasalX/wasalx-platform/issues/1443) | WasalX Delivery | 2026-12-22 |
