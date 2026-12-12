@@ -25,9 +25,11 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 **Tier 1, PR gate.** [CI](.github/workflows/ci.yml) always runs `ci-gate` for PRs. It requires workflow lint, PR format, privacy, dependency review, applicable source, portal HTTP, DEV install, and infrastructure checks, and any required review verdict. A required job that fails, is cancelled, is missing, or skips unexpectedly fails admission. The [verified diff selector](scripts/ci-selection.mjs) selects affected tests and jobs. Changes under `.github/`, patches, selector code or its tests, package manifests, lockfiles, workspace settings, `.npmrc`, and shared configuration select all applicable Tier 1 checks. Structural changes, unmapped inputs, and unreadable diffs also select the full tier.
 
+Sparse checkout for selection and prebuilt toolchains are tracked in [#511](https://github.com/WasalX/wasalx-platform/issues/511). Hosted tests limit `AGENTS.md` size. The total always-loaded instruction byte budget and growth check are tracked in [#1564](https://github.com/WasalX/wasalx-platform/issues/1564).
+
 **Tier 2, main push.** The [fast guard](.github/workflows/main-fast.yml) builds and typechecks services, builds the portal, and checks its HTTP rendering and security headers. A newer push supersedes the previous fast guard. Main `ci-gate` requires successful image publication. [Main CodeQL](.github/workflows/codeql.yml) scans independently.
 
-**Tier 3, scheduled or manual main qualification.** Both [main CI schedules](.github/workflows/ci.yml), `43 */6 * * *` and `43 23 * * *`, run the full suite. Dispatch with `maintenance_only: false` to qualify a selected main commit. This tier runs PostgreSQL and portal integration, application and platform browser journeys, Storybook, Keycloak, Zammad compatibility, ClamAV, the full image matrix with Foundation upgrade and restore rehearsals, and CodeQL with an enforced code-scanning gate. Unit coverage runs independently on the six-hour schedule or a `maintenance_only: true` dispatch. A maintenance-only dispatch has no `ci-gate`.
+**Tier 3, scheduled or manual main qualification.** Both [main CI schedules](.github/workflows/ci.yml), `43 */6 * * *` and `43 23 * * *`, run the full suite. Dispatch with `maintenance_only: false` to qualify a selected main commit. This tier runs PostgreSQL and portal integration, application and platform browser journeys, Storybook, Keycloak, Zammad compatibility, ClamAV, the full image matrix with Foundation upgrade and restore rehearsals, and CodeQL with an enforced code-scanning gate. Unit coverage runs independently on the six-hour schedule or a `maintenance_only: true` dispatch. The missing `ci-gate` on maintenance-only dispatches is tracked in [#1563](https://github.com/WasalX/wasalx-platform/issues/1563).
 
 **Cache seeding, outside CI.** The [cache seed workflow](.github/workflows/cache-seed.yml) saves the main caches that PR and queue jobs restore. A cache saved on `main` can be restored by runs of any workflow, so seeding runs apart from CI. A failed or cut-off seed turns its own run red, but never fails the `ci.yml` run that image aliases, releases, Tier 3 qualification and DEV deploys read. The workflow seeds every cache on the `43 */6 * * *` schedule and on a manual dispatch. A main push seeds each cache whose key inputs it changes, such as the lockfile or ESLint configuration, so PR jobs restore a warm cache without waiting for the schedule. `seed-selection` lists those inputs. A test fails when a seeded cache key hashes a pattern `seed-selection` does not list, or reads an unlisted file through `readFileSync`, a module import, a `bash` script or `git ls-files` pathspecs. The one exception is the service build sources, because the fast guard saves that cache on every main push with the same Node version. Tool versions taken from the runner image, such as Python and Ruby in the source-hook key, are left to the schedule backstop.
 
@@ -97,6 +99,10 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 The [source hooks](.pre-commit-config.yaml) cover supported JavaScript, TypeScript, CSS, YAML, Python, Ruby, shell, SQL, Java, FreeMarker, and Dockerfile changes. Lint checks FreeMarker formatting and directive syntax using the prefetched FreeMarker IntelliSense release. It checks added and modified Dockerfiles with dprint and Hadolint in the same source-style pass. Use `pre-commit run --files <paths>` for the applicable local hooks and see the [development commands](docs/development.md). The infrastructure job validates Compose, Helm, and OpenTofu.
 
+The private pre-push hook runs the deny check. Installing and verifying staged-file checks in pre-commit and running affected fast checks in pre-push are tracked in [#1561](https://github.com/WasalX/wasalx-platform/issues/1561).
+
+Prettier formats non-workflow YAML, actionlint checks workflow YAML, and OpenTofu checks HCL formatting and validity. Missing non-workflow YAML and HCL lint, the remaining whole-tree style baselines, and SQLFluff coverage for control API migrations are tracked in [#876](https://github.com/WasalX/wasalx-platform/issues/876).
+
 CI preserves applied service migrations and checks that new SQL migration numbers are consecutive against current `main`. Each control API migration adds its SHA-256 and reviewed destructive flag to the [migration ledger](scripts/release/migration-reviewed.json).
 
 ## Hosted runner queue
@@ -114,7 +120,9 @@ WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs fo
 ## Privacy checks
 
 - Install the private pre-push hook in each agent worktree. Before pushing, scan the outgoing diff, commit text and identities, branch name, and proposed PR title and body. Require the finished marker and zero blocking findings. Use `TZ=UTC` for commit timestamps. Report hit counts only.
+- Run the full private deny list in pre-push. Hosted CI checks public patterns.
 - Outside contributors can run the [public scanner](scripts/public-privacy.py). The [privacy workflow](.github/workflows/privacy.yml) screens PRs for Tier 1 and independently scans pushes, including the resulting squash commit, and changes to PR and issue text. The PR opener must match `PR_OPENER_ALLOWLIST`, whose default includes the project publishing App and Dependabot.
+- The main push scan checks the final squash author and committer. Checking both prospective identities before merge is tracked in [#1572](https://github.com/WasalX/wasalx-platform/issues/1572).
 - Screen issue and comment text before publication and compare the published body with the screened file. If a leak reaches GitHub, check edit history during cleanup and verify each available revision.
 
 ## Environments
@@ -138,6 +146,7 @@ DEV runs the [container installer](scripts/dev-install/README.md#container-insta
 - Keep the publishable image inventory in [`scripts/release/product-images.json`](scripts/release/product-images.json). Main CI builds, inspects, signs, and records the digest of each published image. The [release workflow](.github/workflows/release.yml) promotes the same digests. The [main alias workflow](.github/workflows/main-image-aliases.yml) provides discovery aliases.
 - Stage an object-storage update by setting the service's `staged` reference in the [full Compose inventory](compose.full.yaml) to its configured fallback image at the new digest. After the [main mirror job](.github/workflows/mirror-images.yml) verifies that digest, switch the active reference to the verified mirror and clear `staged` in a second PR. CI fixture mirror changes follow the same staged process with an authenticated pull.
 - Follow the [release acceptance and note rules](docs/release.md) for RC evidence, stable promotion, and the published manifest.
+- Main publication attests and verifies the DEV Compose model with GitHub artifact attestations. RC promotion also uses GitHub CLI to verify the Cosign provenance bundles stored with the images. Stable promotion verifies image signatures and provenance with Cosign. Work on native GitHub attestations for admitted image digests starts after v0.2.0 ships [#1562](https://github.com/WasalX/wasalx-platform/issues/1562).
 
 ## Deploys
 
@@ -146,6 +155,10 @@ DEV runs the [container installer](scripts/dev-install/README.md#container-insta
 The non-production deploy gate checks build provenance for the admitted digests and verifies pending migrations against the [reviewed ledger](scripts/release/migration-reviewed.json). It refuses a missing entry, a digest mismatch, or a destructive migration. DEV uses synthetic data, so the gate requires no backup. Record the cause and expected fix time within an hour if a deploy is held.
 
 The [deployment workflow](.github/workflows/deploy.yml) records the exact commit, verified digests, and terminal outcome. Failed attempts create a private bug. The owner approves each production deployment through the `prod` environment. Production requires a verified restorable backup, the previous installed state, and post-deployment health checks.
+
+### Production backup and restore evidence
+
+Before the first production start, verify a successful automatic backup and prove one restore using the [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md). Rehearse a restore every quarter after production starts. Record the sanitized scheduled backup receipt, first successful restore, recurring timer readback, and each quarterly restore result under this heading. Keep raw receipts private. [#227](https://github.com/WasalX/wasalx-platform/issues/227)
 
 ### Rollback
 
@@ -166,7 +179,9 @@ Use the [security policy](SECURITY.md) for private vulnerability reporting and [
 
 ## Speed and quality gates
 
-The [CI timing sample](.github/ci-timings.json) records 145 post-cutover first attempts, created from 2026-12-07 00:52Z to 2026-12-08 08:25Z and measured on 2026-12-08. From run creation to `ci-gate` completion, p50 was **5:33** and p95 was **15:01** (15.0 min). That is down 36% from the pre-cutover **23:24** (23.4 min) but up from the 30-run cutover sample of 2026-12-07 (p50 **4:32**, p95 **10:17**). That sample left out runs cancelled on their first attempt, as this one does, and four runs rerun before its snapshot. Counting those four reruns on their first attempts, as this sample counts reruns, its window has 34 runs with p50 4:33 and the same p95 of 10:17. The Tier 1 targets remain p50 under 1 minute and p95 at most 2 minutes. `ci-gate` passed on 62 first attempts and failed on 83. Runs cancelled on their first attempt are excluded. [Tier 1 cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134) · [CI speed #511](https://github.com/WasalX/wasalx-platform/issues/511)
+The [CI timing sample](.github/ci-timings.json) records 145 post-cutover first attempts, created from 2026-12-07 00:52Z to 2026-12-08 08:25Z and measured on 2026-12-08. From run creation to `ci-gate` completion, p50 was **5:33** and p95 was **15:01** (15.0 min). That is down 36% from the pre-cutover **23:24** (23.4 min) but up from the 30-run cutover sample of 2026-12-07 (p50 **4:32**, p95 **10:17**). That sample left out runs cancelled on their first attempt, as this one does, and four runs rerun before its snapshot. Counting those four reruns on their first attempts, as this sample counts reruns, its window has 34 runs with p50 4:33 and the same p95 of 10:17. `ci-gate` passed on 62 first attempts and failed on 83. Runs cancelled on their first attempt are excluded. [Tier 1 cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134)
+
+Tier 1 targets are runner pickup under 5 seconds, job setup under 15 seconds, and PR feedback and time to mergeable at p50 under 1 minute and p95 at most 2 minutes [#511](https://github.com/WasalX/wasalx-platform/issues/511).
 
 The 2026-12-07 cutover sample also recorded these findings:
 
@@ -181,16 +196,4 @@ The sample preserves existing job-limit evidence. Workflow YAML defines the limi
 
 | Rule | Reason | Review date |
 | --- | --- | --- |
-| CI/CD: Private deny list and prospective squash identities in hosted CI | Hosted PR privacy uses public patterns and checks the opener. The private hook checks local identities and the full deny list. The hosted push scan checks the resulting squash commit on main. | 2026-12-14 |
 | CI/CD and Project definition files: Measure job durations and cap timeouts from p95 | The [sample](.github/ci-timings.json) covers the main image publication matrix. The code-scanning gate has a fixed two-minute API budget and `portal-http` shares the four-minute portal build cap pending hosted timing evidence. Some measured jobs retain explicit headroom for cold builds, retries on external operations, or slow setup. | 2026-12-14 |
-| CI/CD: Local pre-commit and pre-push hooks | The private Git hook runs the deny check. Hosted CI runs the [source checks](#source-checks) until the hook can select and run the corresponding fast checks. | 2026-12-14 |
-| CI/CD: Runner pickup under 5 s and job setup under 15 s | Both measures miss their targets in the [post-cutover sample](#speed-and-quality-gates). Track contention and repeated setup with the [CI speed work](https://github.com/WasalX/wasalx-platform/issues/511). | 2026-12-14 |
-| CI/CD: PR feedback and time to mergeable at p50 under 1 min and p95 at most 2 min | The post-cutover sample is above budget. See [Speed and quality gates](#speed-and-quality-gates) and [#511](https://github.com/WasalX/wasalx-platform/issues/511). | 2026-12-14 |
-| Environments: Artifact attestation and verification | Main publication signs the images and SLSA v0.2 bundles with Cosign. RC promotion verifies those bundles with GitHub CLI. Stable promotion uses Cosign. | 2026-12-14 |
-| CI/CD: `ci-gate` runs with `if: always()` and no skip condition | Maintenance-only dispatches report unit coverage without a qualification gate. | 2026-12-14 |
-| Security and privacy: Automatic production backups and quarterly restores | Production is out of service. The [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md) covers enablement and the first successful host rehearsal. | 2026-12-21 |
-| Design principles: YAML and HCL linters | Prettier formats non-workflow YAML and actionlint checks workflow YAML. OpenTofu formats and validates HCL. Non-workflow YAML and HCL lint coverage remain open. | 2026-12-21 |
-| Principles and practice: Source-style coverage | Existing-file coverage expands with language baselines. Control API migrations remain outside SQLFluff pending hosted grammar coverage. [#876](https://github.com/WasalX/wasalx-platform/issues/876) | 2026-12-14 |
-| CI/CD: Sparse selection checkout and prebuilt toolchain images | The selector checks out the repository to compare revisions and guard migrations. Hosted CI installs the pinned toolchain and uses caches. | 2026-12-21 |
-| CI/CD: Agent context budget | Hosted tests limit `AGENTS.md` size. Total always-loaded bytes and growth against `main` are pending. | 2026-12-21 |
-| Security and privacy: Per-RC rollback rehearsal on DEV | Installer recovery and disposable RC-tagged installer checks exist. Each RC still needs a DEV rollback, health check, and deployment record. [#235](https://github.com/WasalX/wasalx-platform/issues/235) | 2026-12-14 |

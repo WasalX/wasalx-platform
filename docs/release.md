@@ -8,7 +8,8 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
 
 1. **Published by CI.** The successful `main` push builds and inspects the
    21 catalog images from the admitted commit, signs them with keyless
-   Cosign, and records their digests.
+   Cosign, and [verifies each digest's SLSA provenance in the registry](runbooks/images-by-digest.md)
+   before recording the published digests.
    [`release.yml`](../.github/workflows/release.yml) calls
    [`promote-tag.sh`](../scripts/release/promote-tag.sh) to verify and retag
    those digests without rebuilding them. Promotion hashes each alias's raw
@@ -43,8 +44,9 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
    and deployment outcome. Require passing smoke, the held-service proofs and
    a rollback to the previous release followed by a health check. Record the
    rehearsal with the DEV deployment. Track the
-   [per-RC rollback rehearsal gap](../DELIVERY.md#deviations) until that evidence
-   is available. Complete a 24-hour soak with no new blocking findings.
+   [per-RC rollback rehearsal gap](https://github.com/WasalX/wasalx-platform/issues/235)
+   until that evidence is available. Complete a 24-hour soak with no new blocking
+   findings.
 5. **Approved through the production gate.** The owner approves each production
    deployment as the `prod` GitHub environment's required reviewer. That
    approval gives GO for the deployment. See [Deploys](../DELIVERY.md#deploys).
