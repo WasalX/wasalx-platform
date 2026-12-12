@@ -133,6 +133,10 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   write(join(cwd, launcher), "export const disabled = true;");
   git(cwd, "add", "--", launcher);
   const removedDependency = change(served);
+  assert.deepEqual(readPrDiff(cwd, base).changes, [
+    { status: "M", file: served },
+    { status: "M", file: launcher },
+  ]);
   assert.deepEqual(removedDependency, {
     full: true,
     checks: true,
@@ -416,6 +420,17 @@ console.log(refs);
 
 test("single-file changes in the PR tree reach only affected lanes", async (t) => {
   const cwd = git(process.cwd(), "rev-parse", "--show-toplevel");
+  assert.equal(
+    git(
+      cwd,
+      "status",
+      "--porcelain",
+      "--untracked-files=no",
+      "--ignore-submodules=none",
+    ),
+    "",
+    "The full-tree cases need a clean tracked checkout to match HEAD",
+  );
   const base = git(cwd, "rev-parse", "HEAD");
   const tracked = new Set(
     git(cwd, "ls-tree", "-r", "--name-only", "-z", base)
