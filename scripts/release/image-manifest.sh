@@ -39,45 +39,58 @@ post_dev_deployment_status() {
   ' | gh api --method POST "$endpoint/$deployment/statuses" --input - >/dev/null
 }
 
-reconcile_dev_deployments() {
-  local endpoint=$1 target=$2 deployments id statuses latest target_state=
-  local -a superseded=()
-
-  # This operation shares the DEV workflow queue with historical receipts.
-  # The caller holds the host cutover fence until this workflow completes.
-  deployments=$(gh api --method GET --paginate --slurp "$endpoint" \
+active_dev_deployments() {
+  local endpoint=$1 target=$2 pages page response
+  # REST filters by task and environment. Resolve the latest statuses in one
+  # GraphQL request per page, binding every node to its REST deployment ID.
+  pages=$(gh api --method GET --paginate --slurp "$endpoint" \
     -f environment=dev -f task=deploy:unattended -f per_page=100 | dev_receipt_query '
-      dev_deployment_rows | map(.id)
-      | if all(.[]; valid_deployment_id)
-          and length == (unique | length) and index($target) != null
-        then .[] else error("ambiguous DEV deployment history") end
-    ' -er --argjson target "$target") || return
-  while IFS= read -r id; do
-    statuses=$(gh api "$endpoint/$id/statuses?per_page=1") || return
-    latest=$(jq -er '
-      if . == [] then ""
-      elif type == "array" and length == 1 and (.[0].state |
-        IN("error", "failure", "inactive", "in_progress", "queued", "pending", "success"))
-      then .[0].state else error("invalid latest DEV deployment status") end
-    ' <<<"$statuses") || return
-    if [[ "$id" == "$target" ]]; then
-      target_state=$latest
-    elif [[ "$latest" == success ]]; then
-      superseded+=("$id")
-    fi
-  done <<<"$deployments"
+      . as $pages | dev_deployment_rows
+      | if all($pages[]; length <= 100 and (length > 0 or ($pages | length) == 1))
+          and all(.[]; (.id | valid_deployment_id) and (.node_id | type == "string" and length > 0)
+            and .environment == "dev" and .task == "deploy:unattended")
+          and length == (unique_by(.id) | length)
+          and length == (unique_by(.node_id) | length)
+          and ($target == "" or any(.[]; (.id | tostring) == $target))
+        then $pages[] | map({id, node_id}) else error("ambiguous DEV deployment history") end
+    ' -ec --arg target "$target") || return
+  while IFS= read -r page; do
+    [[ "$page" != '[]' ]] || continue
+    response=$(jq -c '{
+      query: "query($ids: [ID!]!) { nodes(ids: $ids) { ... on Deployment { id latestStatus { state } } } }",
+      variables: {ids: map(.node_id)}
+    }' <<< "$page" | gh api graphql --input -) || return
+    jq -sr --argjson page "$page" '
+      def valid_status:
+        has("latestStatus") and (.latestStatus == null or (.latestStatus.state |
+          IN("ERROR", "FAILURE", "INACTIVE", "IN_PROGRESS", "QUEUED", "PENDING", "SUCCESS", "WAITING")));
+      if length != 1 then error("invalid DEV status response") else .[0] end
+      | if has("errors") or (.data.nodes | type != "array")
+          or (.data.nodes | map(.id)) != ($page | map(.node_id))
+          or any(.data.nodes[]; valid_status | not)
+        then error("incomplete or ambiguous DEV deployment statuses") else .data.nodes end
+      | to_entries[] | select(.value.latestStatus.state == "SUCCESS") | $page[.key].id
+    ' <<< "$response" || return
+  done <<< "$pages"
+}
 
-  for id in "${superseded[@]}"; do
-    post_dev_deployment_status "$endpoint" "$id" inactive "Superseded by verified DEV cutover" || return
-  done
-  if [[ "$target_state" != success ]]; then
+reconcile_dev_deployments() {
+  local endpoint=$1 target=$2 active=$3 id target_active=false
+  while IFS= read -r id; do
+    if [[ "$id" == "$target" ]]; then
+      target_active=true
+    elif [[ -n "$id" ]]; then
+      post_dev_deployment_status "$endpoint" "$id" inactive "Superseded by verified DEV cutover" || return
+    fi
+  done <<< "$active"
+  if [[ "$target_active" == false ]]; then
     post_dev_deployment_status "$endpoint" "$target" success DEPLOYED || return
   fi
 }
 
 record_dev_receipt() {
   local commit=${1,,} id=$2 receipt=$3 current=${4:-false} result run attempt run_info
-  local endpoint deployment payload state statuses recorded
+  local endpoint deployment payload state statuses recorded active
   receipt=$(validate_dev_receipt "$commit" "$id" "$receipt") || return
   require_main_ancestor "$commit" || return
   read -r run attempt result < <(jq -r '[.run, .attempt, .result] | @tsv' <<< "$receipt") || return
@@ -96,7 +109,7 @@ record_dev_receipt() {
   payload=$(jq -c --arg id "$id" '. + {receipt_id: $id}' <<< "$receipt") || return
   # Keep each terminal result in its own deployment so a successful install preserves the rollback history.
   deployment=$(gh api --method GET --paginate --slurp "$endpoint" \
-    -f sha="$commit" -f environment=dev -f task=deploy:unattended | dev_receipt_query '
+    -f sha="$commit" -f environment=dev -f task=deploy:unattended -f per_page=100 | dev_receipt_query '
       dev_deployment_rows | map(if (.payload | type) == "string" then .payload |= fromjson else . end)
       | map(select(.payload.receipt_id == $payload.receipt_id))
       | map(
@@ -113,6 +126,10 @@ record_dev_receipt() {
         elif length == 1 and (.[0].payload | .images |= sort) == $payload then .[0].id
         else error("conflicting dev deployment receipt") end
     ' -er --arg commit "$commit" --argjson payload "$payload") || return
+  if [[ "$current" == true ]]; then
+    # The DEV queue and deploy lock cover the entire scan and all writes.
+    active=$(active_dev_deployments "$endpoint" "$deployment") || return
+  fi
   if [[ -z "$deployment" ]]; then
     deployment=$(jq -cn --arg ref "$commit" --argjson payload "$payload" '
       {ref: $ref, environment: "dev", task: "deploy:unattended", auto_merge: false,
@@ -122,7 +139,7 @@ record_dev_receipt() {
   [[ "$deployment" =~ ^[1-9][0-9]*$ ]] || return 1
 
   if [[ "$current" == true ]]; then
-    reconcile_dev_deployments "$endpoint" "$deployment" || return
+    reconcile_dev_deployments "$endpoint" "$deployment" "$active" || return
   else
     state=failure
     if [[ "$result" == DEPLOYED ]]; then state=inactive; fi
