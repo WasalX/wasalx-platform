@@ -16,14 +16,10 @@ import unicodedata
 
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
-# Without a colon, require the decision and SHA together to distinguish a
-# malformed decision from a discussion of the verdict format.
-VERDICT_CANDIDATE = re.compile(
-    r"(?:[\W_]|[0-9]+[.)]|\[x\])*verdict[\W_]*"
-    rf"(?::|(?:no[\W_]*)?go[\W_]+{SHA.pattern}\b)",
-    re.IGNORECASE,
-)
-INLINE_MARKS = str.maketrans("∶꞉ː", ":::", "*_~`")
+# Reviewers can withdraw a prior GO in any comment containing either token.
+# Only the original two-line GO can grant admission.
+DECISION_TOKEN = re.compile(r"\b(?:verdict|no[\W_]*go)\b", re.IGNORECASE)
+INLINE_MARKS = str.maketrans("", "", "*_~`")
 VERDICT = re.compile(rf"VERDICT: (GO|NO_GO) ({SHA.pattern})")
 # Match the whole comment so a Markdown example or a contradictory finding
 # cannot supply the attestation. Accept GitHub's LF and CRLF line endings.
@@ -806,21 +802,24 @@ def link_text(line):
     return "".join(text)
 
 
-def verdict_candidate(line):
-    # Detect wrappers only. Never pass the extracted text to the GO validator.
-    if VERDICT_CANDIDATE.match(line):
-        return True
-    if "<" in line or "&" in line:
+def visible_text(value):
+    # Recover tokens split by formatting. Raw text is also checked so a
+    # token in a link destination or title still withdraws the earlier GO.
+    if "<" in value or "&" in value:
         parser = LabelText()
-        parser.feed(line)
+        parser.feed(value)
         parser.close()
-        line = "".join(parser.parts)
-    visible = "".join(
+        value = "".join(parser.parts)
+    normalized = "".join(
         unicodedata.normalize("NFKC", char)
-        for char in line
+        for char in value
         if unicodedata.category(char) not in {"Cf", "Mn"}
     )
-    return bool(VERDICT_CANDIDATE.match(link_text(visible).translate(INLINE_MARKS)))
+    return link_text(normalized).translate(INLINE_MARKS)
+
+
+def has_decision_token(value):
+    return DECISION_TOKEN.search(value) or DECISION_TOKEN.search(visible_text(value))
 
 
 def reviewed_commit(repo, number, reviewer_ids):
@@ -834,11 +833,11 @@ def reviewed_commit(repo, number, reviewer_ids):
         body = comment["body"]
         if not isinstance(body, str):
             raise ValueError(f"PR #{number} has an unreadable reviewer comment")
-        lines = [line for line in body.splitlines() if verdict_candidate(line)]
-        if not lines:
+        if not has_decision_token(body):
             continue
-        match = VERDICT.fullmatch(lines[0])
-        if len(lines) != 1 or not match:
+        lines = [line for line in body.splitlines() if has_decision_token(line)]
+        match = VERDICT.fullmatch(lines[0]) if len(lines) == 1 else None
+        if not match:
             raise ValueError(
                 f"PR #{number} has a malformed verdict in comment {comment['id']}"
             )
