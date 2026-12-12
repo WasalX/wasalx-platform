@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import unicodedata
 
 
 POLICY_PATH = ".github/critical-paths.json"
@@ -18,7 +19,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 VERDICT_CANDIDATE = re.compile(
     r"(?:[\W_]|[0-9]+[.)]|\[x\])*verdict[\W_]*:", re.IGNORECASE
 )
-INLINE_MARKS = str.maketrans("", "", "*_~`")
+INLINE_MARKS = str.maketrans("∶꞉ː", ":::", "*_~`")
 VERDICT = re.compile(rf"VERDICT: (GO|NO_GO) ({SHA.pattern})")
 # Match the whole comment so a Markdown example or a contradictory finding
 # cannot supply the attestation. Accept GitHub's LF and CRLF line endings.
@@ -753,6 +754,44 @@ class LabelText(HTMLParser):
         self.parts.append(data)
 
 
+def skip_destination(chars, opening):
+    closing = ")" if opening == "(" else "]"
+    depth = 0
+    for _, token in chars:
+        if token == "\\":
+            next(chars, None)
+        elif token == opening:
+            depth += 1
+        elif token == closing:
+            depth -= 1
+            if not depth:
+                return
+
+
+def link_text(line):
+    # Remove paired link brackets as well as destinations. Consume each
+    # character once, including escapes and nested destination delimiters.
+    text = []
+    brackets = []
+    chars = enumerate(line)
+    for index, char in chars:
+        if char == "[":
+            brackets.append(len(text))
+        elif char == "]" and brackets:
+            start = brackets.pop()
+            opening = line[index + 1 : index + 2]
+            if opening in ("(", "["):
+                text[start] = ""
+                skip_destination(chars, opening)
+                continue
+            # Shortcut references have no suffix. Preserve task list markers.
+            if line[index - 2 : index + 1].lower() != "[x]":
+                text[start] = ""
+                continue
+        text.append(char)
+    return "".join(text)
+
+
 def verdict_candidate(line):
     # Detect wrappers only. Never pass the extracted text to the GO validator.
     if VERDICT_CANDIDATE.match(line):
@@ -762,28 +801,12 @@ def verdict_candidate(line):
         parser.feed(line)
         parser.close()
         line = "".join(parser.parts)
-
-    # Keep link text and skip destinations and reference IDs in one forward
-    # pass. Count nested delimiters without recursively expanding Markdown.
-    text = []
-    depth = 0
-    escaped = False
-    for index, char in enumerate(line):
-        if depth:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif char == opening:
-                depth += 1
-            elif char == closing:
-                depth -= 1
-        elif char in "([" and index and line[index - 1] == "]":
-            opening, closing = char, ")" if char == "(" else "]"
-            depth = 1
-        else:
-            text.append(char)
-    return bool(VERDICT_CANDIDATE.match("".join(text).translate(INLINE_MARKS)))
+    visible = "".join(
+        unicodedata.normalize("NFKC", char)
+        for char in line
+        if unicodedata.category(char) not in {"Cf", "Mn"}
+    )
+    return bool(VERDICT_CANDIDATE.match(link_text(visible).translate(INLINE_MARKS)))
 
 
 def reviewed_commit(repo, number, reviewer_ids):
@@ -794,11 +817,10 @@ def reviewed_commit(repo, number, reviewer_ids):
     for comment in (row for page in reversed(pages) for row in reversed(page)):
         if (comment["user"] or {}).get("id") not in reviewer_ids:
             continue
-        lines = [
-            line
-            for line in (comment["body"] or "").splitlines()
-            if verdict_candidate(line)
-        ]
+        body = comment["body"]
+        if not isinstance(body, str):
+            raise ValueError(f"PR #{number} has an unreadable reviewer comment")
+        lines = [line for line in body.splitlines() if verdict_candidate(line)]
         if not lines:
             continue
         match = VERDICT.fullmatch(lines[0])
@@ -808,7 +830,7 @@ def reviewed_commit(repo, number, reviewer_ids):
             )
         if match[1] != "GO":
             raise ValueError(f"PR #{number} has a NO_GO verdict on {match[2]}")
-        if not GO_COMMENT.fullmatch(comment["body"]):
+        if not GO_COMMENT.fullmatch(body):
             raise ValueError(
                 f"GO in comment {comment['id']} must contain only the verdict "
                 "and a second line reading 'Findings: none'"

@@ -160,6 +160,19 @@ def rerun(event, repository, reviewers):
             for field in ("id", "description", "target_url")
         ):
             raise Skip("no matching current critical review-verdict")
+    else:
+        # Run and job discovery can outlive a GO. Check the live head and
+        # the newest trusted decision again immediately before the write.
+        require_current_head(github(f"{repo}/pulls/{number}"), number, sha, repository)
+        reviewed, comment_id = review.reviewed_commit(repo, number, reviewers)
+        trigger = event["comment"]["id"]
+        if (
+            type(trigger) is not int
+            or trigger < 1
+            or type(comment_id) is not int
+            or (reviewed, comment_id) != (sha, trigger)
+        ):
+            raise Skip("the triggering comment is no longer the current GO")
     github("--method", "POST", f"{repo}/actions/jobs/{gate['id']}/rerun", parse=False)
     return f"re-ran job {gate['id']} of run {run['id']} for PR #{number} at {sha}"
 
