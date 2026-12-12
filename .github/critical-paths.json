@@ -267,6 +267,8 @@
       "scripts/serve-storybook-static.mjs",
       "scripts/storybook-visual-regression.mjs",
       "scripts/test-postgres-integration.mjs",
+      "scripts/test-quarantine.json",
+      "scripts/test-quarantine.mjs",
       "scripts/test-unit.mjs",
       "scripts/typescript-comparison/**",
       "scripts/validate-*.rb",

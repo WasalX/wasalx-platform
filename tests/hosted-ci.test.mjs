@@ -16,6 +16,7 @@ import { unitAllowlist, unitFiles } from "../scripts/test-unit.mjs";
 import { MAILBOX_FIXTURE_NODE_IMAGE } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
 import { zammadBuildConfig, zammadBuildFingerprint } from "../scripts/zammad-compat-image.mjs";
 import reportTimings from "../scripts/hosted-ci-timing-reporter.mjs";
+import { qualifiesForQuarantine, validateQuarantine } from "../scripts/test-quarantine.mjs";
 import { parsePostgresShardArgs, postgresScenarioGroups, verifyPostgresReports } from "../scripts/postgres-scenario-registry.mjs";
 import { browserReportPath, discoverBrowserCases } from "../scripts/release/browser-shards.mjs";
 import { adminCaptureTitle, journeyCapturePaths, journeyCaptureProducers } from "./e2e/journey-captures.mjs";
@@ -403,8 +404,72 @@ function runsFile(text, file, option) {
   });
 }
 
-test("the test quarantine register starts empty", async () => {
-  assert.deepEqual(JSON.parse(await read("scripts/test-quarantine.json")), []);
+const quarantineCase = { suite: "unit", file: "tests/fixtures/example.test.mjs", test: "fixture test" };
+const quarantineEntry = {
+  ...quarantineCase, bug: 123, ownerId: 321, dueOn: "2030-01-13", startedAt: "2030-01-01T00:00:00Z",
+};
+
+test("the single test quarantine register is valid and starts empty", async () => {
+  assert.deepEqual(validateQuarantine(JSON.parse(await read("scripts/test-quarantine.json"))), []);
+});
+
+test("test quarantine register rejects ambiguous and invalid rows", () => {
+  assert.deepEqual(validateQuarantine([quarantineEntry]), [quarantineEntry]);
+  assert.throws(() => validateQuarantine({}), /must be an array/u);
+  const entries = Array.from({ length: 11 }, (_, index) => ({
+    ...quarantineEntry, test: `fixture ${index}`, bug: index + 1,
+  }));
+  assert.equal(validateQuarantine(entries.slice(0, 10)).length, 10);
+  assert.throws(() => validateQuarantine(entries), /at most 10/u);
+  assert.throws(() => validateQuarantine([quarantineEntry, { ...quarantineEntry, bug: 456 }]), /row 2: duplicate test/u);
+  assert.throws(() => validateQuarantine([quarantineEntry, { ...quarantineEntry, test: "another test" }]), /row 2: duplicate Bug/u);
+  for (const changes of [{ bug: 0 }, { ownerId: 0 }, { dueOn: "2030-02-30" }, { startedAt: "2030-02-30T00:00:00Z" },
+    { file: "tests/../another.test.mjs" }, { file: "/tests/another.test.mjs" }, { test: "" }, { override: true }]) {
+    assert.throws(() => validateQuarantine([{ ...quarantineEntry, ...changes }]), /row 1/u, JSON.stringify(changes));
+  }
+});
+
+test("automatic quarantine requires a verified transient fingerprint, independent pass and High Bug", () => {
+  const scope = { ...quarantineCase, repositoryId: 1, workflowId: 2, configurationSha: "a".repeat(40) };
+  const current = {
+    ...scope, sha: "b".repeat(40), runId: 10, jobId: 20, attempt: 1, outcome: "fail", failureFingerprint: "c".repeat(64),
+  };
+  const pass = { ...scope, sha: current.sha, runId: 11, jobId: 21, attempt: 1, outcome: "pass" };
+  const casePolicy = { ...scope, classification: "nonprotected", transientFingerprint: current.failureFingerprint };
+  const bug = {
+    ...quarantineCase, repositoryId: scope.repositoryId, number: quarantineEntry.bug, kind: "Bug", priority: "High",
+    state: "open", ownerId: quarantineEntry.ownerId, dueOn: quarantineEntry.dueOn, createdAt: quarantineEntry.startedAt,
+  };
+  const verified = { current, history: [pass], casePolicy, bug, now: "2030-01-14T23:59:59Z" };
+  assert.equal(qualifiesForQuarantine([quarantineEntry], verified), true);
+  assert.equal(qualifiesForQuarantine([], verified), false);
+  assert.equal(qualifiesForQuarantine([quarantineEntry]), false);
+  const blocked = changes => assert.equal(qualifiesForQuarantine([quarantineEntry], { ...verified, ...changes }), false, JSON.stringify(changes));
+  blocked({ now: "2030-01-15T00:00:00Z" });
+  blocked({ now: "2029-12-31T23:59:59Z" });
+  blocked({ now: undefined });
+  assert.equal(qualifiesForQuarantine([quarantineEntry], { ...verified, now: quarantineEntry.startedAt }), true);
+  blocked({ history: [] });
+  blocked({ history: [pass, { ...pass, outcome: "fail" }] });
+  blocked({ history: [{ ...pass, failureFingerprint: current.failureFingerprint }] });
+  for (const changes of [{ repositoryId: 2 }, { workflowId: 3 }, { sha: "d".repeat(40) }, { suite: "integration" },
+    { file: "tests/another.test.mjs" }, { test: "another test" }, { configurationSha: "d".repeat(40) },
+    { runId: current.runId }, { jobId: current.jobId }, { attempt: 2 }, { outcome: "fail" }]) {
+    blocked({ history: [{ ...pass, ...changes }] });
+  }
+  blocked({ current: { ...current, failureFingerprint: "d".repeat(64) } });
+  blocked({ current: { ...current, attempt: 2 } });
+  blocked({ current: { ...current, outcome: "error" } });
+  blocked({ casePolicy: undefined });
+  for (const classification of ["authorization", "privacy", "migration", "concurrency", "safety", "unknown"]) {
+    blocked({ casePolicy: { ...casePolicy, classification } });
+  }
+  blocked({ casePolicy: { ...casePolicy, workflowId: 3 } });
+  blocked({ bug: undefined });
+  for (const changes of [{ repositoryId: 2 }, { number: 456 }, { kind: "Task" }, { priority: "Normal" }, { state: "closed" },
+    { ownerId: 456 }, { dueOn: "" }, { test: "another test" }, { createdAt: "2029-12-31T00:00:00Z" }]) {
+    blocked({ bug: { ...bug, ...changes } });
+  }
 });
 
 test("timing reporter emits unit timings only", async () => {
@@ -6276,6 +6341,7 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   }
   assert(!critical.includes("package.json"), "routine package.json dependency updates are filtered in critical-review.py");
   assert(critical.includes("scripts/test-quarantine.json"), "the test quarantine register requires critical review");
+  assert(critical.includes("scripts/test-quarantine.mjs"), "the test quarantine evaluator requires critical review");
   for (const file of ["AGENTS.md", "DELIVERY.md"]) assert((await read(file)).includes("(" + path + ")"), file);
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
 });
