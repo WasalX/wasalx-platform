@@ -435,10 +435,82 @@ jobs:
           path: |
             ~/.cache/pre-commit
             .git/source-hook-pipx
-          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh') }}
+          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}
       - name: Prepare the pinned FreeMarker tool
         if: matrix.mode == 'lint'
         run: bash .github/run-source-style-freemarker.sh --prefetch
+      - name: Compare Dockerfile instructions with BuildKit
+        if: matrix.mode == 'lint' && github.event_name == 'pull_request'
+        run: |
+          mapfile -d '' dockerfiles < <(git diff --name-only --diff-filter=M -z HEAD^1 HEAD -- ':(glob,icase)**/Dockerfile' ':(glob,icase)**/Dockerfile.*' ':(glob,icase)**/*.dockerfile')
+          test "${#dockerfiles[@]}" -eq 11
+          probe=$(mktemp -d)
+          trap 'rm -rf -- "$probe"' EXIT
+          cat > "$probe/go.mod" <<'MOD'
+          module dockerfile-equivalence
+
+          go 1.24.3
+
+          require github.com/moby/buildkit v0.26.3
+          MOD
+          cat > "$probe/main.go" <<'GO'
+          package main
+
+          import (
+            "bytes"
+            "fmt"
+            "log"
+            "os"
+            "os/exec"
+            "reflect"
+
+            "github.com/moby/buildkit/frontend/dockerfile/instructions"
+            "github.com/moby/buildkit/frontend/dockerfile/parser"
+          )
+
+          func normalize(node *parser.Node) {
+            if node == nil {
+              return
+            }
+            node.Original = ""
+            node.StartLine, node.EndLine = 0, 0
+            for _, child := range node.Children {
+              normalize(child)
+            }
+            normalize(node.Next)
+          }
+
+          func parse(repo, ref, file string) (*parser.Result, []byte) {
+            source, err := exec.Command("git", "-C", repo, "show", ref+":"+file).Output()
+            if err != nil {
+              log.Fatalf("read %s:%s: %v", ref, file, err)
+            }
+            parsed, err := parser.Parse(bytes.NewReader(source))
+            if err != nil {
+              log.Fatalf("parse %s:%s: %v", ref, file, err)
+            }
+            if _, _, err := instructions.Parse(parsed.AST, nil); err != nil {
+              log.Fatalf("validate %s:%s: %v", ref, file, err)
+            }
+            header := bytes.Join(bytes.SplitN(source, []byte("\n"), parsed.AST.StartLine)[:parsed.AST.StartLine-1], []byte("\n"))
+            normalize(parsed.AST)
+            return parsed, header
+          }
+
+          func main() {
+            repo := os.Args[1]
+            for _, file := range os.Args[2:] {
+              before, beforeHeader := parse(repo, "HEAD^1", file)
+              after, afterHeader := parse(repo, "HEAD", file)
+              if !bytes.Equal(beforeHeader, afterHeader) ||
+                before.EscapeToken != after.EscapeToken || !reflect.DeepEqual(before.AST, after.AST) {
+                log.Fatalf("%s: parsed BuildKit instructions differ", file)
+              }
+              fmt.Printf("%s: parsed BuildKit instructions match\n", file)
+            }
+          }
+          GO
+          (cd "$probe" && go run -mod=mod . "$GITHUB_WORKSPACE" "${dockerfiles[@]}")
       - name: Check source style
         if: matrix.mode == 'lint'
         shell: bash
@@ -447,17 +519,9 @@ jobs:
           STYLE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}
         run: |
           # Pre-commit installs environments before applying its file filters.
-          {
-            git diff --name-only --no-renames --diff-filter=A -z "$STYLE_BASE" HEAD &&
-              git diff --name-only --no-renames --diff-filter=MT -z "$STYLE_BASE" HEAD -- '*.java' '*.ftl'
-          } |
+          git diff --name-status --no-renames --diff-filter=AMT -z "$STYLE_BASE" HEAD |
             ruby scripts/filter-source-files.rb |
             xargs -0 -r pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit run --show-diff-on-failure --files
-      - name: Check Dockerfile formatting
-        if: matrix.mode == 'lint'
-        env:
-          PIPX_HOME: *source-hook-pipx
-        run: pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit run dockerfile-format --all-files --show-diff-on-failure
       - name: Prove Java, Dockerfile and YAML source hooks
         if: matrix.mode == 'lint'
         shell: bash
@@ -470,12 +534,10 @@ jobs:
           printf 'class Fixture {}\n' > "$proof/good/Fixture.java"
           printf 'class Fixture{}\n' > "$proof/bad/Fixture.java"
           printf 'import java.util.List;\n\nclass Fixture {}\n' > "$proof/bad/Unused.java"
-          printf '<#if true>\n  <span>Ready</span>\n</#if>\n' > "$proof/good/template.ftl"
+          cp tests/fixtures/source-style/{template.ftl,Dockerfile.fixture} "$proof/good/"
           printf '<#if true>\n<span>Ready</span>\n</#if>\n' > "$proof/bad/template.ftl"
           printf '<#if true>\n</#list>\n' > "$proof/bad/directive.ftl"
-          printf 'FROM scratch\n' > "$proof/good/Dockerfile.fixture"
           printf 'FROM busybox\n' > "$proof/bad/Dockerfile.fixture"
-          printf 'FROM scratch\nCMD ["node", "server.mjs"]\n' > "$proof/good/Dockerfile.style"
           printf 'FROM scratch\nCMD ["node","server.mjs"]\n' > "$proof/bad/Dockerfile.style"
           printf 'enabled: true\n' > "$proof/good/fixture.yaml"
           printf 'enabled:    true\n' > "$proof/bad/fixture.yaml"
@@ -499,11 +561,21 @@ jobs:
           prove_hook java-lint Fixture.java Unused.java UnusedImports
           prove_hook freemarker template.ftl template.ftl 'requires FreeMarker formatting'
           prove_hook freemarker template.ftl directive.ftl 'does not match the open'
-          prove_hook dockerfile-format Dockerfile.style Dockerfile.style 'requires Dockerfile formatting'
+          prove_hook dockerfile-format Dockerfile.fixture Dockerfile.style 'requires Dockerfile formatting'
           prove_hook hadolint Dockerfile.fixture Dockerfile.fixture DL3006
           prove_hook prettier fixture.yaml fixture.yaml 'Code style issues found'
           prove_hook shfmt fixture.sh fixture.sh '---'
           prove_hook shellcheck shellcheck.sh shellcheck.sh SC2086
+
+          offline=(sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- env "HOME=$HOME" "PATH=$PATH")
+          formatter=(bash .github/run-source-style-freemarker.sh --check "$proof/good/template.ftl")
+          cache=${PRE_COMMIT_HOME:-${XDG_CACHE_HOME:-"$HOME/.cache"}/pre-commit}
+          "${offline[@]}" "PRE_COMMIT_HOME=$cache" "${formatter[@]}"
+          status=0
+          output=$("${offline[@]}" "PRE_COMMIT_HOME=$proof/empty-cache" "${formatter[@]}" 2>&1) || status=$?
+          printf '%s\n' "$output"
+          [[ "$status" == 1 ]]
+          grep -Fq 'FreeMarker archive is missing or invalid' <<< "$output"
       - name: Report pull request size
         if: github.event_name == 'pull_request' && matrix.mode == 'lint'
         continue-on-error: true

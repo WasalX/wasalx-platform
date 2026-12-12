@@ -1,2 +1,2 @@
 FROM scratch
-CMD ["node","server.mjs"]
+CMD ["node", "server.mjs"]

@@ -53,6 +53,7 @@ jobs:
             .github/run-source-style-shellcheck.sh
             .github/run-source-style-shfmt.sh
             .github/run-source-style-freemarker.sh
+            .github/freemarker-tool.json
             eslint.config.*
             pnpm-lock.yaml
             pnpm-workspace.yaml
@@ -178,7 +179,7 @@ jobs:
           path: &source-hook-cache-path |
             ~/.cache/pre-commit
             .git/source-hook-pipx
-          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh') }}
+          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}
       - name: Install source hook environments
         if: steps.source-hooks-cache.outputs.cache-hit != 'true'
         env:
@@ -187,7 +188,7 @@ jobs:
       - name: Prepare pinned source-hook tools
         run: |
           pins=$(ruby -ryaml -e '
-            hooks = YAML.safe_load_file(".pre-commit-config.yaml").fetch("repos").flat_map { |repo| repo.fetch("hooks") }
+            hooks = YAML.safe_load_file(".pre-commit-config.yaml", aliases: true).fetch("repos").flat_map { |repo| repo.fetch("hooks") }
             java = hooks.select { |hook| hook.fetch("entry", nil) == "bash .github/run-source-style-java.sh" }
             abort "Missing Java source-hook pins" if java.empty?
             java.each { |hook| puts hook.fetch("args").first(2).join("\t") }

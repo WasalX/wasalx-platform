@@ -59,12 +59,12 @@ repos:
         entry: node .github/run-source-style-dockerfile.mjs
         language: system
         args: [--check]
-        files: '(?i:(^|/)Dockerfile(?:\.[^/]+)?$|\.dockerfile$)'
+        files: &dockerfile-paths '(?i:(^|/)Dockerfile(?:\.[^/]+)?$|\.dockerfile$)'
       - id: hadolint
         name: Hadolint
         entry: docker.io/hadolint/hadolint:v2.15.1-alpine@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 hadolint
         language: docker_image
-        files: '(?i:(^|/)Dockerfile(?:\.[^/]+)?$|\.dockerfile$)'
+        files: *dockerfile-paths
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: c60c980e561ed3e73101667fe8365c609d19a438 # v0.15.9
     hooks:

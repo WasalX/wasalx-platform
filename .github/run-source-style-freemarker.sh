@@ -3,9 +3,6 @@
 # Copyright (c) 2026 WasalX
 set -euo pipefail
 
-version=v0.1.18
-asset="freemarker-intellisense-${version#v}.vsix"
-digest=a75ab59c8a67ba151d7d23f4f34634e79d9018afcdaf92ea0ffb8bc72f1d21f3
 mode=${1:-}
 if [[ "$mode" != --prefetch && "$mode" != --check && "$mode" != --write ]]; then
   printf 'usage: %s --prefetch | --check <files> | --write <files>\n' "$0" >&2
@@ -13,14 +10,31 @@ if [[ "$mode" != --prefetch && "$mode" != --check && "$mode" != --write ]]; then
 fi
 shift
 
+pins=$(node -p 'const { url, sha256 } = require("./.github/freemarker-tool.json"); [url, sha256].join("\t")')
+IFS=$'\t' read -r url digest <<< "$pins"
+if [[ "$url" != https://* || -z "${url##*/}" || ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+  printf 'Invalid FreeMarker release pin in .github/freemarker-tool.json\n' >&2
+  exit 2
+fi
 cache=${PRE_COMMIT_HOME:-${XDG_CACHE_HOME:-"$HOME/.cache"}/pre-commit}/freemarker
-archive="$cache/$digest/$asset"
-mkdir -p "$cache/$digest"
-bash scripts/release/fetch-verified-asset.sh --cache \
-  "https://github.com/eci99/vscode-freemarker/releases/download/$version/$asset" "$archive" "$digest"
+archive="$cache/$digest/${url##*/}"
+# shellcheck source=scripts/release/fetch-verified-asset.sh
+source scripts/release/fetch-verified-asset.sh
+if [[ "$mode" == --prefetch ]]; then
+  mkdir -p "$cache/$digest"
+  fetch_cached_verified_asset "$url" "$archive" "$digest"
+  exit 0
+fi
 
-[[ "$mode" != --prefetch ]] || exit 0
 [[ $# -gt 0 ]]
+if [[ ! -f "$archive" || -L "$archive" ]]; then
+  printf 'FreeMarker archive is missing or invalid. Run the FreeMarker tool with --prefetch.\n' >&2
+  exit 1
+fi
+if [[ "$(verified_asset_sha256 "$archive")" != "$digest" ]]; then
+  printf 'FreeMarker archive failed pinned checksum verification.\n' >&2
+  exit 1
+fi
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 unzip -jq "$archive" 'extension/formatter.js' 'extension/validator.js' \
