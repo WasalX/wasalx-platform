@@ -78,6 +78,10 @@ export function validateQuarantine(entries) {
       Number.isFinite(utcInstant(entry.startedAt)),
       `${row}: invalid UTC start`,
     );
+    assert(
+      entry.dueOn >= entry.startedAt.slice(0, 10),
+      `${row}: due date precedes UTC start day`,
+    );
     const key = JSON.stringify(caseFields.map((field) => entry[field]));
     assert(!cases.has(key), `${row}: duplicate test identity`);
     assert(!bugs.has(entry.bug), `${row}: duplicate Bug`);
@@ -153,12 +157,14 @@ export function qualifiesForQuarantine(
   const runs = new Set([current.runId]);
   const jobs = new Set([current.jobId]);
   for (const result of previous) {
+    const expectedFingerprint =
+      result.outcome === "fail" ? casePolicy.transientFingerprint : undefined;
     if (
       !firstAttempt(result) ||
       runs.has(result.runId) ||
       jobs.has(result.jobId) ||
       !["pass", "fail"].includes(result.outcome) ||
-      (result.outcome === "pass" && result.failureFingerprint !== undefined)
+      result.failureFingerprint !== expectedFingerprint
     )
       return false;
     runs.add(result.runId);
