@@ -1345,10 +1345,17 @@ const portalDoubleBuild = {
   since: "2026-12-08T11:43:02Z",
   buildStep: "Build the portal twice and require identical client output",
 };
+// #1556 replaced browser setup, removed Chromium from the Zammad seed and added fixture admission.
+const pinnedZammadRuntime = { since: "2026-12-12T06:07:07Z" };
 const reviewedWorkloadChanges = new Map([
   ["ci.yml/portal-http", portalDoubleBuild],
   ["ci.yml/portal-browser-build", portalDoubleBuild],
   ["main-fast.yml/build-integration", portalDoubleBuild],
+  ["ci.yml/changes", pinnedZammadRuntime],
+  ["zammad-browser-evidence.yml/select-zammad-browser", pinnedZammadRuntime],
+  ["cache-seed.yml/seed-zammad-cache", pinnedZammadRuntime],
+  ["zammad-compatibility.yml/compatibility", pinnedZammadRuntime],
+  ["zammad-compatibility.yml/database-upgrade", pinnedZammadRuntime],
 ]);
 
 function currentWorkloadTiming(timings, change, legs = [null]) {
@@ -1360,9 +1367,18 @@ function currentWorkloadTiming(timings, change, legs = [null]) {
   const current = sample => utcTimestamp(sample.started_at) >= changedAt;
   // A window straddling the change can still contain a slow success on the new workload.
   const successes = observations.flat().filter(current);
-  if (change.buildStep) {
-    for (const sample of successes) {
+  for (const sample of successes) {
+    if (change.buildStep) {
       assert.equal(sample.build_step, change.buildStep, "Portal measurements require the successful double-build step");
+    }
+    if (sample.job_key === "compatibility" && sample.matrix_leg === "browser") {
+      assert.equal(sample.runtime_step, "Prepare pinned Zammad Chromium runtime", "Measure the pinned browser runtime");
+    }
+    if (sample.job_key === "seed-zammad-cache") {
+      assert.equal(sample.chromium_seed, false, "Measure the Zammad seed without Chromium");
+    }
+    if (sample.job_key === "changes") {
+      assert.equal(sample.fixture_step, "Verify the staged Playwright fixture mirror", "Measure full fixture admission");
     }
   }
   const complete = observations.filter(samples => samples.length >= 5 && samples.every(current));
@@ -1396,6 +1412,12 @@ async function checkCiJobTimeouts(t, { read = readCiInput, files, today = new Da
     "select-comparison": comparison["select-comparison"], "typescript-comparison": comparison["typescript-comparison"] };
   const timing = JSON.parse(await read(timingsPath));
   if (base?.timing) validateJobTimingEvidence(timing, base.timing);
+  const { jobs: zammadEvidence } = headWorkflows.get("zammad-browser-evidence.yml");
+  assert.deepEqual(Object.keys(zammadEvidence), ["select-zammad-browser", "zammad-browser"]);
+  assert.equal(zammadEvidence["select-zammad-browser"]["timeout-minutes"], jobs.changes["timeout-minutes"],
+    "Zammad selection shares the changes budget");
+  assert.equal(zammadEvidence["zammad-browser"].uses, jobs["zammad-compatibility"].uses,
+    "Zammad evidence must call the CI compatibility workflow");
   assert.equal(timing.workflow, workflow);
   assert.equal(
     timing.jobs["typescript-comparison"].workflow,
@@ -1700,6 +1722,8 @@ async function checkCiJobTimeouts(t, { read = readCiInput, files, today = new Da
         const parts = compatibility.strategy.matrix.part;
         addLimit(file + "/compatibility", compatibility["timeout-minutes"],
           combinedTiming(parts.map(part => recordedTiming(record.legs[part], id + "/" + part))), parts);
+        const upgrade = called["database-upgrade"];
+        addLimit(file + "/database-upgrade", upgrade["timeout-minutes"], undefined, upgrade.strategy.matrix.part);
         checkRunRange(record.source_checks, id + "/source-checks");
         measuredP95(record.source_checks, id + "/source-checks");
         addLimit(file + "/source-checks", called["source-checks"]["timeout-minutes"],
@@ -1914,10 +1938,13 @@ function jobLimitFixture(change = () => {}) {
   const comparisonFile = ".github/workflows/typescript-comparison.yml";
   const seedFile = ".github/workflows/cache-seed.yml";
   const publishFile = ".github/workflows/branch-image.yml";
+  const zammadFile = ".github/workflows/zammad-compatibility.yml";
   const manifest = "branch-image.yml/manifest";
   const aliases = "main-image-aliases.yml/aliases";
   const codeql = "codeql.yml/analyze";
   const ci = {
+    changes: job(2),
+    "zammad-compatibility": { uses: "./" + zammadFile },
     checks: matrix("${{ matrix.mode == 'unit' && 3 || matrix.mode == 'lint' && 2 || 2 }}",
       { include: namedLegs.map(name => ({ name })) }),
     integration: matrix(2, { shard: [1] }),
@@ -1936,6 +1963,14 @@ function jobLimitFixture(change = () => {}) {
     "ci.yml": workflow(ci),
     "typescript-comparison.yml": workflow({ "select-comparison": job(1), "typescript-comparison": job(2) }),
     "cache-seed.yml": workflow({ "seed-caches": job(2), "seed-zammad-cache": job(2) }),
+    "zammad-browser-evidence.yml": workflow({
+      "select-zammad-browser": job(2), "zammad-browser": { uses: "./" + zammadFile },
+    }),
+    "zammad-compatibility.yml": workflow({
+      compatibility: matrix(4, { part: ["browser", "native"] }),
+      "database-upgrade": matrix(4, { part: ["upgrade"] }),
+      "source-checks": job(2),
+    }),
     "branch-image.yml": workflow({
       publish: matrix("${{ matrix.image == 'connector-worker' && 8 || matrix.image == 'zammad' && 15 || 10 }}", { image: images }),
       manifest: job(5, { steps: downloadSteps("manifest-download") }),
@@ -1946,6 +1981,9 @@ function jobLimitFixture(change = () => {}) {
     "main-fast.yml": workflow({ lint: job(2) }),
   };
   const holds = { [manifest]: 5, [aliases]: 10, [codeql]: 6, "ci.yml/portal-http": 4, "ci.yml/portal-browser-build": 4,
+    "ci.yml/changes": 2, "zammad-browser-evidence.yml/select-zammad-browser": 2,
+    "cache-seed.yml/seed-zammad-cache": 2, "zammad-compatibility.yml/compatibility": 4,
+    "zammad-compatibility.yml/database-upgrade": 4,
     "ci.yml/code-scanning-gate": 2, "ci.yml/ci-gate": 5 };
   const portalTenant = samples(260);
   const portal = fixtureMatrix({ tenant: fixtureTiming(portalTenant), platform: fixtureTiming(samples(200)) });
@@ -1957,6 +1995,9 @@ function jobLimitFixture(change = () => {}) {
   const timing = {
     workflow: ".github/workflows/ci.yml", runs: 5, first_run: 100, last_run: 104,
     jobs: {
+      changes: legacy(60),
+      "zammad-compatibility": { ...legacy(160), workflow: zammadFile, source_checks: legacy(60),
+        legs: { browser: legacy(160), native: legacy(110), upgrade: legacy(100) } },
       checks: { ...legacy(60), legs: Object.fromEntries(namedLegs.map(leg => [leg, legacy(60)])),
         unit_recent: fixtureMatrix(Object.fromEntries(namedLegs.slice(0, 2).map(matrix_leg => [matrix_leg,
           fixtureWholeJob({ workflow: "ci.yml", job_key: "checks", matrix_leg }, samples(100))]))),
@@ -2039,10 +2080,10 @@ function checkMeasurementChange(setup, change, options = {}) {
   return checkCiJobTimeouts(undefined, { ...current, base, ...options });
 }
 
-function fixtureObservationWindow(label, durations, firstRun = 110, hour = 2) {
+function fixtureObservationWindow(label, durations, firstRun = 110, hour = 2, day = 8) {
   const [workflow, job_key] = label.split(" ")[0].split("/");
-  const time = minutes => new Date(Date.UTC(2026, 11, 8, hour, minutes)).toISOString();
-  const window = { measured_at: fixtureWindow.measured_at, window_start: time(0), window_end: time(60) };
+  const time = minutes => new Date(Date.UTC(2026, 11, day, hour, minutes)).toISOString();
+  const window = { measured_at: time(0).slice(0, 10), window_start: time(0), window_end: time(60) };
   let job = 10_000 + firstRun * 100;
   const measure = (seconds, matrix_leg) => fixtureTiming(Array.from({ length: 5 }, (_, index) => ({
     workflow, job_key, matrix_leg, run: firstRun + index, job: job++, attempt: 1, conclusion: "success",
@@ -2052,6 +2093,50 @@ function fixtureObservationWindow(label, durations, firstRun = 110, hour = 2) {
   const legs = Object.fromEntries(Object.entries(durations).map(([leg, seconds]) => [leg, measure(seconds, leg)]));
   return { ...fixtureMatrix(legs), ...window, first_run: firstRun, last_run: firstRun + 4 };
 }
+
+test("Zammad selector and pinned runtime limits require their own current measurements", async t => {
+  const selector = "zammad-browser-evidence.yml/select-zammad-browser";
+  const changes = "ci.yml/changes";
+  const seed = "cache-seed.yml/seed-zammad-cache";
+  const compatibility = "zammad-compatibility.yml/compatibility";
+  const upgrade = "zammad-compatibility.yml/database-upgrade";
+  const check = (day, corrupt = () => {}) => checkMeasurementChange(() => {}, ({ workflows, timing, holds }) => {
+    const records = timing.whole_jobs;
+    for (const [label, minutes, seconds, first] of [
+      [selector, 1, 20, 110], [changes, 1, 45, 120], [seed, 1, 40, 130],
+      [compatibility, 3, { browser: 140, native: 110 }, 140], [upgrade, 3, { upgrade: 135 }, 150],
+    ]) {
+      const [file, job] = label.split("/");
+      workflows[file].jobs[job]["timeout-minutes"] = minutes;
+      delete holds[label];
+      records[label] = fixtureObservationWindow(label, seconds, first, 8, day);
+    }
+    for (const sample of records[changes].samples) sample.fixture_step = "Verify the staged Playwright fixture mirror";
+    for (const sample of records[seed].samples) sample.chromium_seed = false;
+    for (const sample of records[compatibility].legs.browser.samples) sample.runtime_step = "Prepare pinned Zammad Chromium runtime";
+    corrupt(records);
+  });
+  await t.test("independent TypeScript timing and the two-minute Zammad hold coexist", () => checkJobLimitFixture());
+  await t.test("the selector shares the changes limit", () => assert.rejects(() => checkJobLimitFixture(({ workflows }) => {
+    workflows["zammad-browser-evidence.yml"].jobs["select-zammad-browser"]["timeout-minutes"] = 1;
+  }), /Zammad selection shares/u));
+  await t.test("the evidence job calls the same workflow", () => assert.rejects(() => checkJobLimitFixture(({ workflows }) => {
+    workflows["zammad-browser-evidence.yml"].jobs["zammad-browser"].uses = "./other.yml";
+  }), /must call the CI compatibility workflow/u));
+  await t.test("pre-change windows cannot release any of the holds", () => assert.rejects(() => check(11),
+    error => [selector, changes, seed, compatibility, upgrade].every(label =>
+      error.actual?.some?.(finding => finding.startsWith(label + ": must stay at its held limit")))));
+  await t.test("current windows cover the selector, admission, seed and every leg", () => check(12));
+  await t.test("a legacy Chromium seed is ineligible", () => assert.rejects(() => check(12, records => {
+    records[seed].samples[0].chromium_seed = true;
+  }), /seed without Chromium/u));
+  await t.test("the browser leg must prepare the pinned runtime", () => assert.rejects(() => check(12, records => {
+    delete records[compatibility].legs.browser.samples[0].runtime_step;
+  }), /pinned browser runtime/u));
+  await t.test("selection alone cannot justify a full admission cut", () => assert.rejects(() => check(12, records => {
+    delete records[changes].samples[0].fixture_step;
+  }), /full fixture admission/u));
+});
 
 function portalBuildWindow(label, seconds, firstRun = 110, hour = 13) {
   const window = fixtureObservationWindow(label, seconds, firstRun, hour);
@@ -7323,9 +7408,7 @@ test("advisory Zammad browser evidence uses verified selection and the measured 
   const { on, jobs } = parse(await read(".github/workflows/zammad-browser-evidence.yml"));
   const { jobs: tierOne } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(on, { pull_request: { types: ["opened", "synchronize", "reopened", "closed"] } });
-  assert.deepEqual(Object.keys(jobs), ["select-zammad-browser", "zammad-browser"]);
   const select = jobs["select-zammad-browser"];
-  assert.equal(select["timeout-minutes"], tierOne.changes["timeout-minutes"]);
   assert.equal(select.if, "github.event.action != 'closed'");
   assert.deepEqual(select.steps[0].with, { "fetch-depth": 2, "persist-credentials": false });
   assert.deepEqual(select.steps[1], { id: "selection", env: { BASE: "HEAD^1" }, run: "node scripts/ci-selection.mjs" });

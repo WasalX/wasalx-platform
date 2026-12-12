@@ -33,7 +33,7 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad-browser' || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: &compatibility-timeout 31
+    timeout-minutes: &compatibility-timeout 39
     env:
       JOB_MINUTES: *compatibility-timeout
     steps: &compatibility-steps
