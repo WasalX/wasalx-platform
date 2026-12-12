@@ -2062,6 +2062,83 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 self.assertEqual(logs.getvalue().count(diagnostic.decode()), push_failures)
                 self.assertEqual(logs.getvalue().count("unknown blob\n"), push_failures)
 
+    def test_registry_retry_reuses_the_signed_bundle_for_each_predicate(self):
+        commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64
+        reference = f"ghcr.io/wasalx/control-api@{digest}"
+        inspection = {"configDigest": "sha256:" + "2" * 64, "addonLicenses": {}}
+        manifest = json.dumps({"mediaType": "application/vnd.oci.image.manifest.v1+json",
+                               "config": {"digest": inspection["configDigest"]}}).encode()
+        env = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_WORKFLOW_SHA": commit,
+               "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
+        receipt = {"image": "control-api", "reference": f"ghcr.io/wasalx/control-api:{commit}",
+                   "commit": commit, "tree": tree, "status": "built", "inspection": inspection,
+                   "sourceArchiveDigest": "", "addonSource": None, "dockerfileDigest": ""}
+        for action in ("sign", "attest"):
+            now = 100
+            signed, uploads, processes = [], [], []
+            bundles = {}
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            def start(args, stdout, stderr):
+                self.assertEqual(args[-1], reference)
+                if args[1] == "attach":
+                    bundle = Path(args[4])
+                    self.assertEqual(args[2:4], ("attestation", "--attestation"))
+                    self.assertEqual(len(args), 6)
+                    material = bundle.read_bytes()
+                    self.assertEqual(material, bundles[bundle])
+                    source = material.decode().split("-")[0]
+                else:
+                    source = args[1]
+                    signed.append(source)
+                    material = f"{source}-{len(signed)}".encode()
+                    if "--bundle" in args:
+                        self.assertIn("--upload=false" if source == "sign" else "--no-upload", args)
+                        self.assertIn("--yes", args)
+                        self.assertNotIn("--tlog-upload=false", args)
+                        if source == "attest":
+                            self.assertEqual(args[args.index("--type") + 1], "slsaprovenance")
+                            self.assertEqual(args[args.index("--predicate") + 1], str(path) + ".predicate.json")
+                        bundle = Path(args[args.index("--bundle") + 1])
+                        bundles[bundle] = material
+                        bundle.write_bytes(material)
+                        return FakeCosign(args, stdout, advance=advance, exit_after=5 if source == action else 0)
+                    # The original command signs and pushes in the same process.
+                if source == action:
+                    uploads.append(material)
+                stalled = source == action and len(uploads) == 1
+                process = FakeCosign(args, stdout, advance=advance, exit_after=None if stalled else 0)
+                if source == action:
+                    processes.append(process)
+                return process
+
+            with (self.subTest(action=action), tempfile.TemporaryDirectory() as directory,
+                  patch.dict(os.environ, env, clear=True), patch.object(images, "coordinates", return_value=(commit, tree)),
+                  patch.object(images, "pull"), patch.object(images, "inspect_image", return_value=inspection),
+                  patch.object(images, "verify_signatures") as verify,
+                  patch.object(subprocess, "run", side_effect=[
+                      subprocess.CompletedProcess((), 0, stdout=f"digest: {digest}".encode()),
+                      subprocess.CompletedProcess((), 0, stdout=manifest)]),
+                  mock_cosign_start(start), patch("time.sleep", side_effect=advance) as sleep,
+                  patch("time.monotonic", side_effect=lambda: now), redirect_stderr(io.StringIO()) as logs):
+                path = Path(directory) / "receipt.json"
+                images.write(path, receipt)
+                images.publish(path)
+                self.assertEqual(signed, ["sign", "attest"], "registry retries must not sign again")
+                self.assertEqual(len(bundles), 2)
+                self.assertFalse(any(bundle.exists() for bundle in bundles))
+                self.assertEqual(uploads, [uploads[0]] * 2)
+                self.assertEqual([p.events[0] for p in processes], [("wait", 23), ("wait", 28)])
+                self.assertIn("registry write", logs.getvalue())
+                self.assertNotIn(uploads[0].decode(), logs.getvalue())
+                sleep.assert_called_once_with(2)
+                verify.assert_called_once_with(reference, retry_missing_bundle=True)
+                self.assertEqual(json.loads(path.read_text())["status"], "published")
+                self.assertLessEqual(now - 100, 60)
+
     def test_publication_recovers_from_signing_timeout_or_actions_oidc_5xx(self):
         commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64
         inspection = {"configDigest": "sha256:" + "2" * 64, "addonLicenses": {}}
