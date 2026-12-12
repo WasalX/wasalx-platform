@@ -31,8 +31,8 @@ FROM dependencies AS build
 COPY services/identity-policy-activator ./services/identity-policy-activator
 COPY packages/observability ./packages/observability
 COPY tsconfig.json ./tsconfig.json
-RUN pnpm --filter @wasalx/observability build
-RUN pnpm --filter @wasalx/identity-policy-activator build
+RUN pnpm --filter @wasalx/observability build \
+    && pnpm --filter @wasalx/identity-policy-activator build
 COPY scripts/deploy-image-package.sh /tmp/deploy-image-package.sh
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
@@ -45,7 +45,6 @@ RUN /bin/sh /tmp/apk-add-with-retry.sh 'libcrypto3=3.6.5-r1' 'libssl3=3.6.5-r1' 
     && rm /tmp/apk-add-with-retry.sh
 COPY --from=node-base /usr/local/bin/node /usr/bin/node
 RUN node -e "const assert = require('node:assert/strict'); assert.equal(process.version, 'v22.23.5'); assert.equal(process.versions.undici, '6.29.1')"
-ENTRYPOINT []
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ENV NODE_ENV=production
 ENV PORT=8086
@@ -58,5 +57,6 @@ LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
       io.wasalx.source.tree="${WASALX_CANDIDATE_TREE}"
 USER 65532:65532
 EXPOSE 8086
-HEALTHCHECK --interval=20s --timeout=3s --start-period=15s --retries=3 CMD ["node","-e","fetch('http://127.0.0.1:8086/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-ENTRYPOINT ["node","dist/bootstrap.js"]
+HEALTHCHECK --interval=20s --timeout=3s --start-period=15s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:8086/readyz').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+ENTRYPOINT ["node", "dist/bootstrap.js"]

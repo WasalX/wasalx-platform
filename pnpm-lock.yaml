@@ -88,6 +88,12 @@ importers:
       '@cloudflare/workers-types':
         specifier: ^5.20261202.1
         version: 5.20261202.1
+      '@dprint/dockerfile':
+        specifier: 0.11.0
+        version: 0.11.0
+      '@dprint/formatter':
+        specifier: 0.6.0
+        version: 0.6.0
       '@eslint/js':
         specifier: 9.39.5
         version: 9.39.5
@@ -633,6 +639,12 @@ packages:
     engines: {node: '>=20.19.0'}
     peerDependencies:
       postcss-selector-parser: ^7.1.1
+
+  '@dprint/dockerfile@0.11.0':
+    resolution: {integrity: sha512-vJPiZbxq6iLWOYItqPDDFyBDfmkzxa3s4cvF47fV6MI9vrU+YFIAtjQ5ktnSwSJUuQy+aZHii4Oa0HKxG6hDbA==}
+
+  '@dprint/formatter@0.6.0':
+    resolution: {integrity: sha512-otnYh2jmGWbekYkAd4xiF416lpdZwNCbhkDrLQcAanvvutp0PhTNSJrwJ4DKBEu6xtP36NUX70t9YQw3oC/ONg==}
 
   '@drizzle-team/brocli@0.10.2':
     resolution: {integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==}
@@ -5926,6 +5938,10 @@ snapshots:
   '@csstools/selector-specificity@6.0.1(postcss-selector-parser@7.2.1)':
     dependencies:
       postcss-selector-parser: 7.2.1
+
+  '@dprint/dockerfile@0.11.0': {}
+
+  '@dprint/formatter@0.6.0': {}
 
   '@drizzle-team/brocli@0.10.2': {}
 

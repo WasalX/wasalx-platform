@@ -98,7 +98,7 @@ Sparse checkout for selection and prebuilt toolchains are tracked in [#511](http
 
 ### Source checks
 
-The [source hooks](.pre-commit-config.yaml) cover supported JavaScript, TypeScript, CSS, YAML, Python, Ruby, shell, SQL, Java, and Dockerfile changes. Use `pre-commit run --files <paths>` for the applicable local hooks and see the [development commands](docs/development.md). The infrastructure job validates Compose, Helm, and OpenTofu.
+The [source hooks](.pre-commit-config.yaml) cover supported JavaScript, TypeScript, CSS, YAML, Python, Ruby, shell, SQL, Java, FreeMarker, and Dockerfile changes. Lint checks FreeMarker formatting and directive syntax using the prefetched FreeMarker IntelliSense release. It checks added and modified Dockerfiles with dprint and Hadolint in the same source-style pass. Use `pre-commit run --files <paths>` for the applicable local hooks and see the [development commands](docs/development.md). The infrastructure job validates Compose, Helm, and OpenTofu.
 
 The private pre-push hook runs the deny check. Installing and verifying staged-file checks in pre-commit and running affected fast checks in pre-push are tracked in [#1561](https://github.com/WasalX/wasalx-platform/issues/1561).
 
@@ -199,5 +199,3 @@ The sample preserves existing job-limit evidence. Workflow YAML defines the limi
 | Rule | Reason | Review date |
 | --- | --- | --- |
 | CI/CD and Project definition files: Measure job durations and cap timeouts from p95 | The [sample](.github/ci-timings.json) covers the main image publication matrix. The code-scanning gate has a fixed two-minute API budget and `portal-http` shares the four-minute portal build cap pending hosted timing evidence. Some measured jobs retain explicit headroom for cold builds, retries on external operations, or slow setup. | 2026-12-14 |
-| Design principles: FreeMarker formatter and linter | The Keycloak theme runs in hosted identity checks while compatible tooling for its directives and expressions remains unverified. | 2026-12-21 |
-| Design principles: Dockerfile formatter | Hadolint checks Dockerfiles. Formatting still needs compatibility proof for BuildKit flags and multiline commands. | 2026-12-21 |
