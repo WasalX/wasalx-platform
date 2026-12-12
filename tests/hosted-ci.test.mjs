@@ -3039,12 +3039,23 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     const group = { base_ref: "refs/heads/main", base_sha: base, head_sha: candidate, head_ref: ref };
     const pull = origin + "/pulls/" + number;
     const commentsEndpoint = origin + "/issues/" + number + "/comments?per_page=100";
+    // Single-hunk fixtures start at line one. Other edits supply their full head blob.
+    const blobs = {};
+    const patchFiles = files.map(change => {
+      if (change.sha || !change.patch?.startsWith("@@ -1 +1 @@\n") || change.status === "removed") return change;
+      const source = change.patch.split("\n").slice(1)
+        .filter(line => /^[+ ]/u.test(line)).map(line => line.slice(1)).join("\n");
+      const content = gitBlob(source + "\n");
+      blobs[blobEndpoint(content.sha)] = content;
+      return { ...change, sha: content.sha };
+    });
     const responses = {
+      ...blobs,
       [baseDirectory]: installed,
       [origin + "/contents/" + policyPath + "?ref=" + base]: policy,
       [origin + "/contents/.github/critical-review.py?ref=" + base]: script,
       [pull]: { ...pr, head: { sha: liveHead }, base: { sha: liveBase, ref: liveBranch } },
-      [pull + "/files?per_page=100"]: [files],
+      [pull + "/files?per_page=100"]: [patchFiles],
       [commentsEndpoint]: comments,
       [origin + "/git/commits/" + head]: { sha: head, tree: { sha: headTree } },
       [origin + "/git/commits/" + reviewed]: { sha: reviewed, tree: { sha: reviewedTree } },
@@ -3171,6 +3182,49 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     };
     return { files, comments: [[priorGo]], earlier: snapshot(0), current: snapshot(1), override, expected };
   };
+  const readinessTest = "tests/browser-readiness.test.mjs";
+  const signin = "tests/e2e/keycloak-signin.spec.ts";
+  const csvCheck = [
+    "assert.equal(",
+    '  response.headers.get("content-type"),',
+    '  "text/csv; charset=utf-8",',
+    ");",
+  ];
+  const auditCheck = [
+    "assert.equal(",
+    '  headers.get("content-disposition"),',
+    "  'attachment; filename=\"audit.csv\"',",
+    ");",
+  ];
+  const pressed = "await expect(menu.locator('button[aria-pressed=\"true\"]')).toHaveCount(1);";
+  const title = "test('menu selection', run);";
+  const fixtureStart = ["const source = `async function check() {", "", "", "", ""];
+  const fixtureEnd = ["", "", "", "", "}`;"];
+  // The literal delimiter or assertion opener lies beyond the changed hunk.
+  const contextualEdit = (filename, prefix, before, after, suffix) => {
+    const content = gitBlob([...prefix, ...after, ...suffix, ""].join("\n"));
+    const change = testPatch(before, after, filename);
+    const header = "@@ -" + (prefix.length + Number(before.length > 0)) + "," + before.length
+      + " +" + (prefix.length + Number(after.length > 0)) + "," + after.length + " @@";
+    return {
+      files: [{ ...change, sha: content.sha, patch: change.patch.replace("@@ -1 +1 @@", header) }],
+      override: { [blobEndpoint(content.sha)]: content },
+    };
+  };
+  const mismatchedArgument = contextualEdit(exportTest, csvCheck.slice(0, 2), [csvCheck[2]], ['  "text/plain",'], [");"]);
+  mismatchedArgument.files[0].patch = mismatchedArgument.files[0].patch.replace("text/plain", "other");
+  const assertionCases = [
+    ["different multiline arguments", csvCheck, auditCheck],
+    ["literal whitespace in an argument", csvCheck, csvCheck.map(line => line.replace("; ", ";"))],
+    ["nested arguments", ["assert.ok(", "  matches(get(')'), [1, 2]),", ");"],
+      ["assert.ok(", "  matches(get(')'), [2, 1]),", ");"]],
+    ["multiline matcher arguments", ["await expect(menu).not.toHaveCount(", "  1,", ");"],
+      ["await expect(menu).not.toHaveCount(", "  2,", ");"]],
+    ["incomplete assertion", ["assert.equal("], ["assert.equal("]],
+    ["intact multiline move", csvCheck, csvCheck.map(line => "    " + line), true],
+    ["intact chained move", ["await expect(", "  menu,", ").toHaveCount(1);"],
+      ["await expect(", "  menu,", ").toHaveCount(1);"], true],
+  ];
   const postgresDispatchers = [
     ["list-paging", "for (const [name, verify] of suites) {", "for (const [name, verify] of suites.slice(3)) {"],
     ["meta-account-policy", "verifyMetaTransitionPreview"],
@@ -3203,6 +3257,71 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["tests/portal-workspace-native.rb", "load ENV.fetch('WASALX_NATIVE_MAILBOX_TEST_PATH'), true", "nil"],
   ];
   const cases = [
+    ...assertionCases.flatMap(([label, before, after, intact]) => [
+      [label + " in PR patches", {
+        files: [testPatch(before, [], exportTest), testPatch([], after, "tests/audit-export.test.mjs")],
+        ...(intact ? { failure: "comments" } : { comments: [], expected: missing }),
+      }],
+      [label + " after a reviewed deletion", reviewedTests([deletion, testPatch([], after, secondInstaller)], {
+        [exportTest]: [before.join("\n"), null], [secondInstaller]: [null, after.join("\n")],
+      }, intact ? 0 : stale)],
+    ]),
+    ...[false, true].map(queue => ["argument-only edit outside the opener hunk" + (queue ? " in queue" : " on PR"), {
+      ...contextualEdit(exportTest, [...csvCheck.slice(0, 2), "", "", "", ""], [csvCheck[2]], ['  "text/plain",'], [");"]),
+      queue, comments: [], expected: missing,
+    }]),
+    ["mismatched source for an argument-only hunk needs review", {
+      ...mismatchedArgument, comments: [], expected: missing,
+    }],
+    ["a Python docstring cannot replace a unittest assertion", {
+      ...pythonChange(["-    self.assertEqual(count, 1)", '+    text = """', "+    self.assertEqual(count, 1)", '+    """']),
+      comments: [], expected: missing,
+    }],
+    ["Python docstring text can change without losing a check", {
+      ...pythonChange(['     text = """', "-    self.assertEqual(count, 1)", '     """']), failure: "comments",
+    }],
+    ["regular expression text cannot replace a declaration", {
+      files: [testPatch([title], ["const sample = /" + title + "/;"])], comments: [], expected: missing,
+    }],
+    ["nested template text cannot replace a declaration", {
+      files: [testPatch([title], ["const sample = `prefix ${`" + title + "`}`;"])], comments: [], expected: missing,
+    }],
+    ...[pressed, title].flatMap(check => [
+      ["template literal", fixtureStart, fixtureEnd],
+      ["block comment", ["/*", "", "", "", ""], ["*/"]],
+      ["quoted string", ['const snippet = "'], ['";']],
+      ["line comment", ["// "], [""]],
+    ].flatMap(([kind, prefix, suffix]) => {
+      const inline = kind === "quoted string" || kind === "line comment";
+      const inserted = inline ? [prefix[0] + check.replaceAll('"', '\\"') + suffix[0]] : [check];
+      const start = inline ? [] : prefix;
+      const end = inline ? [] : suffix;
+      const input = contextualEdit(readinessTest, start, [], inserted, end);
+      const loss = testPatch([check], [], signin);
+      const fixtureSource = [...start, ...inserted, ...end, ""].join("\n");
+      const versions = { [signin]: [check, ""], [readinessTest]: [[...start, ...end, ""].join("\n"), fixtureSource] };
+      return [
+        [kind + " cannot replace " + check, { ...input, files: [loss, ...input.files], comments: [], expected: missing }],
+        [kind + " cannot preserve a GO on a helper for " + check, reviewedTests([axeEdit, loss, ...input.files], versions)],
+        [kind + " cannot receive a reviewed move of " + check, reviewedTests([deletion, ...input.files], versions)],
+        [kind + " text alone is not a lost check for " + check, {
+          ...contextualEdit(readinessTest, start, inserted, [], end), failure: "comments",
+        }],
+      ];
+    })),
+    ...[pressed, title].flatMap(check => [
+      ["moving executable code beside a literal keeps " + check, {
+        files: [testPatch([check], [], signin), testPatch([], [...fixtureStart, ...fixtureEnd, check], readinessTest)],
+        failure: "comments",
+      }],
+      ["an executable move beside a literal preserves a GO for " + check,
+        reviewedTests([axeEdit, testPatch([check], [], signin), testPatch([], [...fixtureStart, ...fixtureEnd, check], readinessTest)], {
+          [signin]: [check, ""], [readinessTest]: [null, [...fixtureStart, ...fixtureEnd, check].join("\n")],
+        }, 0)],
+      ["opening a template around unchanged code loses " + check, {
+        files: [testHunk(["+const fixture = `", " " + check, "+`;"], readinessTest)], comments: [], expected: missing,
+      }],
+    ]),
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
     ["base policy directory read recovers after one timeout", { retryEndpoint: baseDirectory }],
     ["base verifier download recovers after one timeout", { retryEndpoint: origin + "/contents/.github/critical-review.py?ref=" + base }],
