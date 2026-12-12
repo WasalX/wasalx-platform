@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { delimiter, join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -25,10 +25,12 @@ import { operatorAssertionMessage, operatorCaseProgress } from "./support/operat
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { fixtureImage } from "./support/ci-fixture-image.mjs";
+import { playwrightFixtureImage } from "../scripts/release/ci-browser-runtime.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const read = file => readFile(join(repository, file), "utf8");
 const cosignAction = "./.github/actions/cosign";
+const zammadBrowserSpec = "tests/zammad-image-browser-compat.test.mjs";
 const fullDispatch = "(github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)";
 const ciDiffEvents = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
 const tier3Events = "github.event_name == 'schedule' || " + fullDispatch;
@@ -220,7 +222,7 @@ function workflowContexts(workflows) {
       if (!called || conditionResult(job.if, context) === false) continue;
       assert(workflows[called] && Object.hasOwn(workflows[called].on, "workflow_call"), `${file} calls ${called}`);
       const event = Object.fromEntries(Object.entries(context).filter(([key]) => !key.startsWith("inputs.")));
-      for (const row of matrixRows(job.strategy?.matrix)) {
+      for (const row of matrixRows(job.strategy?.matrix, context)) {
         const caller = { ...context, ...matrixContext(row) };
         const inputs = Object.entries(workflows[called].on.workflow_call?.inputs ?? {}).map(([id, input]) => [
           `inputs.${id}`,
@@ -272,9 +274,15 @@ function matrixContext(row, prefix = "matrix") {
   }));
 }
 
-function matrixRows(matrix = {}) {
+function matrixRows(matrix = {}, context = {}) {
   if (typeof matrix === "string") return [{}];
-  const { include = [], exclude = [], ...axes } = matrix;
+  const { include = [], exclude: filter = [], ...axes } = matrix;
+  // A reusable workflow can select its exclusions from a caller input.
+  // Only remove a leg when the exclusion is known for this call.
+  const dynamic = typeof filter === "string" && /^fromJSON\((.*)\)$/u.exec(expression(filter));
+  const json = dynamic && evaluateExpression(dynamic[1], context);
+  const exclude = Array.isArray(filter) ? filter : typeof json === "string" ? JSON.parse(json) : [];
+  assert(Array.isArray(exclude), "Matrix exclusions must be a list");
   const matches = (row, values) => Object.entries(values).every(([name, value]) => isDeepStrictEqual(row[name], value));
   const combinations = Object.entries(axes).reduce((rows, [name, values]) =>
     rows.flatMap(row => values.map(value => ({ ...row, [name]: value }))), [{}]);
@@ -358,7 +366,7 @@ function serviceBuildPins(job, contexts, actions, label) {
   for (const eventValues of contexts) {
     const event = eventValues["github.event_name"];
     if (conditionResult(job.if, eventValues) === false) continue;
-    for (const row of matrixRows(job.strategy?.matrix)) {
+    for (const row of matrixRows(job.strategy?.matrix, eventValues)) {
       const context = { ...eventValues, ...matrixContext(row) };
       for (const { entry, sources } of operations) {
         const reachable = entryConditions(entry, context).every(({ condition, context: values }) =>
@@ -456,7 +464,7 @@ function cacheLegs(workflows, actions, storeSettings) {
     const env = Object.fromEntries(Object.entries({ ...workflow.env, ...job.env }).map(([key, value]) => [`env.${key}`, value]));
     return [...contexts[file].values()].flatMap(event => {
       if (conditionResult(job.if, event) === false) return [];
-      return matrixRows(job.strategy?.matrix).flatMap(row => {
+      return matrixRows(job.strategy?.matrix, event).flatMap(row => {
         const values = { ...env, ...event, ...matrixContext(row) };
         return cacheScenarios(entries, values).map(context => ({
           file, workflow, job, entries, storeSettings, context,
@@ -1008,6 +1016,34 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
 }
 
 const cacheContractRegressions = [
+  ["a clean checkout after dependency seeding but before lint", /seed-caches.*workspace dependencies/u, workflows => {
+    const { steps } = workflows["cache-seed.yml"].jobs["seed-caches"];
+    steps.splice(steps.findIndex(step => step.id === "pnpm") + 1, 0, structuredClone(steps[0]));
+  }],
+  ["a PR cleanup before the last workspace consumer", /checks.*workspace dependencies/u, workflows => {
+    const { steps } = workflows["ci.yml"].jobs.checks;
+    const index = steps.findIndex(step => step.run === "pnpm exec tsc --noEmit");
+    assert(index > 0);
+    steps.splice(index, 0, { if: "github.event_name == 'pull_request' && matrix.mode == 'typecheck'", run: "git clean -ffdx" });
+  }],
+  ["a clean after fetching the pinned add-on", /seed-zammad-cache.*pinned add-on/u, workflows => {
+    const { steps } = workflows["cache-seed.yml"].jobs["seed-zammad-cache"];
+    steps.splice(-1, 0, structuredClone(steps[0]), { uses: "./.github/actions/ci-pnpm" });
+  }],
+  ["unary negation of the cache output before equality", /seed-caches.*eslint.*restore/u, workflows => {
+    const { steps } = workflows["cache-seed.yml"].jobs["seed-caches"];
+    steps.find(step => step.id === "eslint-cache").if = "${{ !steps.workflow-tool-cache.outputs.cache-hit == true }}";
+  }],
+  ...["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", "patches/**"].map(input => [
+    "an unqualified comparison hash input " + input, /typescript-comparison.*hashFiles.*checkout/u, workflows => {
+      const restore = workflows["typescript-comparison.yml"].jobs["typescript-comparison"].steps.find(cacheRestore);
+      restore.with.key = restore.with.key.replace("'candidate/" + input + "'", "'" + input + "'");
+    },
+  ]),
+  ["an intervening assignment to the exported store path", /typescript-comparison.*PNPM_STORE_PATH/u, workflows => {
+    const { steps } = workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
+    steps.splice(steps.findIndex(cacheRestore), 0, { run: 'echo "PNPM_STORE_PATH=$RUNNER_TEMP/other-store" >> "$GITHUB_ENV"' });
+  }],
   ["a PR checkout cleaning restored infrastructure tools", /infra-validate.*pull_request.*restore.*infra-tools/u, workflows => {
     const { steps } = workflows["ci.yml"].jobs["infra-validate"];
     const checkout = { ...steps[0], if: "github.event_name == 'pull_request'" };
@@ -1179,6 +1215,46 @@ test("Actions compares cache-hit outputs as strings or coerces mixed operands to
       assert.equal(conditionResult(literal + " != steps.cache.outputs.cache-hit", values), !expected[index], literal + " != " + hit);
     }
   }
+});
+
+test("a workspace reinstall after checkout supplies subsequent seed readers", async () => {
+  const [workflows, actions, scripts, configs] = await readCacheContractInputs();
+  const { steps } = workflows["cache-seed.yml"].jobs["seed-caches"];
+  const install = steps.findIndex(step => step.id === "pnpm");
+  steps.splice(install + 1, 0, structuredClone(steps[0]), { uses: steps[install].uses, id: "reinstall" });
+  const comparison = workflows["typescript-comparison.yml"].jobs["typescript-comparison"].steps;
+  comparison.splice(comparison.findIndex(cacheRestore), 0,
+    { if: "github.event_name == 'push'", run: 'echo "PNPM_STORE_PATH=elsewhere" >> "$GITHUB_ENV"' },
+    { run: 'echo "UNRELATED=ok" >> "$GITHUB_ENV"' });
+  assertWorkflowCacheContracts(workflows, actions, scripts, configs);
+});
+
+test("Actions negates an operand before equality unless parentheses group the comparison", () => {
+  const key = "steps.cache.outputs.cache-hit";
+  for (const hit of ["", "false", "true"]) {
+    const context = { [key]: hit };
+    assert.equal(conditionResult("!" + key + " == true", context), hit === "");
+    assert.equal(conditionResult("(!" + key + ") == true", context), hit === "");
+    assert.equal(conditionResult("!(" + key + " == true)", context), true);
+    assert.equal(conditionResult("true == !" + key, context), hit === "");
+    assert.equal(conditionResult("!!" + key + " != false", context), hit !== "");
+  }
+  assert.equal(conditionResult("!" + key + " == true", {}), undefined);
+});
+
+test("the comparison store matches main exactly before a lockfile change and by prefix afterwards", async () => {
+  const [workflows, actions, , configs] = await readCacheContractInputs();
+  const legs = cacheLegs(workflows, actions, checkedInStoreSettings(configs));
+  const main = legs.find(leg => leg.file === "cache-seed.yml" && leg.label.includes(":seed-caches (push,"));
+  const pr = legs.find(leg => leg.file === "typescript-comparison.yml");
+  const writer = main.entries.find(entry => entry.step.id === "store");
+  const reader = pr.entries.find(entry => cacheRestore(entry.step));
+  const producers = new Map();
+  const saved = cacheSignature(main, writer, producers);
+  const download = cacheSignature(pr, reader, producers);
+  assert.equal(download.unchangedKey, saved.key);
+  assert.notEqual(download.key, saved.key);
+  assert(download.prefixes.some(prefix => saved.key.startsWith(prefix) && download.key.startsWith(prefix)));
 });
 
 test("only a reachable clean overlapping the cache invalidates a reader download", async () => {
@@ -1367,7 +1443,6 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "ci.yml:platform-operator-e2e": "platform-operator-e2e",
     "ci.yml:storybook": "storybook",
     "ci.yml:keycloak-identity": "keycloak-identity",
-    "zammad-compatibility.yml:compatibility": "zammad-compatibility",
     "zammad-compatibility.yml:source-checks": "zammad-source-checks",
     "zammad-compatibility.yml:database-upgrade": "zammad-upgrade",
   }));
@@ -1381,6 +1456,14 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       if (job.uses) assert.equal(job["runs-on"], undefined, name);
       else assert(job["runs-on"], name + " must run on a runner or call a reusable workflow");
       if (locks.has(name)) continue;
+      if (name === "zammad-compatibility.yml:compatibility") {
+        assert.deepEqual(job.concurrency, {
+          group: "${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad-browser' || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}",
+          queue: "max",
+        });
+        slotUsers.set("zammad-browser", [{ job: name, pending: 1 }]);
+        continue;
+      }
       if (fullSuiteQueues.has(name)) {
         const suffix = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
         const group = "${{ format('non-pr-" + fullSuiteQueues.get(name) + "-" + suffix + ") }}";
@@ -1425,7 +1508,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
   assert.deepEqual([...queues.keys()], []);
   assert.deepEqual([...fullSuiteQueues.keys()], []);
-  assert.equal(slotUsers.size, 12);
+  assert.equal(slotUsers.size, 13);
   const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
   const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
@@ -1437,6 +1520,128 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     const pending = maximumPending(users) * openPullRequestCeiling;
     assert(pending < 100, slot + " can queue " + pending + " jobs");
   }
+});
+
+function simultaneousMatrixLegs(strategy, job) {
+  if (!strategy) return 1;
+  const limit = strategy["max-parallel"];
+  let maxParallel = limit;
+  if (typeof limit === "string") {
+    assert.match(limit, /^\$\{\{ (?:github\.event_name == '[a-z_]+' && [1-9]\d* \|\| )+[1-9]\d* \}\}$/u, job);
+    maxParallel = Math.max(...limit.match(/\d+/gu).map(Number));
+  }
+  assert(limit === undefined || (Number.isSafeInteger(maxParallel) && maxParallel > 0), job + " needs a positive matrix cap");
+  const { matrix } = strategy;
+  // An expression can expand to any number of rows, regardless of its source length.
+  if (typeof matrix === "string" || typeof matrix?.include === "string") {
+    assert(maxParallel, job + " needs a max-parallel cap for a dynamic matrix");
+    return maxParallel;
+  }
+  assert(matrix && typeof matrix === "object" && !Array.isArray(matrix), job + " must declare a matrix");
+  assert(matrix.include === undefined || Array.isArray(matrix.include), job + " must declare an include list");
+  const axes = Object.entries(matrix).filter(([key]) => key !== "include" && key !== "exclude");
+  assert(axes.every(([, values]) => Array.isArray(values)), job + " needs an inspectable matrix");
+  // Include rows can add legs. Exclusions can only reduce the bound.
+  const legs = (axes.length ? axes.reduce((count, [, values]) => count * values.length, 1) : 0) + (matrix.include?.length ?? 0);
+  return maxParallel ? Math.min(legs, maxParallel) : legs;
+}
+
+function runnerBound(workflows, file, callers = []) {
+  assert(!callers.includes(file), "Recursive reusable workflow call: " + file);
+  const workflow = workflows.get(file);
+  assert(workflow, "Workflow cannot be inspected: " + file);
+  return Object.entries(workflow.jobs).reduce((total, [id, job]) => {
+    const name = file + ":" + id;
+    const legs = simultaneousMatrixLegs(job.strategy, name);
+    if (job["runs-on"]) return total + legs;
+    const called = job.uses?.match(/^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u)?.[1];
+    assert(called, name + " needs a local, inspectable reusable workflow");
+    return total + legs * runnerBound(workflows, called, [...callers, file]);
+  }, 0);
+}
+
+function assertRunnerPool(workflows, file, pool) {
+  const bound = runnerBound(workflows, file);
+  assert(bound < pool, file + " can run " + bound + " jobs against a runner pool of " + pool);
+}
+
+test("Each hosted workflow run fits below the runner pool", async t => {
+  const directory = ".github/workflows";
+  const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  const workflows = new Map(await Promise.all(files.map(async file => [file, parse(await read(directory + "/" + file))])));
+  const { runnerPoolSize: pool } = JSON.parse(await read("scripts/hosted-ci-config.json"));
+  assert(Number.isSafeInteger(pool) && pool > 0);
+  for (const file of files) assertRunnerPool(workflows, file, pool);
+
+  const runner = { "runs-on": "ubuntu-24.04", strategy: { matrix: { platform: ["first", "second"] } } };
+  const fixed = new Map([
+    ["caller.yml", { jobs: { call: { uses: "./.github/workflows/called.yml", strategy: { matrix: { suite: [1, 2] } } } } }],
+    ["called.yml", { jobs: { runner } }],
+  ]);
+  assertRunnerPool(fixed, "caller.yml", 5);
+  assert.throws(() => assertRunnerPool(fixed, "caller.yml", 4), failure => {
+    t.diagnostic(failure.message);
+    return /caller\.yml can run 4 jobs against a runner pool of 4/u.test(failure.message);
+  });
+  runner.strategy.matrix = "${{ fromJSON(needs.changes.outputs.matrix) }}";
+  assert.throws(() => runnerBound(fixed, "caller.yml"), /needs a max-parallel cap for a dynamic matrix/u);
+  runner.strategy["max-parallel"] = 1;
+  assert.equal(runnerBound(fixed, "caller.yml"), 2);
+});
+
+for (const target of ["runner", "caller"]) {
+  test("Dynamic matrix includes require a parallel bound on a reusable " + target, () => {
+    const runner = { "runs-on": "ubuntu-24.04", strategy: { matrix: { shard: [1, 2] } } };
+    const caller = { uses: "./.github/workflows/called.yml", strategy: { matrix: { suite: [1, 2] } } };
+    const workflows = new Map([
+      ["caller.yml", { jobs: { caller } }],
+      ["called.yml", { jobs: { runner } }],
+    ]);
+    const job = target === "runner" ? runner : caller;
+    job.strategy.matrix = { include: "${{ fromJSON(needs.changes.outputs.rows) }}" };
+    assert.throws(() => runnerBound(workflows, "caller.yml"), /needs a max-parallel cap for a dynamic matrix/u,
+      target + " must reject a dynamic include without max-parallel");
+    job.strategy["max-parallel"] = 90;
+    assert.equal(runnerBound(workflows, "caller.yml"), 180);
+    assert.throws(() => assertRunnerPool(workflows, "caller.yml", 180), /can run 180 jobs/u);
+    job.strategy["max-parallel"] = 89;
+    assertRunnerPool(workflows, "caller.yml", 180);
+  });
+}
+
+test("CI dispatch uses a single entry point without a ref probe", async () => {
+  const files = await readdir(join(repository, ".github/workflows"));
+  assert(!files.includes("ci-branch-dispatch.yml"), "Remove the separate branch dispatcher");
+  const { on } = parse(await read(".github/workflows/ci.yml"));
+  assert(Object.hasOwn(on, "workflow_dispatch"));
+  assert(!Object.hasOwn(on, "workflow_call"));
+});
+
+test("A third dispatch preserves the active run and pending full qualification", async () => {
+  const { concurrency } = parse(await read(".github/workflows/ci.yml"));
+  const format = concurrency.group.match(/workflow_dispatch' && format\('([^']+)', github\.ref\)/u)?.[1];
+  assert.equal(format, "ci-dispatch-{0}");
+  assert.equal(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+  // GitHub folds group names and replaces the pending run in a single-slot queue.
+  const group = request => format.replace("{0}", "refs/heads/" + request.ref).toLowerCase();
+  const queue = concurrency.queue ?? "single";
+  const mode = queue.match(/workflow_dispatch' && '(max|single)'/u)?.[1] ?? queue;
+  const pendingSlots = mode === "max" ? 100 : 1;
+  const retained = [];
+  const expected = [];
+  for (const [ref, arrivingRef, maintenance] of [
+    ["main", "main", true], ["main", "main", false], ["main", "Main", true],
+    ["main", "Main", false], ["Main", "main", true], ["Main", "main", false],
+    ["topic/QA", "topic/qa", false], ["topic/qa", "topic/QA", true],
+  ]) {
+    const active = { ref, revision: 1, maintenance_only: false };
+    const full = { ref, revision: 2, maintenance_only: false };
+    const third = { ref: arrivingRef, revision: 3, maintenance_only: maintenance };
+    const waiting = [full, third].filter(request => group(request) === group(active));
+    retained.push([active, ...waiting.slice(-pendingSlots)]);
+    expected.push([active, full, third]);
+  }
+  assert.deepEqual(retained, expected, "A later dispatch must not evict a pending full qualification");
 });
 
 test("GitHub Actions workflow display names are unique", async () => {
@@ -1528,13 +1733,38 @@ test("reusable workflow calls respect PR base branch filters", () => {
   assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
   caller.on.pull_request.branches.push("release");
   assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
-  caller.on.pull_request = { branches: ["**", "!release*"] };
+  // The trigger is case-sensitive, but the guard accepts every spelling of release.
+  assert(!branchFilter(["**", "!release*"])("release"));
+  const release = "[rR][eE][lL][eE][aA][sS][eE]";
+  caller.on.pull_request = { branches: ["**", "!" + release + "*"] };
   assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
-  caller.on.pull_request = { "branches-ignore": ["release"] };
+  assert(!branchFilter(undefined, ["release"])("release"));
+  caller.on.pull_request = { "branches-ignore": [release] };
   caller.jobs.call.if = "github.event.pull_request.base.ref == 'release'";
   assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
   caller.jobs.call.if = "github.event.pull_request.base.ref == 'main'";
   assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+});
+
+test("PR routes survive case-insensitive equality under ordered branch globs", () => {
+  const call = { uses: "./.github/workflows/leaf.yml" };
+  const caller = { on: { pull_request: {} }, jobs: { call } };
+  const workflows = { "caller.yml": caller, "leaf.yml": { on: { workflow_call: null }, jobs: {} } };
+  for (const key of ["github.base_ref", "github.event.pull_request.base.ref"]) {
+    for (const [filters, possible] of [
+      [{ branches: ["main*"] }, true],
+      [{ branches: ["**", "!MAIN*"] }, true],
+      [{ branches: ["main*", "!main", "main"] }, true],
+      [{ branches: ["main*", "!main"] }, false],
+      [{ branches: ["**", "![mM][aA][iI][nN]"] }, false],
+      [{ "branches-ignore": ["MAIN"] }, true],
+      [{ "branches-ignore": ["[mM][aA][iI][nN]"] }, false],
+    ]) {
+      caller.on.pull_request = filters;
+      call.if = key + " == 'MAIN'";
+      assert.equal(workflowEvents(workflows)["leaf.yml"].has("pull_request"), possible, JSON.stringify(filters));
+    }
+  }
 });
 
 test("reusable workflow calls resolve inputs on each matrix row", () => {
@@ -1595,6 +1825,16 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
         );
       }
     }
+    if (file === "ci.yml") {
+      assert.deepEqual(concurrency, {
+        group: "${{ github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}', github.ref) || "
+          + "github.event_name == 'pull_request' && format('wasalx-run-ci-pr-{0}', github.event.pull_request.number) || "
+          + "format('wasalx-run-ci-run-{0}', github.run_id) }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+        queue: "${{ github.event_name == 'workflow_dispatch' && 'max' || 'single' }}",
+      }, "Dispatches must queue by ref with cancellation limited to PR runs");
+      continue;
+    }
     if (file === "main-fast.yml") {
       assert.deepEqual(concurrency, { group: "wasalx-tier-2-main", "cancel-in-progress": true });
       continue;
@@ -1627,7 +1867,7 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     }, file);
   }
   assert.deepEqual(pullRequestWorkflows.sort(), [
-    "ci.yml", "clamav-runtime.yml", "control-plane-restore.yml", "privacy.yml", "typescript-comparison.yml",
+    "ci.yml", "clamav-runtime.yml", "control-plane-restore.yml", "privacy.yml", "typescript-comparison.yml", "zammad-browser-evidence.yml",
   ]);
 });
 
@@ -1654,7 +1894,7 @@ test("control-plane recovery rehearses on quarterly schedules and affected PRs",
 function runsFile(text, file, option) {
   return commands(text).some(command => {
     let w = words(command);
-    if (w[0] === "sudo") w = w.slice(1);
+    if (w[0] === "sudo" || w[0] === "exec") w = w.slice(1);
     const [exe, ...args] = w;
     if (!["node", "python", "python3", "ruby", "bash"].includes(exe) || (option && !args.includes(option))) return false;
     const paths = args.map(arg => arg.replace(/^\.\//u, ""));
@@ -1842,7 +2082,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    assert.equal(new Set(adminCaptures).size, 46, `Missing ${locale} administrator captures`);
+    assert.equal(new Set(adminCaptures).size, 50, `Missing ${locale} administrator captures`);
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-light-${locale}.png`));
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-dark-${locale}.png`));
     assert(!adminCaptures.some(path => path.includes("tenant-quick-jump-mobile-390-")));
@@ -1954,8 +2194,8 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       }
       case "test:unit":
         return isTestFile(file) && runsFile(command, "scripts/test-unit.mjs");
-      case "zammad:compat:browser":
-        return runsFile(command, "tests/zammad-image-browser-compat.test.mjs")
+      case "zammad-compatibility":
+        return runsFile(command, zammadBrowserSpec)
           && (referencesFile(zammadBrowser, file)
             || (posix.dirname(file) === "tests" && referencesFile(zammadBrowser, posix.basename(file))));
       case "application-e2e":
@@ -2057,12 +2297,16 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const comparisonWorkflow = workflowDir + "/typescript-comparison.yml";
   const { jobs } = parse(await read(workflow));
   const { jobs: comparison } = parse(await read(comparisonWorkflow));
+  const { jobs: zammadEvidence } = parse(await read(workflowDir + "/zammad-browser-evidence.yml"));
   const seedWorkflow = workflowDir + "/cache-seed.yml";
   const { jobs: seeds } = parse(await read(seedWorkflow));
   assert.deepEqual(Object.keys(seeds).filter(id => Object.hasOwn(jobs, id)), [], "Seed job IDs must stay distinct from ci.yml jobs");
   const measuredJobs = { ...jobs, ...seeds, "typescript-comparison": comparison["typescript-comparison"] };
   // Selection reuses the checkout and diff work timed in the original changes job.
   assert.equal(comparison["select-comparison"]["timeout-minutes"], jobs.changes["timeout-minutes"]);
+  assert.deepEqual(Object.keys(zammadEvidence), ["select-zammad-browser", "zammad-browser"]);
+  assert.equal(zammadEvidence["select-zammad-browser"]["timeout-minutes"], jobs.changes["timeout-minutes"]);
+  assert.equal(zammadEvidence["zammad-browser"].uses, jobs["zammad-compatibility"].uses);
   const timing = JSON.parse(await read(".github/ci-timings.json"));
   assert.equal(timing.workflow, workflow);
   assert.equal(
@@ -2867,6 +3111,30 @@ test("nightly runs the isolated held inspection and real three-database rollback
     "${{ runner.temp }}/wasalx-nightly/diagnostics/");
 });
 
+test("nightly proof delivery stays blocking and cannot trigger diagnostics", async () => {
+  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const job = jobs["nightly-install"];
+  const { steps } = job;
+  const proof = steps.find(step => step.with?.name === "nightly-container-proofs");
+  const diagnostics = steps.find(step => step.with?.name === "nightly-install-diagnostics");
+  assert.equal(diagnostics.if,
+    "failure() && steps.evidence-budget.outputs.workload_outcome == 'failure' && steps.evidence-budget.outputs.timeout_minutes != ''",
+    "only a genuine rehearsal or cleanup failure can select diagnostic delivery");
+  const budget = steps.find(step => step.id === "evidence-budget");
+  const cleanup = steps.find(step => runsFile(step.run ?? "", "scripts/release/installer-nightly.sh", "cleanup"));
+  assert(steps.indexOf(cleanup) < steps.indexOf(budget) && steps.indexOf(budget) < steps.indexOf(proof));
+  assert.equal(budget.env.JOB_STATUS, "${{ job.status }}");
+  assert.equal(budget.env.JOB_MINUTES, job["timeout-minutes"]);
+  assert.equal(budget.env.JOB_STARTED_AT, "${{ steps.evidence-clock.outputs.started_at }}");
+  assert.match(budget.run, /ci-browser-evidence[.]py" nightly$/u);
+  assert.equal(budget["continue-on-error"], undefined);
+  assert.equal(proof.if, "success() && steps.evidence-budget.outputs.workload_outcome == 'success'");
+  assert.equal(proof["continue-on-error"], undefined);
+  for (const upload of [proof, diagnostics]) {
+    assert.equal(upload["timeout-minutes"], "${{ fromJSON(steps.evidence-budget.outputs.timeout_minutes) }}");
+  }
+});
+
 test("nightly rollback publishes a redacted test report with its exit status", async t => {
   const directory = await mkdtemp(join(tmpdir(), "nightly-rollback-diagnostic-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -3205,13 +3473,20 @@ gh() {
   const blocked = reason => `BLOCKED: Exact main publication for ${base} is unavailable (${reason}).`;
   const exact = `Exact main publication ${base} is complete (run 101).`;
   const latest = (commit, skipped) => `Selected main publication ${commit} (run 101), skipped ${skipped} newer commits.`;
-  const noRecent = "BLOCKED: No complete green main publication from the last 24 hours (searched up to 50 first-parent main commits).";
+  const noRecent = "BLOCKED: No complete green publication within 24 hours of the main tip (searched up to 50 first-parent main commits).";
+  const quietNow = now + 2 * 86_400_000;
   const cases = [
     ...["schedule", "workflow_dispatch"].flatMap(event => [
       { event, ready: base, selected: base, lookups: [base], summary: latest(base, 0) },
       { event, ready: commits[1], selected: commits[1], lookups: commits.slice(0, 2), summary: latest(commits[1], 1) },
       { event, ready: commits[4], incomplete: commits[1], expired: commits[2], noJob: commits[3],
         selected: commits[4], lookups: commits.slice(0, 5), summary: latest(commits[4], 4) },
+      { event, clock: quietNow, ready: base, selected: base, lookups: [base], summary: latest(base, 0) },
+      { event, clock: quietNow, ready: commits[4], incomplete: commits[1], expired: commits[2], noJob: commits[3],
+        selected: commits[4], lookups: commits.slice(0, 5), summary: latest(commits[4], 4),
+        reason: `Nightly publication unavailable for ${base} (no green main CI push run)` },
+      { event, clock: quietNow, ready: commits[5], incomplete: base, lookups: commits.slice(0, 5), summary: noRecent,
+        reason: `Nightly publication unavailable for ${base} (images-manifest is incomplete)` },
       { event, ready: side, lookups: commits.slice(0, 5), summary: noRecent },
       { event, ready: commits[1], lookupError: base, lookups: [base], status: 17 },
       { event, ready: commits[5], lookups: commits.slice(0, 5), summary: noRecent },
@@ -3229,7 +3504,7 @@ gh() {
   ];
   const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
   for (const { ready, selected, incomplete = "", expired = "", noJob = "", lookupError = "", invalid = false,
-    event, input = "", lookups, status = selected ? 0 : 1, reason, summary = "" } of cases) {
+    event, clock = now, input = "", lookups, status = selected ? 0 : 1, reason, summary = "" } of cases) {
     const head = event === "workflow_dispatch" ? dispatchHead : base;
     const tagPush = event === "push";
     git("checkout", "--quiet", "--detach", head);
@@ -3244,7 +3519,7 @@ gh() {
         GITHUB_EVENT_NAME: event, GITHUB_REF_TYPE: tagPush ? "tag" : "branch",
         GITHUB_REF: tagPush ? `refs/tags/${tag}`
           : event === "workflow_dispatch" ? "refs/heads/candidate" : "refs/heads/main",
-        DISPATCH_COMMIT: input, NOW: String(now / 1000),
+        DISPATCH_COMMIT: input, NOW: String(clock / 1000),
         GITHUB_OUTPUT: "publication-output", GITHUB_STEP_SUMMARY: "publication-summary", RUNNER_TEMP: ".",
       },
     });
@@ -3350,6 +3625,41 @@ ${step.run}`, { BASE: base, DIFF: diff, VERIFY: verify, SHA: sha });
   assert.doesNotMatch(dependabot, /manual ghcr\.io\/wasalx mirror dispatch/u);
 });
 
+test("required CI verifies the protected Playwright fixture using read-only registry access", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const { changes, "ci-gate": gate } = jobs;
+  assert(gate.needs.includes("changes"));
+  assert.deepEqual(changes.permissions, { contents: "read", packages: "read" });
+  const at = changes.steps.findIndex(step => step.name === "Verify the staged Playwright fixture mirror");
+  assert(at > 0);
+  const verify = changes.steps[at];
+  const login = changes.steps[at - 1];
+  assert.match(login.uses, /^docker\/login-action@[a-f0-9]{40}$/u);
+  assert.deepEqual(login.with, { registry: "ghcr.io", username: "${{ github.actor }}", password: "${{ github.token }}" });
+  assert.equal(login.if, verify.if);
+  assert.equal(verify.if, "(" + ciDiffEvents + ") && (steps.selection.outputs.full != 'false' || steps.selection.outputs.zammad != 'false')");
+  assert.equal(verify["continue-on-error"], undefined);
+  assert.equal(verify.env.DOCKER_CONFIG, login.env.DOCKER_CONFIG);
+  assert.equal(verify.env.BASE, "${{ steps.selector-base.outputs.sha }}");
+  for (const [base, manifestStatus, status] of [["HEAD^1", 0, 0], ["HEAD^1", 1, 1], ["", 0, 1]]) {
+    const sha = "a".repeat(40);
+    const result = runWorkflowScript(`
+git() {
+  [[ "$*" == 'rev-parse --verify HEAD^1^{commit}' ]] || exit 99
+  echo "$SHA"
+}
+timeout() {
+  [[ "$*" == "30s python3 -B scripts/release/installer-mirror-images.py verify-fixture playwright-runtime --base $SHA" ]] || exit 98
+  echo inspected
+  return "$MANIFEST_STATUS"
+}
+${verify.run}`, { BASE: base, MANIFEST_STATUS: manifestStatus, SHA: sha });
+    assert.ifError(result.error);
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(result.stdout.includes("inspected"), Boolean(base));
+  }
+});
+
 test("hosted fixture images reach every consumer through the workflow environment", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const { jobs: zammad } = parse(await read(".github/workflows/zammad-compatibility.yml"));
@@ -3359,7 +3669,7 @@ test("hosted fixture images reach every consumer through the workflow environmen
     [jobs["portal-integration"], "tests/multitenant-e2e.test.mjs", portalExport],
     [jobs["portal-integration"], "tests/platform-invitation-e2e.test.mjs", portalExport],
     [jobs["platform-operator-e2e"], "tests/hosted-platform-operator.mjs", portalExport],
-    [zammad.compatibility, "pnpm run zammad:compat:browser", mailboxExport],
+    [zammad.compatibility, zammadBrowserSpec, mailboxExport],
   ]) {
     const exportAt = job.steps.findIndex(step => step.run?.split("\n").includes(exportLine));
     const runAt = job.steps.findIndex(step => step.run?.includes(run));
@@ -3825,32 +4135,11 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.deepEqual(operator.strategy.matrix.locale, application.strategy.matrix.locale);
   const operatorRun = operator.steps.find(step => runsFile(step.run ?? "", "tests/hosted-platform-operator.mjs"));
   const operatorCapture = operator.steps.find(step => step.id === "journey-captures");
-  const operatorUploads = operator.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
   assert(operatorRun && operatorCapture);
-  assert.equal(operatorUploads.length, 2);
-  const [operatorUpload, operatorFailureUpload] = operatorUploads;
   assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorCapture));
-  assert(operator.steps.indexOf(operatorCapture) < operator.steps.indexOf(operatorUpload));
   assert.equal(operatorCapture.if, undefined);
-  assert.equal(operatorUpload.if, undefined);
-  assert.deepEqual(operatorUpload.with, {
-    name: "application-journey-captures-${{ matrix.locale }}-platform",
-    path: "${{ steps.journey-captures.outputs.paths }}",
-    "if-no-files-found": "error",
-    "retention-days": 7,
-  });
   assert.equal(operatorRun.id, "operator-cases");
   assert.equal(operatorRun.env.WASALX_E2E_OPERATOR_FAILURE_DIR, "${{ runner.temp }}/platform-operator-failure");
-  assert.equal(operatorFailureUpload.if,
-    "failure() && steps.operator-cases.outcome == 'failure' && steps.operator-cases.outputs.diagnostics != ''");
-  assert.equal(operatorFailureUpload.with.name, "platform-operator-failure-${{ matrix.locale }}");
-  assert.deepEqual(operatorFailureUpload.with.path.trim().split("\n"), [
-    "${{ steps.operator-cases.outputs.diagnostics }}/*-test-failed-*.png",
-    "${{ steps.operator-cases.outputs.diagnostics }}/*-trace.zip",
-  ]);
-  assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorFailureUpload));
-  assert.equal(operatorFailureUpload.with["if-no-files-found"], "warn");
-  assert.equal(operatorFailureUpload.with["retention-days"], 7);
   assert.equal(application.needs, "portal-browser-build");
   assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 12 }}");
   const { locale, suite } = application.strategy.matrix;
@@ -3998,64 +4287,255 @@ test("Hosted Keycloak cleanup verifies the prebuilt tag and attempts other resou
   }), []);
 });
 
-test("Hosted browser jobs retain Playwright diagnostics on failure or cancellation", async () => {
-  const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const diagnostics = {
-    "application-e2e": {
-      name: "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}",
-      paths: ["output/playwright/application*/*/report/**", "output/playwright/application*/*/results/**"],
-    },
-  };
-  for (const [job, { name, paths }] of Object.entries(diagnostics)) {
-    const upload = jobs[job].steps.find(step =>
-      step.uses?.startsWith("actions/upload-artifact@") && step.if === "failure() || cancelled()");
-    assert(upload, job);
-    assert.equal(upload.with.name, name, job);
-    assert.deepEqual(upload.with.path.trim().split("\n"), paths, job);
-    assert.equal(upload.with["retention-days"], 7, job);
-  }
-});
-
-test("Storybook and Zammad restrict artifact uploads to failure evidence and passing Zammad panel PNGs", async () => {
+test("Browser capture jobs make only bounded artifact delivery advisory", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const zammad = parse(await read(".github/workflows/zammad-compatibility.yml"));
-  const artifactUploads = job => job.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
-  const assertFailureUpload = (step, name, paths) => {
-    assert.equal(step.if, "failure()", name);
-    assert.equal(step.with.name, name);
-    assert.deepEqual(step.with.path.trim().split("\n"), paths);
-    assert.equal(step.with["retention-days"], 7);
-  };
+  const nightly = parse(await read(".github/workflows/nightly-install.yml"));
+  for (const parent of [jobs, nightly.jobs]) {
+    assert.equal(parent["zammad-compatibility"].permissions.actions, "read");
+  }
 
-  const storybookUploads = artifactUploads(jobs.storybook);
-  assert.equal(storybookUploads.length, 1, "storybook-audit");
-  assertFailureUpload(storybookUploads[0], "storybook-audit", [
+  const cases = [
+    [jobs["application-e2e"], "application-fixtures", "application-journey-captures-${{ matrix.locale }}-" + applicationCapturePart,
+      "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}",
+      ["output/playwright/application*/*/report/**", "output/playwright/application*/*/results/**"]],
+    [jobs["platform-operator-e2e"], "operator-cases", "application-journey-captures-${{ matrix.locale }}-platform",
+      "platform-operator-failure-${{ matrix.locale }}", [
+        "${{ steps.operator-cases.outputs.diagnostics }}/*-test-failed-*.png",
+        "${{ steps.operator-cases.outputs.diagnostics }}/*-trace.zip",
+      ]],
+    ...[zammad.jobs.compatibility, zammad.jobs["database-upgrade"]].map(job => [
+      job, "compatibility-tests", "zammad-agent-panel-captures", "zammad-compatibility-failure-${{ matrix.part }}", [
+        "output/zammad-compat/*/native-*-failure.json",
+        "output/zammad-compat/*/native-*-failure.png",
+        "output/zammad-compat/*/cleanup-diagnostics.json",
+      ],
+    ]),
+  ];
+
+  function assertDeliveryContract(job, testId, captureName, diagnosticName, diagnosticPaths) {
+    const { steps } = job;
+    const uploads = steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
+    assert.equal(uploads.length, 1, "each producer gets one delivery attempt");
+    const [upload] = uploads;
+    const clock = steps.find(step => step.id === "evidence-clock");
+    const testStep = steps.find(step => step.id === testId);
+    const verifier = steps.find(step => step.id === "journey-captures");
+    const plan = steps.find(step => step.id === "browser-evidence");
+    const report = steps.find(step => step.name === "Report browser evidence delivery failure");
+    const phases = [clock, testStep, verifier, plan, upload, report].map(step => steps.indexOf(step));
+    assert(phases.every((position, index) => position >= 0 && (!index || position > phases[index - 1])));
+    assert.equal(job.permissions.actions, "read");
+    assert.equal(clock.env.CHECK_RUN_ID, "${{ job.check_run_id }}");
+    assert.match(clock.run, /^timeout --kill-after=1s 5s .*ci-browser-evidence[.]py clock$/u);
+    assert.equal(job["continue-on-error"], undefined);
+    assert.equal(testStep["continue-on-error"], undefined);
+    assert.equal(verifier["continue-on-error"], undefined, "local capture failures must block the job");
+    assert.equal(verifier.env.CAPTURE_NAME, captureName);
+    assert.match(verifier.run, /ci-browser-evidence[.]py" stage/u);
+    const producerRan = testId === "operator-cases"
+      ? "steps.operator-cases.outputs.diagnostics != ''" : "steps." + testId + ".outcome != 'skipped'";
+    assert.equal(plan.if, "always() && " + producerRan);
+    assert.equal(plan.env.JOB_MINUTES, job["timeout-minutes"]);
+    assert.equal(plan.env.JOB_STARTED_AT, "${{ steps.evidence-clock.outputs.started_at }}");
+    assert.equal(plan.env.JOB_STATUS, "${{ job.status }}");
+    assert.equal(plan.env.TEST_OUTCOME, "${{ steps." + testId + ".outcome }}");
+    assert.equal(plan.env.VERIFY_OUTCOME, "${{ steps.journey-captures.outcome }}");
+    assert.equal(plan.env.CAPTURE_ARCHIVE, "${{ steps.journey-captures.outputs.archive }}");
+    assert.equal(plan.env.DIAGNOSTIC_NAME, diagnosticName);
+    assert.deepEqual(plan.env.DIAGNOSTIC_PATHS.trim().split("\n"), diagnosticPaths);
+    assert.equal(plan.run, "python3 -I -B scripts/ci-browser-evidence.py plan");
+    assert.equal(upload.id, "upload-browser-evidence");
+    assert.equal(upload.if, "always() && steps.browser-evidence.outputs.path != ''");
+    assert.equal(upload["timeout-minutes"], "${{ fromJSON(steps.browser-evidence.outputs.timeout_minutes) }}",
+      "artifact service stalls must end before the job deadline");
+    assert.equal(upload["continue-on-error"], true);
+    assert.deepEqual(upload.with, {
+      name: "${{ steps.browser-evidence.outputs.name }}",
+      path: "${{ steps.browser-evidence.outputs.path }}",
+      archive: "${{ steps.browser-evidence.outputs.archive }}",
+      "if-no-files-found": "${{ steps.browser-evidence.outputs.archive == 'true' && 'warn' || 'error' }}",
+      "retention-days": 7,
+    });
+    assert.equal(report.if,
+      "always() && (steps.upload-browser-evidence.outcome == 'failure' || steps.upload-browser-evidence.outcome == 'cancelled')");
+    assert.deepEqual(report.env, {
+      TEST_OUTCOME: "${{ steps." + testId + ".outcome }}",
+      VERIFY_OUTCOME: "${{ steps.journey-captures.outcome }}",
+      EVIDENCE_NAME: "${{ steps.browser-evidence.outputs.name }}",
+      UPLOAD_OUTCOME: "${{ steps.upload-browser-evidence.outcome }}",
+    });
+    assert.equal(report.run, "python3 -I -B scripts/ci-browser-evidence.py report");
+  }
+
+  for (const [job, ...contract] of cases) {
+    assertDeliveryContract(job, ...contract);
+    const unbounded = structuredClone(job);
+    delete unbounded.steps.find(step => step.id === "upload-browser-evidence")["timeout-minutes"];
+    assert.throws(() => assertDeliveryContract(unbounded, ...contract), /before the job deadline/u);
+    const additionalUpload = structuredClone(job);
+    additionalUpload.steps.push(additionalUpload.steps.find(step => step.id === "upload-browser-evidence"));
+    assert.throws(() => assertDeliveryContract(additionalUpload, ...contract), /one delivery attempt/u);
+  }
+
+  const zammadRun = zammad.jobs.compatibility.steps.find(step => step.id === "compatibility-tests");
+  const zammadStage = zammad.jobs.compatibility.steps.find(step => step.id === "journey-captures");
+  assert.equal(zammadStage.if, "success() && matrix.part == 'browser'");
+  assert.equal(zammadStage.env.WASALX_ZAMMAD_CAPTURE_MANIFEST, "${{ runner.temp }}/zammad-agent-panel-paths");
+  assert.equal(zammadStage.env.WASALX_ZAMMAD_CAPTURE_MANIFEST, zammadRun.env.WASALX_ZAMMAD_CAPTURE_MANIFEST);
+  assert.match(zammadStage.run, /stage "\$WASALX_ZAMMAD_CAPTURE_MANIFEST" --require$/u);
+});
+
+test("Browser evidence reserves reporting time and uses raw test and verifier outcomes", () => {
+  const result = execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c", `
+from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+from runpy import run_path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+evidence = run_path("scripts/ci-browser-evidence.py")
+start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+class Clock(datetime):
+    elapsed = 0
+
+    @classmethod
+    def now(cls, tz):
+        return start + timedelta(seconds=cls.elapsed)
+
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    output = root / "output"
+    summary = root / "summary"
+    env = {
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "JOB_STARTED_AT": start.isoformat(),
+        "JOB_MINUTES": "11",
+        "JOB_STATUS": "success",
+        "TEST_OUTCOME": "success",
+        "VERIFY_OUTCOME": "success",
+        "CAPTURE_ARCHIVE": str(root / "captures.zip"),
+        "DIAGNOSTIC_NAME": "diagnostics",
+        "DIAGNOSTIC_PATHS": "report/**",
+    }
+    with patch.dict(os.environ, env), patch.dict(evidence["plan"].__globals__, {"datetime": Clock}):
+        Clock.elapsed = 570
+        evidence["plan"]()
+        planned = output.read_text()
+        timeout = next(int(line.split("=")[1]) for line in planned.splitlines() if line.startswith("timeout_minutes="))
+        assert timeout == 1 and "archive=false" in planned
+        assert "name=captures.zip" in planned
+        # Model a transport that never returns before the Actions step deadline.
+        deadline = 11 * 60
+        uploader_ends = Clock.elapsed + timeout * 60
+        assert deadline - uploader_ends == 30
+        with patch.dict(os.environ, {"EVIDENCE_NAME": "captures.zip", "UPLOAD_OUTCOME": "failure"}):
+            with patch("sys.argv", ["ci-browser-evidence.py", "report"]):
+                run_path("scripts/ci-browser-evidence.py", run_name="__main__")
+        assert "Test outcome: success. Capture verification: success." in summary.read_text()
+        assert "name=diagnostics" not in output.read_text()
+
+        output.unlink()
+        Clock.elapsed += 1
+        evidence["plan"]()
+        assert not output.exists()
+        assert "remaining job time is too short" in summary.read_text()
+        with patch.dict(os.environ, {"JOB_STARTED_AT": ""}):
+            evidence["plan"]()
+        assert not output.exists()
+        assert "job start time is unavailable" in summary.read_text()
+
+        Clock.elapsed = 45
+        for test, verifier, job_status in [
+            ("failure", "skipped", "failure"),
+            ("cancelled", "skipped", "cancelled"),
+            ("success", "failure", "failure"),
+            ("success", "cancelled", "cancelled"),
+        ]:
+            with patch.dict(os.environ, {
+                "TEST_OUTCOME": test, "VERIFY_OUTCOME": verifier, "JOB_STATUS": job_status,
+            }):
+                evidence["plan"]()
+            planned = output.read_text()
+            assert "name=diagnostics" in planned and "archive=true" in planned
+            assert "report/**" in planned and "captures.zip" not in planned
+            output.unlink()
+
+        # Upload and job status alone cannot make diagnostics eligible.
+        for outcome in ("failure", "cancelled"):
+            with patch.dict(os.environ, {"JOB_STATUS": outcome, "UPLOAD_OUTCOME": outcome}):
+                evidence["plan"]()
+            assert not output.exists()
+
+    with patch.dict(os.environ, env), patch.dict(evidence["plan_nightly"].__globals__, {"datetime": Clock}):
+        Clock.elapsed = 570
+        for workload in ("success", "failure"):
+            with patch.dict(os.environ, {"JOB_STATUS": workload}):
+                evidence["plan_nightly"]()
+            # A proof upload can fail later. The recorded success still prevents diagnostics.
+            assert output.read_text().splitlines() == [f"workload_outcome={workload}", "timeout_minutes=1"]
+            output.unlink()
+
+        Clock.elapsed += 1
+        try:
+            evidence["plan_nightly"]()
+        except SystemExit as error:
+            assert "proof upload" in str(error).lower()
+        else:
+            raise AssertionError("required nightly proof delivery was silently skipped")
+        assert output.read_text().splitlines() == ["workload_outcome=success"]
+        output.unlink()
+        with patch.dict(os.environ, {"JOB_STATUS": "failure"}):
+            evidence["plan_nightly"]()
+        assert output.read_text().splitlines() == ["workload_outcome=failure"]
+`], { cwd: repository, encoding: "utf8", windowsHide: true });
+  assert.match(result, /::warning title=Browser evidence delivery failed::/u);
+});
+
+test("Browser capture staging fails if a nonempty required file cannot be opened", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "capture-read-failure-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "unreadable.png"), "synthetic capture");
+  execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c", `
+import builtins
+from pathlib import Path
+from runpy import run_path
+from unittest.mock import patch
+
+stage = run_path(${JSON.stringify(join(repository, "scripts/ci-browser-evidence.py"))})["stage_capture_archive"]
+source = Path("unreadable.png")
+assert source.is_file() and source.stat().st_size > 0
+original_open = builtins.open
+
+def denied_open(file, *args, **kwargs):
+    if isinstance(file, (str, Path)) and Path(file) == source:
+        raise PermissionError("injected capture read failure")
+    return original_open(file, *args, **kwargs)
+
+with patch("builtins.open", side_effect=denied_open):
+    try:
+        stage([str(source)], Path("captures.zip"))
+    except PermissionError as error:
+        assert "injected capture read failure" in str(error)
+    else:
+        raise AssertionError("an unreadable required capture was accepted")
+`], { cwd: directory, windowsHide: true });
+});
+
+test("Storybook uploads only failure evidence", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const uploads = jobs.storybook.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
+  assert.equal(uploads.length, 1);
+  const [upload] = uploads;
+  assert.equal(upload.if, "failure()");
+  assert.equal(upload.with.name, "storybook-audit");
+  assert.deepEqual(upload.with.path.trim().split("\n"), [
     "test-results/storybook", "output/playwright/design-system", "output/playwright/inbox/synthetic",
   ]);
-
-  const captureName = "zammad-agent-panel-captures";
-  const assertZammadUploads = (uploads) => {
-    assert.equal(uploads.length, 2, "Zammad artifact upload count");
-    const capture = uploads.find(step => step.with?.name === captureName);
-    assert(capture, captureName);
-    assertFailureUpload(uploads.find(step => step !== capture), "zammad-compatibility-failure-${{ matrix.part }}", [
-      "output/zammad-compat/*/native-*-failure.json",
-      "output/zammad-compat/*/native-*-failure.png",
-      "output/zammad-compat/*/cleanup-diagnostics.json",
-    ]);
-    assert.equal(capture.if, "matrix.part == 'browser'", captureName);
-    assert.equal(capture.with.path, "output/zammad-compat/*/agent-panel/*.png", "Zammad capture path");
-    assert.equal(capture.with["if-no-files-found"], "error", captureName);
-    assert.equal(capture.with["retention-days"], 7, captureName);
-  };
-
-  const zammadUploads = artifactUploads(zammad.jobs.compatibility);
-  assertZammadUploads(zammadUploads);
-
-  const widenedUploads = structuredClone(zammadUploads);
-  widenedUploads.find(step => step.with.name === captureName).with.path = "output/zammad-compat/*/agent-panel/*";
-  assert.throws(() => assertZammadUploads(widenedUploads), /Zammad capture path/u);
-  assert.throws(() => assertZammadUploads([...zammadUploads, zammadUploads[0]]), /Zammad artifact upload count/u);
+  assert.equal(upload.with["retention-days"], 7);
 });
 
 test("Operator log assertion messages omit values and locator details", () => {
@@ -4127,28 +4607,60 @@ test("Successful owner, administrator and platform fixture shards retain every n
   const journeys = steps.find(step => step.name === "Test application fixtures");
   const verify = steps.find(step => step.id === "journey-captures");
   const platformVerify = jobs["platform-operator-e2e"].steps.find(step => step.id === "journey-captures");
-  assert.deepEqual(platformVerify.env, { CAPTURE_LOCALE: "${{ matrix.locale }}" });
-  const uploads = steps.filter(step =>
-    step.uses?.startsWith("actions/upload-artifact@") && step.if !== "failure() || cancelled()");
-  assert.equal(uploads.length, 1);
-  const [upload] = uploads;
+  const zammad = parse(await read(".github/workflows/zammad-compatibility.yml"));
+  const zammadVerify = zammad.jobs.compatibility.steps.find(step => step.id === "journey-captures");
+  assert.equal(platformVerify.env.CAPTURE_LOCALE, "${{ matrix.locale }}");
   assert(journeys);
   assert(verify);
   assert.equal(verify.if, "success() && matrix.suite.shard");
-  assert.equal(upload.if, "success() && steps.journey-captures.outputs.paths != ''");
   assert(steps.indexOf(verify) > steps.indexOf(journeys));
-  assert(steps.indexOf(upload) > steps.indexOf(verify));
-  assert.equal(upload.with.name, "application-journey-captures-${{ matrix.locale }}-" + applicationCapturePart);
-  assert.equal(upload.with.path, "${{ steps.journey-captures.outputs.paths }}");
-  assert.equal(upload.with["if-no-files-found"], "error");
-  assert.equal(upload.with["retention-days"], 7);
-  assert.deepEqual(verify.env, {
-    CAPTURE_LOCALE: "${{ matrix.locale }}",
-    CAPTURE_PART: applicationCapturePart,
-  });
+  assert.equal(verify.env.CAPTURE_LOCALE, "${{ matrix.locale }}");
+  assert.equal(verify.env.CAPTURE_PART, applicationCapturePart);
 
   const directory = await mkdtemp(join(tmpdir(), "journey-captures-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  function captureEnv(locale, part, output) {
+    return {
+      CAPTURE_LOCALE: locale,
+      CAPTURE_PART: part,
+      CAPTURE_NAME: `fixture-${locale}-${part}`,
+      GITHUB_OUTPUT: output,
+      GITHUB_WORKSPACE: repository,
+      RUNNER_TEMP: directory,
+    };
+  }
+  async function verifyArchive(env, paths) {
+    const archive = join(directory, env.CAPTURE_NAME + ".zip");
+    assert.equal((await readFile(env.GITHUB_OUTPUT, "utf8")).trim(), `archive=${archive}`);
+    const members = execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c", `
+import json
+import sys
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as archive:
+    assert all(archive.read(member) == b"synthetic capture" for member in archive.namelist())
+    print(json.dumps(archive.namelist()))
+`, archive], { encoding: "utf8", windowsHide: true });
+    assert.deepEqual(JSON.parse(members), paths.map(path => posix.basename(path)));
+    await rm(archive);
+    await rm(env.GITHUB_OUTPUT);
+  }
+
+  const zammadPaths = ["panel-light.png", "panel-dark.png"];
+  for (const path of zammadPaths) await writeFile(join(directory, path), "synthetic capture");
+  const zammadEnv = {
+    ...captureEnv("ar", "zammad", join(directory, "zammad-output")),
+    WASALX_ZAMMAD_CAPTURE_MANIFEST: join(directory, "zammad-capture-paths"),
+  };
+  await writeFile(zammadEnv.WASALX_ZAMMAD_CAPTURE_MANIFEST, zammadPaths.join("\n") + "\n");
+  const zammadArchive = runWorkflowScript(zammadVerify.run, zammadEnv, directory);
+  assert.equal(zammadArchive.status, 0, zammadArchive.stderr);
+  await verifyArchive(zammadEnv, zammadPaths);
+  await writeFile(zammadEnv.WASALX_ZAMMAD_CAPTURE_MANIFEST, "");
+  const emptyZammad = runWorkflowScript(zammadVerify.run, zammadEnv, directory);
+  assert.equal(emptyZammad.status, 1, emptyZammad.stderr);
+  assert.match(emptyZammad.stderr, /Expected at least one browser capture/u);
+  await assert.rejects(readFile(zammadEnv.GITHUB_OUTPUT), { code: "ENOENT" });
 
   for (const locale of ["en", "ar"]) {
     const viewports = ["desktop", "mobile-390"];
@@ -4159,7 +4671,7 @@ test("Successful owner, administrator and platform fixture shards retain every n
     const allPaths = journeyCapturePaths(locale);
     assert.deepEqual(viewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
     assert.equal(new Set(allPaths).size, allPaths.length);
-    const platformPaths = ["platform-console", "platform-stale-write"].flatMap(screen =>
+    const platformPaths = ["platform-console", "platform-stale-write", "platform-meta-routing"].flatMap(screen =>
       viewports.flatMap(viewport => ["light", "dark"].map(theme =>
         `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
       )),
@@ -4179,15 +4691,14 @@ test("Successful owner, administrator and platform fixture shards retain every n
       }
 
       const output = join(directory, "outputs");
-      const env = { CAPTURE_LOCALE: locale, CAPTURE_PART: shard, GITHUB_OUTPUT: output, GITHUB_WORKSPACE: repository };
+      const env = captureEnv(locale, shard, output);
       const workflow = shard === "platform" ? platformVerify : verify;
       const complete = runWorkflowScript(workflow.run, env, directory);
       assert.equal(complete.status, 0, complete.stderr);
-      assert.equal(await readFile(output, "utf8"), `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`);
+      await verifyArchive(env, paths);
 
       const missing = shard === "desktop" ? responsiveShellPaths[0] : paths[0];
       await rename(join(directory, missing), join(directory, missing.replace(/\.png$/u, "-renamed.png")));
-      await rm(output);
       const partial = runWorkflowScript(workflow.run, env, directory);
       assert.equal(partial.status, 1, partial.stderr);
       assert(partial.stderr.includes(missing), partial.stderr);
@@ -4220,12 +4731,11 @@ test("Successful owner, administrator and platform fixture shards retain every n
         assert(!allPaths.includes(path) && !platformPaths.includes(path));
         await writeFile(join(directory, path), "synthetic capture");
       }
-      const env = { CAPTURE_LOCALE: locale, CAPTURE_PART: part, GITHUB_OUTPUT: output, GITHUB_WORKSPACE: repository };
+      const env = captureEnv(locale, part, output);
       const complete = runWorkflowScript(verify.run, env, directory);
       assert.equal(complete.status, 0, complete.stderr);
       if (paths.length) {
-        assert.equal(await readFile(output, "utf8"), `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`);
-        await rm(output);
+        await verifyArchive(env, paths);
         await rm(join(directory, paths[0]));
         const partial = runWorkflowScript(verify.run, env, directory);
         assert.equal(partial.status, 1, partial.stderr);
@@ -4410,6 +4920,12 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const noGo = verdict("VERDICT: NO_GO " + reviewed);
   const file = (sha, mode = "100644") => ({ path: filename, type: "blob", mode, sha });
   const tree = (sha, entries) => ({ sha, tree: entries, truncated: false });
+  const blobEndpoint = sha => origin + "/git/blobs/" + sha;
+  const gitBlob = source => {
+    const bytes = Buffer.from(source);
+    const sha = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    return { sha, encoding: "base64", content: bytes.toString("base64") };
+  };
   const queuedCommit = (sha, treeSha, parent = base) => ({ sha, tree: { sha: treeSha }, parents: [{ sha: parent }] });
   const candidateEndpoint = origin + "/git/commits/" + candidate;
 
@@ -4494,7 +5010,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
   const skipTest = "self.skipTest('Native Node required')";
-  const pythonChange = (changes, tail = [], blobResponse = {}) => {
+  const pythonChange = (changes, tail = [], { source: blobSource, ...blobResponse } = {}) => {
     const lines = ["     pass", ...changes];
     const hunk = testHunk(lines, pythonTest);
     const oldCount = lines.length - hunk.additions;
@@ -4505,14 +5021,13 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ...tail,
       "",
     ].join("\n");
+    const headBlob = gitBlob(blobSource ?? source);
     return {
       files: [{
-        ...hunk, sha: blob, patch: ["@@ -2," + oldCount + " +2," + newCount + " @@", ...lines].join("\n"),
+        ...hunk, sha: headBlob.sha, patch: ["@@ -2," + oldCount + " +2," + newCount + " @@", ...lines].join("\n"),
       }],
       override: {
-        [origin + "/git/blobs/" + blob]: {
-          sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64"), ...blobResponse,
-        },
+        [blobEndpoint(headBlob.sha)]: { ...headBlob, ...blobResponse },
       },
     };
   };
@@ -4660,7 +5175,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }],
     ...[
       ["Python patch does not match the head blob", pythonChange(["+    result = run()"], [], {
-        content: Buffer.from("def test_fixture(self):\n    pass\n    result = other()\n").toString("base64"),
+        source: "def test_fixture(self):\n    pass\n    result = other()\n",
       })],
       ["Python blob has an unexpected encoding", pythonChange(["+    result = run()"], [], { encoding: "utf-8" })],
       ["Python head blob does not parse", pythonChange(["+    result = ("])],
@@ -4832,37 +5347,48 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }));
   }
 
+  const manifestBlob = lines => gitBlob(lines.join("\n") + "\n");
   const manifestChange = (
     beforeLines,
     afterLines,
-    { filename = "package.json", blobResponse = {}, fileOverride = {} } = {},
+    { filename = "package.json", beforeBlobResponse = {}, blobResponse = {}, fileOverride = {} } = {},
   ) => {
+    const mergeBase = "3".repeat(40);
+    const mergeBaseTree = "4".repeat(40);
     const hunkLines = [...beforeLines.map(line => "-" + line), ...afterLines.map(line => "+" + line)];
-    const source = afterLines.join("\n") + "\n";
+    const beforeBlob = manifestBlob(beforeLines);
+    const headBlob = manifestBlob(afterLines);
     return {
       files: [{
         filename,
         status: "modified",
-        sha: blob,
+        sha: headBlob.sha,
         additions: afterLines.length,
         deletions: beforeLines.length,
         patch: [`@@ -1,${beforeLines.length} +1,${afterLines.length} @@`, ...hunkLines].join("\n"),
         ...fileOverride,
       }],
+      current: [{ ...file(headBlob.sha), path: filename }],
       override: {
-        [origin + "/git/blobs/" + blob]: {
-          sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64"), ...blobResponse,
-        },
+        [origin + "/compare/" + base + "..." + head + "?per_page=1"]: { merge_base_commit: { sha: mergeBase } },
+        [origin + "/git/commits/" + mergeBase]: { sha: mergeBase, tree: { sha: mergeBaseTree } },
+        [origin + "/git/trees/" + mergeBaseTree + "?recursive=1"]: tree(mergeBaseTree, [
+          { ...file(beforeBlob.sha), path: filename },
+        ]),
+        [blobEndpoint(beforeBlob.sha)]: { ...beforeBlob, ...beforeBlobResponse },
+        [blobEndpoint(headBlob.sha)]: { ...headBlob, ...blobResponse },
       },
     };
   };
   const baseManifest = {
     name: "fixture",
+    description: "Café fixture",
     private: true,
     packageManager: "pnpm@11.21.0",
     engines: { node: ">=22.23.4" },
     exports: { ".": { import: "./dist/index.mjs", default: "./dist/index.cjs" } },
     scripts: { lint: "eslint .", test: "node --test" },
+    config: { offset: 0 },
     dependencies: { react: "19.3.1" },
     devDependencies: { eslint: "9.39.4" },
     prettier: { endOfLine: "auto", semi: false, tabWidth: 2 },
@@ -4878,11 +5404,18 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const manifestLines = value => JSON.stringify(value, null, 2).split("\n");
   const baseManifestLines = manifestLines(baseManifest);
   const serviceManifestLines = manifestLines(serviceManifest);
+  const crlfConfigLines = baseManifestLines.map(line =>
+    line === '  "config": {' ? line + "\r" : line);
+  const bumpReact = lines => lines.map(line => line.replace('"react": "19.3.1"', '"react": "19.3.2"'));
+  const dependencyBumpLines = bumpReact(baseManifestLines);
+  const dependencyBlob = manifestBlob(dependencyBumpLines);
+  const crlfRemoval = manifestChange(crlfConfigLines, bumpReact(baseManifestLines));
+  const [crlfRemovalFile] = crlfRemoval.files;
+  const normalizedRemovalPatch = crlfRemovalFile.patch.replaceAll("\r\n", "\n");
 
   for (const [name, input] of [
-    ["dependencies bump", manifestChange(baseManifestLines, manifestLines({
-      ...baseManifest, dependencies: { react: "19.3.2" },
-    }))],
+    ["dependencies bump", manifestChange(baseManifestLines, dependencyBumpLines)],
+    ["dependencies bump with unchanged CRLF in a config value", manifestChange(crlfConfigLines, bumpReact(crlfConfigLines))],
     ["devDependencies bump", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest, devDependencies: { eslint: "9.39.5" },
     }))],
@@ -4905,14 +5438,34 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }
   }
 
-  const scriptEdit = manifestChange(baseManifestLines, manifestLines({
+  const scriptEditLines = manifestLines({
     ...baseManifest,
     scripts: { ...baseManifest.scripts, lint: "true" },
-  }));
+  });
+  const scriptEdit = manifestChange(baseManifestLines, scriptEditLines);
   const serviceScriptEdit = manifestChange(serviceManifestLines, manifestLines({
     ...serviceManifest,
     scripts: { ...serviceManifest.scripts, build: "true" },
   }), { filename: serviceManifestPath });
+  for (const [name, input, expected] of [
+    ["mismatched head blob content", manifestChange(baseManifestLines, scriptEditLines, {
+      blobResponse: { content: dependencyBlob.content },
+    }), /Git blob contents did not match/u],
+    ["mismatched merge-base blob content", manifestChange(scriptEditLines, dependencyBumpLines, {
+      beforeBlobResponse: { content: manifestBlob(baseManifestLines).content },
+    }), /Git blob contents did not match/u],
+    ["changed-file blob disagrees with the head tree", {
+      ...scriptEdit,
+      files: [{ ...scriptEdit.files[0], sha: dependencyBlob.sha }],
+      override: { ...scriptEdit.override, [blobEndpoint(dependencyBlob.sha)]: dependencyBlob },
+    }, /PR file blob does not match the head tree/u],
+  ]) {
+    for (const queue of [false, true]) {
+      await t.test(`package.json ${name} blocks admission${queue ? " in queue" : " on PR"}`, () => run({
+        ...input, queue, comments: [], expected,
+      }));
+    }
+  }
   for (const [name, input] of [
     ["scripts change", scriptEdit],
     ["workspace service scripts.build change", serviceScriptEdit],
@@ -4933,6 +5486,28 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["nested int 2 to float 2.0", manifestChange(
       baseManifestLines,
       baseManifestLines.map(line => line.replace('"tabWidth": 2', '"tabWidth": 2.0')),
+    )],
+    ["nested zero to negative zero", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"offset": 0', '"offset": -0')),
+    )],
+    ["escaped config key", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"config":', String.raw`"co\u006efig":`)),
+    )],
+    ["LF to CRLF inside a config value", manifestChange(baseManifestLines, crlfConfigLines)],
+    ["CRLF to LF inside a config value with a dependency bump", crlfRemoval],
+    ["CRLF removal hidden by a normalized patch with a dependency bump", {
+      ...crlfRemoval,
+      files: [{ ...crlfRemovalFile, patch: normalizedRemovalPatch }],
+    }],
+    ["bare CR inside a config value", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"offset": 0', '"offset":\r0')),
+    )],
+    ["tab indentation inside a config value", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('    "offset":', '\t"offset":')),
     )],
     ["reordered exports keys", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest,
@@ -4974,9 +5549,6 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       "}",
     ])],
     ["malformed JSON", manifestChange(baseManifestLines, ["{ invalid"])],
-    ["mismatched head blob", manifestChange(baseManifestLines, manifestLines({
-      ...baseManifest, dependencies: { react: "19.3.2" },
-    }), { blobResponse: { content: Buffer.from('{"scripts":{"lint":"true"}}\n').toString("base64") } })],
     ["unexpected blob encoding", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest, dependencies: { react: "19.3.2" },
     }), { blobResponse: { encoding: "utf-8" } })],
@@ -4999,16 +5571,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     await run({
       ...scriptEdit,
       comments: [[priorGo]],
-      current: [{ ...file(blob), path: "package.json" }],
-      earlier: [{ ...file(otherBlob), path: "package.json" }],
+      earlier: [{ ...file(manifestBlob(baseManifestLines).sha), path: "package.json" }],
       expected: stale,
     });
     await run(serviceScriptEdit);
     await run({
       ...serviceScriptEdit,
       comments: [[priorGo]],
-      current: [{ ...file(blob), path: serviceManifestPath }],
-      earlier: [{ ...file(otherBlob), path: serviceManifestPath }],
+      earlier: [{ ...file(manifestBlob(serviceManifestLines).sha), path: serviceManifestPath }],
       expected: stale,
     });
   });
@@ -5359,10 +5929,10 @@ test("browser jobs share the pinned Chromium archive installer and only main see
   assert.deepEqual(seeds["seed-caches"].steps.find(step => step.uses === action).with, { seed: "true" });
 
   const { jobs: zammadJobs } = parse(await read(".github/workflows/zammad-compatibility.yml"));
-  const browser = zammadJobs.compatibility.steps.find(step => step.uses === action);
-  assert.equal(browser.if, "matrix.part == 'browser'");
-  assert.deepEqual(browser.with, { variant: "shell" });
-  assert.deepEqual(seeds["seed-zammad-cache"].steps.find(step => step.uses === action).with, { variant: "shell", seed: "true" });
+  assert(!zammadJobs.compatibility.steps.some(step => step.uses === action));
+  assert(!seeds["seed-zammad-cache"].steps.some(step => step.uses === action));
+  const zammadSeedInputs = seeds["seed-selection"].steps.find(step => step.id === "select").env.SEED_ZAMMAD_CACHE_INPUTS;
+  assert(!zammadSeedInputs.includes(action.slice(2) + "/"));
   const { inputs, runs: { steps: [pin, restore, install, save] } } = parse(await read(action + "/action.yml"));
   assert.equal(inputs.variant.default, "browser");
   assert.equal(inputs.seed.default, "false");
@@ -6742,9 +7312,12 @@ test("fixture-only PRs select dependency lanes and fail closed on an unmapped he
   const preload = "tests/helpers/operator-input-fixtures.mjs";
   const unmapped = "tests/helpers/unmapped.fixture.mjs";
   const workflow = ".github/workflows/zammad-compatibility.yml";
+  const actionPaths = ["ci-pnpm", "zammad-compat-image", "ci-buildx"]
+    .map(name => `.github/actions/${name}/action.yml`);
   for (const [path, contents] of Object.entries({
     "package.json": await read("package.json"),
     [workflow]: await read(workflow),
+    ...Object.fromEntries(await Promise.all(actionPaths.map(async path => [path, await read(path)]))),
     "tests/multitenant-e2e.test.mjs": 'import "./support/workspace-picker.fixture.mjs";\n',
     "tests/zammad-image-browser-compat.test.mjs": 'import "./fixtures/zammad-ticket-template-fixture.mjs";\n',
     [portal]: "export const fixture = true;\n",
@@ -6809,27 +7382,19 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert(Object.hasOwn(compatibility.on, "workflow_call"));
   assert.deepEqual(compatibility.permissions, { contents: "read" });
   const { compatibility: shards, "source-checks": source, "database-upgrade": upgrade } = compatibility.jobs;
-  assert.deepEqual(shards.strategy, { "fail-fast": false, "max-parallel": 2, matrix: { part: ["browser", "native"] } });
+  assert.deepEqual(shards.strategy, { "fail-fast": false, "max-parallel": 2, matrix: {
+    part: ["browser", "native"],
+    exclude: "${{ fromJSON(inputs.browser-only && '[{\"part\":\"native\"}]' || '[]') }}",
+  } });
+  assert.deepEqual(matrixRows(shards.strategy.matrix, { "inputs.browser-only": true }), [{ part: "browser" }]);
+  assert.deepEqual(matrixRows(shards.strategy.matrix, { "inputs.browser-only": false }), [{ part: "browser" }, { part: "native" }]);
   assert.deepEqual(upgrade.strategy, { matrix: { part: ["upgrade"] } });
   assert.equal(upgrade.needs, "source-checks");
-  assert.equal(upgrade.if, "${{ !cancelled() }}");
+  assert.equal(upgrade.if, "${{ !cancelled() && !inputs.browser-only }}");
   assert.equal(upgrade["runs-on"], shards["runs-on"]);
   assert.equal(upgrade["continue-on-error"], undefined);
   assert.deepEqual(upgrade.steps, shards.steps);
-  const chromiumDeps = shards.steps.find(step => step.name === "Install Chromium system dependencies");
-  assert(chromiumDeps, "Zammad browser compatibility must install Chromium system dependencies");
-  assert.equal(chromiumDeps.if, "matrix.part == 'browser'");
-  assert.equal(chromiumDeps["timeout-minutes"], 7);
-  assert.equal(chromiumDeps["continue-on-error"], undefined);
-  assert.equal(chromiumDeps.run.trimEnd(), [
-    "sudo tee /etc/apt/apt.conf.d/99playwright-downloads >/dev/null <<'APT'",
-    'Acquire::http::Timeout "30";',
-    'Acquire::https::Timeout "30";',
-    'Acquire::Retries "3";',
-    "APT",
-    "pnpm exec playwright install-deps chromium",
-  ].join("\n"));
-  const part = shards.steps.find(step => step.run === "pnpm run zammad:compat:browser");
+  const part = shards.steps.find(step => runsFile(step.run ?? "", zammadBrowserSpec));
   const outbound = source.steps.find(step => runsFile(step.run ?? "", "tests/outbound-media.test.mjs"));
   assertRequiredZammadStep(part);
   assertRequiredZammadStep(outbound);
@@ -6838,7 +7403,7 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   for (const [lane, check] of [[shards, part], [source, outbound]]) {
     assert.equal(lane["runs-on"], "ubuntu-24.04");
     assert.equal(lane.needs, undefined);
-    assert.equal(lane.if, undefined);
+    assert.equal(lane.if, lane === source ? "${{ !inputs.browser-only }}" : undefined);
     assert.equal(lane["continue-on-error"], undefined);
     const steps = lane.steps;
     const pnpm = steps.find(step => step.id === "pnpm" && step.uses === "./.github/actions/ci-pnpm");
@@ -6889,7 +7454,9 @@ pnpm() {
   const directory = await mkdtemp(join(tmpdir(), "zammad-toolchain-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   assert.equal(job.with, undefined);
-  assert.deepEqual(compatibility.on, { workflow_call: null });
+  assert.deepEqual(compatibility.on, { workflow_call: { inputs: {
+    "browser-only": { description: "Run the browser leg for advisory PR evidence.", type: "boolean", default: false },
+  } } });
   const pinManifest = join(directory, "package.json").replaceAll("\\", "/");
   const version = "11.21.0";
   for (const packageManager of [undefined, "yarn@1.0.0", "pnpm@latest", "pnpm@11.21.0+sha512.00"]) {
@@ -6910,6 +7477,63 @@ pnpm() {
   const typecheck = dockerfile.split(/^RUN /mu).find(run => run.includes("pnpm lint:ts"));
   assert(dockerfile.includes("COPY --chown=1000:1000 --from=typecheck-source /source/ /tmp/typecheck-upstream/"));
   assert.match(typecheck, /prepare-zammad-typecheck\.mjs restore \/opt\/zammad \/tmp\/typecheck-upstream\.json \/tmp\/typecheck-upstream [\s\S]+rm -rf \/tmp\/typecheck-upstream[\s\S]+pnpm lint:ts[\s\S]+prepare-zammad-typecheck\.mjs remove/u);
+});
+
+test("advisory Zammad browser evidence uses verified selection and the measured compatibility leg", async () => {
+  const { on, jobs } = parse(await read(".github/workflows/zammad-browser-evidence.yml"));
+  const { jobs: tierOne } = parse(await read(".github/workflows/ci.yml"));
+  assert.deepEqual(on, { pull_request: { types: ["opened", "synchronize", "reopened", "closed"] } });
+  const select = jobs["select-zammad-browser"];
+  assert.equal(select.if, "github.event.action != 'closed'");
+  assert.deepEqual(select.steps[0].with, { "fetch-depth": 2, "persist-credentials": false });
+  assert.deepEqual(select.steps[1], { id: "selection", env: { BASE: "HEAD^1" }, run: "node scripts/ci-selection.mjs" });
+  assert.equal(select.outputs.needed, "${{ steps.selection.outputs.full == 'false' && steps.selection.outputs.zammad == 'false' && 'false' || 'true' }}");
+  const browser = jobs["zammad-browser"];
+  assert.equal(browser.needs, "select-zammad-browser");
+  assert.equal(browser.if, "${{ !cancelled() && github.event.action != 'closed' && needs.select-zammad-browser.outputs.needed != 'false' }}");
+  assert.equal(browser.uses, tierOne["zammad-compatibility"].uses);
+  assert.deepEqual(browser.permissions, tierOne["zammad-compatibility"].permissions);
+  assert.deepEqual(browser.with, { "browser-only": true });
+  assert(!Object.hasOwn(tierOne, "zammad-browser"));
+});
+
+test("Zammad browser compatibility prepares Chromium without Ubuntu package downloads", async t => {
+  const { jobs } = parse(await read(".github/workflows/zammad-compatibility.yml"));
+  const steps = jobs.compatibility.steps;
+  for (const step of steps) {
+    assert.doesNotMatch(step.run ?? "", /\b(?:apt-get|install-deps)\b/u,
+      "Zammad Chromium setup must not fetch Ubuntu packages during compatibility runs");
+    assert.notEqual(step.uses, "./.github/actions/ci-chromium", "The pinned runtime supplies Chromium itself");
+  }
+
+  const prepare = steps.find(step => step.name === "Prepare pinned Zammad Chromium runtime");
+  assert(prepare, "The browser lane must prepare the pinned Playwright runtime");
+  assert.equal(prepare.if, "matrix.part == 'browser'");
+  assert.equal(prepare["timeout-minutes"], 7);
+  assert.equal(prepare["continue-on-error"], undefined);
+  const scenario = steps.find(step => runsFile(step.run ?? "", zammadBrowserSpec));
+  assert.equal(scenario.run, `exec node --experimental-test-isolation=none --test ${zammadBrowserSpec}`);
+  assert(steps.indexOf(prepare) < steps.indexOf(scenario));
+  assert.equal(scenario.env.WASALX_ZAMMAD_PINNED_BROWSER, "${{ matrix.part == 'browser' && '1' || '' }}");
+
+  const directory = await mkdtemp(join(tmpdir(), "zammad-chromium-prepare-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const githubEnv = join(directory, "github-env");
+  const { mirror, source } = playwrightFixtureImage();
+  const registry = parse(await read("compose.full.yaml"), { logLevel: "silent" });
+  assert.equal(source, registry["x-ci-fixture-mirrors"]["playwright-runtime"].source);
+  await writeFile(join(directory, "docker"), '#!/usr/bin/env bash\n[[ "$#" == 2 && "$1" == pull && "$2" == "$EXPECTED_MIRROR" ]]\n', { mode: 0o700 });
+  for (const tool of ["apt", "apt-get", "pnpm", "sudo"]) {
+    await writeFile(join(directory, tool), '#!/usr/bin/env bash\necho "Live package installation is forbidden" >&2\nexit 97\n', { mode: 0o700 });
+  }
+  const env = { PATH: directory + delimiter + process.env.PATH, GITHUB_ENV: githubEnv, EXPECTED_MIRROR: mirror };
+  const old = runWorkflowScript("bash -c 'pnpm exec playwright install-deps chromium'", env, repository);
+  assert.equal(old.status, 97);
+  assert.match(old.stderr, /Live package installation is forbidden/u);
+  const result = runWorkflowScript(prepare.run, env, repository);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(await readFile(githubEnv, "utf8"), `WASALX_CI_PLAYWRIGHT_IMAGE=${mirror}\n`);
 });
 
 test("PostgreSQL coverage requires an exact report from every shard", async t => {
@@ -7059,13 +7683,16 @@ test("literal matching is case-insensitive", () => assert.equal(containsMatches(
   console.log(`Hidden product change selected and rejected: ${failure}`);
 });
 
-test("source style checks additions, rename destinations, and modified Java", async t => {
+test("source style checks additions, rename destinations, and modified Java, FreeMarker, and Dockerfiles", async t => {
   const { env, jobs } = parse(await read(".github/workflows/ci.yml"));
   const step = jobs.checks.steps.find(step => step.name === "Check source style");
   assert.match(jobs.checks.steps[0].with["fetch-depth"], /matrix\.mode == 'lint' && \(github\.event_name == 'merge_group' && '0' \|\| '2'\)/u);
   assert.equal(step.if, "matrix.mode == 'lint'");
   assert.equal(step.env.STYLE_BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}");
   assert.match(jobs.checks.if, /needs\.changes\.outputs\.checks != 'false'/u);
+  const hooks = parse(await read(".pre-commit-config.yaml")).repos.find(({ repo }) => repo === "local").hooks;
+  assert.equal(hooks.find(({ id }) => id === "dockerfile-format").files,
+    hooks.find(({ id }) => id === "hadolint").files);
 
   const directory = await mkdtemp(join(tmpdir(), "source-style-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -7084,7 +7711,11 @@ test("source style checks additions, rename destinations, and modified Java", as
   await write("scripts/filter-source-files.rb", await read("scripts/filter-source-files.rb"));
   await write("existing.ts", "export const version = 1;\n");
   await write("Existing.java", "class Existing {}\n");
+  await write("existing.ftl", "<#-- original -->\n");
   await write("original.txt", "#!/bin/sh\nprintf 'renamed file with identical contents\\n'\n");
+  const modifiedDockerfiles = ["Dockerfile", "nested/Dockerfile.worker", "nested/worker.DOCKERFILE"];
+  for (const path of modifiedDockerfiles) await write(path, "FROM scratch\n");
+  await write("old-dockerfile.txt", "FROM scratch\nCMD [\"rename\"]\n");
   commit();
 
   const queueBase = git("rev-parse", "HEAD").trim();
@@ -7094,8 +7725,8 @@ test("source style checks additions, rename destinations, and modified Java", as
   const selected = [
     "button component.tsx", "style.css", "worker.py", "test.rb", "view.sql", "deploy.sh",
     "deploy.ash", "deploy.dash", "deploy.ksh", "deploy.mksh", "deploy.cbsd", "deploy.TCSH", "Gemfile",
-    "scripts/hosted-ci-baseline.mjs", "Added.java", "Dockerfile.worker", "infra/docker/Dockerfile.zammad",
-    "nested/config.yaml", "nested/settings.yml",
+    "scripts/hosted-ci-baseline.mjs", "Added.java", "added.ftl", "Dockerfile.worker", "infra/docker/Dockerfile.zammad",
+    "nested/config.yaml", "nested/settings.yml", "nested/added.dockerfile",
   ];
   for (const path of [...selected, "README.md", "next-env.d.ts", "cloudflare-env.d.ts",
     "services/control-api/migrations/000_fixture.SQL"]) {
@@ -7109,7 +7740,10 @@ test("source style checks additions, rename destinations, and modified Java", as
   }
   await write("existing.ts", "export const version = 2;\n");
   await write("Existing.java", "class Existing { int version = 2; }\n");
+  await write("existing.ftl", "<#-- updated -->\n");
+  for (const path of modifiedDockerfiles) await write(path, "FROM scratch\nCMD [\"updated\"]\n");
   await rename(join(directory, "original.txt"), join(directory, "renamed.sh"));
+  await rename(join(directory, "old-dockerfile.txt"), join(directory, "nested/Dockerfile.renamed"));
   commit();
   assert.match(git("diff", "--name-status", "HEAD^1", "HEAD"), /^R100\toriginal\.txt\trenamed\.sh$/mu);
 
@@ -7121,7 +7755,9 @@ test("source style checks additions, rename destinations, and modified Java", as
   const execute = STYLE_BASE => runWorkflowScript(run, { PRE_COMMIT_VERSION: env.PRE_COMMIT_VERSION, STYLE_BASE }, directory);
   const result = execute("HEAD^1");
   assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.stdout.split("\0").filter(Boolean).sort(), [...selected, "renamed.sh", "Existing.java"].sort());
+  const expected = [...selected, "renamed.sh", "Existing.java", "existing.ftl",
+    ...modifiedDockerfiles, "nested/Dockerfile.renamed"];
+  assert.deepEqual(result.stdout.split("\0").filter(Boolean).sort(), expected.sort());
   const empty = execute("HEAD");
   assert.equal(empty.status, 0, empty.stderr);
   assert.equal(empty.stdout, "");
@@ -7129,7 +7765,7 @@ test("source style checks additions, rename destinations, and modified Java", as
   const queue = execute(queueBase);
   assert.equal(queue.status, 0, queue.stderr);
   assert.deepEqual(queue.stdout.split("\0").filter(Boolean).sort(),
-    [...selected, "renamed.sh", "Existing.java", "queued.sh"].sort());
+    [...expected, "queued.sh"].sort());
   assert.equal(execute("0".repeat(40)).status, 128);
 });
 
@@ -7158,7 +7794,7 @@ test("source hook environments use the same runtime-specific key and save only o
   assert.match(lintRestore.uses, /^actions\/cache\/restore@/u);
   assert.equal(lintRestore.uses, seedRestore.uses);
   assert.deepEqual(lintRestore.with, seedRestore.with);
-  assert.equal(lintRestore.with.key, "pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh') }}");
+  assert.equal(lintRestore.with.key, "pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}");
   assert.deepEqual(lintRestore.with.path.trim().split("\n"), ["~/.cache/pre-commit", ".git/source-hook-pipx"]);
   assert.equal(lintRestore.with["restore-keys"], undefined);
   assert(!checks.some(step => step.uses?.startsWith("actions/cache/save@") && step.with?.path === lintRestore.with.path));
@@ -7170,9 +7806,10 @@ test("source hook environments use the same runtime-specific key and save only o
   assert.equal(save.if, install.if);
   const prepareSourceTools = seed.find(step => step.name === "Prepare pinned source-hook tools");
   assert(seed.indexOf(seedRestore) < seed.indexOf(install) && seed.indexOf(install) < seed.indexOf(prepareSourceTools) && seed.indexOf(prepareSourceTools) < seed.indexOf(save));
-  assert.match(prepareSourceTools.run, /safe_load_file\("\.pre-commit-config\.yaml"\)/u);
+  assert.match(prepareSourceTools.run, /safe_load_file\("\.pre-commit-config\.yaml", aliases: true\)/u);
   assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-java\.sh "\$url" "\$digest" --prefetch/u);
   assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-shfmt\.sh --prefetch/u);
+  assert.match(prepareSourceTools.run, /bash \.github\/run-source-style-freemarker\.sh --prefetch/u);
   const hookConfig = parse(await read(".pre-commit-config.yaml"));
   const localHooks = hookConfig.repos.find(repo => repo.repo === "local").hooks;
   const shfmt = localHooks.find(hook => hook.id === "shfmt");
@@ -7214,9 +7851,17 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
 });
 
-test("the Zammad compatibility image helper requires critical-path review", async () => {
+test("qualification producers and their evidence helpers require critical-path review", async () => {
   const { classes } = JSON.parse(await read(".github/critical-paths.json"));
-  assert(classes["repo-settings-branch-protection-and-release-gates"].includes("scripts/zammad-compat-image.mjs"));
+  const releaseGates = classes["repo-settings-branch-protection-and-release-gates"];
+  for (const path of [
+    "scripts/ci-browser-evidence.py",
+    "scripts/dev-install/test-container-rollback.py",
+    "scripts/release/installer-nightly.sh",
+    "scripts/zammad-compat-image.mjs",
+    "tests/e2e/journey-captures.mjs",
+    "tests/zammad-image-browser-compat.test.mjs",
+  ]) assert(releaseGates.some(glob => posix.matchesGlob(path, glob)), path);
 });
 
 test("host review covers production and outside access while DEV credentials stay critical", async () => {

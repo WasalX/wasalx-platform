@@ -62,22 +62,75 @@ failed push attempt and its output. The first read-back after the push also
 retries Docker's missing-manifest error for the exact published digest with the
 same 10 and 20 second backoff, with a 20-second timeout per read.
 The Prometheus publication build has seven minutes for all build attempts and
-backoff. Cosign signing and attestation each allow two 28-second attempts with
-2 seconds of backoff for a transient failure, inside the one-minute budget.
+backoff.
+
+For each digest the publisher creates two temporary Sigstore bundles, one
+with `cosign sign --upload=false` and one with `cosign attest --no-upload`
+for SLSA provenance. Both commands use `--bundle` and keep transparency
+logging enabled. The hosted checks parse the flags with the pinned binary
+using `--help` on publisher, pin or workflow changes. After each successful command, `cosign attach attestation`
+reads the bundle's signed predicate and writes its OCI referrer to the same
+digest. The publisher removes the temporary files on success or failure.
+A registry retry reuses the file without requesting another certificate or
+Rekor entry. A lost registry response can still leave two referrers because
+Cosign timestamps each write. A failure before bundle creation succeeds
+can still require a fresh signing attempt.
+
+Each bundle has one minute for creation and upload combined. They share a
+28-second attempt deadline and one retry after two seconds of backoff.
+Only a transient failure with room for a full attempt and cleanup qualifies.
+If creation takes five seconds, the upload has the remaining 23 seconds,
+including its startup. An upload retry gets a fresh 28 seconds. A retry
+spent creating the bundle leaves no retry for its upload.
+The publisher supervises the child from fork through exec on the same
+deadline. The attempt clock starts when its first executable is ready. If
+startup leaves too little time for a full attempt and cleanup, the publisher sends
+`SIGKILL` and waits to reap the child within the remaining budget. A normal
+exit observed at that cutoff keeps Cosign's status and diagnostic.
+Each attempt streams Cosign's standard output and error with a UTC timestamp
+on every line and withholds any Actions OIDC response body. At the 28-second
+deadline, the publisher sends `SIGQUIT` to a process that is still running so
+the Go runtime can print its goroutine stacks. If Cosign is still running after
+the available grace of up to one second, the publisher kills it. Diagnostic
+grace uses the time left after reserving space for work and cleanup. Reaping
+the process, draining its output and writing publisher diagnostics all count
+against the command budget. The publisher rechecks the remaining time before
+backoff and again at launch. The backoff notice is conditional. A separate
+line records whether the retry started or was abandoned.
+A normal exit during signal delivery uses Cosign's exit status and full
+diagnostic. Retry classification omits the goroutine dump from a timed-out
+process. Final signing or attestation errors use the same bounded log path.
+If the runner stops reading, the publisher exits with a failure status.
+The `Cosign deadline phase` line uses progress markers to narrow down where
+Cosign stalled. Before either command prints `Signing artifact`, it may be
+fetching or refreshing Sigstore TUF configuration and trust roots, reading
+the registry even for a digest reference, or setting up identity tokens or
+keys. After that marker, check Fulcio, TSA, Rekor and local bundle output.
+A stalled `attach` identifies the registry write for either bundle. The
+measured sample before the split is in the
+[CI timing sample](../../.github/ci-timings.json) (`image_publication_signing`).
 The Prometheus build and publish steps also share a deadline starting
 at the first job step. The deadline allows 505 seconds for work and five seconds
 for termination, leaving 30 seconds of the nine-minute job cap for runner
 startup, receipt upload and cleanup.
 Immediately after uploading the Cosign signature and attestation, verification
 uses the same backoff for Cosign's `no valid bundles exist in registry`,
-`no signatures found`, and `no attestations found` responses. If verification
-fails, the publisher reports the digest reference and expected signer and
-records no successful publication receipt. Signer, issuer, provenance,
-authorization, digest and unclassified failures stop immediately. Release tool and
-infrastructure downloads use curl's standard transient retry set with a time
-budget. Image source archives use a full upstream commit, a single download
-attempt with a 120-second total deadline, and a SHA-256 check of the
-uncompressed tar before extraction. Zammad also checks the restored files
+`no signatures found`, and `no attestations found` responses. The SLSA read
+also backs off when Cosign reports `no matching attestations:` with an empty
+reason or lists one or more copies of the exact image-signing predicate.
+For example, a lost upload response can leave two signature referrers visible
+before provenance appears. Only this post-upload SLSA lookup treats a
+signature-only list as incomplete. Mixed or malformed lists and verification
+errors stop immediately. Each SLSA read has a 20-second timeout and the
+attempts share a 90-second budget within the job deadline.
+The publisher requires verified SLSA provenance for the exact image
+digest and expected signer before recording a successful publication receipt.
+Exhaustion reports the digest, signer, and failed Cosign operation. Other
+predicate failures and signer, issuer, authorization, and digest errors stop immediately.
+Release tool and infrastructure downloads use curl's standard transient retry
+set with a time budget. Image source archives use a full upstream commit, a
+single download attempt with a 120-second total deadline, and a SHA-256 check of
+the uncompressed tar before extraction. Zammad also checks the restored files
 against its existing fixture manifest. Verification failures stop before
 the downloaded bytes are used.
 

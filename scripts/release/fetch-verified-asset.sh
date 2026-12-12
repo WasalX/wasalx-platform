@@ -68,13 +68,20 @@ actual=$(verified_asset_sha256 "$pending")
 mv -f "$pending" "$output"
 )
 
+verify_cached_asset() {
+  local output="$1" expected="$2"
+  if [[ ! -f "$output" || -L "$output" || "$(verified_asset_sha256 "$output")" != "$expected" ]]; then
+    printf 'cached release asset failed pinned checksum verification: %s\n' "${output##*/}" >&2
+    return 2
+  fi
+}
+
 fetch_cached_verified_asset() {
   local url="$1" output="$2" expected="$3"
   if [[ ! -e "$output" && ! -L "$output" ]]; then
     fetch_verified_asset "$url" "$output" "$expected"
-  elif [[ ! -f "$output" || -L "$output" || "$(verified_asset_sha256 "$output")" != "$expected" ]]; then
-    printf 'cached release asset failed pinned checksum verification: %s\n' "${url##*/}" >&2
-    return 2
+  else
+    verify_cached_asset "$output" "$expected"
   fi
 }
 
@@ -83,6 +90,13 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   if [[ "${1:-}" == --cache ]]; then
     shift
     fetch_cached_verified_asset "$@"
+  elif [[ "${1:-}" == --verify-cache ]]; then
+    shift
+    if [[ $# != 2 || ! "$2" =~ ^[0-9a-f]{64}$ ]]; then
+      printf 'usage: fetch-verified-asset.sh --verify-cache <asset> <sha256>\n' >&2
+      exit 2
+    fi
+    verify_cached_asset "$1" "$2"
   else
     fetch_verified_asset "$@"
   fi

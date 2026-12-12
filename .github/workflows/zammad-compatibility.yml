@@ -2,6 +2,11 @@ name: Zammad compatibility
 
 on:
   workflow_call:
+    inputs:
+      browser-only:
+        description: Run the browser leg for advisory PR evidence.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -11,20 +16,21 @@ env:
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
 
 concurrency:
-  group: wasalx-run-zammad-compatibility-run-${{ github.run_id }}
-  cancel-in-progress: false
+  group: wasalx-run-zammad-compatibility-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   compatibility:
-    permissions: {contents: read, packages: read}
+    permissions: {actions: read, contents: read, packages: read}
     name: Zammad compatibility (${{ matrix.part }})
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
         part: [browser, native]
+        exclude: ${{ fromJSON(inputs.browser-only && '[{"part":"native"}]' || '[]') }}
     concurrency:
-      group: ${{ format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad-browser' || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: &compatibility-timeout 39
@@ -33,6 +39,13 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Read the browser job start time
+        id: evidence-clock
+        continue-on-error: true
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: timeout --kill-after=1s 5s python3 -I -B scripts/ci-browser-evidence.py clock
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -52,26 +65,18 @@ jobs:
       - &fetch-addon
         name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
-      - name: Install Chromium system dependencies
-        if: matrix.part == 'browser'
-        timeout-minutes: 7
-        run: |
-          sudo tee /etc/apt/apt.conf.d/99playwright-downloads >/dev/null <<'APT'
-          Acquire::http::Timeout "30";
-          Acquire::https::Timeout "30";
-          Acquire::Retries "3";
-          APT
-          pnpm exec playwright install-deps chromium
-      - if: matrix.part == 'browser'
-        uses: ./.github/actions/ci-chromium
-        with:
-          variant: shell
       - name: Log in to the fixture registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: Prepare pinned Zammad Chromium runtime
+        if: matrix.part == 'browser'
+        timeout-minutes: 7
+        run: |
+          playwright_image=$(python3 -B scripts/release/installer-mirror-images.py fixture playwright-runtime --pull)
+          printf 'WASALX_CI_PLAYWRIGHT_IMAGE=%s\n' "$playwright_image" >> "$GITHUB_ENV"
       - name: Preload the pinned mailbox fixture image
         run: |
           # The fixture uses pull_policy: never and cannot rely on BuildKit's cache.
@@ -79,30 +84,61 @@ jobs:
           echo "WASALX_CI_MAILBOX_IMAGE=$mailbox_image" >> "$GITHUB_ENV"
       - uses: ./.github/actions/zammad-compat-image
       - name: Run the Zammad compatibility part
+        id: compatibility-tests
         env:
           WASALX_ZAMMAD_COMPATIBILITY_PART: ${{ matrix.part }}
+          WASALX_ZAMMAD_PINNED_BROWSER: ${{ matrix.part == 'browser' && '1' || '' }}
           WASALX_IMAGE_CATALOG: release/installer-images.json
-        run: pnpm run zammad:compat:browser
-      - name: Upload Zammad agent panel captures
-        if: matrix.part == 'browser'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: zammad-agent-panel-captures
-          path: output/zammad-compat/*/agent-panel/*.png
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: zammad-compatibility-failure-${{ matrix.part }}
-          path: |
+          WASALX_ZAMMAD_CAPTURE_MANIFEST: &zammad-capture-manifest ${{ runner.temp }}/zammad-agent-panel-paths
+        run: exec node --experimental-test-isolation=none --test tests/zammad-image-browser-compat.test.mjs
+      - name: Verify and stage Zammad agent panel captures
+        id: journey-captures
+        if: success() && matrix.part == 'browser'
+        env:
+          CAPTURE_NAME: zammad-agent-panel-captures
+          WASALX_ZAMMAD_CAPTURE_MANIFEST: *zammad-capture-manifest
+        run: python3 -I -B "$GITHUB_WORKSPACE/scripts/ci-browser-evidence.py" stage "$WASALX_ZAMMAD_CAPTURE_MANIFEST" --require
+      - name: Plan browser evidence delivery
+        id: browser-evidence
+        if: always() && steps.compatibility-tests.outcome != 'skipped'
+        env:
+          JOB_MINUTES: *compatibility-timeout
+          JOB_STARTED_AT: ${{ steps.evidence-clock.outputs.started_at }}
+          JOB_STATUS: ${{ job.status }}
+          TEST_OUTCOME: ${{ steps.compatibility-tests.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          CAPTURE_ARCHIVE: ${{ steps.journey-captures.outputs.archive }}
+          DIAGNOSTIC_NAME: zammad-compatibility-failure-${{ matrix.part }}
+          DIAGNOSTIC_PATHS: |
             output/zammad-compat/*/native-*-failure.json
             output/zammad-compat/*/native-*-failure.png
             output/zammad-compat/*/cleanup-diagnostics.json
-          if-no-files-found: ignore
+        run: python3 -I -B scripts/ci-browser-evidence.py plan
+      - name: Upload browser evidence
+        id: upload-browser-evidence
+        if: always() && steps.browser-evidence.outputs.path != ''
+        timeout-minutes: ${{ fromJSON(steps.browser-evidence.outputs.timeout_minutes) }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.browser-evidence.outputs.name }}
+          path: ${{ steps.browser-evidence.outputs.path }}
+          archive: ${{ steps.browser-evidence.outputs.archive }}
+          if-no-files-found: ${{ steps.browser-evidence.outputs.archive == 'true' && 'warn' || 'error' }}
           retention-days: 7
+      - name: Report browser evidence delivery failure
+        if: >-
+          always() && (steps.upload-browser-evidence.outcome == 'failure' ||
+          steps.upload-browser-evidence.outcome == 'cancelled')
+        env:
+          TEST_OUTCOME: ${{ steps.compatibility-tests.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          EVIDENCE_NAME: ${{ steps.browser-evidence.outputs.name }}
+          UPLOAD_OUTCOME: ${{ steps.upload-browser-evidence.outcome }}
+        run: python3 -I -B scripts/ci-browser-evidence.py report
 
   source-checks:
+    if: ${{ !inputs.browser-only }}
     concurrency:
       group: ${{ format('non-pr-zammad-source-checks-{0}', github.run_id) }}
       queue: max
@@ -125,10 +161,10 @@ jobs:
         run: node --test tests/zammad-sidebar-component-harness.test.mjs
 
   database-upgrade:
-    permissions: {contents: read, packages: read}
+    permissions: {actions: read, contents: read, packages: read}
     name: Zammad compatibility (${{ matrix.part }})
     needs: source-checks
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !inputs.browser-only }}
     strategy:
       matrix:
         part: [upgrade]

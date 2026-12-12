@@ -247,11 +247,13 @@
       "scripts/build-zammad-*.sh",
       "scripts/build-zammad-package.mjs",
       "scripts/check-zammad-rails-load.mjs",
+      "scripts/ci-browser-evidence.py",
       "scripts/ci-selection.*",
       "scripts/compare-typescript.mjs",
       "scripts/dev-install/pull-verify.mjs",
       "scripts/dev-install/templates/dev-deploy.py",
       "scripts/dev-install/templates/pull-agent.py",
+      "scripts/dev-install/test-container-rollback.py",
       "scripts/fetch-zammad-addon.mjs",
       "scripts/filter-source-files.rb",
       "scripts/hosted-ci*",
@@ -283,7 +285,8 @@
       "tests/support/hosted-keycloak-cleanup.mjs",
       "tests/test_pr_format_check.py",
       "tests/test_public_privacy.py",
-      "tests/test_verdict_rerun.py"
+      "tests/test_verdict_rerun.py",
+      "tests/zammad-image-browser-compat.test.mjs"
     ]
   }
 }
