@@ -14,8 +14,12 @@ import sys
 
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
-# Recognize prefixed decisions (including a BOM) but validate the original text.
-VERDICT_CANDIDATE = re.compile(r"[\W_]*verdict\s*:", re.IGNORECASE)
+# Only a leading label can supersede a decision. Recognize list markers,
+# punctuation and formatting here, then validate the unmodified lines below.
+VERDICT_CANDIDATE = re.compile(
+    r"(?:[\W_]|[0-9]+[.)]|\[x\])*verdict(?:\]\([^)]*\)|\]\[[^]]*\])?[\W_]*:",
+    re.IGNORECASE,
+)
 VERDICT = re.compile(rf"VERDICT: (GO|NO_GO) ({SHA.pattern})")
 # Match the whole comment so a Markdown example or a contradictory finding
 # cannot supply the attestation. Accept GitHub's LF and CRLF line endings.
@@ -796,7 +800,11 @@ def receipt_scope(status, repository, creator):
     number, label, head, base, _ = match.groups()
     if label == "NO_GO" or status.get("state") != "success":
         raise ValueError("No successful review-verdict GO")
-    target = f"https://github.com/{repository}/pull/{number}#issuecomment-"
+    # Actions supplies this origin independently of the status and its sender.
+    server = os.environ.get("GITHUB_SERVER_URL", "")
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?", server):
+        raise ValueError("Missing or invalid GitHub server origin")
+    target = f"{server}/{repository}/pull/{number}#issuecomment-"
     comment = re.fullmatch(
         re.escape(target) + r"([1-9][0-9]{0,19})", status.get("target_url") or ""
     )
@@ -879,21 +887,23 @@ def check_pr(repo, number, head, branch, reviewer_ids, patterns):
         return
 
     reviewed, comment_id = reviewed_commit(repo, number, reviewer_ids)
-    if reviewed != head:
-        head_entries = critical_entries(repo, head, critical)
-        reviewed_entries = critical_entries(repo, reviewed, critical)
-        if head_entries != reviewed_entries:
-            raise ValueError(
-                f"PR #{number} has changed critical paths since the GO on {reviewed}"
-            )
     receipt = None
     if signed_reviews():
+        if reviewed != head:
+            raise ValueError("Signed GO must name the live head")
         if branch != "main":
             raise ValueError("Unexpected review-verdict target branch")
         receipt = require_receipt(repo, number, head, live_base, comment_id)
         current = pr_snapshot(f"{repo}/pulls/{number}", number)
         if current[:3] != (head, branch, live_base):
             raise ValueError("PR moved during review-verdict verification")
+    elif reviewed != head:
+        head_entries = critical_entries(repo, head, critical)
+        reviewed_entries = critical_entries(repo, reviewed, critical)
+        if head_entries != reviewed_entries:
+            raise ValueError(
+                f"PR #{number} has changed critical paths since the GO on {reviewed}"
+            )
     print(f"PR #{number} head {head} is covered by the GO on {reviewed}.")
     return receipt
 
