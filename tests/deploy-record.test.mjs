@@ -9,6 +9,14 @@ import { parse } from "yaml";
 
 const workflowFile = new URL("../.github/workflows/deploy.yml", import.meta.url);
 const manifestHelper = new URL("../scripts/release/image-manifest.sh", import.meta.url);
+const deliveryFile = new URL("../DELIVERY.md", import.meta.url);
+
+test("DEV reconciliation holds the agent tick lock through readback and leaves the installer lock available", async () => {
+  const delivery = await readFile(deliveryFile, "utf8");
+  const procedure = delivery.split("### Reconcile the current DEV deployment")[1].split("\n### ")[0];
+  assert.match(procedure, /\$STATE_DIRECTORY\/tick\.lock.*verification.*dispatch.*readback/u);
+  assert.match(procedure, /installer.*`lock_file`.*`verify`/u);
+});
 
 test("deploy records only manifests admitted by the selected environment", async () => {
   const [source, helper] = await Promise.all([
@@ -172,9 +180,12 @@ case "$1 $2" in
           [[ "$*" == *"-f per_page=100"* ]]
         fi
         jq -cs --arg scope "$8" '
-          reverse | map(. + {node_id: ("node-" + (.id | tostring))})
+          reverse | map({environment: "dev", task: "deploy:unattended", sha: "${commit}"} + .
+            + {node_id: ("node-" + (.id | tostring))})
+          | if ($scope | startswith("sha=")) and env.INCOMPLETE_SHA == "yes"
+            then map(select(.id > 42)) else . end
           | if length == 0 then [[]]
-            elif $scope == "environment=dev" then [range(0; length; 100) as $offset | .[$offset:($offset + 100)]]
+            elif $scope == "environment=dev" and env.DEV_CURRENT == "true" then [range(0; length; 100) as $offset | .[$offset:($offset + 100)]]
             else map([.]) end
           | if $scope == "environment=dev" and env.DUPLICATE_DEPLOYMENT_PAGE == "yes" then . + [.[0]] else . end
           | if $scope == "environment=dev" and env.BAD_BATCH == "scope" then .[-1][-1].task = "other" else . end
@@ -480,6 +491,31 @@ esac
             const markCurrent = ({ env: receiptEnv, ...receiptOptions }, extraEnv = {}) => spawnSync(bash, args, {
               ...receiptOptions, env: { ...receiptEnv, DEV_CURRENT: "true", GITHUB_RUN_ATTEMPT: "1", ...extraEnv },
             });
+            await scenario.test("dispatches only the documented projection of a retained DEV record", async () => {
+              const retained = {
+                version: 1, id: `${commit}-17-2`, commit, previousCommit: "b".repeat(40), tree: "c".repeat(40),
+                manifestDigest: digest, ...deployed, observedAt: "2026-01-01T00:00:00Z",
+              };
+              await Promise.all([writeFile(ghCalls, ""), writeFile(deployments, ""), writeFile(firstStatus, "")]);
+              const full = markCurrent(runOptions, { DEV_RECEIPT: JSON.stringify(retained) });
+              assert.ifError(full.error);
+              assert.ok(full.status > 0);
+              assert.match(full.stderr, /invalid dev receipt/u);
+              assert.equal(await readFile(ghCalls, "utf8"), "");
+              const delivery = await readFile(deliveryFile, "utf8");
+              const filter = delivery.match(/jq -c '(\{[a-z, ]+\})' "\$record"/u)?.[1];
+              assert.ok(filter, "missing retained record projection");
+              const projected = spawnSync("jq", ["-c", filter], { ...options, input: JSON.stringify(retained) });
+              assert.ifError(projected.error);
+              assert.equal(projected.status, 0, projected.stderr);
+              assert.deepEqual(JSON.parse(projected.stdout), deployed);
+              const accepted = markCurrent(runOptions, {
+                DEPLOY_REF: retained.commit, DEV_RECEIPT_ID: retained.id, DEV_RECEIPT: projected.stdout.trim(),
+              });
+              assert.ifError(accepted.error);
+              assert.equal(accepted.status, 0, accepted.stderr);
+              assert.deepEqual(JSON.parse(await readFile(deployments, "utf8")).payload, { ...deployed, receipt_id: retained.id });
+            });
             for (const interrupted of [false, true]) {
               const name = interrupted ? "recovers a partially recorded verified cutover" : "keeps one active deployment across verified cutovers";
               await scenario.test(name, async () => {
@@ -550,6 +586,43 @@ esac
                   JSON.stringify({ state: id === 41 || id === 43 ? "success" : "inactive" }))),
               ]);
             };
+            await scenario.test("recovers a statusless target on a later page when a SHA lookup would omit it", async () => {
+              const rows = history.slice(0, -1);
+              rows[0] = { ...rows[0], payload: JSON.stringify(history.at(-1).payload) };
+              await seedHistory(rows);
+              await writeFile(firstStatus, "");
+              const before = await readFile(deployments, "utf8");
+              const current = markCurrent(newerOptions, { INCOMPLETE_SHA: "yes" });
+              assert.ifError(current.error);
+              assert.equal(current.status, 0, current.stderr);
+              const calls = await readFile(ghCalls, "utf8");
+              assert.doesNotMatch(calls, /--method POST .*\/deployments --input/u);
+              assert.equal(await readFile(deployments, "utf8"), before);
+              assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "success");
+              assert.equal(calls.match(/--method GET .*\/deployments /gu)?.length, 1);
+            });
+            for (const result of ["DEPLOYED", "ROLLED_BACK"]) {
+              await scenario.test(`rejects later-page duplicate ${result} outcomes omitted by a SHA lookup`, async () => {
+                const rows = [...history];
+                const duplicate = { ...rows.at(-1).payload, result };
+                rows[0] = { ...rows[0], payload: duplicate };
+                if (result === "ROLLED_BACK") rows[1] = { ...rows[1], payload: JSON.stringify(duplicate) };
+                await seedHistory(rows);
+                const invalid = markCurrent(newerOptions, { INCOMPLETE_SHA: "yes" });
+                assert.ifError(invalid.error);
+                assert.ok(invalid.status > 0, invalid.stderr);
+                assert.match(invalid.stderr, /duplicate stored dev deployment receipt outcome/u);
+                assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+              });
+            }
+            await scenario.test("refuses an exact receipt attached to a different deployment commit", async () => {
+              await seedHistory([{ ...history.at(-1), sha: "b".repeat(40) }]);
+              const invalid = markCurrent(newerOptions);
+              assert.ifError(invalid.error);
+              assert.ok(invalid.status > 0, invalid.stderr);
+              assert.match(invalid.stderr, /invalid stored dev deployment receipt/u);
+              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+            });
             await scenario.test("bounds latest status reads by page and retires a later-page success", async () => {
               await seedHistory(history);
               const current = markCurrent(newerOptions);
