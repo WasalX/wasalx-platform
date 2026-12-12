@@ -580,7 +580,13 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    assert.equal(new Set(adminCaptures).size, 50, `Missing ${locale} administrator captures`);
+    assert.equal(new Set(adminCaptures).size, 54, `Missing ${locale} administrator captures`);
+    // The support requests and team members tables each add one 820 px frame per theme (#1493).
+    for (const frame of ["support-access-narrow", "team-access-members-narrow"]) {
+      for (const theme of ["light", "dark"]) {
+        assert(adminCaptures.includes(`output/playwright/journey-captures/${frame}-tablet-820-${theme}-${locale}.png`));
+      }
+    }
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-light-${locale}.png`));
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-dark-${locale}.png`));
     assert(!adminCaptures.some(path => path.includes("tenant-quick-jump-mobile-390-")));
@@ -3169,11 +3175,13 @@ with ZipFile(sys.argv[1]) as archive:
     const allPaths = journeyCapturePaths(locale);
     assert.deepEqual(viewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
     assert.equal(new Set(allPaths).size, allPaths.length);
-    const platformPaths = ["platform-console", "platform-stale-write", "platform-meta-routing"].flatMap(screen =>
-      viewports.flatMap(viewport => ["light", "dark"].map(theme =>
-        `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
-      )),
-    );
+    const platformPaths = [
+      ...["platform-console", "platform-stale-write", "platform-meta-routing"].flatMap(screen =>
+        viewports.map(viewport => `${screen}-${viewport}`)),
+      "platform-console-narrow-tablet-820",
+    ].flatMap(frame => ["light", "dark"].map(theme =>
+      `output/playwright/journey-captures/${frame}-${theme}-${locale}.png`,
+    ));
     assert(!platformPaths.some(path => allPaths.includes(path)));
     for (const shard of [...viewports, "platform"]) {
       const paths = journeyCapturePaths(locale, shard);
@@ -3206,7 +3214,9 @@ with ZipFile(sys.argv[1]) as archive:
     const adminScreens = ["support-access", "support-access-review", "support-teams",
       "team-access-members", "team-access-invite", "team-access-invite-email-rejected",
       "tenant-group-inbox", "tenant-rules", "tenant-ticket-workflows"];
-    const desktopAdminScreens = [...adminScreens, "tenant-quick-jump"];
+    // Desktop also frames the support requests and team members tables at 820 px (#1493).
+    const desktopAdminFrames = [...adminScreens, "tenant-quick-jump"].map(screen => `${screen}-desktop`)
+      .concat("support-access-narrow-tablet-820", "team-access-members-narrow-tablet-820");
     const role = "tenant_admin";
     const output = join(directory, "admin-outputs");
     for (const [index, project] of [...viewports, null].entries()) {
@@ -3221,9 +3231,9 @@ with ZipFile(sys.argv[1]) as archive:
       const report = browserReportPath(shard, locale, role);
       await mkdir(join(directory, posix.dirname(report)), { recursive: true });
       await writeFile(join(directory, report), JSON.stringify({ shard, locale, role, status: "passed", cases }));
-      const screens = project === "desktop" ? desktopAdminScreens : adminScreens;
-      const paths = project ? ["light", "dark"].flatMap(theme => screens.map(screen =>
-        `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
+      const frames = project === "desktop" ? desktopAdminFrames : adminScreens.map(screen => `${screen}-${project}`);
+      const paths = project ? ["light", "dark"].flatMap(theme => frames.map(frame =>
+        `output/playwright/journey-captures/${frame}-${theme}-${locale}.png`,
       )) : [];
       for (const path of paths) {
         assert(!allPaths.includes(path) && !platformPaths.includes(path));

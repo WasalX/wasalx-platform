@@ -10,6 +10,7 @@ import { computedContrast } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { expectTokenColor, metaSignupJourney } from "./meta-signup.fixture";
 import { captureViewport } from "./viewport-capture";
+import { captureTableAtTablet } from "./tablet-table-capture";
 import { expectNameStartsWithLabel } from "./label-in-name";
 
 type ConnectionFixture = {
@@ -208,6 +209,12 @@ export function registerConnectionListJourneys(
         expect(rows, "Data services actions share one row").toBe(1);
       }
       await capture("connections-list", row, actionRequired);
+      await captureTableAtTablet(page, testInfo, {
+        name: "connections-list",
+        theme,
+        locale,
+        region: page.locator(".connection-table"),
+      });
 
       await row.getByRole("button").click();
       const dialog = page.getByRole("dialog", {
