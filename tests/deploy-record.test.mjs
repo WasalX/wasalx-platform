@@ -223,7 +223,9 @@ case "$1 $2" in
   'api --paginate')
     [[ "$4" =~ ^repos/fixture/deploy-record/deployments/(41|42|43)/statuses$ ]]
     id=$(basename "$(dirname "$4")")
-    if [[ -f "status-$id.json" ]]; then
+    if [[ -v STATUS_PAGES ]]; then
+      printf '%s\n' "$STATUS_PAGES"
+    elif [[ -f "status-$id.json" ]]; then
       jq -cs '[.]' "status-$id.json"
     else
       echo '[[]]'
@@ -358,7 +360,63 @@ esac
           assert.ok(conflict.status > 0, conflict.stderr);
           assert.match(conflict.stderr, /conflicting dev deployment receipt/u);
           assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+          const replayPages = pages => spawnSync(bash, args, {
+            ...runOptions, env: { ...runOptions.env, STATUS_PAGES: typeof pages === "string" ? pages : JSON.stringify(pages) },
+          });
+          const badHistories = healthy ? [
+            ["missing response", ""],
+            ["multiple responses", "[[]]\n[[]]"],
+            ["no pages", []],
+            ["non-array page", [{}]],
+            ["oversized page", [Array(101).fill(originalStatus)]],
+            ["empty later page", [[originalStatus], []]],
+            ["null row", [[null]]],
+            ["scalar row", [["success"]]],
+            ["missing state", [[{}]]],
+            ["unknown state", [[{ state: "other" }]]],
+            ["pending state", [[{ state: "pending" }]]],
+            ["contradictory failure", [[{ state: "failure" }]]],
+            ["invalid description", [[{ state: "success", description: 1 }]]],
+            ["invalid status ID", [[{ id: 0, state: "success" }]]],
+            ["malformed later row", [[originalStatus], [{}]]],
+            ["repeated status ID", [[{ id: 7, ...originalStatus }], [{ id: 7, state: "success" }]]],
+          ] : [
+            ["success on a rollback", [[{ state: "success" }]]],
+            ["conflicting failure outcome", [[{ state: "failure", description: "DEPLOY_FAILED" }]]],
+            ["malformed rollback history", [[originalStatus], [{}]]],
+          ];
+          for (const [label, pages] of badHistories) {
+            await scenario.test(`rejects ambiguous status history before writing: ${label}`, async () => {
+              await Promise.all([writeFile(ghCalls, ""), writeFile(summary, "")]);
+              const invalid = replayPages(pages);
+              assert.ifError(invalid.error);
+              const calls = await readFile(ghCalls, "utf8");
+              assert.match(calls, /deployments\/41\/statuses/u);
+              assert.doesNotMatch(calls, /--method POST/u);
+              assert.ok(invalid.status > 0, invalid.stderr);
+              assert.match(invalid.stderr, /invalid DEV deployment status history/u);
+              assert.equal(await readFile(summary, "utf8"), "");
+            });
+          }
+          await scenario.test(`completes a genuinely statusless ${receipt.result} receipt exactly once`, async () => {
+            await Promise.all([writeFile(ghCalls, ""), writeFile(firstStatus, "")]);
+            for (let index = 0; index < 2; index++) {
+              const attempt = spawnSync(bash, args, runOptions);
+              assert.ifError(attempt.error);
+              assert.equal(attempt.status, 0, attempt.stderr);
+            }
+            const calls = await readFile(ghCalls, "utf8");
+            assert.deepEqual(calls.match(/--method POST .+/gu), ["--method POST repos/fixture/deploy-record/deployments/41/statuses --input -"]);
+            assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
+          });
           if (healthy) {
+            await scenario.test("replays valid status pages across verified cutovers without writing", async () => {
+              await writeFile(ghCalls, "");
+              const attempt = replayPages([[{ state: "inactive", id: 8 }], [{ state: "success", id: 7 }]]);
+              assert.ifError(attempt.error);
+              assert.equal(attempt.status, 0, attempt.stderr);
+              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+            });
             const invalidPayloads = [
               ["missing outcome", { result: undefined }, /invalid stored dev deployment receipt outcome/u],
               ["unknown outcome", { result: "UNRECOGNIZED" }, /invalid stored dev deployment receipt outcome/u],
@@ -586,6 +644,46 @@ esac
                   JSON.stringify({ state: id === 41 || id === 43 ? "success" : "inactive" }))),
               ]);
             };
+            for (const current of [false, true]) {
+              for (const exact of [false, true]) {
+                const action = current ? "reconciliation" : "ordinary recording";
+                const context = exact ? "alongside an exact match" : "without an exact match";
+                const target = history.at(-1).payload;
+                for (const [field, change] of [["receipt ID", { receipt_id: original.payload.receipt_id }], ["attempt", { attempt: 2 }]]) {
+                  await scenario.test(`${action} rejects a later-page mismatched ${field} ${context}`, async () => {
+                    // The first stored row is on the last page in reverse chronological order.
+                    const rows = history.slice(0, current ? 101 : 2);
+                    const mismatch = { ...target, ...change, result: exact ? "ROLLED_BACK" : "DEPLOYED" };
+                    rows[0] = { ...rows[0], payload: exact ? JSON.stringify(mismatch) : mismatch };
+                    if (exact) rows[1] = { ...rows[1], payload: target };
+                    await seedHistory(rows);
+                    const invalid = current ? markCurrent(newerOptions) : spawnSync(bash, args, newerOptions);
+                    assert.ifError(invalid.error);
+                    assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+                    assert.ok(invalid.status > 0, invalid.stderr);
+                    assert.match(invalid.stderr, /invalid stored dev deployment receipt/u);
+                  });
+                }
+              }
+            }
+            for (const description of [undefined, null, "Verified cutover"]) {
+              await scenario.test(`ordinary replay preserves reconciled success with description ${description}`, async () => {
+                await seedHistory([{ ...history.at(-1), id: 41 }]);
+                const success = JSON.stringify({ state: "success", description });
+                await writeFile(firstStatus, success);
+                const current = markCurrent(newerOptions);
+                assert.ifError(current.error);
+                assert.equal(current.status, 0, current.stderr);
+                const ordinary = spawnSync(bash, args, newerOptions);
+                assert.ifError(ordinary.error);
+                assert.equal(ordinary.status, 0, ordinary.stderr);
+                const calls = await readFile(ghCalls, "utf8");
+                assert.match(calls, /api graphql/u);
+                assert.match(calls, /deployments\/41\/statuses/u);
+                assert.doesNotMatch(calls, /--method POST/u);
+                assert.equal(await readFile(firstStatus, "utf8"), success);
+              });
+            }
             await scenario.test("recovers a statusless target on a later page when a SHA lookup would omit it", async () => {
               const rows = history.slice(0, -1);
               rows[0] = { ...rows[0], payload: JSON.stringify(history.at(-1).payload) };
