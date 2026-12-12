@@ -386,15 +386,18 @@ download_main_image_manifest() {
 
 download_nightly_image_manifest() {
   local base=$1 directory=$2 mode=${3:-exact} candidates commit committed_at run jobs artifacts tree catalog complete reason summary
-  local now cutoff examined=0
-  local -r max_age_hours=24 max_commits=50
+  local now tip_committed_at cutoff examined=0
+  local -r max_lag_hours=24 max_commits=50
   local manifest="$directory/images-manifest.json"
   if [[ "$mode" == latest ]]; then
     now=$(date -u +%s) || return
-    cutoff=$((now - max_age_hours * 60 * 60))
     # Take one shallow snapshot of main and bound the first-parent walk independently.
     git fetch --no-tags --depth="$max_commits" origin refs/heads/main >&2 || return
     candidates=$(git log --first-parent --max-count="$max_commits" --format='%H %ct' FETCH_HEAD) || return
+    read -r _ tip_committed_at <<< "$candidates" || return
+    # Bound how far qualification can fall behind main, including on days without pushes.
+    if (( tip_committed_at > now )); then tip_committed_at=$now; fi
+    cutoff=$((tip_committed_at - max_lag_hours * 60 * 60))
   else
     require_main_ancestor "$base" >&2 || return
     candidates=$base
@@ -465,7 +468,7 @@ download_nightly_image_manifest() {
   done <<< "$candidates"
 
   if [[ "$mode" == latest ]]; then
-    summary="BLOCKED: No complete green main publication from the last $max_age_hours hours (searched up to $max_commits first-parent main commits)."
+    summary="BLOCKED: No complete green publication within $max_lag_hours hours of the main tip (searched up to $max_commits first-parent main commits)."
   else
     summary="BLOCKED: Exact main publication for $base is unavailable ($reason)."
   fi

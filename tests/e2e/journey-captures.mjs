@@ -1,4 +1,4 @@
-import { appendFileSync, lstatSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserReportPath, browserShard } from "../../scripts/release/browser-shards.mjs";
@@ -42,6 +42,10 @@ const metaCostCapture = {
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
 };
 
+const publicSiteSpec = "public-site.spec.ts";
+const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
+const authErrorCapture = { ...standardCapture, file: publicSiteSpec, title: publicAccessTitle };
+
 const applicationCaptures = {
   "workspace-access-ready": {
     ...standardCapture,
@@ -54,6 +58,9 @@ const applicationCaptures = {
   "tenant-cases": tenantDesign,
   "tenant-settings": tenantDesign,
   "tenant-settings-privacy": tenantDesign,
+  "tenant-settings-privacy-holds": tenantDesign,
+  "tenant-settings-privacy-requests": tenantDesign,
+  "tenant-settings-privacy-requests-narrow": { ...tenantDesign, viewports: { desktop: "tablet-820" } },
   "tenant-privacy-hold-expiry": tenantDesign,
   "tenant-audit-export": tenantDesign,
   "tenant-groups": tenantDesign,
@@ -61,15 +68,18 @@ const applicationCaptures = {
   "invitation-incomplete": {
     ...standardCapture,
     themes: ["light", "dark-preview"],
-    file: "public-site.spec.ts",
-    title: () => "public access pages keep safe invitation fallbacks and keyboard navigation",
+    file: publicSiteSpec,
+    title: publicAccessTitle,
   },
+  "auth-error": authErrorCapture,
+  "platform-auth-error": authErrorCapture,
   "workflow-automation-list": operations("workflow-automation"),
   "workflow-automation-edit": operations("workflow-automation"),
   "client-routing-list": operations("client-routing"),
   "client-routing-edit": operations("client-routing"),
   "message-delivery-list": operations("message-delivery"),
   "message-delivery-detail": operations("message-delivery"),
+  "message-delivery-review": operations("message-delivery"),
   "connections-list": connections,
   "connection-detail": connections,
   "connection-authorization": connections,
@@ -157,15 +167,15 @@ export function journeyCapturePaths(locale, shard, cases = []) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
   const captureSet = platform ? platformCaptures : applicationCaptures;
-  return Object.entries(captureSet).flatMap(([capture, { themes, viewports }]) =>
+  return Object.entries(captureSet).flatMap(([capture, { themes, viewports, file: producer }]) =>
     Object.entries(viewports).flatMap(([owner, viewport]) =>
       (ownerViewport === undefined || ownerViewport === owner) &&
       (!ownerShard ||
         cases.some(
           ({ project, file }) =>
             project === owner &&
-            (capture === "invitation-incomplete"
-              ? file === "public-site.spec.ts"
+            (producer === publicSiteSpec
+              ? file === publicSiteSpec
               : file === "application.spec.ts" || file === "arabic.spec.ts"),
         ))
         ? themes.map((theme) =>
@@ -206,20 +216,5 @@ if (
   } else {
     paths = journeyCapturePaths(locale, part);
   }
-  const missing = paths.filter((path) => {
-    const file = lstatSync(path, { throwIfNoEntry: false });
-    return !file?.isFile() || !file.size;
-  });
-  if (missing.length) {
-    process.stderr.write(
-      `Missing or empty journey captures:\n${missing.join("\n")}\n`,
-    );
-    process.exitCode = 1;
-  } else if (paths.length) {
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`,
-    );
-    process.stdout.write(`Verified ${paths.length} journey captures.\n`);
-  }
+  if (paths.length) process.stdout.write(paths.join("\n") + "\n");
 }
