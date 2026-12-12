@@ -243,6 +243,33 @@ test("CI dispatch uses a single entry point without a ref probe", async () => {
   assert(!Object.hasOwn(on, "workflow_call"));
 });
 
+test("A third dispatch preserves the active run and pending full qualification", async () => {
+  const { concurrency } = parse(await read(".github/workflows/ci.yml"));
+  const format = concurrency.group.match(/workflow_dispatch' && format\('([^']+)', github\.ref\)/u)?.[1];
+  assert.equal(format, "ci-dispatch-{0}");
+  assert.equal(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+  // GitHub folds group names and replaces the pending run in a single-slot queue.
+  const group = request => format.replace("{0}", "refs/heads/" + request.ref).toLowerCase();
+  const queue = concurrency.queue ?? "single";
+  const mode = queue.match(/workflow_dispatch' && '(max|single)'/u)?.[1] ?? queue;
+  const pendingSlots = mode === "max" ? 100 : 1;
+  const retained = [];
+  const expected = [];
+  for (const [ref, arrivingRef, maintenance] of [
+    ["main", "main", true], ["main", "main", false], ["main", "Main", true],
+    ["main", "Main", false], ["Main", "main", true], ["Main", "main", false],
+    ["topic/QA", "topic/qa", false], ["topic/qa", "topic/QA", true],
+  ]) {
+    const active = { ref, revision: 1, maintenance_only: false };
+    const full = { ref, revision: 2, maintenance_only: false };
+    const third = { ref: arrivingRef, revision: 3, maintenance_only: maintenance };
+    const waiting = [full, third].filter(request => group(request) === group(active));
+    retained.push([active, ...waiting.slice(-pendingSlots)]);
+    expected.push([active, full, third]);
+  }
+  assert.deepEqual(retained, expected, "A later dispatch must not evict a pending full qualification");
+});
+
 test("GitHub Actions workflow display names are unique", async () => {
   const directory = ".github/workflows";
   const names = new Map();
@@ -292,6 +319,7 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
           + "github.event_name == 'pull_request' && format('wasalx-run-ci-pr-{0}', github.event.pull_request.number) || "
           + "format('wasalx-run-ci-run-{0}', github.run_id) }}",
         "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+        queue: "${{ github.event_name == 'workflow_dispatch' && 'max' || 'single' }}",
       }, "Dispatches must queue by ref with cancellation limited to PR runs");
       continue;
     }
