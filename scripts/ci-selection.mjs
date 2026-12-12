@@ -239,17 +239,11 @@ function dependencyGraph(tracked, cwd) {
       const scripts = tracked.has("package.json")
         ? JSON.parse(read("package.json")).scripts
         : {};
-      contents = [
-        ...contents.matchAll(
-          /^([ ]+)(?:- )?run: +([^\r\n]+)(?:\r?\n((?:\1 +[^\r\n]+\r?\n)*))?/gmu,
-        ),
-      ]
-        .map(([, , command, block]) => {
-          const script = /^pnpm run ([\w:-]+)(?:\s|$)/u.exec(command)?.[1];
-          if (script) return scripts?.[script] ?? command;
-          return /^[|>]/u.test(command) ? block : command;
-        })
-        .join("\n");
+      // Keep file inputs in env and with alongside the commands they configure.
+      for (const [, name] of contents.matchAll(
+        /^ +(?:- )?run: +pnpm run ([\w:-]+)(?=\s|$)/gmu,
+      ))
+        if (scripts?.[name]) contents += "\n" + scripts[name];
     }
     const tokens = new Set(contents.match(/[@.\w/\-[\]*${}]+/gu));
     const testDir = browserDirectories.get(file);
@@ -385,12 +379,13 @@ function dependencyGraph(tracked, cwd) {
       for (const token of tokens)
         if (token.endsWith("-browser.mjs")) imports.add(token);
     }
-    // The native compatibility harness loads these scripts before executing them in Rails.
-    if (tests.has(file) && contents.includes("...railsIntegrationRunner")) {
-      for (const [, reference] of contents.matchAll(
-        /\breadFile\(join\(process\.cwd\(\), ["'](tests\/[^"']+\.rb)["']/gu,
-      ))
-        imports.add(reference);
+    // Joined fixture paths can name other tests, including Rails scenarios.
+    for (const [, parts] of contents.matchAll(
+      /\bjoin\(\s*process\.cwd\(\)((?:\s*,\s*["'][^"']+["'])+)\s*,?\s*\)/gu,
+    )) {
+      const segments = [...parts.matchAll(/["']([^"']+)["']/gu)];
+      const path = posix.join(...segments.map((match) => match[1]));
+      if (tracked.has(path)) edges.add(path);
     }
     for (const token of tokens) {
       if (nonFileToken.test(token) || !/\w/u.test(token)) continue;
@@ -425,7 +420,8 @@ function dependencyGraph(tracked, cwd) {
           for (const extension of moduleExtensions) {
             const target = candidate + extension;
             if (!tracked.has(target)) continue;
-            if (!tests.has(target) || imports.has(token)) edges.add(target);
+            if (workflow || action || !tests.has(target) || imports.has(token))
+              edges.add(target);
             if (tests.has(target) && commands.has(token))
               entryInputs.add(target);
           }

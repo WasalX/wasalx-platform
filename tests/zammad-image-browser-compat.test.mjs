@@ -87,15 +87,6 @@ function composeArgs(directory, project, args) {
   return ["compose", "--project-directory", directory, "--project-name", project, "--file", join(directory, "compose.yaml"), ...args];
 }
 
-function docker(directory, project, ...args) {
-  return execFileSync("docker", composeArgs(directory, project, args), {
-    encoding: "utf8",
-    env: { ...process.env, WASALX_ZAMMAD_TEST_IMAGE: image },
-    timeout: 120_000, killSignal: "SIGKILL",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
-}
-
 async function runCompose(directory, project, args, timeout) {
   const { stdout } = await runDocker(composeArgs(directory, project, args), timeout);
   return stdout.trim();
@@ -926,7 +917,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const installPackage = (step, ...args) => runRuntimeStep(step, 120_000, ...args, "wasalx-package-install");
 
     await mkdir(evidenceDirectory, { recursive: true });
-    const composeConfiguration = JSON.parse(docker(directory, project, "config", "--format", "json"));
+    const composeConfiguration = JSON.parse(await runCompose(directory, project, ["config", "--format", "json"], 120_000));
     const predecessorEnvironment = composeConfiguration.services["zammad-base-predecessor"].environment;
     assert.ok(predecessorEnvironment.POSTGRESQL_USER);
     assert.equal(predecessorEnvironment.PGUSER, predecessorEnvironment.POSTGRESQL_USER,
@@ -3116,8 +3107,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     if (captureManifest) await writeFile(captureManifest, capturePaths.join("\n") + "\n");
     state.liveMessages = [];
     await setNativeLocale(agentEmail, "en-us");
-    const containerIds = docker(directory, project, "ps", "--all", "--quiet").split(/\s+/u).filter(Boolean);
-    const containers = JSON.parse(execFileSync("docker", ["inspect", ...containerIds], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" }));
+    // Keep signal handlers responsive until the owned Chromium container is removed.
+    const containerIds = (await runCompose(directory, project, ["ps", "--all", "--quiet"], 120_000)).split(/\s+/u).filter(Boolean);
+    const containers = JSON.parse((await runDocker(["inspect", ...containerIds], 20_000)).stdout);
     const actualCaps = containers.map(container => {
       const service = container.Config.Labels["com.docker.compose.service"];
       const cap = resourceCaps[service] ?? finiteCap;
