@@ -3119,6 +3119,12 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const noGo = verdict("VERDICT: NO_GO " + reviewed);
   const file = (sha, mode = "100644") => ({ path: filename, type: "blob", mode, sha });
   const tree = (sha, entries) => ({ sha, tree: entries, truncated: false });
+  const blobEndpoint = sha => origin + "/git/blobs/" + sha;
+  const gitBlob = source => {
+    const bytes = Buffer.from(source);
+    const sha = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+    return { sha, encoding: "base64", content: bytes.toString("base64") };
+  };
   const queuedCommit = (sha, treeSha, parent = base) => ({ sha, tree: { sha: treeSha }, parents: [{ sha: parent }] });
   const candidateEndpoint = origin + "/git/commits/" + candidate;
 
@@ -3203,7 +3209,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
   const skipTest = "self.skipTest('Native Node required')";
-  const pythonChange = (changes, tail = [], blobResponse = {}) => {
+  const pythonChange = (changes, tail = [], { source: blobSource, ...blobResponse } = {}) => {
     const lines = ["     pass", ...changes];
     const hunk = testHunk(lines, pythonTest);
     const oldCount = lines.length - hunk.additions;
@@ -3214,14 +3220,13 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ...tail,
       "",
     ].join("\n");
+    const headBlob = gitBlob(blobSource ?? source);
     return {
       files: [{
-        ...hunk, sha: blob, patch: ["@@ -2," + oldCount + " +2," + newCount + " @@", ...lines].join("\n"),
+        ...hunk, sha: headBlob.sha, patch: ["@@ -2," + oldCount + " +2," + newCount + " @@", ...lines].join("\n"),
       }],
       override: {
-        [origin + "/git/blobs/" + blob]: {
-          sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64"), ...blobResponse,
-        },
+        [blobEndpoint(headBlob.sha)]: { ...headBlob, ...blobResponse },
       },
     };
   };
@@ -3369,7 +3374,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }],
     ...[
       ["Python patch does not match the head blob", pythonChange(["+    result = run()"], [], {
-        content: Buffer.from("def test_fixture(self):\n    pass\n    result = other()\n").toString("base64"),
+        source: "def test_fixture(self):\n    pass\n    result = other()\n",
       })],
       ["Python blob has an unexpected encoding", pythonChange(["+    result = run()"], [], { encoding: "utf-8" })],
       ["Python head blob does not parse", pythonChange(["+    result = ("])],
@@ -3541,37 +3546,48 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }));
   }
 
+  const manifestBlob = lines => gitBlob(lines.join("\n") + "\n");
   const manifestChange = (
     beforeLines,
     afterLines,
-    { filename = "package.json", blobResponse = {}, fileOverride = {} } = {},
+    { filename = "package.json", beforeBlobResponse = {}, blobResponse = {}, fileOverride = {} } = {},
   ) => {
+    const mergeBase = "3".repeat(40);
+    const mergeBaseTree = "4".repeat(40);
     const hunkLines = [...beforeLines.map(line => "-" + line), ...afterLines.map(line => "+" + line)];
-    const source = afterLines.join("\n") + "\n";
+    const beforeBlob = manifestBlob(beforeLines);
+    const headBlob = manifestBlob(afterLines);
     return {
       files: [{
         filename,
         status: "modified",
-        sha: blob,
+        sha: headBlob.sha,
         additions: afterLines.length,
         deletions: beforeLines.length,
         patch: [`@@ -1,${beforeLines.length} +1,${afterLines.length} @@`, ...hunkLines].join("\n"),
         ...fileOverride,
       }],
+      current: [{ ...file(headBlob.sha), path: filename }],
       override: {
-        [origin + "/git/blobs/" + blob]: {
-          sha: blob, encoding: "base64", content: Buffer.from(source).toString("base64"), ...blobResponse,
-        },
+        [origin + "/compare/" + base + "..." + head + "?per_page=1"]: { merge_base_commit: { sha: mergeBase } },
+        [origin + "/git/commits/" + mergeBase]: { sha: mergeBase, tree: { sha: mergeBaseTree } },
+        [origin + "/git/trees/" + mergeBaseTree + "?recursive=1"]: tree(mergeBaseTree, [
+          { ...file(beforeBlob.sha), path: filename },
+        ]),
+        [blobEndpoint(beforeBlob.sha)]: { ...beforeBlob, ...beforeBlobResponse },
+        [blobEndpoint(headBlob.sha)]: { ...headBlob, ...blobResponse },
       },
     };
   };
   const baseManifest = {
     name: "fixture",
+    description: "Café fixture",
     private: true,
     packageManager: "pnpm@11.21.0",
     engines: { node: ">=22.23.4" },
     exports: { ".": { import: "./dist/index.mjs", default: "./dist/index.cjs" } },
     scripts: { lint: "eslint .", test: "node --test" },
+    config: { offset: 0 },
     dependencies: { react: "19.3.1" },
     devDependencies: { eslint: "9.39.4" },
     prettier: { endOfLine: "auto", semi: false, tabWidth: 2 },
@@ -3587,11 +3603,18 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const manifestLines = value => JSON.stringify(value, null, 2).split("\n");
   const baseManifestLines = manifestLines(baseManifest);
   const serviceManifestLines = manifestLines(serviceManifest);
+  const crlfConfigLines = baseManifestLines.map(line =>
+    line === '  "config": {' ? line + "\r" : line);
+  const bumpReact = lines => lines.map(line => line.replace('"react": "19.3.1"', '"react": "19.3.2"'));
+  const dependencyBumpLines = bumpReact(baseManifestLines);
+  const dependencyBlob = manifestBlob(dependencyBumpLines);
+  const crlfRemoval = manifestChange(crlfConfigLines, bumpReact(baseManifestLines));
+  const [crlfRemovalFile] = crlfRemoval.files;
+  const normalizedRemovalPatch = crlfRemovalFile.patch.replaceAll("\r\n", "\n");
 
   for (const [name, input] of [
-    ["dependencies bump", manifestChange(baseManifestLines, manifestLines({
-      ...baseManifest, dependencies: { react: "19.3.2" },
-    }))],
+    ["dependencies bump", manifestChange(baseManifestLines, dependencyBumpLines)],
+    ["dependencies bump with unchanged CRLF in a config value", manifestChange(crlfConfigLines, bumpReact(crlfConfigLines))],
     ["devDependencies bump", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest, devDependencies: { eslint: "9.39.5" },
     }))],
@@ -3614,14 +3637,34 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }
   }
 
-  const scriptEdit = manifestChange(baseManifestLines, manifestLines({
+  const scriptEditLines = manifestLines({
     ...baseManifest,
     scripts: { ...baseManifest.scripts, lint: "true" },
-  }));
+  });
+  const scriptEdit = manifestChange(baseManifestLines, scriptEditLines);
   const serviceScriptEdit = manifestChange(serviceManifestLines, manifestLines({
     ...serviceManifest,
     scripts: { ...serviceManifest.scripts, build: "true" },
   }), { filename: serviceManifestPath });
+  for (const [name, input, expected] of [
+    ["mismatched head blob content", manifestChange(baseManifestLines, scriptEditLines, {
+      blobResponse: { content: dependencyBlob.content },
+    }), /Git blob contents did not match/u],
+    ["mismatched merge-base blob content", manifestChange(scriptEditLines, dependencyBumpLines, {
+      beforeBlobResponse: { content: manifestBlob(baseManifestLines).content },
+    }), /Git blob contents did not match/u],
+    ["changed-file blob disagrees with the head tree", {
+      ...scriptEdit,
+      files: [{ ...scriptEdit.files[0], sha: dependencyBlob.sha }],
+      override: { ...scriptEdit.override, [blobEndpoint(dependencyBlob.sha)]: dependencyBlob },
+    }, /PR file blob does not match the head tree/u],
+  ]) {
+    for (const queue of [false, true]) {
+      await t.test(`package.json ${name} blocks admission${queue ? " in queue" : " on PR"}`, () => run({
+        ...input, queue, comments: [], expected,
+      }));
+    }
+  }
   for (const [name, input] of [
     ["scripts change", scriptEdit],
     ["workspace service scripts.build change", serviceScriptEdit],
@@ -3642,6 +3685,28 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["nested int 2 to float 2.0", manifestChange(
       baseManifestLines,
       baseManifestLines.map(line => line.replace('"tabWidth": 2', '"tabWidth": 2.0')),
+    )],
+    ["nested zero to negative zero", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"offset": 0', '"offset": -0')),
+    )],
+    ["escaped config key", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"config":', String.raw`"co\u006efig":`)),
+    )],
+    ["LF to CRLF inside a config value", manifestChange(baseManifestLines, crlfConfigLines)],
+    ["CRLF to LF inside a config value with a dependency bump", crlfRemoval],
+    ["CRLF removal hidden by a normalized patch with a dependency bump", {
+      ...crlfRemoval,
+      files: [{ ...crlfRemovalFile, patch: normalizedRemovalPatch }],
+    }],
+    ["bare CR inside a config value", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('"offset": 0', '"offset":\r0')),
+    )],
+    ["tab indentation inside a config value", manifestChange(
+      baseManifestLines,
+      baseManifestLines.map(line => line.replace('    "offset":', '\t"offset":')),
     )],
     ["reordered exports keys", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest,
@@ -3683,9 +3748,6 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       "}",
     ])],
     ["malformed JSON", manifestChange(baseManifestLines, ["{ invalid"])],
-    ["mismatched head blob", manifestChange(baseManifestLines, manifestLines({
-      ...baseManifest, dependencies: { react: "19.3.2" },
-    }), { blobResponse: { content: Buffer.from('{"scripts":{"lint":"true"}}\n').toString("base64") } })],
     ["unexpected blob encoding", manifestChange(baseManifestLines, manifestLines({
       ...baseManifest, dependencies: { react: "19.3.2" },
     }), { blobResponse: { encoding: "utf-8" } })],
@@ -3708,16 +3770,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     await run({
       ...scriptEdit,
       comments: [[priorGo]],
-      current: [{ ...file(blob), path: "package.json" }],
-      earlier: [{ ...file(otherBlob), path: "package.json" }],
+      earlier: [{ ...file(manifestBlob(baseManifestLines).sha), path: "package.json" }],
       expected: stale,
     });
     await run(serviceScriptEdit);
     await run({
       ...serviceScriptEdit,
       comments: [[priorGo]],
-      current: [{ ...file(blob), path: serviceManifestPath }],
-      earlier: [{ ...file(otherBlob), path: serviceManifestPath }],
+      earlier: [{ ...file(manifestBlob(serviceManifestLines).sha), path: serviceManifestPath }],
       expected: stale,
     });
   });
