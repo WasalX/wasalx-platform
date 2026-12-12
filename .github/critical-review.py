@@ -314,18 +314,15 @@ def test_review_paths(files, repo, support_patterns):
     for file in files:
         path, status = file["filename"], file["status"]
         old = file.get("previous_filename", path)
-        support = is_test_support_path(path, support_patterns)
-        old_support = old != path and is_test_support_path(old, support_patterns)
-        if status == "renamed" and TEST_FILE.search(old) and not old_support:
+        support = is_test_support_path(path, support_patterns) or (
+            old != path and is_test_support_path(old, support_patterns)
+        )
+        if support or (status == "renamed" and TEST_FILE.search(old)):
             paths.update({old, path})
             # A rename out of runnable tests can lose even unchanged lines.
-            if support or not TEST_FILE.search(path):
+            if status == "renamed" and (support or not TEST_FILE.search(path)):
                 unknown_losses = True
-        if support or old_support:
-            # Runner inputs and shared support cannot replace checks in runnable tests.
-            paths.update({old, path})
-            continue
-        if not TEST_FILE.search(path):
+        if not support and not TEST_FILE.search(path):
             continue
         patch = patch_lines(file) if file.get("patch") and status != "changed" else None
         if patch is None:
@@ -341,6 +338,14 @@ def test_review_paths(files, repo, support_patterns):
             paths.add(path)
             total_losses.update(before)
             continue
+        # A launcher can also run tests. Count outgoing checks from every file,
+        # but only ordinary tests can supply replacements for another file.
+        after = declarations(added) + assertions(added)
+        losses[path] = before - after
+        total_losses.update(losses[path])
+        if support:
+            continue
+        replacements.update(after - before)
         if any(
             weakened_hunk(hunk, path.startswith("tests/e2e/"), old_tests)
             for _, hunk in hunks
@@ -348,11 +353,6 @@ def test_review_paths(files, repo, support_patterns):
             paths.add(path)
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
-        # Match local edits first so reformatting cannot cover a loss elsewhere.
-        after = declarations(added) + assertions(added)
-        losses[path] = before - after
-        total_losses.update(losses[path])
-        replacements.update(after - before)
 
     # An unobserved loss could consume any replacement. Bind every possible source.
     missing = total_losses if unknown_losses else total_losses - replacements
@@ -653,8 +653,8 @@ def package_manifest_review_paths(files, repo, base, head):
         # Read the original blobs so patch formatting cannot change the manifest bytes.
         comparison = github(f"{repo}/compare/{base}...{head}?per_page=1")
         merge_base = commit_sha(comparison["merge_base_commit"]["sha"])
-        previous = critical_entries(repo, merge_base, modified)
-        current = critical_entries(repo, head, modified)
+        previous = tree_entries(repo, merge_base, modified)
+        current = tree_entries(repo, head, modified)
         paths.update(
             path
             for path, file in modified.items()
@@ -776,19 +776,59 @@ def reviewed_commit(repo, number, reviewer_ids):
     raise ValueError(f"PR #{number} needs a VERDICT: GO from a configured reviewer")
 
 
-def critical_entries(repo, commit, paths):
+def tree_entries(repo, commit, paths=None):
     revision = github(f"{repo}/git/commits/{commit}")
     if revision["sha"] != commit:
         raise ValueError(f"Could not identify commit {commit}")
     tree = commit_sha(revision["tree"]["sha"])
     response = github(f"{repo}/git/trees/{tree}?recursive=1")
-    if response["sha"] != tree or response["truncated"] is not False:
+    if (
+        response["sha"] != tree
+        or response["truncated"] is not False
+        or not isinstance(response["tree"], list)
+    ):
         raise ValueError(f"Could not read the complete tree at {commit}")
     return {
         item["path"]: (item["mode"], commit_sha(item["sha"]))
         for item in response["tree"]
-        if item["type"] != "tree" and item["path"] in paths
+        if item["type"] != "tree" and (paths is None or item["path"] in paths)
     }
+
+
+def review_changed(repo, reviewed, head, critical, support_patterns):
+    # A replacement may have vanished or reverted to base, leaving no PR patch.
+    # Recursive trees also avoid the compare API's 300-file limit.
+    previous = tree_entries(repo, reviewed)
+    current = tree_entries(repo, head)
+    changed = {
+        path
+        for path in previous.keys() | current.keys()
+        if previous.get(path) != current.get(path)
+    }
+    if changed & critical or any(
+        is_test_support_path(path, support_patterns) for path in changed
+    ):
+        return True
+
+    tests = {path for path in changed if TEST_FILE.search(path)}
+    if tests.isdisjoint(previous):
+        return False
+
+    # Only changed ordinary tests remain. Compare totals so a second move can
+    # preserve a check, but a single copy cannot satisfy two reviewed copies.
+    def checks(entries):
+        total = Counter()
+        for path in sorted(tests & entries.keys()):
+            mode, sha = entries[path]
+            source = blob_text(repo, sha) if mode in {"100644", "100755"} else None
+            if source is None:
+                raise ValueError(f"Could not read test contents for {path}")
+            lines = source.splitlines()
+            total.update(declarations(lines))
+            total.update(assertions(lines))
+        return total
+
+    return bool(checks(previous) - checks(current))
 
 
 def check(event_name, event, repository, ref, candidate, base):
@@ -822,13 +862,12 @@ def check(event_name, event, repository, ref, candidate, base):
         return
 
     reviewed = reviewed_commit(repo, number, reviewer_ids)
-    if reviewed != head:
-        head_entries = critical_entries(repo, head, critical)
-        reviewed_entries = critical_entries(repo, reviewed, critical)
-        if head_entries != reviewed_entries:
-            raise ValueError(
-                f"PR #{number} has changed critical paths since the GO on {reviewed}"
-            )
+    if reviewed != head and review_changed(
+        repo, reviewed, head, critical, support_patterns
+    ):
+        raise ValueError(
+            f"PR #{number} has changed critical paths since the GO on {reviewed}"
+        )
     print(f"PR #{number} head {head} is covered by the GO on {reviewed}.")
 
 
