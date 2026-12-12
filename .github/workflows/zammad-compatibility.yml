@@ -16,8 +16,8 @@ env:
   PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
 
 concurrency:
-  group: wasalx-run-zammad-compatibility-run-${{ github.run_id }}
-  cancel-in-progress: false
+  group: wasalx-run-zammad-compatibility-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   compatibility:
@@ -60,6 +60,8 @@ jobs:
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+          # The add-on harness needs this Node version, and no job saves a service build under it.
+          force-build: 'true'
       - &fetch-addon
         name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
