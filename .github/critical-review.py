@@ -3,6 +3,7 @@
 import ast
 import base64
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -451,12 +452,21 @@ def python_skip_markers(source):
 
 def blob_text(repo, sha):
     blob = github(f"{repo}/git/blobs/{sha}")
-    if blob["sha"] != sha or blob["encoding"] != "base64":
+    if blob["sha"] != sha:
+        raise ValueError(f"Git blob response did not match {sha}")
+    if blob["encoding"] != "base64":
         return None
     try:
         content = base64.b64decode("".join(blob["content"].split()), validate=True)
-        return content.decode("utf-8")
     except ValueError:
+        return None
+    digest = hashlib.sha1(f"blob {len(content)}\0".encode("ascii"))
+    digest.update(content)
+    if digest.hexdigest() != sha:
+        raise ValueError(f"Git blob contents did not match {sha}")
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
         return None
 
 
@@ -568,11 +578,19 @@ def is_package_manifest(path):
     return path == PACKAGE_MANIFEST or path.endswith(f"/{PACKAGE_MANIFEST}")
 
 
-def package_manifest_requires_review(repo, file, previous):
-    if previous is None or previous[0] not in {"100644", "100755"}:
+def package_manifest_requires_review(repo, file, previous, current):
+    if previous is None or current is None:
         return True
-    before_text = blob_text(repo, previous[1])
-    after_text = blob_text(repo, commit_sha(file["sha"]))
+    previous_mode, previous_sha = previous
+    current_mode, current_sha = current
+    if file["sha"] != current_sha:
+        raise ValueError(
+            f"PR file blob does not match the head tree for {file['filename']}"
+        )
+    if previous_mode not in {"100644", "100755"} or previous_mode != current_mode:
+        return True
+    before_text = blob_text(repo, previous_sha)
+    after_text = blob_text(repo, current_sha)
     if before_text is None or after_text is None:
         return True
     try:
@@ -611,10 +629,13 @@ def package_manifest_review_paths(files, repo, base, head):
         comparison = github(f"{repo}/compare/{base}...{head}?per_page=1")
         merge_base = commit_sha(comparison["merge_base_commit"]["sha"])
         previous = critical_entries(repo, merge_base, modified)
+        current = critical_entries(repo, head, modified)
         paths.update(
             path
             for path, file in modified.items()
-            if package_manifest_requires_review(repo, file, previous.get(path))
+            if package_manifest_requires_review(
+                repo, file, previous.get(path), current.get(path)
+            )
         )
     return paths
 
