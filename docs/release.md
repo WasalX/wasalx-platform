@@ -8,7 +8,8 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
 
 1. **Published by CI.** The successful `main` push builds and inspects the
    21 catalog images from the admitted commit, signs them with keyless
-   Cosign, and records their digests.
+   Cosign, and [verifies each digest's SLSA provenance in the registry](runbooks/images-by-digest.md)
+   before recording the published digests.
    [`release.yml`](../.github/workflows/release.yml) calls
    [`promote-tag.sh`](../scripts/release/promote-tag.sh) to verify and retag
    those digests without rebuilding them. Promotion hashes each alias's raw
@@ -43,8 +44,9 @@ allowed after the cut, qualify a new RC on `main`. A stable release is a
    and deployment outcome. Require passing smoke, the held-service proofs and
    a rollback to the previous release followed by a health check. Record the
    rehearsal with the DEV deployment. Track the
-   [per-RC rollback rehearsal gap](../DELIVERY.md#deviations) until that evidence
-   is available. Complete a 24-hour soak with no new blocking findings.
+   [per-RC rollback rehearsal gap](https://github.com/WasalX/wasalx-platform/issues/235)
+   until that evidence is available. Complete a 24-hour soak with no new blocking
+   findings.
 5. **Approved through the production gate.** The owner approves each production
    deployment as the `prod` GitHub environment's required reviewer. That
    approval gives GO for the deployment. See [Deploys](../DELIVERY.md#deploys).
@@ -96,12 +98,16 @@ the label mapping for Added, Fixed, Breaking & Upgrade Notes, and Security.
 
 ## Nightly installer evidence
 
-Scheduled runs and manual runs without a commit input take a bounded walk of
-`main` and select the newest commit from the last 24 hours with green push CI
-and a publication manifest with zero pending rows. The job summary records the
-selected SHA, publishing run, and number of newer commits skipped. If the
-search finds no eligible publication, the rehearsal fails and reports `BLOCKED`.
-The installer checks out the selected SHA and uses that commit's images.
+Scheduled runs and manual runs without a commit input search up to 50
+first-parent commits on `main`. They select the newest commit with green main
+push CI and an available publication manifest with zero pending rows. The
+fallback window extends 24 hours back from the main tip's commit time, so a
+fully published tip stays eligible when main is quiet. A red or incomplete
+publication can fall back to an eligible older commit within that window. The
+job summary records the selected SHA, publishing run, and number of newer
+commits skipped. If the search finds no eligible publication, the rehearsal
+fails and reports `BLOCKED`. The installer checks out the selected SHA and
+uses that commit's images.
 Manual runs with a commit input require the complete publication for that exact
 main SHA. RC tag runs require the publication for the commit the tag resolves to.
 

@@ -31,7 +31,7 @@ jobs:
   zammad-browser:
     needs: select-zammad-browser
     if: ${{ !cancelled() && github.event.action != 'closed' && needs.select-zammad-browser.outputs.needed != 'false' }}
-    permissions: { contents: read, packages: read }
+    permissions: { actions: read, contents: read, packages: read }
     uses: ./.github/workflows/zammad-compatibility.yml
     with:
       browser-only: true

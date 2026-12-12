@@ -10,12 +10,14 @@ import json
 from pathlib import Path
 import re
 import runpy
+import select
 import shlex
+import signal
 import stat
 import sys
 import tarfile
 import tempfile
-from threading import Event
+from threading import Event, Thread, current_thread
 import traceback
 import textwrap
 import tomllib
@@ -38,6 +40,13 @@ with patch.object(sys, "path", [str(RELEASE), *sys.path]):
     mirror_spec = importlib.util.spec_from_file_location("mirrors", RELEASE / "installer-mirror-images.py")
     mirrors = importlib.util.module_from_spec(mirror_spec)
     mirror_spec.loader.exec_module(mirrors)
+
+registry_retry = sys.modules["image_registry_retry"]
+
+
+def mock_cosign_start(start):
+    return patch.object(registry_retry.CosignProcess, "start",
+                        side_effect=lambda args, output: start(args, output, output))
 
 
 def mirror_response(status=200, body=b"", **headers):
@@ -114,6 +123,89 @@ def receipt_zip(member, contents=b"{}", *, mode=0, compression=zipfile.ZIP_STORE
 def receipt_metadata(image, artifact_id, payload):
     return {"name": f"image-published-{image}", "id": artifact_id, "expired": False,
             "digest": images.sha256(payload), "size_in_bytes": len(payload)}
+
+
+STAMP = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}(?::[0-9]{2}){2}\.[0-9]{3}Z"
+# A Go client prints every goroutine on SIGQUIT. The x509 frame must not read as a terminal error.
+GOROUTINE_DUMP = (b"SIGQUIT: quit\n\ngoroutine 1 [select]:\n"
+                  b"crypto/x509.(*Certificate).Verify(...)\nnet/http.(*persistConn).roundTrip(...)\n")
+
+
+class FakeCosign:
+    """Process stand-in on a controlled clock: print lines, then exit or hang until the deadline."""
+
+    def __init__(self, args, output, *, advance, lines=(), returncode=0, exit_after=0,
+                 quit_exits=False, exit_during_signal=None, exit_during_kill=False, reap_delay=0, exec_delay=0):
+        self.args, self.output, self.advance = args, output, advance
+        self.elapsed = 0
+        self.exit_after, self.exit_code = exit_after, returncode
+        self.returncode = None
+        self.quit_exits = quit_exits
+        self.exit_during_signal = exit_during_signal
+        self.exit_during_kill = exit_during_kill
+        self.reap_delay = reap_delay
+        self.exec_delay = exec_delay
+        self.events = []
+        self.write("".join(lines).encode())
+
+    def write(self, data):
+        self.output.write(data)
+        self.output.flush()
+
+    def wait_for_exec(self, deadline):
+        if self.exec_delay:
+            self.advance(self.exec_delay)
+            self.exec_delay = 0
+        return True
+
+    def close(self):
+        pass
+
+    def wait(self, timeout=None):
+        self.events.append(("wait", timeout))
+        if self.poll() is not None:
+            return self.returncode
+        if self.exit_after is not None:
+            remaining = self.exit_after - self.elapsed
+            if timeout is None or remaining < timeout:
+                self.advance(remaining)
+                self.elapsed = self.exit_after
+                return self.poll()
+        # At equality, wait times out just before the child exits. The next poll sees its status.
+        self.advance(timeout)
+        self.elapsed += timeout
+        raise subprocess.TimeoutExpired(self.args, timeout)
+
+    def poll(self):
+        if self.exit_after is not None and self.elapsed >= self.exit_after:
+            self.returncode = self.exit_code
+        return self.returncode
+
+    def send_signal(self, number):
+        if number == signal.SIGKILL:
+            return self.kill()
+        if self.poll() is not None:
+            return
+        if self.exit_during_signal is not None:
+            # Exit between the internal poll and signal delivery.
+            self.write(self.exit_during_signal)
+            self.exit_after = self.elapsed
+            return
+        self.events.append(("signal", number, self.elapsed))
+        self.write(GOROUTINE_DUMP)
+        if self.quit_exits:
+            self.exit_after, self.exit_code = self.elapsed, 2
+        return True
+
+    def kill(self):
+        if self.poll() is None:
+            self.events.append(("kill", self.elapsed))
+            if self.exit_during_kill:
+                self.exit_after = self.elapsed
+            else:
+                self.exit_after, self.exit_code = self.elapsed + self.reap_delay, -signal.SIGKILL
+            return True
+        return False
 
 
 class Tier3PromotionTests(unittest.TestCase):
@@ -1847,11 +1939,17 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         verify = ("cosign", "verify", *common, reference)
         attest = ("cosign", "verify-attestation", *common, "--type", "slsaprovenance", reference)
         missing_bundle = "no valid bundles exist in registry"
+        only_image_signature = (
+            "none of the attestations matched the predicate type: slsaprovenance, "
+            "found: https://sigstore.dev/cosign/sign/v1"
+        )
         for command, reason in (
             (verify, missing_bundle),
             (attest, missing_bundle),
             (verify, "no signatures found"),
             (attest, "no attestations found"),
+            (attest, "no matching attestations: "),
+            (attest, only_image_signature),
         ):
             diagnostic = f"Error: {reason}\nerror during command execution: {reason}\n".encode()
             commands = [verify, attest]
@@ -1861,14 +1959,22 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             commands.insert(failed_attempt, command)
             with (self.subTest(action=command[1], reason=reason),
                   patch.object(subprocess, "run", side_effect=results) as run,
-                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
+                  patch("time.monotonic", return_value=100),
+                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
                 images.verify_signatures(reference, retry_missing_bundle=True)
                 self.assertEqual([call.args[0] for call in run.call_args_list], commands)
+                self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list],
+                                 [20 if args == attest else None for args in commands])
                 sleep.assert_called_once_with(10)
+                self.assertIn("retrying in 10 seconds", logs.getvalue())
 
     def test_verification_failure_identifies_the_image_and_expected_signer(self):
         reference = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
         missing = "no valid bundles exist in registry"
+        only_image_signature = (
+            "none of the attestations matched the predicate type: slsaprovenance, "
+            "found: https://sigstore.dev/cosign/sign/v1"
+        )
         for action, reason, retry_missing_bundle, delays in [
             ("verify", missing, True, [10, 20]),
             ("verify", missing, False, []),
@@ -1877,6 +1983,14 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             ("verify-attestation", "no attestations found", False, []),
             ("verify", "no matching signatures", True, []),
             ("verify-attestation", "no matching attestations", True, []),
+            ("verify-attestation", "no matching attestations:", True, [10, 20]),
+            ("verify-attestation", only_image_signature, True, [10, 20]),
+            ("verify-attestation", "no matching attestations:", False, []),
+            ("verify-attestation", only_image_signature, False, []),
+            ("verify", "no matching attestations:", True, []),
+            ("verify-attestation", "no matching attestations: certificate identity mismatch", True, []),
+            ("verify-attestation", "certificate identity mismatch\nError: no matching attestations:", True, []),
+            ("verify-attestation", only_image_signature.replace("https://sigstore.dev/cosign/sign/v1", "custom"), True, []),
         ]:
             diagnostic = f"Error: {reason}\n".encode()
             failure = subprocess.CalledProcessError(1, ("cosign", action), stderr=diagnostic)
@@ -1888,12 +2002,15 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 expected_actions.insert(0, "verify")
             with (self.subTest(action=action, reason=reason, retry_missing_bundle=retry_missing_bundle),
                   patch.object(subprocess, "run", side_effect=results) as run,
-                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
+                  patch("time.monotonic", return_value=100),
+                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
                 with self.assertRaises(RuntimeError) as raised:
                     images.verify_signatures(reference, retry_missing_bundle=retry_missing_bundle)
                 self.assertIn(reference, str(raised.exception))
                 self.assertIn(images.MAIN_PUBLISHER, str(raised.exception))
-                self.assertIn(reason, str(raised.exception))
+                self.assertIn(reason.splitlines()[-1], str(raised.exception))
+                self.assertIn(reason, logs.getvalue())
+                self.assertIn(f"Cosign {action} failed", str(raised.exception))
                 self.assertEqual([call.args[0][1] for call in run.call_args_list], expected_actions)
                 self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
 
@@ -1922,7 +2039,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         unavailable = subprocess.CalledProcessError(1, inspect, stderr=b"unexpected HTTP status: 503")
         pushed = subprocess.CompletedProcess(command, 0, stdout=f"digest: {digest}".encode())
         inspected = subprocess.CompletedProcess(inspect, 0, stdout=manifest)
-        signing = [subprocess.CompletedProcess((), 0, stdout=b"")] * 4
+        signing = [subprocess.CompletedProcess((), 0, stdout=b"")] * 2
         cases = [
             ("push recovers", [failure, pushed, inspected, *signing], 2, 1, [10], True),
             ("push exhausted", [failure] * 3, 3, 0, [10, 20], False),
@@ -1939,6 +2056,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                   patch.dict(os.environ, env, clear=True), patch.object(images, "coordinates", return_value=(commit, tree)),
                   patch.object(images, "pull"), patch.object(images, "inspect_image", return_value=inspection),
                   patch.object(subprocess, "run", side_effect=results) as run,
+                  mock_cosign_start(lambda args, stdout, stderr: FakeCosign(args, stdout, advance=None)),
                   patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
                 path = Path(directory) / "receipt.json"
                 images.write(path, receipt)
@@ -1984,6 +2102,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             ("attest", 403, 1, False), ("sign", None, 1, True), ("attest", None, 2, False),
         ):
             calls = []
+            processes = []
             now = 100
 
             def advance(seconds):
@@ -1991,32 +2110,37 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 now += seconds
 
             def execute(args, **kwargs):
-                if args[:2] in (("cosign", "sign"), ("cosign", "attest")):
-                    self.assertEqual(kwargs["timeout"], 28)
                 if args[:2] == ("docker", "push"):
                     output = f"digest: {digest}".encode()
                 elif args[:3] == ("docker", "buildx", "imagetools"):
                     output = manifest
-                elif args[:2] == ("cosign", action):
+                else:
+                    self.fail(f"{args[:2]} must run under the Cosign stack-dump deadline")
+                return subprocess.CompletedProcess(args, 0, stdout=output)
+
+            def start(args, stdout, stderr):
+                self.assertIs(stderr, stdout)
+                behaviour = {}
+                if args[:2] == ("cosign", action):
                     calls.append(args)
                     if len(calls) <= failures:
                         if status is None:
-                            advance(kwargs["timeout"])
-                            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
-                        stderr = (f"error during command execution: retrieving ID token: identity token request to provider "
-                                  f'github-actions failed with status {status}: "fixture response body"\n')
-                        raise subprocess.CalledProcessError(1, args, stderr=stderr.encode())
-                    output = b""
+                            behaviour = {"exit_after": None}
+                        else:
+                            behaviour = {"returncode": 1, "lines": [
+                                "error during command execution: retrieving ID token: identity token request to provider "
+                                f'github-actions failed with status {status}: "fixture response body"\n']}
                 else:
                     self.assertEqual(args[:2], ("cosign", "sign" if action == "attest" else "attest"))
-                    output = b""
-                return subprocess.CompletedProcess(args, 0, stdout=output)
+                processes.append(FakeCosign(args, stdout, advance=advance, **behaviour))
+                return processes[-1]
 
             with (self.subTest(action=action, status=status, recovered=recovered),
                   tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, env, clear=True),
                   patch.object(images, "coordinates", return_value=(commit, tree)), patch.object(images, "pull"),
                   patch.object(images, "inspect_image", return_value=inspection),
                   patch.object(images, "verify_signatures") as verify, patch.object(subprocess, "run", side_effect=execute),
+                  mock_cosign_start(start),
                   patch("time.sleep", side_effect=advance) as sleep,
                   patch("time.monotonic", side_effect=lambda: now),
                   redirect_stderr(io.StringIO()) as logs):
@@ -2033,9 +2157,519 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     verify.assert_not_called()
                     self.assertEqual(json.loads(path.read_text())["status"], "built")
                 self.assertEqual(calls, [calls[0]] * (failures + int(recovered)))
+                for process in processes:
+                    self.assertEqual(process.events[0], ("wait", 28), "Cosign gets the full 28 s before SIGQUIT")
                 self.assertEqual(sleep.call_args_list, [mock.call(2)] * (len(calls) - 1))
                 self.assertLessEqual(now - 100, 60)
                 self.assertNotIn("fixture response body", logs.getvalue())
+
+    def test_cosign_uses_normal_exit_and_full_output_during_signal_delivery(self):
+        command = ("cosign", "sign", "--yes", "example.test/image@sha256:" + "1" * 64)
+        progress = "Generating ephemeral keys...\n"
+        for status, returncode, retry in ((403, 1, False), (403, 2, False), (503, 1, True), (None, 0, False)):
+            now = 100
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            diagnostic = (
+                f'identity token request to provider github-actions failed with status {status}: "fixture body"\n'
+                if status is not None else "Signing complete\n"
+            ).encode()
+
+            def start(args, stdout, stderr):
+                if popen.call_count == 1:
+                    return FakeCosign(args, stdout, advance=advance, lines=[progress], returncode=returncode,
+                                      exit_after=None, exit_during_signal=diagnostic)
+                return FakeCosign(args, stdout, advance=advance)
+
+            with (self.subTest(status=status, returncode=returncode),
+                  mock_cosign_start(start) as popen,
+                  patch("time.sleep", side_effect=advance) as sleep, patch("time.monotonic", side_effect=lambda: now),
+                  redirect_stderr(io.StringIO()) as logs):
+                limits = dict(timeout=28, budget=60, delays=(2,), retry_actions_oidc=True, stack_dump_grace=1)
+                if retry or returncode == 0:
+                    images.registry_output(*command, **limits)
+                else:
+                    with self.assertRaises(subprocess.CalledProcessError) as raised:
+                        images.registry_output(*command, **limits)
+                    self.assertEqual(raised.exception.returncode, returncode)
+                    self.assertEqual(raised.exception.stderr, progress.encode() + diagnostic)
+                self.assertEqual(popen.call_count, 1 + retry, "only the normal OIDC 5xx should retry")
+                self.assertEqual(sleep.call_args_list, [mock.call(2)] if retry else [])
+                self.assertNotIn("Cosign deadline phase", logs.getvalue())
+                self.assertNotIn("fixture body", logs.getvalue())
+
+    def test_cosign_deadline_reserves_time_for_retry_reaping_and_log_drain(self):
+        command = ("cosign", "attest", "--yes", "example.test/image@sha256:" + "1" * 64)
+        join_thread = Thread.join
+        cases = (
+            ("slow retry succeeds", (0.25,), 27.2, 2, None),
+            ("late reap leaves no full retry", (2,), 27.2, 1, subprocess.TimeoutExpired),
+            ("final reap and drain fit", (0.25, 0.125), None, 2, subprocess.TimeoutExpired),
+            ("final reap exceeds cleanup window", (0.25, 2), None, 2, RuntimeError),
+        )
+        for name, reap_delays, retry_exit, attempts, failure in cases:
+            now = 100
+            processes = []
+            drain_timeouts = []
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            def start(args, stdout, stderr):
+                index = len(processes)
+                if index < len(reap_delays):
+                    process = FakeCosign(args, stdout, advance=advance, exit_after=None, reap_delay=reap_delays[index])
+                else:
+                    process = FakeCosign(args, stdout, advance=advance, exit_after=retry_exit)
+                processes.append(process)
+                return process
+
+            def join(relay, timeout=None):
+                if relay.name == "cosign-diagnostic":
+                    return join_thread(relay, timeout)
+                drain_timeouts.append(timeout)
+                advance(0.125 if timeout is None else min(0.125, timeout))
+                join_thread(relay)
+
+            with (self.subTest(case=name), mock_cosign_start(start),
+                  patch.object(Thread, "join", join), patch("time.sleep", side_effect=advance) as sleep,
+                  patch("time.monotonic", side_effect=lambda: now), redirect_stderr(io.StringIO())):
+                limits = dict(timeout=28, budget=60, delays=(2,), stack_dump_grace=1)
+                if failure is None:
+                    images.registry_output(*command, **limits)
+                else:
+                    with self.assertRaises(failure):
+                        images.registry_output(*command, **limits)
+                self.assertEqual(len(processes), attempts)
+                self.assertLessEqual(now - 100, 60, "reaping and draining count against the command budget")
+                self.assertEqual(len(drain_timeouts), attempts)
+                self.assertTrue(all(timeout is not None for timeout in drain_timeouts), "log drain must be bounded")
+                self.assertEqual(sleep.call_args_list, [mock.call(2)] * (attempts - 1))
+                for process in processes:
+                    self.assertEqual(process.events[0], ("wait", 28), "every launch gets a full attempt")
+                    for index, event in enumerate(process.events):
+                        if event[0] == "kill":
+                            kind, timeout = process.events[index + 1]
+                            self.assertEqual(kind, "wait")
+                            self.assertIsNotNone(timeout, "reaping must be bounded")
+
+    def test_cosign_publisher_notices_cannot_block_the_command(self):
+        command = ("cosign", "attest", "--yes", "example.test/image@sha256:" + "1" * 64)
+        wait_for_event = Event.wait
+        for notice, behaviour in (
+            ("Cosign deadline phase", {"exit_after": None}),
+            ("Actions OIDC identity token request failed", {"returncode": 1, "lines": [
+                "identity token request to provider github-actions failed with status 403: fixture body\n",
+            ]}),
+            ("retrying in", {"returncode": 1, "lines": ["HTTP/1.1 503\n"]}),
+        ):
+            now = 100
+            calling_thread = current_thread()
+            stalled, release = Event(), Event()
+            workers = []
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            class StalledStderr(io.StringIO):
+                def write(self, text):
+                    if notice in text:
+                        if current_thread() is calling_thread:
+                            raise AssertionError(f"{notice} can block the publisher thread")
+                        workers.append(current_thread())
+                        stalled.set()
+                        release.wait()
+                    return super().write(text)
+
+            def wait(event, timeout=None):
+                if current_thread() is not calling_thread or timeout is None:
+                    return wait_for_event(event, timeout)
+                stalled.wait()
+                advance(timeout)
+                return False
+
+            with (self.subTest(notice=notice), redirect_stderr(StalledStderr()) as log,
+                  patch.object(Event, "wait", wait), patch("time.monotonic", side_effect=lambda: now),
+                  patch("time.sleep", side_effect=advance) as sleep,
+                  mock_cosign_start(lambda args, stdout, stderr: FakeCosign(
+                      args, stdout, advance=advance, **behaviour,
+                  )) as popen):
+                try:
+                    with self.assertRaisesRegex(RuntimeError, "Cosign .*command budget"):
+                        images.registry_output(*command, timeout=28, budget=60, delays=(2,),
+                                               retry_actions_oidc=True, stack_dump_grace=1)
+                    self.assertTrue(stalled.is_set())
+                    self.assertLessEqual(now - 100, 60)
+                    popen.assert_called_once()
+                    sleep.assert_not_called()
+                    self.assertNotIn("fixture body", log.getvalue())
+                finally:
+                    release.set()
+                    for worker in workers:
+                        worker.join()
+
+    def test_cosign_rechecks_retry_budget_after_the_retry_notice(self):
+        command = ("cosign", "attest", "--yes", "example.test/image@sha256:" + "1" * 64)
+        now = 100
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        class SlowRetryNotice(io.StringIO):
+            def write(self, text):
+                if "retrying in" in text:
+                    advance(0.75)
+                return super().write(text)
+
+        with (redirect_stderr(SlowRetryNotice()) as log, patch("time.monotonic", side_effect=lambda: now),
+              patch("time.sleep", side_effect=advance) as sleep,
+              mock_cosign_start(lambda args, stdout, stderr: FakeCosign(
+                  args, stdout, advance=advance, exit_after=None,
+              )) as popen):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                images.registry_output(*command, timeout=28, budget=60, delays=(2,), stack_dump_grace=1)
+            popen.assert_called_once()
+            sleep.assert_not_called()
+            self.assertIn("if the command budget permits", log.getvalue())
+            self.assertIn("Cosign retry abandoned", log.getvalue())
+            self.assertNotIn("Cosign retry started", log.getvalue())
+
+    def test_cosign_retry_launch_overhead_cannot_shorten_its_attempt(self):
+        command = ("cosign", "attest", "--yes", "example.test/image@sha256:" + "1" * 64)
+        for launch_time in (1, 2):
+            now = 100
+            processes = []
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            def start(args, stdout, stderr):
+                if processes:
+                    process = FakeCosign(args, stdout, advance=advance, exit_after=27.2, exec_delay=launch_time)
+                else:
+                    process = FakeCosign(args, stdout, advance=advance, exit_after=None, quit_exits=True)
+                processes.append(process)
+                return process
+
+            with (self.subTest(launch_time=launch_time), redirect_stderr(io.StringIO()) as log,
+                  mock_cosign_start(start),
+                  patch("time.sleep", side_effect=advance) as sleep, patch("time.monotonic", side_effect=lambda: now)):
+                limits = dict(timeout=28, budget=60, delays=(2,), stack_dump_grace=1)
+                if launch_time == 1:
+                    images.registry_output(*command, **limits)
+                    self.assertEqual(processes[1].events, [("wait", 28)])
+                    self.assertEqual(log.getvalue().count("Cosign retry started"), 1)
+                    self.assertNotIn("Cosign retry abandoned", log.getvalue())
+                else:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        images.registry_output(*command, **limits)
+                    retry = processes[1]
+                    self.assertEqual(retry.events[0], ("kill", 0), "stop immediately when launch uses the margin")
+                    self.assertEqual(retry.returncode, -signal.SIGKILL)
+                    self.assertIn("Cosign retry abandoned", log.getvalue())
+                    self.assertNotIn("Cosign retry started", log.getvalue())
+                sleep.assert_called_once_with(2)
+                self.assertLessEqual(now - 100, 60)
+
+    def test_cosign_cancels_a_stalled_exec_handshake(self):
+        command = ("cosign", "sign", "--yes", "example.test/image")
+        pid = 500
+        now = 100
+        killed = False
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        def wait_for_exec(timeout=None):
+            self.assertIsNotNone(timeout)
+            advance(timeout / 1000)
+            return []
+
+        def kill(target, number):
+            nonlocal killed
+            self.assertEqual((target, number), (pid, signal.SIGKILL))
+            killed = True
+
+        def reap(target, flags):
+            self.assertEqual((target, flags), (pid, os.WNOHANG))
+            return (pid, signal.SIGKILL) if killed else (0, 0)
+
+        with (redirect_stderr(io.StringIO()), patch("time.monotonic", side_effect=lambda: now),
+              patch("time.sleep", side_effect=advance), patch.object(os, "fork", return_value=pid),
+              patch.object(os, "kill", side_effect=kill) as send, patch.object(os, "waitpid", side_effect=reap),
+              patch.object(select, "poll") as selector,
+              patch.object(subprocess, "Popen", side_effect=AssertionError("Popen can wait indefinitely for exec"))):
+            selector.return_value.poll.side_effect = wait_for_exec
+            with self.assertRaises(subprocess.TimeoutExpired):
+                images.registry_output(*command, timeout=28, budget=60, delays=(), stack_dump_grace=1)
+            send.assert_called_once_with(pid, signal.SIGKILL)
+            self.assertLessEqual(now - 100, 60)
+
+    def test_cosign_exec_uses_one_output_and_reports_startup_errno(self):
+        command = ("cosign", "sign", "--yes", "example.test/image")
+        with (tempfile.TemporaryFile() as output, patch.object(os, "pipe2", return_value=(7, 8)) as pipe,
+              patch.object(os, "fork", return_value=0), patch.object(os, "close") as close,
+              patch.object(os, "dup2") as redirect, patch.object(signal, "signal"),
+              patch.object(os, "execvp", side_effect=FileNotFoundError(2, "missing")) as execute,
+              patch.object(os, "write") as report, patch.object(os, "_exit", side_effect=SystemExit(127))):
+            with self.assertRaises(SystemExit) as failed:
+                registry_retry.CosignProcess.start(command, output)
+            self.assertEqual(failed.exception.code, 127)
+            pipe.assert_called_once_with(os.O_CLOEXEC | os.O_NONBLOCK)
+            close.assert_called_once_with(7)
+            self.assertEqual(redirect.call_args_list, [mock.call(output.fileno(), fd) for fd in (1, 2)])
+            execute.assert_called_once_with(command[0], command)
+            report.assert_called_once_with(8, b"2")
+
+    def test_cosign_preserves_normal_exit_at_startup_cutoff(self):
+        command = ("cosign", "attest", "--yes", "example.test/image")
+        for returncode, exit_during_kill in ((0, False), (1, False), (0, True), (1, True)):
+            now = 100
+            processes = []
+            diagnostic = "identity token request to provider github-actions failed with status 403"
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            def start(args, stdout, stderr):
+                if processes:
+                    process = FakeCosign(args, stdout, advance=advance, returncode=returncode,
+                                         exec_delay=2,
+                                         exit_after=None if exit_during_kill else 0, exit_during_kill=exit_during_kill,
+                                         lines=[diagnostic + ": fixture body\n"] if returncode else [])
+                else:
+                    process = FakeCosign(args, stdout, advance=advance, exit_after=None, quit_exits=True)
+                processes.append(process)
+                return process
+
+            with (self.subTest(returncode=returncode, exit_during_kill=exit_during_kill),
+                  redirect_stderr(io.StringIO()) as log,
+                  mock_cosign_start(start), patch("time.sleep", side_effect=advance),
+                  patch("time.monotonic", side_effect=lambda: now)):
+                limits = dict(timeout=28, budget=60, delays=(2,), stack_dump_grace=1, retry_actions_oidc=True)
+                if returncode == 0:
+                    images.registry_output(*command, **limits)
+                else:
+                    with self.assertRaises(subprocess.CalledProcessError) as raised:
+                        images.registry_output(*command, **limits)
+                    self.assertEqual(raised.exception.returncode, returncode)
+                    self.assertIn(diagnostic, log.getvalue())
+                    self.assertIn("HTTP 403", log.getvalue())
+                    self.assertNotIn("fixture body", log.getvalue())
+                self.assertEqual(len(processes), 2)
+                self.assertEqual(any(event[0] == "kill" for event in processes[1].events), exit_during_kill)
+                self.assertIn("Cosign retry started", log.getvalue())
+                self.assertNotIn("Cosign retry abandoned", log.getvalue())
+                self.assertLessEqual(now - 100, 60)
+
+    def test_publish_cli_bounds_final_cosign_error(self):
+        commit, tree = "a" * 40, "b" * 40
+        digest, config = "sha256:" + "1" * 64, "sha256:" + "2" * 64
+        env = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main",
+               "GITHUB_REPOSITORY": images.REPOSITORY, "GITHUB_WORKFLOW_SHA": commit,
+               "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
+        receipt = {"image": "control-api", "reference": f"ghcr.io/wasalx/control-api:{commit}", "commit": commit,
+                   "tree": tree, "status": "built", "inspection": {"configDigest": config, "addonLicenses": {}},
+                   "sourceArchiveDigest": "", "addonSource": None, "dockerfileDigest": ""}
+        now = 100
+        wait_for_event = Event.wait
+        caller = current_thread()
+        stalled, release = Event(), Event()
+        workers = []
+        waits = 0
+
+        def advance(seconds):
+            nonlocal now
+            now += seconds
+
+        class StalledStderr(io.StringIO):
+            def write(self, text):
+                if "Cosign publication failed" in text:
+                    self_test.assertIsNot(current_thread(), caller)
+                    workers.append(current_thread())
+                    stalled.set()
+                    release.wait()
+                return super().write(text)
+
+        self_test = self
+
+        def wait(event, timeout=None):
+            nonlocal waits
+            if current_thread() is caller and timeout is not None:
+                waits += 1
+                if waits == 2:
+                    stalled.wait()
+                    advance(timeout)
+                    return False
+            return wait_for_event(event, timeout)
+
+        def execute(args, **kwargs):
+            outputs = {
+                ("git", "rev-parse", "HEAD"): commit,
+                ("git", "rev-parse", "HEAD^{tree}"): tree,
+                ("git", "status", "--porcelain", "--untracked-files=no"): "",
+                ("docker", "push"): f"digest: {digest}".encode(),
+                ("docker", "buildx"): json.dumps({"mediaType": "application/vnd.oci.image.manifest.v1+json",
+                                                 "config": {"digest": config}}).encode(),
+            }
+            key = tuple(args) if args[0] == "git" else tuple(args[:2])
+            return subprocess.CompletedProcess(args, 0, stdout=outputs[key], stderr=b"")
+
+        def start(args, stdout, stderr):
+            return FakeCosign(args, stdout, advance=advance, returncode=1, lines=[
+                "identity token request to provider github-actions failed with status 403: fixture body\n",
+            ])
+
+        script = RELEASE / "images-by-digest.py"
+        with (tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, env, clear=True),
+              redirect_stderr(StalledStderr()) as log, patch.object(Event, "wait", wait),
+              patch("time.monotonic", side_effect=lambda: now), patch.object(subprocess, "run", side_effect=execute),
+              mock_cosign_start(start) as popen,
+              patch.object(os, "_exit", side_effect=SystemExit(1)) as exit_now):
+            path = Path(directory) / "receipt.json"
+            images.write(path, receipt)
+            with patch.object(sys, "argv", [str(script), "publish", "--output", str(path)]):
+                try:
+                    with self.assertRaises(SystemExit):
+                        runpy.run_path(str(script), run_name="__main__")
+                    self.assertTrue(stalled.is_set())
+                    self.assertIn("Actions OIDC identity token request failed with HTTP 403", log.getvalue())
+                    self.assertNotIn("fixture body", log.getvalue())
+                    self.assertNotIn("Traceback", log.getvalue())
+                    self.assertEqual(json.loads(path.read_text())["status"], "built")
+                    self.assertLessEqual(now - 100, 60)
+                    popen.assert_called_once()
+                    exit_now.assert_called_once_with(1)
+                finally:
+                    release.set()
+                    for worker in workers:
+                        worker.join()
+
+    def test_signing_deadline_names_the_blocked_phase_after_goroutine_stacks(self):
+        commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64
+        inspection = {"configDigest": "sha256:" + "2" * 64, "addonLicenses": {}}
+        manifest = json.dumps({"mediaType": "application/vnd.oci.image.manifest.v1+json",
+                               "config": {"digest": inspection["configDigest"]}}).encode()
+        env = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main", "GITHUB_WORKFLOW_SHA": commit,
+               "GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}
+        receipt = {"image": "control-api", "reference": f"ghcr.io/wasalx/control-api:{commit}",
+                   "commit": commit, "tree": tree, "status": "built", "inspection": inspection,
+                   "sourceArchiveDigest": "", "addonSource": None, "dockerfileDigest": ""}
+        keys = "Generating ephemeral keys...\n"
+        signing = "Signing artifact...\n"
+        pushing = f"Pushing signature to: ghcr.io/wasalx/control-api@{digest}\n"
+        before = 'before "Signing artifact" (Sigstore TUF setup, registry read, identity token or key setup)'
+        sigstore = 'after "Signing artifact" (Fulcio, TSA or Rekor)'
+        registry = 'after "Pushing signature to:" (registry write)'
+        attest_write = "after Signing artifact (Sigstore or registry write; attest prints no push marker)"
+        # Cosign v3.1.4 attest has no push marker. See publish job 147434827356.
+        progress = {"sign": [keys, signing, pushing], "attest": [keys, signing]}
+        cases = (
+            ("sign", [], before, False, None),
+            ("sign", [keys], before, False, None),
+            ("sign", [keys, signing], sigstore, False, None),
+            ("sign", progress["sign"], registry, False, None),
+            ("attest", [], before, True, None),
+            ("attest", [keys], before, True, None),
+            ("attest", progress["attest"], attest_write, True, None),
+            ("attest", progress["attest"], None, True, 27.2),
+            ("sign", progress["sign"], None, True, 28),
+        )
+        exited = [("wait", 28), ("signal", signal.SIGQUIT, 28), ("wait", 1)]
+        for action, lines, phase, quit_exits, exit_after in cases:
+            processes = []
+            now = 100
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            def execute(args, **kwargs):
+                if args[:2] == ("docker", "push"):
+                    return subprocess.CompletedProcess(args, 0, stdout=f"digest: {digest}".encode())
+                self.assertEqual(args[:3], ("docker", "buildx", "imagetools"),
+                                 "Cosign must run under the stack-dump deadline")
+                return subprocess.CompletedProcess(args, 0, stdout=manifest)
+
+            def start(args, stdout, stderr):
+                self.assertIs(stderr, stdout, "stdout and stderr share one timestamped stream")
+                target = args[1] == action
+                processes.append(FakeCosign(
+                    args, stdout, advance=advance, lines=lines if target else progress[args[1]],
+                    exit_after=exit_after if target else 0, quit_exits=quit_exits,
+                ))
+                return processes[-1]
+
+            with (self.subTest(action=action, phase=phase, exit_after=exit_after),
+                  tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, env, clear=True),
+                  patch.object(images, "coordinates", return_value=(commit, tree)), patch.object(images, "pull"),
+                  patch.object(images, "inspect_image", return_value=inspection),
+                  patch.object(images, "verify_signatures") as verify,
+                  patch.object(subprocess, "run", side_effect=execute),
+                  mock_cosign_start(start),
+                  patch("time.sleep", side_effect=advance) as sleep,
+                  patch("time.monotonic", side_effect=lambda: now),
+                  redirect_stderr(io.StringIO()) as logs):
+                path = Path(directory) / "receipt.json"
+                images.write(path, receipt)
+                log = logs.getvalue
+                if exit_after is not None:
+                    try:
+                        images.publish(path)
+                    except subprocess.TimeoutExpired as error:
+                        self.fail(f"Cosign exited successfully at {exit_after:g} s but timed out: {error}")
+                    verify.assert_called_once()
+                    self.assertEqual(json.loads(path.read_text())["status"], "published")
+                    self.assertEqual([process.args[1] for process in processes], ["sign", "attest"])
+                    self.assertEqual([process.events for process in processes], [[("wait", 28)]] * 2)
+                    self.assertNotIn("Cosign deadline phase", log())
+                    self.assertNotIn("goroutine 1 [select]:", log())
+                    sleep.assert_not_called()
+                    self.assertEqual(now, 100 + exit_after)
+                else:
+                    with self.assertRaises(subprocess.TimeoutExpired) as raised:
+                        images.publish(path)
+                    self.assertEqual(raised.exception.timeout, 28)
+                    verify.assert_not_called()
+                    self.assertEqual(json.loads(path.read_text())["status"], "built")
+                    hung = [process for process in processes if process.args[1] == action]
+                    self.assertEqual(len(hung), 2, "the timeout keeps its one in-budget retry")
+                    with self.subTest(check="phase"):
+                        named = re.findall(rf"^{STAMP} Cosign deadline phase: (.+)\. cosign (\w+) got SIGQUIT\b",
+                                           log(), re.MULTILINE)
+                        self.assertEqual(named, [(phase, action)] * 2)
+                    with self.subTest(check="deadline"):
+                        if quit_exits:
+                            self.assertEqual([process.events for process in hung], [exited] * 2)
+                            self.assertEqual(log().count("got SIGQUIT at its 28 s deadline and exited with status 2."), 2)
+                            self.assertEqual(now - 100, 58)
+                        else:
+                            for process, grace in zip(hung, (1, 0.5), strict=True):
+                                self.assertEqual(process.events[:-1], [*exited[:2], ("wait", grace), ("kill", 28 + grace)])
+                                self.assertEqual(process.events[-1][0], "wait")
+                                self.assertIsNotNone(process.events[-1][1])
+                                self.assertIn(f"got SIGQUIT at its 28 s deadline and was killed after a {grace:g} s grace.", log())
+                            self.assertEqual(now - 100, 59.5)
+                    self.assertLess(log().index("goroutine 1 [select]:"), log().index("Cosign deadline phase"))
+                    self.assertEqual(len(re.findall(rf"^{STAMP} crypto/x509\.", log(), re.MULTILINE)), 2)
+                    self.assertEqual(sleep.call_args_list, [mock.call(2)])
+                self.assertLessEqual(now - 100, 60, "the stack dump fits inside the signing budget")
+                expected_lines = [
+                    line for process in processes
+                    for line in (lines if process.args[1] == action else progress[process.args[1]])
+                ]
+                for line in set(expected_lines):
+                    stamped = re.findall(rf"^{STAMP} {re.escape(line.rstrip())}$", log(), re.MULTILINE)
+                    self.assertEqual(len(stamped), expected_lines.count(line), line)
 
     def test_hosted_rehearsal_pulls_require_mirrored_fixtures(self):
         paths = [".github/workflows", ".github/actions", "scripts/release", "scripts/validate-infra.sh"]

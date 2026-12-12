@@ -72,6 +72,8 @@
     "@axe-core/playwright": "4.12.1",
     "@cloudflare/vite-plugin": "1.72.0",
     "@cloudflare/workers-types": "^5.20261202.1",
+    "@dprint/dockerfile": "0.11.0",
+    "@dprint/formatter": "0.6.0",
     "@eslint/js": "9.39.5",
     "@next/eslint-plugin-next": "16.5.0",
     "@playwright/test": "1.62.1",
