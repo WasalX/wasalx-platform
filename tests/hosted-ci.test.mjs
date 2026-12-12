@@ -1877,6 +1877,43 @@ for (const target of ["runner", "caller"]) {
   });
 }
 
+for (const [label, context] of [
+  ["PR", eventContext("pull_request")],
+  ["Full dispatch", { ...eventContext("workflow_dispatch"), "inputs.maintenance_only": false }],
+  ["Maintenance dispatch", { ...eventContext("workflow_dispatch"), "inputs.maintenance_only": true }],
+]) {
+  test(label + " CI fits within 25 hosted runners", async t => {
+    const workflows = new Map(Object.entries(await readWorkflows()));
+    const peak = runnerBound(workflows, "ci.yml", context);
+    assert(peak <= 25, label + " can run " + peak + " jobs (limit 25)");
+    t.diagnostic(label + " peak bound: " + peak);
+  });
+}
+
+test("Runner bounds include nested calls and jobs that run after failed dependencies", () => {
+  const runner = { "runs-on": "ubuntu-24.04" };
+  const shards = { ...runner, strategy: {
+    matrix: "${{ fromJSON(needs.plan.outputs.rows) }}",
+    "max-parallel": "${{ github.event_name == 'workflow_dispatch' && 2 || 5 }}",
+  } };
+  const workflows = new Map([
+    ["root.yml", { jobs: {
+      call: { uses: "./.github/workflows/called.yml", strategy: { matrix: { suite: [1, 2] } } },
+      independent: runner,
+      report: { ...runner, needs: "call", if: "always()", strategy: { matrix: { shard: [1, 2, 3, 4, 5, 6] } } },
+      prOnly: { ...runner, if: "github.event_name == 'pull_request'" },
+    } }],
+    ["called.yml", { jobs: { nested: { uses: "./.github/workflows/nested.yml" }, sibling: runner } }],
+    ["nested.yml", { jobs: { shards } }],
+  ]);
+  const context = eventContext("workflow_dispatch");
+  assert.equal(runnerBound(workflows, "root.yml", context), 7);
+  workflows.get("nested.yml").jobs.extra = runner;
+  assert.equal(runnerBound(workflows, "root.yml", context), 9);
+  delete shards.strategy["max-parallel"];
+  assert.throws(() => runnerBound(workflows, "root.yml", context), /needs a max-parallel cap for a dynamic matrix/u);
+});
+
 test("CI dispatch uses a single entry point without a ref probe", async () => {
   const files = await readdir(join(repository, ".github/workflows"));
   assert(!files.includes("ci-branch-dispatch.yml"), "Remove the separate branch dispatcher");
