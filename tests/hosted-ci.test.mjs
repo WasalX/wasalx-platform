@@ -96,26 +96,28 @@ function evaluateExpression(condition, context) {
     values[key] = value;
     return key;
   };
+  const operand = text => {
+    const match = /^((?:!\s*)*)([\w.-]+)$/u.exec(text);
+    if (!match) return undefined;
+    const value = expressionAtom(match[2], values);
+    if (!match[1] || value === undefined) return value;
+    return match[1].replaceAll(/\s/gu, "").length % 2 ? !value : Boolean(value);
+  };
   const atom = text => {
-    const value = text.trim();
-    if (value.startsWith("!")) {
-      const result = atom(value.slice(1));
-      return result === undefined ? undefined : !result;
+    const parts = text.trim().split(/\s*(==|!=)\s*/u);
+    if (parts.length === 1) return operand(parts[0]);
+    if (parts.length !== 3) return undefined;
+    const [left, operator, right] = parts;
+    const actual = operand(left);
+    const expected = operand(right);
+    if (actual === undefined || expected === undefined) {
+      const ref = actual === undefined ? left : right;
+      const literal = actual === undefined ? expected : actual;
+      const baseRef = ["github.base_ref", "github.event.pull_request.base.ref"].includes(ref);
+      return baseRef && typeof literal === "string" && values.baseFilters &&
+        !possibleBaseRef(literal, values.baseFilters) ? operator === "!=" : undefined;
     }
-    const comparison = value.match(/^([\w.-]+)\s*(==|!=)\s*([\w.-]+)$/u);
-    if (comparison) {
-      const [, key, operator, literal] = comparison;
-      const actual = expressionAtom(key, values);
-      const expected = expressionAtom(literal, values);
-      if (expected === undefined) return undefined;
-      if (actual === undefined) {
-        const baseRef = ["github.base_ref", "github.event.pull_request.base.ref"].includes(key);
-        return baseRef && typeof expected === "string" && values.baseFilters &&
-          !branchFilter(...values.baseFilters)(expected) ? operator === "!=" : undefined;
-      }
-      return actionsEqual(actual, expected) === (operator === "==");
-    }
-    return expressionAtom(value, values);
+    return actionsEqual(actual, expected) === (operator === "==");
   };
   // Actions returns the selected operand. An unknown left operand cannot select a known string.
   const combine = (left, right, stop) => {
@@ -153,12 +155,27 @@ const defaultActivities = {
 const literalRef = pattern => !["!", "*", "+", "?", "[", "]", "\\"].some(char => pattern.includes(char));
 
 function branchFilter(branches, ignored) {
+  const rules = (ignored ?? branches ?? []).map(pattern => ({
+    match: actionsBranchPattern(ignored ? pattern : pattern.replace(/^!/u, "")),
+    include: !ignored && !pattern.startsWith("!"),
+  }));
   return branch => {
-    if (ignored) return !ignored.some(pattern => actionsBranchPattern(pattern).test(branch));
-    if (!branches) return true;
-    return branches.reduce((included, pattern) =>
-      actionsBranchPattern(pattern.replace(/^!/u, "")).test(branch) ? !pattern.startsWith("!") : included, false);
+    return rules.reduce((included, rule) => rule.match.test(branch) ? rule.include : included, !branches);
   };
+}
+
+// Branch patterns are case-sensitive, Actions equality is not. Keep the route
+// possible if spelling enumeration would require Unicode folding or >1024 cases.
+function possibleBaseRef(literal, filters) {
+  const matches = branchFilter(...filters);
+  if (matches(literal)) return true;
+  if (/[^\x20-\x7e]/u.test(literal) || literal.replaceAll(/[^a-z]/giu, "").length > 10) return true;
+  let spellings = [""];
+  for (const char of literal) {
+    const variants = new Set([char.toLowerCase(), char.toUpperCase()]);
+    spellings = spellings.flatMap(prefix => [...variants].map(value => prefix + value));
+  }
+  return spellings.some(matches);
 }
 
 function actionsBranchPattern(pattern) {
@@ -488,7 +505,7 @@ function cleansCache(entry, signature, context) {
   const root = posix.normalize(target).replace(/\/$/u, "");
   // The default store and runner-owned archives live outside the checkout.
   if (signature.store) return signature.store.settings.length > 0;
-  return signature.path.split(/\n\s*/u).some(path => {
+  return signature.path.trim().split(/\n\s*/u).some(path => {
     const location = path.replace(/^\$\{\{\s*github\.workspace\s*\}\}\//u, "");
     if (/^(?:~\/|\$\{\{\s*runner\.temp\s*\}\}\/)/u.test(location)) return false;
     // A glob can match anywhere under its last literal parent.
@@ -622,9 +639,22 @@ function storeBootstrap(leg, entry, verifiedProducers) {
       item.step.run.includes(`printf '${variable}=%s\\n' "$store" >> "$GITHUB_ENV"`));
   if (!bootstrap.test(producer?.step.run ?? "")) return undefined;
   if (output && !/printf ['"]store=%s\\n/u.test(producer.step.run)) return undefined;
+  if (variable) {
+    // GITHUB_ENV updates take effect at the next step. Only accept intervening
+    // writes that name a different variable explicitly.
+    for (const item of preceding.slice(preceding.indexOf(producer) + 1)) {
+      const run = item.step.run ?? "";
+      if (!run.includes("GITHUB_ENV") || !reachable(item, context)) continue;
+      for (const line of run.split("\n").filter(line => line.includes("GITHUB_ENV"))) {
+        const name = /^\s*echo\s+["']?([A-Za-z_]\w*)=[\w./-]+["']?\s*>>\s*"?\$GITHUB_ENV"?\s*$/u.exec(line)?.[1];
+        assert(name && name.toUpperCase() !== variable.toUpperCase(),
+          `${label} cannot prove ${variable} still holds the bootstrap store path at restore`);
+      }
+    }
+  }
   const root = workingRoot(leg, producer);
-  const checkout = entries.slice(0, entries.indexOf(producer)).findLast(item => checkoutAt(item, context, root));
-  assert(checkout && cacheCheckout(checkout, context, root),
+  const checkout = preceding.findLast(item => checkoutAt(item, context, root) && reachable(item, context));
+  assert(checkout && preceding.indexOf(checkout) < preceding.indexOf(producer) && cacheCheckout(checkout, context, root),
     `${label} needs a checkout of the current tree at ${root} before resolving its pnpm cache path`);
   const settings = storePathContext(leg, producer, root);
   if (!verifiedProducers.has(producer.step)) {
@@ -742,26 +772,33 @@ function cacheSignature(leg, entry, verifiedProducers) {
     return resolved === direct || /^hashFiles\(/u.test(direct) ? `\${{ ${resolved} }}` : resolved;
   });
   const { key, path, "restore-keys": restoreKeys } = entry.step.with;
-  const keyText = store?.root ? key.replaceAll(`'${store.root}/`, "'") : key;
+  let template = resolve(key, entry);
+  let unchangedKey;
   if (store) {
     dependencies.push({ producer: store.producer, consumer: entry });
     dependencies.push({ producer: store.checkout, consumer: store.producer });
-  }
-  const template = resolve(keyText, entry);
-  if (store) {
-    const lockHashes = [...template.matchAll(/\$\{\{ hashFiles\(([^)]*)\) \}\}/gu)]
-      .filter(([, inputs]) => inputs.includes("'pnpm-lock.yaml'"));
-    assert(lockHashes.length, `${label} must include the lockfile in the pnpm store key`);
-    const lockfile = context["github.event_name"] === "pull_request" ? "changed" : "main";
-    for (const [hash] of lockHashes) rendered.set(hash, createHash("sha256").update(hash + lockfile).digest("hex"));
+    // hashFiles starts at github.workspace, independently of working-directory.
+    const prefix = store.root ? store.root + "/" : "";
+    const inputs = ["pnpm-lock.yaml", "pnpm-workspace.yaml", "package.json", "patches/**"];
+    const hashes = [...template.matchAll(/\$\{\{ hashFiles\(([^)]*)\) \}\}/gu)];
+    const message = `${label} needs hashFiles inputs under the bootstrap checkout at ${prefix || "."}`;
+    assert.equal(hashes.length, 1, message);
+    const [[token, args]] = hashes;
+    assert.deepEqual(args.split(",").map(arg => arg.trim()), inputs.map(input => `'${prefix}${input}'`), message);
+    const hash = token.replaceAll(`'${prefix}`, "'");
+    template = template.replace(token, hash);
+    const digest = revision => createHash("sha256").update(hash + revision).digest("hex");
+    rendered.set(hash, digest("main"));
+    unchangedKey = render(template);
+    if (context["github.event_name"] === "pull_request") rendered.set(hash, digest("changed"));
   }
   const prefixes = render(resolve(restoreKeys, entry)).trim().split(/\n\s*/u).filter(Boolean);
   return {
-    template, key: render(template), store,
+    template, key: render(template), unchangedKey, store,
     path: store ? `pnpm store path ${JSON.stringify(store.settings)}` : render(resolve(path, entry)).trim(),
     prefixes,
     dependencies,
-    name: keyText.match(/^[\w-]+/u)?.[0] ?? dependencies.map(({ producer }) =>
+    name: key.match(/^[\w-]+/u)?.[0] ?? dependencies.map(({ producer }) =>
       producer.step.run?.match(/\b[a-z][\w-]*-v\d+-/u)?.[0]).find(Boolean) ?? path,
     runner: resolve(leg.job["runs-on"], entry),
   };
@@ -852,6 +889,40 @@ function verifyCacheDependencies(signature, context, label) {
   }
 }
 
+const workspaceInstall = (entry, context) => entry.call?.step.uses === "./.github/actions/ci-pnpm" &&
+  actionContext(entry, context)["inputs.task"] === "install" && pnpmInstall.test(entry.step.run ?? "");
+
+function verifyWorkspaceOutputs({ entries, context, label }) {
+  const modules = entries.find(entry => entry.step.id === "modules" && cacheRestore(entry.step));
+  if (!modules) return;
+  let installs = [];
+  let fetches = [];
+  let started = false;
+  for (const entry of entries) {
+    if (!reachable(entry, context)) continue;
+    if (cleansCache(entry, modules.step.with, context)) installs = [];
+    if (cleansCache(entry, { path: ".zammad-addon\nzammad-package" }, context)) fetches = [];
+    if (workspaceInstall(entry, context)) {
+      started = true;
+      installs.push(entry);
+      continue;
+    }
+    const run = entry.step.run ?? "";
+    const image = entry.call?.step.uses === "./.github/actions/zammad-compat-image";
+    const usesModules = /\bpnpm\s+(?:run|exec)\b/u.test(run) || image ||
+      (started && /\b(?:node|npm|npx)\s+(?!--version)/u.test(run));
+    if (usesModules) {
+      assert(installs.some(install => runsWith(install, entry, context)),
+        `${label} needs workspace dependencies after the last clean before ${stepLabel(entry)}`);
+    }
+    if (/\bpnpm run zammad:fetch\b/u.test(run)) fetches.push(entry);
+    if (image && run.includes("'docker', ['buildx'")) {
+      assert(fetches.some(fetch => runsWith(fetch, entry, context)),
+        `${label} needs the pinned add-on after the last clean before building its image`);
+    }
+  }
+}
+
 function verifySeedPrerequisites(leg, signature, restore, save, population, context) {
   const { entries, label } = leg;
   const cacheLabel = `${label} ${signature.name}`;
@@ -886,9 +957,7 @@ function verifySeedPrerequisites(leg, signature, restore, save, population, cont
     const usesWorkspace = /\bpnpm run\b/u.test(run) || action === "./.github/actions/zammad-compat-image" ||
       (action === "./.github/actions/ci-chromium" && /\bnode\s/u.test(run));
     if (usesWorkspace) {
-      const install = requireBefore(entry, item => item.call?.step.uses === "./.github/actions/ci-pnpm" &&
-        actionContext(item, context)["inputs.task"] === "install" && pnpmInstall.test(item.step.run ?? ""),
-      "workspace dependency installation");
+      const install = requireBefore(entry, item => workspaceInstall(item, context), "workspace dependency installation");
       requireCheckout(install);
     }
     if (action === "./.github/actions/zammad-compat-image" && run.includes("'docker', ['buildx'")) {
@@ -998,6 +1067,7 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
     for (const { signature } of downloads) {
       verifyCacheDependencies(signature, context, `${label} ${signature.name}`);
       assert(writers.some(writer => writer.path === signature.path && writer.runner === signature.runner &&
+        (!signature.store || writer.key === signature.unchangedKey) &&
         writer.template === signature.template && (writer.key === signature.key || signature.prefixes.length > 0) &&
         signature.prefixes.every(prefix => writer.key.startsWith(prefix) && signature.key.startsWith(prefix) &&
           writer.key.length > prefix.length && signature.key.length > prefix.length)),
@@ -1012,6 +1082,7 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
         restore.call === scope && before.indexOf(restore) > lastClean && runsWith(restore, reader, context)),
       `${label} needs ${stepLabel(reader)} to have a preceding downloading restore for ${signature.name}`);
     }
+    verifyWorkspaceOutputs(leg);
   }
 }
 
