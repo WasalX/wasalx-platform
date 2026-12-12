@@ -1464,6 +1464,30 @@ test("nightly runs the isolated held inspection and real three-database rollback
     "${{ runner.temp }}/wasalx-nightly/diagnostics/");
 });
 
+test("nightly proof delivery stays blocking and cannot trigger diagnostics", async () => {
+  const { jobs } = parse(await read(".github/workflows/nightly-install.yml"));
+  const job = jobs["nightly-install"];
+  const { steps } = job;
+  const proof = steps.find(step => step.with?.name === "nightly-container-proofs");
+  const diagnostics = steps.find(step => step.with?.name === "nightly-install-diagnostics");
+  assert.equal(diagnostics.if,
+    "failure() && steps.evidence-budget.outputs.workload_outcome == 'failure' && steps.evidence-budget.outputs.timeout_minutes != ''",
+    "only a genuine rehearsal or cleanup failure can select diagnostic delivery");
+  const budget = steps.find(step => step.id === "evidence-budget");
+  const cleanup = steps.find(step => runsFile(step.run ?? "", "scripts/release/installer-nightly.sh", "cleanup"));
+  assert(steps.indexOf(cleanup) < steps.indexOf(budget) && steps.indexOf(budget) < steps.indexOf(proof));
+  assert.equal(budget.env.JOB_STATUS, "${{ job.status }}");
+  assert.equal(budget.env.JOB_MINUTES, job["timeout-minutes"]);
+  assert.equal(budget.env.JOB_STARTED_AT, "${{ steps.evidence-clock.outputs.started_at }}");
+  assert.match(budget.run, /ci-browser-evidence[.]py" nightly$/u);
+  assert.equal(budget["continue-on-error"], undefined);
+  assert.equal(proof.if, "success() && steps.evidence-budget.outputs.workload_outcome == 'success'");
+  assert.equal(proof["continue-on-error"], undefined);
+  for (const upload of [proof, diagnostics]) {
+    assert.equal(upload["timeout-minutes"], "${{ fromJSON(steps.evidence-budget.outputs.timeout_minutes) }}");
+  }
+});
+
 test("nightly rollback publishes a redacted test report with its exit status", async t => {
   const directory = await mkdtemp(join(tmpdir(), "nightly-rollback-diagnostic-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2422,32 +2446,11 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.deepEqual(operator.strategy.matrix.locale, application.strategy.matrix.locale);
   const operatorRun = operator.steps.find(step => runsFile(step.run ?? "", "tests/hosted-platform-operator.mjs"));
   const operatorCapture = operator.steps.find(step => step.id === "journey-captures");
-  const operatorUploads = operator.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
   assert(operatorRun && operatorCapture);
-  assert.equal(operatorUploads.length, 2);
-  const [operatorUpload, operatorFailureUpload] = operatorUploads;
   assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorCapture));
-  assert(operator.steps.indexOf(operatorCapture) < operator.steps.indexOf(operatorUpload));
   assert.equal(operatorCapture.if, undefined);
-  assert.equal(operatorUpload.if, undefined);
-  assert.deepEqual(operatorUpload.with, {
-    name: "application-journey-captures-${{ matrix.locale }}-platform",
-    path: "${{ steps.journey-captures.outputs.paths }}",
-    "if-no-files-found": "error",
-    "retention-days": 7,
-  });
   assert.equal(operatorRun.id, "operator-cases");
   assert.equal(operatorRun.env.WASALX_E2E_OPERATOR_FAILURE_DIR, "${{ runner.temp }}/platform-operator-failure");
-  assert.equal(operatorFailureUpload.if,
-    "failure() && steps.operator-cases.outcome == 'failure' && steps.operator-cases.outputs.diagnostics != ''");
-  assert.equal(operatorFailureUpload.with.name, "platform-operator-failure-${{ matrix.locale }}");
-  assert.deepEqual(operatorFailureUpload.with.path.trim().split("\n"), [
-    "${{ steps.operator-cases.outputs.diagnostics }}/*-test-failed-*.png",
-    "${{ steps.operator-cases.outputs.diagnostics }}/*-trace.zip",
-  ]);
-  assert(operator.steps.indexOf(operatorRun) < operator.steps.indexOf(operatorFailureUpload));
-  assert.equal(operatorFailureUpload.with["if-no-files-found"], "warn");
-  assert.equal(operatorFailureUpload.with["retention-days"], 7);
   assert.equal(application.needs, "portal-browser-build");
   assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 12 }}");
   const { locale, suite } = application.strategy.matrix;
@@ -2595,64 +2598,255 @@ test("Hosted Keycloak cleanup verifies the prebuilt tag and attempts other resou
   }), []);
 });
 
-test("Hosted browser jobs retain Playwright diagnostics on failure or cancellation", async () => {
-  const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const diagnostics = {
-    "application-e2e": {
-      name: "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}",
-      paths: ["output/playwright/application*/*/report/**", "output/playwright/application*/*/results/**"],
-    },
-  };
-  for (const [job, { name, paths }] of Object.entries(diagnostics)) {
-    const upload = jobs[job].steps.find(step =>
-      step.uses?.startsWith("actions/upload-artifact@") && step.if === "failure() || cancelled()");
-    assert(upload, job);
-    assert.equal(upload.with.name, name, job);
-    assert.deepEqual(upload.with.path.trim().split("\n"), paths, job);
-    assert.equal(upload.with["retention-days"], 7, job);
-  }
-});
-
-test("Storybook and Zammad restrict artifact uploads to failure evidence and passing Zammad panel PNGs", async () => {
+test("Browser capture jobs make only bounded artifact delivery advisory", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const zammad = parse(await read(".github/workflows/zammad-compatibility.yml"));
-  const artifactUploads = job => job.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
-  const assertFailureUpload = (step, name, paths) => {
-    assert.equal(step.if, "failure()", name);
-    assert.equal(step.with.name, name);
-    assert.deepEqual(step.with.path.trim().split("\n"), paths);
-    assert.equal(step.with["retention-days"], 7);
-  };
+  const nightly = parse(await read(".github/workflows/nightly-install.yml"));
+  for (const parent of [jobs, nightly.jobs]) {
+    assert.equal(parent["zammad-compatibility"].permissions.actions, "read");
+  }
 
-  const storybookUploads = artifactUploads(jobs.storybook);
-  assert.equal(storybookUploads.length, 1, "storybook-audit");
-  assertFailureUpload(storybookUploads[0], "storybook-audit", [
+  const cases = [
+    [jobs["application-e2e"], "application-fixtures", "application-journey-captures-${{ matrix.locale }}-" + applicationCapturePart,
+      "application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}",
+      ["output/playwright/application*/*/report/**", "output/playwright/application*/*/results/**"]],
+    [jobs["platform-operator-e2e"], "operator-cases", "application-journey-captures-${{ matrix.locale }}-platform",
+      "platform-operator-failure-${{ matrix.locale }}", [
+        "${{ steps.operator-cases.outputs.diagnostics }}/*-test-failed-*.png",
+        "${{ steps.operator-cases.outputs.diagnostics }}/*-trace.zip",
+      ]],
+    ...[zammad.jobs.compatibility, zammad.jobs["database-upgrade"]].map(job => [
+      job, "compatibility-tests", "zammad-agent-panel-captures", "zammad-compatibility-failure-${{ matrix.part }}", [
+        "output/zammad-compat/*/native-*-failure.json",
+        "output/zammad-compat/*/native-*-failure.png",
+        "output/zammad-compat/*/cleanup-diagnostics.json",
+      ],
+    ]),
+  ];
+
+  function assertDeliveryContract(job, testId, captureName, diagnosticName, diagnosticPaths) {
+    const { steps } = job;
+    const uploads = steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
+    assert.equal(uploads.length, 1, "each producer gets one delivery attempt");
+    const [upload] = uploads;
+    const clock = steps.find(step => step.id === "evidence-clock");
+    const testStep = steps.find(step => step.id === testId);
+    const verifier = steps.find(step => step.id === "journey-captures");
+    const plan = steps.find(step => step.id === "browser-evidence");
+    const report = steps.find(step => step.name === "Report browser evidence delivery failure");
+    const phases = [clock, testStep, verifier, plan, upload, report].map(step => steps.indexOf(step));
+    assert(phases.every((position, index) => position >= 0 && (!index || position > phases[index - 1])));
+    assert.equal(job.permissions.actions, "read");
+    assert.equal(clock.env.CHECK_RUN_ID, "${{ job.check_run_id }}");
+    assert.match(clock.run, /^timeout --kill-after=1s 5s .*ci-browser-evidence[.]py clock$/u);
+    assert.equal(job["continue-on-error"], undefined);
+    assert.equal(testStep["continue-on-error"], undefined);
+    assert.equal(verifier["continue-on-error"], undefined, "local capture failures must block the job");
+    assert.equal(verifier.env.CAPTURE_NAME, captureName);
+    assert.match(verifier.run, /ci-browser-evidence[.]py" stage/u);
+    const producerRan = testId === "operator-cases"
+      ? "steps.operator-cases.outputs.diagnostics != ''" : "steps." + testId + ".outcome != 'skipped'";
+    assert.equal(plan.if, "always() && " + producerRan);
+    assert.equal(plan.env.JOB_MINUTES, job["timeout-minutes"]);
+    assert.equal(plan.env.JOB_STARTED_AT, "${{ steps.evidence-clock.outputs.started_at }}");
+    assert.equal(plan.env.JOB_STATUS, "${{ job.status }}");
+    assert.equal(plan.env.TEST_OUTCOME, "${{ steps." + testId + ".outcome }}");
+    assert.equal(plan.env.VERIFY_OUTCOME, "${{ steps.journey-captures.outcome }}");
+    assert.equal(plan.env.CAPTURE_ARCHIVE, "${{ steps.journey-captures.outputs.archive }}");
+    assert.equal(plan.env.DIAGNOSTIC_NAME, diagnosticName);
+    assert.deepEqual(plan.env.DIAGNOSTIC_PATHS.trim().split("\n"), diagnosticPaths);
+    assert.equal(plan.run, "python3 -I -B scripts/ci-browser-evidence.py plan");
+    assert.equal(upload.id, "upload-browser-evidence");
+    assert.equal(upload.if, "always() && steps.browser-evidence.outputs.path != ''");
+    assert.equal(upload["timeout-minutes"], "${{ fromJSON(steps.browser-evidence.outputs.timeout_minutes) }}",
+      "artifact service stalls must end before the job deadline");
+    assert.equal(upload["continue-on-error"], true);
+    assert.deepEqual(upload.with, {
+      name: "${{ steps.browser-evidence.outputs.name }}",
+      path: "${{ steps.browser-evidence.outputs.path }}",
+      archive: "${{ steps.browser-evidence.outputs.archive }}",
+      "if-no-files-found": "${{ steps.browser-evidence.outputs.archive == 'true' && 'warn' || 'error' }}",
+      "retention-days": 7,
+    });
+    assert.equal(report.if,
+      "always() && (steps.upload-browser-evidence.outcome == 'failure' || steps.upload-browser-evidence.outcome == 'cancelled')");
+    assert.deepEqual(report.env, {
+      TEST_OUTCOME: "${{ steps." + testId + ".outcome }}",
+      VERIFY_OUTCOME: "${{ steps.journey-captures.outcome }}",
+      EVIDENCE_NAME: "${{ steps.browser-evidence.outputs.name }}",
+      UPLOAD_OUTCOME: "${{ steps.upload-browser-evidence.outcome }}",
+    });
+    assert.equal(report.run, "python3 -I -B scripts/ci-browser-evidence.py report");
+  }
+
+  for (const [job, ...contract] of cases) {
+    assertDeliveryContract(job, ...contract);
+    const unbounded = structuredClone(job);
+    delete unbounded.steps.find(step => step.id === "upload-browser-evidence")["timeout-minutes"];
+    assert.throws(() => assertDeliveryContract(unbounded, ...contract), /before the job deadline/u);
+    const additionalUpload = structuredClone(job);
+    additionalUpload.steps.push(additionalUpload.steps.find(step => step.id === "upload-browser-evidence"));
+    assert.throws(() => assertDeliveryContract(additionalUpload, ...contract), /one delivery attempt/u);
+  }
+
+  const zammadRun = zammad.jobs.compatibility.steps.find(step => step.id === "compatibility-tests");
+  const zammadStage = zammad.jobs.compatibility.steps.find(step => step.id === "journey-captures");
+  assert.equal(zammadStage.if, "success() && matrix.part == 'browser'");
+  assert.equal(zammadStage.env.WASALX_ZAMMAD_CAPTURE_MANIFEST, "${{ runner.temp }}/zammad-agent-panel-paths");
+  assert.equal(zammadStage.env.WASALX_ZAMMAD_CAPTURE_MANIFEST, zammadRun.env.WASALX_ZAMMAD_CAPTURE_MANIFEST);
+  assert.match(zammadStage.run, /stage "\$WASALX_ZAMMAD_CAPTURE_MANIFEST" --require$/u);
+});
+
+test("Browser evidence reserves reporting time and uses raw test and verifier outcomes", () => {
+  const result = execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c", `
+from datetime import datetime, timedelta, timezone
+import os
+from pathlib import Path
+from runpy import run_path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+evidence = run_path("scripts/ci-browser-evidence.py")
+start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+class Clock(datetime):
+    elapsed = 0
+
+    @classmethod
+    def now(cls, tz):
+        return start + timedelta(seconds=cls.elapsed)
+
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    output = root / "output"
+    summary = root / "summary"
+    env = {
+        "GITHUB_OUTPUT": str(output),
+        "GITHUB_STEP_SUMMARY": str(summary),
+        "JOB_STARTED_AT": start.isoformat(),
+        "JOB_MINUTES": "11",
+        "JOB_STATUS": "success",
+        "TEST_OUTCOME": "success",
+        "VERIFY_OUTCOME": "success",
+        "CAPTURE_ARCHIVE": str(root / "captures.zip"),
+        "DIAGNOSTIC_NAME": "diagnostics",
+        "DIAGNOSTIC_PATHS": "report/**",
+    }
+    with patch.dict(os.environ, env), patch.dict(evidence["plan"].__globals__, {"datetime": Clock}):
+        Clock.elapsed = 570
+        evidence["plan"]()
+        planned = output.read_text()
+        timeout = next(int(line.split("=")[1]) for line in planned.splitlines() if line.startswith("timeout_minutes="))
+        assert timeout == 1 and "archive=false" in planned
+        assert "name=captures.zip" in planned
+        # Model a transport that never returns before the Actions step deadline.
+        deadline = 11 * 60
+        uploader_ends = Clock.elapsed + timeout * 60
+        assert deadline - uploader_ends == 30
+        with patch.dict(os.environ, {"EVIDENCE_NAME": "captures.zip", "UPLOAD_OUTCOME": "failure"}):
+            with patch("sys.argv", ["ci-browser-evidence.py", "report"]):
+                run_path("scripts/ci-browser-evidence.py", run_name="__main__")
+        assert "Test outcome: success. Capture verification: success." in summary.read_text()
+        assert "name=diagnostics" not in output.read_text()
+
+        output.unlink()
+        Clock.elapsed += 1
+        evidence["plan"]()
+        assert not output.exists()
+        assert "remaining job time is too short" in summary.read_text()
+        with patch.dict(os.environ, {"JOB_STARTED_AT": ""}):
+            evidence["plan"]()
+        assert not output.exists()
+        assert "job start time is unavailable" in summary.read_text()
+
+        Clock.elapsed = 45
+        for test, verifier, job_status in [
+            ("failure", "skipped", "failure"),
+            ("cancelled", "skipped", "cancelled"),
+            ("success", "failure", "failure"),
+            ("success", "cancelled", "cancelled"),
+        ]:
+            with patch.dict(os.environ, {
+                "TEST_OUTCOME": test, "VERIFY_OUTCOME": verifier, "JOB_STATUS": job_status,
+            }):
+                evidence["plan"]()
+            planned = output.read_text()
+            assert "name=diagnostics" in planned and "archive=true" in planned
+            assert "report/**" in planned and "captures.zip" not in planned
+            output.unlink()
+
+        # Upload and job status alone cannot make diagnostics eligible.
+        for outcome in ("failure", "cancelled"):
+            with patch.dict(os.environ, {"JOB_STATUS": outcome, "UPLOAD_OUTCOME": outcome}):
+                evidence["plan"]()
+            assert not output.exists()
+
+    with patch.dict(os.environ, env), patch.dict(evidence["plan_nightly"].__globals__, {"datetime": Clock}):
+        Clock.elapsed = 570
+        for workload in ("success", "failure"):
+            with patch.dict(os.environ, {"JOB_STATUS": workload}):
+                evidence["plan_nightly"]()
+            # A proof upload can fail later. The recorded success still prevents diagnostics.
+            assert output.read_text().splitlines() == [f"workload_outcome={workload}", "timeout_minutes=1"]
+            output.unlink()
+
+        Clock.elapsed += 1
+        try:
+            evidence["plan_nightly"]()
+        except SystemExit as error:
+            assert "proof upload" in str(error).lower()
+        else:
+            raise AssertionError("required nightly proof delivery was silently skipped")
+        assert output.read_text().splitlines() == ["workload_outcome=success"]
+        output.unlink()
+        with patch.dict(os.environ, {"JOB_STATUS": "failure"}):
+            evidence["plan_nightly"]()
+        assert output.read_text().splitlines() == ["workload_outcome=failure"]
+`], { cwd: repository, encoding: "utf8", windowsHide: true });
+  assert.match(result, /::warning title=Browser evidence delivery failed::/u);
+});
+
+test("Browser capture staging fails if a nonempty required file cannot be opened", async t => {
+  const directory = await mkdtemp(join(tmpdir(), "capture-read-failure-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "unreadable.png"), "synthetic capture");
+  execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c", `
+import builtins
+from pathlib import Path
+from runpy import run_path
+from unittest.mock import patch
+
+stage = run_path(${JSON.stringify(join(repository, "scripts/ci-browser-evidence.py"))})["stage_capture_archive"]
+source = Path("unreadable.png")
+assert source.is_file() and source.stat().st_size > 0
+original_open = builtins.open
+
+def denied_open(file, *args, **kwargs):
+    if isinstance(file, (str, Path)) and Path(file) == source:
+        raise PermissionError("injected capture read failure")
+    return original_open(file, *args, **kwargs)
+
+with patch("builtins.open", side_effect=denied_open):
+    try:
+        stage([str(source)], Path("captures.zip"))
+    except PermissionError as error:
+        assert "injected capture read failure" in str(error)
+    else:
+        raise AssertionError("an unreadable required capture was accepted")
+`], { cwd: directory, windowsHide: true });
+});
+
+test("Storybook uploads only failure evidence", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const uploads = jobs.storybook.steps.filter(step => step.uses?.startsWith("actions/upload-artifact@"));
+  assert.equal(uploads.length, 1);
+  const [upload] = uploads;
+  assert.equal(upload.if, "failure()");
+  assert.equal(upload.with.name, "storybook-audit");
+  assert.deepEqual(upload.with.path.trim().split("\n"), [
     "test-results/storybook", "output/playwright/design-system", "output/playwright/inbox/synthetic",
   ]);
-
-  const captureName = "zammad-agent-panel-captures";
-  const assertZammadUploads = (uploads) => {
-    assert.equal(uploads.length, 2, "Zammad artifact upload count");
-    const capture = uploads.find(step => step.with?.name === captureName);
-    assert(capture, captureName);
-    assertFailureUpload(uploads.find(step => step !== capture), "zammad-compatibility-failure-${{ matrix.part }}", [
-      "output/zammad-compat/*/native-*-failure.json",
-      "output/zammad-compat/*/native-*-failure.png",
-      "output/zammad-compat/*/cleanup-diagnostics.json",
-    ]);
-    assert.equal(capture.if, "matrix.part == 'browser'", captureName);
-    assert.equal(capture.with.path, "output/zammad-compat/*/agent-panel/*.png", "Zammad capture path");
-    assert.equal(capture.with["if-no-files-found"], "error", captureName);
-    assert.equal(capture.with["retention-days"], 7, captureName);
-  };
-
-  const zammadUploads = artifactUploads(zammad.jobs.compatibility);
-  assertZammadUploads(zammadUploads);
-
-  const widenedUploads = structuredClone(zammadUploads);
-  widenedUploads.find(step => step.with.name === captureName).with.path = "output/zammad-compat/*/agent-panel/*";
-  assert.throws(() => assertZammadUploads(widenedUploads), /Zammad capture path/u);
-  assert.throws(() => assertZammadUploads([...zammadUploads, zammadUploads[0]]), /Zammad artifact upload count/u);
+  assert.equal(upload.with["retention-days"], 7);
 });
 
 test("Operator log assertion messages omit values and locator details", () => {
@@ -2724,28 +2918,60 @@ test("Successful owner, administrator and platform fixture shards retain every n
   const journeys = steps.find(step => step.name === "Test application fixtures");
   const verify = steps.find(step => step.id === "journey-captures");
   const platformVerify = jobs["platform-operator-e2e"].steps.find(step => step.id === "journey-captures");
-  assert.deepEqual(platformVerify.env, { CAPTURE_LOCALE: "${{ matrix.locale }}" });
-  const uploads = steps.filter(step =>
-    step.uses?.startsWith("actions/upload-artifact@") && step.if !== "failure() || cancelled()");
-  assert.equal(uploads.length, 1);
-  const [upload] = uploads;
+  const zammad = parse(await read(".github/workflows/zammad-compatibility.yml"));
+  const zammadVerify = zammad.jobs.compatibility.steps.find(step => step.id === "journey-captures");
+  assert.equal(platformVerify.env.CAPTURE_LOCALE, "${{ matrix.locale }}");
   assert(journeys);
   assert(verify);
   assert.equal(verify.if, "success() && matrix.suite.shard");
-  assert.equal(upload.if, "success() && steps.journey-captures.outputs.paths != ''");
   assert(steps.indexOf(verify) > steps.indexOf(journeys));
-  assert(steps.indexOf(upload) > steps.indexOf(verify));
-  assert.equal(upload.with.name, "application-journey-captures-${{ matrix.locale }}-" + applicationCapturePart);
-  assert.equal(upload.with.path, "${{ steps.journey-captures.outputs.paths }}");
-  assert.equal(upload.with["if-no-files-found"], "error");
-  assert.equal(upload.with["retention-days"], 7);
-  assert.deepEqual(verify.env, {
-    CAPTURE_LOCALE: "${{ matrix.locale }}",
-    CAPTURE_PART: applicationCapturePart,
-  });
+  assert.equal(verify.env.CAPTURE_LOCALE, "${{ matrix.locale }}");
+  assert.equal(verify.env.CAPTURE_PART, applicationCapturePart);
 
   const directory = await mkdtemp(join(tmpdir(), "journey-captures-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
+  function captureEnv(locale, part, output) {
+    return {
+      CAPTURE_LOCALE: locale,
+      CAPTURE_PART: part,
+      CAPTURE_NAME: `fixture-${locale}-${part}`,
+      GITHUB_OUTPUT: output,
+      GITHUB_WORKSPACE: repository,
+      RUNNER_TEMP: directory,
+    };
+  }
+  async function verifyArchive(env, paths) {
+    const archive = join(directory, env.CAPTURE_NAME + ".zip");
+    assert.equal((await readFile(env.GITHUB_OUTPUT, "utf8")).trim(), `archive=${archive}`);
+    const members = execFileSync(process.platform === "win32" ? "python" : "python3", ["-I", "-B", "-c", `
+import json
+import sys
+from zipfile import ZipFile
+
+with ZipFile(sys.argv[1]) as archive:
+    assert all(archive.read(member) == b"synthetic capture" for member in archive.namelist())
+    print(json.dumps(archive.namelist()))
+`, archive], { encoding: "utf8", windowsHide: true });
+    assert.deepEqual(JSON.parse(members), paths.map(path => posix.basename(path)));
+    await rm(archive);
+    await rm(env.GITHUB_OUTPUT);
+  }
+
+  const zammadPaths = ["panel-light.png", "panel-dark.png"];
+  for (const path of zammadPaths) await writeFile(join(directory, path), "synthetic capture");
+  const zammadEnv = {
+    ...captureEnv("ar", "zammad", join(directory, "zammad-output")),
+    WASALX_ZAMMAD_CAPTURE_MANIFEST: join(directory, "zammad-capture-paths"),
+  };
+  await writeFile(zammadEnv.WASALX_ZAMMAD_CAPTURE_MANIFEST, zammadPaths.join("\n") + "\n");
+  const zammadArchive = runWorkflowScript(zammadVerify.run, zammadEnv, directory);
+  assert.equal(zammadArchive.status, 0, zammadArchive.stderr);
+  await verifyArchive(zammadEnv, zammadPaths);
+  await writeFile(zammadEnv.WASALX_ZAMMAD_CAPTURE_MANIFEST, "");
+  const emptyZammad = runWorkflowScript(zammadVerify.run, zammadEnv, directory);
+  assert.equal(emptyZammad.status, 1, emptyZammad.stderr);
+  assert.match(emptyZammad.stderr, /Expected at least one browser capture/u);
+  await assert.rejects(readFile(zammadEnv.GITHUB_OUTPUT), { code: "ENOENT" });
 
   for (const locale of ["en", "ar"]) {
     const viewports = ["desktop", "mobile-390"];
@@ -2776,15 +3002,14 @@ test("Successful owner, administrator and platform fixture shards retain every n
       }
 
       const output = join(directory, "outputs");
-      const env = { CAPTURE_LOCALE: locale, CAPTURE_PART: shard, GITHUB_OUTPUT: output, GITHUB_WORKSPACE: repository };
+      const env = captureEnv(locale, shard, output);
       const workflow = shard === "platform" ? platformVerify : verify;
       const complete = runWorkflowScript(workflow.run, env, directory);
       assert.equal(complete.status, 0, complete.stderr);
-      assert.equal(await readFile(output, "utf8"), `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`);
+      await verifyArchive(env, paths);
 
       const missing = shard === "desktop" ? responsiveShellPaths[0] : paths[0];
       await rename(join(directory, missing), join(directory, missing.replace(/\.png$/u, "-renamed.png")));
-      await rm(output);
       const partial = runWorkflowScript(workflow.run, env, directory);
       assert.equal(partial.status, 1, partial.stderr);
       assert(partial.stderr.includes(missing), partial.stderr);
@@ -2817,12 +3042,11 @@ test("Successful owner, administrator and platform fixture shards retain every n
         assert(!allPaths.includes(path) && !platformPaths.includes(path));
         await writeFile(join(directory, path), "synthetic capture");
       }
-      const env = { CAPTURE_LOCALE: locale, CAPTURE_PART: part, GITHUB_OUTPUT: output, GITHUB_WORKSPACE: repository };
+      const env = captureEnv(locale, part, output);
       const complete = runWorkflowScript(verify.run, env, directory);
       assert.equal(complete.status, 0, complete.stderr);
       if (paths.length) {
-        assert.equal(await readFile(output, "utf8"), `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`);
-        await rm(output);
+        await verifyArchive(env, paths);
         await rm(join(directory, paths[0]));
         const partial = runWorkflowScript(verify.run, env, directory);
         assert.equal(partial.status, 1, partial.stderr);
@@ -5801,9 +6025,17 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
 });
 
-test("the Zammad compatibility image helper requires critical-path review", async () => {
+test("qualification producers and their evidence helpers require critical-path review", async () => {
   const { classes } = JSON.parse(await read(".github/critical-paths.json"));
-  assert(classes["repo-settings-branch-protection-and-release-gates"].includes("scripts/zammad-compat-image.mjs"));
+  const releaseGates = classes["repo-settings-branch-protection-and-release-gates"];
+  for (const path of [
+    "scripts/ci-browser-evidence.py",
+    "scripts/dev-install/test-container-rollback.py",
+    "scripts/release/installer-nightly.sh",
+    "scripts/zammad-compat-image.mjs",
+    "tests/e2e/journey-captures.mjs",
+    "tests/zammad-image-browser-compat.test.mjs",
+  ]) assert(releaseGates.some(glob => posix.matchesGlob(path, glob)), path);
 });
 
 test("host review covers production and outside access while DEV credentials stay critical", async () => {

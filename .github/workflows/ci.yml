@@ -718,8 +718,9 @@ jobs:
     needs: portal-browser-build
     if: *portal-browser-suite
     name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
+    permissions: {actions: read, contents: read}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.suite.timeout_minutes }}
+    timeout-minutes: &application-e2e-timeout ${{ matrix.suite.timeout_minutes }}
     env: *ci-chromium-env
     strategy:
       fail-fast: false
@@ -758,6 +759,14 @@ jobs:
         locale: [en, ar]
     steps:
       - *integration-checkout
+      - &browser-evidence-clock
+        name: Read the browser job start time
+        id: evidence-clock
+        continue-on-error: true
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: timeout --kill-after=1s 5s python3 -I -B scripts/ci-browser-evidence.py clock
       - *integration-node
       - *integration-pnpm
       - *download-portal-browser
@@ -765,6 +774,7 @@ jobs:
       - *extract-portal-browser
       - *install-ci-chromium
       - name: Test application fixtures
+        id: application-fixtures
         env:
           WASALX_E2E_SKIP_BUILD: '1'
           WASALX_E2E_LOCALES: ${{ matrix.locale }}
@@ -776,40 +786,66 @@ jobs:
             export WASALX_E2E_SHARD="$CI_BROWSER_SHARD/3"
           fi
           node scripts/run-application-e2e.mjs
-      - name: Verify every synthetic journey screenshot
+      - name: Verify and stage synthetic journey screenshots
         id: journey-captures
         if: success() && matrix.suite.shard
         env:
           CAPTURE_LOCALE: ${{ matrix.locale }}
           CAPTURE_PART: ${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}
-        run: node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" "$CAPTURE_PART"
-      - name: Upload synthetic journey screenshots
-        if: success() && steps.journey-captures.outputs.paths != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: application-journey-captures-${{ matrix.locale }}-${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}
-          path: ${{ steps.journey-captures.outputs.paths }}
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() || cancelled()
-        with:
-          name: application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}
-          path: |
+          CAPTURE_NAME: application-journey-captures-${{ matrix.locale }}-${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}
+        run: |
+          manifest="$RUNNER_TEMP/journey-captures.txt"
+          node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" "$CAPTURE_PART" > "$manifest"
+          python3 -I -B "$GITHUB_WORKSPACE/scripts/ci-browser-evidence.py" stage "$manifest"
+      - name: Plan browser evidence delivery
+        id: browser-evidence
+        if: always() && steps.application-fixtures.outcome != 'skipped'
+        env:
+          JOB_MINUTES: *application-e2e-timeout
+          JOB_STARTED_AT: ${{ steps.evidence-clock.outputs.started_at }}
+          JOB_STATUS: ${{ job.status }}
+          TEST_OUTCOME: ${{ steps.application-fixtures.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          CAPTURE_ARCHIVE: ${{ steps.journey-captures.outputs.archive }}
+          DIAGNOSTIC_NAME: application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}
+          DIAGNOSTIC_PATHS: |
             output/playwright/application*/*/report/**
             output/playwright/application*/*/results/**
+        run: python3 -I -B scripts/ci-browser-evidence.py plan
+      - &upload-browser-evidence
+        name: Upload browser evidence
+        id: upload-browser-evidence
+        if: always() && steps.browser-evidence.outputs.path != ''
+        timeout-minutes: ${{ fromJSON(steps.browser-evidence.outputs.timeout_minutes) }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.browser-evidence.outputs.name }}
+          path: ${{ steps.browser-evidence.outputs.path }}
+          archive: ${{ steps.browser-evidence.outputs.archive }}
+          if-no-files-found: ${{ steps.browser-evidence.outputs.archive == 'true' && 'warn' || 'error' }}
           retention-days: 7
+      - name: Report browser evidence delivery failure
+        if: >-
+          always() && (steps.upload-browser-evidence.outcome == 'failure' ||
+          steps.upload-browser-evidence.outcome == 'cancelled')
+        env:
+          TEST_OUTCOME: ${{ steps.application-fixtures.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          EVIDENCE_NAME: ${{ steps.browser-evidence.outputs.name }}
+          UPLOAD_OUTCOME: ${{ steps.upload-browser-evidence.outcome }}
+        run: python3 -I -B scripts/ci-browser-evidence.py report
 
   platform-operator-e2e:
     needs: portal-browser-build
     if: *portal-browser-suite
     name: Platform Operator E2E (${{ matrix.locale }})
-    permissions: {contents: read, packages: read}
+    permissions: {actions: read, contents: read, packages: read}
     concurrency:
       group: ${{ format('non-pr-platform-operator-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: &platform-e2e-timeout 6
     env: *ci-chromium-env
     strategy:
       fail-fast: false
@@ -818,6 +854,7 @@ jobs:
         locale: [en, ar]
     steps:
       - *integration-checkout
+      - *browser-evidence-clock
       - *integration-node
       - *integration-pnpm
       - *integration-build
@@ -837,28 +874,41 @@ jobs:
         run: |
           echo "diagnostics=$WASALX_E2E_OPERATOR_FAILURE_DIR" >> "$GITHUB_OUTPUT"
           node tests/hosted-platform-operator.mjs "$E2E_LOCALE"
-      - name: Verify every synthetic platform screenshot
+      - name: Verify and stage synthetic platform screenshots
         id: journey-captures
         env:
           CAPTURE_LOCALE: ${{ matrix.locale }}
-        run: node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" platform
-      - name: Upload synthetic platform screenshots
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: application-journey-captures-${{ matrix.locale }}-platform
-          path: ${{ steps.journey-captures.outputs.paths }}
-          if-no-files-found: error
-          retention-days: 7
-      - name: Upload synthetic platform failure diagnostics
-        if: failure() && steps.operator-cases.outcome == 'failure' && steps.operator-cases.outputs.diagnostics != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: platform-operator-failure-${{ matrix.locale }}
-          path: |
+          CAPTURE_NAME: application-journey-captures-${{ matrix.locale }}-platform
+        run: |
+          manifest="$RUNNER_TEMP/journey-captures.txt"
+          node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" platform > "$manifest"
+          python3 -I -B "$GITHUB_WORKSPACE/scripts/ci-browser-evidence.py" stage "$manifest" --require
+      - name: Plan browser evidence delivery
+        id: browser-evidence
+        if: always() && steps.operator-cases.outputs.diagnostics != ''
+        env:
+          JOB_MINUTES: *platform-e2e-timeout
+          JOB_STARTED_AT: ${{ steps.evidence-clock.outputs.started_at }}
+          JOB_STATUS: ${{ job.status }}
+          TEST_OUTCOME: ${{ steps.operator-cases.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          CAPTURE_ARCHIVE: ${{ steps.journey-captures.outputs.archive }}
+          DIAGNOSTIC_NAME: platform-operator-failure-${{ matrix.locale }}
+          DIAGNOSTIC_PATHS: |
             ${{ steps.operator-cases.outputs.diagnostics }}/*-test-failed-*.png
             ${{ steps.operator-cases.outputs.diagnostics }}/*-trace.zip
-          if-no-files-found: warn
-          retention-days: 7
+        run: python3 -I -B scripts/ci-browser-evidence.py plan
+      - *upload-browser-evidence
+      - name: Report browser evidence delivery failure
+        if: >-
+          always() && (steps.upload-browser-evidence.outcome == 'failure' ||
+          steps.upload-browser-evidence.outcome == 'cancelled')
+        env:
+          TEST_OUTCOME: ${{ steps.operator-cases.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          EVIDENCE_NAME: ${{ steps.browser-evidence.outputs.name }}
+          UPLOAD_OUTCOME: ${{ steps.upload-browser-evidence.outcome }}
+        run: python3 -I -B scripts/ci-browser-evidence.py report
 
   keycloak-identity:
     needs: changes
@@ -1073,7 +1123,7 @@ jobs:
   zammad-compatibility:
     needs: changes
     if: *full-suite
-    permissions: {contents: read, packages: read}
+    permissions: {actions: read, contents: read, packages: read}
     uses: ./.github/workflows/zammad-compatibility.yml
 
   clamav-runtime:
