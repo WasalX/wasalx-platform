@@ -1210,7 +1210,16 @@ export function uiCoverage({
   };
   const projectsOption = property(options, "projects");
   const projectList = projectsOption?.expression?.expression ?? projectsOption;
-  const projects = projectList?.elements.flatMap((entry) => {
+  function projectEntries(node) {
+    if (!node) return [];
+    if (ts.isIdentifier(node))
+      return projectEntries(declarations.get(node.text));
+    if (!ts.isArrayLiteralExpression(node)) return [node];
+    return node.elements.flatMap((entry) =>
+      ts.isSpreadElement(entry) ? projectEntries(entry.expression) : [entry],
+    );
+  }
+  const projects = projectEntries(projectList).flatMap((entry) => {
     const name = property(entry, "name")?.text;
     const viewport =
       name === "desktop"

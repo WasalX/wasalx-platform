@@ -11,6 +11,15 @@ export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
 export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
+export const groupsCaptureTitle = "Tenant administrator captures managed groups";
+export const groupsCaptureFile = "groups-captures.spec.ts";
+export const groupsCaptureProject = (viewport) => `groups-captures-${viewport}`;
+export const groupsCaptureViewports = Object.fromEntries(
+  Object.values(standardViewports).map((viewport) => [
+    groupsCaptureProject(viewport),
+    viewport,
+  ]),
+);
 
 const tenantDesign = {
   ...standardCapture,
@@ -40,6 +49,12 @@ const metaCostCapture = {
   ...standardCapture,
   file: "meta-cost-captures.fixture.ts",
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
+};
+const groupsCapture = {
+  themes,
+  viewports: groupsCaptureViewports,
+  file: groupsCaptureFile,
+  title: (theme) => `${groupsCaptureTitle} in ${theme}`,
 };
 
 const publicSiteSpec = "public-site.spec.ts";
@@ -105,6 +120,10 @@ const adminCaptures = {
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
+  "group-configuration": groupsCapture,
+  "group-business-hours": groupsCapture,
+  "group-history-grants": groupsCapture,
+  "group-invite": groupsCapture,
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {

@@ -1,5 +1,6 @@
 import { delimiter, dirname, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import { groupsCaptureFile, groupsCaptureProject } from "./tests/e2e/journey-captures.mjs";
 
 const tenantRoles = [
   "tenant_owner",
@@ -77,6 +78,37 @@ const tabletProject = {
   },
 };
 
+const desktopAndPhone = [
+  {
+    name: "desktop",
+    grepInvert: tabletOnly,
+    use: {
+      ...devices["Desktop Chrome"],
+      viewport: { width: 1_440, height: 1_000 },
+    },
+  },
+  {
+    name: "mobile-390",
+    grepInvert: /(?:^|\s)@(?:tablet|desktop)-only(?:\s|$)/u,
+    use: {
+      browserName: "chromium" as const,
+      deviceScaleFactor: 1,
+      hasTouch: true,
+      isMobile: true,
+      viewport: { width: 390, height: 844 },
+    },
+  },
+];
+// Playwright shards whole spec groups in project order. The hosted capture
+// guard verifies both appended projects land on administrator shard 3/3.
+const groupsCaptureProjects = !platformUrl && role === "tenant_admin"
+  ? desktopAndPhone.map(project => ({
+    ...project,
+    name: groupsCaptureProject(project.name),
+    testMatch: groupsCaptureFile,
+  }))
+  : [];
+
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: platformUrl ? operatorSpecs : tenantSpecs,
@@ -121,26 +153,9 @@ export default defineConfig({
       : "retain-on-failure",
   },
   projects: [
-    {
-      name: "desktop",
-      grepInvert: tabletOnly,
-      use: {
-        ...devices["Desktop Chrome"],
-        viewport: { width: 1_440, height: 1_000 },
-      },
-    },
-    {
-      name: "mobile-390",
-      grepInvert: /(?:^|\s)@(?:tablet|desktop)-only(?:\s|$)/u,
-      use: {
-        browserName: "chromium" as const,
-        deviceScaleFactor: 1,
-        hasTouch: true,
-        isMobile: true,
-        viewport: { width: 390, height: 844 },
-      },
-    },
+    ...desktopAndPhone,
     tabletProject,
+    ...groupsCaptureProjects,
   ].sort(
     (left, right) =>
       Number(right.name === firstProject) - Number(left.name === firstProject),
