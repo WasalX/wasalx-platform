@@ -778,6 +778,48 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
 }
 
 const cacheContractRegressions = [
+  ["a clean checkout between infrastructure preparation and save", /infra-tools.*consecutive/u, workflows => {
+    const { steps } = workflows["cache-seed.yml"].jobs["seed-zammad-cache"];
+    const index = steps.findIndex(step => step.id === "infra-tool-cache");
+    steps.splice(index + 2, 0, structuredClone(steps[0]));
+  }],
+  ["a skipped seed selector on main pushes", /seed-selection.*select.*push/u, workflows => {
+    const { steps } = workflows["cache-seed.yml"].jobs["seed-selection"];
+    steps.find(step => step.id === "select").if = "github.event_name == 'schedule'";
+  }],
+  ["an ESLint miss after a workflow tool hit", /seed-caches.*eslint.*restore/u, workflows => {
+    const { steps } = workflows["cache-seed.yml"].jobs["seed-caches"];
+    steps.find(step => step.id === "eslint-cache").if = "steps.workflow-tool-cache.outputs.cache-hit != 'true'";
+  }],
+  ["a service dependency exported from the wrong output of pnpm", /service.*dependency/iu, (_workflows, actions) => {
+    actions["./.github/actions/ci-pnpm"].outputs["dependency-key"].value = "${{ steps.pnpm.outputs.store }}";
+  }],
+  ["a service build environment bound to the wrong input", /service.*dependency/iu, (_workflows, actions) => {
+    const key = actions["./.github/actions/ci-pnpm"].runs.steps.find(step => step.id === "build-key");
+    key.env.DEPENDENCY_KEY = "${{ inputs.seed-dependencies }}";
+  }],
+  ["identical SHA templates without an ESLint fallback", /checks.*eslint.*main writer/u, workflows => {
+    for (const job of [workflows["ci.yml"].jobs.checks, workflows["cache-seed.yml"].jobs["seed-caches"]]) {
+      delete job.steps.find(step => step.id === "eslint-cache").with["restore-keys"];
+    }
+  }],
+  ["a candidate install using a different store option", /typescript-comparison.*store path/u, workflows => {
+    const { steps } = workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
+    const candidate = steps.find(step => step.id === "compare");
+    candidate.run = candidate.run.replace("pnpm install", "pnpm install --store-dir .other-store");
+  }],
+  ["an install-only store environment override", /store path/u, (_workflows, actions) => {
+    const install = actions["./.github/actions/ci-pnpm"].runs.steps.find(step => step.run?.includes("pnpm install"));
+    install.env.npm_config_store_dir = ".other-store";
+  }],
+  ["an infrastructure population path override", /seed-zammad-cache.*infrastructure.*path/u, workflows => {
+    const { steps } = workflows["cache-seed.yml"].jobs["seed-zammad-cache"];
+    steps.find(step => step.run?.includes("validate-infra.sh")).env = { WASALX_INFRA_TOOL_CACHE: "elsewhere" };
+  }],
+  ["a nested nightly Buildx reader without a download", /zammad-compatibility.*preceding.*restore.*buildx/u, (_workflows, actions) => {
+    const restore = actions["./.github/actions/ci-buildx"].runs.steps.find(cacheRestore);
+    restore.if = "github.workflow != 'nightly-install'";
+  }],
   ["an orphaned store prefix in another workflow", /typescript-comparison.*main writer/u, workflows => {
     const job = workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
     const restore = job.steps.find(cacheRestore);
@@ -1162,6 +1204,27 @@ test("reusable workflow calls resolve inputs on each matrix row", () => {
   assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
   caller.jobs.call.strategy.matrix.mode.push("release");
   assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+});
+
+test("reusable workflows forward the selected string operand on each PR matrix row", () => {
+  const call = {
+    uses: "./.github/workflows/middle.yml",
+    strategy: { matrix: { mode: ["check", "release"] } },
+    with: { mode: "${{ matrix.mode == 'release' && 'release' || 'check' }}" },
+  };
+  const leaf = { uses: "./.github/workflows/leaf.yml" };
+  const workflows = {
+    "caller.yml": { on: { pull_request: null }, jobs: { call } },
+    "middle.yml": { on: { workflow_call: { inputs: { mode: { type: "string" } } } }, jobs: { leaf } },
+    "leaf.yml": { on: { workflow_call: null }, jobs: {} },
+  };
+  for (const value of [call.with.mode, "${{ matrix.mode }}"]) {
+    call.with.mode = value;
+    for (const mode of ["check", "release", "other"]) {
+      leaf.if = `inputs.mode == '${mode}'`;
+      assert.equal(workflowEvents(workflows)["leaf.yml"].has("pull_request"), mode !== "other", value + " -> " + mode);
+    }
+  }
 });
 
 test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
