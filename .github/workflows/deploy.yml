@@ -22,7 +22,7 @@ on:
         required: false
         type: string
       dev_current:
-        description: Reconcile DEV after verifying the running cutover under the deploy lock
+        description: Reconcile DEV while holding the agent tick.lock from verification through readback
         type: boolean
         default: false
 

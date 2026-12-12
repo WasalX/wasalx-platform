@@ -15,8 +15,9 @@ verified manifest and its checksum to the local installer. A candidate must
 descend from the last healthy installed commit.
 
 The container installer runs one full Compose project, `wasalx-dev`, on the
-DEV host. It takes the configured deploy lock, snapshots the three product databases,
-validates the full environment and applies the existing hosted migration gate
+DEV host. It takes its configured `lock_file` for each installer action,
+snapshots the three product databases, validates the full environment and
+applies the existing hosted migration gate
 to the exact candidate. It pins product services to the verified image digests
 and uses the repository's Compose files. It checks portal and control API HTTP
 health and verifies container identity, digest, state, issuer and secure sign-in before accepting the
@@ -53,8 +54,10 @@ Before selecting by outcome, the receiver checks the schema and CI attempt
 binding of all stored receipts for that attempt and refuses duplicate
 deployments for any outcome.
 
-Receipt statuses record historical outcomes. Use the
-[DEV reconciliation procedure](../../DELIVERY.md#reconcile-the-current-dev-deployment)
+Receipt statuses record historical outcomes. Hold the agent's `tick.lock`
+through verification, dispatch and readback so an overlapping tick exits
+without writing a receipt. The installer acquires its own lock for verification.
+Follow the [DEV reconciliation procedure](../../DELIVERY.md#reconcile-the-current-dev-deployment)
 to mark the verified running build active in GitHub.
 
 The relay currently matches its cursor and successful workflow run titles by

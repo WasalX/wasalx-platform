@@ -39,21 +39,35 @@ post_dev_deployment_status() {
   ' | gh api --method POST "$endpoint/$deployment/statuses" --input - >/dev/null
 }
 
-active_dev_deployments() {
-  local endpoint=$1 target=$2 pages page response
-  # REST filters by task and environment. Resolve the latest statuses in one
-  # GraphQL request per page, binding every node to its REST deployment ID.
-  pages=$(gh api --method GET --paginate --slurp "$endpoint" \
+dev_deployment_history() {
+  local endpoint=$1 receipt_id=$2
+  # Select receipts and status batches from the same pages. A separate SHA
+  # lookup can miss a new deployment whose first status write was interrupted.
+  gh api --method GET --paginate --slurp "$endpoint" \
     -f environment=dev -f task=deploy:unattended -f per_page=100 | dev_receipt_query '
-      . as $pages | dev_deployment_rows
+      if length == 1 then .[0] else error("invalid DEV deployment pages") end
+      | . as $pages | dev_deployment_rows
       | if all($pages[]; length <= 100 and (length > 0 or ($pages | length) == 1))
           and all(.[]; (.id | valid_deployment_id) and (.node_id | type == "string" and length > 0)
             and .environment == "dev" and .task == "deploy:unattended")
           and length == (unique_by(.id) | length)
           and length == (unique_by(.node_id) | length)
-          and ($target == "" or any(.[]; (.id | tostring) == $target))
-        then $pages[] | map({id, node_id}) else error("ambiguous DEV deployment history") end
-    ' -ec --arg target "$target") || return
+        then . else error("ambiguous DEV deployment history") end
+      | {
+          pages: ($pages | map(map({id, node_id}))),
+          receipts: [
+            .[] | if (.payload | type) == "string" then .payload |= fromjson else . end
+            | if (.payload.receipt_id | type == "string" and length > 0)
+              then . else error("missing stored dev deployment receipt identity") end
+            | select(.payload.receipt_id == $receipt_id) | {id, sha, payload}
+          ]
+        }
+    ' -ecs --arg receipt_id "$receipt_id"
+}
+
+active_dev_deployments() {
+  local page response
+  # Bind each GraphQL node to its REST deployment ID before returning successes.
   while IFS= read -r page; do
     [[ "$page" != '[]' ]] || continue
     response=$(jq -c '{
@@ -71,7 +85,7 @@ active_dev_deployments() {
         then error("incomplete or ambiguous DEV deployment statuses") else .data.nodes end
       | to_entries[] | select(.value.latestStatus.state == "SUCCESS") | $page[.key].id
     ' <<< "$response" || return
-  done <<< "$pages"
+  done
 }
 
 reconcile_dev_deployments() {
@@ -90,7 +104,7 @@ reconcile_dev_deployments() {
 
 record_dev_receipt() {
   local commit=${1,,} id=$2 receipt=$3 current=${4:-false} result run attempt run_info
-  local endpoint deployment payload state statuses recorded active
+  local endpoint history deployment payload state statuses recorded active
   receipt=$(validate_dev_receipt "$commit" "$id" "$receipt") || return
   require_main_ancestor "$commit" || return
   read -r run attempt result < <(jq -r '[.run, .attempt, .result] | @tsv' <<< "$receipt") || return
@@ -107,28 +121,26 @@ record_dev_receipt() {
 
   endpoint="repos/$GITHUB_REPOSITORY/deployments"
   payload=$(jq -c --arg id "$id" '. + {receipt_id: $id}' <<< "$receipt") || return
+  history=$(dev_deployment_history "$endpoint" "$id") || return
   # Keep each terminal result in its own deployment so a successful install preserves the rollback history.
-  deployment=$(gh api --method GET --paginate --slurp "$endpoint" \
-    -f sha="$commit" -f environment=dev -f task=deploy:unattended -f per_page=100 | dev_receipt_query '
-      dev_deployment_rows | map(if (.payload | type) == "string" then .payload |= fromjson else . end)
-      | map(select(.payload.receipt_id == $payload.receipt_id))
+  deployment=$(dev_receipt_query '
+      .receipts
       | map(
           if (.payload.result | valid_outcome | not) then error("invalid stored dev deployment receipt outcome")
-          elif (.id | valid_deployment_id)
+          elif .sha == $commit
             and (.payload | del(.receipt_id) | valid_receipt($commit; $payload.receipt_id)) then .
           else error("invalid stored dev deployment receipt") end
         )
-      | if (group_by(.payload.result) | any(.[]; length > 1))
-          or (map(.id) | length != (unique | length))
+      | if group_by(.payload.result) | any(.[]; length > 1)
         then error("duplicate stored dev deployment receipt outcome") else . end
       | map(select(.payload.result == $payload.result))
       | if length == 0 then ""
         elif length == 1 and (.[0].payload | .images |= sort) == $payload then .[0].id
         else error("conflicting dev deployment receipt") end
-    ' -er --arg commit "$commit" --argjson payload "$payload") || return
+    ' -er --arg commit "$commit" --argjson payload "$payload" <<< "$history") || return
   if [[ "$current" == true ]]; then
-    # The DEV queue and deploy lock cover the entire scan and all writes.
-    active=$(active_dev_deployments "$endpoint" "$deployment") || return
+    # The agent tick lock and DEV workflow queue cover the scan and all writes.
+    active=$(jq -ec '.pages[]' <<< "$history" | active_dev_deployments) || return
   fi
   if [[ -z "$deployment" ]]; then
     deployment=$(jq -cn --arg ref "$commit" --argjson payload "$payload" '
