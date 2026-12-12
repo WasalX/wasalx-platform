@@ -137,6 +137,27 @@ case "$1 $2" in
   'api repos/fixture/deploy-record/actions/runs/18/attempts/1')
     cat newer-run.json
     ;;
+  'api graphql')
+    [[ "$3 $4" == '--input -' ]]
+    request=$(cat)
+    jq -e '.query | contains("nodes(ids: $ids)") and contains("... on Deployment") and contains("latestStatus")' <<< "$request" >/dev/null
+    jq -c '.variables.ids' <<< "$request" >> status-batches.jsonl
+    states=$(jq -n 'reduce inputs as $row ({}; .[input_filename] = $row.state)' status-*.json)
+    jq --argjson states "$states" '
+      .variables.ids | map(
+        . as $node | $states["status-" + ltrimstr("node-") + ".json"] as $state
+        | {id: $node, latestStatus: (if $state == null then null else {state: ($state | ascii_upcase)} end)}
+      ) | {data: {nodes: .}}
+      | if .data.nodes[-1].id != "node-41" then .
+        elif env.BAD_BATCH == "partial" then .errors = [{message: "incomplete"}]
+        elif env.BAD_BATCH == "missing" then del(.data.nodes[-1])
+        elif env.BAD_BATCH == "null" then .data.nodes[-1] = null
+        elif env.BAD_BATCH == "duplicate" then .data.nodes[-1] = .data.nodes[0]
+        elif env.BAD_BATCH == "omitted" then del(.data.nodes[-1].latestStatus)
+        elif env.BAD_BATCH == "unknown" then .data.nodes[-1].latestStatus.state = "UNKNOWN"
+        else . end
+    ' <<< "$request"
+    ;;
   'api --method')
     case "$3 $6" in
       'GET repos/fixture/deploy-record/deployments')
@@ -146,9 +167,17 @@ case "$1 $2" in
             GITHUB_RUN_ID=33 GITHUB_STEP_SUMMARY=newer-summary DEV_CURRENT=true GITHUB_RUN_ATTEMPT=1 \
             "$BASH" --noprofile --norc -euo pipefail receipt.sh
         fi
+        [[ "$4 $5" == "--paginate --slurp" && "$*" == *"-f environment=dev -f task=deploy:unattended"* ]]
+        if [[ "$8" == "environment=dev" ]]; then
+          [[ "$*" == *"-f per_page=100"* ]]
+        fi
         jq -cs --arg scope "$8" '
-          reverse | map([{id, payload}]) | if length == 0 then [[]] else . end
+          reverse | map(. + {node_id: ("node-" + (.id | tostring))})
+          | if length == 0 then [[]]
+            elif $scope == "environment=dev" then [range(0; length; 100) as $offset | .[$offset:($offset + 100)]]
+            else map([.]) end
           | if $scope == "environment=dev" and env.DUPLICATE_DEPLOYMENT_PAGE == "yes" then . + [.[0]] else . end
+          | if $scope == "environment=dev" and env.BAD_BATCH == "scope" then .[-1][-1].task = "other" else . end
         ' deployments.jsonl
         ;;
       'POST -')
@@ -507,6 +536,51 @@ esac
               assert.match(rollback.stderr, /requires a fresh dispatch/u);
               assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
             });
+            const batchLog = join(directory, "status-batches.jsonl");
+            const history = Array.from({ length: 102 }, (_, index) => ({
+              ...original, id: 41 + index,
+              payload: index === 101 ? { ...newer, receipt_id: `${commit}-18-1` }
+                : { ...deployed, run: 100 + index, receipt_id: `${commit}-${100 + index}-2` },
+            }));
+            const seedHistory = async rows => {
+              await Promise.all([
+                writeFile(deployments, rows.map(row => JSON.stringify(row)).join("\n") + "\n"),
+                writeFile(ghCalls, ""), writeFile(batchLog, ""),
+                ...rows.map(({ id }) => writeFile(join(directory, `status-${id}.json`),
+                  JSON.stringify({ state: id === 41 || id === 43 ? "success" : "inactive" }))),
+              ]);
+            };
+            await scenario.test("bounds latest status reads by page and retires a later-page success", async () => {
+              await seedHistory(history);
+              const current = markCurrent(newerOptions);
+              assert.ifError(current.error);
+              assert.equal(current.status, 0, current.stderr);
+              const calls = await readFile(ghCalls, "utf8");
+              assert.deepEqual(calls.match(/deployments\/\d+\/statuses --input -/gu), [
+                "deployments/43/statuses --input -", "deployments/41/statuses --input -", "deployments/142/statuses --input -",
+              ]);
+              assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "inactive");
+              assert.equal(JSON.parse(await readFile(join(directory, "status-142.json"), "utf8")).state, "success");
+              assert.equal(calls.match(/statuses\?per_page=1/gu)?.length ?? 0, 0);
+              const batches = (await readFile(batchLog, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+              const ids = history.map(({ id }) => `node-${id}`).reverse();
+              assert.deepEqual(batches, [ids.slice(0, 100), ids.slice(100)]);
+              await Promise.all([writeFile(ghCalls, ""), writeFile(batchLog, "")]);
+              const replay = markCurrent(newerOptions);
+              assert.ifError(replay.error);
+              assert.equal(replay.status, 0, replay.stderr);
+              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST|statuses\?per_page=1/u);
+              assert.equal((await readFile(batchLog, "utf8")).trim().split("\n").length, 2);
+            });
+            for (const fault of ["partial", "missing", "null", "duplicate", "omitted", "unknown", "scope"]) {
+              await scenario.test(`rejects ${fault} deployment batch data before any writes`, async () => {
+                await seedHistory(history.slice(0, fault === "partial" ? 101 : 3));
+                const invalid = markCurrent(newerOptions, { BAD_BATCH: fault });
+                assert.ifError(invalid.error);
+                assert.ok(invalid.status > 0, invalid.stderr);
+                assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+              });
+            }
             for (const overlap of [false, true]) {
               const order = overlap ? "with overlapping receipt workflows" : "after the newer receipt is recorded";
               await scenario.test(`preserves the newer success ${order}`, async () => {
