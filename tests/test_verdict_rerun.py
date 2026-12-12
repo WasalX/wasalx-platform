@@ -35,6 +35,19 @@ WRAPPED_LABELS = (
     "\ufeff- [x] [~~VERDICT~~](#section_(review)):",
     r"[**VERDICT**](#part\)two):",
     "[**VER**<i>DICT</i>](#review):",
+    "[**VER**](#review)<i>DICT</i>:",
+    "VER[DI][section]CT:",
+    "VER[DI]CT:",
+    "[VE][first][RDI](#second)[CT](#third):",
+    "**VERDICT**：",
+    "VER\u200bDICT:",
+    "VERDICT∶",
+    "VERDICT꞉",
+    "VERDICTː",
+    "VER<span>DI</span>CT&#xfe55;",
+    "V\u200bER\u2060DI\ufeffCT∶",
+    "\ufeff2. [VE\u200dR](#review)<b>DI\ufe0fCT</b>：",
+    "ＶＥＲＤＩＣＴ：",
 )
 NUMBER, RUN, GATE = 72, 9001, 77
 PULL = f"{REPO}/pulls/{NUMBER}"
@@ -289,6 +302,7 @@ class VerdictRerunTest(unittest.TestCase):
         review_data=None,
         server=SERVER,
         calls=None,
+        latest_head=HEAD,
     ):
         if jobs is None:
             jobs = [job("checks (lint)", "success"), job("ci-gate", "failure", GATE)]
@@ -310,6 +324,9 @@ class VerdictRerunTest(unittest.TestCase):
 
         def github(*args, parse=True):
             calls.append(args)
+            if args == (PULL,) and status is None and calls.count(args) > 1:
+                current = responses[PULL]
+                return {**current, "head": {**current["head"], "sha": latest_head}}
             if args[:2] == ("--method", "POST"):
                 self.assertFalse(parse)
                 self.assertEqual(args[-1], RERUN)
@@ -322,15 +339,20 @@ class VerdictRerunTest(unittest.TestCase):
 
         with patch.object(verdict, "github", github):
             event_body = event(body, author, action, pr)
+            responses[COMMENTS] = [[event_body["comment"]]]
             if status is not None:
                 event_body = {"sha": HEAD, "sender": BOT, **status}
                 event_body.pop("creator", None)
-                data = review_responses() if review_data is None else review_data
-                responses.update(data)
+                if review_data is None:
+                    review_data = review_responses()
+            if review_data is not None:
+                responses.update(review_data)
 
             def read_api(command, **kwargs):
                 self.assertEqual(command[:2], ["gh", "api"])
                 response = github(*command[2:])
+                if isinstance(response, Exception):
+                    raise response
                 return subprocess.CompletedProcess(command, 0, json.dumps(response))
 
             env = dict(SIGNED) if status is not None else {ACCOUNT: ""}
@@ -360,10 +382,50 @@ class VerdictRerunTest(unittest.TestCase):
                 (PULL,),
                 ("--paginate", "--slurp", RUNS),
                 ("--paginate", "--slurp", JOBS),
+                (PULL,),
+                ("--paginate", "--slurp", COMMENTS),
                 ("--method", "POST", RERUN),
             ],
         )
         self.assertIn(f"job {GATE} of run {RUN} for PR #{NUMBER}", result)
+
+    def test_comment_recovery_rechecks_rejections_across_pages(self):
+        for label in ("VERDICT:", "1. VERDICT:", *WRAPPED_LABELS):
+            with self.subTest(label=label):
+                newer = {**event(f"{label} NO_GO {HEAD}")["comment"], "id": 6}
+                data = {COMMENTS: [[event()["comment"]], [newer]]}
+                calls = []
+                reason = "NO_GO verdict" if label == "VERDICT:" else "malformed verdict"
+                with self.assertRaisesRegex(ValueError, reason):
+                    self.rerun(review_data=data, calls=calls)
+                self.assertEqual(calls[-1], ("--paginate", "--slurp", COMMENTS))
+                self.assertFalse(any("POST" in call for call in calls))
+
+    def test_comment_recovery_requires_the_triggering_go_on_the_live_head(self):
+        original = event()["comment"]
+        for pages in (
+            [[original], [{**original, "id": 6}]],
+            [[{**original, "body": GO.replace(HEAD, OLD)}]],
+        ):
+            with self.subTest(pages=pages):
+                calls = self.assert_skipped("current GO", review_data={COMMENTS: pages})
+                self.assertEqual(calls[-1], ("--paginate", "--slurp", COMMENTS))
+        calls = self.assert_skipped(f"PR #{NUMBER} head", latest_head=OLD)
+        self.assertEqual(calls[-1], (PULL,))
+
+    def test_comment_recovery_fails_closed_without_a_readable_decision(self):
+        for pages, error in (
+            ([[]], ValueError),
+            ([[event(BARE_GO)["comment"]]], ValueError),
+            ([[event()["comment"]], [{**event(None)["comment"], "id": 6}]], ValueError),
+            (subprocess.CalledProcessError(1, "gh"), subprocess.CalledProcessError),
+        ):
+            with self.subTest(pages=pages):
+                calls = []
+                with self.assertRaises(error):
+                    self.rerun(review_data={COMMENTS: pages}, calls=calls)
+                self.assertEqual(calls[-1], ("--paginate", "--slurp", COMMENTS))
+                self.assertFalse(any("POST" in call for call in calls))
 
     def test_only_a_clean_go_can_admit_or_request_a_rerun(self):
         for body in (
@@ -437,6 +499,8 @@ class VerdictRerunTest(unittest.TestCase):
             "[**Verdict**](#review) discussion continues here.",
             "<strong>Verdict</strong> discussion: still open.",
             "<em>Discuss</em> [**VERDICT**](#review): NO_GO",
+            "[**VER**](#review)<i>DICT</i> discussion： still open.",
+            "See [**VER**](#review)<i>DICT</i>： NO_GO in the guide.",
         ):
             with self.subTest(body=body):
                 pages = [[event()["comment"]], [{**event(body)["comment"], "id": 6}]]
@@ -444,12 +508,27 @@ class VerdictRerunTest(unittest.TestCase):
                     self.assertEqual(
                         review.reviewed_commit(REPO, NUMBER, {REVIEWER}), (HEAD, 5)
                     )
+                _, calls = self.rerun(review_data={COMMENTS: pages})
+                self.assertEqual(calls[-2], ("--paginate", "--slurp", COMMENTS))
+                self.assertEqual(
+                    [call for call in calls if "POST" in call],
+                    [("--method", "POST", RERUN)],
+                )
+                data = review_responses()
+                data[COMMENTS].append([{**event(body)["comment"], "id": 9037}])
+                _, calls = self.rerun(status=RECEIPT, review_data=data)
+                self.assertEqual(
+                    [call for call in calls if "POST" in call],
+                    [("--method", "POST", RERUN)],
+                )
 
     def test_newest_matching_pr_across_pages_only(self):
         other = {**run(3, run_id=99), "pull_requests": [{"number": NUMBER + 1}]}
         result, calls = self.rerun(run_pages=[[other], [run(2), run(1, run_id=1)]])
         self.assertIn(f"job {GATE} of run {RUN}", result)
-        self.assertEqual(calls[-2], ("--paginate", "--slurp", JOBS))
+        self.assertEqual(calls[-4], ("--paginate", "--slurp", JOBS))
+        self.assertEqual(calls[-3], (PULL,))
+        self.assertEqual(calls[-2], ("--paginate", "--slurp", COMMENTS))
         self.assertEqual(calls[-1], ("--method", "POST", RERUN))
         self.assert_skipped(
             "in_progress", run_pages=[[other], [run(2, "in_progress"), run(1)]]
