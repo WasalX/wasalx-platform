@@ -3130,7 +3130,8 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const fixtureEntry = { ...file(blob), path: fixturePath };
   const axeEdit = testPatch(["const root = 'main';"], ["const root = 'body';"], "tests/helpers/axe.ts");
   const reviewedLoss = (changes, changedPath) => {
-    const current = changes.map(change => ({ ...file(blob), path: change.filename }));
+    const current = changes.filter(change => change.status !== "removed")
+      .map(change => ({ ...file(blob), path: change.filename }));
     return {
       files: changes, comments: [[priorGo]], current,
       earlier: current.map(entry => entry.path === changedPath ? { ...entry, sha: otherBlob } : entry),
@@ -3141,6 +3142,19 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const secondInstaller = "tests/installer-hosted-images.test.mjs";
   const exportTest = "tests/csv-export-portal.test.mjs";
   const responseCheck = "assert.equal(response.status, 200);";
+  const suiteLaunchers = [
+    ["tests/visual/inbox-synthetic.spec.ts", "for (const { surface, script, observedSeconds } of journeys) {",
+      "for (const { surface, script, observedSeconds } of journeys.slice(0, 4)) {"],
+    ["tests/visual/storybook-ci.spec.ts", "for (const [storyId, entry] of stories) {", "for (const [storyId, entry] of stories.slice(1)) {"],
+    ["tests/visual/design-system.spec.ts", "for (const storyId of visualStories) {", "for (const storyId of visualStories.slice(1)) {"],
+    ["tests/ci-phase-admission.test.mjs", "[path],", '[path, "-k", "cleanup"],'],
+    ["tests/application-e2e-harness.test.mjs", '["tests/playwright-runner.test.py"]', '["tests/playwright-runner.test.py", "-k", "network"]'],
+    ["tests/simulation-native-isolation.test.mjs", "[fileURLToPath(new URL('./native-isolation.test.py',import.meta.url))]",
+      "[fileURLToPath(new URL('./native-isolation.test.py',import.meta.url)), '-k', 'owner']"],
+    ["tests/zammad-image-browser-compat.test.mjs", 'const nativeRaceSource = await readFile(join(process.cwd(), "tests/team-admin-race-native.rb"));',
+      'const nativeRaceSource = await readFile(join(process.cwd(), "tests/team-admin-native.rb"));'],
+    ["tests/portal-workspace-native.rb", "load ENV.fetch('WASALX_NATIVE_MAILBOX_TEST_PATH'), true", "nil"],
+  ];
   const cases = [
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
     ["base policy directory read recovers after one timeout", { retryEndpoint: baseDirectory }],
@@ -3222,6 +3236,18 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["modified shared axe helper requires review", {
       files: [axeEdit], comments: [], expected: missing,
     }],
+    ["Storybook story discovery requires review", {
+      files: [testPatch(['stories: ["../app/design-system/**/*.stories.@(ts|tsx)"],'],
+        ['stories: ["../app/design-system/**/*.stories.ts"],'], ".storybook/main.ts")],
+      comments: [], expected: missing,
+    }],
+    ...suiteLaunchers.flatMap(([path, before, after]) => [
+      ["suite selection requires review in " + path, {
+        files: [testPatch([before], [after], path)], comments: [], expected: missing,
+      }],
+      ["a reviewed suite launcher cannot replace an assertion in " + path,
+        reviewedLoss([axeEdit, testPatch([], [responseCheck], path), testPatch([responseCheck], [], exportTest)], exportTest)],
+    ]),
     ...[
       "scripts/dev-install/test_container_install.py",
       "scripts/dev-install/test-container-rollback.py",
@@ -3319,11 +3345,36 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       const reindent = testPatch([check], ["  " + check], secondInstaller);
       const otherLoss = testPatch([check], [], secondInstaller);
       const replacement = testPatch([], [check], testFile);
+      const deleted = {
+        filename: firstInstaller, status: "removed", additions: 0, deletions: 1,
+        patch: "@@ -1 +0,0 @@\n-" + check,
+      };
+      const doubleReplacement = {
+        filename: testFile, status: "added", additions: 2, deletions: 0,
+        patch: "@@ -0,0 +1,2 @@\n+" + check + "\n+" + check,
+      };
+      const repeatedDeletion = { ...deleted, deletions: 2, patch: "@@ -1,2 +0,0 @@\n-" + check + "\n-" + check };
       return [false, true].flatMap(reverse => {
         const order = reverse ? "second file first" : "first file first";
         const local = reverse ? [reindent, loss] : [loss, reindent];
         const sources = reverse ? [otherLoss, loss] : [loss, otherLoss];
         return [
+          ...[
+            ["deleted test", deleted, replacement],
+            ["deleted test with repeated checks", repeatedDeletion, doubleReplacement],
+            ["deleted test with no patch", { ...deleted, patch: undefined }, replacement],
+            ["deleted test with a partial patch", { ...deleted, deletions: 2 }, doubleReplacement],
+            ["modified test with no patch", { ...withoutPatch, filename: firstInstaller }, replacement],
+            ["modified test with a partial patch", { ...loss, deletions: 2 }, doubleReplacement],
+            ["test renamed out of the suite", { ...renameToSupport, previous_filename: firstInstaller }, replacement],
+          ].map(([kind, source, destination]) => [
+            kind + " cannot mask loss of " + check + " with " + order,
+            reviewedLoss([axeEdit, ...(reverse ? [otherLoss, source] : [source, otherLoss]), destination], secondInstaller),
+          ]),
+          ["a complete deletion and a separate loss can both move " + check + " with " + order, {
+            ...reviewedLoss([axeEdit, ...(reverse ? [otherLoss, deleted] : [deleted, otherLoss]), doubleReplacement], secondInstaller),
+            expected: 0,
+          }],
           ["reindent cannot offset loss of " + check + " with " + order,
             reviewedLoss([axeEdit, ...local], firstInstaller)],
           ...[firstInstaller, secondInstaller].map(path => [
