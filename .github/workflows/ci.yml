@@ -45,6 +45,7 @@ jobs:
       full: ${{ steps.selection.outputs.full }}
       checks: ${{ steps.selection.outputs.checks }}
       reason: ${{ steps.selection.outputs.reason }}
+      cosign: ${{ steps.cosign.outputs.needed }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
       portal-http: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.portal-http == 'false') && 'false' || 'true' }}
@@ -66,6 +67,17 @@ jobs:
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
         run: node scripts/ci-selection.mjs
+      - id: cosign
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          needed=true
+          if [[ -n "$BASE" ]] && git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
+            scripts/release/cosign-pin.json .github/actions/cosign .github/workflows/ci.yml \
+            scripts/release/images-by-digest.py scripts/release/image_registry_retry.py; then
+            needed=false
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
       - id: infra
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
@@ -351,6 +363,16 @@ jobs:
         env:
           WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
         run: bash scripts/test-docker-stack.sh --smoke-model
+      - uses: ./.github/actions/cosign
+        if: &check-cosign matrix.mode == 'lint' && needs.changes.outputs.cosign != 'false'
+      - name: Check pinned Cosign bundle flags without signing
+        if: *check-cosign
+        run: |
+          cosign sign --yes --upload=false --bundle signature.json --help >/dev/null
+          cosign attest --yes --no-upload --type slsaprovenance --predicate predicate.json --bundle provenance.json --help >/dev/null
+          cosign attach attestation --attestation signature.json --help >/dev/null
+          cosign verify --certificate-identity example --certificate-oidc-issuer https://issuer.example --help >/dev/null
+          cosign verify-attestation --type slsaprovenance --certificate-identity example --certificate-oidc-issuer https://issuer.example --help >/dev/null
       - name: Check image publication contracts
         if: matrix.mode == 'lint'
         run: |
