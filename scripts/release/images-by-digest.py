@@ -1108,6 +1108,11 @@ def verify_signatures(reference, *, commit=None, retry_missing_bundle=False):
         ("verify", ()),
         ("verify-attestation", ("--type", "slsaprovenance")),
     ):
+        limits = (
+            {"timeout": 20, "budget": 90}
+            if retry_missing_bundle and action == "verify-attestation"
+            else {}
+        )
         try:
             registry_output(
                 "cosign",
@@ -1116,11 +1121,16 @@ def verify_signatures(reference, *, commit=None, retry_missing_bundle=False):
                 *options,
                 reference,
                 retry_missing_bundle=retry_missing_bundle,
+                **limits,
             )
         except subprocess.CalledProcessError as error:
             reason = last_diagnostic(error.stderr) or f"exit status {error.returncode}"
             raise RuntimeError(
                 f"Cosign {action} failed for {reference} with expected signer {MAIN_PUBLISHER}: {reason}"
+            ) from error
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(
+                f"Cosign {action} timed out for {reference} with expected signer {MAIN_PUBLISHER}"
             ) from error
 
 

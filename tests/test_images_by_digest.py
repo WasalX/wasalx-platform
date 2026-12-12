@@ -1942,11 +1942,17 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         verify = ("cosign", "verify", *common, reference)
         attest = ("cosign", "verify-attestation", *common, "--type", "slsaprovenance", reference)
         missing_bundle = "no valid bundles exist in registry"
+        only_image_signature = (
+            "none of the attestations matched the predicate type: slsaprovenance, "
+            "found: https://sigstore.dev/cosign/sign/v1"
+        )
         for command, reason in (
             (verify, missing_bundle),
             (attest, missing_bundle),
             (verify, "no signatures found"),
             (attest, "no attestations found"),
+            (attest, "no matching attestations: "),
+            (attest, only_image_signature),
         ):
             diagnostic = f"Error: {reason}\nerror during command execution: {reason}\n".encode()
             commands = [verify, attest]
@@ -1956,14 +1962,22 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             commands.insert(failed_attempt, command)
             with (self.subTest(action=command[1], reason=reason),
                   patch.object(subprocess, "run", side_effect=results) as run,
-                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
+                  patch("time.monotonic", return_value=100),
+                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
                 images.verify_signatures(reference, retry_missing_bundle=True)
                 self.assertEqual([call.args[0] for call in run.call_args_list], commands)
+                self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list],
+                                 [20 if args == attest else None for args in commands])
                 sleep.assert_called_once_with(10)
+                self.assertIn("retrying in 10 seconds", logs.getvalue())
 
     def test_verification_failure_identifies_the_image_and_expected_signer(self):
         reference = "ghcr.io/wasalx/portal@sha256:" + "1" * 64
         missing = "no valid bundles exist in registry"
+        only_image_signature = (
+            "none of the attestations matched the predicate type: slsaprovenance, "
+            "found: https://sigstore.dev/cosign/sign/v1"
+        )
         for action, reason, retry_missing_bundle, delays in [
             ("verify", missing, True, [10, 20]),
             ("verify", missing, False, []),
@@ -1972,6 +1986,14 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             ("verify-attestation", "no attestations found", False, []),
             ("verify", "no matching signatures", True, []),
             ("verify-attestation", "no matching attestations", True, []),
+            ("verify-attestation", "no matching attestations:", True, [10, 20]),
+            ("verify-attestation", only_image_signature, True, [10, 20]),
+            ("verify-attestation", "no matching attestations:", False, []),
+            ("verify-attestation", only_image_signature, False, []),
+            ("verify", "no matching attestations:", True, []),
+            ("verify-attestation", "no matching attestations: certificate identity mismatch", True, []),
+            ("verify-attestation", "certificate identity mismatch\nError: no matching attestations:", True, []),
+            ("verify-attestation", only_image_signature.replace("https://sigstore.dev/cosign/sign/v1", "custom"), True, []),
         ]:
             diagnostic = f"Error: {reason}\n".encode()
             failure = subprocess.CalledProcessError(1, ("cosign", action), stderr=diagnostic)
@@ -1983,12 +2005,15 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 expected_actions.insert(0, "verify")
             with (self.subTest(action=action, reason=reason, retry_missing_bundle=retry_missing_bundle),
                   patch.object(subprocess, "run", side_effect=results) as run,
-                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
+                  patch("time.monotonic", return_value=100),
+                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO()) as logs):
                 with self.assertRaises(RuntimeError) as raised:
                     images.verify_signatures(reference, retry_missing_bundle=retry_missing_bundle)
                 self.assertIn(reference, str(raised.exception))
                 self.assertIn(images.MAIN_PUBLISHER, str(raised.exception))
-                self.assertIn(reason, str(raised.exception))
+                self.assertIn(reason.splitlines()[-1], str(raised.exception))
+                self.assertIn(reason, logs.getvalue())
+                self.assertIn(f"Cosign {action} failed", str(raised.exception))
                 self.assertEqual([call.args[0][1] for call in run.call_args_list], expected_actions)
                 self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
 
