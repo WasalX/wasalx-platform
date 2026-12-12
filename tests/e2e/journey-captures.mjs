@@ -11,6 +11,15 @@ export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
 export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
+export const mailboxJourneySpec = "mailbox-lifecycle.spec.ts";
+/** @type {Record<string, "desktop" | "mobile-390">} */
+export const mailboxJourneyViewports = {
+  "mailbox-desktop": "desktop",
+  "mailbox-mobile-390": "mobile-390",
+};
+export const mailboxLifecycleTitle = "Tenant administrator manages a customer mailbox";
+export const mailboxRecoveryTitle = "Tenant administrator reconciles mailbox changes";
+export const emailMatcherTitle = "Tenant administrator corrects a rejected email matcher";
 
 const tenantDesign = {
   ...standardCapture,
@@ -41,6 +50,12 @@ const metaCostCapture = {
   file: "meta-cost-captures.fixture.ts",
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
 };
+const mailboxCapture = (title) => ({
+  themes,
+  viewports: mailboxJourneyViewports,
+  file: mailboxJourneySpec,
+  title: (theme) => `${title} in ${theme}`,
+});
 
 const publicSiteSpec = "public-site.spec.ts";
 const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
@@ -105,6 +120,12 @@ const adminCaptures = {
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
+  "mailbox-empty": mailboxCapture(mailboxLifecycleTitle),
+  "mailbox-paged": mailboxCapture(mailboxLifecycleTitle),
+  "mailbox-activation-blocked": mailboxCapture(mailboxLifecycleTitle),
+  "mailbox-signature-saved": mailboxCapture(mailboxLifecycleTitle),
+  "mailbox-change-unconfirmed": mailboxCapture(mailboxRecoveryTitle),
+  "client-routing-email-rejected": mailboxCapture(emailMatcherTitle),
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {

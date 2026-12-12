@@ -1,5 +1,6 @@
 import { delimiter, dirname, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import { mailboxJourneySpec, mailboxJourneyViewports } from "./tests/e2e/journey-captures.mjs";
 
 const tenantRoles = [
   "tenant_owner",
@@ -48,6 +49,7 @@ const tenantSpecs = [
   "meta-cost.spec.ts",
   "meta-cost-statements.spec.ts",
   "meta-account-transition-execution.spec.ts",
+  ...(role === "tenant_admin" ? [mailboxJourneySpec] : []),
 ];
 const operatorSpecs = [
   "meta-cost-operator.spec.ts",
@@ -75,6 +77,21 @@ const tabletProject = {
     isMobile: true,
     viewport: { width: 820, height: 1_180 },
   },
+};
+const desktopUse = {
+  ...devices["Desktop Chrome"],
+  viewport: { width: 1_440, height: 1_000 },
+};
+const phoneUse = {
+  browserName: "chromium" as const,
+  deviceScaleFactor: 1,
+  hasTouch: true,
+  isMobile: true,
+  viewport: { width: 390, height: 844 },
+};
+const viewportUse = {
+  desktop: desktopUse,
+  "mobile-390": phoneUse,
 };
 
 export default defineConfig({
@@ -124,23 +141,24 @@ export default defineConfig({
     {
       name: "desktop",
       grepInvert: tabletOnly,
-      use: {
-        ...devices["Desktop Chrome"],
-        viewport: { width: 1_440, height: 1_000 },
-      },
+      testIgnore: mailboxJourneySpec,
+      use: desktopUse,
     },
     {
       name: "mobile-390",
       grepInvert: /(?:^|\s)@(?:tablet|desktop)-only(?:\s|$)/u,
-      use: {
-        browserName: "chromium" as const,
-        deviceScaleFactor: 1,
-        hasTouch: true,
-        isMobile: true,
-        viewport: { width: 390, height: 844 },
-      },
+      testIgnore: mailboxJourneySpec,
+      use: phoneUse,
     },
     tabletProject,
+    // Keep both mailbox projects at the end of the administrator shard order.
+    ...(!platformUrl && role === "tenant_admin"
+      ? Object.entries(mailboxJourneyViewports).map(([name, viewport]) => ({
+          name,
+          testMatch: mailboxJourneySpec,
+          use: viewportUse[viewport],
+        }))
+      : []),
   ].sort(
     (left, right) =>
       Number(right.name === firstProject) - Number(left.name === firstProject),

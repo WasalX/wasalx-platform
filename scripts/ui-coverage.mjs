@@ -1166,11 +1166,25 @@ export function uiCoverage({
     "playwright.application.config.ts",
     read("playwright.application.config.ts"),
   );
-  const declarations = new Map(
-    config.statements
+  const variables = (ast) =>
+    ast.statements
       .flatMap((statement) => statement.declarationList?.declarations ?? [])
-      .map(({ name, initializer }) => [name.getText(), initializer]),
-  );
+      .map(({ name, initializer }) => [name.getText(), initializer]);
+  const declarations = new Map();
+  for (const statement of config.statements.filter(ts.isImportDeclaration)) {
+    const specifier = statement.moduleSpecifier.text;
+    const source =
+      specifier.startsWith(".") && sources.get(posix.normalize(specifier));
+    const bindings = statement.importClause?.namedBindings;
+    if (!source || !bindings || !ts.isNamedImports(bindings)) continue;
+    const exported = new Map(variables(source.ast));
+    for (const { name, propertyName } of bindings.elements) {
+      const initializer = exported.get((propertyName ?? name).text);
+      if (initializer) declarations.set(name.text, initializer);
+    }
+  }
+  for (const [name, initializer] of variables(config))
+    declarations.set(name, initializer);
   const roles = value(declarations.get("tenantRoles"), new Map());
   const options = config.statements.find(ts.isExportAssignment)?.expression
     .arguments?.[0];
@@ -1221,8 +1235,10 @@ export function uiCoverage({
     if (!viewport) return [];
     const exclude = property(entry, "grepInvert");
     const regex = (declarations.get(exclude?.getText()) ?? exclude)?.getText();
+    const use = property(entry, "use");
+    const useOptions = declarations.get(use?.getText()) ?? use;
     const width = value(
-      property(property(property(entry, "use"), "viewport"), "width"),
+      property(property(useOptions, "viewport"), "width"),
       new Map(),
     );
     const delimiter = regex?.lastIndexOf("/");

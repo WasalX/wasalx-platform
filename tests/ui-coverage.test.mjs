@@ -135,21 +135,25 @@ test("UI coverage resolves named Playwright spec lists with locale and role spre
     "app/arabic/page.tsx": "",
     "app/platform/page.tsx": "",
     "playwright.application.config.ts": `
+      import { publicSpec as tenantPublicSpec } from "./tests/e2e/spec-names.mjs";
       const tenantRoles = ["tenant_owner", "agent"] as const;
       const language = process.env.WASALX_E2E_LOCALE ?? "en";
       const role = process.env.WASALX_E2E_ROLE ?? "tenant_owner";
       const platformSpecs = language === "en" ? ["operator.spec.ts"] : [];
       const operatorSpecs = [...platformSpecs];
-      const publicSpecs = ["public-site.spec.ts"];
+      const publicSpecs = [tenantPublicSpec];
       const tenantSpecs = [
         language === "ar" ? "arabic.spec.ts" : "english.spec.ts",
         ...(role === "tenant_owner" ? publicSpecs : []),
       ];
+      const desktopUse = { viewport: { width: 1440 } };
       export default defineConfig({
         testMatch: platformUrl ? operatorSpecs : tenantSpecs,
-        projects: [{ name: "desktop", use: { viewport: { width: 1440 } } }],
+        projects: [{ name: "desktop", use: desktopUse }],
       });
     `,
+    "tests/e2e/spec-names.mjs":
+      'export const publicSpec = "public-site.spec.ts";',
     "tests/e2e/public-site.spec.ts":
       'test("public site", async ({ page }) => await page.goto("/"));',
     "tests/e2e/english.spec.ts":
