@@ -27,6 +27,7 @@ import { registerConnectionRecoveryJourneys, registerConnectionTabletJourneys } 
 import { registerConnectionAccessJourneys } from "./connection-access.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
+import { registerGroupBulkJourneys } from "./group-bulk.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
 import { registerSliceFourRegressionJourneys } from "./slice-four-regressions.fixture";
 import { registerRoutingBotActionJourneys } from "./routing-bot-actions.fixture";
@@ -2121,6 +2122,9 @@ registerConnectionAccessJourneys("en", role, (page, path) => expectNetworkFailur
 registerConnectionTabletJourneys("en", role, open);
 
 registerGroupInviteJourneys("en", role, open);
+registerGroupBulkJourneys("en", role, open, (page, path) =>
+  expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
+);
 registerQuickJumpJourneys("en", role, open);
 registerSliceFourRegressionJourneys("en", role, open);
 
