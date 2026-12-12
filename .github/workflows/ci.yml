@@ -12,11 +12,6 @@ on:
         description: Publish unit coverage without the full suite
         type: boolean
         default: false
-  workflow_call:
-    inputs:
-      branch_dispatch:
-        type: boolean
-        required: true
   schedule:
     - cron: '43 */6 * * *'
     - cron: '43 23 * * *'
@@ -25,7 +20,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: wasalx-run-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}', github.ref) ||
+    github.event_name == 'pull_request' && format('wasalx-run-ci-pr-{0}', github.event.pull_request.number) ||
+    format('wasalx-run-ci-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -1167,7 +1165,7 @@ jobs:
           retention-days: 7
 
   ci-gate:
-    if: always() && (!inputs.branch_dispatch || !cancelled()) && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
+    if: always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
     needs:
       - changes
       - workflow-lint

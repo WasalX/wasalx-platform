@@ -32,8 +32,6 @@ const ciDiffEvents = "github.event_name == 'pull_request' || github.event_name =
 const tier3Events = "github.event_name == 'schedule' || " + fullDispatch;
 const fullSuiteEvents = "(github.event_name == 'merge_group' || " + tier3Events + ")";
 const fullSuiteCondition = "${{ !cancelled() && " + fullSuiteEvents + " }}";
-const gateCondition = "always() && (!inputs.branch_dispatch || !cancelled()) && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)";
-const branchDispatchWorkflow = "ci-branch-dispatch.yml";
 const requiredPrJobs = ["changes", "workflow-lint", "privacy", "dependency-review"];
 const selectedPrJobs = ["checks", "infra-validate", "dev-install-dryrun"];
 const prOnlySelectedJobs = ["portal-http"];
@@ -53,8 +51,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const ci = parse(await read(directory + "/ci.yml")).jobs;
-  const locks = new Set(["ci.yml:publish", "main-image-aliases.yml:aliases", "nightly-install.yml:nightly-guard",
-    branchDispatchWorkflow + ":qualify"]);
+  const locks = new Set(["ci.yml:publish", "main-image-aliases.yml:aliases", "nightly-install.yml:nightly-guard"]);
   const coreOrder = [0, 4, 2, 5, 1];
   assert.equal(coreOrder.length, ci.checks.strategy.matrix.include.length);
   const appSlots = order => order.map(slot => "app-" + slot);
@@ -161,11 +158,13 @@ function simultaneousMatrixLegs(strategy, job) {
   }
   assert(limit === undefined || (Number.isSafeInteger(maxParallel) && maxParallel > 0), job + " needs a positive matrix cap");
   const { matrix } = strategy;
-  if (typeof matrix === "string") {
+  // An expression can expand to any number of rows, regardless of its source length.
+  if (typeof matrix === "string" || typeof matrix?.include === "string") {
     assert(maxParallel, job + " needs a max-parallel cap for a dynamic matrix");
     return maxParallel;
   }
   assert(matrix && typeof matrix === "object" && !Array.isArray(matrix), job + " must declare a matrix");
+  assert(matrix.include === undefined || Array.isArray(matrix.include), job + " must declare an include list");
   const axes = Object.entries(matrix).filter(([key]) => key !== "include" && key !== "exclude");
   assert(axes.every(([, values]) => Array.isArray(values)), job + " needs an inspectable matrix");
   // Include rows can add legs. Exclusions can only reduce the bound.
@@ -244,46 +243,6 @@ test("CI dispatch uses a single entry point without a ref probe", async () => {
   assert(!Object.hasOwn(on, "workflow_call"));
 });
 
-test("CI branch dispatch supersedes only the exact ref", async t => {
-  const workflow = parse(await read(".github/workflows/" + branchDispatchWorkflow));
-  assert.deepEqual(workflow.on, { workflow_dispatch: null });
-  const { qualify, "dispatch-ref": probe } = workflow.jobs;
-  assert.equal(qualify.uses, "./.github/workflows/ci.yml", "Branch CI must call the suite directly");
-  assert.deepEqual(qualify.concurrency, {
-    group: "wasalx-run-ci-ref-${{ needs.dispatch-ref.outputs.key }}", "cancel-in-progress": true,
-  });
-  assert.deepEqual(qualify.with, { branch_dispatch: true });
-  assert.equal(qualify.needs, "dispatch-ref");
-  assert.equal(probe.concurrency, undefined, "Ref probes must not contend across runs");
-  assert.equal(probe.outputs.key, "${{ steps.ref.outputs.key }}");
-  const dir = await mkdtemp(join(tmpdir(), "ci-dispatch-ref-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  const output = join(dir, "output").replaceAll("\\", "/");
-  const keys = new Map();
-  for (const ref of ["refs/heads/Main", "refs/heads/topic/QA", "refs/heads/topic/qa", "refs/heads/main", "refs/tags/main"]) {
-    await writeFile(output, "");
-    const result = runWorkflowScript(probe.steps[0].run, { GITHUB_REF: ref, GITHUB_OUTPUT: output });
-    assert.ifError(result.error);
-    const accepted = ref.startsWith("refs/heads/") && ref !== "refs/heads/main";
-    assert.equal(result.status, accepted ? 0 : 1, result.stderr);
-    const hash = createHash("sha256").update(ref).digest("hex");
-    const actual = await readFile(output, "utf8");
-    assert.equal(actual, accepted ? "key=" + hash + "\n" : "");
-    if (accepted) keys.set(ref, actual.trim().slice("key=".length));
-  }
-  function assertDifferentGroups(groupKey, first, second) {
-    assert.notEqual(groupKey(first).toLowerCase(), groupKey(second).toLowerCase(),
-      "Case-distinct refs must keep separate GitHub concurrency groups");
-  }
-  const upper = "refs/heads/topic/QA";
-  const lower = "refs/heads/topic/qa";
-  assert.throws(() => assertDifferentGroups(ref => ref, upper, lower), failure => {
-    t.diagnostic(failure.message);
-    return /Case-distinct refs must keep separate/u.test(failure.message);
-  });
-  assertDifferentGroups(ref => keys.get(ref), upper, lower);
-});
-
 test("GitHub Actions workflow display names are unique", async () => {
   const directory = ".github/workflows";
   const names = new Map();
@@ -351,10 +310,6 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       assert.deepEqual(on.pull_request.types, ["edited"]);
       assert(Object.hasOwn(on, "push"));
       assert.deepEqual(concurrency, { group: "privacy-${{ github.run_id }}", "cancel-in-progress": false });
-      continue;
-    }
-    if (file === branchDispatchWorkflow) {
-      assert.equal(concurrency, undefined, "GitHub must resolve case-sensitive refs before grouping runs");
       continue;
     }
     if (file === "deploy.yml" || file === "release.yml") {
@@ -4059,7 +4014,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
   const [step] = gate.steps;
   assert.equal(on.schedule.length, 2);
   assert.equal(jobs.changes.if, ciDiffEvents + " || " + tier3Events);
-  assert.equal(gate.if, gateCondition);
+  assert.equal(gate.if, "always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)");
   assert.deepEqual(planSelection("schedule", ""), {
     full: true, checks: true, lanes: {}, reason: "full suite for schedule",
   });
@@ -4335,7 +4290,7 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   const maintenanceDispatch = "(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)";
   assert.deepEqual(Object.keys(jobs).filter(id => jobs[id].if.includes(maintenanceDispatch)
     && !jobs[id].if.includes("!" + maintenanceDispatch)), ["test-coverage"]);
-  assert.equal(jobs["ci-gate"].if, gateCondition);
+  assert.equal(jobs["ci-gate"].if, "always() && !" + maintenanceDispatch);
   const coverageSteps = coverage.steps.slice(3);
   assert.equal(coverageSteps.length, 7);
   assert.match(coverageSteps[0].run, /node scripts\/ui-coverage\.mjs/u);

@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r53.
+Follows engineering standard r54.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 
@@ -109,7 +109,9 @@ CI preserves applied service migrations and checks that new SQL migration number
 
 WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs for the same PR. PR jobs share repository concurrency slots, with four `checks` legs allowed per PR. Scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
 
-Use [CI branch dispatch](.github/workflows/ci-branch-dispatch.yml) for full qualification on a branch other than `main`. When a dispatch enters the suite, it supersedes the qualification for the same exact ref. The [hosted CI guard](tests/hosted-ci.test.mjs) checks concurrent jobs within each workflow run against the [runner pool size](scripts/hosted-ci-config.json), including matrix jobs and reusable workflows. Branch dispatches use the suite's per-run groups.
+Use PR checks for branch work. Only Delivery's Tier 3 exception queue may dispatch [CI](.github/workflows/ci.yml) on a branch other than `main`, one run at a time. The exception ends by 2026-12-13T12:00Z. A dispatch uses the selected ref's workflow. Keep older branches on PR checks until they include the per-ref group.
+
+Manual CI runs queue by ref without cancelling an active run. GitHub treats group names case-insensitively, so refs that differ only by case can share a queue. The [hosted CI guard](tests/hosted-ci.test.mjs) checks that each run, including a branch dispatch, stays below the [runner pool size](scripts/hosted-ci-config.json). It counts matrix legs and reusable workflows and requires `max-parallel` when the matrix size is dynamic.
 
 ## Test policy
 
