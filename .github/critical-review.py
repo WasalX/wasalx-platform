@@ -14,10 +14,19 @@ import sys
 
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
+# Recognize prefixed decisions (including a BOM) but validate the original text.
+VERDICT_CANDIDATE = re.compile(r"[\W_]*verdict\s*:", re.IGNORECASE)
 VERDICT = re.compile(rf"VERDICT: (GO|NO_GO) ({SHA.pattern})")
 # Match the whole comment so a Markdown example or a contradictory finding
 # cannot supply the attestation. Accept GitHub's LF and CRLF line endings.
 GO_COMMENT = re.compile(rf"VERDICT: GO ({SHA.pattern})\r?\nFindings: none(?:\r?\n)?")
+REVIEWER_ID = 368042591
+REVIEWER_LOGIN = "wasalx-review-verdict[bot]"
+CONTEXT = "review-verdict"
+RECEIPT = re.compile(
+    rf"PR #([1-9][0-9]{{0,9}}): (GO \(Findings: none\)|NO_GO) "
+    rf"({SHA.pattern}) ({SHA.pattern}) ([0-9a-f]{{16}})"
+)
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
@@ -741,7 +750,7 @@ def reviewed_commit(repo, number, reviewer_ids):
         lines = [
             line
             for line in (comment["body"] or "").splitlines()
-            if line.lstrip().startswith("VERDICT:")
+            if VERDICT_CANDIDATE.match(line)
         ]
         if not lines:
             continue
@@ -757,8 +766,67 @@ def reviewed_commit(repo, number, reviewer_ids):
                 f"GO in comment {comment['id']} must contain only the verdict "
                 "and a second line reading 'Findings: none'"
             )
-        return match[2]
+        return match[2], comment["id"]
     raise ValueError(f"PR #{number} needs a VERDICT: GO from a configured reviewer")
+
+
+def signed_reviews():
+    account = os.environ.get("REVIEW_VERDICT_APP_ACCOUNT_ID", "")
+    if account and account != str(REVIEWER_ID):
+        raise ValueError("Invalid review-verdict account configuration")
+    return bool(account)
+
+
+def receipt_scope(status, repository, creator):
+    """Validate a single signer receipt or status event before using its scope."""
+    if (
+        status.get("context") != CONTEXT
+        or type(status.get("id")) is not int
+        or status["id"] < 1
+        or not isinstance(creator, dict)
+        or type(creator.get("id")) is not int
+        or creator["id"] != REVIEWER_ID
+        or creator.get("login") != REVIEWER_LOGIN
+        or creator.get("type", "Bot") != "Bot"
+    ):
+        raise ValueError("Invalid review-verdict identity")
+    match = RECEIPT.fullmatch(status.get("description") or "")
+    if not match:
+        raise ValueError("Malformed review-verdict description")
+    number, label, head, base, _ = match.groups()
+    if label == "NO_GO" or status.get("state") != "success":
+        raise ValueError("No successful review-verdict GO")
+    target = f"https://github.com/{repository}/pull/{number}#issuecomment-"
+    comment = re.fullmatch(
+        re.escape(target) + r"([1-9][0-9]{0,19})", status.get("target_url") or ""
+    )
+    if not comment:
+        raise ValueError("Invalid review-verdict comment target")
+    return int(number), head, base, int(comment[1])
+
+
+def require_receipt(repo, number, head, base, comment_id):
+    pages = github(
+        "--paginate", "--slurp", f"{repo}/commits/{head}/statuses?per_page=100"
+    )
+    # The statuses API is newest first. Select by context before validating
+    # anything else: an invalid replacement must never uncover an older GO.
+    rows = [
+        row
+        for page in pages
+        for row in page
+        if row["context"].casefold() == CONTEXT
+    ]
+    if not rows:
+        raise ValueError("Missing review-verdict status")
+    latest = rows[0]
+    scope = receipt_scope(latest, repo.removeprefix("repos/"), latest.get("creator"))
+    if type(comment_id) is not int or scope != (number, head, base, comment_id):
+        raise ValueError("Stale or mismatched review-verdict scope")
+    for older in rows[1:]:
+        if type(older.get("id")) is not int or older["id"] >= latest["id"]:
+            raise ValueError("Ambiguous review-verdict status order")
+    return latest
 
 
 def critical_entries(repo, commit, paths):
@@ -782,6 +850,10 @@ def check(event_name, event, repository, ref, candidate, base):
         event_name, event, repository, ref, commit_sha(candidate), commit_sha(base)
     )
     reviewer_ids, patterns = load_policy(repo, base)
+    return check_pr(repo, number, head, branch, reviewer_ids, patterns)
+
+
+def check_pr(repo, number, head, branch, reviewer_ids, patterns):
     paths, files, live_base = changed_files(f"{repo}/pulls/{number}", number, head, branch)
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
@@ -806,7 +878,7 @@ def check(event_name, event, repository, ref, candidate, base):
         print(f"PR #{number} changes no listed critical paths.")
         return
 
-    reviewed = reviewed_commit(repo, number, reviewer_ids)
+    reviewed, comment_id = reviewed_commit(repo, number, reviewer_ids)
     if reviewed != head:
         head_entries = critical_entries(repo, head, critical)
         reviewed_entries = critical_entries(repo, reviewed, critical)
@@ -814,7 +886,16 @@ def check(event_name, event, repository, ref, candidate, base):
             raise ValueError(
                 f"PR #{number} has changed critical paths since the GO on {reviewed}"
             )
+    receipt = None
+    if signed_reviews():
+        if branch != "main":
+            raise ValueError("Unexpected review-verdict target branch")
+        receipt = require_receipt(repo, number, head, live_base, comment_id)
+        current = pr_snapshot(f"{repo}/pulls/{number}", number)
+        if current[:3] != (head, branch, live_base):
+            raise ValueError("PR moved during review-verdict verification")
     print(f"PR #{number} head {head} is covered by the GO on {reviewed}.")
+    return receipt
 
 
 if __name__ == "__main__":

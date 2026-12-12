@@ -1,16 +1,19 @@
-"""Re-run a PR's failed ci-gate when a configured reviewer posts a GO on its head."""
+"""Re-run only a PR gate blocked on its reviewer comment or status."""
 
+import importlib.util
 import json
 import os
 from pathlib import Path
-import runpy
 import subprocess
 import sys
 
 
 POLICY_PATH = Path(__file__).resolve().parent / "critical-paths.json"
 VERIFIER = POLICY_PATH.with_name("critical-review.py")
-GO_COMMENT = runpy.run_path(str(VERIFIER))["GO_COMMENT"]
+spec = importlib.util.spec_from_file_location("critical_review", VERIFIER)
+review = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(review)
+REVIEW_STEP = "Require the critical-path review verdict"
 CI_WORKFLOW = ".github/workflows/ci.yml"
 GATE_JOB = "ci-gate"
 FAILED = frozenset(
@@ -50,7 +53,7 @@ def verdict_head(event, reviewers):
     author = (comment.get("user") or {}).get("id")
     if author not in reviewers:
         raise Skip(f"comment {comment['id']} author {author} is not a reviewer")
-    match = GO_COMMENT.fullmatch(comment.get("body") or "")
+    match = review.GO_COMMENT.fullmatch(comment.get("body") or "")
     if not match:
         raise Skip(
             f"comment {comment['id']} must contain a single 'VERDICT: GO <sha>' "
@@ -79,9 +82,16 @@ def latest_run(runs, number, sha):
     ]
     if not runs:
         raise Skip(f"no ci pull_request run exists for {sha}")
-    run = max(runs, key=lambda row: row["run_number"])
-    if not any(pr["number"] == number for pr in run["pull_requests"]):
-        raise Skip(f"run {run['id']} does not belong to PR #{number}")
+    matching = [
+        run
+        for run in runs
+        if any(pr["number"] == number for pr in run["pull_requests"])
+    ]
+    if not matching:
+        raise Skip(f"CI history does not belong to PR #{number}")
+    run = max(matching, key=lambda row: row["run_number"])
+    if len(run["pull_requests"]) != 1:
+        raise Skip(f"run {run['id']} has ambiguous PR membership")
     if run["status"] != "completed":
         raise Skip(f"run {run['id']} is {run['status']}; ci-gate reads the verdict")
     return run
@@ -99,19 +109,57 @@ def failed_gate(run, jobs):
     )
     if others:
         raise Skip(f"run {run['id']} has other failed jobs: {', '.join(others)}")
+    failures = [
+        (step["name"], step["conclusion"])
+        for step in gate["steps"]
+        if step["conclusion"] in FAILED
+    ]
+    if failures != [(REVIEW_STEP, "failure")]:
+        raise Skip("ci-gate did not fail solely on the review step")
     return gate
 
 
 def rerun(event, repository, reviewers):
     repo = f"repos/{repository}"
-    number, sha = verdict_head(event, reviewers)
-    require_current_head(github(f"{repo}/pulls/{number}"), number, sha, repository)
+    signed = review.signed_reviews()
+    if signed:
+        if os.environ.get("GITHUB_EVENT_NAME") != "status":
+            raise Skip("waiting for review-verdict status")
+        try:
+            number, sha, base, _ = review.receipt_scope(
+                event, repository, event.get("sender")
+            )
+        except ValueError as reason:
+            raise Skip(str(reason)) from None
+        if event.get("sha") != sha:
+            raise Skip("review-verdict event names another head")
+    else:
+        if os.environ.get("GITHUB_EVENT_NAME") == "status":
+            raise Skip("signed reviews are disabled")
+        number, sha = verdict_head(event, reviewers)
+    pr = github(f"{repo}/pulls/{number}")
+    require_current_head(pr, number, sha, repository)
+    if signed and pr["base"]["sha"] != base:
+        raise Skip("review-verdict event names another base")
     query = f"event=pull_request&head_sha={sha}&per_page=100"
-    runs = github(f"{repo}/actions/workflows/ci.yml/runs?{query}")["workflow_runs"]
+    pages = github(
+        "--paginate", "--slurp", f"{repo}/actions/workflows/ci.yml/runs?{query}"
+    )
+    runs = [run for page in pages for run in page["workflow_runs"]]
+    if any(page["total_count"] != len(runs) for page in pages):
+        raise Skip("incomplete CI run history")
     run = latest_run(runs, number, sha)
     jobs = f"{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100"
     pages = github("--paginate", "--slurp", jobs)
     gate = failed_gate(run, [job for page in pages for job in page["jobs"]])
+    if signed:
+        ids, patterns = review.load_policy(repo, base)
+        receipt = review.check_pr(repo, number, sha, pr["base"]["ref"], ids, patterns)
+        if not receipt or any(
+            receipt[field] != event[field]
+            for field in ("id", "description", "target_url")
+        ):
+            raise Skip("no matching current critical review-verdict")
     github("--method", "POST", f"{repo}/actions/jobs/{gate['id']}/rerun", parse=False)
     return f"re-ran job {gate['id']} of run {run['id']} for PR #{number} at {sha}"
 

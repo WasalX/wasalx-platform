@@ -4,6 +4,7 @@ name: verdict rerun
 on:
   issue_comment:
     types: [created]
+  status:
 
 permissions:
   contents: read
@@ -15,17 +16,24 @@ concurrency:
 jobs:
   rerun-ci-gate:
     name: Re-run ci-gate after a GO verdict
-    if: github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')
+    if: >-
+      (github.event_name == 'issue_comment' && vars.REVIEW_VERDICT_APP_ACCOUNT_ID == '' &&
+      github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')) ||
+      (github.event_name == 'status' && vars.REVIEW_VERDICT_APP_ACCOUNT_ID != '' &&
+      github.event.sender.id == vars.REVIEW_VERDICT_APP_ACCOUNT_ID &&
+      github.event.context == 'review-verdict' && github.event.state == 'success')
     runs-on: ubuntu-slim
     timeout-minutes: 2
     permissions:
       actions: write
       contents: read
       pull-requests: read
+      statuses: read
     steps:
-      # Comment events check out the default branch, never the PR's code.
+      # A status may refer to untrusted code. Only run the default branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: |
             .github/critical-paths.json
@@ -34,5 +42,6 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Re-run the failed ci-gate on the reviewed head
         env:
+          REVIEW_VERDICT_APP_ACCOUNT_ID: ${{ vars.REVIEW_VERDICT_APP_ACCOUNT_ID }}
           GH_TOKEN: ${{ github.token }}
         run: python3 -I -B .github/verdict-rerun.py
