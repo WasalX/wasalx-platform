@@ -48,6 +48,16 @@ WRAPPED_LABELS = (
     "V\u200bER\u2060DI\ufeffCT∶",
     "\ufeff2. [VE\u200dR](#review)<b>DI\ufe0fCT</b>：",
     "ＶＥＲＤＩＣＴ：",
+    "VERDICT",
+    "VERDICT -",
+    "VERDICT=",
+    "1. **VERDICT** —",
+    '[VERDICT](#review "1) decision"):',
+    "VER[DI](#review 'part (one')CT:",
+    r'[VER](#review "part \"one\" ) decision")DICT:',
+    r"VER[DICT](#review 'reviewer\'s (decision'):",
+    '[**VER**](#part_(one) "1) decision")<i>DICT</i> -',
+    "[VERDICT](#reviewer's-note):",
 )
 NUMBER, RUN, GATE = 72, 9001, 77
 PULL = f"{REPO}/pulls/{NUMBER}"
@@ -501,6 +511,11 @@ class VerdictRerunTest(unittest.TestCase):
             "<em>Discuss</em> [**VERDICT**](#review): NO_GO",
             "[**VER**](#review)<i>DICT</i> discussion： still open.",
             "See [**VER**](#review)<i>DICT</i>： NO_GO in the guide.",
+            "VERDICT NO_GO is the rejection format.",
+            f"VERDICT - discussion of GO {HEAD}",
+            f"VERDICT - GO for the change at {HEAD}",
+            '[VERDICT](#review "1) decision") discussion continues here.',
+            f'VER[DICT](#review "NO_GO {HEAD}") is the label.',
         ):
             with self.subTest(body=body):
                 pages = [[event()["comment"]], [{**event(body)["comment"], "id": 6}]]
