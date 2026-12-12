@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r54.
+Follows engineering standard r55.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 
@@ -131,7 +131,9 @@ The [hosted CI guard](tests/hosted-ci.test.mjs) checks that each run, including 
 - [Application E2E and Platform Operator E2E](.github/workflows/ci.yml) and [Zammad compatibility](.github/workflows/zammad-compatibility.yml) attempt one evidence upload at most per job. Capture verification reads every required screenshot into a checked ZIP before delivery. Failure or cancellation of the tests or capture verifier makes diagnostics eligible. The [delivery budget](scripts/ci-browser-evidence.py) reserves time within the existing job limit to report an upload timeout. Delivery failures and uploads held for insufficient time appear in the warning and summary alongside the raw test and capture verification outcomes. Test and archive verification failures still fail the job.
 - The [application browser config](playwright.application.config.ts) uses `@tablet` for 820 px coverage. Add `@tablet-only` for cases exclusive to that viewport. See the [verification guide](docs/verification.md) for synthetic journeys.
 - The application config selects the public site in the English and Arabic owner fixture lanes and the Meta transition reviews in the signed-operator lane. Playwright `--list` discovers those cases without fixture files. When running the operator lane, supply the signed storage state and set `WASALX_E2E_REUSE_SERVER=1`. Identity runs require a loopback origin and synthetic credentials, and recovery cases also require the SMTP journal. Execution reports missing prerequisites as errors.
-- Never quarantine, skip, retry, or weaken tests to get green. CI's critical-path review covers deleted tests, lost assertions, new skips, and weakened test settings.
+- Keep running and reporting every flaky test. Only automatically verified flakes in a supported test scope can stop blocking temporarily. Real or ambiguous failures and authorization, privacy, migration, concurrency and project safety tests always block. Keep retries at zero and preserve test coverage and timeouts. CI's critical-path review covers deleted tests, lost assertions, new skips, and weakened test settings.
+- Keep one [quarantine register](scripts/test-quarantine.json) under critical review. Each entry has an open High Bug for that test, with an owner and a due date. The [evaluator](scripts/test-quarantine.mjs) caps the register at ten entries and expires an entry exactly fourteen days after its Bug opens. Delivery checks the register daily and removes or escalates expired entries. A failure blocks again at expiry.
+- The register is empty and live CI continues to gate on raw test results. Activation requires a protected case catalog and base-controlled producer of structured results. A read-only verifier must bind the current failure and an independent pass to first-attempt GitHub Actions runs and jobs for the same repository, commit, workflow, suite, test and configuration. It must also verify the known transient failure fingerprint and the Bug's type, priority, owner and due date. Only protected automation can populate the register from verified evidence. Proposed rows, PR logs and unverified artifacts cannot authorize an exception.
 
 ## Privacy checks
 

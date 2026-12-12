@@ -39,7 +39,7 @@ See the [development commands](docs/development.md) for setup, checks, builds, a
 3. Keep personal names, private hosts and paths, credentials, secrets, and real customer or staff data out of public Git history. Use synthetic fixtures and config. Run the private pre-push check and the [privacy workflow](.github/workflows/privacy.yml).
 4. Preserve applied migrations. Add migrations and use expand/contract for destructive changes. CI guards applied migrations.
 5. Critical changes require one independent full-diff review returning every finding at once; fix each finding and its class before pushing again. Other changes need no review. `ci-gate` enforces the verdict ([review rules](DELIVERY.md#branching-and-merging)).
-6. Never skip, quarantine, retry or weaken tests to get green. Use a controlled clock and no sleeps. Show regressions failing before and passing after, then verify on `main`. Enforce Playwright `retries: 0` and the CI guard.
+6. Never skip, retry or weaken tests to get green. Follow the [flake policy](DELIVERY.md#test-policy). Control the clock. No sleeps. Prove failure before and success after and on `main`. Keep Playwright `retries: 0` in CI.
 
 ## Coding rules
 
