@@ -1875,12 +1875,26 @@ function assertRunnerPool(workflows, file, pool) {
   assert(bound < pool, file + " can run " + bound + " jobs against a runner pool of " + pool);
 }
 
+const readHostedCiConfig = async () => JSON.parse(await read("scripts/hosted-ci-config.json"));
+
+function runnerPoolSize({ runnerPoolSize: pool }) {
+  assert(Number.isSafeInteger(pool) && pool > 0, "runnerPoolSize must be a positive safe integer");
+  return pool;
+}
+
+function ciRunRunnerLimit(config) {
+  const pool = runnerPoolSize(config);
+  const { ciRunRunnerLimit: limit } = config;
+  assert(Number.isSafeInteger(limit) && limit > 0, "ciRunRunnerLimit must be a positive safe integer");
+  assert(limit < pool, "ciRunRunnerLimit must be below runnerPoolSize");
+  return limit;
+}
+
 test("Each hosted workflow run fits below the runner pool", async t => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const workflows = new Map(await Promise.all(files.map(async file => [file, parse(await read(directory + "/" + file))])));
-  const { runnerPoolSize: pool } = JSON.parse(await read("scripts/hosted-ci-config.json"));
-  assert(Number.isSafeInteger(pool) && pool > 0);
+  const pool = runnerPoolSize(await readHostedCiConfig());
   for (const file of files) assertRunnerPool(workflows, file, pool);
 
   const runner = { "runs-on": "ubuntu-24.04", strategy: { matrix: { platform: ["first", "second"] } } };
@@ -1919,16 +1933,44 @@ for (const target of ["runner", "caller"]) {
   });
 }
 
-for (const [label, context] of [
-  ["PR", eventContext("pull_request")],
-  ["Full dispatch", { ...eventContext("workflow_dispatch"), "inputs.maintenance_only": false }],
-  ["Maintenance dispatch", { ...eventContext("workflow_dispatch"), "inputs.maintenance_only": true }],
-]) {
-  test(label + " CI fits within 25 hosted runners", async t => {
-    const workflows = new Map(Object.entries(await readWorkflows()));
-    const peak = runnerBound(workflows, "ci.yml", context);
-    assert(peak <= 25, label + " can run " + peak + " jobs (limit 25)");
-    t.diagnostic(label + " peak bound: " + peak);
+test("CI runs fit the configured runner limit", async t => {
+  const limit = ciRunRunnerLimit(await readHostedCiConfig());
+  const workflows = new Map(Object.entries(await readWorkflows()));
+  for (const [label, context] of [
+    ["PR", eventContext("pull_request")],
+    ["Full dispatch", { ...eventContext("workflow_dispatch"), "inputs.maintenance_only": false }],
+    ["Maintenance dispatch", { ...eventContext("workflow_dispatch"), "inputs.maintenance_only": true }],
+  ]) {
+    await t.test(label + " CI fits within " + limit + " hosted runners", subtest => {
+      const peak = runnerBound(workflows, "ci.yml", context);
+      assert(peak <= limit, label + " can run " + peak + " jobs (limit " + limit + ")");
+      subtest.diagnostic(label + " peak bound: " + peak + " (limit " + limit + ")");
+    });
+  }
+});
+
+test("CI rejects missing and invalid per-run runner limits", () => {
+  const config = { runnerPoolSize: 10 };
+  assert.throws(() => ciRunRunnerLimit(config), /ciRunRunnerLimit must be a positive safe integer/u);
+  for (const limit of [null, 0, -1, 1.5, "2", Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => ciRunRunnerLimit({ ...config, ciRunRunnerLimit: limit }),
+      /ciRunRunnerLimit must be a positive safe integer/u);
+  }
+  for (const limit of [10, 11]) {
+    assert.throws(() => ciRunRunnerLimit({ ...config, ciRunRunnerLimit: limit }), /ciRunRunnerLimit must be below runnerPoolSize/u);
+  }
+  assert.equal(ciRunRunnerLimit({ ...config, ciRunRunnerLimit: 9 }), 9);
+});
+
+for (const [event, parallel] of [["schedule", 2], ["merge_group", 12]]) {
+  test("Application browsers retain their launch order and runner cap on " + event, async () => {
+    const { jobs } = parse(await read(".github/workflows/ci.yml"));
+    const application = jobs["application-e2e"];
+    const context = { ...eventContext(event), "needs.portal-browser-build.result": "success" };
+    assert.notEqual(conditionResult(application.if, context), false);
+    assert.equal(expressionValue(application.strategy["max-parallel"], context), parallel);
+    assert.deepEqual([application.needs].flat(), ["portal-browser-build"],
+      event + " application browsers must start when the portal browser build succeeds");
   });
 }
 
