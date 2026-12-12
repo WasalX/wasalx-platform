@@ -5154,22 +5154,32 @@ test("a thrown readiness probe fails without being retried", { timeout: 2_000 },
 
 test("a reviewer GO re-runs ci-gate from the default branch with job-scoped write access", async () => {
   const workflow = parse(await read(".github/workflows/verdict-rerun.yml"));
-  assert.deepEqual(workflow.on, { issue_comment: { types: ["created"] } });
+  assert.deepEqual(workflow.on, { issue_comment: { types: ["created"] }, status: null });
   assert.deepEqual(workflow.permissions, { contents: "read" });
   assert.deepEqual(Object.keys(workflow.jobs), ["rerun-ci-gate"]);
   const job = workflow.jobs["rerun-ci-gate"];
-  assert.equal(job.if, "github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')");
-  assert.deepEqual(job.permissions, { actions: "write", contents: "read", "pull-requests": "read" });
+  assert.equal(job.if, [
+    "(github.event_name == 'issue_comment' && vars.REVIEW_VERDICT_APP_ACCOUNT_ID == '' &&",
+    "github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')) ||",
+    "(github.event_name == 'status' && vars.REVIEW_VERDICT_APP_ACCOUNT_ID != '' &&",
+    "github.event.sender.id == vars.REVIEW_VERDICT_APP_ACCOUNT_ID &&",
+    "github.event.context == 'review-verdict' && github.event.state == 'success')",
+  ].join(" "));
+  assert.deepEqual(job.permissions, { actions: "write", contents: "read", "pull-requests": "read", statuses: "read" });
   const [checkout, rerun, ...rest] = job.steps;
   assert.deepEqual(rest, []);
   assert.match(checkout.uses, /^actions\/checkout@[0-9a-f]{40}$/u);
-  // No ref: a comment event checks out the default branch, never PR code.
+  // Status events can name PR code. Only the default branch gets the write token.
   assert.deepEqual(checkout.with, {
+    ref: "${{ github.event.repository.default_branch }}",
     "persist-credentials": false,
-    "sparse-checkout": ".github/critical-paths.json\n.github/verdict-rerun.py\n",
+    "sparse-checkout": ".github/critical-paths.json\n.github/critical-review.py\n.github/verdict-rerun.py\n",
     "sparse-checkout-cone-mode": false,
   });
-  assert.deepEqual(rerun.env, { GH_TOKEN: "${{ github.token }}" });
+  assert.deepEqual(rerun.env, {
+    GH_TOKEN: "${{ github.token }}",
+    REVIEW_VERDICT_APP_ACCOUNT_ID: "${{ vars.REVIEW_VERDICT_APP_ACCOUNT_ID }}",
+  });
   assert.equal(rerun.run, "python3 -I -B .github/verdict-rerun.py");
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   assert(jobs["workflow-lint"].steps.some(step =>
@@ -5180,7 +5190,8 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
   const step = gate.steps.find(row => row.name === "Require the critical-path review verdict");
-  assert.deepEqual(gate.permissions, { contents: "read", "pull-requests": "read" });
+  assert.deepEqual(gate.permissions, { contents: "read", "pull-requests": "read", statuses: "read" });
+  assert.equal(step.env.REVIEW_VERDICT_APP_ACCOUNT_ID, "${{ vars.REVIEW_VERDICT_APP_ACCOUNT_ID }}");
   assert.equal(step.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
   assert.equal(step.env.GH_TOKEN, "${{ github.token }}");
   assert.equal(step.env.REVIEW_BASE, "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}");
@@ -5233,8 +5244,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const changed = { filename, status: "modified" };
   const docs = { filename: "README.md", status: "modified" };
   const verdict = (body, id = reviewer) => ({ id: 1, user: { id }, body });
-  const go = verdict("VERDICT: GO " + head);
-  const priorGo = verdict("VERDICT: GO " + reviewed);
+  const bareGo = verdict("VERDICT: GO " + head);
+  const go = verdict(bareGo.body + "\nFindings: none");
+  const priorGo = verdict("VERDICT: GO " + reviewed + "\nFindings: none");
   const noGo = verdict("VERDICT: NO_GO " + reviewed);
   const file = (sha, mode = "100644") => ({ path: filename, type: "blob", mode, sha });
   const tree = (sha, entries) => ({ sha, tree: entries, truncated: false });
@@ -5247,10 +5259,11 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const queuedCommit = (sha, treeSha, parent = base) => ({ sha, tree: { sha: treeSha }, parents: [{ sha: parent }] });
   const candidateEndpoint = origin + "/git/commits/" + candidate;
 
+  const server = "https://github.example.test";
   const run = async ({
     files = [changed], comments = [[go]], current = [file(blob)], earlier = current,
     queue = false, badRef = false, staleEntry = false, failure, override = {}, expected,
-    liveBase = base, liveBranch = "main", liveHead = head, body = "",
+    liveBase = base, liveBranch = "main", liveHead = head, body = "", signed = false,
     retryEndpoint = "", retryMode = "once",
   }) => {
     const number = queue ? 205 : 104;
@@ -5291,6 +5304,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     await writeFile(eventPath, JSON.stringify(queue ? { merge_group: group } : { pull_request: pr }));
     const result = runWorkflowScript(step.run, {
       PATH: directory + ":" + process.env.PATH, REVIEW_FIXTURE: fixture, RUNNER_TEMP: directory,
+      GITHUB_SERVER_URL: server, REVIEW_VERDICT_APP_ACCOUNT_ID: signed ? "368042591" : "",
       REVIEW_BASE: base, GITHUB_REPOSITORY: repo, GITHUB_REF: ref, GITHUB_SHA: candidate,
       REVIEW_RETRY_ENDPOINT: retryEndpoint, REVIEW_RETRY_MODE: retryMode,
       GITHUB_EVENT_NAME: queue ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: eventPath,
@@ -5349,6 +5363,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       },
     };
   };
+  const statusEndpoint = origin + "/commits/" + head + "/statuses?per_page=100";
+  const receipt = {
+    id: 91, state: "success", context: "review-verdict",
+    creator: { id: 368042591, login: "wasalx-review-verdict[bot]", type: "Bot" },
+    description: `PR #104: GO (Findings: none) ${head} ${base} fe083a6fabc12345`,
+    target_url: `${server}/${repo}/pull/104#issuecomment-1`,
+  };
+  const signed = { signed: true, override: { [statusEndpoint]: [[receipt]] } };
   const retryConfig = "playwright.application.config.ts";
   const cases = [
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
@@ -5364,6 +5386,27 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }],
     ["verdict from an unlisted account", { comments: [[verdict(go.body, reviewer + 1)]], expected: missing }],
     ["GO on the exact PR head", {}],
+    ["signed gate verifies the live head and comment", signed],
+    ["signed gate leaves routine changes alone", { signed: true, files: [docs], failure: "comments" }],
+    ["signed gate rejects missing receipts", {
+      signed: true, override: { [statusEndpoint]: [[]] }, expected: /Missing review-verdict/u,
+    }],
+    ["signed gate rejects stale base", { ...signed, liveBase: reviewed, expected: /review-verdict/u }],
+    ["a live-head receipt cannot attest an older GO even with identical critical files", {
+      ...signed, comments: [[priorGo]], files: [changed, docs], expected: /GO must name the live head/u,
+    }],
+    ["a fresh GO and its new receipt cover the live head after a docs push", {
+      signed: true, comments: [[priorGo], [{ ...go, id: 2 }]], files: [changed, docs],
+      override: { [statusEndpoint]: [[{ ...receipt, target_url: receipt.target_url.replace("-1", "-2") }]] },
+    }],
+    ["a current GO cannot use an older receipt", {
+      ...signed, files: [changed, docs],
+      override: { [statusEndpoint]: [[{ ...receipt, description: receipt.description.replace(head, reviewed) }]] },
+      expected: /review-verdict/u,
+    }],
+    ["signed gate rejects changed critical entries", {
+      ...signed, comments: [[priorGo]], earlier: [file(otherBlob)], expected: /GO must name the live head/u,
+    }],
     ["GO on the same PR head after the base advances", { liveBase: reviewed }],
     ["advanced base still requires a verdict under the event policy", { liveBase: reviewed, comments: [], expected: missing }],
     ["a rerun rejects a moved PR head", { liveHead: reviewed, expected: moved }],
@@ -5373,8 +5416,17 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["new GO supersedes a NO_GO", { comments: [[noGo], [go]] }],
     ["newer non-verdict comment is ignored", { comments: [[go], [verdict("Review notes only")]] }],
     ["newer untrusted verdict is ignored", { comments: [[go], [verdict(noGo.body, reviewer + 1)]] }],
-    ["an abbreviated SHA fails over an older GO", { comments: [[go], [verdict("VERDICT: GO abc")]], expected: malformed }],
+    ["an abbreviated SHA fails over an older GO", { comments: [[go], [verdict("VERDICT: GO abc\nFindings: none")]], expected: malformed }],
     ["two verdict lines in one comment", { comments: [[verdict(go.body + "\n" + noGo.body)]], expected: malformed }],
+    ["GO without an explicit zero-findings line", { comments: [[bareGo]], expected: /Findings: none/u }],
+    ["GO with findings overrides an older clean GO", {
+      comments: [[go], [verdict(bareGo.body + "\nFindings: one nit")]], expected: /Findings: none/u,
+    }],
+    ["a clean GO supersedes an incomplete GO", { comments: [[bareGo], [go]] }],
+    ["NO_GO remains blocking with a zero-findings line", {
+      comments: [[go], [verdict(noGo.body + "\nFindings: none")]], expected: /NO_GO/u,
+    }],
+    ["queue rejects GO without findings", { queue: true, comments: [[bareGo]], expected: /Findings: none/u }],
     ["a change after a GO", { comments: [[priorGo]], earlier: [file(otherBlob)], expected: stale }],
     ["a file mode change after a GO", { comments: [[priorGo]], earlier: [file(blob, "100755")], expected: stale }],
     ["a deletion after a GO", { comments: [[priorGo]], current: [], earlier: [file(blob)], expected: stale }],

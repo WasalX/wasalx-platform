@@ -4,17 +4,33 @@ import ast
 import base64
 from collections import Counter
 import hashlib
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import unicodedata
 
 
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
-VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
+# Reviewers can withdraw a prior GO in any comment containing either token.
+# Only the original two-line GO can grant admission.
+DECISION_TOKEN = re.compile(r"\b(?:verdict|no[\W_]*go)\b", re.IGNORECASE)
+INLINE_MARKS = str.maketrans("", "", "*_~`")
+VERDICT = re.compile(rf"VERDICT: (GO|NO_GO) ({SHA.pattern})")
+# Match the whole comment so a Markdown example or a contradictory finding
+# cannot supply the attestation. Accept GitHub's LF and CRLF line endings.
+GO_COMMENT = re.compile(rf"VERDICT: GO ({SHA.pattern})\r?\nFindings: none(?:\r?\n)?")
+REVIEWER_ID = 368042591
+REVIEWER_LOGIN = "wasalx-review-verdict[bot]"
+CONTEXT = "review-verdict"
+RECEIPT = re.compile(
+    rf"PR #([1-9][0-9]{{0,9}}): (GO \(Findings: none\)|NO_GO) "
+    rf"({SHA.pattern}) ({SHA.pattern}) ([0-9a-f]{{16}})"
+)
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
@@ -727,6 +743,85 @@ def weakened_hunk(hunk, config, e2e, old_tests):
     return any(new < old for old, new in zip(removed, added))
 
 
+class LabelText(HTMLParser):
+    """Collect visible text across nested tags, excluding attributes."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def skip_destination(chars, opening):
+    closing = ")" if opening == "(" else "]"
+    depth = 0
+    quote = None
+    after_space = False
+    for _, token in chars:
+        if token == "\\":
+            next(chars, None)
+        elif quote:
+            if token == quote:
+                quote = None
+        elif opening == "(" and depth == 1 and after_space and token in ("'", '"'):
+            # A quoted title follows whitespace outside the URL. Its
+            # parentheses are text, even when they are unbalanced.
+            quote = token
+        elif token == opening:
+            depth += 1
+        elif token == closing:
+            depth -= 1
+            if not depth:
+                return
+        after_space = token.isspace()
+
+
+def link_text(line):
+    # Remove paired link brackets as well as destinations. Consume each
+    # character once, including escapes and nested destination delimiters.
+    text = []
+    brackets = []
+    chars = enumerate(line)
+    for index, char in chars:
+        if char == "[":
+            brackets.append(len(text))
+        elif char == "]" and brackets:
+            start = brackets.pop()
+            opening = line[index + 1 : index + 2]
+            if opening in ("(", "["):
+                text[start] = ""
+                skip_destination(chars, opening)
+                continue
+            # Shortcut references have no suffix. Preserve task list markers.
+            if line[index - 2 : index + 1].lower() != "[x]":
+                text[start] = ""
+                continue
+        text.append(char)
+    return "".join(text)
+
+
+def visible_text(value):
+    # Recover tokens split by formatting. Raw text is also checked so a
+    # token in a link destination or title still withdraws the earlier GO.
+    if "<" in value or "&" in value:
+        parser = LabelText()
+        parser.feed(value)
+        parser.close()
+        value = "".join(parser.parts)
+    normalized = "".join(
+        unicodedata.normalize("NFKC", char)
+        for char in value
+        if unicodedata.category(char) not in {"Cf", "Mn"}
+    )
+    return link_text(normalized).translate(INLINE_MARKS)
+
+
+def has_decision_token(value):
+    return DECISION_TOKEN.search(value) or DECISION_TOKEN.search(visible_text(value))
+
+
 def reviewed_commit(repo, number, reviewer_ids):
     pages = github(
         "--paginate", "--slurp", f"{repo}/issues/{number}/comments?per_page=100"
@@ -735,22 +830,89 @@ def reviewed_commit(repo, number, reviewer_ids):
     for comment in (row for page in reversed(pages) for row in reversed(page)):
         if (comment["user"] or {}).get("id") not in reviewer_ids:
             continue
-        lines = [
-            line
-            for line in (comment["body"] or "").splitlines()
-            if line.lstrip().startswith("VERDICT:")
-        ]
-        if not lines:
+        body = comment["body"]
+        if not isinstance(body, str):
+            raise ValueError(f"PR #{number} has an unreadable reviewer comment")
+        if not has_decision_token(body):
             continue
-        match = VERDICT.fullmatch(lines[0])
-        if len(lines) != 1 or not match:
+        lines = [line for line in body.splitlines() if has_decision_token(line)]
+        match = VERDICT.fullmatch(lines[0]) if len(lines) == 1 else None
+        if not match:
             raise ValueError(
                 f"PR #{number} has a malformed verdict in comment {comment['id']}"
             )
         if match[1] != "GO":
             raise ValueError(f"PR #{number} has a NO_GO verdict on {match[2]}")
-        return match[2]
+        if not GO_COMMENT.fullmatch(body):
+            raise ValueError(
+                f"GO in comment {comment['id']} must contain only the verdict "
+                "and a second line reading 'Findings: none'"
+            )
+        return match[2], comment["id"]
     raise ValueError(f"PR #{number} needs a VERDICT: GO from a configured reviewer")
+
+
+def signed_reviews():
+    account = os.environ.get("REVIEW_VERDICT_APP_ACCOUNT_ID", "")
+    if account and account != str(REVIEWER_ID):
+        raise ValueError("Invalid review-verdict account configuration")
+    return bool(account)
+
+
+def receipt_scope(status, repository, creator):
+    """Validate a single signer receipt or status event before using its scope."""
+    if (
+        status.get("context") != CONTEXT
+        or type(status.get("id")) is not int
+        or status["id"] < 1
+        or not isinstance(creator, dict)
+        or type(creator.get("id")) is not int
+        or creator["id"] != REVIEWER_ID
+        or creator.get("login") != REVIEWER_LOGIN
+        or creator.get("type", "Bot") != "Bot"
+    ):
+        raise ValueError("Invalid review-verdict identity")
+    match = RECEIPT.fullmatch(status.get("description") or "")
+    if not match:
+        raise ValueError("Malformed review-verdict description")
+    number, label, head, base, _ = match.groups()
+    if label == "NO_GO" or status.get("state") != "success":
+        raise ValueError("No successful review-verdict GO")
+    # Actions supplies this origin independently of the status and its sender.
+    server = os.environ.get("GITHUB_SERVER_URL", "")
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?", server):
+        raise ValueError("Missing or invalid GitHub server origin")
+    target = f"{server}/{repository}/pull/{number}#issuecomment-"
+    comment = re.fullmatch(
+        re.escape(target) + r"([1-9][0-9]{0,19})", status.get("target_url") or ""
+    )
+    if not comment:
+        raise ValueError("Invalid review-verdict comment target")
+    return int(number), head, base, int(comment[1])
+
+
+def require_receipt(repo, number, head, base, comment_id):
+    pages = github(
+        "--paginate", "--slurp", f"{repo}/commits/{head}/statuses?per_page=100"
+    )
+    # The statuses API is newest first. Select by context before validating
+    # anything else: an invalid replacement must never uncover an older GO.
+    rows = [
+        row
+        for page in pages
+        for row in page
+        if row["context"].casefold() == CONTEXT
+    ]
+    if not rows:
+        raise ValueError("Missing review-verdict status")
+    latest = rows[0]
+    scope = receipt_scope(latest, repo.removeprefix("repos/"), latest.get("creator"))
+    if type(comment_id) is not int or scope != (number, head, base, comment_id):
+        raise ValueError("Stale or mismatched review-verdict scope")
+    for older in rows[1:]:
+        if type(older.get("id")) is not int or older["id"] >= latest["id"]:
+            raise ValueError("Ambiguous review-verdict status order")
+    return latest
 
 
 def critical_entries(repo, commit, paths):
@@ -774,6 +936,10 @@ def check(event_name, event, repository, ref, candidate, base):
         event_name, event, repository, ref, commit_sha(candidate), commit_sha(base)
     )
     reviewer_ids, patterns = load_policy(repo, base)
+    return check_pr(repo, number, head, branch, reviewer_ids, patterns)
+
+
+def check_pr(repo, number, head, branch, reviewer_ids, patterns):
     paths, files, live_base = changed_files(f"{repo}/pulls/{number}", number, head, branch)
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
@@ -798,8 +964,18 @@ def check(event_name, event, repository, ref, candidate, base):
         print(f"PR #{number} changes no listed critical paths.")
         return
 
-    reviewed = reviewed_commit(repo, number, reviewer_ids)
-    if reviewed != head:
+    reviewed, comment_id = reviewed_commit(repo, number, reviewer_ids)
+    receipt = None
+    if signed_reviews():
+        if reviewed != head:
+            raise ValueError("Signed GO must name the live head")
+        if branch != "main":
+            raise ValueError("Unexpected review-verdict target branch")
+        receipt = require_receipt(repo, number, head, live_base, comment_id)
+        current = pr_snapshot(f"{repo}/pulls/{number}", number)
+        if current[:3] != (head, branch, live_base):
+            raise ValueError("PR moved during review-verdict verification")
+    elif reviewed != head:
         head_entries = critical_entries(repo, head, critical)
         reviewed_entries = critical_entries(repo, reviewed, critical)
         if head_entries != reviewed_entries:
@@ -807,6 +983,7 @@ def check(event_name, event, repository, ref, candidate, base):
                 f"PR #{number} has changed critical paths since the GO on {reviewed}"
             )
     print(f"PR #{number} head {head} is covered by the GO on {reviewed}.")
+    return receipt
 
 
 if __name__ == "__main__":
