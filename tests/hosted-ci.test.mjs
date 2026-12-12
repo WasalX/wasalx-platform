@@ -148,6 +148,128 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
 });
 
+function simultaneousMatrixLegs(strategy, job) {
+  if (!strategy) return 1;
+  const limit = strategy["max-parallel"];
+  let maxParallel = limit;
+  if (typeof limit === "string") {
+    assert.match(limit, /^\$\{\{ (?:github\.event_name == '[a-z_]+' && [1-9]\d* \|\| )+[1-9]\d* \}\}$/u, job);
+    maxParallel = Math.max(...limit.match(/\d+/gu).map(Number));
+  }
+  assert(limit === undefined || (Number.isSafeInteger(maxParallel) && maxParallel > 0), job + " needs a positive matrix cap");
+  const { matrix } = strategy;
+  // An expression can expand to any number of rows, regardless of its source length.
+  if (typeof matrix === "string" || typeof matrix?.include === "string") {
+    assert(maxParallel, job + " needs a max-parallel cap for a dynamic matrix");
+    return maxParallel;
+  }
+  assert(matrix && typeof matrix === "object" && !Array.isArray(matrix), job + " must declare a matrix");
+  assert(matrix.include === undefined || Array.isArray(matrix.include), job + " must declare an include list");
+  const axes = Object.entries(matrix).filter(([key]) => key !== "include" && key !== "exclude");
+  assert(axes.every(([, values]) => Array.isArray(values)), job + " needs an inspectable matrix");
+  // Include rows can add legs. Exclusions can only reduce the bound.
+  const legs = (axes.length ? axes.reduce((count, [, values]) => count * values.length, 1) : 0) + (matrix.include?.length ?? 0);
+  return maxParallel ? Math.min(legs, maxParallel) : legs;
+}
+
+function runnerBound(workflows, file, callers = []) {
+  assert(!callers.includes(file), "Recursive reusable workflow call: " + file);
+  const workflow = workflows.get(file);
+  assert(workflow, "Workflow cannot be inspected: " + file);
+  return Object.entries(workflow.jobs).reduce((total, [id, job]) => {
+    const name = file + ":" + id;
+    const legs = simultaneousMatrixLegs(job.strategy, name);
+    if (job["runs-on"]) return total + legs;
+    const called = job.uses?.match(/^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u)?.[1];
+    assert(called, name + " needs a local, inspectable reusable workflow");
+    return total + legs * runnerBound(workflows, called, [...callers, file]);
+  }, 0);
+}
+
+function assertRunnerPool(workflows, file, pool) {
+  const bound = runnerBound(workflows, file);
+  assert(bound < pool, file + " can run " + bound + " jobs against a runner pool of " + pool);
+}
+
+test("Each hosted workflow run fits below the runner pool", async t => {
+  const directory = ".github/workflows";
+  const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  const workflows = new Map(await Promise.all(files.map(async file => [file, parse(await read(directory + "/" + file))])));
+  const { runnerPoolSize: pool } = JSON.parse(await read("scripts/hosted-ci-config.json"));
+  assert(Number.isSafeInteger(pool) && pool > 0);
+  for (const file of files) assertRunnerPool(workflows, file, pool);
+
+  const runner = { "runs-on": "ubuntu-24.04", strategy: { matrix: { platform: ["first", "second"] } } };
+  const fixed = new Map([
+    ["caller.yml", { jobs: { call: { uses: "./.github/workflows/called.yml", strategy: { matrix: { suite: [1, 2] } } } } }],
+    ["called.yml", { jobs: { runner } }],
+  ]);
+  assertRunnerPool(fixed, "caller.yml", 5);
+  assert.throws(() => assertRunnerPool(fixed, "caller.yml", 4), failure => {
+    t.diagnostic(failure.message);
+    return /caller\.yml can run 4 jobs against a runner pool of 4/u.test(failure.message);
+  });
+  runner.strategy.matrix = "${{ fromJSON(needs.changes.outputs.matrix) }}";
+  assert.throws(() => runnerBound(fixed, "caller.yml"), /needs a max-parallel cap for a dynamic matrix/u);
+  runner.strategy["max-parallel"] = 1;
+  assert.equal(runnerBound(fixed, "caller.yml"), 2);
+});
+
+for (const target of ["runner", "caller"]) {
+  test("Dynamic matrix includes require a parallel bound on a reusable " + target, () => {
+    const runner = { "runs-on": "ubuntu-24.04", strategy: { matrix: { shard: [1, 2] } } };
+    const caller = { uses: "./.github/workflows/called.yml", strategy: { matrix: { suite: [1, 2] } } };
+    const workflows = new Map([
+      ["caller.yml", { jobs: { caller } }],
+      ["called.yml", { jobs: { runner } }],
+    ]);
+    const job = target === "runner" ? runner : caller;
+    job.strategy.matrix = { include: "${{ fromJSON(needs.changes.outputs.rows) }}" };
+    assert.throws(() => runnerBound(workflows, "caller.yml"), /needs a max-parallel cap for a dynamic matrix/u,
+      target + " must reject a dynamic include without max-parallel");
+    job.strategy["max-parallel"] = 90;
+    assert.equal(runnerBound(workflows, "caller.yml"), 180);
+    assert.throws(() => assertRunnerPool(workflows, "caller.yml", 180), /can run 180 jobs/u);
+    job.strategy["max-parallel"] = 89;
+    assertRunnerPool(workflows, "caller.yml", 180);
+  });
+}
+
+test("CI dispatch uses a single entry point without a ref probe", async () => {
+  const files = await readdir(join(repository, ".github/workflows"));
+  assert(!files.includes("ci-branch-dispatch.yml"), "Remove the separate branch dispatcher");
+  const { on } = parse(await read(".github/workflows/ci.yml"));
+  assert(Object.hasOwn(on, "workflow_dispatch"));
+  assert(!Object.hasOwn(on, "workflow_call"));
+});
+
+test("A third dispatch preserves the active run and pending full qualification", async () => {
+  const { concurrency } = parse(await read(".github/workflows/ci.yml"));
+  const format = concurrency.group.match(/workflow_dispatch' && format\('([^']+)', github\.ref\)/u)?.[1];
+  assert.equal(format, "ci-dispatch-{0}");
+  assert.equal(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+  // GitHub folds group names and replaces the pending run in a single-slot queue.
+  const group = request => format.replace("{0}", "refs/heads/" + request.ref).toLowerCase();
+  const queue = concurrency.queue ?? "single";
+  const mode = queue.match(/workflow_dispatch' && '(max|single)'/u)?.[1] ?? queue;
+  const pendingSlots = mode === "max" ? 100 : 1;
+  const retained = [];
+  const expected = [];
+  for (const [ref, arrivingRef, maintenance] of [
+    ["main", "main", true], ["main", "main", false], ["main", "Main", true],
+    ["main", "Main", false], ["Main", "main", true], ["Main", "main", false],
+    ["topic/QA", "topic/qa", false], ["topic/qa", "topic/QA", true],
+  ]) {
+    const active = { ref, revision: 1, maintenance_only: false };
+    const full = { ref, revision: 2, maintenance_only: false };
+    const third = { ref: arrivingRef, revision: 3, maintenance_only: maintenance };
+    const waiting = [full, third].filter(request => group(request) === group(active));
+    retained.push([active, ...waiting.slice(-pendingSlots)]);
+    expected.push([active, full, third]);
+  }
+  assert.deepEqual(retained, expected, "A later dispatch must not evict a pending full qualification");
+});
+
 test("GitHub Actions workflow display names are unique", async () => {
   const directory = ".github/workflows";
   const names = new Map();
@@ -190,6 +312,16 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
           file + " does not check PR metadata",
         );
       }
+    }
+    if (file === "ci.yml") {
+      assert.deepEqual(concurrency, {
+        group: "${{ github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}', github.ref) || "
+          + "github.event_name == 'pull_request' && format('wasalx-run-ci-pr-{0}', github.event.pull_request.number) || "
+          + "format('wasalx-run-ci-run-{0}', github.run_id) }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+        queue: "${{ github.event_name == 'workflow_dispatch' && 'max' || 'single' }}",
+      }, "Dispatches must queue by ref with cancellation limited to PR runs");
+      continue;
     }
     if (file === "main-fast.yml") {
       assert.deepEqual(concurrency, { group: "wasalx-tier-2-main", "cancel-in-progress": true });

@@ -20,7 +20,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: wasalx-run-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}', github.ref) ||
+    github.event_name == 'pull_request' && format('wasalx-run-ci-pr-{0}', github.event.pull_request.number) ||
+    format('wasalx-run-ci-run-{0}', github.run_id) }}
+  # A third dispatch must not replace a pending full qualification.
+  queue: ${{ github.event_name == 'workflow_dispatch' && 'max' || 'single' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:

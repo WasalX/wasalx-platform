@@ -1,4 +1,5 @@
 {
+  "runnerPoolSize": 180,
   "excludedPatterns": [
     "tests/portal-security-headers.test.mjs",
     "tests/rendered-html.test.mjs",
