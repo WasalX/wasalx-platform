@@ -1144,6 +1144,25 @@
     "end": "2026-12-04T07:49:57Z",
     "basis": "The p95 uses the highest of pooled and eligible event p95s from successful first attempts. The maximum uses successful jobs ending in the window."
   },
+  "whole_jobs": {
+    "ci.yml/changes": {
+      "measured_at": "2026-12-12",
+      "sample_basis": "First five successful first-attempt PR changes jobs after #1556 with successful full selection and fixture admission. Whole-job times from the Actions API.",
+      "window_start": "2026-12-12T06:16:51Z",
+      "window_end": "2026-12-12T06:33:41Z",
+      "runs": 5,
+      "first_run": 48940683569,
+      "last_run": 48942074970,
+      "p95_minutes": 1.5333,
+      "samples": [
+        {"run": 48940683569, "job": 150524633185, "seconds": 89, "workflow": "ci.yml", "job_key": "changes", "matrix_leg": null, "attempt": 1, "conclusion": "success", "started_at": "2026-12-12T06:16:51Z", "completed_at": "2026-12-12T06:18:20Z", "selection_step": "Check fail-safe test selection", "selection_conclusion": "success", "fixture_step": "Verify the staged Playwright fixture mirror", "fixture_conclusion": "success"},
+        {"run": 48940739229, "job": 150524812561, "seconds": 92, "workflow": "ci.yml", "job_key": "changes", "matrix_leg": null, "attempt": 1, "conclusion": "success", "started_at": "2026-12-12T06:18:23Z", "completed_at": "2026-12-12T06:19:55Z", "selection_step": "Check fail-safe test selection", "selection_conclusion": "success", "fixture_step": "Verify the staged Playwright fixture mirror", "fixture_conclusion": "success"},
+        {"run": 48941081132, "job": 150525939401, "seconds": 66, "workflow": "ci.yml", "job_key": "changes", "matrix_leg": null, "attempt": 1, "conclusion": "success", "started_at": "2026-12-12T06:21:17Z", "completed_at": "2026-12-12T06:22:23Z", "selection_step": "Check fail-safe test selection", "selection_conclusion": "success", "fixture_step": "Verify the staged Playwright fixture mirror", "fixture_conclusion": "success"},
+        {"run": 48941447099, "job": 150527143775, "seconds": 80, "workflow": "ci.yml", "job_key": "changes", "matrix_leg": null, "attempt": 1, "conclusion": "success", "started_at": "2026-12-12T06:25:21Z", "completed_at": "2026-12-12T06:26:41Z", "selection_step": "Check fail-safe test selection", "selection_conclusion": "success", "fixture_step": "Verify the staged Playwright fixture mirror", "fixture_conclusion": "success"},
+        {"run": 48942074970, "job": 150529177025, "seconds": 86, "workflow": "ci.yml", "job_key": "changes", "matrix_leg": null, "attempt": 1, "conclusion": "success", "started_at": "2026-12-12T06:32:15Z", "completed_at": "2026-12-12T06:33:41Z", "selection_step": "Check fail-safe test selection", "selection_conclusion": "success", "fixture_step": "Verify the staged Playwright fixture mirror", "fixture_conclusion": "success"}
+      ]
+    }
+  },
   "jobs": {
     "changes": {
       "runs": 200,

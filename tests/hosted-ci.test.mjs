@@ -1378,7 +1378,11 @@ function currentWorkloadTiming(timings, change, legs = [null]) {
       assert.equal(sample.chromium_seed, false, "Measure the Zammad seed without Chromium");
     }
     if (sample.job_key === "changes") {
-      assert.equal(sample.fixture_step, "Verify the staged Playwright fixture mirror", "Measure full fixture admission");
+      // Zammad-only changes also verify the fixture, but skip the full selection test.
+      assert(sample.selection_step === "Check fail-safe test selection" && sample.selection_conclusion === "success",
+        "Measure successful full selection on every changes job");
+      assert(sample.fixture_step === "Verify the staged Playwright fixture mirror" && sample.fixture_conclusion === "success",
+        "Measure full fixture admission on every changes job");
     }
   }
   const complete = observations.filter(samples => samples.length >= 5 && samples.every(current));
@@ -1883,6 +1887,11 @@ async function checkCiJobTimeouts(t, { read = readCiInput, files, today = new Da
   const deviations = jobLimitDeviations(await read("DELIVERY.md"));
   if (base) base.measurementOnly = isJobLimitMeasurementChange(base, headWorkflows, headLimits);
   assert.deepEqual(jobLimitFindings(limits, deviations, today, base), []);
+  const selection = ["ci.yml/changes", "zammad-browser-evidence.yml/select-zammad-browser"];
+  if (!selection.every(label => limits.get(label).wholeJobObservations?.length)) {
+    assert(selection.every(label => deviations.get(label)?.pending),
+      "Keep both selection holds until each job has its own current window");
+  }
 }
 
 const readCiInput = read;
