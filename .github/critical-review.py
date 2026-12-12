@@ -4,6 +4,7 @@ import ast
 import base64
 from collections import Counter
 import hashlib
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -14,12 +15,10 @@ import sys
 
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
-# Only a leading label can supersede a decision. Recognize list markers,
-# punctuation and formatting here, then validate the unmodified lines below.
 VERDICT_CANDIDATE = re.compile(
-    r"(?:[\W_]|[0-9]+[.)]|\[x\])*verdict(?:\]\([^)]*\)|\]\[[^]]*\])?[\W_]*:",
-    re.IGNORECASE,
+    r"(?:[\W_]|[0-9]+[.)]|\[x\])*verdict[\W_]*:", re.IGNORECASE
 )
+INLINE_MARKS = str.maketrans("", "", "*_~`")
 VERDICT = re.compile(rf"VERDICT: (GO|NO_GO) ({SHA.pattern})")
 # Match the whole comment so a Markdown example or a contradictory finding
 # cannot supply the attestation. Accept GitHub's LF and CRLF line endings.
@@ -743,6 +742,50 @@ def weakened_hunk(hunk, config, e2e, old_tests):
     return any(new < old for old, new in zip(removed, added))
 
 
+class LabelText(HTMLParser):
+    """Collect visible text across nested tags, excluding attributes."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
+def verdict_candidate(line):
+    # Detect wrappers only. Never pass the extracted text to the GO validator.
+    if VERDICT_CANDIDATE.match(line):
+        return True
+    if "<" in line or "&" in line:
+        parser = LabelText()
+        parser.feed(line)
+        parser.close()
+        line = "".join(parser.parts)
+
+    # Keep link text and skip destinations and reference IDs in one forward
+    # pass. Count nested delimiters without recursively expanding Markdown.
+    text = []
+    depth = 0
+    escaped = False
+    for index, char in enumerate(line):
+        if depth:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == opening:
+                depth += 1
+            elif char == closing:
+                depth -= 1
+        elif char in "([" and index and line[index - 1] == "]":
+            opening, closing = char, ")" if char == "(" else "]"
+            depth = 1
+        else:
+            text.append(char)
+    return bool(VERDICT_CANDIDATE.match("".join(text).translate(INLINE_MARKS)))
+
+
 def reviewed_commit(repo, number, reviewer_ids):
     pages = github(
         "--paginate", "--slurp", f"{repo}/issues/{number}/comments?per_page=100"
@@ -754,7 +797,7 @@ def reviewed_commit(repo, number, reviewer_ids):
         lines = [
             line
             for line in (comment["body"] or "").splitlines()
-            if VERDICT_CANDIDATE.match(line)
+            if verdict_candidate(line)
         ]
         if not lines:
             continue
