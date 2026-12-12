@@ -73,18 +73,26 @@ function expressionAtom(text, values) {
 }
 
 // Prove conditions only from known event, matrix and input values. Leave runtime expressions unknown.
-function conditionResult(condition, values) {
+function evaluateExpression(condition, context) {
+  const values = { ...context };
+  let index = 0;
+  const bind = value => {
+    const key = `operand${index++}`;
+    values[key] = value;
+    return key;
+  };
   const atom = text => {
     const value = text.trim();
     if (value.startsWith("!")) {
       const result = atom(value.slice(1));
       return result === undefined ? undefined : !result;
     }
-    const comparison = value.match(/^([\w.-]+)\s*(==|!=)\s*('(?:[^']|'')*'|-?\d+|true|false)$/u);
+    const comparison = value.match(/^([\w.-]+)\s*(==|!=)\s*([\w.-]+)$/u);
     if (comparison) {
       const [, key, operator, literal] = comparison;
       const actual = expressionAtom(key, values);
       const expected = expressionAtom(literal, values);
+      if (expected === undefined) return undefined;
       if (actual === undefined) {
         const baseRef = ["github.base_ref", "github.event.pull_request.base.ref"].includes(key);
         return baseRef && typeof expected === "string" && values.baseFilters &&
@@ -92,27 +100,32 @@ function conditionResult(condition, values) {
       }
       return (String(actual).toLowerCase() === String(expected).toLowerCase()) === (operator === "==");
     }
-    const result = expressionAtom(value, values);
-    return result === undefined ? undefined : Boolean(result);
+    return expressionAtom(value, values);
   };
-  const combine = (results, decisive) => results.includes(decisive) ? decisive
-    : results.includes(undefined) ? undefined : !decisive;
-  const evaluate = text => combine(text.split(/\|\|(?=(?:[^']*'[^']*')*[^']*$)/u).map(group =>
-    combine(group.split(/&&(?=(?:[^']*'[^']*')*[^']*$)/u).map(atom), false)), true);
-  let text = expression(condition).replace(/\b[\w.]+\([^()]*\)/gu, "unknown");
+  // Actions returns the selected operand. An unknown left operand cannot select a known string.
+  const combine = (left, right, stop) => {
+    if (left === undefined) return right === stop ? stop : undefined;
+    return Boolean(left) === stop ? left : right;
+  };
+  const evaluate = text => text.split("||").map(group =>
+    group.split("&&").map(atom).reduce((a, b) => combine(a, b, false)))
+    .reduce((a, b) => combine(a, b, true));
+  let text = expression(condition).replace(/'(?:[^']|'')*'/gu, literal => bind(expressionAtom(literal, values)))
+    .replace(/\b[\w.]+\([^()]*\)/gu, "unknown");
   while (/\([^()]*\)/u.test(text)) {
-    text = text.replace(/\(([^()]*)\)/gu, (_, group) => String(evaluate(group) ?? "unknown"));
+    text = text.replace(/\(([^()]*)\)/gu, (_, group) => bind(evaluate(group)));
   }
   return evaluate(text);
 }
 
+function conditionResult(condition, values) {
+  const result = evaluateExpression(condition, values);
+  return result === undefined ? undefined : Boolean(result);
+}
+
 function expressionValue(value, context) {
   if (typeof value !== "string" || !/^\s*\$\{\{/u.test(value)) return value;
-  const source = expression(value);
-  const direct = expressionAtom(source, context);
-  if (direct !== undefined) return direct;
-  if (/[!=]/u.test(source)) return conditionResult(source, context);
-  return undefined;
+  return evaluateExpression(value, context);
 }
 
 const mainRef = "refs/heads/main";
@@ -227,11 +240,15 @@ async function readLocalActions() {
 }
 
 // Keep caller and action scopes separate: step IDs and inputs inside an action are local to that call.
-function expandedSteps(steps, actions) {
+function expandedSteps(steps, actions, call) {
   return (steps ?? []).flatMap(step => {
     const action = actions[step.uses];
-    const entry = { step, localCall: Boolean(action) };
-    return [entry, ...(action?.runs.steps ?? []).map(child => ({ step: child, call: entry, action }))];
+    const entry = { step, call, action: actions[call?.step.uses], localCall: Boolean(action) };
+    if (!action) return [entry];
+    for (let parent = call; parent; parent = parent.call) {
+      assert.notEqual(parent.step.uses, step.uses, "Recursive composite action " + step.uses);
+    }
+    return [entry, ...expandedSteps(action.runs.steps, actions, entry)];
   });
 }
 
@@ -257,30 +274,31 @@ function matrixRows(matrix = {}) {
   ];
 }
 
-function actionContext(entry, values) {
+function actionContext(entry, context) {
+  if (!entry.call) return context;
+  const values = actionContext(entry.call, context);
   const inputs = Object.entries(entry.action?.inputs ?? {}).map(([id, input]) => {
     const value = entry.call.step.with?.[id] ?? input.default ?? "";
     const result = expressionValue(value, values);
     return [`inputs.${id}`, result === undefined ? undefined : String(result)];
   }).filter(([, value]) => value !== undefined);
-  if (!entry.call) return values;
-  const caller = Object.fromEntries(Object.entries(values).filter(([key]) => !key.startsWith("inputs.")));
-  return { ...caller, ...Object.fromEntries(inputs) };
+  const caller = Object.fromEntries(Object.entries(values).filter(([key]) => !key.startsWith("inputs.") && !key.startsWith("steps.")));
+  return { ...caller, ...Object.fromEntries(inputs), ...context.outcomes?.get(entry.call) };
 }
 
-function outputProducer(entries, scope, id, output) {
+function outputBinding(entries, scope, id, output) {
   const entry = entries.find(item => item.call === scope && item.step.id === id);
-  if (!entry || scope) return entry;
-  const children = entries.filter(item => item.call === entry);
-  if (!children.length) return entry;
-  const binding = children[0]?.action.outputs?.[output]?.value;
-  const [, child] = outputReferences(binding)[0] ?? [];
-  return children.find(item => item.step.id === child);
+  if (!entry?.localCall) return { producer: entry, output };
+  const action = entries.find(item => item.call === entry)?.action;
+  const binding = expression(action?.outputs?.[output]?.value);
+  const match = /^steps\.([\w-]+)\.outputs\.([\w-]+)$/u.exec(binding);
+  assert(match, `Unresolved ${id} output ${output}`);
+  return outputBinding(entries, entry, match[1], match[2]);
 }
 
 function entryConditions(entry, context) {
   return [
-    ...(entry.call ? [{ condition: entry.call.step.if, context }] : []),
+    ...(entry.call ? entryConditions(entry.call, context) : []),
     { condition: entry.step.if, context: actionContext(entry, context), scope: entry.call },
   ];
 }
@@ -300,9 +318,9 @@ function inputValue(entry, text) {
 }
 
 function cacheKeySources(entries, entry, text) {
-  const local = outputReferences(text).map(([, id, output]) => outputProducer(entries, entry.call, id, output));
-  const passed = [...String(text ?? "").matchAll(/\binputs\.([\w-]+)/gu)].flatMap(([, input]) =>
-    outputReferences(entry.call?.step.with?.[input]).map(([, id, output]) => outputProducer(entries, undefined, id, output)));
+  const local = outputReferences(text).map(([, id, output]) => outputBinding(entries, entry.call, id, output).producer);
+  const passed = entry.call ? [...String(text ?? "").matchAll(/\binputs\.([\w-]+)/gu)].flatMap(([, input]) =>
+    cacheKeySources(entries, entry.call, entry.call.step.with?.[input])) : [];
   return [...local, ...passed];
 }
 
@@ -369,7 +387,7 @@ const cachePathTokens = path => path.trim().split(/\n\s*/u).flatMap(location => 
     .replace(/^\$\{\{\s*github\.workspace\s*\}\}\//u, "").replace(/^~\//u, "$HOME/"),
 ]);
 
-const effectiveConditions = entry => [...new Set([entry.call?.step.if, entry.step.if]
+const effectiveConditions = entry => [...new Set(entryConditions(entry, {}).map(({ condition }) => condition)
   .map(expression).filter(condition => condition !== "true"))].sort();
 
 function assertSeedStep(entry, label, miss) {
@@ -377,8 +395,34 @@ function assertSeedStep(entry, label, miss) {
   assert.deepEqual(effectiveConditions(entry), miss ? [miss] : [], label);
 }
 
-const cacheMiss = entries => Object.fromEntries(entries.filter(({ step }) => cacheRestore(step) && step.id)
-  .map(({ step }) => [`steps.${step.id}.outputs.cache-hit`, ""]));
+const hitKey = entry => `steps.${entry.step.id}.outputs.cache-hit`;
+function cacheOutcome(context, entry, result) {
+  const outcomes = new Map(context.outcomes);
+  const scope = entry.call;
+  const outputs = { ...outcomes.get(scope), [hitKey(entry)]: result };
+  outcomes.set(scope, outputs);
+  return { ...context, outcomes, ...outcomes.get(undefined) };
+}
+
+// Branch only where a prior cache result can affect another operation. Own save guards are checked separately.
+function cacheScenarios(entries, context) {
+  let scenarios = [context];
+  for (const restore of entries.filter(({ step }) => cacheRestore(step) && step.id)) {
+    const references = entries.slice(entries.indexOf(restore) + 1).filter(({ step, call }) =>
+      call === restore.call && [step.if, ...Object.values(step.with ?? {})].some(value => String(value).includes(hitKey(restore))));
+    const affectsOthers = references.some(({ step }) => !cacheSave(step) || step.with.path !== restore.step.with.path);
+    scenarios = scenarios.flatMap(values => {
+      const results = [""];
+      if (references.length && reachable(restore, values)) {
+        if (affectsOthers) results.push("true");
+        if (restore.step.with["restore-keys"]) results.push("false");
+      }
+      return results.map(result => cacheOutcome(values, restore, result));
+    });
+  }
+  return scenarios;
+}
+
 function lookupOnly(entry, context) {
   const input = entry.step.with["lookup-only"];
   if (input === undefined) return false;
@@ -387,7 +431,7 @@ function lookupOnly(entry, context) {
   return undefined;
 }
 const stepLabel = ({ step }) => step.name ?? step.id ?? step.uses;
-const stepEnvironment = entry => ({ ...entry.call?.step.env, ...entry.step.env });
+const stepEnvironment = entry => ({ ...(entry.call && stepEnvironment(entry.call)), ...entry.step.env });
 const reachable = (entry, context) => entryConditions(entry, context).every(({ condition, context: values }) =>
   conditionResult(condition, values) !== false);
 
@@ -399,10 +443,13 @@ function cacheLegs(workflows, actions, storeSettings) {
     const env = Object.fromEntries(Object.entries({ ...workflow.env, ...job.env }).map(([key, value]) => [`env.${key}`, value]));
     return [...contexts[file].values()].flatMap(event => {
       if (conditionResult(job.if, event) === false) return [];
-      return matrixRows(job.strategy?.matrix).map(row => ({
-        file, workflow, job, entries, storeSettings, label: `${file}:${id} (${event["github.event_name"]}, ${JSON.stringify(row)})`,
-        context: { ...env, ...event, ...matrixContext(row) },
-      }));
+      return matrixRows(job.strategy?.matrix).flatMap(row => {
+        const values = { ...env, ...event, ...matrixContext(row) };
+        return cacheScenarios(entries, values).map(context => ({
+          file, workflow, job, entries, storeSettings, context,
+          label: `${file}:${id} (${event["github.event_name"]}, ${JSON.stringify(row)})`,
+        }));
+      });
     });
   }));
 }
@@ -442,6 +489,11 @@ function checkedInStoreSettings(configs) {
 function storePathContext(leg, producer, root) {
   const { context, entries, label, storeSettings } = leg;
   const values = actionContext(producer, context);
+  const command = producer.step.run ?? "";
+  const changesStore = /(?:^|\s)(?:--(?:config\.)?(?:store-?dir|dir|workspace-dir|global-dir|userconfig|globalconfig|prefix)|-C)(?:=|\s|$)|\bpnpm\s+config\s+set\b/imu;
+  const assignments = [...command.matchAll(/\b([\w-]+)=/gu)].map(match => match[1]);
+  assert(!changesStore.test(command) && !assignments.some(storePathSetting),
+    `${label} must use the bootstrap store path in ${stepLabel(producer)}`);
   const overrides = Object.fromEntries(Object.entries(values).flatMap(([key, value]) => {
     const name = key.slice("env.".length);
     return key.startsWith("env.") && storePathSetting(name) ? [[name.toUpperCase(), value]] : [];
@@ -461,6 +513,15 @@ function storePathContext(leg, producer, root) {
   return settings;
 }
 
+function workingRoot({ context, job, workflow, label }, entry) {
+  const directory = entry.step["working-directory"] ??
+    (entry.call ? undefined : job.defaults?.run?.["working-directory"] ?? workflow.defaults?.run?.["working-directory"]);
+  const root = expressionValue(directory ?? ".", actionContext(entry, context));
+  assert(typeof root === "string" && !posix.isAbsolute(root) && !/^\.\.(?:\/|$)/u.test(posix.normalize(root)),
+    `${label} must resolve the cache path inside the workspace`);
+  return posix.normalize(root).replace(/\/$/u, "");
+}
+
 function verifyStoreOutput(step, outputVariable) {
   const directory = mkdtempSync(join(tmpdir(), "pnpm-cache-path-"));
   try {
@@ -469,13 +530,22 @@ function verifyStoreOutput(step, outputVariable) {
     writeFileSync(join(actionDir, "bootstrap.sh"), 'printf "%s\\n" "$FIXTURE_STORE_PATH"\n');
     const output = join(directory, "output").replaceAll("\\", "/");
     const path = "/fixture/cache/store with spaces";
-    const result = runWorkflowScript(step.run, {
-      GITHUB_ENV: output, GITHUB_OUTPUT: output, FIXTURE_STORE_PATH: path, MODULES_HASH: "fixture-dependency-hash",
-    }, directory);
-    assert.ifError(result.error);
-    assert.equal(result.status, 0, result.stderr);
-    const values = readFileSync(output, "utf8").split(/\r?\n/u).filter(line => line.startsWith(outputVariable + "="));
-    assert.deepEqual(values, [`${outputVariable}=${path}`], "The pnpm cache path must be the absolute path returned by bootstrap");
+    const emit = hash => {
+      writeFileSync(output, "");
+      const result = runWorkflowScript(step.run, {
+        GITHUB_ENV: output, GITHUB_OUTPUT: output, FIXTURE_STORE_PATH: path, MODULES_HASH: hash, RUNNER_PLATFORM: "Linux-X64",
+      }, directory);
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      const lines = readFileSync(output, "utf8").trimEnd().split(/\r?\n/u);
+      assert.deepEqual(lines.filter(line => line.startsWith(outputVariable + "=")), [`${outputVariable}=${path}`],
+        "The pnpm cache path must be the absolute path returned by bootstrap");
+      return Object.fromEntries(lines.map(line => line.split("=")));
+    };
+    const first = emit("lockfile-a");
+    if (outputVariable !== "store") return [first];
+    assert.match(step.env.MODULES_HASH, /hashFiles\([^)]*'pnpm-lock\.yaml'/u);
+    return [first, emit("lockfile-b")];
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -483,43 +553,55 @@ function verifyStoreOutput(step, outputVariable) {
 
 // The root checkout and comparison checkout use the same bootstrap and versioned pnpm configuration.
 function storeBootstrap(leg, entry, verifiedProducers) {
-  const { context, entries, job, workflow, label } = leg;
+  const { context, entries, label } = leg;
   const path = expression(entry.step.with.path);
   const output = /^steps\.([\w-]+)\.outputs\.store$/u.exec(path);
   const variable = /^env\.(\w+)$/u.exec(path)?.[1];
   if (variable && Object.hasOwn(stepEnvironment(entry), variable)) return undefined;
   const preceding = entries.slice(0, entries.indexOf(entry));
   const bootstrap = /\bstore=\$\(bash \.github\/actions\/ci-pnpm\/bootstrap\.sh\)/u;
-  const producer = output ? outputProducer(preceding, entry.call, output[1], "store") :
+  const producer = output ? outputBinding(preceding, entry.call, output[1], "store").producer :
     variable && preceding.find(item => item.call === entry.call && bootstrap.test(item.step.run ?? "") &&
       item.step.run.includes(`printf '${variable}=%s\\n' "$store" >> "$GITHUB_ENV"`));
   if (!bootstrap.test(producer?.step.run ?? "")) return undefined;
   if (output && !/printf ['"]store=%s\\n/u.test(producer.step.run)) return undefined;
-  const directory = producer.step["working-directory"] ??
-    (producer.call ? undefined : job.defaults?.run?.["working-directory"] ?? workflow.defaults?.run?.["working-directory"]);
-  const workingDirectory = posix.normalize(expressionValue(directory, actionContext(producer, context)) ?? (directory || "."));
-  assert(workingDirectory !== ".." && !workingDirectory.startsWith("../") && !posix.isAbsolute(workingDirectory),
-    `${label} must resolve its pnpm cache path inside its checkout`);
-  const root = workingDirectory.replace(/\/$/u, "");
+  const root = workingRoot(leg, producer);
   const checkout = entries.slice(0, entries.indexOf(producer)).findLast(item => checkoutAt(item, context, root));
   assert(checkout && cacheCheckout(checkout, context, root),
     `${label} needs a checkout of the current tree at ${root} before resolving its pnpm cache path`);
   const settings = storePathContext(leg, producer, root);
   if (!verifiedProducers.has(producer.step)) {
-    verifyStoreOutput(producer.step, output ? "store" : variable);
-    verifiedProducers.add(producer.step);
+    verifiedProducers.set(producer.step, verifyStoreOutput(producer.step, output ? "store" : variable));
   }
   return { producer, root: root === "." ? "" : root, checkout, settings };
 }
 
-function verifyServiceFallback(producer) {
+function serviceDependencies(leg, producer, verifiedProducers) {
+  const { entries, context, label } = leg;
+  const message = `${label} must bind the service dependency key from the install output`;
+  const input = /^inputs\.([\w-]+)$/u.exec(expression(producer.step.env.DEPENDENCY_KEY));
+  assert(input, message);
+  const binding = expression(producer.call.step.with?.[input[1]]);
+  const reference = /^steps\.([\w-]+)\.outputs\.([\w-]+)$/u.exec(binding);
+  assert(reference, message);
+  const { producer: install, output } = outputBinding(entries, producer.call.call, reference[1], reference[2]);
+  assert(install && actionContext(install, context)["inputs.task"] === "install" &&
+    entries.indexOf(install) < entries.indexOf(producer) && runsWith(install, producer, context), message);
+  if (!verifiedProducers.has(install.step)) verifiedProducers.set(install.step, verifyStoreOutput(install.step, "store"));
+  const keys = verifiedProducers.get(install.step).map(outputs => outputs[output]);
+  assert(keys.length === 2 && keys.every(Boolean) && keys[0] !== keys[1], message);
+  assert.match(producer.step.env.BUILD_CONFIG, /hashFiles\([^)]*'tsconfig\.json'/u);
+  return keys;
+}
+
+function verifyServiceFallback(producer, [initial, changed]) {
   const directory = mkdtempSync(join(tmpdir(), "service-cache-keys-"));
   try {
     const file = "fixture.ts";
     const output = join(directory, "outputs");
     const git = args => execFileSync("git", args, { cwd: directory, windowsHide: true });
     git(["init", "--quiet", "--template="]);
-    const emit = (name, source, { dependency = "dependency", config = "build-config", event = "pull_request" } = {}) => {
+    const emit = (name, source, { dependency = initial, config = "build-config", event = "pull_request" } = {}) => {
       writeFileSync(join(directory, name), source);
       git(["add", "--", name]);
       writeFileSync(output, "");
@@ -539,10 +621,11 @@ function verifyServiceFallback(producer) {
     assert.notEqual(pr.key, main.key, "The service exact key changes with source content");
     const layout = emit("another.ts", "export const added = true;\n");
     assert.notEqual(layout.prefix, pr.prefix, "The service fallback prefix changes with the source layout");
-    const dependencies = emit("another.ts", "export const added = true;\n", { dependency: "other-dependency" });
+    const dependencies = emit("another.ts", "export const added = true;\n", { dependency: changed });
     assert.notEqual(dependencies.prefix, layout.prefix, "The service fallback prefix changes with dependencies");
-    const configuration = emit("another.ts", "export const added = true;\n", { dependency: "other-dependency", config: "other-config" });
+    const configuration = emit("another.ts", "export const added = true;\n", { dependency: changed, config: "other-config" });
     assert.notEqual(configuration.prefix, dependencies.prefix, "The service fallback prefix changes with build configuration");
+    return { main, pr };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -552,6 +635,13 @@ function cacheSignature(leg, entry, verifiedProducers) {
   const { context, entries, label } = leg;
   const store = storeBootstrap(leg, entry, verifiedProducers);
   const dependencies = [];
+  // Keep the structural key check as well as comparing what distinct revisions can restore.
+  const main = context["github.event_name"] === "push" && context["github.ref"] === mainRef;
+  const rendered = new Map([["${{ github.sha }}", (main ? "a" : "b").repeat(40)]]);
+  const render = template => {
+    for (const [token, value] of rendered) template = template.replaceAll(token, value);
+    return template;
+  };
   const resolve = (text, consumer) => String(text ?? "").replace(/\$\{\{\s*([\s\S]*?)\s*\}\}/gu, (_, source) => {
     const env = Object.fromEntries(Object.entries(stepEnvironment(consumer)).map(([key, value]) => [`env.${key}`, value]));
     const values = { ...actionContext(consumer, context), ...env };
@@ -566,8 +656,8 @@ function cacheSignature(leg, entry, verifiedProducers) {
       const input = key.slice("inputs.".length);
       const fromCaller = consumer.call?.step.with?.[input];
       return key.startsWith("inputs.") && fromCaller !== undefined ? resolve(fromCaller, consumer.call) : key;
-    }).replace(/\bsteps\.([\w-]+)\.outputs\.([\w-]+)/gu, (_, id, output) => {
-      const producer = outputProducer(entries, consumer.call, id, output);
+    }).replace(/\bsteps\.([\w-]+)\.outputs\.([\w-]+)/gu, (_, id, name) => {
+      const { producer, output } = outputBinding(entries, consumer.call, id, name);
       assert(producer && entries.indexOf(producer) < entries.indexOf(consumer), `${label} needs ${id} before ${stepLabel(consumer)}`);
       dependencies.push({ producer, consumer });
       if (output === "cache-primary-key" && cacheRestore(producer.step)) return resolve(producer.step.with.key, producer);
@@ -582,12 +672,13 @@ function cacheSignature(leg, entry, verifiedProducers) {
         dependencies.push({ producer: setup, consumer: producer });
       }
       const digest = createHash("sha256").update(JSON.stringify({ run, environment, node })).digest("hex");
-      if (output === "prefix" && run?.includes("services-build-")) {
-        if (!verifiedProducers.has(producer.step)) {
-          verifyServiceFallback(producer);
-          verifiedProducers.add(producer.step);
-        }
-        return `<${digest}:key`;
+      if (run?.includes("services-build-")) {
+        const keys = serviceDependencies(leg, producer, verifiedProducers);
+        if (!verifiedProducers.has(producer.step)) verifiedProducers.set(producer.step, verifyServiceFallback(producer, keys));
+        const { pr, main } = verifiedProducers.get(producer.step);
+        const emitted = context["github.event_name"] === "pull_request" ? pr : main;
+        assert(["key", "prefix"].includes(output), `${label} needs the emitted service key or prefix`);
+        rendered.set(`<${digest}:${output}>`, emitted[output]);
       }
       return `<${digest}:${output}>`;
     });
@@ -599,10 +690,12 @@ function cacheSignature(leg, entry, verifiedProducers) {
     dependencies.push({ producer: store.producer, consumer: entry });
     dependencies.push({ producer: store.checkout, consumer: store.producer });
   }
+  const template = resolve(keyText, entry);
+  const prefixes = render(resolve(restoreKeys, entry)).trim().split(/\n\s*/u).filter(Boolean);
   return {
-    key: resolve(keyText, entry),
-    path: store ? `pnpm store path ${JSON.stringify(store.settings)}` : resolve(path, entry).trim(),
-    prefixes: resolve(restoreKeys, entry).trim().split(/\n\s*/u).filter(Boolean),
+    template, key: render(template), store,
+    path: store ? `pnpm store path ${JSON.stringify(store.settings)}` : render(resolve(path, entry)).trim(),
+    prefixes,
     dependencies,
     name: keyText.match(/^[\w-]+/u)?.[0] ?? dependencies.map(({ producer }) =>
       producer.step.run?.match(/\b[a-z][\w-]*-v\d+-/u)?.[0]).find(Boolean) ?? path,
@@ -610,6 +703,7 @@ function cacheSignature(leg, entry, verifiedProducers) {
   };
 }
 
+const pnpmInstall = /\bpnpm\s+(?:-[^\n]*?\s+)?install(?:\s|$)/u;
 function cacheUsers(entries, restore, signature, context, scripts) {
   // pnpm install and the service compiler access their caches implicitly.
   const usesPnpmStore = signature.path.startsWith("pnpm store path ");
@@ -620,13 +714,15 @@ function cacheUsers(entries, restore, signature, context, scripts) {
     if (localCall || cacheRestore(step) || cacheSave(step)) return false;
     const run = (step.run ?? "").replaceAll(/^\s*timeout [^\n]*? (?=bash )/gmu, "");
     if (usesPnpmStore || signature.path.split("\n").includes("node_modules")) {
-      return call === restore.call && /\bpnpm install\b/u.test(run);
+      return call === restore.call && pnpmInstall.test(run);
     }
     if (signature.name.startsWith("services-build-")) {
       const task = actionContext(entry, context)["inputs.task"];
       const saveBuild = actionContext(restore, context)["inputs.task"] === "save-build";
       return (call === restore.call || saveBuild) && task === "build" && /\bpnpm run build:services\b/u.test(run);
     }
+    if (call !== restore.call && restore.call) return false;
+    if (signature.name.startsWith("infra-tools-")) return /\bscripts\/validate-infra\.sh\b/u.test(run);
     const values = actionContext(entry, context);
     const payload = [run, ...Object.values(stepEnvironment(entry)), ...Object.values(step.with ?? {})].map(value =>
       String(value ?? "").replace(/\$\{\{\s*((?:inputs|matrix)\.[\w.-]+)\s*\}\}/gu, (match, token) =>
@@ -637,11 +733,49 @@ function cacheUsers(entries, restore, signature, context, scripts) {
   });
 }
 
+function installRoot(leg, entry) {
+  const root = workingRoot(leg, entry);
+  const beforeInstall = entry.step.run.split(pnpmInstall)[0];
+  const changes = [...beforeInstall.matchAll(/(?:^|[;&(])\s*cd\s+([^\s;&]+)/gmu)];
+  if (!changes.length) return root;
+  assert(changes.length === 1 && /^[\w.-]+(?:\/[\w.-]+)*$/u.test(changes[0][1]),
+    `${leg.label} cannot resolve the pnpm store path after a directory change`);
+  return posix.join(root, changes[0][1]);
+}
+
+function verifyCacheAccess(leg, signature, entry, scripts) {
+  const { context, entries, label } = leg;
+  const run = entry.step.run ?? "";
+  if (signature.store) {
+    const root = installRoot(leg, entry);
+    const directory = workingRoot(leg, entry);
+    const checkout = entries.slice(0, entries.indexOf(entry)).findLast(item => checkoutAt(item, context, directory));
+    assert(checkout && runsWith(checkout, entry, context) &&
+      (!entry.call || root === (signature.store.root || ".")), `${label} needs a checkout for its pnpm store path at ${root}`);
+    assert.deepEqual(storePathContext(leg, entry, root), signature.store.settings,
+      `${label} must use the restored pnpm store path in ${stepLabel(entry)}`);
+  }
+  if (signature.name.startsWith("infra-tools-")) {
+    const message = `${label} must use the restored infrastructure tool path in ${stepLabel(entry)}`;
+    const script = scripts["scripts/validate-infra.sh"];
+    const fallback = script.match(/CACHE_DIR="\$\{WASALX_INFRA_TOOL_CACHE:-\$\{workspace_root\}\/([^}]+)\}"/u)?.[1];
+    const override = stepEnvironment(entry).WASALX_INFRA_TOOL_CACHE ?? context["env.WASALX_INFRA_TOOL_CACHE"];
+    const dynamic = entries.slice(0, entries.indexOf(entry)).some(item =>
+      reachable(item, context) && /WASALX_INFRA_TOOL_CACHE.*GITHUB_ENV/u.test(item.step.run ?? ""));
+    assert(fallback && !dynamic && !/WASALX_INFRA_TOOL_CACHE=/u.test(run) && workingRoot(leg, entry) === ".", message);
+    const relative = value => posix.normalize(value.replace(/^\$\{\{\s*github\.workspace\s*\}\}\//u, ""));
+    const path = expressionValue(override ? relative(override) : "", actionContext(entry, context));
+    assert.equal(typeof path, "string", message);
+    assert.equal(relative(path || fallback), relative(signature.path), message);
+  }
+}
+
 // These actions have explicit modes that build new outputs or check an existing key without consuming a cache.
 function expectsCacheReaders(restore, context) {
   const values = actionContext(restore, context);
   if (restore.call?.step.uses === "./.github/actions/ci-pnpm") {
-    if (values["inputs.task"] === "install") return ["modules", "store"].includes(restore.step.id);
+    if (values["inputs.task"] === "install") return restore.step.id === "modules" ||
+      (restore.step.id === "store" && values["steps.modules.outputs.cache-hit"] !== "true");
     return restore.step.id === "services" && values["inputs.task"] === "build" &&
       values["inputs.force-build"] !== "true" && ["pull_request", "merge_group"].includes(context["github.event_name"]);
   }
@@ -655,9 +789,19 @@ function verifyCacheDependencies(signature, context, label) {
   }
 }
 
-function verifySeedPrerequisites(leg, signature, restore, save, population, context, actions) {
+function verifySeedPrerequisites(leg, signature, restore, save, population, context) {
   const { entries, label } = leg;
   const cacheLabel = `${label} ${signature.name}`;
+  if (signature.name.startsWith("infra-tools-")) {
+    const index = entries.indexOf(restore);
+    assert(population.length === 1 && entries[index + 1] === population[0] && entries[index + 2] === save,
+      `${cacheLabel} requires consecutive restore, preparation and save steps`);
+  }
+  for (const entry of population) {
+    const end = save === restore ? entries.length : entries.indexOf(save);
+    assert(!entries.slice(entries.indexOf(entry) + 1, end).some(item => checkoutStep(item) && reachable(item, context)),
+      `${cacheLabel} cannot check out again between population and save`);
+  }
   const requireBefore = (consumer, matches, name) => {
     const prerequisite = entries.slice(0, entries.indexOf(consumer)).findLast(matches);
     assert(prerequisite && runsWith(prerequisite, consumer, context),
@@ -679,7 +823,7 @@ function verifySeedPrerequisites(leg, signature, restore, save, population, cont
       (action === "./.github/actions/ci-chromium" && /\bnode\s/u.test(run));
     if (usesWorkspace) {
       const install = requireBefore(entry, item => item.call?.step.uses === "./.github/actions/ci-pnpm" &&
-        actionContext(item, context)["inputs.task"] === "install" && /\bpnpm install\b/u.test(item.step.run ?? ""),
+        actionContext(item, context)["inputs.task"] === "install" && pnpmInstall.test(item.step.run ?? ""),
       "workspace dependency installation");
       requireCheckout(install);
     }
@@ -690,33 +834,53 @@ function verifySeedPrerequisites(leg, signature, restore, save, population, cont
         item.step.uses?.startsWith("docker/setup-buildx-action@"), "BuildKit setup");
       const installer = requireBefore(builder, item => item.call === entry.call &&
         item.step.uses === "./.github/actions/ci-buildx", "Buildx installation");
-      const [call, ...steps] = expandedSteps([installer.step], actions);
-      const prepare = steps.find(({ step }) => step.run?.includes("scripts/release/prepare-buildx-cache.sh"));
-      assert(prepare && runsWith(prepare, call, actionContext(installer, context)),
+      const prepare = entries.find(item => item.call === installer && item.step.run?.includes("scripts/release/prepare-buildx-cache.sh"));
+      assert(prepare && runsWith(prepare, installer, context),
         `${cacheLabel} needs Buildx archive preparation before BuildKit setup`);
     }
   }
 }
 
+function selectionContext(jobs, event) {
+  const values = { ...eventContext(event), "github.ref": mainRef, "github.repository": mainRepository };
+  const selection = jobs["seed-selection"];
+  const select = selection.steps.find(step => step.id === "select");
+  assert.equal(conditionResult(selection.if, values), true, `seed-selection must run on ${event}`);
+  assert(select && conditionResult(select.if, values) === true, `seed-selection must run select on ${event}`);
+  const checkout = { step: selection.steps[0] };
+  assert(cacheCheckout(checkout, values, ".") && runsWith(checkout, { step: select }, values) &&
+    selection.steps.indexOf(select) > 0, `seed-selection needs the current tree before select on ${event}`);
+  return values;
+}
+
 function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
+  const seed = workflows["cache-seed.yml"];
+  for (const event of Object.keys(seed.on)) selectionContext(seed.jobs, event);
   const legs = cacheLegs(workflows, actions, checkedInStoreSettings(configs));
   const writers = [];
-  const verifiedProducers = new Set();
+  const verifiedProducers = new Map();
   for (const leg of legs) {
     const { entries, label } = leg;
     if (leg.context["github.event_name"] !== "push" || leg.context["github.ref"] !== mainRef) continue;
-    const context = { ...leg.context, ...cacheMiss(entries) };
+    const { context } = leg;
     for (const restore of entries.filter(({ step }) => cacheRestore(step))) {
-      const seedJob = leg.file === "cache-seed.yml";
-      const canRunOnMain = ["push", "schedule", "workflow_dispatch"].some(event =>
-        reachable(restore, { ...context, ...eventContext(event) }));
-      if (!canRunOnMain || (!seedJob && !restore.step.with["lookup-only"] &&
-          !entries.some(entry => cacheSave(entry.step) && entry.call === restore.call && reachable(entry, context)))) continue;
-      const signature = cacheSignature(leg, restore, verifiedProducers);
-      const cacheLabel = `${label} ${signature.name}`;
+      const values = actionContext(restore, context);
+      const pnpm = restore.call?.step.uses === "./.github/actions/ci-pnpm";
       const saves = entries.filter(entry => cacheSave(entry.step) && entry.call === restore.call &&
         (entry === restore || entry.step.with.key === restore.step.with.key ||
           expression(entry.step.with.key) === `steps.${restore.step.id}.outputs.cache-primary-key`));
+      const seedWriter = pnpm ? (values["inputs.task"] === "install" && values["inputs.seed-dependencies"] === "true" &&
+        ["modules", "store"].includes(restore.step.id)) ||
+        (values["inputs.task"] === "save-build" && restore.step.id === "existing-build")
+        : restore.call ? values["inputs.seed"] === "true" : leg.workflow === seed;
+      if (values[hitKey(restore)] === "true" ||
+          (pnpm && restore.step.id === "store" && values["steps.modules.outputs.cache-hit"] === "true")) {
+        assert(!saves.some(entry => entry !== restore && reachable(entry, context)), `${label} saves only on a miss`);
+        continue;
+      }
+      if (!seedWriter && !(reachable(restore, context) && saves.some(entry => reachable(entry, context)))) continue;
+      const signature = cacheSignature(leg, restore, verifiedProducers);
+      const cacheLabel = `${label} ${signature.name}`;
       const save = saves.find(entry => runsWith(entry, restore, context));
       assert(save, `${cacheLabel} needs a main writer on a cache miss`);
       const lookup = lookupOnly(restore, context);
@@ -724,11 +888,12 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
       assert(runsWith(restore, save, context) && (save === restore || entries.indexOf(restore) < entries.indexOf(save)),
         `${cacheLabel} needs a restore before saving on main pushes`);
       if (save !== restore) {
-        const hit = { ...context, [`steps.${restore.step.id}.outputs.cache-hit`]: "true" };
+        const hit = cacheOutcome(context, restore, "true");
         assert(!reachable(save, hit), `${cacheLabel} saves only on a miss`);
       }
       const saved = cacheSignature(leg, save, verifiedProducers);
-      assert.deepEqual([saved.path, saved.key], [signature.path, signature.key], `${cacheLabel} saves its restored path and key`);
+      assert.deepEqual([saved.path, saved.key, saved.template], [signature.path, signature.key, signature.template],
+        `${cacheLabel} saves its restored path and key`);
       verifyCacheDependencies(signature, context, cacheLabel);
       verifyCacheDependencies(saved, context, cacheLabel);
       const population = cacheUsers(entries, restore, signature, context, scripts).filter(entry =>
@@ -737,42 +902,45 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
       assert(population.length, `${cacheLabel} needs cache population before saving`);
       for (const entry of population) {
         assert(runsWith(entry, save, context), `${cacheLabel} needs ${stepLabel(entry)} for cache population on main pushes`);
+        verifyCacheAccess(leg, signature, entry, scripts);
       }
-      verifySeedPrerequisites(leg, saved, restore, save, population, context, actions);
+      verifySeedPrerequisites(leg, signature, restore, save, population, context);
       writers.push(saved);
     }
   }
 
   for (const leg of legs) {
     const { entries, label, context } = leg;
-    const miss = { ...context, ...cacheMiss(entries) };
     const downloads = [];
-    const expected = new Map();
+    const expected = [];
     for (const restore of entries.filter(({ step }) => cacheRestore(step))) {
-      const download = lookupOnly(restore, miss) === false && reachable(restore, miss);
+      const download = lookupOnly(restore, context) === false && reachable(restore, context);
       const reads = expectsCacheReaders(restore, context);
       if (!download && !reads) continue;
       const signature = cacheSignature(leg, restore, verifiedProducers);
       if (download) downloads.push({ restore, signature });
       if (!reads) continue;
-      for (const reader of cacheUsers(entries, restore, signature, context, scripts)) {
-        if (reachable(reader, miss)) expected.set(reader, [...(expected.get(reader) ?? []), signature]);
+      const readers = cacheUsers(entries, restore, signature, context, scripts).filter(reader => reachable(reader, context));
+      if (signature.store && download) {
+        assert(readers.some(reader => installRoot(leg, reader) === (signature.store.root || ".")),
+          `${label} needs an install using its bootstrap store path in the checked-out tree`);
       }
-    }
-    for (const [reader, signatures] of expected) {
-      for (const signature of signatures) {
-        assert(downloads.some(({ restore, signature: downloaded }) =>
-          downloaded.key === signature.key && downloaded.path === signature.path &&
-          entries.indexOf(restore) < entries.indexOf(reader) && runsWith(restore, reader, miss)),
-        `${label} needs ${stepLabel(reader)} to have a preceding downloading restore for ${signature.name}`);
-      }
+      for (const reader of readers) expected.push({ reader, signature, scope: restore.call });
     }
     for (const { signature } of downloads) {
-      verifyCacheDependencies(signature, miss, `${label} ${signature.name}`);
+      verifyCacheDependencies(signature, context, `${label} ${signature.name}`);
       assert(writers.some(writer => writer.path === signature.path && writer.runner === signature.runner &&
-        writer.key === signature.key && signature.prefixes.every(prefix =>
-          writer.key.startsWith(prefix) && writer.key.length > prefix.length)),
+        writer.template === signature.template && (writer.key === signature.key || signature.prefixes.length > 0) &&
+        signature.prefixes.every(prefix => writer.key.startsWith(prefix) && signature.key.startsWith(prefix) &&
+          writer.key.length > prefix.length && signature.key.length > prefix.length)),
       `${label} ${signature.name} needs a compatible main writer for its key inputs, runtime and cache path`);
+    }
+    for (const { reader, signature, scope } of expected) {
+      verifyCacheAccess(leg, signature, reader, scripts);
+      assert(downloads.some(({ restore, signature: downloaded }) =>
+        downloaded.key === signature.key && downloaded.path === signature.path &&
+        restore.call === scope && entries.indexOf(restore) < entries.indexOf(reader) && runsWith(restore, reader, context)),
+      `${label} needs ${stepLabel(reader)} to have a preceding downloading restore for ${signature.name}`);
     }
   }
 }
@@ -807,6 +975,10 @@ const cacheContractRegressions = [
     const { steps } = workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
     const candidate = steps.find(step => step.id === "compare");
     candidate.run = candidate.run.replace("pnpm install", "pnpm install --store-dir .other-store");
+  }],
+  ["a candidate install in the baseline checkout", /typescript-comparison.*store path/u, workflows => {
+    const { steps } = workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
+    steps.find(step => step.id === "compare")["working-directory"] = "baseline";
   }],
   ["an install-only store environment override", /store path/u, (_workflows, actions) => {
     const install = actions["./.github/actions/ci-pnpm"].runs.steps.find(step => step.run?.includes("pnpm install"));
@@ -903,6 +1075,26 @@ test("a conditional cache lookup does not supply files on a reader miss", async 
   restore.with["lookup-only"] = "${{ steps.modules.outputs.cache-hit != 'true' }}";
   assert.throws(() => assertWorkflowCacheContracts(workflows, actions, scripts, configs),
     /checks.*preceding.*restore.*services-build/u);
+});
+
+test("nested calls keep independent cache results and inherit only explicitly passed inputs", () => {
+  const outer = "./.github/actions/outer";
+  const inner = "./.github/actions/inner";
+  const actions = {
+    [outer]: { inputs: { mode: {} }, runs: { steps: [{ uses: inner, with: { mode: "${{ inputs.mode }}" } }] } },
+    [inner]: { inputs: { mode: {} }, runs: { steps: [
+      { uses: "actions/cache/restore@v6", id: "cache", with: { path: "files", "restore-keys": "files-" } },
+      { if: "steps.cache.outputs.cache-hit != 'true'", run: "prepare" },
+    ] } },
+  };
+  const entries = expandedSteps(["first", "second"].map(mode => ({ uses: outer, with: { mode } })), actions);
+  const readers = entries.filter(({ step }) => step.run);
+  const results = cacheScenarios(entries, {}).map(context => readers.map(entry => {
+    const values = actionContext(entry, context);
+    return [values["inputs.mode"], values["steps.cache.outputs.cache-hit"]];
+  }));
+  const outcomes = ["", "true", "false"];
+  assert.deepEqual(results, outcomes.flatMap(left => outcomes.map(right => [["first", left], ["second", right]])));
 });
 
 test("service-build cache pins follow active composite steps and matrix rows", () => {
@@ -5201,10 +5393,10 @@ test("main pushes gate publication and report UI coverage while maintenance seed
     assert.equal(consumer.uses, infraRestore.step.uses);
     assert.deepEqual(consumer.with, infraRestore.step.with);
   }
-  const infraPopulate = toolSeed.find(({ step }) => step.run === "bash scripts/validate-infra.sh --prepare-tools-only");
-  const infraSave = toolSeed.find(({ step }) => cacheSave(step) && step.with.path === infraRestore.step.with.path);
-  assert(toolSeed.indexOf(infraRestore) < toolSeed.indexOf(infraPopulate));
-  assert(toolSeed.indexOf(infraPopulate) < toolSeed.indexOf(infraSave));
+  const index = toolSeed.indexOf(infraRestore);
+  assert.equal(toolSeed[index + 1].step.run, "bash scripts/validate-infra.sh --prepare-tools-only");
+  const infraSave = toolSeed[index + 2];
+  assert(cacheSave(infraSave.step));
   assert.deepEqual(infraSave.step.with, {
     path: infraRestore.step.with.path,
     key: "${{ steps.infra-tool-cache.outputs.cache-primary-key }}",
@@ -5354,10 +5546,6 @@ test("main pushes that change a cache-key input seed that cache", async t => {
   const inputsVariable = id => id.toUpperCase().replaceAll("-", "_") + "_INPUTS";
   assert.deepEqual(selection.outputs, Object.fromEntries(seedJobs.map(id => [id, "${{ steps.select.outputs." + id + " }}"])));
   assert.deepEqual(selection.steps[0].with, { "fetch-depth": 2, "persist-credentials": false });
-  const checkout = { step: selection.steps[0] };
-  const main = { ...eventContext("push"), "github.ref": mainRef, "github.repository": mainRepository };
-  assert(cacheCheckout(checkout, main, ".") && runsWith(checkout, { step: select }, main),
-    "seed-selection needs the current tree and its parent on main pushes");
   assert.equal(select.env.EVENT, "${{ github.event_name }}");
   assert.equal(select.env.BEFORE, "${{ github.event.before }}");
   const listed = new Map(seedJobs.map(id => {
@@ -5395,14 +5583,10 @@ test("main pushes that change a cache-key input seed that cache", async t => {
   assert(fastPin, "the fast guard saves the service build on main pushes");
   assert.equal(new Set(Object.values(serviceBuildNode).flat()).size, 1,
     "Service-build jobs pin different Node versions: " + JSON.stringify(serviceBuildNode));
-  const mainMiss = {
-    ...eventContext("push"),
-    "github.ref": "refs/heads/main",
-    "github.repository": "WasalX/wasalx-platform",
-    "steps.existing-build.outputs.cache-hit": "false",
-  };
   for (const job of [fastSaver, jobs["seed-caches"]]) {
-    const operations = serviceBuildOperations(expandedSteps(job.steps, actions));
+    const entries = expandedSteps(job.steps, actions);
+    const mainMiss = cacheScenarios(entries, selectionContext(jobs, "push"))[0];
+    const operations = serviceBuildOperations(entries);
     const savesOnMainMiss = operations.some(({ entry }) => cacheSave(entry.step) &&
       entryConditions(entry, mainMiss).every(({ condition, context }) => conditionResult(condition, context) === true));
     assert(savesOnMainMiss, "The service-build cache writer runs on a main push miss");
@@ -5485,10 +5669,22 @@ test("main pushes that change a cache-key input seed that cache", async t => {
   };
   const run = async (event, before = git("rev-parse", "HEAD^")) => {
     await writeFile(output, "");
-    const env = { ...select.env, EVENT: event, BEFORE: before, GITHUB_OUTPUT: output };
+    const context = { ...selectionContext(jobs, event), "github.event.before": before };
+    const env = Object.fromEntries(Object.entries(select.env).map(([key, value]) => [key, expressionValue(value, context)]));
+    env.GITHUB_OUTPUT = output;
     const result = runWorkflowScript(select.run, env, directory);
     assert.equal(result.status, 0, result.stderr);
-    return Object.fromEntries((await readFile(output, "utf8")).trimEnd().split("\n").map(line => line.split("=")));
+    const emitted = Object.fromEntries((await readFile(output, "utf8")).trimEnd().split("\n").map(line => line.split("=")));
+    assert.deepEqual(Object.keys(emitted).sort(), [...seedJobs].sort());
+    for (const [id, value] of Object.entries(emitted)) context[`steps.${select.id}.outputs.${id}`] = value;
+    for (const [id, binding] of Object.entries(selection.outputs)) {
+      context[`needs.seed-selection.outputs.${id}`] = expressionValue(binding, context);
+    }
+    for (const id of seedJobs) {
+      assert.equal(jobs[id].needs, "seed-selection");
+      assert.equal(String(conditionResult(jobs[id].if, context)), emitted[id], `${event} must propagate select to ${id}`);
+    }
+    return emitted;
   };
   for (const file of ["docs/base.md", "docs/older.md", "docs/unrelated.md"]) await change(file);
   assert.deepEqual(await run("push"), { "seed-caches": "false", "seed-zammad-cache": "false" });
