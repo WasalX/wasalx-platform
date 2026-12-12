@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r54.
+Follows engineering standard r55.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 
@@ -28,7 +28,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 
 **Tier 1, PR gate.** [CI](.github/workflows/ci.yml) always runs `ci-gate` for PRs. It requires workflow lint, PR format, privacy, dependency review, applicable source, portal HTTP, DEV install, and infrastructure checks, and any required review verdict. A required job that fails, is cancelled, is missing, or skips unexpectedly fails admission. The [verified diff selector](scripts/ci-selection.mjs) selects affected tests and jobs. Changes under `.github/`, patches, selector code or its tests, package manifests, lockfiles, workspace settings, `.npmrc`, and shared configuration select all applicable Tier 1 checks. Structural changes, unmapped inputs, and unreadable diffs also select the full tier.
 
-Sparse checkout for selection and prebuilt toolchains are tracked in [#511](https://github.com/WasalX/wasalx-platform/issues/511). Hosted tests limit `AGENTS.md` size. The total always-loaded instruction byte budget and growth check are tracked in [#1564](https://github.com/WasalX/wasalx-platform/issues/1564).
+The [fail-safe selection test](scripts/ci-selection.test.mjs) uses an index-only fixture for its full-tree Git comparisons and reuses the checkout's dependency graph across those cases. Synthetic merge fixtures also exercise graph changes and fallback decisions. Sparse checkout for the selector and prebuilt toolchains are tracked in [#511](https://github.com/WasalX/wasalx-platform/issues/511). Hosted tests limit `AGENTS.md` size. The total always-loaded instruction byte budget and growth check are tracked in [#1564](https://github.com/WasalX/wasalx-platform/issues/1564).
 
 **Tier 2, main push.** The [fast guard](.github/workflows/main-fast.yml) builds and typechecks services, builds the portal, and checks its HTTP rendering and security headers. A newer push supersedes the previous fast guard. Main `ci-gate` requires successful image publication. [Main CodeQL](.github/workflows/codeql.yml) scans independently.
 

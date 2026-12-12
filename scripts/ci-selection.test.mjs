@@ -11,7 +11,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { planSelection } from "./ci-selection.mjs";
+import {
+  createSelectionPlanner,
+  planSelection,
+  readPrDiff,
+} from "./ci-selection.mjs";
 
 function git(cwd, ...args) {
   return execFileSync(
@@ -32,17 +36,21 @@ function write(path, contents) {
   writeFileSync(path, contents);
 }
 
+function setMergeHead(cwd, base) {
+  const tree = git(cwd, "write-tree");
+  const commit = ["commit-tree", tree, "-p", base, "-m", "Selection fixture"];
+  const feature = git(cwd, ...commit);
+  const merge = git(cwd, ...commit, "-p", feature);
+  git(cwd, "update-ref", "HEAD", merge);
+}
+
 function select(cwd, base, file, contents) {
   const path = join(cwd, file);
   const previous = existsSync(path) ? readFileSync(path, "utf8") : undefined;
   write(path, contents ?? previous + "\n");
   try {
     git(cwd, "add", "--", file);
-    const tree = git(cwd, "write-tree");
-    const commit = ["commit-tree", tree, "-p", base, "-m", "Selection fixture"];
-    const feature = git(cwd, ...commit);
-    const merge = git(cwd, ...commit, "-p", feature);
-    git(cwd, "update-ref", "HEAD", merge);
+    setMergeHead(cwd, base);
     return planSelection("pull_request", base, cwd);
   } finally {
     if (previous === undefined) rmSync(path);
@@ -62,6 +70,7 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   const pkg = "services/example/src/query.ts";
   const route = "app/api/new-route/route.ts";
   const served = "services/runtime/src/served.ts";
+  const launcher = "tests/helpers/start-service.mjs";
   const unrelatedTrace = "helpers/public-browser-trace.py";
   const fixtures = {
     [pkg]: "export const query = 1;",
@@ -75,7 +84,7 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     "tests/helpers/public-browser-trace.py": "# Trace sanitizer\n",
     [unrelatedTrace]: "# Unreferenced trace helper\n",
     "tests/support/portal.mjs": 'import "../helpers/start-service.mjs";',
-    "tests/helpers/start-service.mjs":
+    [launcher]:
       'const entry = "services/runtime/dist/cli.js"; spawn(process.execPath, [entry]);',
     "app/page.tsx": "export default function Page() {}",
     "services/example/package.json": '{"name":"@wasalx/example"}',
@@ -120,9 +129,18 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   );
   assert.deepEqual(selectedLanes(change(pkg)), ["integration"]);
   assert.deepEqual(selectedLanes(change(served)), ["application-e2e"]);
-  assert.deepEqual(selectedLanes(change("tests/helpers/start-service.mjs")), [
-    "application-e2e",
-  ]);
+  assert.deepEqual(selectedLanes(change(launcher)), ["application-e2e"]);
+  write(join(cwd, launcher), "export const disabled = true;");
+  git(cwd, "add", "--", launcher);
+  const removedDependency = change(served);
+  assert.deepEqual(removedDependency, {
+    full: true,
+    checks: true,
+    lanes: {},
+    reason: `unmapped input (${served})`,
+  });
+  write(join(cwd, launcher), fixtures[launcher]);
+  assert.deepEqual(selectedLanes(change(served)), ["application-e2e"]);
   assert.deepEqual(
     selectedLanes(change("tests/helpers/public-browser-trace.py")),
     ["application-e2e"],
@@ -142,9 +160,15 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     lanes: {},
     reason: `shared or structural input changed (${action})`,
   });
+  const workflow = ".github/workflows/ci.yml";
+  assert.deepEqual(change(workflow), {
+    full: true,
+    checks: true,
+    lanes: {},
+    reason: `shared or structural input changed (${workflow})`,
+  });
   for (const file of [
     ".github/settings.yml",
-    ".github/workflows/ci.yml",
     ".github/actions/ci-pnpm/bootstrap.sh",
     "package.json",
     "pnpm-lock.yaml",
@@ -161,8 +185,14 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
       .full,
     true,
   );
-  assert.equal(planSelection("pull_request", "", cwd).full, true);
-  assert.equal(planSelection("pull_request", "0".repeat(40), cwd).full, true);
+  for (const unreadable of ["", "0".repeat(40)]) {
+    const plan = planSelection("pull_request", unreadable, cwd);
+    assert.deepEqual(
+      { full: plan.full, checks: plan.checks, lanes: plan.lanes },
+      { full: true, checks: true, lanes: {} },
+    );
+    assert.match(plan.reason, /^selection unavailable/u);
+  }
   assert.equal(planSelection("merge_group", base, cwd).full, true);
   assert.equal(planSelection("push", base, cwd).full, true);
 });
@@ -385,15 +415,47 @@ console.log(refs);
 });
 
 test("single-file changes in the PR tree reach only affected lanes", async (t) => {
+  const cwd = git(process.cwd(), "rev-parse", "--show-toplevel");
+  const base = git(cwd, "rev-parse", "HEAD");
+  const tracked = new Set(
+    git(cwd, "ls-tree", "-r", "--name-only", "-z", base)
+      .split("\0")
+      .filter(Boolean),
+  );
   const directory = mkdtempSync(join(tmpdir(), "ci-selection-tree-"));
-  const cwd = join(directory, "tree");
-  const repository = git(process.cwd(), "rev-parse", "--show-toplevel");
-  git(repository, "worktree", "add", "--quiet", "--detach", cwd);
+  const fixture = join(directory, "tree");
+  git(cwd, "worktree", "add", "--quiet", "--detach", "--no-checkout", fixture);
   t.after(() => {
-    git(repository, "worktree", "remove", "--force", cwd);
+    git(cwd, "worktree", "remove", "--force", fixture);
     rmSync(directory, { recursive: true, force: true });
   });
-  const base = git(cwd, "rev-parse", "HEAD");
+  git(fixture, "read-tree", base);
+  const planChanges = createSelectionPlanner(tracked, cwd);
+  let comparisons = 0;
+  // Change modes in Git's index so each diff is real and all cases can
+  // share the original checkout's unchanged dependency sources.
+  const modify = (file) => {
+    const entry = git(fixture, "ls-tree", base, "--", `:(literal)${file}`);
+    const match = /^(100644|100755) blob ([\da-f]+)\t/u.exec(entry);
+    assert(match, `expected a tracked regular file: ${file}`);
+    const [, mode, object] = match;
+    const changedMode = mode === "100644" ? "100755" : "100644";
+    git(
+      fixture,
+      "update-index",
+      "--cacheinfo",
+      `${changedMode},${object},${file}`,
+    );
+    try {
+      setMergeHead(fixture, base);
+      const { changes } = readPrDiff(fixture, base);
+      assert.deepEqual(changes, [{ status: "M", file }]);
+      comparisons += 1;
+      return planChanges(changes);
+    } finally {
+      git(fixture, "update-index", "--cacheinfo", `${mode},${object},${file}`);
+    }
+  };
   const application = (lanes) =>
     assert(lanes.includes("application-e2e"), lanes.join(", "));
   const onlyApplication = (lanes) =>
@@ -614,7 +676,7 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
   ];
   for (const [file, check] of cases) {
     await t.test(file, (subtest) => {
-      const plan = select(cwd, base, file);
+      const plan = modify(file);
       const lanes = selectedLanes(plan);
       subtest.diagnostic(`${file}: ${lanes.join(", ") || "no lanes"}`);
       check(lanes);
@@ -654,22 +716,23 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
   };
   await t.test("every tests/helpers file has pinned lanes", () => {
     assert.deepEqual(
-      git(cwd, "ls-files", "--", "tests/helpers").split("\n").filter(Boolean),
+      [...tracked].filter((file) => file.startsWith("tests/helpers/")).sort(),
       Object.keys(helperLanes).sort(),
     );
   });
   for (const [file, expected] of Object.entries(helperLanes)) {
     await t.test(file, (subtest) => {
-      const lanes = selectedLanes(select(cwd, base, file));
+      const lanes = selectedLanes(modify(file));
       subtest.diagnostic(`${file}: ${lanes.join(", ") || "no lanes"}`);
       assert.deepEqual(lanes, expected);
     });
   }
   for (const sharedConfig of ["vite.config.ts", "next.config.ts"]) {
     await t.test(`${sharedConfig} selects full tier`, () => {
-      const plan = select(cwd, base, sharedConfig);
+      const plan = modify(sharedConfig);
       assert.equal(plan.full, true, plan.reason);
       assert.equal(plan.checks, true);
     });
   }
+  t.diagnostic(`One full-tree planner for ${comparisons} verified Git diffs`);
 });

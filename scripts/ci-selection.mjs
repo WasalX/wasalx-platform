@@ -447,26 +447,32 @@ function reach(seeds, tracked, { dependencies, owned, tests }) {
   return reached;
 }
 
-export function planSelection(event, base, cwd = process.cwd()) {
-  const full = (reason) => ({ full: true, checks: true, lanes: {}, reason });
-  if (event !== "pull_request") return full(`full suite for ${event}`);
-  try {
-    const { changes, tracked } = readPrDiff(cwd, base);
+const full = (reason) => ({ full: true, checks: true, lanes: {}, reason });
+
+function selectionInputs(tracked, cwd) {
+  const graph = dependencyGraph(tracked, cwd);
+  const jobInputs = Object.entries(runners).map(([job, seeds]) => {
+    const inputs = seeds.flatMap((seed) => [
+      seed,
+      ...(graph.runnerInputs.get(seed) ?? []),
+    ]);
+    return [job, reach(inputs, tracked, graph)];
+  });
+  return { jobInputs, checkInputs: reach(graph.tests, tracked, graph) };
+}
+
+// The caller supplies one fixed checkout for the lifetime of this planner.
+export function createSelectionPlanner(tracked, cwd) {
+  let inputs;
+  return (changes) => {
     for (const { status, file } of changes) {
       // Any added, deleted or renamed path runs everything: the checks matrix guards every new path name.
       if (fullInput.test(file) || status !== "M") {
         return full(`shared or structural input changed (${file})`);
       }
     }
-    const graph = dependencyGraph(tracked, cwd);
-    const jobInputs = Object.entries(runners).map(([job, seeds]) => {
-      const inputs = seeds.flatMap((seed) => [
-        seed,
-        ...(graph.runnerInputs.get(seed) ?? []),
-      ]);
-      return [job, reach(inputs, tracked, graph)];
-    });
-    const checkInputs = reach(graph.tests, tracked, graph);
+    inputs ??= selectionInputs(tracked, cwd);
+    const { jobInputs, checkInputs } = inputs;
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(
@@ -485,6 +491,14 @@ export function planSelection(event, base, cwd = process.cwd()) {
       ),
       reason: "verified diff and dependency graph",
     };
+  };
+}
+
+export function planSelection(event, base, cwd = process.cwd()) {
+  if (event !== "pull_request") return full(`full suite for ${event}`);
+  try {
+    const { changes, tracked } = readPrDiff(cwd, base);
+    return createSelectionPlanner(tracked, cwd)(changes);
   } catch (error) {
     return full(`selection unavailable (${error.code ?? error.message})`);
   }
