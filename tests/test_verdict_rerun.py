@@ -21,18 +21,49 @@ spec = importlib.util.spec_from_file_location(
 review = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(review)
 
-REPOSITORY = "example/fixture"
+REPOSITORY = "WasalX/wasalx-platform"
 REPO = "repos/" + REPOSITORY
 REVIEWER = 357558349
-HEAD, OLD = "a" * 40, "b" * 40
+HEAD, OLD, BASE = "ab12" * 10, "b" * 40, "a" * 40
 BARE_GO = f"VERDICT: GO {HEAD}"
 GO = f"{BARE_GO}\nFindings: none"
-NUMBER, RUN, GATE = 104, 9001, 77
+NUMBER, RUN, GATE = 72, 9001, 77
 PULL = f"{REPO}/pulls/{NUMBER}"
 QUERY = f"event=pull_request&head_sha={HEAD}&per_page=100"
 RUNS = f"{REPO}/actions/workflows/ci.yml/runs?{QUERY}"
 JOBS = f"{REPO}/actions/runs/{RUN}/jobs?filter=latest&per_page=100"
 RERUN = f"{REPO}/actions/jobs/{GATE}/rerun"
+
+
+REVIEW_STEP = "Require the critical-path review verdict"
+ACCOUNT = "REVIEW_VERDICT_APP_ACCOUNT_ID"
+BOT = {"id": 368042591, "login": "wasalx-review-verdict[bot]", "type": "Bot"}
+SIGNED = {ACCOUNT: str(BOT["id"]), "GITHUB_EVENT_NAME": "status"}
+STATUSES = f"{REPO}/commits/{HEAD}/statuses?per_page=100"
+COMMENTS = f"{REPO}/issues/{NUMBER}/comments?per_page=100"
+FILES = f"{PULL}/files?per_page=100"
+POLICY = f"{REPO}/contents/.github/critical-paths.json?ref={BASE}"
+# Literal signer fixture. Do not construct the expected description with the parser.
+RECEIPT = {
+    "id": 9034,
+    "context": "review-verdict",
+    "creator": BOT,
+    "state": "success",
+    "description": (
+        "PR #72: GO (Findings: none) ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12 "
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa fe083a6fabc12345"
+    ),
+    "target_url": "https://github.com/WasalX/wasalx-platform/pull/72#issuecomment-9035",
+}
+WITHDRAWAL = {
+    **RECEIPT,
+    "id": 9036,
+    "state": "failure",
+    "description": (
+        "PR #72: NO_GO ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12 "
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa 1234567890abcdef"
+    ),
+}
 
 
 def event(body=GO, author=REVIEWER, action="created", pr=True):
@@ -57,7 +88,128 @@ def run(number=1, status="completed", sha=HEAD, run_id=RUN):
 
 
 def job(name, conclusion, job_id=1):
-    return {"id": job_id, "name": name, "conclusion": conclusion}
+    return {
+        "id": job_id,
+        "name": name,
+        "conclusion": conclusion,
+        "steps": [{"name": REVIEW_STEP, "conclusion": conclusion}],
+    }
+
+
+def review_responses():
+    return {
+        POLICY: json.loads(SCRIPT.with_name("critical-paths.json").read_text()),
+        PULL: {
+            "number": NUMBER,
+            "state": "open",
+            "head": {"sha": HEAD, "repo": {"full_name": REPOSITORY}},
+            "base": {"sha": BASE, "ref": "main"},
+            "changed_files": 1,
+        },
+        FILES: [[{"filename": ".github/critical-review.py", "status": "modified"}]],
+        COMMENTS: [[{**event()["comment"], "id": 9035}]],
+        STATUSES: [[RECEIPT]],
+    }
+
+
+class SignedReviewTest(unittest.TestCase):
+    def check(self, responses, account=SIGNED[ACCOUNT]):
+        def github(*args):
+            if args[-1] in (STATUSES, COMMENTS, FILES):
+                self.assertEqual(args[:2], ("--paginate", "--slurp"))
+            return responses[args[-1]]
+
+        with (
+            patch.dict(os.environ, {ACCOUNT: account}),
+            patch.object(review, "github", github),
+        ):
+            review.check(
+                "pull_request",
+                {"pull_request": review_responses()[PULL]},
+                REPOSITORY,
+                f"refs/pull/{NUMBER}/merge",
+                "c" * 40,
+                BASE,
+            )
+
+    def test_literal_receipt_on_live_head_across_pages(self):
+        data = review_responses()
+        data[STATUSES] = [[{"context": "other"}], [RECEIPT]]
+        self.check(data)
+        data[STATUSES] = [[RECEIPT], [{**WITHDRAWAL, "id": 9033}]]
+        self.check(data)
+        data[PULL]["base"]["sha"] = OLD
+        with self.assertRaisesRegex(ValueError, "review-verdict"):
+            self.check(data)
+
+    def test_routine_and_dormant_paths_do_not_read_statuses(self):
+        data = review_responses()
+        del data[STATUSES]
+        self.check(data, account="")
+        with self.assertRaisesRegex(ValueError, "review-verdict"):
+            self.check(data, account="123")
+        del data[COMMENTS]
+        data[FILES][0][0]["filename"] = "README.md"
+        self.check(data)
+
+    def test_latest_receipt_cannot_fall_back_to_an_older_go(self):
+        description = RECEIPT["description"]
+        for change in (
+            WITHDRAWAL,
+            {"state": "failure"},
+            {"state": "pending"},
+            {"state": "error"},
+            {"description": WITHDRAWAL["description"]},
+            {"creator": {**BOT, "id": REVIEWER}},
+            {"creator": {**BOT, "login": "other[bot]"}},
+            {"creator": {**BOT, "type": "User"}},
+            {"creator": None},
+            {"id": True},
+            {"context": "Review-Verdict"},
+            {"target_url": RECEIPT["target_url"] + "1"},
+            {"target_url": RECEIPT["target_url"].replace("/72#", "/73#")},
+            {"target_url": RECEIPT["target_url"].replace("github.com", "example.org")},
+            *(
+                {"description": description.replace(old, new)}
+                for old, new in (
+                    ("#72", "#73"),
+                    ("#72", "#072"),
+                    (" (Findings: none)", ""),
+                    ("none", "1"),
+                    (HEAD, OLD),
+                    (HEAD, HEAD.upper()),
+                    (HEAD, HEAD[:-1]),
+                    (BASE, OLD),
+                    (BASE, BASE.upper()),
+                    ("fe083a6fabc12345", "fe083a6fabc1234"),
+                    ("fe083a6fabc12345", "FE083A6FABC12345"),
+                    ("fe083a6fabc12345", "fe083a6fabc12345 "),
+                )
+            ),
+        ):
+            with self.subTest(change=change):
+                newer = {**RECEIPT, "id": 9036, **change}
+                data = {**review_responses(), STATUSES: [[newer], [RECEIPT]]}
+                with self.assertRaisesRegex(ValueError, "review-verdict"):
+                    self.check(data)
+
+    def test_missing_ambiguous_or_superseded_receipt(self):
+        for pages in (
+            [[]],
+            [[{**RECEIPT, "context": "other"}]],
+            [[RECEIPT], [RECEIPT]],
+            [[RECEIPT], [WITHDRAWAL]],
+        ):
+            with self.subTest(pages=pages):
+                with self.assertRaisesRegex(ValueError, "review-verdict"):
+                    self.check({**review_responses(), STATUSES: pages})
+        data = review_responses()
+        data[COMMENTS].append([{**event()["comment"], "id": 9037}])
+        with self.assertRaisesRegex(ValueError, "review-verdict"):
+            self.check(data)
+        data[COMMENTS][-1][0]["body"] = f"VERDICT: NO_GO {HEAD}"
+        with self.assertRaisesRegex(ValueError, "NO_GO"):
+            self.check(data)
 
 
 class VerdictRerunTest(unittest.TestCase):
@@ -72,16 +224,23 @@ class VerdictRerunTest(unittest.TestCase):
         state="open",
         runs=None,
         jobs=None,
+        run_pages=None,
+        status=None,
+        review_data=None,
     ):
         if jobs is None:
             jobs = [job("checks (lint)", "success"), job("ci-gate", "failure", GATE)]
+        if run_pages is None:
+            run_pages = [[run()] if runs is None else runs]
+        total = sum(map(len, run_pages))
         responses = {
             PULL: {
                 "number": NUMBER,
                 "state": state,
+                "base": {"sha": BASE, "ref": "main"},
                 "head": {"sha": head, "repo": head_repo and {"full_name": head_repo}},
             },
-            RUNS: {"workflow_runs": [run()] if runs is None else runs},
+            RUNS: [{"workflow_runs": page, "total_count": total} for page in run_pages],
             JOBS: [{"jobs": jobs}],
         }
         calls = []
@@ -90,15 +249,33 @@ class VerdictRerunTest(unittest.TestCase):
             calls.append(args)
             if args[:2] == ("--method", "POST"):
                 self.assertFalse(parse)
+                self.assertEqual(args[-1], RERUN)
+                if status is not None:
+                    self.assertEqual(responses[STATUSES][0][0], RECEIPT)
                 return None
+            if args == (RUNS,):
+                return responses[RUNS][0]
             return responses[args[-1]]
 
         with patch.object(verdict, "github", github):
             event_body = event(body, author, action, pr)
-            try:
-                result = verdict.rerun(event_body, REPOSITORY, {REVIEWER})
-            except verdict.Skip as reason:
-                result = reason
+            if status is not None:
+                event_body = {"sha": HEAD, "sender": BOT, **status}
+                event_body.pop("creator", None)
+                data = review_responses() if review_data is None else review_data
+                responses.update(data)
+
+            def read_api(command, **kwargs):
+                self.assertEqual(command[:2], ["gh", "api"])
+                response = github(*command[2:])
+                return subprocess.CompletedProcess(command, 0, json.dumps(response))
+
+            env = SIGNED if status is not None else {ACCOUNT: ""}
+            with patch.dict(os.environ, env), patch.object(subprocess, "run", read_api):
+                try:
+                    result = verdict.rerun(event_body, REPOSITORY, {REVIEWER})
+                except verdict.Skip as reason:
+                    result = reason
         return result, calls
 
     def assert_skipped(self, reason, **options):
@@ -117,7 +294,7 @@ class VerdictRerunTest(unittest.TestCase):
             calls,
             [
                 (PULL,),
-                (RUNS,),
+                ("--paginate", "--slurp", RUNS),
                 ("--paginate", "--slurp", JOBS),
                 ("--method", "POST", RERUN),
             ],
@@ -150,6 +327,67 @@ class VerdictRerunTest(unittest.TestCase):
                     self.assert_skipped("single|Findings: none", body=body), []
                 )
 
+    def test_prefixed_newer_verdict_blocks_across_comment_pages(self):
+        for prefix in ("\ufeff", " \t\ufeff ", "\u200b", "\u2060", "**", "> "):
+            for line in (f"VERDICT: NO_GO {HEAD}", BARE_GO):
+                body = prefix + line
+                with self.subTest(body=body):
+                    newer = {**event(body)["comment"], "id": 6}
+                    pages = [[event()["comment"]], [newer]]
+                    with patch.object(review, "github", return_value=pages):
+                        with self.assertRaisesRegex(ValueError, "malformed verdict"):
+                            review.reviewed_commit(REPO, NUMBER, {REVIEWER})
+                    self.assertEqual(self.assert_skipped("single", body=body), [])
+
+    def test_newest_matching_pr_across_pages_only(self):
+        other = {**run(3, run_id=99), "pull_requests": [{"number": NUMBER + 1}]}
+        result, calls = self.rerun(run_pages=[[other], [run(2), run(1, run_id=1)]])
+        self.assertIn(f"job {GATE} of run {RUN}", result)
+        self.assertEqual(calls[-2], ("--paginate", "--slurp", JOBS))
+        self.assertEqual(calls[-1], ("--method", "POST", RERUN))
+        self.assert_skipped(
+            "in_progress", run_pages=[[other], [run(2, "in_progress"), run(1)]]
+        )
+
+    def test_status_recovers_only_the_matching_failed_review_step(self):
+        other = {**run(3, run_id=99), "pull_requests": [{"number": NUMBER + 1}]}
+        result, calls = self.rerun(status=RECEIPT, run_pages=[[other], [run(2)]])
+        self.assertIn(f"job {GATE} of run {RUN}", result)
+        self.assertIn(("--paginate", "--slurp", STATUSES), calls)
+        self.assertEqual(
+            [call for call in calls if "POST" in call], [("--method", "POST", RERUN)]
+        )
+        self.assert_skipped("no matching", status={**RECEIPT, "id": 9033})
+        data = review_responses()
+        data[FILES][0][0]["filename"] = "README.md"
+        self.assert_skipped("no matching", status=RECEIPT, review_data=data)
+        gate = job("ci-gate", "failure", GATE)
+        gate["steps"][0]["name"] = "Require the checks for this event"
+        self.assert_skipped("review step", status=RECEIPT, jobs=[gate])
+
+    def test_signed_recovery_rechecks_a_delayed_status_before_writing(self):
+        data = review_responses()
+        data[STATUSES] = [[WITHDRAWAL], [RECEIPT]]
+        with self.assertRaisesRegex(ValueError, "review-verdict"):
+            self.rerun(status=RECEIPT, review_data=data)
+
+    def test_invalid_status_event_makes_no_api_call(self):
+        for change in (
+            WITHDRAWAL,
+            {"sha": OLD},
+            {"sender": {**BOT, "id": REVIEWER}},
+            {"sender": None},
+            {"state": "failure"},
+            {"context": "other"},
+            {"description": RECEIPT["description"] + "."},
+            {"target_url": "https://example.org/"},
+        ):
+            with self.subTest(change=change):
+                calls = self.assert_skipped(
+                    "review-verdict", status={**RECEIPT, **change}
+                )
+                self.assertEqual(calls, [])
+
     def test_wrong_author_makes_no_api_call(self):
         calls = self.assert_skipped("is not a reviewer", author=REVIEWER + 1)
         self.assertEqual(calls, [])
@@ -159,7 +397,7 @@ class VerdictRerunTest(unittest.TestCase):
         for sha in (HEAD[:7], HEAD.upper(), HEAD + "a", "g" * 40):
             with self.subTest(sha=sha):
                 calls = self.assert_skipped(
-                    "single 'VERDICT: GO <sha>'", body="VERDICT: GO " + sha
+                    "single 'VERDICT: GO <sha>'", body=GO.replace(HEAD, sha)
                 )
                 self.assertEqual(calls, [])
 
@@ -171,17 +409,19 @@ class VerdictRerunTest(unittest.TestCase):
         self.assertEqual(calls, [(PULL,)])
 
     def test_no_go_is_ignored(self):
-        calls = self.assert_skipped("single", body=f"VERDICT: NO_GO {HEAD}")
+        calls = self.assert_skipped("single", body=GO.replace("GO", "NO_GO"))
         self.assertEqual(calls, [])
 
     def test_extra_text_is_ignored(self):
         for body in (
-            f"VERDICT: GO {HEAD} after fixes",
-            f" VERDICT: GO {HEAD}",
-            f"VERDICT: GO {HEAD} ",
-            f"Review notes\nVERDICT: GO {HEAD}",
-            f"VERDICT: GO {HEAD}\nVERDICT: NO_GO {HEAD}",
-            f"verdict: go {HEAD}",
+            GO.replace(HEAD, HEAD + " after fixes"),
+            " " + GO,
+            GO.replace(HEAD, HEAD + " "),
+            "Review notes\n" + GO,
+            f"{GO}\nVERDICT: NO_GO {HEAD}",
+            GO.replace("VERDICT", "verdict"),
+            GO.replace("GO", "go"),
+            "\ufeff" + GO,
             "",
         ):
             with self.subTest(body=body):
