@@ -141,8 +141,23 @@ function conditionResult(condition, values) {
 }
 
 function expressionValue(value, context) {
-  if (typeof value !== "string" || !/^\s*\$\{\{/u.test(value)) return value;
-  return evaluateExpression(value, context);
+  if (typeof value !== "string" || !value.includes("${{")) return value;
+  // A whole expression keeps its type. Embedded expressions form a string
+  // only when every substitution is known for the current caller and row.
+  const matches = value.matchAll(/\$\{\{((?:'(?:[^']|'')*'|[^'}]|\}(?!\}))*)\}\}/gu);
+  let result = "";
+  let start = 0;
+  for (const match of matches) {
+    const literal = value.slice(start, match.index);
+    if (literal.includes("${{")) return undefined;
+    const part = evaluateExpression(match[1], context);
+    if (part === undefined || (typeof part === "object" && part !== null)) return undefined;
+    if (match[0] === value) return part;
+    result += literal + String(part ?? "");
+    start = match.index + match[0].length;
+  }
+  const tail = value.slice(start);
+  return tail.includes("${{") ? undefined : result + tail;
 }
 
 const mainRef = "refs/heads/main";
@@ -293,14 +308,24 @@ function matrixContext(row, prefix = "matrix") {
 
 function matrixRows(matrix = {}, context = {}) {
   if (typeof matrix === "string") return [{}];
-  const { include = [], exclude: filter = [], ...axes } = matrix;
+  const { exclude: filter = [], ...dimensions } = matrix;
+  const resolve = value => {
+    if (Array.isArray(value)) return value.map(resolve);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, resolve(item)]));
+    }
+    return expressionValue(value, context);
+  };
+  const { include = [], ...axes } = resolve(dimensions);
+  if (!Array.isArray(matrix.include ?? []) || Object.values(axes).some(axis => !Array.isArray(axis))) return [{}];
   // A reusable workflow can select its exclusions from a caller input.
   // Only remove a leg when the exclusion is known for this call.
   const dynamic = typeof filter === "string" && /^fromJSON\((.*)\)$/u.exec(expression(filter));
   const json = dynamic && evaluateExpression(dynamic[1], context);
-  const exclude = Array.isArray(filter) ? filter : typeof json === "string" ? JSON.parse(json) : [];
+  const exclude = Array.isArray(filter) ? resolve(filter) : typeof json === "string" ? JSON.parse(json) : [];
   assert(Array.isArray(exclude), "Matrix exclusions must be a list");
-  const matches = (row, values) => Object.entries(values).every(([name, value]) => isDeepStrictEqual(row[name], value));
+  const matches = (row, values) => Object.entries(values).every(([name, value]) =>
+    value !== undefined && isDeepStrictEqual(row[name], value));
   const combinations = Object.entries(axes).reduce((rows, [name, values]) =>
     rows.flatMap(row => values.map(value => ({ ...row, [name]: value }))), [{}]);
   const base = Object.keys(axes).length ? combinations.filter(row => !exclude.some(values => matches(row, values))) : [];
@@ -477,7 +502,7 @@ function cacheLegs(workflows, actions, storeSettings) {
   const contexts = workflowContexts(workflows);
   return Object.entries(workflows).flatMap(([file, workflow]) => Object.entries(workflow.jobs).flatMap(([id, job]) => {
     const entries = expandedSteps(job.steps, actions);
-    if (!entries.some(({ step }) => cacheRestore(step) || cacheSave(step))) return [];
+    if (!entries.some(({ step }) => cacheRestore(step) || cacheSave(step)) && !entries.some(addonStep)) return [];
     const env = Object.fromEntries(Object.entries({ ...workflow.env, ...job.env }).map(([key, value]) => [`env.${key}`, value]));
     return [...contexts[file].values()].flatMap(event => {
       if (conditionResult(job.if, event) === false) return [];
@@ -493,6 +518,9 @@ function cacheLegs(workflows, actions, storeSettings) {
 }
 
 const checkoutStep = ({ step }) => step.uses?.startsWith("actions/checkout@");
+const containsPath = (parent, child) => parent === "." || child === parent || child.startsWith(parent + "/");
+const pathsOverlap = (a, b) => containsPath(a, b) || containsPath(b, a);
+
 function cleansCache(entry, signature, context) {
   // Treat an explicit git clean as workspace-wide when its pathspec is unknown.
   const clean = /\bgit\s+(?:-C\s+\S+\s+)?clean\b/u.test(entry.step.run ?? "");
@@ -515,8 +543,7 @@ function cleansCache(entry, signature, context) {
       literal.push(part);
     }
     const directory = posix.normalize(literal.join("/") || ".");
-    const contains = (parent, child) => parent === "." || child === parent || child.startsWith(parent + "/");
-    return contains(root, directory) || contains(directory, root);
+    return pathsOverlap(root, directory);
   });
 }
 
@@ -892,16 +919,118 @@ function verifyCacheDependencies(signature, context, label) {
 const workspaceInstall = (entry, context) => entry.call?.step.uses === "./.github/actions/ci-pnpm" &&
   actionContext(entry, context)["inputs.task"] === "install" && pnpmInstall.test(entry.step.run ?? "");
 
-function verifyWorkspaceOutputs({ entries, context, label }) {
+const addonStep = ({ step }) => /\.zammad-addon|zammad:(?:fetch|package)|zammad-(?:sidebar-component-harness|image-browser-compat)\.test|scripts\/(?:test-unit\.mjs|hosted-ci\.mjs unit|compare-typescript\.mjs)|pnpm exec tsc/u
+  .test([step.run, step["working-directory"]].join("\n")) || step.uses === "./.github/actions/zammad-compat-image";
+
+// A nonempty output can prove that a conditional producer ran. For example,
+// the comparison publishes "different" before the TypeScript 7 unit step.
+function suppliedFor(producer, consumer, context) {
+  if (runsWith(producer, consumer, context)) return true;
+  if (!producer.step.id || producer.call !== consumer.call) return false;
+  const skipped = { ...actionContext(consumer, context) };
+  for (const [key, id] of outputReferences(consumer.step.if)) {
+    if (id === producer.step.id) skipped[key] = "";
+  }
+  return conditionResult(consumer.step.if, skipped) === false;
+}
+
+function verifyAddonOutputs(leg, scripts) {
+  const { entries, context, label } = leg;
+  const outputs = new Map();
+  const sidebar = ".zammad-addon/tests/zammad-sidebar-component/node_modules";
+  const produce = (path, entry) => {
+    if (!outputs.has(path)) outputs.set(path, []);
+    outputs.get(path).push(entry);
+  };
+  const requireOutput = (path, entry, name) => {
+    assert(outputs.get(path)?.some(producer => suppliedFor(producer, entry, context)),
+      `${label} needs ${name} at ${path} after the last clean before ${stepLabel(entry) ?? entry.step.run}`);
+  };
+  const clean = matches => {
+    for (const path of outputs.keys()) if (matches(path)) outputs.delete(path);
+  };
+  const checkDirectory = (directory, entry) => {
+    const addon = /^(.*?\.zammad-addon)(?:\/|$)/u.exec(directory);
+    if (addon) requireOutput(addon[1], entry, "the pinned add-on");
+  };
+  for (const entry of entries) {
+    if (!reachable(entry, context)) continue;
+    if (checkoutStep(entry)) clean(path => cleansCache(entry, { path }, context));
+    const run = entry.step.run;
+    if (!run || !(addonStep(entry) || pnpmInstall.test(run) || /\b(?:clean|rm)\b|docker', \['buildx'/u.test(run))) continue;
+    const root = workingRoot(leg, entry);
+    if (workspaceInstall(entry, context)) {
+      produce(posix.join(root, "node_modules"), entry);
+      continue;
+    }
+    let directory = root;
+    checkDirectory(directory, entry);
+    const file = name => posix.join(directory, name);
+    const remove = target => {
+      const path = /^[\w./-]+$/u.test(target) && !posix.isAbsolute(target) ? file(target) : ".";
+      clean(output => pathsOverlap(path, output));
+    };
+    for (const line of commands(run)) {
+      if (line === ")") directory = root;
+      if (/^cd\s/u.test(line)) {
+        const [target] = words(line.slice(3));
+        assert(target && /^[\w./-]+$/u.test(target), `${label} needs a literal checkout directory`);
+        directory = posix.join(directory, target);
+        checkDirectory(directory, entry);
+      }
+      const cleanup = /\bgit\s+(?:-C\s+(\S+)\s+)?clean\b/u.exec(line);
+      if (cleanup) remove(words(cleanup[1] ?? ".")[0]);
+      if (/^rm\s/u.test(line)) {
+        for (const target of words(line).slice(1)) if (!target.startsWith("-")) remove(target);
+      }
+      if (pnpmInstall.test(line) && (supportedStoreInstall(line) ||
+          /^(?:COREPACK_ENABLE_NETWORK=0 )?pnpm install --frozen-lockfile$/u.test(line))) {
+        checkDirectory(directory, entry);
+        produce(file("node_modules"), entry);
+      }
+      const task = /^pnpm run zammad:(fetch|package)$/u.exec(line)?.[1];
+      if (task) {
+        requireOutput(file("node_modules"), entry, "workspace dependencies");
+        assert.equal(scripts["zammad:fetch"], "node scripts/fetch-zammad-addon.mjs");
+        if (task === "package") {
+          assert.equal(scripts["zammad:package"], "pnpm run zammad:fetch && node scripts/build-zammad-package.mjs");
+          produce(file("build/zammad"), entry);
+        }
+        produce(file(".zammad-addon"), entry);
+        produce(file("zammad-package"), entry);
+        for (const source of unitAddonSources) produce(file(source), entry);
+      }
+      if (line.includes("zammad-sidebar-component-harness.test.mjs")) {
+        requireOutput(file(".zammad-addon"), entry, "the pinned add-on");
+        requireOutput(file(sidebar), entry, "sidebar dependencies");
+      }
+      const unit = /scripts\/(?:test-unit\.mjs|hosted-ci\.mjs unit)\b/u.test(line);
+      const image = entry.call?.step.uses === "./.github/actions/zammad-compat-image" && line.includes("'docker', ['buildx'");
+      if (unit || image || /zammad-image-browser-compat\.test\.mjs|scripts\/compare-typescript\.mjs|pnpm exec tsc/u.test(line)) {
+        requireOutput(file("node_modules"), entry, "workspace dependencies");
+        requireOutput(file("zammad-package"), entry, "the pinned add-on");
+      }
+      if (unit) {
+        for (const source of unitAddonSources) requireOutput(file(source), entry, "the pinned add-on");
+        requireOutput(file("build/zammad"), entry, "the built package");
+        if (line.includes("scripts/test-unit.mjs")) {
+          requireOutput(file(".zammad-addon/node_modules"), entry, "installed add-on dependencies");
+        }
+      }
+    }
+  }
+}
+
+function verifyWorkspaceOutputs(leg, scripts) {
+  const { entries, context, label } = leg;
+  if (entries.some(addonStep)) verifyAddonOutputs(leg, scripts);
   const modules = entries.find(entry => entry.step.id === "modules" && cacheRestore(entry.step));
   if (!modules) return;
   let installs = [];
-  let fetches = [];
   let started = false;
   for (const entry of entries) {
     if (!reachable(entry, context)) continue;
     if (cleansCache(entry, modules.step.with, context)) installs = [];
-    if (cleansCache(entry, { path: ".zammad-addon\nzammad-package" }, context)) fetches = [];
     if (workspaceInstall(entry, context)) {
       started = true;
       installs.push(entry);
@@ -914,11 +1043,6 @@ function verifyWorkspaceOutputs({ entries, context, label }) {
     if (usesModules) {
       assert(installs.some(install => runsWith(install, entry, context)),
         `${label} needs workspace dependencies after the last clean before ${stepLabel(entry)}`);
-    }
-    if (/\bpnpm run zammad:fetch\b/u.test(run)) fetches.push(entry);
-    if (image && run.includes("'docker', ['buildx'")) {
-      assert(fetches.some(fetch => runsWith(fetch, entry, context)),
-        `${label} needs the pinned add-on after the last clean before building its image`);
     }
   }
 }
@@ -992,6 +1116,7 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
   const seed = workflows["cache-seed.yml"];
   for (const event of Object.keys(seed.on)) selectionContext(seed, event);
   const legs = cacheLegs(workflows, actions, checkedInStoreSettings(configs));
+  const packageScripts = JSON.parse(configs["package.json"]).scripts;
   const writers = [];
   const verifiedProducers = new Map();
   for (const leg of legs) {
@@ -1082,7 +1207,7 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
         restore.call === scope && before.indexOf(restore) > lastClean && runsWith(restore, reader, context)),
       `${label} needs ${stepLabel(reader)} to have a preceding downloading restore for ${signature.name}`);
     }
-    verifyWorkspaceOutputs(leg);
+    verifyWorkspaceOutputs(leg, packageScripts);
   }
 }
 
