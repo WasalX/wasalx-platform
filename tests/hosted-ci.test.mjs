@@ -2024,7 +2024,7 @@ test("GitHub Actions workflow display names are unique", async () => {
 test("CodeQL covers main pushes and Tier 3 within its measured budget", async () => {
   const { on, jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
   assert.deepEqual(on, { push: { branches: ["main"] }, workflow_call: null });
-  assert.equal(analyze.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 1 || 5 }}");
+  assert.equal(analyze.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 1 || github.event_name == 'workflow_dispatch' && 2 || 5 }}");
   assert.deepEqual(analyze.strategy.matrix.language, [
     "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
   ]);
@@ -4411,7 +4411,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, {
     "fail-fast": false,
-    "max-parallel": "${{ github.event_name == 'schedule' && 1 || 4 }}",
+    "max-parallel": "${{ github.event_name == 'schedule' && 1 || github.event_name == 'workflow_dispatch' && 2 || 4 }}",
     matrix: { shard: [1, 2, 3, 4] },
   });
   assert.match(integration.services.postgres.options, /--tmpfs /u);
@@ -4555,8 +4555,8 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.equal(operatorCapture.if, undefined);
   assert.equal(operatorRun.id, "operator-cases");
   assert.equal(operatorRun.env.WASALX_E2E_OPERATOR_FAILURE_DIR, "${{ runner.temp }}/platform-operator-failure");
-  assert.equal(application.needs, "portal-browser-build");
-  assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 12 }}");
+  assert.deepEqual(application.needs, ["portal-browser-build", "portal-integration"]);
+  assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || github.event_name == 'workflow_dispatch' && 4 || 12 }}");
   const { locale, suite } = application.strategy.matrix;
   assert.deepEqual(locale, ["en", "ar"]);
   const [{ shard_weights: ownerWeights, timeout_minutes: ownerTimeout }] = suite;
@@ -6087,7 +6087,7 @@ test("Tier 1 and the merge-group fallback fail closed on every required result",
   const privacyTests = checks.steps.find(step => runsFile(step.run ?? "", "tests/test_public_privacy.py"));
   assert.equal(privacyTests?.if, "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'");
   assert.equal(privacyTests["continue-on-error"], undefined);
-  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || 5 }}");
+  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || github.event_name == 'workflow_dispatch' && 4 || 5 }}");
   assert.deepEqual(checks.strategy.matrix.include.map(row => row.name),
     ["Lint", "Unit 1/2", "Typecheck", "Unit 2/2", "Collection"]);
   assert.equal(checks["continue-on-error"], undefined);
@@ -7214,7 +7214,7 @@ test("the full image matrix and main publication share pinned build tools", asyn
   assert(gate.needs.includes("images"));
   assert.deepEqual(images.needs, ["changes"]);
   assert.equal(images.if, "${{ !cancelled() && " + fullSuiteEvents + " && needs.changes.result == 'success' }}");
-  assert.equal(images.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 8 }}");
+  assert.equal(images.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || github.event_name == 'workflow_dispatch' && 2 || 8 }}");
   assert.equal(images.strategy["fail-fast"], false);
   const imageBuilder = images.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   const publisherBuilder = branch.publish.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
