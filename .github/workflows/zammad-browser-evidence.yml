@@ -1,0 +1,37 @@
+name: Zammad browser evidence
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasalx-run-zammad-browser-evidence-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  select-zammad-browser:
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      needed: ${{ steps.selection.outputs.full == 'false' && steps.selection.outputs.zammad == 'false' && 'false' || 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: selection
+        env:
+          BASE: HEAD^1
+        run: node scripts/ci-selection.mjs
+
+  zammad-browser:
+    needs: select-zammad-browser
+    if: ${{ !cancelled() && github.event.action != 'closed' && needs.select-zammad-browser.outputs.needed != 'false' }}
+    permissions: { actions: read, contents: read, packages: read }
+    uses: ./.github/workflows/zammad-compatibility.yml
+    with:
+      browser-only: true

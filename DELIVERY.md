@@ -21,6 +21,8 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 - [Nightly install](.github/workflows/nightly-install.yml) independently rehearses installation and recreation from published images. RC tags trigger a rehearsal for the exact tagged commit. See the [installer evidence rules](docs/release.md#nightly-installer-evidence).
 - Nightly container proof delivery is required. The job records the rehearsal and cleanup result before choosing between one proof upload and one diagnostics upload. Both use the existing job deadline.
 - The [quarterly restore workflow](.github/workflows/control-plane-restore.yml) tests control-plane PostgreSQL recovery on a disposable runner. Use the [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md#rehearse-recovery) for the separate object-backed rehearsal.
+- The [advisory Zammad browser workflow](.github/workflows/zammad-browser-evidence.yml) uses the verified selector and runs the synthetic browser leg on affected PRs. It reports fixture preparation and browser journeys in its own check. Tier 3 and nightly CI run the full [Zammad compatibility workflow](.github/workflows/zammad-compatibility.yml).
+- Stage new Playwright fixture pins in the [Compose inventory](compose.full.yaml) on `main` and wait for [mirror publication](.github/workflows/mirror-images.yml) before activating them. Required CI verifies that the active digest is present in the protected base inventory and available through an authenticated registry read.
 
 ### CI/CD tiers
 
@@ -61,6 +63,8 @@ Sparse checkout for selection and prebuilt toolchains are tracked in [#511](http
 | CI | `code-scanning-gate` | 3 | Checks open platform code-scanning alerts after CodeQL and verifies Tier 3 CI and code-scanning qualification for the pinned Zammad add-on commit. Blocking alerts or unavailable evidence fail the gate. |
 | CI | `test-coverage` | 2, 3 | Reports UI coverage on main pushes and unit coverage on scheduled Tier 3 and maintenance-only dispatches. |
 | CI | `ci-gate` | 1, 2, 3 | Requires applicable PR checks and review, main publication, or every scheduled or manual Tier 3 suite job. |
+| [Zammad browser evidence](.github/workflows/zammad-browser-evidence.yml) | `select-zammad-browser` | 1 | Selects advisory evidence through the verified PR diff. |
+| Zammad browser evidence | `zammad-browser` | 1 | Reuses the measured Zammad browser leg and its fixture preparation. |
 | [Branch image](.github/workflows/branch-image.yml) | `queue` | 2 | Verifies admission for the exact main commit before publication, using the merged PR's Tier 1 gate for direct squash merges. |
 | Branch image | `publish` | 2 | Builds, inspects and signs the main image matrix. |
 | Branch image | `manifest` | 2 | Records the published image digests for promotion. |

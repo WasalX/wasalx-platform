@@ -70,7 +70,6 @@ jobs:
             .github/workflows/cache-seed.yml
             .github/actions/ci-buildx/**
             .github/actions/ci-pnpm/**
-            .github/actions/ci-chromium/**
             .github/actions/zammad-compat-image/**
             scripts/validate-infra.sh
             scripts/release/fetch-verified-asset.sh
@@ -270,10 +269,6 @@ jobs:
       - uses: ./.github/actions/ci-pnpm
         with:
           seed-dependencies: "true"
-      - uses: ./.github/actions/ci-chromium
-        with:
-          variant: shell
-          seed: "true"
       - name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
       - uses: ./.github/actions/zammad-compat-image

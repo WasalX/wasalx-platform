@@ -93,6 +93,10 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     ".github/settings.yml": "setting: true",
     ".github/workflows/ci.yml": "name: CI",
     ".github/actions/ci-pnpm/action.yml": "name: Set up pnpm",
+    ".github/actions/ci-pnpm/bootstrap.sh": "#!/bin/bash",
+    "pnpm-workspace.yaml": "packages: []",
+    ".npmrc": "ignore-scripts=true",
+    "patches/fixture.patch": "fixture dependency patch",
     "package.json": "{}",
     "pnpm-lock.yaml": "lockfileVersion: 9",
     "playwright.other.config.ts": "export default {};",
@@ -141,8 +145,12 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   for (const file of [
     ".github/settings.yml",
     ".github/workflows/ci.yml",
+    ".github/actions/ci-pnpm/bootstrap.sh",
     "package.json",
     "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    ".npmrc",
+    "patches/fixture.patch",
     "playwright.other.config.ts",
     "lib/unmapped.ts",
   ]) {
@@ -157,6 +165,56 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   assert.equal(planSelection("pull_request", "0".repeat(40), cwd).full, true);
   assert.equal(planSelection("merge_group", base, cwd).full, true);
   assert.equal(planSelection("push", base, cwd).full, true);
+});
+
+test("Zammad selection follows composite build actions and their inputs", (t) => {
+  const cwd = mkdtempSync(join(tmpdir(), "ci-selection-zammad-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const image = "scripts/zammad-compat-image.mjs";
+  const build = "scripts/build-services.mjs";
+  const serviceSource = "services/identity-policy-activator/src/attestation.ts";
+  const packageSource = "packages/core/src/policy.ts";
+  const manifest = ".github/actions/ci-pnpm/action.yml";
+  const nested = ".github/actions/zammad-compat-image/action.yaml";
+  const fixtures = {
+    ".github/workflows/zammad-compatibility.yml": `
+      steps:
+        - uses: ./.github/actions/ci-pnpm
+    `,
+    [manifest]: `
+      steps:
+        - uses: './.github/actions/zammad-compat-image'
+        - run: pnpm run build:services --build
+    `,
+    [nested]: `
+      steps:
+        - name: Resolve image inputs
+          env:
+            INPUTS: \${{ hashFiles('fixtures/*.mjs') }}
+          run: |
+            node ${image}
+    `,
+    "package.json": JSON.stringify({ scripts: { "build:services": `node ${build}` } }),
+    [image]: "export const image = true;",
+    [build]: "export const build = true;",
+    [serviceSource]: "export const attestation = true;",
+    [packageSource]: "export const policy = true;",
+    "scripts/test-postgres-integration.mjs": `import '../${serviceSource}';\nimport '../${packageSource}';`,
+    "fixtures/image-input.mjs": "export const fixture = true;",
+    "tests/build-inputs.test.mjs": `import '../${image}'; import '../${build}';`,
+    "docs/guide.md": "# Guide",
+  };
+  for (const [file, contents] of Object.entries(fixtures))
+    write(join(cwd, file), contents);
+  git(cwd, "init", "--quiet");
+  git(cwd, "add", ".");
+  git(cwd, "commit", "--quiet", "-m", "Base");
+  const base = git(cwd, "rev-parse", "HEAD");
+  for (const file of [image, build, "fixtures/image-input.mjs"])
+    assert.deepEqual(selectedLanes(select(cwd, base, file)), ["zammad"], file);
+  for (const file of [serviceSource, packageSource])
+    assert.deepEqual(selectedLanes(select(cwd, base, file)), ["integration", "zammad"], file);
+  assert.deepEqual(selectedLanes(select(cwd, base, "docs/guide.md")), []);
 });
 
 test("portal runners trace worker, Vite build plugin, drizzle, and hosting inputs", async (t) => {
@@ -346,9 +404,12 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
     assert(lanes.includes("portal-http"), lanes.join(", "));
   const devInstall = (lanes) =>
     assert(lanes.includes("dev-install"), lanes.join(", "));
+  const zammad = (lanes) => assert(lanes.includes("zammad"), lanes.join(", "));
   const noPortalHttp = (lanes) =>
     assert(!lanes.includes("portal-http"), lanes.join(", "));
   const cases = [
+    ["tests/native-close-rails-scenario.rb", zammad],
+    ["release/installer-images.json", zammad],
     ["tests/e2e/team-actions.fixture.ts", onlyApplication],
     [
       "app/api/team/route.ts",
