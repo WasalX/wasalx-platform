@@ -31,8 +31,8 @@ COPY services/connector-worker ./services/connector-worker
 COPY lib ./lib
 COPY packages ./packages
 COPY tsconfig.json ./tsconfig.json
-RUN pnpm --filter @wasalx/observability build
-RUN pnpm --filter @wasalx/connector-worker build
+RUN pnpm --filter @wasalx/observability build \
+    && pnpm --filter @wasalx/connector-worker build
 COPY scripts/deploy-image-package.sh /tmp/deploy-image-package.sh
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \

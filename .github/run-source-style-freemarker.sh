@@ -11,18 +11,16 @@ fi
 shift
 
 pins=$(node -p 'const { url, sha256 } = require("./.github/freemarker-tool.json"); [url, sha256].join("\t")')
-IFS=$'\t' read -r url digest <<< "$pins"
+IFS=$'\t' read -r url digest <<<"$pins"
 if [[ "$url" != https://* || -z "${url##*/}" || ! "$digest" =~ ^[0-9a-f]{64}$ ]]; then
   printf 'Invalid FreeMarker release pin in .github/freemarker-tool.json\n' >&2
   exit 2
 fi
 cache=${PRE_COMMIT_HOME:-${XDG_CACHE_HOME:-"$HOME/.cache"}/pre-commit}/freemarker
 archive="$cache/$digest/${url##*/}"
-# shellcheck source=scripts/release/fetch-verified-asset.sh
-source scripts/release/fetch-verified-asset.sh
 if [[ "$mode" == --prefetch ]]; then
   mkdir -p "$cache/$digest"
-  fetch_cached_verified_asset "$url" "$archive" "$digest"
+  bash scripts/release/fetch-verified-asset.sh --cache "$url" "$archive" "$digest"
   exit 0
 fi
 
@@ -31,10 +29,7 @@ if [[ ! -f "$archive" || -L "$archive" ]]; then
   printf 'FreeMarker archive is missing or invalid. Run the FreeMarker tool with --prefetch.\n' >&2
   exit 1
 fi
-if [[ "$(verified_asset_sha256 "$archive")" != "$digest" ]]; then
-  printf 'FreeMarker archive failed pinned checksum verification.\n' >&2
-  exit 1
-fi
+bash scripts/release/fetch-verified-asset.sh --verify-cache "$archive" "$digest"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 unzip -jq "$archive" 'extension/formatter.js' 'extension/validator.js' \

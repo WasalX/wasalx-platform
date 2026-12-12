@@ -43,7 +43,9 @@ COPY zammad-package ./zammad-package
 RUN node scripts/build-zammad-package.mjs \
     && printf '%s  %s\n' \
       '94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e369275f9ce163f' \
-      'build/zammad/wasalx-0.5.100.zpm' | sha256sum --check --strict
+      'build/zammad/wasalx-0.5.100.zpm' > /tmp/wasalx-package.sha256 \
+    && sha256sum --check --strict /tmp/wasalx-package.sha256 \
+    && rm /tmp/wasalx-package.sha256
 
 # Reuse the hardened runtime and unaffected zlib pin used by the other services.
 FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS runtime

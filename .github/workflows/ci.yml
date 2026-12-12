@@ -463,24 +463,97 @@ jobs:
             "os"
             "os/exec"
             "reflect"
+            "regexp"
+            "strings"
 
             "github.com/moby/buildkit/frontend/dockerfile/instructions"
             "github.com/moby/buildkit/frontend/dockerfile/parser"
           )
 
-          func normalize(node *parser.Node) {
+          type changes struct {
+            joined, shadowed, pipeChecksum, fileChecksum int
+          }
+
+          var build = regexp.MustCompile(`^pnpm --filter @wasalx/[a-z0-9-]+ build$`)
+          var packageCommand = `^node scripts/build-zammad-package\.mjs\s+&&\s+printf '%s  %s\\n'\s+'([0-9a-f]{64})'\s+'(build/zammad/wasalx-[0-9.]+\.zpm)'\s*`
+          var pipeChecksum = regexp.MustCompile(packageCommand + `\|\s*sha256sum --check --strict$`)
+          var fileChecksum = regexp.MustCompile(packageCommand + `>\s*/tmp/wasalx-package\.sha256\s+&&\s+sha256sum --check --strict /tmp/wasalx-package\.sha256\s+&&\s+rm /tmp/wasalx-package\.sha256$`)
+
+          func clearLocations(node *parser.Node) {
             if node == nil {
               return
             }
             node.Original = ""
             node.StartLine, node.EndLine = 0, 0
             for _, child := range node.Children {
-              normalize(child)
+              clearLocations(child)
             }
-            normalize(node.Next)
+            clearLocations(node.Next)
           }
 
-          func parse(repo, ref, file string) (*parser.Result, []byte) {
+          func shadowedReset(nodes []*parser.Node, index int) bool {
+            node := nodes[index]
+            if !strings.EqualFold(node.Value, "ENTRYPOINT") || !node.Attributes["json"] || node.Next != nil {
+              return false
+            }
+            for _, later := range nodes[index+1:] {
+              switch strings.ToUpper(later.Value) {
+              case "FROM", "CMD":
+                return false
+              case "ENTRYPOINT":
+                return later.Attributes["json"] && later.Next != nil
+              }
+            }
+            return false
+          }
+
+          func normalize(root *parser.Node, file string, count *changes) {
+            clearLocations(root)
+            var nodes []*parser.Node
+            for i, node := range root.Children {
+              if shadowedReset(root.Children, i) {
+                count.shadowed++
+                continue
+              }
+              if !strings.EqualFold(node.Value, "RUN") || node.Next == nil || node.Next.Next != nil ||
+                len(node.Flags) != 0 || len(node.Heredocs) != 0 || node.Attributes["json"] {
+                nodes = append(nodes, node)
+                continue
+              }
+              command := node.Next.Value
+              if file == "Dockerfile.workspace-configurator" {
+                if match := pipeChecksum.FindStringSubmatch(command); match != nil {
+                  count.pipeChecksum++
+                  node.Next.Value = "verify artifact " + match[1] + " " + match[2]
+                } else if match := fileChecksum.FindStringSubmatch(command); match != nil {
+                  count.fileChecksum++
+                  node.Next.Value = "verify artifact " + match[1] + " " + match[2]
+                }
+              }
+              parts := strings.Split(command, "&&")
+              orderedBuilds := len(parts) > 1
+              for _, part := range parts {
+                orderedBuilds = orderedBuilds && build.MatchString(strings.TrimSpace(part))
+              }
+              if !orderedBuilds {
+                nodes = append(nodes, node)
+                continue
+              }
+              count.joined++
+              for j, part := range parts {
+                instruction, argument := *node, *node.Next
+                argument.Value = strings.TrimSpace(part)
+                instruction.Next = &argument
+                if j > 0 {
+                  instruction.PrevComment = nil
+                }
+                nodes = append(nodes, &instruction)
+              }
+            }
+            root.Children = nodes
+          }
+
+          func parse(repo, ref, file string, count *changes) (*parser.Result, []byte) {
             source, err := exec.Command("git", "-C", repo, "show", ref+":"+file).Output()
             if err != nil {
               log.Fatalf("read %s:%s: %v", ref, file, err)
@@ -493,21 +566,27 @@ jobs:
               log.Fatalf("validate %s:%s: %v", ref, file, err)
             }
             header := bytes.Join(bytes.SplitN(source, []byte("\n"), parsed.AST.StartLine)[:parsed.AST.StartLine-1], []byte("\n"))
-            normalize(parsed.AST)
+            normalize(parsed.AST, file, count)
             return parsed, header
           }
 
           func main() {
             repo := os.Args[1]
+            var prior, updated changes
             for _, file := range os.Args[2:] {
-              before, beforeHeader := parse(repo, "HEAD^1", file)
-              after, afterHeader := parse(repo, "HEAD", file)
-              if !bytes.Equal(beforeHeader, afterHeader) ||
-                before.EscapeToken != after.EscapeToken || !reflect.DeepEqual(before.AST, after.AST) {
-                log.Fatalf("%s: parsed BuildKit instructions differ", file)
+              before, beforeHeader := parse(repo, "HEAD^1", file, &prior)
+              after, afterHeader := parse(repo, "HEAD", file, &updated)
+              if !bytes.Equal(beforeHeader, afterHeader) || before.EscapeToken != after.EscapeToken ||
+                !reflect.DeepEqual(before.AST, after.AST) {
+                log.Fatalf("%s: BuildKit instructions differ outside the reviewed lint edits", file)
               }
-              fmt.Printf("%s: parsed BuildKit instructions match\n", file)
+              fmt.Printf("%s: BuildKit instructions and runtime configuration match after normalizing the reviewed lint edits\n", file)
             }
+            if updated.joined-prior.joined != 6 || prior.shadowed-updated.shadowed != 6 ||
+              prior.pipeChecksum-updated.pipeChecksum != 1 || updated.fileChecksum-prior.fileChecksum != 1 {
+              log.Fatalf("unexpected lint edits: before %+v, after %+v", prior, updated)
+            }
+            fmt.Println("Verified 6 ordered build command groups, 6 shadowed entrypoint resets and 1 checksum manifest")
           }
           GO
           (cd "$probe" && go run -mod=mod . "$GITHUB_WORKSPACE" "${dockerfiles[@]}")
@@ -576,6 +655,15 @@ jobs:
           printf '%s\n' "$output"
           [[ "$status" == 1 ]]
           grep -Fq 'FreeMarker archive is missing or invalid' <<< "$output"
+          asset=$(node -p 'const { url, sha256 } = require("./.github/freemarker-tool.json"); "freemarker/" + sha256 + "/" + url.split("/").pop()')
+          corrupt_cache="$proof/corrupt-cache"
+          mkdir -p "$(dirname "$corrupt_cache/$asset")"
+          printf 'invalid archive\n' > "$corrupt_cache/$asset"
+          status=0
+          output=$("${offline[@]}" "PRE_COMMIT_HOME=$corrupt_cache" "${formatter[@]}" 2>&1) || status=$?
+          printf '%s\n' "$output"
+          [[ "$status" == 2 ]]
+          grep -Fq 'cached release asset failed pinned checksum verification' <<< "$output"
       - name: Report pull request size
         if: github.event_name == 'pull_request' && matrix.mode == 'lint'
         continue-on-error: true
