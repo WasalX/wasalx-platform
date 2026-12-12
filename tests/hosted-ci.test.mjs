@@ -3028,6 +3028,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const queuedCommit = (sha, treeSha, parent = base) => ({ sha, tree: { sha: treeSha }, parents: [{ sha: parent }] });
   const candidateEndpoint = origin + "/git/commits/" + candidate;
 
+  const server = "https://github.example.test";
   const run = async ({
     files = [changed], comments = [[go]], current = [file(blob)], earlier = current,
     queue = false, badRef = false, staleEntry = false, failure, override = {}, expected,
@@ -3072,7 +3073,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     await writeFile(eventPath, JSON.stringify(queue ? { merge_group: group } : { pull_request: pr }));
     const result = runWorkflowScript(step.run, {
       PATH: directory + ":" + process.env.PATH, REVIEW_FIXTURE: fixture, RUNNER_TEMP: directory,
-      REVIEW_VERDICT_APP_ACCOUNT_ID: signed ? "368042591" : "",
+      GITHUB_SERVER_URL: server, REVIEW_VERDICT_APP_ACCOUNT_ID: signed ? "368042591" : "",
       REVIEW_BASE: base, GITHUB_REPOSITORY: repo, GITHUB_REF: ref, GITHUB_SHA: candidate,
       REVIEW_RETRY_ENDPOINT: retryEndpoint, REVIEW_RETRY_MODE: retryMode,
       GITHUB_EVENT_NAME: queue ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: eventPath,
@@ -3136,7 +3137,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     id: 91, state: "success", context: "review-verdict",
     creator: { id: 368042591, login: "wasalx-review-verdict[bot]", type: "Bot" },
     description: `PR #104: GO (Findings: none) ${head} ${base} fe083a6fabc12345`,
-    target_url: `https://github.com/${repo}/pull/104#issuecomment-1`,
+    target_url: `${server}/${repo}/pull/104#issuecomment-1`,
   };
   const signed = { signed: true, override: { [statusEndpoint]: [[receipt]] } };
   const retryConfig = "playwright.application.config.ts";
@@ -3160,16 +3161,20 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       signed: true, override: { [statusEndpoint]: [[]] }, expected: /Missing review-verdict/u,
     }],
     ["signed gate rejects stale base", { ...signed, liveBase: reviewed, expected: /review-verdict/u }],
-    ["a carried review still needs a fresh receipt for the live head", {
-      ...signed, comments: [[priorGo]], files: [changed, docs],
+    ["a live-head receipt cannot attest an older GO even with identical critical files", {
+      ...signed, comments: [[priorGo]], files: [changed, docs], expected: /GO must name the live head/u,
     }],
-    ["unchanged critical entries still require a current receipt", {
-      ...signed, comments: [[priorGo]], files: [changed, docs],
+    ["a fresh GO and its new receipt cover the live head after a docs push", {
+      signed: true, comments: [[priorGo], [{ ...go, id: 2 }]], files: [changed, docs],
+      override: { [statusEndpoint]: [[{ ...receipt, target_url: receipt.target_url.replace("-1", "-2") }]] },
+    }],
+    ["a current GO cannot use an older receipt", {
+      ...signed, files: [changed, docs],
       override: { [statusEndpoint]: [[{ ...receipt, description: receipt.description.replace(head, reviewed) }]] },
       expected: /review-verdict/u,
     }],
     ["signed gate rejects changed critical entries", {
-      ...signed, comments: [[priorGo]], earlier: [file(otherBlob)], expected: stale,
+      ...signed, comments: [[priorGo]], earlier: [file(otherBlob)], expected: /GO must name the live head/u,
     }],
     ["GO on the same PR head after the base advances", { liveBase: reviewed }],
     ["advanced base still requires a verdict under the event policy", { liveBase: reviewed, comments: [], expected: missing }],

@@ -38,6 +38,7 @@ RERUN = f"{REPO}/actions/jobs/{GATE}/rerun"
 REVIEW_STEP = "Require the critical-path review verdict"
 ACCOUNT = "REVIEW_VERDICT_APP_ACCOUNT_ID"
 BOT = {"id": 368042591, "login": "wasalx-review-verdict[bot]", "type": "Bot"}
+SERVER = "https://github.com"
 SIGNED = {ACCOUNT: str(BOT["id"]), "GITHUB_EVENT_NAME": "status"}
 STATUSES = f"{REPO}/commits/{HEAD}/statuses?per_page=100"
 COMMENTS = f"{REPO}/issues/{NUMBER}/comments?per_page=100"
@@ -112,15 +113,35 @@ def review_responses():
     }
 
 
+def previous_review():
+    data = review_responses()
+    data[COMMENTS][0][0]["body"] = GO.replace(HEAD, OLD)
+    # The critical file is identical, even though an unrelated file changed.
+    entry = {
+        "type": "blob",
+        "mode": "100644",
+        "sha": "d" * 40,
+        "path": data[FILES][0][0]["filename"],
+    }
+    for commit, tree in ((OLD, "e" * 40), (HEAD, "f" * 40)):
+        data[f"{REPO}/git/commits/{commit}"] = {"sha": commit, "tree": {"sha": tree}}
+        data[f"{REPO}/git/trees/{tree}?recursive=1"] = {
+            "sha": tree,
+            "truncated": False,
+            "tree": [entry],
+        }
+    return data
+
+
 class SignedReviewTest(unittest.TestCase):
-    def check(self, responses, account=SIGNED[ACCOUNT]):
+    def check(self, responses, account=SIGNED[ACCOUNT], server=SERVER):
         def github(*args):
             if args[-1] in (STATUSES, COMMENTS, FILES):
                 self.assertEqual(args[:2], ("--paginate", "--slurp"))
             return responses[args[-1]]
 
         with (
-            patch.dict(os.environ, {ACCOUNT: account}),
+            patch.dict(os.environ, {ACCOUNT: account, "GITHUB_SERVER_URL": server}),
             patch.object(review, "github", github),
         ):
             review.check(
@@ -141,6 +162,23 @@ class SignedReviewTest(unittest.TestCase):
         data[PULL]["base"]["sha"] = OLD
         with self.assertRaisesRegex(ValueError, "review-verdict"):
             self.check(data)
+
+    def test_comment_carry_forward_cannot_supply_a_signed_go(self):
+        data = previous_review()
+        self.check(data, account="")
+        with self.assertRaisesRegex(ValueError, "GO must name the live head"):
+            self.check(data)
+
+    def test_target_must_use_the_configured_origin(self):
+        data = review_responses()
+        server = "https://github.example.test"
+        with self.assertRaisesRegex(ValueError, "review-verdict comment target"):
+            self.check(data, server=server)
+        target = RECEIPT["target_url"].replace(SERVER, server)
+        data[STATUSES] = [[{**RECEIPT, "target_url": target}]]
+        self.check(data, server=server)
+        with self.assertRaisesRegex(ValueError, "GitHub server"):
+            self.check(data, server="")
 
     def test_routine_and_dormant_paths_do_not_read_statuses(self):
         data = review_responses()
@@ -227,6 +265,7 @@ class VerdictRerunTest(unittest.TestCase):
         run_pages=None,
         status=None,
         review_data=None,
+        server=SERVER,
     ):
         if jobs is None:
             jobs = [job("checks (lint)", "success"), job("ci-gate", "failure", GATE)]
@@ -251,7 +290,7 @@ class VerdictRerunTest(unittest.TestCase):
                 self.assertFalse(parse)
                 self.assertEqual(args[-1], RERUN)
                 if status is not None:
-                    self.assertEqual(responses[STATUSES][0][0], RECEIPT)
+                    self.assertEqual(responses[STATUSES][0][0], status)
                 return None
             if args == (RUNS,):
                 return responses[RUNS][0]
@@ -270,7 +309,8 @@ class VerdictRerunTest(unittest.TestCase):
                 response = github(*command[2:])
                 return subprocess.CompletedProcess(command, 0, json.dumps(response))
 
-            env = SIGNED if status is not None else {ACCOUNT: ""}
+            env = dict(SIGNED) if status is not None else {ACCOUNT: ""}
+            env["GITHUB_SERVER_URL"] = server
             with patch.dict(os.environ, env), patch.object(subprocess, "run", read_api):
                 try:
                     result = verdict.rerun(event_body, REPOSITORY, {REVIEWER})
@@ -339,6 +379,44 @@ class VerdictRerunTest(unittest.TestCase):
                             review.reviewed_commit(REPO, NUMBER, {REVIEWER})
                     self.assertEqual(self.assert_skipped("single", body=body), [])
 
+    def test_newer_list_or_formatted_decisions_block_across_pages(self):
+        for label in (
+            "1. VERDICT:",
+            "2) VERDICT:",
+            "**VERDICT**:",
+            "_VERDICT_:",
+            "~~VERDICT~~:",
+            "`VERDICT`:",
+            "> 12. **VERDICT:**",
+            "- [x] VERDICT:",
+            "[VERDICT](#review):",
+            "[VERDICT][review]:",
+            "\ufeff1. **VERDICT**:",
+        ):
+            for original in (GO, f"VERDICT: NO_GO {HEAD}"):
+                body = original.replace("VERDICT:", label)
+                with self.subTest(body=body):
+                    newer = {**event(body)["comment"], "id": 6}
+                    pages = [[event()["comment"]], [newer]]
+                    with patch.object(review, "github", return_value=pages):
+                        with self.assertRaisesRegex(ValueError, "malformed verdict"):
+                            review.reviewed_commit(REPO, NUMBER, {REVIEWER})
+                    self.assertEqual(self.assert_skipped("single", body=body), [])
+
+    def test_discussion_of_a_verdict_is_not_a_new_decision(self):
+        for body in (
+            "1. Explain why the verdict changed.",
+            "The earlier VERDICT: NO_GO was superseded.",
+            "A **VERDICT**: label belongs on the first line.",
+            "[Verdict](#review) discussion continues here.",
+        ):
+            with self.subTest(body=body):
+                pages = [[event()["comment"]], [{**event(body)["comment"], "id": 6}]]
+                with patch.object(review, "github", return_value=pages):
+                    self.assertEqual(
+                        review.reviewed_commit(REPO, NUMBER, {REVIEWER}), (HEAD, 5)
+                    )
+
     def test_newest_matching_pr_across_pages_only(self):
         other = {**run(3, run_id=99), "pull_requests": [{"number": NUMBER + 1}]}
         result, calls = self.rerun(run_pages=[[other], [run(2), run(1, run_id=1)]])
@@ -364,6 +442,35 @@ class VerdictRerunTest(unittest.TestCase):
         gate = job("ci-gate", "failure", GATE)
         gate["steps"][0]["name"] = "Require the checks for this event"
         self.assert_skipped("review step", status=RECEIPT, jobs=[gate])
+
+    def test_signed_recovery_requires_a_new_decision_on_the_live_head(self):
+        data = previous_review()
+        with self.assertRaisesRegex(ValueError, "GO must name the live head"):
+            self.rerun(status=RECEIPT, review_data=data)
+        data[COMMENTS].append([{**event()["comment"], "id": 9040}])
+        with self.assertRaisesRegex(ValueError, "review-verdict scope"):
+            self.rerun(status=RECEIPT, review_data=data)
+        current = {
+            **RECEIPT,
+            "id": 9041,
+            "target_url": RECEIPT["target_url"].replace("9035", "9040"),
+            "description": RECEIPT["description"][:-16] + "0123456789abcdef",
+        }
+        data[STATUSES] = [[current], [RECEIPT]]
+        _, calls = self.rerun(status=current, review_data=data)
+        self.assertEqual(calls[-1], ("--method", "POST", RERUN))
+
+    def test_recovery_validates_the_configured_server_before_api_calls(self):
+        server = "https://github.example.test"
+        calls = self.assert_skipped("comment target", status=RECEIPT, server=server)
+        self.assertEqual(calls, [])
+        current = {
+            **RECEIPT,
+            "target_url": RECEIPT["target_url"].replace(SERVER, server),
+        }
+        data = {**review_responses(), STATUSES: [[current]]}
+        _, calls = self.rerun(status=current, review_data=data, server=server)
+        self.assertEqual(calls[-1], ("--method", "POST", RERUN))
 
     def test_signed_recovery_rechecks_a_delayed_status_before_writing(self):
         data = review_responses()
