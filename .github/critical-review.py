@@ -310,24 +310,37 @@ def test_review_paths(files, repo, support_patterns):
     losses = {}
     total_losses = Counter()
     replacements = Counter()
+    unknown_losses = False
     for file in files:
         path, status = file["filename"], file["status"]
         old = file.get("previous_filename", path)
-        if any(is_test_support_path(name, support_patterns) for name in {old, path}):
+        support = is_test_support_path(path, support_patterns)
+        old_support = old != path and is_test_support_path(old, support_patterns)
+        if status == "renamed" and TEST_FILE.search(old) and not old_support:
+            paths.update({old, path})
+            # A rename out of runnable tests can lose even unchanged lines.
+            if support or not TEST_FILE.search(path):
+                unknown_losses = True
+        if support or old_support:
             # Runner inputs and shared support cannot replace checks in runnable tests.
             paths.update({old, path})
             continue
-        if status in {"removed", "renamed"} and TEST_FILE.search(old):
-            paths.update({old, path})
-        if status == "removed" or not TEST_FILE.search(path):
+        if not TEST_FILE.search(path):
             continue
         patch = patch_lines(file) if file.get("patch") and status != "changed" else None
-        # Bind the path to the review when GitHub does not supply a complete patch.
         if patch is None:
             paths.add(path)
+            if status != "added":
+                unknown_losses = True
             continue
         added, removed, hunks = patch
         old_tests = declarations(removed)
+        before = old_tests + assertions(removed)
+        if status == "removed":
+            # A reviewed deletion still consumes its share of the replacements.
+            paths.add(path)
+            total_losses.update(before)
+            continue
         if any(
             weakened_hunk(hunk, path.startswith("tests/e2e/"), old_tests)
             for _, hunk in hunks
@@ -336,14 +349,13 @@ def test_review_paths(files, repo, support_patterns):
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
         # Match local edits first so reformatting cannot cover a loss elsewhere.
-        before = old_tests + assertions(removed)
         after = declarations(added) + assertions(added)
         losses[path] = before - after
         total_losses.update(losses[path])
         replacements.update(after - before)
 
-    # A shortfall cannot be attributed to one source by the order of the diff.
-    missing = total_losses - replacements
+    # An unobserved loss could consume any replacement. Bind every possible source.
+    missing = total_losses if unknown_losses else total_losses - replacements
     for path, lost in losses.items():
         if lost.keys() & missing.keys():
             paths.add(path)

@@ -227,6 +227,7 @@
       "services/workspace-provider/src/kubernetes.ts"
     ],
     "test-support-and-coverage-selection": [
+      ".storybook/main.ts",
       "playwright.config.*",
       "playwright.*.config.*",
       "scripts/**/test-*",
@@ -246,7 +247,9 @@
       "tests/**/*.fixture.*",
       "tests/**/*-fixture-postgres.mjs",
       "tests/**/*-fixtures-postgres.mjs",
+      "tests/application-e2e-harness.test.mjs",
       "tests/ci-clamav-runtime.py",
+      "tests/ci-phase-admission.test.mjs",
       "tests/hosted-keycloak-identity.mjs",
       "tests/hosted-platform-operator.mjs",
       "tests/meta-account-identity-successor-postgres.mjs",
@@ -256,7 +259,13 @@
       "tests/meta-cost-statements-postgres.mjs",
       "tests/meta-managed-fixture-producer-postgres.mjs",
       "tests/meta-managed-funding-postgres.mjs",
-      "tests/meta-managed-software-postgres.mjs"
+      "tests/meta-managed-software-postgres.mjs",
+      "tests/portal-workspace-native.rb",
+      "tests/simulation-native-isolation.test.mjs",
+      "tests/visual/design-system.spec.ts",
+      "tests/visual/inbox-synthetic.spec.ts",
+      "tests/visual/storybook-ci.spec.ts",
+      "tests/zammad-image-browser-compat.test.mjs"
     ],
     "repo-settings-branch-protection-and-release-gates": [
       ".eslintignore",
