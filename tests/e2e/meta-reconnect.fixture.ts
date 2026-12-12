@@ -1,4 +1,4 @@
-import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { captureElement, axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import type { NumberReleaseView } from "../../lib/meta-number-release-intent";
@@ -131,6 +131,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
     return route.fallback();
   });
   const details = page.getByRole("dialog", { name: t("tenant.connection.detailsLabel"), exact: true });
+  const editor = details.locator('section[aria-labelledby="meta-signup-heading"]');
   const openEditor = async () => {
     const button = details.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true });
     if (!["tenant_owner", "tenant_admin"].includes(role)) {
@@ -142,7 +143,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
     // #1510: Replace stays enabled with an empty token; pressing it names the token (checked at the end of this journey).
     await expect(details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toBeEnabled();
     await pressWhenReady(button, "Enter");
-    return details.locator('section[aria-labelledby="meta-signup-heading"]');
+    return editor;
   };
   const open = async () => {
     await page.goto(`/app?view=connections&connection=${alpha}`, { waitUntil: "commit" });
@@ -163,7 +164,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   let section = await open();
   async function capture(name: string, actionKey: string) {
     if (page.viewportSize()!.width > 400) {
-      await testInfo.attach(name, { body: await section!.screenshot(), contentType: "image/png" });
+      await testInfo.attach(name, { body: await captureElement(editor), contentType: "image/png" });
       return;
     }
     // The inline section can exceed its modal scroll viewport. Capture the

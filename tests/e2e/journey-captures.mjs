@@ -42,11 +42,39 @@ const metaCostCapture = {
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
 };
 
+const stateCapture = (title, file) => ({
+  viewports: standardViewports,
+  themes: ["default"],
+  title: () => title,
+  file,
+  matchCase: true,
+});
+const executionFile = "meta-account-transition-execution.spec.ts";
+const recoverExecution = "Account change uses four deliberate actions and recovers the exact saved operation without replay";
+
 const publicSiteSpec = "public-site.spec.ts";
 const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
 const authErrorCapture = { ...standardCapture, file: publicSiteSpec, title: publicAccessTitle };
+const clientRoutingCapture = { ...operations("client-routing"), matchCase: true };
 
 const applicationCaptures = {
+  "workspace-adoption": {
+    ...stateCapture("workspace membership linking preserves explicit review and access boundaries"),
+    viewports: { ...standardViewports, "tablet-820": "tablet-820" },
+    producers: {
+      "tablet-820": {
+        file: "slice-three-access.fixture.ts",
+        title: "Workspace Access retains enabled, adopted and reconciled accounts",
+      },
+    },
+  },
+  "execution-ready": stateCapture(recoverExecution, executionFile),
+  "execution-paused": stateCapture(recoverExecution, executionFile),
+  "execution-reserved-cancel": stateCapture(
+    "Reserved account change cancellation follows current execution authority without provider work",
+    executionFile,
+  ),
+  "coexistence-stopped": stateCapture("Meta Business app consent and inert imports preserve unknown and stopped states"),
   "workspace-access-ready": {
     ...standardCapture,
     title: () => "workspace membership linking preserves explicit review and access boundaries",
@@ -75,8 +103,9 @@ const applicationCaptures = {
   "platform-auth-error": authErrorCapture,
   "workflow-automation-list": operations("workflow-automation"),
   "workflow-automation-edit": operations("workflow-automation"),
-  "client-routing-list": operations("client-routing"),
-  "client-routing-edit": operations("client-routing"),
+  "client-routing-list": clientRoutingCapture,
+  "client-routing-edit": clientRoutingCapture,
+  "client-routing-client-controls": clientRoutingCapture,
   "message-delivery-list": operations("message-delivery"),
   "message-delivery-detail": operations("message-delivery"),
   "message-delivery-review": operations("message-delivery"),
@@ -127,15 +156,21 @@ export function journeyCapturePath(capture, viewport, theme, locale) {
   return `output/playwright/journey-captures/${capture}-${viewport}-${theme}-${locale}.png`;
 }
 
+function producer(entry, project, theme, applicationSpec) {
+  return entry.producers?.[project] ?? {
+    file: entry.file ?? applicationSpec,
+    title: entry.title(theme),
+  };
+}
+
 export function journeyCaptureProducers(locale, shard) {
   const applicationSpec = locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
   return Object.entries(captureSets[shard]).flatMap(([capture, entry]) =>
     Object.entries(entry.viewports).flatMap(([project, viewport]) =>
       entry.themes.map((theme) => ({
         path: journeyCapturePath(capture, viewport, theme, locale),
-        file: entry.file ?? applicationSpec,
+        ...producer(entry, project, theme, applicationSpec),
         project,
-        title: entry.title(theme),
       })),
     ),
   );
@@ -163,25 +198,24 @@ export function journeyCapturePaths(locale, shard, cases = []) {
   const platform = shard === "platform";
   const ownerShard = shard === "tenant-owner";
   const ownerViewport = platform || ownerShard ? undefined : shard;
-  if (ownerViewport !== undefined && !Object.hasOwn(standardViewports, ownerViewport)) {
+  if (ownerViewport !== undefined &&
+    !Object.values(applicationCaptures).some(entry => Object.hasOwn(entry.viewports, ownerViewport))) {
     throw new Error(`Unknown journey capture shard: ${shard}`);
   }
   const captureSet = platform ? platformCaptures : applicationCaptures;
-  return Object.entries(captureSet).flatMap(([capture, { themes, viewports, file: producer }]) =>
-    Object.entries(viewports).flatMap(([owner, viewport]) =>
-      (ownerViewport === undefined || ownerViewport === owner) &&
-      (!ownerShard ||
-        cases.some(
-          ({ project, file }) =>
-            project === owner &&
-            (producer === publicSiteSpec
-              ? file === publicSiteSpec
-              : file === "application.spec.ts" || file === "arabic.spec.ts"),
-        ))
-        ? themes.map((theme) =>
-            journeyCapturePath(capture, viewport, theme, locale),
-          )
-        : [],
+  const localeSpec = locale === "ar" ? "arabic.spec.ts" : "application.spec.ts";
+  return Object.entries(captureSet).flatMap(([capture, entry]) =>
+    Object.entries(entry.viewports).flatMap(([owner, viewport]) =>
+      entry.themes
+        .filter(theme => {
+          if (ownerViewport !== undefined && ownerViewport !== owner) return false;
+          if (!ownerShard) return true;
+          const expected = producer(entry, owner, theme, localeSpec);
+          return cases.some(({ project, file, title }) => project === owner &&
+            file === (entry.matchCase || expected.file === publicSiteSpec ? expected.file : localeSpec) &&
+            (!entry.matchCase || title === expected.title));
+        })
+        .map(theme => journeyCapturePath(capture, viewport, theme, locale)),
     ),
   );
 }

@@ -3166,8 +3166,20 @@ with ZipFile(sys.argv[1]) as archive:
       `tenant-shell-menu-open-mobile-390-${theme}-${locale}.png`,
       `tenant-shell-collapsed-rail-tablet-820-${theme}-${locale}.png`,
     ].map(name => `output/playwright/journey-captures/${name}`));
+    const ownerViewports = [...viewports, "tablet-820"];
     const allPaths = journeyCapturePaths(locale);
-    assert.deepEqual(viewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
+    for (const project of viewports) {
+      for (const theme of ["light", "dark"]) {
+        const caseInfo = { project, file: "operations-screenshots.fixture.ts",
+          title: `Owner captures client-routing in ${theme}` };
+        const controls = `output/playwright/journey-captures/client-routing-client-controls-${project}-${theme}-${locale}.png`;
+        const paths = journeyCapturePaths(locale, "tenant-owner", [caseInfo]);
+        assert(paths.includes(controls), controls);
+        assert(paths.includes(`output/playwright/journey-captures/client-routing-edit-${project}-${theme}-${locale}.png`));
+        assert(!journeyCapturePaths(locale, "tenant-owner", [{ ...caseInfo, title: "Another journey" }]).includes(controls));
+      }
+    }
+    assert.deepEqual(ownerViewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
     assert.equal(new Set(allPaths).size, allPaths.length);
     const platformPaths = ["platform-console", "platform-stale-write", "platform-meta-routing"].flatMap(screen =>
       viewports.flatMap(viewport => ["light", "dark"].map(theme =>
@@ -3175,9 +3187,13 @@ with ZipFile(sys.argv[1]) as archive:
       )),
     );
     assert(!platformPaths.some(path => allPaths.includes(path)));
-    for (const shard of [...viewports, "platform"]) {
+    for (const shard of [...ownerViewports, "platform"]) {
       const paths = journeyCapturePaths(locale, shard);
-      assert(paths.length > 1);
+      if (shard === "tablet-820") {
+        assert.deepEqual(paths, [`output/playwright/journey-captures/workspace-adoption-tablet-820-default-${locale}.png`]);
+      } else {
+        assert(paths.length > 1);
+      }
       if (shard === "platform") assert.deepEqual(paths.toSorted(), platformPaths.toSorted());
       assert.deepEqual(
         paths.filter(path => responsiveShellPaths.includes(path)).sort(),
@@ -3195,7 +3211,8 @@ with ZipFile(sys.argv[1]) as archive:
       assert.equal(complete.status, 0, complete.stderr);
       await verifyArchive(env, paths);
 
-      const missing = shard === "desktop" ? responsiveShellPaths[0] : paths[0];
+      const missing = shard === "desktop" ? responsiveShellPaths[0] :
+        shard === "mobile-390" ? `output/playwright/journey-captures/client-routing-client-controls-mobile-390-dark-${locale}.png` : paths[0];
       await rename(join(directory, missing), join(directory, missing.replace(/\.png$/u, "-renamed.png")));
       const partial = runWorkflowScript(workflow.run, env, directory);
       assert.equal(partial.status, 1, partial.stderr);

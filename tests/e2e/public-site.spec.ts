@@ -1040,7 +1040,7 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
   await expect(page).toHaveURL(/\/invitations\/accept$/u);
   await expect(page.locator("main h1")).toHaveText(arabic ? "رابط الدعوة غير مكتمل" : "This invitation link is incomplete");
   const invitation = page.locator(".public-access-shell");
-  const capture = (theme: "light" | "dark-preview") => page.screenshot({
+  const capture = (theme: "light" | "dark-preview") => /* capture: incomplete-invitation */ page.screenshot({
     path: journeyCapturePath("invitation-incomplete", testInfo.project.name, theme, locale),
     fullPage: true,
     animations: "disabled",
@@ -1088,24 +1088,25 @@ async function assertAuthErrorThemeAndTouch(page: Page, testInfo: TestInfo) {
       await page.emulateMedia({ colorScheme: theme });
       await page.goto(path);
       const main = page.getByRole("main");
-      await expect(main.getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+      const title = main.getByRole("heading", { level: 1, name: heading, exact: true });
+      await expect(title).toBeVisible();
       await expect(page.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
       // A page on the public surface stays light, like the public site, whatever the system prefers.
       const expected = storageKey ? theme : "light";
       await expect(themed).toHaveClass(themeClass(expected));
       await expect(page.locator("html")).toHaveCSS("color-scheme", expected);
       expect(await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)).toBe(touch);
-      const box = await readyBoundingBox(main.getByRole("link", { name: action, exact: true }));
+      const actionLink = main.getByRole("link", { name: action, exact: true });
+      const box = await readyBoundingBox(actionLink);
       expect(box?.height ?? 0, `${path} action height`).toBeGreaterThanOrEqual(touch ? 44 : 24);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
       expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
-      if (capture) await page.screenshot({
+      if (capture) await captureViewport(page, title, [], {
         path: journeyCapturePath(capture, testInfo.project.name, theme, locale),
-        fullPage: true,
         animations: "disabled",
         caret: "hide",
         scale: "css",
-      });
+      }, [actionLink]);
     }
     if (!storageKey) continue;
     // A stored choice outranks the system preference, which is still dark here.

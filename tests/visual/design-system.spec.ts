@@ -1,4 +1,4 @@
-import { axeOnReady } from "../helpers/browser-readiness.mjs";
+import { captureElement, expectElementScreenshot, captureViewport, axeOnReady } from "../helpers/browser-readiness.mjs";
 import { createHash } from "node:crypto";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { expect, test } from "@playwright/test";
@@ -48,7 +48,7 @@ for (const storyId of visualStories) {
     );
     expect(violationSummary, JSON.stringify(violationSummary, null, 2)).toEqual([]);
 
-    await expect(root).toHaveScreenshot(`${storyId}.png`, {
+    await expectElementScreenshot(root, `${storyId}.png`, {
       animations: "disabled",
       caret: "hide",
       maxDiffPixels: 2,
@@ -115,7 +115,72 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     await expect(root).toContainText(messages["platform.deletion.state.NEEDS_INFORMATION"]);await expect.poll(()=>posts).toBe(2);
     expect(await root.evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
     const accessibility=await (await axeOnReady(page, "#meta-deletion")).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();expect(accessibility.violations).toEqual([]);
-    const screenshot = await root.screenshot({ path: `output/playwright/inbox/synthetic/deletion-review-${locale}-${width}.png` });
+    const screenshot = await captureElement(root, { path: `output/playwright/inbox/synthetic/deletion-review-${locale}-${width}.png` });
     await testInfo.attach(`deletion-review-${locale}-${width}`,{body:screenshot,contentType:"image/png"});
   });
 }
+
+
+test("viewport captures reject cropped options and require whole controls when requested", async ({ page }) => {
+  await page.setContent(`
+    <section style="width: 100px; height: 100px; overflow: auto">
+      <button style="margin-top: 75px; height: 50px">Review</button>
+    </section>
+  `);
+  const subject = page.locator("section");
+  const control = page.getByRole("button", { name: "Review" });
+  const clip = { animations: "disabled", clip: { x: 0, y: 0, width: 2, height: 2 } } as const;
+  const fullPage = { animations: "disabled", fullPage: true } as const;
+  await expect(captureViewport(page, subject, [], clip)).rejects.toThrow("uncropped viewport");
+  await expect(captureViewport(page, subject, [], fullPage)).rejects.toThrow("uncropped viewport");
+  const png = await captureViewport(page, subject, [control]);
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+  await expect(captureViewport(page, subject, [], {}, [control])).rejects.toThrow("whole capture detail 1");
+  await control.scrollIntoViewIfNeeded();
+  await expect(captureViewport(page, subject, [], {}, [control])).resolves.toBeTruthy();
+});
+
+test("viewport captures validate the page and preserve the checked subject", async ({ page, context }) => {
+  await page.setContent("<button>Review</button>");
+  const subject = page.getByRole("button", { name: "Review" });
+  const otherPage = await context.newPage();
+  await otherPage.setContent("<button>Different page</button>");
+  const foreign = otherPage.getByRole("button");
+
+  for (const capture of [
+    () => captureViewport(page, foreign),
+    () => captureViewport(page, subject, [foreign]),
+    () => captureViewport(page, subject, [], {}, [foreign]),
+  ]) {
+    await expect(capture()).rejects.toThrow("same page");
+  }
+  const style = { animations: "disabled", style: "button { visibility: hidden }" } as const;
+  const mask = { scale: "css", mask: [subject] } as const;
+  const maskColor = { scale: "css", maskColor: "transparent" } as const;
+  for (const options of [style, { ...mask }, maskColor]) {
+    await expect(captureViewport(page, subject, [], options)).rejects.toThrow("screenshot option");
+  }
+  const png = await captureViewport(page, subject, [subject], { animations: "disabled", scale: "css" }, [subject]);
+  expect(png.subarray(1, 4).toString()).toBe("PNG");
+});
+
+test("viewport captures use the checked locator list and require visible details", async ({ page, context }) => {
+  await page.setContent('<h1>Review</h1><button style="visibility: hidden">Hidden control</button>');
+  const subject = page.getByRole("heading");
+  const hidden = page.locator("button");
+  const foreignPage = await context.newPage();
+  await foreignPage.setContent("<button>Different page</button>");
+  const foreign = foreignPage.getByRole("button");
+
+  await expect(captureViewport(page, subject, [hidden])).rejects.toThrow("capture detail 1");
+  await expect(captureViewport(page, subject, [], {}, [hidden])).rejects.toThrow("whole capture detail 1");
+  const details = [hidden];
+  const pending = captureViewport(page, subject, details);
+  details[0] = foreign;
+  await expect(pending).rejects.toThrow("capture detail 1");
+
+  const whole = [subject];
+  const png = captureViewport(page, subject, [], {}, whole);
+  whole.push(foreign);
+  expect((await png).subarray(1, 4).toString()).toBe("PNG");
+});
