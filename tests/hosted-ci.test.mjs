@@ -4597,8 +4597,8 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.equal(operatorCapture.if, undefined);
   assert.equal(operatorRun.id, "operator-cases");
   assert.equal(operatorRun.env.WASALX_E2E_OPERATOR_FAILURE_DIR, "${{ runner.temp }}/platform-operator-failure");
-  assert.deepEqual(application.needs, ["portal-browser-build", "portal-integration"]);
-  assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || github.event_name == 'workflow_dispatch' && 4 || 12 }}");
+  assert.equal(application.needs, "portal-browser-build");
+  assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || github.event_name == 'workflow_dispatch' && 2 || 12 }}");
   const { locale, suite } = application.strategy.matrix;
   assert.deepEqual(locale, ["en", "ar"]);
   const [{ shard_weights: ownerWeights, timeout_minutes: ownerTimeout }] = suite;

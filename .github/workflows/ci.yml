@@ -787,9 +787,7 @@ jobs:
           tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
 
   application-e2e:
-    # Wait for portal integration to release its runners. The shared guard
-    # still permits application evidence after a portal integration failure.
-    needs: [portal-browser-build, portal-integration]
+    needs: portal-browser-build
     if: *portal-browser-suite
     name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
     permissions: {actions: read, contents: read}
@@ -798,7 +796,7 @@ jobs:
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || github.event_name == 'workflow_dispatch' && 4 || 12 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 2 || github.event_name == 'workflow_dispatch' && 2 || 12 }}
       matrix:
         suite:
           # Playwright assigns whole test groups using these relative shard sizes.
