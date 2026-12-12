@@ -27,6 +27,15 @@ REVIEWER = 357558349
 HEAD, OLD, BASE = "ab12" * 10, "b" * 40, "a" * 40
 BARE_GO = f"VERDICT: GO {HEAD}"
 GO = f"{BARE_GO}\nFindings: none"
+WRAPPED_LABELS = (
+    "[**VERDICT**](#review):",
+    "<strong>VERDICT:</strong>",
+    "> 2. **[<em>VERDICT</em>][review]**:",
+    '<a title="a > b"><strong>VERDICT</strong></a>&#58;',
+    "\ufeff- [x] [~~VERDICT~~](#section_(review)):",
+    r"[**VERDICT**](#part\)two):",
+    "[**VER**<i>DICT</i>](#review):",
+)
 NUMBER, RUN, GATE = 72, 9001, 77
 PULL = f"{REPO}/pulls/{NUMBER}"
 QUERY = f"event=pull_request&head_sha={HEAD}&per_page=100"
@@ -133,6 +142,13 @@ def previous_review():
     return data
 
 
+def superseded_review(label):
+    data = review_responses()
+    newer = event(f"{label} NO_GO {HEAD}")["comment"]
+    data[COMMENTS].append([{**newer, "id": 9037}])
+    return data
+
+
 class SignedReviewTest(unittest.TestCase):
     def check(self, responses, account=SIGNED[ACCOUNT], server=SERVER):
         def github(*args):
@@ -162,6 +178,12 @@ class SignedReviewTest(unittest.TestCase):
         data[PULL]["base"]["sha"] = OLD
         with self.assertRaisesRegex(ValueError, "review-verdict"):
             self.check(data)
+
+    def test_newer_wrapped_rejection_overrides_a_matching_receipt(self):
+        for label in WRAPPED_LABELS:
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(ValueError, "malformed verdict.*9037"):
+                    self.check(superseded_review(label))
 
     def test_comment_carry_forward_cannot_supply_a_signed_go(self):
         data = previous_review()
@@ -266,6 +288,7 @@ class VerdictRerunTest(unittest.TestCase):
         status=None,
         review_data=None,
         server=SERVER,
+        calls=None,
     ):
         if jobs is None:
             jobs = [job("checks (lint)", "success"), job("ci-gate", "failure", GATE)]
@@ -282,7 +305,8 @@ class VerdictRerunTest(unittest.TestCase):
             RUNS: [{"workflow_runs": page, "total_count": total} for page in run_pages],
             JOBS: [{"jobs": jobs}],
         }
-        calls = []
+        if calls is None:
+            calls = []
 
         def github(*args, parse=True):
             calls.append(args)
@@ -392,6 +416,7 @@ class VerdictRerunTest(unittest.TestCase):
             "[VERDICT](#review):",
             "[VERDICT][review]:",
             "\ufeff1. **VERDICT**:",
+            *WRAPPED_LABELS,
         ):
             for original in (GO, f"VERDICT: NO_GO {HEAD}"):
                 body = original.replace("VERDICT:", label)
@@ -409,6 +434,9 @@ class VerdictRerunTest(unittest.TestCase):
             "The earlier VERDICT: NO_GO was superseded.",
             "A **VERDICT**: label belongs on the first line.",
             "[Verdict](#review) discussion continues here.",
+            "[**Verdict**](#review) discussion continues here.",
+            "<strong>Verdict</strong> discussion: still open.",
+            "<em>Discuss</em> [**VERDICT**](#review): NO_GO",
         ):
             with self.subTest(body=body):
                 pages = [[event()["comment"]], [{**event(body)["comment"], "id": 6}]]
@@ -442,6 +470,17 @@ class VerdictRerunTest(unittest.TestCase):
         gate = job("ci-gate", "failure", GATE)
         gate["steps"][0]["name"] = "Require the checks for this event"
         self.assert_skipped("review step", status=RECEIPT, jobs=[gate])
+
+    def test_signed_recovery_cannot_reuse_a_superseded_receipt(self):
+        for label in WRAPPED_LABELS:
+            with self.subTest(label=label):
+                calls = []
+                with self.assertRaisesRegex(ValueError, "malformed verdict.*9037"):
+                    self.rerun(
+                        status=RECEIPT, review_data=superseded_review(label), calls=calls
+                    )
+                self.assertIn(("--paginate", "--slurp", COMMENTS), calls)
+                self.assertFalse(any("POST" in call for call in calls))
 
     def test_signed_recovery_requires_a_new_decision_on_the_live_head(self):
         data = previous_review()
