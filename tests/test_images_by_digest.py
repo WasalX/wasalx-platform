@@ -135,7 +135,10 @@ class FakeCosign:
     """Process stand-in on a controlled clock: print lines, then exit or hang until the deadline."""
 
     def __init__(self, args, output, *, advance, lines=(), returncode=0, exit_after=0,
-                 quit_exits=False, exit_during_signal=None, exit_during_kill=False, reap_delay=0, exec_delay=0):
+                 quit_exits=False, exit_during_signal=None, exit_during_kill=False, reap_delay=0, exec_delay=0,
+                 bundle=b"synthetic bundle"):
+        if "--bundle" in args and bundle is not None:
+            Path(args[args.index("--bundle") + 1]).write_bytes(bundle)
         self.args, self.output, self.advance = args, output, advance
         self.elapsed = 0
         self.exit_after, self.exit_code = exit_after, returncode
@@ -2104,8 +2107,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                             self.assertEqual(args[args.index("--predicate") + 1], str(path) + ".predicate.json")
                         bundle = Path(args[args.index("--bundle") + 1])
                         bundles[bundle] = material
-                        bundle.write_bytes(material)
-                        return FakeCosign(args, stdout, advance=advance, exit_after=5 if source == action else 0)
+                        return FakeCosign(args, stdout, advance=advance, bundle=material,
+                                          exit_after=5 if source == action else 0)
                     # The original command signs and pushes in the same process.
                 if source == action:
                     uploads.append(material)
@@ -2137,6 +2140,57 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 sleep.assert_called_once_with(2)
                 verify.assert_called_once_with(reference, retry_missing_bundle=True)
                 self.assertEqual(json.loads(path.read_text())["status"], "published")
+                self.assertLessEqual(now - 100, 60)
+
+    def test_bundle_creation_and_upload_share_one_retry_and_deadline(self):
+        reference = "example.test/image@sha256:" + "1" * 64
+        transient = {"returncode": 1, "lines": ["unexpected HTTP status: 503\n"]}
+        denied = {"returncode": 1, "lines": ["denied: unexpected HTTP status: 503\n"]}
+        for case, signing, attaching, failure, delays in (
+            ("sign retries then attach fails", [transient, {}], [transient], subprocess.CalledProcessError, [2]),
+            ("attach 503", [{}], [transient, {}], None, [2]),
+            ("attach denied", [{}], [denied], subprocess.CalledProcessError, []),
+            ("attach exhausted", [{}], [transient, transient], subprocess.CalledProcessError, [2]),
+            ("sign exits on deadline", [{"exit_after": 28}], [{}], None, [2]),
+            ("attach exec exceeds remainder", [{"exit_after": 27}],
+             [{"exec_delay": 1.1, "exit_after": None}, {}], None, [2]),
+            ("empty bundle", [{"bundle": b""}], [], RuntimeError, []),
+            ("missing output after partial write", [transient, {"bundle": None}], [], FileNotFoundError, [2]),
+        ):
+            now = 100
+            calls = []
+
+            def advance(seconds):
+                nonlocal now
+                now += seconds
+
+            def start(args, stdout, stderr):
+                calls.append(args[1])
+                if args[1] == "sign":
+                    self.assertFalse(bundle.exists(), "a partial bundle must never be reused")
+                    options = signing[calls.count("sign") - 1]
+                else:
+                    self.assertEqual(args, ("cosign", "attach", "attestation", "--attestation", str(bundle), reference))
+                    options = attaching[calls.count("attach") - 1]
+                return FakeCosign(args, stdout, advance=advance, **options)
+
+            with (self.subTest(case=case), tempfile.TemporaryDirectory() as directory, mock_cosign_start(start),
+                  patch("time.monotonic", side_effect=lambda: now), patch("time.sleep", side_effect=advance) as sleep,
+                  redirect_stderr(io.StringIO()) as logs):
+                bundle = Path(directory) / "sign.sigstore.json"
+
+                def publish_bundle():
+                    images.registry_output("cosign", "sign", "--yes", "--upload=false", reference,
+                                           cosign_bundle=bundle, timeout=28, budget=60, delays=(2,), stack_dump_grace=1)
+
+                if failure:
+                    with self.assertRaises(failure):
+                        publish_bundle()
+                else:
+                    publish_bundle()
+                self.assertEqual(calls, ["sign"] * len(signing) + ["attach"] * len(attaching))
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
+                self.assertEqual(logs.getvalue().count("Cosign retry started."), len(delays))
                 self.assertLessEqual(now - 100, 60)
 
     def test_publication_recovers_from_signing_timeout_or_actions_oidc_5xx(self):
@@ -2182,6 +2236,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                             behaviour = {"returncode": 1, "lines": [
                                 "error during command execution: retrieving ID token: identity token request to provider "
                                 f'github-actions failed with status {status}: "fixture response body"\n']}
+                elif args[1] == "attach":
+                    self.assertEqual(args[:3], ("cosign", "attach", "attestation"))
                 else:
                     self.assertEqual(args[:2], ("cosign", "sign" if action == "attest" else "attest"))
                 processes.append(FakeCosign(args, stdout, advance=advance, **behaviour))
@@ -2618,23 +2674,21 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                    "sourceArchiveDigest": "", "addonSource": None, "dockerfileDigest": ""}
         keys = "Generating ephemeral keys...\n"
         signing = "Signing artifact...\n"
-        pushing = f"Pushing signature to: ghcr.io/wasalx/control-api@{digest}\n"
+        attaching = "Using payload from: synthetic.sigstore.json\n"
         before = 'before "Signing artifact" (Sigstore TUF setup, registry read, identity token or key setup)'
-        sigstore = 'after "Signing artifact" (Fulcio, TSA or Rekor)'
-        registry = 'after "Pushing signature to:" (registry write)'
-        attest_write = "after Signing artifact (Sigstore or registry write; attest prints no push marker)"
-        # Cosign v3.1.4 attest has no push marker. See publish job 147434827356.
-        progress = {"sign": [keys, signing, pushing], "attest": [keys, signing]}
+        sigstore = 'after "Signing artifact" (Fulcio, TSA, Rekor or local bundle output)'
+        registry = "attaching signed bundle (registry write)"
+        progress = {"sign": [keys, signing], "attest": [keys, signing], "attach": [attaching]}
         cases = (
             ("sign", [], before, False, None),
             ("sign", [keys], before, False, None),
             ("sign", [keys, signing], sigstore, False, None),
-            ("sign", progress["sign"], registry, False, None),
+            ("attach", progress["attach"], registry, False, None),
             ("attest", [], before, True, None),
             ("attest", [keys], before, True, None),
-            ("attest", progress["attest"], attest_write, True, None),
+            ("attest", progress["attest"], sigstore, True, None),
             ("attest", progress["attest"], None, True, 27.2),
-            ("sign", progress["sign"], None, True, 28),
+            ("attach", progress["attach"], None, True, 28),
         )
         exited = [("wait", 28), ("signal", signal.SIGQUIT, 28), ("wait", 1)]
         for action, lines, phase, quit_exits, exit_after in cases:
@@ -2681,12 +2735,16 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                         self.fail(f"Cosign exited successfully at {exit_after:g} s but timed out: {error}")
                     verify.assert_called_once()
                     self.assertEqual(json.loads(path.read_text())["status"], "published")
-                    self.assertEqual([process.args[1] for process in processes], ["sign", "attest"])
-                    self.assertEqual([process.events for process in processes], [[("wait", 28)]] * 2)
+                    self.assertEqual([process.args[1] for process in processes], ["sign", "attach", "attest", "attach"])
+                    waits = [28, 28, 28, 28 - exit_after if action == "attest" else 28]
+                    for process, wait in zip(processes, waits, strict=True):
+                        self.assertEqual(len(process.events), 1)
+                        self.assertEqual(process.events[0][0], "wait")
+                        self.assertAlmostEqual(process.events[0][1], wait)
                     self.assertNotIn("Cosign deadline phase", log())
                     self.assertNotIn("goroutine 1 [select]:", log())
                     sleep.assert_not_called()
-                    self.assertEqual(now, 100 + exit_after)
+                    self.assertEqual(now, 100 + exit_after * (2 if action == "attach" else 1))
                 else:
                     with self.assertRaises(subprocess.TimeoutExpired) as raised:
                         images.publish(path)

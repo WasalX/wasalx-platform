@@ -62,12 +62,29 @@ failed push attempt and its output. The first read-back after the push also
 retries Docker's missing-manifest error for the exact published digest with the
 same 10 and 20 second backoff, with a 20-second timeout per read.
 The Prometheus publication build has seven minutes for all build attempts and
-backoff. Cosign signing and attestation each have a one-minute command budget
-and a 28-second attempt deadline. A transient failure allows one retry after
-two seconds of backoff when a full attempt and cleanup still fit.
+backoff.
+
+For each digest the publisher creates two temporary Sigstore bundles, one
+with `cosign sign --upload=false` and one with `cosign attest --no-upload`
+for SLSA provenance. Both commands use `--bundle` and keep transparency
+logging enabled. The hosted checks parse the flags with the pinned binary
+using `--help` on publisher, pin or workflow changes. After each successful command, `cosign attach attestation`
+reads the bundle's signed predicate and writes its OCI referrer to the same
+digest. The publisher removes the temporary files on success or failure.
+A registry retry reuses the file without requesting another certificate or
+Rekor entry. A lost registry response can still leave two referrers because
+Cosign timestamps each write. A failure before bundle creation succeeds
+can still require a fresh signing attempt.
+
+Each bundle has one minute for creation and upload combined. They share a
+28-second attempt deadline and one retry after two seconds of backoff.
+Only a transient failure with room for a full attempt and cleanup qualifies.
+If creation takes five seconds, the upload has the remaining 23 seconds,
+including its startup. An upload retry gets a fresh 28 seconds. A retry
+spent creating the bundle leaves no retry for its upload.
 The publisher supervises the child from fork through exec on the same
-deadline. The attempt clock starts when the executable is ready. If startup
-leaves too little time for a full attempt and cleanup, the publisher sends
+deadline. The attempt clock starts when its first executable is ready. If
+startup leaves too little time for a full attempt and cleanup, the publisher sends
 `SIGKILL` and waits to reap the child within the remaining budget. A normal
 exit observed at that cutoff keeps Cosign's status and diagnostic.
 Each attempt streams Cosign's standard output and error with a UTC timestamp
@@ -88,10 +105,9 @@ The `Cosign deadline phase` line uses progress markers to narrow down where
 Cosign stalled. Before either command prints `Signing artifact`, it may be
 fetching or refreshing Sigstore TUF configuration and trust roots, reading
 the registry even for a digest reference, or setting up identity tokens or
-keys. For `sign`, the later phases are Fulcio, TSA or Rekor after that marker,
-and the registry write after `Pushing signature to:`. For `attest`,
-`Signing artifact` can mean a Sigstore call or a registry write because Cosign
-v3.1.4 prints no push marker for that command. The step's measured sample is in the
+keys. After that marker, check Fulcio, TSA, Rekor and local bundle output.
+A stalled `attach` identifies the registry write for either bundle. The
+measured sample before the split is in the
 [CI timing sample](../../.github/ci-timings.json) (`image_publication_signing`).
 The Prometheus build and publish steps also share a deadline starting
 at the first job step. The deadline allows 505 seconds for work and five seconds
