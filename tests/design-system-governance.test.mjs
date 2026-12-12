@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, matchesGlob, posix } from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
 import { parse } from "yaml";
@@ -353,6 +356,106 @@ test("Storybook fails accessibility violations and exposes theme exploration", a
   assert.match(styles, /GeistMono-Variable\.woff2/u);
   assert.match(vite, /defineConfig\(\{\}\)/u);
   assert.doesNotMatch(vite, /plugins\s*:/u);
+});
+
+// #1497: Storybook builds the stories with no Next runtime (the isolated Vite config above), so no module a story reaches
+// may import a Next module. This is why the router-bound boundary helpers live in app/boundary-router.ts.
+const scriptExtensions = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+// Vite resolves a TypeScript-style specifier such as ./x.js to ./x.ts when the importer is TypeScript.
+const typeScriptExtensions = { ".js": [".ts", ".tsx"], ".jsx": [".tsx"], ".mjs": [".mts"], ".cjs": [".cts"] };
+
+// Walks every module Storybook loads under base: the stories matching the globs in .storybook/main.ts and the preview and
+// manager modules. It returns each Next import, and each relative import that resolves to no file, as a problem.
+async function storybookNextImportProblems(base) {
+  const exists = (path) => stat(new URL(path, base)).then((entry) => entry.isFile(), () => false);
+  const main = await readFile(new URL(".storybook/main.ts", base), "utf8");
+  const globs = [...(main.match(/stories:\s*\[([^\]]*)\]/u)?.[1] ?? "").matchAll(/["']([^"']+)["']/gu)].map(([, pattern]) => posix.normalize(posix.join(".storybook", pattern)));
+  assert.ok(globs.length > 0, ".storybook/main.ts lists its stories");
+  const roots = (await readdir(new URL(".storybook/", base))).filter((file) => /^(?:preview|manager)\.[cm]?[jt]sx?$/u.test(file)).map((file) => `.storybook/${file}`);
+  for (const glob of globs) {
+    const segments = glob.split("/");
+    const directory = segments.slice(0, segments.findIndex((segment) => /[*?[\]{}()!+@]/u.test(segment))).join("/");
+    for (const file of await readdir(new URL(`${directory}/`, base), { recursive: true })) {
+      const path = `${directory}/${file.replaceAll("\\", "/")}`;
+      if (matchesGlob(path, glob)) roots.push(path);
+    }
+  }
+  const problems = [];
+  const seen = new Set();
+  const queue = [...roots];
+  while (queue.length) {
+    const path = queue.shift();
+    if (seen.has(path)) continue;
+    seen.add(path);
+    for (const { fileName } of ts.preProcessFile(await readFile(new URL(path, base), "utf8"), true, true).importedFiles) {
+      if (/^next(?:\/|$)/u.test(fileName)) problems.push(`${path} imports ${fileName}, which Storybook cannot resolve`);
+      if (!fileName.startsWith(".")) continue;
+      const target = posix.normalize(posix.join(posix.dirname(path), fileName.replace(/[?#].*$/u, "")));
+      const extension = posix.extname(target);
+      const candidates = scriptExtensions.includes(extension)
+        ? [target, ...(typeScriptExtensions[extension] ?? []).map((typeScript) => target.slice(0, -extension.length) + typeScript)]
+        : [...scriptExtensions.map((script) => target + script), ...scriptExtensions.map((script) => `${target}/index${script}`)];
+      let resolved;
+      for (const candidate of candidates) {
+        if (await exists(candidate)) {
+          resolved = candidate;
+          break;
+        }
+      }
+      if (resolved) queue.push(resolved);
+      // A non-script asset such as a stylesheet is not walked, but it must exist too.
+      else if (scriptExtensions.includes(extension) || !extension || !(await exists(target))) problems.push(`${path} imports ${fileName}, which resolves to no file`);
+    }
+  }
+  return { roots, seen, problems };
+}
+
+test("no module a story reaches imports a Next module", async () => {
+  const { roots, seen, problems } = await storybookNextImportProblems(root);
+  assert.deepEqual(problems, []);
+  assert.ok(roots.includes(".storybook/preview.tsx"), "the walk starts from the preview, which Storybook loads with every story");
+  assert.ok(seen.has("app/platform/PlatformConsole.tsx") && seen.has("app/boundary-preferences.ts"), "the walk follows relative imports");
+});
+
+test("the story-import check finds every module Storybook loads and resolves imports as Vite does", async (t) => {
+  const storybook = {
+    ".storybook/main.ts": 'export default { stories: ["../app/design-system/**/*.stories.@(ts|tsx)"] };\n',
+    ".storybook/preview.tsx": 'import "../app/design-system/tokens.css";\nexport default {};\n',
+    "app/design-system/tokens.css": "",
+  };
+  const check = async (files) => {
+    const directory = await mkdtemp(join(tmpdir(), "wasalx-story-imports-"));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    for (const [path, text] of Object.entries({ ...storybook, ...files })) {
+      await mkdir(dirname(join(directory, path)), { recursive: true });
+      await writeFile(join(directory, path), text);
+    }
+    return (await storybookNextImportProblems(pathToFileURL(`${directory}/`))).problems;
+  };
+  assert.deepEqual(await check({ "app/design-system/Probe.stories.tsx": 'export * from "../probe.ts";\n', "app/probe.ts": "export const probe = 1;\n" }), [], "a clean tree passes");
+  assert.deepEqual(
+    await check({ "app/design-system/nested/Probe.stories.tsx": 'import Link from "next/link";\nexport default { component: Link };\n' }),
+    ["app/design-system/nested/Probe.stories.tsx imports next/link, which Storybook cannot resolve"],
+    "a story in a subfolder",
+  );
+  assert.deepEqual(
+    await check({ "app/design-system/Probe.stories.tsx": 'export * from "../probe.js";\n', "app/probe.ts": 'export { default as Link } from "next/link";\n' }),
+    ["app/probe.ts imports next/link, which Storybook cannot resolve"],
+    "a .js specifier for a .ts module",
+  );
+  assert.deepEqual(
+    await check({ ".storybook/preview.tsx": 'import { usePathname } from "next/navigation";\nexport default { usePathname };\n' }),
+    [".storybook/preview.tsx imports next/navigation, which Storybook cannot resolve"],
+    "the preview",
+  );
+  assert.deepEqual(
+    await check({ "app/design-system/Probe.stories.tsx": 'export * from "../missing.js";\nimport "./missing.css";\n' }),
+    [
+      "app/design-system/Probe.stories.tsx imports ../missing.js, which resolves to no file",
+      "app/design-system/Probe.stories.tsx imports ./missing.css, which resolves to no file",
+    ],
+    "an unresolved relative import fails instead of being skipped",
+  );
 });
 
 test("stories cover every governed interaction and operational state", async () => {
@@ -834,8 +937,58 @@ test("mobile form grids avoid RTL overflow, disclosures share focus rings, switc
   assert.match(globals, /\.toast-dismiss\{min-inline-size:24px;min-block-size:24px;/u);
   assert.match(globals, /\.breadcrumb\s*\{min-inline-size:24px;\s*min-block-size:24px[;}]/u);
   assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}/u);
+  // #1488: every button and disclosure, not a list of classes, is at least 44 px wide on coarse pointers.
+  assert.match(globals, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),[^}]*,summary\)\{min-block-size:44px\}:is\(button:not\(\.switch\),summary,[^}]*\)\{min-inline-size:44px\}/u);
+  assert.match(globals, /@media\(min-width:761px\) and \(max-width:1000px\) and \(any-pointer:coarse\)\{\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin\{position:relative;min-inline-size:0\}\.app-shell\[data-sidebar-pinned="false"\] \.sidebar-pin::after\{content:"";position:absolute;inset:50% auto auto 50%;width:44px;height:44px;translate:-50% -50%\}\}/u, "the 28 px rail pin keeps a centred 44 x 44 hit area on coarse pointers");
   assert.match(globals, /@media\(any-pointer:coarse\)\s*\{\.breadcrumb\s*\{min-inline-size:\s*44px\}\}/u);
   assert.match(platformConsole, /\.dialog header>button,\.drawer header>button\s*\{min-inline-size:\s*24px;\s*min-block-size:\s*24px;\s*flex:\s*0 0 auto[;}]/u);
+});
+
+// #1497: a link styled as a button gets the same target as a button. It lays out as a box, so its minimum sizes apply in a
+// block flow, and plain `.button` is in the coarse-pointer 44 px height list alongside `button`.
+test("link buttons lay out as boxes and keep the coarse-pointer 44 px height", async () => {
+  const [globals, primitives] = await Promise.all([read("app/globals.css"), read("app/design-system/primitives.css")]);
+  const coarseHeight = globals.match(/@media\(any-pointer:coarse\)\{:is\((button:not\(\.switch\),[^{]*)\)\{min-block-size:44px\}/u);
+  assert.ok(coarseHeight, "globals.css keeps the shared coarse-pointer 44 px height rule");
+  assert.match(coarseHeight[1], /(?:^|,)\.button(?:,|$)/u, "plain .button, not only .button.small, gets the 44 px touch height");
+  assert.match(globals, /:where\(a\.button\)\{display:inline-flex;align-items:center;justify-content:center\}/u);
+  assert.match(primitives, /\.wx-button\s*\{\s*display:\s*inline-flex;/u);
+  assert.match(primitives, /@media \(any-pointer: coarse\)\s*\{\s*\.wx-button\s*\{\s*min-block-size:\s*44px;\s*\}\s*\}/u);
+});
+
+// #1497: pages outside the app shells follow the stored or system theme through BoundaryThemeScope. Only public pages
+// (invitations and the privacy deletion status) keep a fixed light theme.
+test("no page outside the public site hard-codes its theme", async () => {
+  const publicLightPages = new Set(["app/invitations/InvitationShell.tsx", "app/privacy/meta-deletion/MetaDeletionStatus.tsx"]);
+  const sources = (await readdir(new URL("app/", root), { recursive: true }))
+    .filter((path) => /\.tsx$/u.test(path) && !/\.stories\.tsx$/u.test(path))
+    .map((path) => `app/${path.replaceAll("\\", "/")}`);
+  const fixed = [];
+  for (const path of sources) {
+    const source = await readFile(new URL(path, root), "utf8");
+    for (const match of source.matchAll(/className=\{?["`][^"`]*\btheme-(?:dark|light)\b[^"`]*["`]/gu)) fixed.push(`${path}: ${match[0]}`);
+  }
+  assert.deepEqual(fixed.filter((entry) => !publicLightPages.has(entry.split(":")[0])), []);
+  assert.equal(fixed.length, publicLightPages.size, "each public light page keeps its one fixed theme");
+
+  const [accessDenied, application, notFound] = await Promise.all(["app/app/page.tsx", "app/WasalXApp.tsx", "app/not-found.tsx"].map((path) => readFile(new URL(path, root), "utf8")));
+  // The access-denied and role-unavailable pages share the session-expired page's markup, whose sign-in link the
+  // application journeys measure on a touch phone (tests/e2e/slice-three-access.fixture.ts).
+  for (const [name, source] of [["access denied", accessDenied], ["role unavailable", application]]) {
+    assert.match(source, /<BoundaryThemeScope className="portal-session-expired" lang=\{locale\} dir=\{[^}]+\}>\s*<section role="alert"[^>]*>[\s\S]*?<a className="button primary" href="\/auth\/login\?prompt=login&return_to=\/app">/u, name);
+  }
+  assert.match(application, /<main className=\{`portal-session-expired theme-\$\{theme\}`\}[^>]*>\s*<section[^>]*>[\s\S]*?<a className="button primary" href=/u);
+  assert.match(notFound, /<BoundaryThemeScope\s+className=\{`wx-design-system \$\{styles\.page\}`\}\s*>/u);
+
+  // The server and the client take the scope's surface from the same request path, so its first paint is the theme that
+  // hydration keeps; no caller can name a surface that differs from its route. The public surface stays light, like the public site.
+  const boundary = await readFile(new URL("app/boundary-router.ts", root), "utf8");
+  assert.match(boundary, /useBoundaryPreferences\(\s*recoverySurface\(usePathname\(\)\),?\s*\)/u);
+  assert.match(boundary, /className: `theme-\$\{surface === "public" \? "light" : theme\} \$\{className\}`/u);
+  for (const path of sources) {
+    const source = await readFile(new URL(path, root), "utf8");
+    assert.doesNotMatch(source, /<BoundaryThemeScope\b[^>]*\bsurface=/u, `${path}: BoundaryThemeScope takes its surface from the path`);
+  }
 });
 
 test("active tabs, navigation items and selected controls remain distinguishable with distinct focus rings in forced colors (issue 214)", async () => {
@@ -1091,6 +1244,10 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
   const tablesRule = (await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Tables:**")) ?? "";
   assert.match(tablesRule, /status, primary value \(such as an amount\) or row actions would scroll off screen stacks each row/u, "a primary value such as an amount stacks like a status or row action");
   const cssRules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.split(",").map((part) => part.trim()), body }));
+  // Cells of different heights start at the top of their card row, so labels on one row line up (issue 1458).
+  const cardRows = cssRules(await read("app/globals.css")).filter((rule) => rule.selectors.includes(".stacked-table tbody tr") && /display:grid/u.test(rule.body));
+  assert.equal(cardRows.length, 1, "app/globals.css has one .stacked-table phone card rule");
+  assert.match(cardRows[0].body, /(?:^|;)align-items:start(?:;|$)/u, "stacked-table cards align their cells to the top of each row");
   // Each listed table: its component, the class on its <table> and the stylesheet that places its cells on the card.
   for (const [file, name, sheet] of [
     ["app/tenant-ui.tsx", "delivery-table", "app/globals.css"],
@@ -1102,6 +1259,9 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
     ["app/MetaCostUsage.tsx", "usageTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "statementTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "adjustmentTable", "app/MetaCostUsage.module.css"],
+    ["app/TenantSettings.tsx", "privacy-holds-table", "app/globals.css"],
+    ["app/TenantSettings.tsx", "privacy-requests-table", "app/globals.css"],
+    ["app/Deliveries.tsx", "review-table", "app/globals.css"],
   ]) {
     const className = sheet.endsWith(".module.css") ? `\${styles.${name}}` : name;
     const tables = [...(await read(file)).matchAll(/<table\b[^>]*>/gu)].map(([tag]) => tag).filter((tag) => tag.includes(className));
@@ -1109,5 +1269,71 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
     assert.match(tables[0], /className=[{"`][^>]*\bstacked-table\b/u, `${file}: the ${name} table keeps .stacked-table`);
     assert.ok(tablesRule.includes(`\`.${name}\``), `DESIGN.md Tables lists .${name}`);
     assert.ok(cssRules(await read(sheet)).some((rule) => rule.selectors.includes(`.${name} tbody tr`) && /grid-template-areas:/u.test(rule.body)), `${sheet} places the ${name} cells on the phone card`);
+  }
+});
+
+test("every native date or time field in app/ shows its value once in the page locale (#1445)", async () => {
+  const { formatNativeDateValue } = await import("../lib/i18n/format.ts");
+  const { languageTag } = await import("../lib/i18n/locales.ts");
+  // The value is the wall clock the operator chose, whatever the runtime's zone: format it in UTC, never shifted.
+  for (const locale of ["en", "ar"]) {
+    const intl = (options, instant) => new Intl.DateTimeFormat(languageTag(locale), { ...options, timeZone: "UTC" }).format(instant);
+    assert.equal(formatNativeDateValue("2026-11-01T23:30", "datetime-local", locale), intl({ dateStyle: "medium", timeStyle: "short" }, Date.UTC(2026, 10, 1, 23, 30)));
+    assert.equal(formatNativeDateValue("2026-11-01T23:30:15", "datetime-local", locale), intl({ dateStyle: "medium", timeStyle: "short" }, Date.UTC(2026, 10, 1, 23, 30)));
+    assert.equal(formatNativeDateValue("2026-12-31", "date", locale), intl({ dateStyle: "medium" }, Date.UTC(2026, 11, 31)));
+    assert.equal(formatNativeDateValue("07:05", "time", locale), intl({ timeStyle: "short" }, Date.UTC(1970, 0, 1, 7, 5)));
+    // An empty or incomplete field has no line rather than a placeholder date.
+    for (const [value, type] of [["", "date"], ["", "datetime-local"], ["", "time"], ["2026-13-01", "date"], ["2026-11-01T", "datetime-local"]]) {
+      assert.equal(formatNativeDateValue(value, type, locale), "", `${type} ${JSON.stringify(value)} shows no line`);
+    }
+  }
+  assert.match(formatNativeDateValue("2026-12-31", "date", "ar"), /^[^0-9]*٣١[^0-9]*٢٠٢٦[^0-9]*$/u, "Arabic shows Arabic digits");
+  assert.match(formatNativeDateValue("2026-12-31", "date", "en"), /31.*2026/u);
+
+  // The shared field renders the line after its label, so it describes the field without joining its name.
+  const shared = await read("app/tenant-ui.tsx");
+  const component = shared.slice(shared.indexOf("export function NativeDateField("), shared.indexOf("export function WideTable("));
+  assert.match(component, /formatNativeDateValue\(value \?\? own, props\.type, locale\)/u, "NativeDateField formats the field's current value");
+  // #1480: the field's help text sits outside the label too, so the name is the label alone; the description reads the
+  // help first, then the value line.
+  assert.match(component, /const described = \[help \? `\$\{id\}-help` : "", shown \? `\$\{id\}-value` : ""\]\.filter\(Boolean\)\.join\(" "\);/u,
+    "the description lists the help, then the value line");
+  assert.match(component, /<label>\{label\}<input \{\.\.\.props\}.*? aria-describedby=\{described \|\| undefined\}.*?\/><\/label>\s*\{help \? <small id=\{`\$\{id\}-help`\} className="native-date-help">\{help\}<\/small> : null\}\s*\{shown \? <small id=\{`\$\{id\}-value`\} className="native-date-value">\{shown\}<\/small> : null\}/u,
+    "the help and value line follow the label, outside it, and are the input's description");
+  assert.doesNotMatch(component, /\{children\}/u, "the label holds nothing but the label text and the input");
+  const globals = await read("app/globals.css");
+  assert.match(globals, /^\.native-date-field\{display:flex;min-width:0;flex-direction:column;gap:var\(--wx-space-1\)\}$/mu, "the wrapper stacks the label and its value line");
+  assert.match(globals, /^\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-1\);/mu, "the value line is muted 12 px help text");
+  assert.match(globals, /^\.native-date-help\{color:var\(--wx-color-text-subtle\);font-size:var\(--wx-font-size-1\);/mu, "the help text is subtle 12 px text");
+  assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it.*`help`.*its error, then its help text, then the value line.*help text first, then the line/u, "DESIGN.md Inputs states the rule");
+
+  // No raw native date or time <input> anywhere in app/: each one goes through NativeDateField.
+  const nativeTypes = new Set(["date", "datetime-local", "time"]);
+  const violations = [];
+  const users = new Set();
+  const files = (await readdir(new URL("app/", root), { recursive: true })).filter((path) => path.endsWith(".tsx"));
+  assert.ok(files.length > 50, "scans every app/ component");
+  for (const path of files) {
+    const source = await readFile(new URL(`app/${path}`, root), "utf8");
+    const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const visit = (node) => {
+      if ((ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node))) {
+        const tag = node.tagName.getText(file);
+        const type = node.attributes.properties.find((attribute) => ts.isJsxAttribute(attribute) && attribute.name.getText(file) === "type");
+        const literals = [];
+        const collect = (child) => { if (ts.isStringLiteralLike(child)) literals.push(child.text); ts.forEachChild(child, collect); };
+        if (type?.initializer) collect(type.initializer);
+        if (tag === "NativeDateField") users.add(`app/${path}`);
+        else if (tag === "input" && literals.some((literal) => nativeTypes.has(literal))) {
+          violations.push(`app/${path}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1}`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  assert.deepEqual(violations, [], "a native date or time field uses NativeDateField so its value shows in the page locale");
+  for (const site of ["app/MetaCostUsage.tsx", "app/Audit.tsx", "app/TenantSettings.tsx", "app/platform/PlatformConsole.tsx"]) {
+    assert.ok(users.has(site), `${site} uses NativeDateField`);
   }
 });

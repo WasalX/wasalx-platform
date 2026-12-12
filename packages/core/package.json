@@ -207,6 +207,10 @@
     "./meta-billing-policy-contract": {
       "types": "./dist/meta-billing-policy-contract.d.ts",
       "default": "./dist/meta-billing-policy-contract.js"
+    },
+    "./operator-field-rules": {
+      "types": "./dist/operator-field-rules.d.ts",
+      "default": "./dist/operator-field-rules.js"
     }
   },
   "files": [

@@ -42,10 +42,6 @@ const fullSuiteJobs = [
 ];
 const qualificationJobs = ["clamav-runtime", "codeql", "code-scanning-gate"];
 const gateJobs = [...requiredPrJobs, ...selectedPrJobs, ...prOnlySelectedJobs, ...fullSuiteJobs, ...qualificationJobs, "publish"];
-const verdictRerunQueue = {
-  group: "wasalx-rerun-ci-gate-pr-${{ needs.authorize.outputs.number }}",
-  queue: "max",
-};
 const applicationCapturePart = "${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}";
 const commands = text => text.split(/\n|&&|;/u).map(line => line.trim()).filter(line => line && !line.startsWith("#"));
 const words = text => Array.from(text.matchAll(/"([^"]*)"|'([^']*)'|([^\s"'()]+)/gu),
@@ -95,11 +91,6 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       if (job.uses) assert.equal(job["runs-on"], undefined, name);
       else assert(job["runs-on"], name + " must run on a runner or call a reusable workflow");
       if (locks.has(name)) continue;
-      if (name === "verdict-rerun.yml:rerun-ci-gate") {
-        assert.deepEqual(job.concurrency, verdictRerunQueue, name);
-        assert.equal(job.strategy, undefined, name);
-        continue;
-      }
       if (fullSuiteQueues.has(name)) {
         const suffix = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
         const group = "${{ format('non-pr-" + fullSuiteQueues.get(name) + "-" + suffix + ") }}";
@@ -224,11 +215,6 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     }
     if (file === "mirror-images.yml") {
       assert.deepEqual(concurrency, { group: "wasalx-mirror-images", queue: "max" }, file);
-      continue;
-    }
-    if (file === "verdict-rerun.yml") {
-      assert.deepEqual(on, { status: null, workflow_run: { workflows: ["ci"], types: ["completed"] } });
-      assert.equal(concurrency, undefined, "every verdict event reaches authorization");
       continue;
     }
     const workflow = file.replace(/\.ya?ml$/u, "");
@@ -453,7 +439,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
-    assert.equal(new Set(adminCaptures).size, 46, `Missing ${locale} administrator captures`);
+    assert.equal(new Set(adminCaptures).size, 50, `Missing ${locale} administrator captures`);
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-light-${locale}.png`));
     assert(adminCaptures.includes(`output/playwright/journey-captures/tenant-quick-jump-desktop-dark-${locale}.png`));
     assert(!adminCaptures.some(path => path.includes("tenant-quick-jump-mobile-390-")));
@@ -2770,7 +2756,7 @@ test("Successful owner, administrator and platform fixture shards retain every n
     const allPaths = journeyCapturePaths(locale);
     assert.deepEqual(viewports.flatMap(viewport => journeyCapturePaths(locale, viewport)).sort(), allPaths.sort());
     assert.equal(new Set(allPaths).size, allPaths.length);
-    const platformPaths = ["platform-console", "platform-stale-write"].flatMap(screen =>
+    const platformPaths = ["platform-console", "platform-stale-write", "platform-meta-routing"].flatMap(screen =>
       viewports.flatMap(viewport => ["light", "dark"].map(theme =>
         `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
       )),
@@ -2935,32 +2921,21 @@ test("a thrown readiness probe fails without being retried", { timeout: 2_000 },
   assert.equal(probes, 1);
 });
 
-test("a reviewer App success or CI completion can reconcile the matching gate", async () => {
+test("a reviewer GO re-runs ci-gate from the default branch with job-scoped write access", async () => {
   const workflow = parse(await read(".github/workflows/verdict-rerun.yml"));
-  assert.deepEqual(workflow.on, { status: null, workflow_run: { workflows: ["ci"], types: ["completed"] } });
-  assert.deepEqual(workflow.permissions, {});
-  assert.deepEqual(workflow.env, { REVIEW_VERDICT_APP_ACCOUNT_ID: "${{ vars.REVIEW_VERDICT_APP_ACCOUNT_ID }}" });
-  assert.deepEqual(Object.keys(workflow.jobs), ["authorize", "rerun-ci-gate"]);
-  const authorize = workflow.jobs.authorize;
-  assert.match(authorize.if, /github\.event\.sender\.id == vars\.REVIEW_VERDICT_APP_ACCOUNT_ID/u);
-  assert.match(authorize.if, /github\.event\.state == 'success'/u);
-  assert.deepEqual(authorize.permissions, { contents: "read" });
-  assert.equal(authorize.outputs.number, "${{ steps.authorize.outputs.number }}");
-  assert(authorize.steps.some(step => step.run?.includes("verdict-rerun.py authorize")));
+  assert.deepEqual(workflow.on, { issue_comment: { types: ["created"] } });
+  assert.deepEqual(workflow.permissions, { contents: "read" });
+  assert.deepEqual(Object.keys(workflow.jobs), ["rerun-ci-gate"]);
   const job = workflow.jobs["rerun-ci-gate"];
-  assert.equal(job.needs, "authorize");
-  assert.equal(job.if, "needs.authorize.outputs.number != ''");
-  assert.deepEqual(job.concurrency, verdictRerunQueue);
-  assert.deepEqual(job.permissions, { actions: "write", contents: "read", "pull-requests": "read", statuses: "read" });
+  assert.equal(job.if, "github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')");
+  assert.deepEqual(job.permissions, { actions: "write", contents: "read", "pull-requests": "read" });
   const [checkout, rerun, ...rest] = job.steps;
   assert.deepEqual(rest, []);
-  assert.deepEqual(authorize.steps[0], checkout);
   assert.match(checkout.uses, /^actions\/checkout@[0-9a-f]{40}$/u);
-  // Both events pin the default-branch commit, independent of PR code.
+  // No ref: a comment event checks out the default branch, never PR code.
   assert.deepEqual(checkout.with, {
-    ref: "${{ github.sha }}",
     "persist-credentials": false,
-    "sparse-checkout": ".github/critical-review.py\n.github/verdict-rerun.py\n",
+    "sparse-checkout": ".github/critical-paths.json\n.github/critical-review.py\n.github/verdict-rerun.py\n",
     "sparse-checkout-cone-mode": false,
   });
   assert.deepEqual(rerun.env, { GH_TOKEN: "${{ github.token }}" });
@@ -2974,13 +2949,12 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
   const step = gate.steps.find(row => row.name === "Require the critical-path review verdict");
-  assert.deepEqual(gate.permissions, { contents: "read", "pull-requests": "read", statuses: "read" });
+  assert.deepEqual(gate.permissions, { contents: "read", "pull-requests": "read" });
   assert.equal(step.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
   assert.equal(step.env.GH_TOKEN, "${{ github.token }}");
   assert.equal(step.env.REVIEW_BASE, "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}");
-  assert.equal(step.env.REVIEW_VERDICT_APP_ACCOUNT_ID, "${{ vars.REVIEW_VERDICT_APP_ACCOUNT_ID }}");
   assert.equal(step["continue-on-error"], undefined);
-  assert.equal(step.run.match(/timeout --kill-after=1s 20s gh api/gu)?.length, 3);
+  assert.equal(step.run.match(/timeout --kill-after=1s 20s gh api/gu)?.length, 2);
 
   const directory = await mkdtemp(join(tmpdir(), "wasalx-critical-review-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -3011,8 +2985,8 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
 
   await writeFile(join(directory, "sleep"), '#!/usr/bin/env bash\n[[ "$*" == 1 ]]\n', { mode: 0o755 });
 
-  const [base, head, reviewed, candidate, headTree, reviewedTree, blob, queuedCandidate] =
-    Array.from("abcdef01", char => char.repeat(40));
+  const [base, head, reviewed, candidate, headTree, reviewedTree, blob, otherBlob, queuedCandidate] =
+    Array.from("abcdef012", char => char.repeat(40));
   const repo = "example/fixture";
   const origin = "repos/" + repo;
   const policyPath = ".github/critical-paths.json";
@@ -3021,57 +2995,49 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const candidateDirectory = origin + "/contents/.github?ref=" + candidate;
   const policy = JSON.parse(await read(policyPath));
   const script = await read(".github/critical-review.py");
+  const [reviewer] = policy.reviewerAccountIds;
+  assert.equal(reviewer, 357558349);
+
   const filename = "services/control-api/src/webhook-ingress.controller.ts";
   const changed = { filename, status: "modified" };
   const docs = { filename: "README.md", status: "modified" };
-  const time = "2026-01-01T00:00:00Z";
-  const go = { id: 1, user: { id: 357558349 }, body: "VERDICT: GO " + head + "\nFindings: none", created_at: time, updated_at: time };
-  const app = 12345;
-  const server = "https://example.com";
-  const reviewStatus = (number, decision = "GO", id = 1, sha = head, reviewedBase = base) => ({
-    id, context: "review-verdict", creator: { id: app, type: "Bot" },
-    state: ["GO", "NOT_REQUIRED"].includes(decision) ? "success" : "failure",
-    description: "PR #" + number + ": " + ({
-      GO: "GO (Findings: none)", NOT_REQUIRED: "review not required",
-    }[decision] ?? decision) + " " + sha + " " + reviewedBase + " 0123456789abcdef",
-    target_url: server + "/" + repo + "/pull/" + number,
-  });
+  const verdict = (body, id = reviewer) => ({ id: 1, user: { id }, body });
+  const bareGo = verdict("VERDICT: GO " + head);
+  const go = verdict(bareGo.body + "\nFindings: none");
+  const priorGo = verdict("VERDICT: GO " + reviewed + "\nFindings: none");
+  const noGo = verdict("VERDICT: NO_GO " + reviewed);
+  const file = (sha, mode = "100644") => ({ path: filename, type: "blob", mode, sha });
+  const tree = (sha, entries) => ({ sha, tree: entries, truncated: false });
   const queuedCommit = (sha, treeSha, parent = base) => ({ sha, tree: { sha: treeSha }, parents: [{ sha: parent }] });
   const candidateEndpoint = origin + "/git/commits/" + candidate;
-  const directCandidate = "9".repeat(40);
-  const directCommit = sha => ({ sha, tree: { sha: reviewedTree }, parents: [{ sha: base }, { sha: head }] });
 
   const run = async ({
-    files = [changed], comments, noncritical = false, sourceStatuses,
+    files = [changed], comments = [[go]], current = [file(blob)], earlier = current,
     queue = false, badRef = false, staleEntry = false, failure, override = {}, expected,
-    eventBase = base, liveBase = base, liveBranch = "main", liveHead = head, body = "",
-    retryEndpoint = "", retryMode = "once", statuses, headRepository = repo, reviewerAccount = String(app),
+    liveBase = base, liveBranch = "main", liveHead = head, body = "",
+    retryEndpoint = "", retryMode = "once",
   }) => {
     const number = queue ? 205 : 104;
     const ref = queue
       ? "refs/heads/gh-readonly-queue/main/" + (badRef ? "group-" : "pr-") + number + "-" + head
       : "refs/pull/" + number + "/merge";
-    const pr = {
-      number, state: "open", changed_files: files.length, body, mergeable: true,
-      merge_commit_sha: queue ? directCandidate : candidate,
-      head: { sha: head, ref: "fixture", repo: { full_name: headRepository } },
-      base: { sha: eventBase, ref: "main", repo: { full_name: repo, default_branch: "main" } },
-    };
+    const pr = { number, state: "open", head: { sha: head }, base: { sha: base, ref: "main" }, changed_files: files.length, body };
     const group = { base_ref: "refs/heads/main", base_sha: base, head_sha: candidate, head_ref: ref };
     const pull = origin + "/pulls/" + number;
-    const statusEndpoint = origin + "/commits/" + candidate + "/statuses?per_page=100";
+    const commentsEndpoint = origin + "/issues/" + number + "/comments?per_page=100";
     const responses = {
       [baseDirectory]: installed,
       [origin + "/contents/" + policyPath + "?ref=" + base]: policy,
       [origin + "/contents/.github/critical-review.py?ref=" + base]: script,
-      [pull]: { ...pr, head: { ...pr.head, sha: liveHead }, base: { ...pr.base, sha: liveBase, ref: liveBranch } },
+      [pull]: { ...pr, head: { sha: liveHead }, base: { sha: liveBase, ref: liveBranch } },
       [pull + "/files?per_page=100"]: [files],
-      [statusEndpoint]: statuses ?? [[reviewStatus(number, noncritical ? "NOT_REQUIRED" : "GO")]],
-      ...(sourceStatuses ? { [origin + "/commits/" + head + "/statuses?per_page=100"]: sourceStatuses } : {}),
-      ...(comments ? { [origin + "/issues/" + number + "/comments?per_page=100"]: comments } : {}),
-      [candidateEndpoint]: queue ? queuedCommit(candidate, reviewedTree) : directCommit(candidate),
-      [origin + "/git/commits/" + directCandidate]: directCommit(directCandidate),
+      [commentsEndpoint]: comments,
+      [origin + "/git/commits/" + head]: { sha: head, tree: { sha: headTree } },
+      [origin + "/git/commits/" + reviewed]: { sha: reviewed, tree: { sha: reviewedTree } },
+      [candidateEndpoint]: queuedCommit(candidate, reviewedTree),
       [origin + "/git/commits/" + queuedCandidate]: queuedCommit(queuedCandidate, headTree),
+      [origin + "/git/trees/" + headTree + "?recursive=1"]: tree(headTree, current),
+      [origin + "/git/trees/" + reviewedTree + "?recursive=1"]: tree(reviewedTree, earlier),
       "graphql:number=205": {
         data: { repository: { pullRequest: {
           headRefOid: head,
@@ -3081,15 +3047,15 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ...override,
     };
     if (failure === "files") delete responses[pull + "/files?per_page=100"];
-    if (failure === "status") delete responses[statusEndpoint];
+    if (failure === "comments") delete responses[commentsEndpoint];
+    if (failure === "commit") delete responses[origin + "/git/commits/" + reviewed];
     if (failure === "snapshot") responses[pull].changed_files += 1;
     await writeFile(fixture, JSON.stringify(responses));
     await writeFile(fixture + ".attempts", "");
     await writeFile(eventPath, JSON.stringify(queue ? { merge_group: group } : { pull_request: pr }));
     const result = runWorkflowScript(step.run, {
       PATH: directory + ":" + process.env.PATH, REVIEW_FIXTURE: fixture, RUNNER_TEMP: directory,
-      REVIEW_BASE: eventBase, GITHUB_REPOSITORY: repo, GITHUB_REF: ref, GITHUB_SHA: candidate,
-      REVIEW_VERDICT_APP_ACCOUNT_ID: reviewerAccount, GITHUB_SERVER_URL: server,
+      REVIEW_BASE: base, GITHUB_REPOSITORY: repo, GITHUB_REF: ref, GITHUB_SHA: candidate,
       REVIEW_RETRY_ENDPOINT: retryEndpoint, REVIEW_RETRY_MODE: retryMode,
       GITHUB_EVENT_NAME: queue ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: eventPath,
     }, directory);
@@ -3103,10 +3069,11 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     return result.stdout;
   };
 
-  const missing = /needs a reviewer App status/u;
-  const staleSha = /different review scope/u;
+  const missing = /needs a VERDICT: GO/u;
+  const stale = /changed critical paths/u;
+  const malformed = /malformed verdict/u;
   const apiError = /Critical review gate failed/u;
-  const moved = /does not match its source head|does not use the protected target/u;
+  const moved = /no longer matches the event's head or target branch/u;
   const testFile = "tests/fixture.test.mjs";
   const testHunk = (lines, filename = testFile) => ({
     filename, status: "modified",
@@ -3149,90 +3116,60 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   };
   const retryConfig = "playwright.application.config.ts";
   const cases = [
-    ["docs only pass with a review-not-required status", { files: [docs], noncritical: true }],
+    ["docs only with no comment API call", { files: [docs], failure: "comments" }],
     ["base policy directory read recovers after one timeout", { retryEndpoint: baseDirectory }],
     ["base verifier download recovers after one timeout", { retryEndpoint: origin + "/contents/.github/critical-review.py?ref=" + base }],
     ["base policy directory read fails closed after both attempts", { retryEndpoint: baseDirectory, retryMode: "always", expected: 124 }],
     ["verifier API read recovers after one timeout", { retryEndpoint: origin + "/pulls/104/files?per_page=100" }],
     ["verifier API read fails closed after both attempts", { retryEndpoint: origin + "/pulls/104/files?per_page=100", retryMode: "always", expected: apiError }],
-    ["webhook ingress change missing a verdict", { statuses: [], expected: missing }],
+    ["webhook ingress change missing a verdict", { comments: [], expected: missing }],
     ["Zammad internal ticket context change missing a verdict", {
       files: [{ filename: "services/control-api/src/zammad-internal.controller.ts", status: "modified" }],
-      statuses: [], expected: missing,
+      comments: [], expected: missing,
     }],
-    ["a status from a different account does not count", {
-      statuses: [[{ ...reviewStatus(104), creator: { id: app + 1, type: "Bot" } }]], expected: missing,
-    }],
-    ["GO on the exact PR test merge", {}],
-    ["the test merge parents establish the base after the event base becomes stale", { eventBase: reviewed }],
-    ["a head status cannot admit the test merge", {
-      statuses: [], sourceStatuses: [[reviewStatus(104)]], expected: missing,
-    }],
-    ["a routine change needs a native status but no human review", {
-      files: [docs], statuses: [], expected: missing,
-    }],
-    ["a GO on another base cannot admit the same source head", {
-      statuses: [[reviewStatus(104, "GO", 1, head, reviewed)]], expected: staleSha,
-    }],
-    ["a missing App decision cannot revive a comment GO", { comments: [[go]], statuses: [], expected: missing }],
-    ["a critical PR fails closed until the reviewer App account is configured", {
-      reviewerAccount: "", expected: /Missing or invalid REVIEW_VERDICT_APP_ACCOUNT_ID/u,
-    }],
-    ["a native withdrawal wins while an earlier ci-gate result is still green", {
-      statuses: [[reviewStatus(104, "WITHDRAWN", 2), reviewStatus(104)]], expected: /WITHDRAWN/u,
-    }],
-    ["a deleted receipt cannot revive a GO after a native withdrawal", {
-      comments: [[go]], statuses: [[reviewStatus(104, "WITHDRAWN", 2)], [reviewStatus(104)]], expected: /WITHDRAWN/u,
-    }],
-    ["same-second comment edits cannot replace a native NO_GO", {
-      comments: [[{ ...go, updated_at: go.created_at }]], statuses: [[reviewStatus(104, "NO_GO", 2)]], expected: /NO_GO/u,
-    }],
-    ["a same-head status attached to a different PR cannot admit this PR", {
-      statuses: [[reviewStatus(105)]], expected: /does not belong to PR #104/u,
-    }],
-    ["the verifier rejects an allowed fork before consulting its verdict", {
-      headRepository: "fork/fixture", failure: "status", expected: /fork/u,
-    }],
+    ["verdict from an unlisted account", { comments: [[verdict(go.body, reviewer + 1)]], expected: missing }],
+    ["GO on the exact PR head", {}],
     ["GO on the same PR head after the base advances", { liveBase: reviewed }],
-    ["advanced base still requires a verdict under the event policy", { liveBase: reviewed, statuses: [], expected: missing }],
+    ["advanced base still requires a verdict under the event policy", { liveBase: reviewed, comments: [], expected: missing }],
     ["a rerun rejects a moved PR head", { liveHead: reviewed, expected: moved }],
     ["a rerun rejects a different target branch", { liveBranch: "other", expected: moved }],
-    ["a stale GO fails without fetching old commits or trees", {
-      statuses: [[reviewStatus(104, "GO", 1, reviewed)]], files: [changed, docs], expected: staleSha,
+    ["GO followed by a noncritical edit", { comments: [[priorGo]], files: [changed, docs] }],
+    ["newest verdict is NO_GO", { comments: [[go], [noGo]], expected: /NO_GO/u }],
+    ["new GO supersedes a NO_GO", { comments: [[noGo], [go]] }],
+    ["newer non-verdict comment is ignored", { comments: [[go], [verdict("Review notes only")]] }],
+    ["newer untrusted verdict is ignored", { comments: [[go], [verdict(noGo.body, reviewer + 1)]] }],
+    ["an abbreviated SHA fails over an older GO", { comments: [[go], [verdict("VERDICT: GO abc")]], expected: malformed }],
+    ["two verdict lines in one comment", { comments: [[verdict(go.body + "\n" + noGo.body)]], expected: malformed }],
+    ["GO without an explicit zero-findings line", { comments: [[bareGo]], expected: /Findings: none/u }],
+    ["GO with findings overrides an older clean GO", {
+      comments: [[go], [verdict(bareGo.body + "\nFindings: one nit")]], expected: /Findings: none/u,
     }],
-    ["newest trusted verdict is NO_GO", {
-      statuses: [[reviewStatus(104, "NO_GO", 2)], [reviewStatus(104)]], expected: /NO_GO/u,
+    ["a clean GO supersedes an incomplete GO", { comments: [[bareGo], [go]] }],
+    ["NO_GO remains blocking with a zero-findings line", {
+      comments: [[go], [verdict(noGo.body + "\nFindings: none")]], expected: /NO_GO/u,
     }],
-    ["new GO supersedes a NO_GO", { statuses: [[reviewStatus(104, "GO", 2), reviewStatus(104, "NO_GO")]] }],
-    ["an untrusted status cannot supersede a GO", {
-      statuses: [[{ ...reviewStatus(104, "NO_GO", 2), creator: { id: app + 1, type: "Bot" } }, reviewStatus(104)]],
-    }],
-    ["same-account non-bot identity fails closed", {
-      statuses: [[{ ...reviewStatus(104), creator: { id: app, type: "User" } }]], expected: /invalid reviewer App status identity/u,
-    }],
-    ["a different PR cannot cover a queue entry at the same SHA", {
-      statuses: [[reviewStatus(104)]], queue: true, expected: /does not belong to PR #205/u,
-    }],
-    ["a malformed newest status cannot revive the previous GO", {
-      statuses: [[{ ...reviewStatus(104, "GO", 2), description: "VERDICT: GO " + head }, reviewStatus(104)]],
-      expected: /malformed reviewer App status/u,
-    }],
-    ["an invalid source record blocks a preceding GO", {
-      statuses: [[{ ...reviewStatus(104, "NO_GO", 2), description: reviewStatus(104, "INVALID", 2).description }, reviewStatus(104)]],
-      expected: /INVALID/u,
-    }],
+    ["queue rejects GO without findings", { queue: true, comments: [[bareGo]], expected: /Findings: none/u }],
+    ["a change after a GO", { comments: [[priorGo]], earlier: [file(otherBlob)], expected: stale }],
+    ["a file mode change after a GO", { comments: [[priorGo]], earlier: [file(blob, "100755")], expected: stale }],
+    ["a deletion after a GO", { comments: [[priorGo]], current: [], earlier: [file(blob)], expected: stale }],
+    ["a deletion already covered by a GO", { comments: [[priorGo]], current: [], earlier: [] }],
     ["a critical path renamed out of scope", {
-      files: [{ ...docs, status: "renamed", previous_filename: filename }], statuses: [], expected: missing,
+      files: [{ ...docs, status: "renamed", previous_filename: filename }], comments: [], expected: missing,
     }],
     ["a proposed path list cannot remove its own review", {
-      files: [{ filename: policyPath, status: "modified" }], statuses: [], expected: missing,
+      files: [{ filename: policyPath, status: "modified" }], comments: [], expected: missing,
       override: { [origin + "/contents/" + policyPath + "?ref=" + head]: { ...policy, classes: {} } },
     }],
     ["failed files API call", { failure: "files", expected: apiError }],
-    ["failed App status read", { failure: "status", expected: apiError }],
+    ["failed comments API call", { failure: "comments", expected: apiError }],
+    ["unavailable reviewed commit", { comments: [[priorGo]], failure: "commit", expected: apiError }],
+    ["truncated commit tree", {
+      comments: [[priorGo]], expected: /complete tree/u,
+      override: { [origin + "/git/trees/" + reviewedTree + "?recursive=1"]: { ...tree(reviewedTree, []), truncated: true } },
+    }],
     ["incomplete file snapshot", { failure: "snapshot", expected: /snapshot is incomplete/u }],
     ["queue entry selects its own PR and head", { queue: true }],
-    ["docs-only queue entry ignores earlier entries", { queue: true, files: [docs], noncritical: true }],
+    ["docs-only queue entry ignores earlier entries", { queue: true, files: [docs], failure: "comments" }],
     ["unresolvable queue ref", { queue: true, badRef: true, expected: /Merge-group ref/u }],
     ["stale queue entry", { queue: true, staleEntry: true, expected: /merge-group candidate/u }],
     ["re-created queue commit with the same tree and parents", {
@@ -3266,17 +3203,17 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["queue accepts a stale REST base when the queue entry matches", { queue: true, liveBase: reviewed }],
     ["incomplete base installation fails closed", { override: { [baseDirectory]: installed.slice(0, 1) }, expected: 1 }],
     ["adding an assertion does not require review", {
-      files: [testPatch([], ["assert.equal(result, 1);"])], noncritical: true,
+      files: [testPatch([], ["assert.equal(result, 1);"])], failure: "comments",
     }],
     ["an unchanged assertion can move to a covered browser fixture", {
       files: [testPatch(["  await expect(locator).toBeVisible();"], []),
         testPatch([], ["await expect(locator).toBeVisible();"], "tests/e2e/example.fixture.ts")],
-      noncritical: true,
+      failure: "comments",
     }],
     ["a new test partitioned by browser project stays runnable", {
       files: [testPatch([], ['test("new test", async () => {', '  test.skip(testInfo.project.name !== "desktop");', '});'],
         "tests/e2e/example.spec.ts")],
-      noncritical: true,
+      failure: "comments",
     }],
     ["a new partition does not consume the existing block's unchanged skip", {
       files: [testHunk([
@@ -3287,31 +3224,31 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         '   test.skip(testInfo.project.name !== "desktop");',
         ' });',
       ], "tests/e2e/example.spec.ts")],
-      noncritical: true,
+      failure: "comments",
     }],
     ["a test declaration can move with its coverage", {
       files: [testPatch(["test('moved case', run);"], []),
         testPatch([], ['test("moved case", run);'], "tests/e2e/example.fixture.ts")],
-      noncritical: true,
+      failure: "comments",
     }],
     ["retry reductions do not require a verdict", {
-      files: [testPatch(["  retries: 2,"], ["  retries: 1,"], retryConfig)], noncritical: true,
+      files: [testPatch(["  retries: 2,"], ["  retries: 1,"], retryConfig)], failure: "comments",
     }],
     ["removing a timeout after an existing skip preserves the skip marker", {
       files: [testPatch(["test.skip(!ready, 'Fixture required');test.setTimeout(90_000);"],
         ["test.skip(!ready, 'Fixture required');"])],
-      noncritical: true,
+      failure: "comments",
     }],
     ["adding context to a Python test leaves its guarded skip unchanged", {
       ...pythonChange(["     if not node:", "         " + skipTest, "+    result = run()"]),
-      noncritical: true,
+      failure: "comments",
     }],
     ["unchanged Python early return and expression guards need no review", {
       ...pythonChange([
         "     if cached: return", "     " + skipTest + " if not node else None",
         "     node or " + skipTest, "+    result = run()",
       ]),
-      noncritical: true,
+      failure: "comments",
     }],
     ...[false, true].map(queue => [
       "unchanged Python chained return guards need no review" + (queue ? " in queue" : " on PR"), {
@@ -3319,14 +3256,14 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
           "     if node:", "         return", "     elif ready:",
           "+        prepare()", "         return", "     " + skipTest,
         ]),
-        queue, noncritical: true,
+        queue, failure: "comments",
       },
     ]),
     ["unchanged Playwright markers and a fail method reference need no review", {
       files: [testHunk([
         " test.fixme(!ready);", " test.fail(knownIssue);", " const annotate = test.fail;", "+assert.ok(result);",
       ], "tests/e2e/example.spec.ts")],
-      noncritical: true,
+      failure: "comments",
     }],
     ...[
       ["Python patch does not match the head blob", pythonChange(["+    result = run()"], [], {
@@ -3374,7 +3311,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         "-    if node:", "+    if ready:", "         prepare()", "     " + branch, "         " + skipTest,
       ])]),
     ].flatMap(([name, input]) => [false, true].map(queue => [
-      name + (queue ? " in queue" : " on PR"), { ...input, queue, statuses: [], expected: missing },
+      name + (queue ? " in queue" : " on PR"), { ...input, queue, comments: [], expected: missing },
     ])),
     ...[
       ["removed assertion", testPatch(["assert.equal(result, 1);"], [])],
@@ -3436,14 +3373,16 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         "tests/hosted-keycloak-identity.mjs", "tests/fixtures/native-session-state-contract.rb", "scripts/test-docker-stack.sh",
       ].map(filename => ["deletion of " + filename, { filename, status: "removed" }]),
     ].flatMap(([name, diff]) => [false, true].map(queue => [
-      name + (queue ? " in queue" : " on PR"), { files: [diff], queue, statuses: [], expected: missing },
+      name + (queue ? " in queue" : " on PR"), { files: [diff], queue, comments: [], expected: missing },
     ])),
     ...[deletion, renameToSupport, withoutPatch].map(change =>
       ["GO clears " + change.status + " with no replacement or patch", { files: [change] }]),
     ["GO clears a partial patch", { files: [partialPatch] }],
     ...[["omitted", withoutPatch], ["partial", partialPatch]].map(([kind, change]) => [
       "a test with a " + kind + " patch binds the candidate path after a GO", {
-        files: [change], statuses: [[reviewStatus(104, "GO", 1, reviewed)]], expected: staleSha,
+        files: [change], comments: [[priorGo]],
+        current: [{ ...file(blob), path: testFile }], earlier: [{ ...file(otherBlob), path: testFile }],
+        expected: stale,
       },
     ]),
   ];
@@ -3496,7 +3435,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     "services/control-api/src/waha-workers.controller.ts",
   ]) {
     await t.test(criticalPath + " requires a verdict", () => run({
-      files: [{ filename: criticalPath, status: "modified" }], statuses: [], expected: missing,
+      files: [{ filename: criticalPath, status: "modified" }], comments: [], expected: missing,
     }));
   }
 
@@ -3568,7 +3507,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       await t.test(`package.json ${name} passes without a verdict${queue ? " in queue" : " on PR"}`, () => run({
         ...input,
         queue,
-        noncritical: true,
+        failure: "comments",
       }));
     }
   }
@@ -3658,7 +3597,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   ]) {
     for (const queue of [false, true]) {
       await t.test(`package.json ${name} requires a verdict${queue ? " in queue" : " on PR"}`, () => run({
-        ...input, queue, statuses: [], expected: missing,
+        ...input, queue, comments: [], expected: missing,
       }));
     }
   }
@@ -3666,20 +3605,26 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     await run(scriptEdit);
     await run({
       ...scriptEdit,
-      statuses: [[reviewStatus(104, "GO", 1, reviewed)]], expected: staleSha,
+      comments: [[priorGo]],
+      current: [{ ...file(blob), path: "package.json" }],
+      earlier: [{ ...file(otherBlob), path: "package.json" }],
+      expected: stale,
     });
     await run(serviceScriptEdit);
     await run({
       ...serviceScriptEdit,
-      statuses: [[reviewStatus(104, "GO", 1, reviewed)]], expected: staleSha,
+      comments: [[priorGo]],
+      current: [{ ...file(blob), path: serviceManifestPath }],
+      earlier: [{ ...file(otherBlob), path: serviceManifestPath }],
+      expected: stale,
     });
   });
 
   await t.test("a lockfile-only update passes without a verdict", () => run({
-    files: [{ filename: "pnpm-lock.yaml", status: "modified" }], noncritical: true,
+    files: [{ filename: "pnpm-lock.yaml", status: "modified" }], failure: "comments",
   }));
   await t.test("tsconfig.package.json is not treated as a package.json manifest", () => run({
-    files: [{ filename: "packages/core/tsconfig.package.json", status: "modified" }], noncritical: true,
+    files: [{ filename: "packages/core/tsconfig.package.json", status: "modified" }], failure: "comments",
   }));
 
   await t.test("the first installation requires both files and manual workflow review", async () => {

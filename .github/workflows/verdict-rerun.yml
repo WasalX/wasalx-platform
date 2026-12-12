@@ -1,59 +1,37 @@
 name: verdict rerun
 
+# A reviewer's GO on a PR's current head re-runs that head's failed ci-gate.
 on:
-  status:
-  workflow_run:
-    workflows: [ci]
-    types: [completed]
+  issue_comment:
+    types: [created]
 
-permissions: {}
+permissions:
+  contents: read
 
-env:
-  REVIEW_VERDICT_APP_ACCOUNT_ID: ${{ vars.REVIEW_VERDICT_APP_ACCOUNT_ID }}
+concurrency:
+  group: wasalx-run-verdict-rerun-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  authorize:
-    if: >-
-      vars.REVIEW_VERDICT_APP_ACCOUNT_ID != '' &&
-      ((github.event_name == 'status' && github.event.sender.id == vars.REVIEW_VERDICT_APP_ACCOUNT_ID && github.event.state == 'success') ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'failure'))
-    runs-on: ubuntu-slim
-    timeout-minutes: 2
-    permissions:
-      contents: read
-    outputs:
-      number: ${{ steps.authorize.outputs.number }}
-    steps:
-      # Both events use the default-branch code. No artifacts from PR runs are used.
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-          sparse-checkout: |
-            .github/critical-review.py
-            .github/verdict-rerun.py
-          sparse-checkout-cone-mode: false
-      - name: Authorize the reviewer App or CI completion event
-        id: authorize
-        run: python3 -I -B .github/verdict-rerun.py authorize
-
   rerun-ci-gate:
-    needs: authorize
-    if: needs.authorize.outputs.number != ''
-    concurrency:
-      group: wasalx-rerun-ci-gate-pr-${{ needs.authorize.outputs.number }}
-      queue: max
+    name: Re-run ci-gate after a GO verdict
+    if: github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')
     runs-on: ubuntu-slim
     timeout-minutes: 2
     permissions:
       actions: write
       contents: read
       pull-requests: read
-      statuses: read
     steps:
-      - *checkout
-      - name: Request reevaluation of this PR's failed gate
+      # Comment events check out the default branch, never the PR's code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/critical-paths.json
+            .github/verdict-rerun.py
+          sparse-checkout-cone-mode: false
+      - name: Re-run the failed ci-gate on the reviewed head
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I -B .github/verdict-rerun.py

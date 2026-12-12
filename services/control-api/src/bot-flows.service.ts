@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {assertDirectEffectsClear,assertDirectNativeBarrier} from "@wasalx/core/direct-keep-open";
 import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { botActionCapabilities, supportsBotActionInvocation } from "@wasalx/core/bot-action-capabilities";
+import { boundedTextProblem } from "@wasalx/core/operator-field-rules";
 import { directMessageCapabilities, parseBotFlow, validateBotFlowVariableProvenance, type BotFlowDefinition } from "@wasalx/core/bot-flow";
 import { parseTicketEventFlow, ticketEvents, validateTicketEventCapabilities, type TicketEventDefinition } from "@wasalx/core/ticket-event-flow";
 import { maximumMediaBytes, normalizeMediaMime, safeMediaFilename } from "@wasalx/core/media";
@@ -1705,13 +1706,13 @@ function uuid(value: unknown, label: string) {
 }
 
 function boundedText(value: unknown, label: string, maximum: number) {
-  if (typeof value !== "string" || value !== value.trim() || value.length < 1 || [...value].length > maximum || hasControl(value)) throw new BadRequestException(`${label} is invalid`);
-  return value;
+  // The automation agent-label form checks this same rule before it sends.
+  if (boundedTextProblem(value, maximum) !== null) throw new BadRequestException(`${label} is invalid`);
+  return value as string;
 }
 
 const operationKey=requireOperationKey;
 
-function hasControl(value:string){return[...value].some(character=>{const code=character.codePointAt(0)!;return code===127||code<32})}
 
 function hash(value: unknown) { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
 function postgresCode(error: unknown) { return error && typeof error === "object" && "code" in error ? String((error as { code?: unknown }).code ?? "") : ""; }

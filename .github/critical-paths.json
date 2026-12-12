@@ -1,4 +1,7 @@
 {
+  "reviewerAccountIds": [
+    357558349
+  ],
   "classes": {
     "production": [
       ".dockerignore",

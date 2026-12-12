@@ -40,7 +40,11 @@ import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } fr
 import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
+import { registerInboxUrlStateJourneys } from "./inbox-url-state.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
+import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
+import { registerDialogFocusJourneys } from "./dialog-focus.fixture";
+import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -339,7 +343,7 @@ test("Arabic data-service connections keep recovery and read-only states clear",
     await expect(connections.locator(".data-connection-list bdi").first()).toHaveText("Northstar المالية");
     await expect(connections.getByText(arabicMessages["tenant.status.connecting"], { exact: true })).toBeVisible();
     await expect(connections.getByText(arabicMessages["tenant.status.revoked"], { exact: true })).toBeVisible();
-    await expect(connections.getByRole("button", { name: "إعادة ربط مراجعة العمليات" })).toBeVisible();
+    await expect(connections.getByRole("button", { name: "إعادة الاتصال: مراجعة العمليات" })).toBeVisible();
   } else {
     await expect(connections.getByText(arabicMessages["routing.integrations.emptyReadOnly"], { exact: true })).toBeVisible();
     await expect(connections.getByRole("button", { name: arabicMessages["routing.integrations.connectNotion"] })).toHaveCount(0);
@@ -509,4 +513,12 @@ registerSliceFourTabletJourneys("ar", role, open, (page, path, status) =>
   expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
 );
 registerUrlStateJourneys("ar", role, open);
+registerInboxUrlStateJourneys("ar", role, open);
 registerSettingsControlJourneys("ar", role, open);
+registerConnectionFieldErrorJourneys("ar", role, open);
+registerDialogFocusJourneys("ar", role, open, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);
+registerConnectionNotFoundJourneys("ar", role, (page, path, status) =>
+  expectedBackendErrors.get(page)?.push({ url: new URL(path, page.url()).href, status }),
+);
