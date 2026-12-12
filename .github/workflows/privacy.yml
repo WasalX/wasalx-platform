@@ -25,7 +25,7 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && github.workflow == 'ci' && 'wasalx-pr-app-9' || format('privacy-scan-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 1
     env:
       PR_METADATA_ONLY: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && github.workflow == 'privacy' }}
     steps:
