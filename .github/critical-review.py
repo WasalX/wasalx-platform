@@ -13,17 +13,15 @@ import sys
 
 
 POLICY_PATH = ".github/critical-paths.json"
+TEST_SUPPORT_CLASS = "test-support-and-coverage-selection"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
-    r"|^tests/(?:.*(?:-(?:browser|postgres(?:-check)?|real-schema-check)\.mjs|"
-    r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py|hosted-[\w-]+\.mjs|"
-    r"fixtures/native-session-state-contract\.rb)$"
-    r"|^scripts/test-(?:[^/]+\.sh|postgres-integration\.mjs|unit\.mjs)$"
+    r"|^tests/(?:.*(?:-(?:postgres(?:-check)?|real-schema-check)\.mjs|"
+    r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py)$"
 )
-PLAYWRIGHT_CONFIG = re.compile(r"playwright(?:\.[\w-]+)?\.config\.[cm]?[jt]s")
 TEST_DECLARATION = re.compile(
     r"\b(?:test|it)(?:\s*\.\s*(?:skip\)|skip|only|todo))?\(\s*"
     r"(?P<quote>['\"`])(?P<title>(?:\\.|(?!(?P=quote)).)*)(?P=quote)"
@@ -114,7 +112,7 @@ def load_policy(repo, base):
         raise ValueError("Invalid reviewerAccountIds in critical-path configuration")
     if not isinstance(classes, dict) or not classes:
         raise ValueError("Missing critical-path classes")
-    globs = set()
+    patterns_by_class = {}
     for name, paths in classes.items():
         if (
             not isinstance(paths, list)
@@ -127,20 +125,22 @@ def load_policy(repo, base):
             )
         ):
             raise ValueError(f"Invalid paths in critical class {name}")
-        globs.update(paths)
-    patterns = [
-        re.compile(
-            re.escape(path)
-            .replace(r"\*\*/", "(?:.*/)?")
-            .replace(r"\*\*", ".*")
-            .replace(r"\*", "[^/]*"),
-            re.DOTALL,
-        )
-        for path in sorted(globs)
-    ]
+        patterns_by_class[name] = [
+            re.compile(
+                re.escape(path)
+                .replace(r"\*\*/", "(?:.*/)?")
+                .replace(r"\*\*", ".*")
+                .replace(r"\*", "[^/]*"),
+                re.DOTALL,
+            )
+            for path in paths
+        ]
+    patterns = [pattern for group in patterns_by_class.values() for pattern in group]
     if not any(pattern.fullmatch(POLICY_PATH) for pattern in patterns):
         raise ValueError("The critical-path configuration must cover its own path")
-    return set(ids), patterns
+    if TEST_SUPPORT_CLASS not in patterns_by_class:
+        raise ValueError(f"Missing critical class {TEST_SUPPORT_CLASS}")
+    return set(ids), patterns, patterns_by_class[TEST_SUPPORT_CLASS]
 
 
 def queue_object(parent, field, number):
@@ -299,51 +299,80 @@ def patch_lines(file):
     return added, removed, hunks
 
 
-def test_review_paths(files, repo):
+def is_test_support_path(path, support_patterns):
+    return any(pattern.fullmatch(path) for pattern in support_patterns) or (
+        path.startswith("tests/") and not TEST_FILE.search(path)
+    )
+
+
+def test_review_paths(files, repo, support_patterns):
     paths = set()
-    removed_checks = {}
-    new_checks = Counter()
+    losses = {}
+    total_losses = Counter()
+    replacements = Counter()
+    unknown_losses = False
     for file in files:
         path, status = file["filename"], file["status"]
         old = file.get("previous_filename", path)
-        if status in {"removed", "renamed"} and TEST_FILE.search(old):
+        support = is_test_support_path(path, support_patterns) or (
+            old != path and is_test_support_path(old, support_patterns)
+        )
+        if support or (status == "renamed" and TEST_FILE.search(old)):
             paths.update({old, path})
-        config = PLAYWRIGHT_CONFIG.fullmatch(path)
-        if status == "removed" or not (
-            config or TEST_FILE.search(path) or path.startswith("tests/e2e/")
-        ):
+            # A rename out of runnable tests can lose even unchanged lines.
+            if status == "renamed" and (support or not TEST_FILE.search(path)):
+                unknown_losses = True
+        if not support and not TEST_FILE.search(path):
             continue
         patch = patch_lines(file) if file.get("patch") and status != "changed" else None
-        # Bind the path to the review when GitHub does not supply a complete patch.
-        if patch is None:
+        sources = test_sources(repo, file, patch) if patch is not None else None
+        before = source_checks(old, sources[0]) if sources else None
+        after = source_checks(path, sources[1]) if sources else None
+        if before is None or after is None:
+            # Neither an incomplete source nor an uncertain expression can
+            # establish that an existing check survived.
             paths.add(path)
+            if status != "added":
+                unknown_losses = True
             continue
-        added, removed, hunks = patch
-        old_tests = declarations(removed)
+        if status == "removed":
+            # A reviewed deletion still consumes its share of the replacements.
+            paths.add(path)
+            total_losses.update(before)
+            continue
+        # A launcher can also run tests. Count outgoing checks from every file,
+        # but only ordinary tests can supply replacements for another file.
+        losses[path] = before - after
+        total_losses.update(losses[path])
+        if support:
+            continue
+        replacements.update(after - before)
         if any(
-            weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)
-            for _, hunk in hunks
+            weakened_hunk(hunk, path.startswith("tests/e2e/"), before)
+            for _, hunk in patch[2]
         ):
             paths.add(path)
-        elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
+        elif path.endswith(".py") and python_skips_changed(*sources):
             paths.add(path)
-        removed_checks[path] = old_tests + assertions(removed)
-        new_checks.update(declarations(added) + assertions(added))
 
-    for path, removed in removed_checks.items():
-        if removed - new_checks:
+    # An unobserved loss could consume any replacement. Bind every possible source.
+    missing = total_losses if unknown_losses else total_losses - replacements
+    for path, lost in losses.items():
+        if lost.keys() & missing.keys():
             paths.add(path)
-        new_checks.subtract(removed)
     return paths
 
 
-def assertions(lines):
-    return Counter(
-        re.sub(r"\s+", "", line[match.start() :])
-        for line in lines
-        if not line.lstrip().startswith(("//", "#", "*"))
-        for match in ASSERTION.finditer(line)
-    )
+def test_sources(repo, file, patch):
+    added, removed, hunks = patch
+    if file["status"] == "removed":
+        return "\n".join(removed), ""
+    if file["status"] == "added":
+        return "", "\n".join(added)
+    if not file.get("sha"):
+        return None
+    # An opener, argument or surrounding literal may be outside every hunk.
+    return reconstruct_before_after(repo, file, hunks)
 
 
 def declaration_key(match):
@@ -357,13 +386,254 @@ def declaration_key(match):
     )
 
 
-def declarations(lines):
-    return Counter(
-        declaration_key(match)
-        for line in lines
-        if not line.lstrip().startswith(("//", "#", "*"))
-        for match in TEST_DECLARATION.finditer(line)
+JS_TOKEN = re.compile(
+    r"(?P<ignore>\s+|//[^\r\n\u2028\u2029]*|/\*.*?\*/)"
+    r"""|'(?:\\.|[^'\\\r\n])*'|"(?:\\.|[^"\\\r\n])*"|"""
+    r"[\w$]+|=>|\?\.|\.\.\.|\+\+|--|===|!==|==|!=|<=|>=|&&|\|\||\?\?|\*\*|.",
+    re.DOTALL,
+)
+JS_TEMPLATE = re.compile(r"\\.|`|\$\{", re.DOTALL)
+JS_REGEX = re.compile(r"/(?:\\.|[^/\\[\r\n]|\[(?:\\.|[^\]\\\r\n])*\])+/[a-z]*")
+JS_PAIRS = {"(": ")", "[": "]", "{": "}"}
+REGEX_PREFIX = {
+    "(",
+    "[",
+    "{",
+    ",",
+    ":",
+    ";",
+    "=",
+    "=>",
+    "!",
+    "?",
+    "~",
+    "...",
+    "+",
+    "-",
+    "*",
+    "**",
+    "/",
+    "/=",
+    "%",
+    "&",
+    "|",
+    "^",
+    "&&",
+    "||",
+    "??",
+    "<",
+    ">",
+    "<=",
+    ">=",
+    "==",
+    "===",
+    "!=",
+    "!==",
+    "return",
+    "throw",
+    "case",
+    "typeof",
+    "void",
+    "delete",
+    "yield",
+    "await",
+    "in",
+    "instanceof",
+}
+CONTROL_CONDITION = {"if", "while", "for", "with", "switch", "catch"}
+JS_WORD = re.compile(r"[\w$]+")
+CHECK_NAME = re.compile(r"assert(?:_\w+|[A-Z]\w+)?|expect|refute(?:_\w+)?")
+
+
+def control_condition(tokens, opening):
+    if tokens[opening - 2 : opening] == ["for", "await"]:
+        return True
+    return (
+        opening > 0
+        and tokens[opening - 1] in CONTROL_CONDITION
+        and (opening < 2 or tokens[opening - 2] not in {".", "?."})
     )
+
+
+def javascript_checks(source):
+    # Keep literals intact as argument tokens. Only code, including template
+    # substitutions, can contribute declarations and assertions.
+    checks = Counter()
+
+    def template(start):
+        while match := JS_TEMPLATE.search(source, start):
+            start = match.end()
+            if match[0] == "`":
+                return start
+            if match[0] == "${":
+                start = code(start, substitution=True)
+        raise ValueError("Unterminated template")
+
+    def code(position, substitution=False):
+        tokens = []
+        stack = []
+        ends = {}
+        control_end = False
+        while position < len(source):
+            match = JS_TOKEN.match(source, position)
+            position = match.end()
+            if match["ignore"]:
+                continue
+            value = match[0]
+            if value == "}" and substitution and not stack:
+                break
+            closes_control = False
+            if value == "`":
+                position = template(position)
+                value = source[match.start() : position]
+            elif value in {"'", '"', "\\"}:
+                raise ValueError("Uncertain JavaScript literal")
+            elif value == "/":
+                if javascript_division(tokens, control_end):
+                    if source.startswith("=", position):
+                        value, position = "/=", position + 1
+                else:
+                    literal = JS_REGEX.match(source, match.start())
+                    if not literal or source.startswith("/*", match.start()):
+                        raise ValueError("Uncertain regular expression")
+                    value, position = literal[0], literal.end()
+            elif value in JS_PAIRS:
+                stack.append((len(tokens), JS_PAIRS[value]))
+            elif value in JS_PAIRS.values():
+                if not stack or stack[-1][1] != value:
+                    raise ValueError("Unmatched delimiter")
+                opening, _ = stack.pop()
+                ends[opening] = len(tokens) + 1
+                closes_control = value == ")" and control_condition(tokens, opening)
+            tokens.append(value)
+            control_end = closes_control
+        else:
+            if substitution:
+                raise ValueError("Unterminated substitution")
+        if stack:
+            raise ValueError("Unclosed delimiter")
+        checks.update(javascript_calls(tokens, ends))
+        return position
+
+    code(0)
+    return checks
+
+
+def javascript_division(tokens, control_end):
+    if not tokens:
+        return False
+    previous = tokens[-1]
+    member = len(tokens) > 1 and tokens[-2] in {".", "?."}
+    if previous in REGEX_PREFIX and not member:
+        return False
+    if not control_end and (
+        previous in {")", "]"}
+        or JS_WORD.fullmatch(previous)
+        or (len(previous) > 1 and previous.startswith(("'", '"', "`", "/")))
+    ):
+        return True
+    # A closing brace can end either a block or an expression. A closing
+    # control condition can introduce a statement instead of ending a call.
+    raise ValueError("Ambiguous slash")
+
+
+def javascript_declaration(tokens, ends, index):
+    # A regular expression's .test("text") and test.describe("group")
+    # cannot replace an executable case. Keep Node's t.test and the
+    # application's (role ? test : test.skip)("title", ...) partitions.
+    if index and tokens[index - 1] in {".", "?."}:
+        if index < 2 or tokens[index - 2] != "t":
+            return None
+    cursor = index + 1
+    kind = "test"
+    if tokens[cursor : cursor + 3] == [".", "skip", ")"]:
+        cursor += 3
+    elif tokens[cursor : cursor + 1] == ["."] and cursor + 1 < len(tokens):
+        kind = tokens[cursor + 1]
+        if kind not in {"skip", "only", "todo"}:
+            return None
+        cursor += 2
+    if tokens[cursor : cursor + 1] != ["("]:
+        return None
+    end = ends[cursor] - 1
+    start = cursor + 1
+    cursor = start
+    while cursor < end and tokens[cursor] != ",":
+        cursor = ends.get(cursor, cursor + 1)
+    title = tokens[start:cursor]
+    if not title:
+        return None
+    if len(title) == 1 and title[0][0] in {"'", '"'}:
+        return (kind, title[0][1:-1])
+    return (kind, tuple(title))
+
+
+def javascript_calls(tokens, ends):
+    for index, name in enumerate(tokens):
+        if name in {"test", "it"}:
+            declaration = javascript_declaration(tokens, ends, index)
+            if declaration:
+                yield declaration
+            continue
+        if not CHECK_NAME.fullmatch(name):
+            continue
+        # Include the whole call chain, e.g. expect.poll(...).not.toEqual(...).
+        cursor = index + 1
+        called = False
+        while cursor < len(tokens):
+            if tokens[cursor] in {".", "?."}:
+                if cursor + 1 >= len(tokens):
+                    raise ValueError("Incomplete member access")
+                cursor += 1 if tokens[cursor + 1] in {"(", "["} else 2
+            elif tokens[cursor] in {"(", "["}:
+                called |= tokens[cursor] == "("
+                cursor = ends[cursor]
+            elif tokens[cursor] in {"<", "!"}:
+                raise ValueError("Uncertain call continuation")
+            else:
+                break
+        if called:
+            start = index - 1 if index and tokens[index - 1] == "await" else index
+            yield ("assertion", tuple(tokens[start:cursor]))
+
+
+def python_checks(source):
+    checks = Counter()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test_"):
+                checks["python-test", node.name] += 1
+        elif isinstance(node, ast.Assert) or (
+            isinstance(node, ast.Call)
+            and CHECK_NAME.fullmatch(python_target_name(node.func).split(".")[-1])
+        ):
+            checks["python-assertion", ast.dump(node)] += 1
+    return checks
+
+
+def source_checks(path, source):
+    if not source:
+        return Counter()
+    try:
+        if path.endswith(".py"):
+            return python_checks(source)
+        if re.search(r"\.[cm]?[jt]s$", path):
+            return javascript_checks(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    # Retain line matching for the remaining runners. Its keys cannot stand
+    # in for a parsed JavaScript or Python check.
+    counts = Counter()
+    language = Path(path).suffix
+    for line in source.splitlines():
+        if line.lstrip().startswith(("//", "#", "*")):
+            continue
+        for match in TEST_DECLARATION.finditer(line):
+            counts[language, declaration_key(match)] += 1
+        for match in ASSERTION.finditer(line):
+            key = re.sub(r"\s+", "", line[match.start() :])
+            counts[language, "assertion", key] += 1
+    return counts
 
 
 def expression(source, start):
@@ -498,11 +768,7 @@ def reconstruct_before_after(repo, file, hunks):
     )
 
 
-def python_skips_changed(repo, file, hunks):
-    reconstructed = reconstruct_before_after(repo, file, hunks)
-    if reconstructed is None:
-        return True
-    before, after = reconstructed
+def python_skips_changed(before, after):
     try:
         return bool(python_skip_markers(after) - python_skip_markers(before))
     except (SyntaxError, ValueError):
@@ -628,8 +894,8 @@ def package_manifest_review_paths(files, repo, base, head):
         # Read the original blobs so patch formatting cannot change the manifest bytes.
         comparison = github(f"{repo}/compare/{base}...{head}?per_page=1")
         merge_base = commit_sha(comparison["merge_base_commit"]["sha"])
-        previous = critical_entries(repo, merge_base, modified)
-        current = critical_entries(repo, head, modified)
+        previous = tree_entries(repo, merge_base, modified)
+        current = tree_entries(repo, head, modified)
         paths.update(
             path
             for path, file in modified.items()
@@ -702,18 +968,16 @@ def retries_increased(before, after):
     )
 
 
-def timeouts(lines, config):
+def timeouts(lines):
     return sorted(
         int(number.replace("_", ""))
         for line in lines
         for name, number in TIMEOUT.findall(line)
-        if config
-        or name.startswith(("test", "t."))
-        or re.search(r"\b(?:test|it)\(", line)
+        if name.startswith(("test", "t.")) or re.search(r"\b(?:test|it)\(", line)
     )
 
 
-def weakened_hunk(hunk, config, e2e, old_tests):
+def weakened_hunk(hunk, e2e, old_tests):
     old = "\n".join(line[1:] for line in hunk if line.startswith((" ", "-")))
     new_lines = [line for line in hunk if line.startswith((" ", "+"))]
     new = "\n".join(line[1:] for line in new_lines)
@@ -722,8 +986,8 @@ def weakened_hunk(hunk, config, e2e, old_tests):
     current = Counter(marker for marker, row in disabled(new) if row not in partitions)
     if current - previous or retries_increased(old, new):
         return True
-    removed = timeouts((line[1:] for line in hunk if line.startswith("-")), config)
-    added = timeouts((line[1:] for line in hunk if line.startswith("+")), config)
+    removed = timeouts(line[1:] for line in hunk if line.startswith("-"))
+    added = timeouts(line[1:] for line in hunk if line.startswith("+"))
     return any(new < old for old, new in zip(removed, added))
 
 
@@ -753,19 +1017,61 @@ def reviewed_commit(repo, number, reviewer_ids):
     raise ValueError(f"PR #{number} needs a VERDICT: GO from a configured reviewer")
 
 
-def critical_entries(repo, commit, paths):
+def tree_entries(repo, commit, paths=None):
     revision = github(f"{repo}/git/commits/{commit}")
     if revision["sha"] != commit:
         raise ValueError(f"Could not identify commit {commit}")
     tree = commit_sha(revision["tree"]["sha"])
     response = github(f"{repo}/git/trees/{tree}?recursive=1")
-    if response["sha"] != tree or response["truncated"] is not False:
+    if (
+        response["sha"] != tree
+        or response["truncated"] is not False
+        or not isinstance(response["tree"], list)
+    ):
         raise ValueError(f"Could not read the complete tree at {commit}")
     return {
         item["path"]: (item["mode"], commit_sha(item["sha"]))
         for item in response["tree"]
-        if item["type"] != "tree" and item["path"] in paths
+        if item["type"] != "tree" and (paths is None or item["path"] in paths)
     }
+
+
+def review_changed(repo, reviewed, head, critical, support_patterns):
+    # A replacement may have vanished or reverted to base, leaving no PR patch.
+    # Recursive trees also avoid the compare API's 300-file limit.
+    previous = tree_entries(repo, reviewed)
+    current = tree_entries(repo, head)
+    changed = {
+        path
+        for path in previous.keys() | current.keys()
+        if previous.get(path) != current.get(path)
+    }
+    if changed & critical or any(
+        is_test_support_path(path, support_patterns) for path in changed
+    ):
+        return True
+
+    tests = {path for path in changed if TEST_FILE.search(path)}
+    if tests.isdisjoint(previous):
+        return False
+
+    # Only changed ordinary tests remain. Compare totals so a second move can
+    # preserve a check, but a single copy cannot satisfy two reviewed copies.
+    def checks(entries):
+        total = Counter()
+        for path in sorted(tests & entries.keys()):
+            mode, sha = entries[path]
+            source = blob_text(repo, sha) if mode in {"100644", "100755"} else None
+            if source is None:
+                raise ValueError(f"Could not read test contents for {path}")
+            counts = source_checks(path, source)
+            if counts is None:
+                return None
+            total.update(counts)
+        return total
+
+    before, after = checks(previous), checks(current)
+    return before is None or after is None or bool(before - after)
 
 
 def check(event_name, event, repository, ref, candidate, base):
@@ -773,12 +1079,12 @@ def check(event_name, event, repository, ref, candidate, base):
     number, head, branch = event_pr(
         event_name, event, repository, ref, commit_sha(candidate), commit_sha(base)
     )
-    reviewer_ids, patterns = load_policy(repo, base)
+    reviewer_ids, patterns, support_patterns = load_policy(repo, base)
     paths, files, live_base = changed_files(f"{repo}/pulls/{number}", number, head, branch)
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
     }
-    test_paths = test_review_paths(files, repo)
+    test_paths = test_review_paths(files, repo, support_patterns)
     if test_paths:
         print(
             "Test changes requiring independent review:",
@@ -799,13 +1105,12 @@ def check(event_name, event, repository, ref, candidate, base):
         return
 
     reviewed = reviewed_commit(repo, number, reviewer_ids)
-    if reviewed != head:
-        head_entries = critical_entries(repo, head, critical)
-        reviewed_entries = critical_entries(repo, reviewed, critical)
-        if head_entries != reviewed_entries:
-            raise ValueError(
-                f"PR #{number} has changed critical paths since the GO on {reviewed}"
-            )
+    if reviewed != head and review_changed(
+        repo, reviewed, head, critical, support_patterns
+    ):
+        raise ValueError(
+            f"PR #{number} has changed critical paths since the GO on {reviewed}"
+        )
     print(f"PR #{number} head {head} is covered by the GO on {reviewed}.")
 
 

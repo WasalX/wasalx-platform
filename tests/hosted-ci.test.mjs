@@ -2337,15 +2337,24 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   const postgresHarness = "scripts/test-postgres-integration.mjs";
   const postgresSource = await read(postgresHarness);
   const postgresImports = new Set();
+  const dispatchers = new Set();
   if (runsFile(runnerText("integration"), postgresHarness, "--shard")) {
     postgresImports.add(postgresHarness);
     for (const entry of postgresImports) {
-      for (const [, relative] of (await read(entry)).matchAll(/^import\s+(?:[^;]*?\sfrom\s+)?["'](\.{1,2}\/[^"']+)["']/gmu)) {
+      for (const [statement, relative] of (await read(entry)).matchAll(/^import\s+(?:[^;]*?\sfrom\s+)?["'](\.{1,2}\/[^"']+)["']/gmu)) {
         const dependency = posix.join(posix.dirname(entry), relative);
         if (dependency.startsWith("tests/") && trackedSet.has(dependency)) postgresImports.add(dependency);
+        if (dependency.startsWith("tests/") && isSelectionTest(dependency) && /\bverify[A-Z]/u.test(statement)) {
+          dispatchers.add(entry);
+        }
       }
     }
   }
+  await t.test("PostgreSQL callers of other suites are registered as test support", async () => {
+    const { classes } = JSON.parse(await read(".github/critical-paths.json"));
+    const support = classes["test-support-and-coverage-selection"];
+    assert.deepEqual([...dispatchers].filter(path => !support.some(glob => posix.matchesGlob(path, glob))), []);
+  });
   const [validation, zammadImage, zammadBrowser, application, identity, storybook, visualHarness, storybookRunner, applicationRunner] =
     await Promise.all(["scripts/validate-infra.sh", "infra/docker/Dockerfile.zammad", "tests/zammad-image-browser-compat.test.mjs",
       "playwright.application.config.ts", "playwright.identity.config.ts", "playwright.storybook.config.ts",
@@ -5261,12 +5270,23 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     const group = { base_ref: "refs/heads/main", base_sha: base, head_sha: candidate, head_ref: ref };
     const pull = origin + "/pulls/" + number;
     const commentsEndpoint = origin + "/issues/" + number + "/comments?per_page=100";
+    // Single-hunk fixtures start at line one. Other edits supply their full head blob.
+    const blobs = {};
+    const patchFiles = files.map(change => {
+      if (change.sha || !change.patch?.startsWith("@@ -1 +1 @@\n") || change.status === "removed") return change;
+      const source = change.patch.split("\n").slice(1)
+        .filter(line => /^[+ ]/u.test(line)).map(line => line.slice(1)).join("\n");
+      const content = gitBlob(source + "\n");
+      blobs[blobEndpoint(content.sha)] = content;
+      return { ...change, sha: content.sha };
+    });
     const responses = {
+      ...blobs,
       [baseDirectory]: installed,
       [origin + "/contents/" + policyPath + "?ref=" + base]: policy,
       [origin + "/contents/.github/critical-review.py?ref=" + base]: script,
       [pull]: { ...pr, head: { sha: liveHead }, base: { sha: liveBase, ref: liveBranch } },
-      [pull + "/files?per_page=100"]: [files],
+      [pull + "/files?per_page=100"]: [patchFiles],
       [commentsEndpoint]: comments,
       [origin + "/git/commits/" + head]: { sha: head, tree: { sha: headTree } },
       [origin + "/git/commits/" + reviewed]: { sha: reviewed, tree: { sha: reviewedTree } },
@@ -5324,13 +5344,16 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const renameToSupport = {
     filename: "tests/support/renamed.mjs", previous_filename: testFile, status: "renamed",
   };
+  const helperRename = {
+    filename: "tools/axe.ts", previous_filename: "tests/helpers/axe.ts", status: "renamed",
+  };
   const withoutPatch = { filename: testFile, status: "modified", additions: 1, deletions: 1 };
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
   const skipTest = "self.skipTest('Native Node required')";
-  const pythonChange = (changes, tail = [], { source: blobSource, ...blobResponse } = {}) => {
+  const pythonChange = (changes, tail = [], { filename = pythonTest, source: blobSource, ...blobResponse } = {}) => {
     const lines = ["     pass", ...changes];
-    const hunk = testHunk(lines, pythonTest);
+    const hunk = testHunk(lines, filename);
     const oldCount = lines.length - hunk.additions;
     const newCount = lines.length - hunk.deletions;
     const source = [
@@ -5349,8 +5372,288 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       },
     };
   };
-  const retryConfig = "playwright.application.config.ts";
+  const applicationConfig = "playwright.application.config.ts";
+  const configRename = {
+    filename: "browser.config.ts", previous_filename: applicationConfig, status: "renamed",
+  };
+  const specPath = "tests/e2e/application.spec.ts";
+  const fixturePath = "tests/e2e/connection-access.fixture.ts";
+  const fixtureEntry = { ...file(blob), path: fixturePath };
+  const axeEdit = testPatch(["const root = 'main';"], ["const root = 'body';"], "tests/helpers/axe.ts");
+  const reviewedLoss = (changes, changedPath) => {
+    const current = changes.filter(change => change.status !== "removed")
+      .map(change => ({ ...file(blob), path: change.filename }));
+    return {
+      files: changes, comments: [[priorGo]], current,
+      earlier: current.map(entry => entry.path === changedPath ? { ...entry, sha: otherBlob } : entry),
+      expected: stale,
+    };
+  };
+  const firstInstaller = "tests/installer-held-stack.test.mjs";
+  const secondInstaller = "tests/installer-hosted-images.test.mjs";
+  const exportTest = "tests/csv-export-portal.test.mjs";
+  const responseCheck = "assert.equal(response.status, 200);";
+  // Include paths that reverted to base and no longer appear in the PR patch.
+  const reviewedTests = (files, edits, expected = stale) => {
+    const override = {};
+    const snapshot = side => {
+      const entries = new Map(files.filter(change => change.status !== "removed")
+        .map(change => [change.filename, { ...file(blob), path: change.filename }]));
+      for (const [path, versions] of Object.entries(edits)) {
+        const source = versions[side];
+        if (source === null) {
+          entries.delete(path);
+          continue;
+        }
+        const content = gitBlob(source);
+        override[blobEndpoint(content.sha)] = content;
+        entries.set(path, { ...file(content.sha), path });
+      }
+      return [...entries.values()];
+    };
+    return { files, comments: [[priorGo]], earlier: snapshot(0), current: snapshot(1), override, expected };
+  };
+  const readinessTest = "tests/browser-readiness.test.mjs";
+  const signin = "tests/e2e/keycloak-signin.spec.ts";
+  const csvCheck = [
+    "assert.equal(",
+    '  response.headers.get("content-type"),',
+    '  "text/csv; charset=utf-8",',
+    ");",
+  ];
+  const auditCheck = [
+    "assert.equal(",
+    '  headers.get("content-disposition"),',
+    "  'attachment; filename=\"audit.csv\"',",
+    ");",
+  ];
+  const pressed = "await expect(menu.locator('button[aria-pressed=\"true\"]')).toHaveCount(1);";
+  const title = "test('menu selection', run);";
+  const fixtureStart = ["const source = `async function check() {", "", "", "", ""];
+  const fixtureEnd = ["", "", "", "", "}`;"];
+  // The literal delimiter or assertion opener lies beyond the changed hunk.
+  const contextualEdit = (filename, prefix, before, after, suffix) => {
+    const content = gitBlob([...prefix, ...after, ...suffix, ""].join("\n"));
+    const change = testPatch(before, after, filename);
+    const header = "@@ -" + (prefix.length + Number(before.length > 0)) + "," + before.length
+      + " +" + (prefix.length + Number(after.length > 0)) + "," + after.length + " @@";
+    return {
+      files: [{ ...change, sha: content.sha, patch: change.patch.replace("@@ -1 +1 @@", header) }],
+      override: { [blobEndpoint(content.sha)]: content },
+    };
+  };
+  const mismatchedArgument = contextualEdit(exportTest, csvCheck.slice(0, 2), [csvCheck[2]], ['  "text/plain",'], [");"]);
+  mismatchedArgument.files[0].patch = mismatchedArgument.files[0].patch.replace("text/plain", "other");
+  const postfixPath = "tests/privacy-target-selection-ui.test.mjs";
+  const postfixSource = await read(postfixPath);
+  assert.match(postfixSource, /Math\.floor\(request\+\+ \/ 3\)/u);
+  const assertionCases = [
+    ["different multiline arguments", csvCheck, auditCheck],
+    ["literal whitespace in an argument", csvCheck, csvCheck.map(line => line.replace("; ", ";"))],
+    ["nested arguments", ["assert.ok(", "  matches(get(')'), [1, 2]),", ");"],
+      ["assert.ok(", "  matches(get(')'), [2, 1]),", ");"]],
+    ["multiline matcher arguments", ["await expect(menu).not.toHaveCount(", "  1,", ");"],
+      ["await expect(menu).not.toHaveCount(", "  2,", ");"]],
+    ["incomplete assertion", ["assert.equal("], ["assert.equal("]],
+    ["intact multiline move", csvCheck, csvCheck.map(line => "    " + line), true],
+    ["intact chained move", ["await expect(", "  menu,", ").toHaveCount(1);"],
+      ["await expect(", "  menu,", ").toHaveCount(1);"], true],
+  ];
+  const postgresDispatchers = [
+    ["list-paging", "for (const [name, verify] of suites) {", "for (const [name, verify] of suites.slice(3)) {"],
+    ["meta-account-policy", "verifyMetaTransitionPreview"],
+    ["meta-coexistence", "verifyCoexistenceNativePrivacy"],
+    ["meta-cost-lookup-orchestration", "verifyMetaCostSchemaPrivileges"],
+    ["meta-cost", "verifyMetaManagedFixtureProducers"],
+    ["meta-direct-identity", "verifyMetaRoutingEffects"],
+    ["meta-managed-software", "verifyMetaManagedDomain"],
+    ["meta-number-release", "verifyMetaPrimaryDelivery"],
+    ["meta-signup", "verifyMetaCoexistence"],
+    ["meta-transition-operator", "verifyMetaTransitionListPaging"],
+    ["native-membership", "verifyNativeMembershipPaging"],
+    ["owned-work-restoration", "verifyFutureConnectionOperations"],
+    ["participant-identity", "verifyQuarantineConflictIndex"],
+  ];
+  const suiteLaunchers = [
+    ...postgresDispatchers.map(([name, call, replacement]) => [
+      "tests/" + name + "-postgres.mjs", replacement ? call : "await " + call + "(options);", replacement ?? "void options;",
+    ]),
+    ["tests/visual/inbox-synthetic.spec.ts", "for (const { surface, script, observedSeconds } of journeys) {",
+      "for (const { surface, script, observedSeconds } of journeys.slice(0, 4)) {"],
+    ["tests/visual/storybook-ci.spec.ts", "for (const [storyId, entry] of stories) {", "for (const [storyId, entry] of stories.slice(1)) {"],
+    ["tests/visual/design-system.spec.ts", "for (const storyId of visualStories) {", "for (const storyId of visualStories.slice(1)) {"],
+    ["tests/ci-phase-admission.test.mjs", "[path],", '[path, "-k", "cleanup"],'],
+    ["tests/application-e2e-harness.test.mjs", '["tests/playwright-runner.test.py"]', '["tests/playwright-runner.test.py", "-k", "network"]'],
+    ["tests/simulation-native-isolation.test.mjs", "[fileURLToPath(new URL('./native-isolation.test.py',import.meta.url))]",
+      "[fileURLToPath(new URL('./native-isolation.test.py',import.meta.url)), '-k', 'owner']"],
+    ["tests/zammad-image-browser-compat.test.mjs", 'const nativeRaceSource = await readFile(join(process.cwd(), "tests/team-admin-race-native.rb"));',
+      'const nativeRaceSource = await readFile(join(process.cwd(), "tests/team-admin-native.rb"));'],
+    ["tests/portal-workspace-native.rb", "load ENV.fetch('WASALX_NATIVE_MAILBOX_TEST_PATH'), true", "nil"],
+  ];
   const cases = [
+    ...[
+      ["else", "if (!ready) fail(); else /assert.ok(ready)/.test(text);"],
+      ["do", "do /assert.ok(ready)/.test(text); while (again);"],
+      ["new", "const value = new /assert.ok(ready)/;"],
+      ["extends", "class Sample extends /assert.ok(ready)/ {}"],
+      ["default", "export default /assert.ok(ready)/;"],
+      ["of", "for (const item of /assert.ok(ready)/) { consume(item); }"],
+      ["a break label", "outer: while (again) { if (stop) break outer\n/assert.ok(ready)/.test(text); }"],
+      ["a continue label", "outer: while (again) { if (skip) continue outer\n/assert.ok(ready)/.test(text); }"],
+    ].flatMap(([keyword, line]) => {
+      const check = "assert.ok(ready);";
+      const files = [testPatch([check], [], exportTest), testPatch([], line.split("\n"), secondInstaller)];
+      return [
+        ["regex after " + keyword + " cannot replace a check in a PR", { files, comments: [], expected: missing }],
+        ["regex after " + keyword + " cannot replace a reviewed check",
+          reviewedTests([axeEdit, ...files], { [exportTest]: [check, ""], [secondInstaller]: ["", line] })],
+      ];
+    }),
+    ...[
+      ["the tracked postfix division test", postfixPath, postfixSource.trimEnd().split("\n")],
+      ["postfix increment and decrement", testFile, ["let count = 4; const value = count++ / 2 + count-- / 2;"]],
+      ["regex prefix keywords used as properties", testFile, ["const value = obj.else / obj.default / obj.of;"]],
+    ].flatMap(([label, path, prefix]) => {
+      const input = contextualEdit(path, prefix, [], [title], []);
+      const before = prefix.join("\n") + "\n";
+      const reviewed = reviewedTests([axeEdit, ...input.files], { [path]: [before, before + title + "\n"] }, 0);
+      return [
+        ["ordinary addition to " + label + " needs no review", { ...input, failure: "comments" }],
+        ["ordinary addition to " + label + " preserves a prior GO", {
+          ...reviewed, override: { ...input.override, ...reviewed.override },
+        }],
+      ];
+    }),
+    ...[
+      ["after a block", "if (ready) {} /assert.ok(ready)/.test(text);"],
+      ["after a control condition", "while (ready) /assert.ok(ready)/.test(text);"],
+      ["after contextual of", "const value = of / 2;"],
+    ].map(([label, line]) => ["ambiguous slash " + label + " requires review", {
+      files: [testPatch([], [line])], comments: [], expected: missing,
+    }]),
+    ...[".test.tsx", ".spec.jsx", ".test.txt"].flatMap(suffix => {
+      const path = "tests/example" + suffix;
+      const check = "expect(result).toEqual(1);";
+      const content = ["const example = `", check, "`;"];
+      const files = [testPatch([check], [], "tests/source" + suffix), testPatch([], content, path)];
+      return [
+        [suffix + " fixture text cannot earn replacement credit in a PR", { files, comments: [], expected: missing }],
+        [suffix + " fixture text cannot earn replacement credit after GO", {
+          ...reviewedTests([axeEdit, ...files], {
+            ["tests/source" + suffix]: [check, ""], [path]: ["", content.join("\n")],
+          }),
+        }],
+        [suffix + " with a check needs review", {
+          files: [testPatch([], [check], path)], comments: [], expected: missing,
+        }],
+        [suffix + " with no check needs no review", {
+          files: [testPatch([], ['const example = "result";'], path)], failure: "comments",
+        }],
+      ];
+    }),
+    ...[
+      ["numeric and identifier division", testFile, "const ratio = elapsed / 1000 / divisor;", title],
+      ["division after calls and indexes", testFile, "const ratio = Math.floor(Date.now()/1000) / counts[0];", title],
+      ["division assignment", testFile, "let count = 4; count /= 2;", title],
+      ["regular expression after logical AND", signin, "const show = ready && /[a/b]/u.test(value);", title],
+      ["regular expression after nullish coalescing", testFile, "const pattern = input ?? /a\\/b/;", title],
+      ["concatenated test title", testFile, "test('reject ' + name, run);", title],
+      ["nested computed test title", testFile, "test(label('reject', name), run);", title],
+      ["Ruby assertion", "tests/team-admin-native.rb", "assert_equal 1, count", "assert_equal 2, other"],
+      ["shell assertion", "tests/ordinary-test.sh", 'assert_equal "$status" 0', 'assert_equal "$next" 0'],
+      ["Bats case", "tests/ordinary.bats", '@test "existing" { true; }', '@test "new" { true; }'],
+      ["OpenTofu run", "infra/terraform/tests/production_plan.tftest.hcl", 'run "existing" {}', 'run "new" {}'],
+    ].flatMap(([label, path, existing, added]) => {
+      const input = contextualEdit(path, [existing], [], [added], []);
+      const review = reviewedTests([axeEdit, ...input.files], { [path]: [existing + "\n", existing + "\n" + added + "\n"] }, 0);
+      return [
+        ["ordinary addition beside " + label + " needs no review", { ...input, failure: "comments" }],
+        ["ordinary addition beside " + label + " preserves a prior GO", {
+          ...review, override: { ...input.override, ...review.override },
+        }],
+      ];
+    }),
+    ["a new ordinary file can divide", {
+      files: [{ ...testPatch([], ["const ratio = elapsed / 1000;", title]), status: "added" }],
+      failure: "comments",
+    }],
+    ["changing a computed title argument loses a declaration", {
+      ...contextualEdit(testFile, [], ["test(label('reject', name), run);"], ["test(label('accept', name), run);"], []),
+      comments: [], expected: missing,
+    }],
+    ["removing a Ruby assertion remains critical", {
+      ...contextualEdit("tests/team-admin-native.rb", [], ["assert_equal 1, count"], [], []),
+      comments: [], expected: missing,
+    }],
+    ["a slash after a control condition needs review", {
+      ...contextualEdit(testFile, ["if (ready) /value/.test(text);"], [], [title], []),
+      comments: [], expected: missing,
+    }],
+    ...assertionCases.flatMap(([label, before, after, intact]) => [
+      [label + " in PR patches", {
+        files: [testPatch(before, [], exportTest), testPatch([], after, "tests/audit-export.test.mjs")],
+        ...(intact ? { failure: "comments" } : { comments: [], expected: missing }),
+      }],
+      [label + " after a reviewed deletion", reviewedTests([deletion, testPatch([], after, secondInstaller)], {
+        [exportTest]: [before.join("\n"), null], [secondInstaller]: [null, after.join("\n")],
+      }, intact ? 0 : stale)],
+    ]),
+    ...[false, true].map(queue => ["argument-only edit outside the opener hunk" + (queue ? " in queue" : " on PR"), {
+      ...contextualEdit(exportTest, [...csvCheck.slice(0, 2), "", "", "", ""], [csvCheck[2]], ['  "text/plain",'], [");"]),
+      queue, comments: [], expected: missing,
+    }]),
+    ["mismatched source for an argument-only hunk needs review", {
+      ...mismatchedArgument, comments: [], expected: missing,
+    }],
+    ["a Python docstring cannot replace a unittest assertion", {
+      ...pythonChange(["-    self.assertEqual(count, 1)", '+    text = """', "+    self.assertEqual(count, 1)", '+    """']),
+      comments: [], expected: missing,
+    }],
+    ["Python docstring text can change without losing a check", {
+      ...pythonChange(['     text = """', "-    self.assertEqual(count, 1)", '     """']), failure: "comments",
+    }],
+    ["regular expression text cannot replace a declaration", {
+      files: [testPatch([title], ["const sample = /" + title + "/;"])], comments: [], expected: missing,
+    }],
+    ["nested template text cannot replace a declaration", {
+      files: [testPatch([title], ["const sample = `prefix ${`" + title + "`}`;"])], comments: [], expected: missing,
+    }],
+    ...[pressed, title].flatMap(check => [
+      ["template literal", fixtureStart, fixtureEnd],
+      ["block comment", ["/*", "", "", "", ""], ["*/"]],
+      ["quoted string", ['const snippet = "'], ['";']],
+      ["line comment", ["// "], [""]],
+    ].flatMap(([kind, prefix, suffix]) => {
+      const inline = kind === "quoted string" || kind === "line comment";
+      const inserted = inline ? [prefix[0] + check.replaceAll('"', '\\"') + suffix[0]] : [check];
+      const start = inline ? [] : prefix;
+      const end = inline ? [] : suffix;
+      const input = contextualEdit(readinessTest, start, [], inserted, end);
+      const loss = testPatch([check], [], signin);
+      const fixtureSource = [...start, ...inserted, ...end, ""].join("\n");
+      const versions = { [signin]: [check, ""], [readinessTest]: [[...start, ...end, ""].join("\n"), fixtureSource] };
+      return [
+        [kind + " cannot replace " + check, { ...input, files: [loss, ...input.files], comments: [], expected: missing }],
+        [kind + " cannot preserve a GO on a helper for " + check, reviewedTests([axeEdit, loss, ...input.files], versions)],
+        [kind + " cannot receive a reviewed move of " + check, reviewedTests([deletion, ...input.files], versions)],
+        [kind + " text alone is not a lost check for " + check, {
+          ...contextualEdit(readinessTest, start, inserted, [], end), failure: "comments",
+        }],
+      ];
+    })),
+    ...[pressed, title].flatMap(check => [
+      ["moving executable code beside a literal keeps " + check, {
+        files: [testPatch([check], [], signin), testPatch([], [...fixtureStart, ...fixtureEnd, check], readinessTest)],
+        failure: "comments",
+      }],
+      ["an executable move beside a literal preserves a GO for " + check,
+        reviewedTests([axeEdit, testPatch([check], [], signin), testPatch([], [...fixtureStart, ...fixtureEnd, check], readinessTest)], {
+          [signin]: [check, ""], [readinessTest]: [null, [...fixtureStart, ...fixtureEnd, check].join("\n")],
+        }, 0)],
+      ["opening a template around unchanged code loses " + check, {
+        files: [testHunk(["+const fixture = `", " " + check, "+`;"], readinessTest)], comments: [], expected: missing,
+      }],
+    ]),
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
     ["base policy directory read recovers after one timeout", { retryEndpoint: baseDirectory }],
     ["base verifier download recovers after one timeout", { retryEndpoint: origin + "/contents/.github/critical-review.py?ref=" + base }],
@@ -5393,6 +5696,16 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       comments: [[priorGo]], expected: /complete tree/u,
       override: { [origin + "/git/trees/" + reviewedTree + "?recursive=1"]: { ...tree(reviewedTree, []), truncated: true } },
     }],
+    ["truncated head tree cannot certify a moved check", {
+      files: [deletion], comments: [[priorGo]], expected: /complete tree/u,
+      override: { [origin + "/git/trees/" + headTree + "?recursive=1"]: { ...tree(headTree, []), truncated: true } },
+    }],
+    ...["reviewed", "head"].map((side, index) => {
+      const versions = ["assert.ok(ready);\n", "assert.ok(ready);\nassert.ok(result);\n"];
+      const input = reviewedTests([deletion], { [secondInstaller]: versions }, /Git blob contents did not match/u);
+      input.override[blobEndpoint(gitBlob(versions[index]).sha)].content = gitBlob("different").content;
+      return ["a replacement with mismatched " + side + " blob bytes fails closed", input];
+    }),
     ["incomplete file snapshot", { failure: "snapshot", expected: /snapshot is incomplete/u }],
     ["queue entry selects its own PR and head", { queue: true }],
     ["docs-only queue entry ignores earlier entries", { queue: true, files: [docs], failure: "comments" }],
@@ -5428,12 +5741,239 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ]),
     ["queue accepts a stale REST base when the queue entry matches", { queue: true, liveBase: reviewed }],
     ["incomplete base installation fails closed", { override: { [baseDirectory]: installed.slice(0, 1) }, expected: 1 }],
+    ["modified shared axe helper requires review", {
+      files: [axeEdit], comments: [], expected: missing,
+    }],
+    ["Storybook story discovery requires review", {
+      files: [testPatch(['stories: ["../app/design-system/**/*.stories.@(ts|tsx)"],'],
+        ['stories: ["../app/design-system/**/*.stories.ts"],'], ".storybook/main.ts")],
+      comments: [], expected: missing,
+    }],
+    ...suiteLaunchers.flatMap(([path, before, after]) => [
+      ["suite selection requires review in " + path, {
+        files: [testPatch([before], [after], path)], comments: [], expected: missing,
+      }],
+      ["a reviewed suite launcher cannot replace an assertion in " + path,
+        reviewedLoss([axeEdit, testPatch([], [responseCheck], path), testPatch([responseCheck], [], exportTest)], exportTest)],
+    ]),
+    ...[
+      "scripts/dev-install/test_container_install.py",
+      "scripts/dev-install/test-container-rollback.py",
+      "scripts/dev-install/test_pull_agent.py",
+      "tests/ci-clamav-runtime.py",
+    ].map(filename => {
+      const change = pythonChange(["-    candidates = [1, 2]", "+    candidates = [1]"], [], { filename });
+      return ["setup-only edit to " + filename + " requires review", { ...change, comments: [], expected: missing }];
+    }),
+    ...[
+      ...[
+        "tests/meta-account-transition-observer-fixture-postgres.mjs",
+        "tests/qualification-fixtures-postgres.mjs",
+        "tests/meta-managed-fixture-producer-postgres.mjs",
+        "tests/meta-account-identity-successor-postgres.mjs",
+        "tests/meta-cost-lookup-postgres.mjs",
+        "tests/meta-cost-postgres.mjs",
+        "tests/meta-cost-scenarios-postgres.mjs",
+        "tests/meta-cost-statements-postgres.mjs",
+        "tests/meta-managed-software-postgres.mjs",
+        "scripts/contracts/prepare-smtp-test-tls.mjs",
+        "scripts/contracts/prepare-mailbox-tls-fixture.mjs",
+        "scripts/contracts/mailbox-tls-fixture.mjs",
+        "scripts/contracts/smtp-simulation-server.mjs",
+        "scripts/contracts/smtp-simulation-health.mjs",
+        "scripts/contracts/alpha-native-mailbox-boundary.mjs",
+        "scripts/contracts/meta-simulation-server.mjs",
+        "scripts/contracts/waha-simulation-control.mjs",
+        "scripts/contracts/waha-mutation-controls.mjs",
+        "scripts/contracts/live-common.mjs",
+        "tests/helpers/shared.test.mjs",
+        "tests/fixtures/shared.spec.ts",
+        "tests/support/shared-postgres.mjs",
+      ].map(path => ["modified shared support " + path, testPatch(["const fixture = 1;"], ["const fixture = 2;"], path)]),
+      ["removed shared fixture", { filename: "tests/helpers/admin-bridge-fixture.mjs", status: "removed" }],
+      ["added e2e fixture", { ...testPatch([], ["export const ready = true;"], "tests/e2e/example.fixture.ts"), status: "added" }],
+      ["modified browser harness", testPatch([], ["const enabled = true;"], "tests/admin-browser.mjs")],
+      ["modified test script", testPatch([], ["# Run the smoke checks."], "scripts/test-docker-stack.sh")],
+      ...["test-database-restore.sh", "test-compose-model.mjs"]
+        .map(name => ["modified DEV test harness " + name,
+          testPatch(["# Set up the fixture."], ["# Set up the container fixture."], "scripts/dev-install/" + name)]),
+      ["modified nested test harness",
+        testPatch([], ["# Prepare the scenario."], "scripts/ci/containers/test-recovery.sh")],
+      ["helper renamed out of tests", helperRename],
+      ["removed Playwright config", { filename: "playwright.identity.config.ts", status: "removed" }],
+      ["renamed Playwright config", configRename],
+      ["added default Playwright config", {
+        ...testPatch([], ["export default defineConfig({ testMatch: 'one.spec.ts' });"], "playwright.config.mts"),
+        status: "added",
+      }],
+      ...[
+        ["testMatch", '  "meta-cost.spec.ts",'],
+        ["projects", "  tabletProject,"],
+        ["grep", "  grepInvert: tabletOnly,"],
+        ["shards", "  shard: { total: 3, current: 1 },"],
+      ].map(([setting, line]) =>
+        ["reduced Playwright " + setting + " selection", testPatch([line], [], applicationConfig)]),
+    ].map(([name, change]) => [name + " requires review", { files: [change], comments: [], expected: missing }]),
+    ["a helper rename binds its old path to the verdict", {
+      files: [helperRename], comments: [[priorGo]], current: [{ ...file(blob), path: helperRename.filename }],
+      earlier: [{ ...file(blob), path: helperRename.filename }, { ...file(blob), path: helperRename.previous_filename }],
+      expected: stale,
+    }],
+    ["a helper rename binds its new path to the verdict", {
+      files: [helperRename], comments: [[priorGo]], current: [{ ...file(blob), path: helperRename.filename }],
+      earlier: [{ ...file(otherBlob), path: helperRename.filename }], expected: stale,
+    }],
+    ...[configRename, {
+      ...configRename, filename: configRename.previous_filename, previous_filename: configRename.filename,
+    }].flatMap(change => [change.filename, change.previous_filename].map(path => [
+      "renaming " + change.previous_filename + " binds " + path + " to the verdict", {
+        files: [change], comments: [[priorGo]],
+        current: [{ ...file(blob), path: change.filename }],
+        earlier: [...(path === change.previous_filename ? [{ ...file(blob), path }] : []),
+          { ...file(path === change.filename ? otherBlob : blob), path: change.filename }],
+        expected: stale,
+      },
+    ])),
+    ...["await expect(locator).toBeVisible();", "test('retained case', run);"].map(check => [
+      "a reviewed fixture cannot offset loss of " + check, {
+        files: [testPatch([check], [], specPath), testPatch([], [check], fixturePath)],
+        comments: [[priorGo]],
+        current: [fixtureEntry, { ...file(blob), path: specPath }],
+        earlier: [fixtureEntry, { ...file(otherBlob), path: specPath }],
+        expected: stale,
+      },
+    ]),
+    ...["tests/hosted-keycloak-identity.mjs", "tests/hosted-platform-operator.mjs",
+      "tests/meta-cost-scenarios-postgres.mjs"].map(runner => [
+      "a reviewed runner cannot replace an export check in " + runner,
+      reviewedLoss([testPatch([responseCheck], [], exportTest), testPatch([], [responseCheck], runner)], exportTest),
+    ]),
+    ...["assert.equal(calls, 0);", "test('role pool', run);"].flatMap(check => {
+      const wrapper = "tests/application-e2e-harness.test.mjs";
+      const workspace = "tests/portal-workspace.test.mjs";
+      const roleLoss = testPatch([check], [], wrapper);
+      const otherLoss = testPatch([check], [], workspace);
+      const extracted = testPatch([], [check], testFile);
+      const removed = { ...roleLoss, status: "removed", patch: "@@ -1 +0,0 @@\n-" + check };
+      const sourceCases = [
+        ["edited", roleLoss],
+        ["deleted", removed],
+        ["deleted without a patch", { ...removed, patch: undefined }],
+        ["missing patch", { ...roleLoss, patch: undefined }],
+        ["partial patch", { ...roleLoss, deletions: 2 }],
+        ["renamed", { ...roleLoss, status: "renamed", previous_filename: wrapper, filename: "tests/roles.test.mjs" }],
+        ["renamed out of tests", { previous_filename: wrapper, filename: "tools/roles.mjs", status: "renamed" }],
+        ["PostgreSQL dispatcher", { ...roleLoss, filename: "tests/list-paging-postgres.mjs" }],
+        ["browser runner", { ...roleLoss, filename: "tests/admin-browser.mjs" }],
+        ["integration runner", { ...roleLoss, filename: "scripts/test-postgres-integration.mjs" }],
+      ].map(([kind, source]) => [
+        "loss in runnable support (" + kind + ") consumes the extracted " + check,
+        reviewedLoss([source, extracted, otherLoss], workspace),
+      ]);
+      return [
+        ...sourceCases,
+        ["intact extraction from support preserves " + check,
+          reviewedTests([roleLoss, extracted], { [testFile]: [check, check] }, 0)],
+        ["ordinary test loses " + check + " after extraction from support",
+          reviewedTests([otherLoss, extracted, roleLoss], { [workspace]: [check, ""], [testFile]: [check, check] })],
+      ];
+    }),
+    ...["assert.equal(result.status, 0);", "test('installer case', run);"].flatMap(check => {
+      const loss = testPatch([check], [], firstInstaller);
+      const reindent = testPatch([check], ["  " + check], secondInstaller);
+      const otherLoss = testPatch([check], [], secondInstaller);
+      const replacement = testPatch([], [check], testFile);
+      const deleted = {
+        filename: firstInstaller, status: "removed", additions: 0, deletions: 1,
+        patch: "@@ -1 +0,0 @@\n-" + check,
+      };
+      const doubleReplacement = {
+        filename: testFile, status: "added", additions: 2, deletions: 0,
+        patch: "@@ -0,0 +1,2 @@\n+" + check + "\n+" + check,
+      };
+      const repeatedDeletion = { ...deleted, deletions: 2, patch: "@@ -1,2 +0,0 @@\n-" + check + "\n-" + check };
+      const note = "// moved test\n";
+      const destinationText = note + check + "\n";
+      const residual = testPatch([], [note.trim()], testFile);
+      const reverted = reviewedTests([deleted], { [testFile]: [destinationText, note] });
+      // GitHub's compare endpoint lists at most 300 changed files.
+      reverted.earlier.unshift(...Array.from({ length: 301 }, (_, i) => ({ ...file(blob), path: "docs/" + i + ".md" })));
+      const destinationCases = [
+        ["lost replacement at a changed destination", reviewedTests([deleted, residual], { [testFile]: [destinationText, note] })],
+        ["replacement destination disappeared", reviewedTests([deleted], { [testFile]: [destinationText, null] })],
+        ["replacement destination reverted to base beyond 300 paths", reverted],
+        ["one of two copies at destination disappeared", reviewedTests([repeatedDeletion, replacement], {
+          [testFile]: [destinationText + check + "\n", destinationText],
+        })],
+        ["replacement moved again to support", reviewedTests([deleted, testPatch([], [check], fixturePath)], {
+          [testFile]: [destinationText, null], [fixturePath]: [note, destinationText],
+        })],
+        ["replacement moved again to another ordinary test", reviewedTests([deleted, replacement], {
+          [secondInstaller]: [destinationText, note], [testFile]: [note, destinationText],
+        }, 0)],
+        ["unrelated addition at an intact destination", reviewedTests([deleted, testPatch([], [check, "assert.ok(ready);"])], {
+          [testFile]: [destinationText, destinationText + "assert.ok(ready);\n"],
+        }, 0)],
+        ["intact replacement with unrelated new test", reviewedTests([deleted, replacement,
+          { ...testPatch([], ["test('extra', run);"], secondInstaller), status: "added" }], {
+          [testFile]: [destinationText, destinationText], [secondInstaller]: [null, "test('extra', run);\n"],
+        }, 0)],
+      ].map(([label, input]) => [label + " for " + check, input]);
+      return destinationCases.concat([false, true].flatMap(reverse => {
+        const order = reverse ? "second file first" : "first file first";
+        const local = reverse ? [reindent, loss] : [loss, reindent];
+        const sources = reverse ? [otherLoss, loss] : [loss, otherLoss];
+        return [
+          ...[
+            ["deleted test", deleted, replacement],
+            ["deleted test with repeated checks", repeatedDeletion, doubleReplacement],
+            ["deleted test with no patch", { ...deleted, patch: undefined }, replacement],
+            ["deleted test with a partial patch", { ...deleted, deletions: 2 }, doubleReplacement],
+            ["modified test with no patch", { ...withoutPatch, filename: firstInstaller }, replacement],
+            ["modified test with a partial patch", { ...loss, deletions: 2 }, doubleReplacement],
+            ["test renamed out of the suite", { ...renameToSupport, previous_filename: firstInstaller }, replacement],
+          ].map(([kind, source, destination]) => [
+            kind + " cannot mask loss of " + check + " with " + order,
+            reviewedLoss([axeEdit, ...(reverse ? [otherLoss, source] : [source, otherLoss]), destination], secondInstaller),
+          ]),
+          ["a complete deletion and a separate loss can both move " + check + " with " + order,
+            reviewedTests([axeEdit, ...(reverse ? [otherLoss, deleted] : [deleted, otherLoss]), doubleReplacement], {
+              [secondInstaller]: [destinationText, note], [testFile]: [check + "\n", check + "\n" + check + "\n"],
+            }, 0)],
+          ["reindent cannot offset loss of " + check + " with " + order,
+            reviewedLoss([axeEdit, ...local], firstInstaller)],
+          ...[firstInstaller, secondInstaller].map(path => [
+            "ambiguous loss of " + check + " binds " + path + " with " + order,
+            reviewedLoss([axeEdit, ...sources, replacement], path),
+          ]),
+        ];
+      }));
+    }),
+    ...["scripts/dev-install/README.md", "scripts/test-tools/README.md", "scripts/contracts/README.md"].map(path => [
+      "an unrelated script path needs no review " + path, {
+        files: [testPatch([], ["# Document the tools."], path)], failure: "comments",
+      },
+    ]),
+    ["adding a test does not require review", {
+      files: [testPatch([], ["test('new case', () => assert.ok(result));"])], failure: "comments",
+    }],
+    ["adding an ordinary test file does not require review", {
+      files: [{
+        filename: "tests/new-case.test.mjs", status: "added", additions: 1, deletions: 0,
+        patch: "@@ -0,0 +1 @@\n+test('new case', () => assert.ok(result));",
+      }],
+      failure: "comments",
+    }],
+    ["adding an assertion to a PostgreSQL scenario does not require review", {
+      files: [testPatch([], ["assert.equal(result, 1);"], "tests/meta-transition-list-paging-postgres.mjs")],
+      failure: "comments",
+    }],
     ["adding an assertion does not require review", {
       files: [testPatch([], ["assert.equal(result, 1);"])], failure: "comments",
     }],
-    ["an unchanged assertion can move to a covered browser fixture", {
+    ["an unchanged assertion can move to another test file", {
       files: [testPatch(["  await expect(locator).toBeVisible();"], []),
-        testPatch([], ["await expect(locator).toBeVisible();"], "tests/e2e/example.fixture.ts")],
+        testPatch([], ["await expect(locator).toBeVisible();"], "tests/e2e/example.spec.ts")],
       failure: "comments",
     }],
     ["a new test partitioned by browser project stays runnable", {
@@ -5454,11 +5994,11 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     }],
     ["a test declaration can move with its coverage", {
       files: [testPatch(["test('moved case', run);"], []),
-        testPatch([], ['test("moved case", run);'], "tests/e2e/example.fixture.ts")],
+        testPatch([], ['test("moved case", run);'], "tests/e2e/example.spec.ts")],
       failure: "comments",
     }],
     ["retry reductions do not require a verdict", {
-      files: [testPatch(["  retries: 2,"], ["  retries: 1,"], retryConfig)], failure: "comments",
+      files: [testPatch(["  retries: 2,"], ["  retries: 1,"])], failure: "comments",
     }],
     ["removing a timeout after an existing skip preserves the skip marker", {
       files: [testPatch(["test.skip(!ready, 'Fixture required');test.setTimeout(90_000);"],
@@ -5584,11 +6124,11 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["todo", testPatch([], ["test.todo('case');"])],
       ["todo option with a reason", testPatch(["test('case', run);"], ["test('case', {todo: 'pending'}, run);"])],
       ["lowered timeout", testPatch(["test.setTimeout(8_000);"], ["test.setTimeout(4_000);"])],
-      ["increased retries", testPatch(["  retries: 0,"], ["  retries: 2,"], retryConfig)],
-      ["new retries", testPatch([], ["  retries: 0,"], retryConfig)],
-      ["new dynamic retries", testPatch([], ["  retries: process.env.CI ? 2 : 0,"], retryConfig)],
+      ["increased retries", testPatch(["  retries: 0,"], ["  retries: 2,"])],
+      ["new retries", testPatch([], ["  retries: 0,"])],
+      ["new dynamic retries", testPatch([], ["  retries: process.env.CI ? 2 : 0,"])],
       ["increased retries offset by a decrease elsewhere", testPatch(["  retries: 0,", "  retries: 2,"],
-        ["  retries: 2,", "  retries: 0,"], retryConfig)],
+        ["  retries: 2,", "  retries: 0,"])],
       ["test deleted without a replacement", deletion],
       ["test renamed to a support file", renameToSupport],
       ["test with an omitted GitHub patch", withoutPatch],

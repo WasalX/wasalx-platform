@@ -55,7 +55,7 @@ See the [development commands](docs/development.md) for setup, checks, builds, a
 
 ## Critical paths
 
-[.github/critical-paths.json](.github/critical-paths.json) maps critical classes: production and its hosts/VMs, secrets and credentials, real people's or customer data and hosts holding it (the server is the exposure boundary), making anything public, network or access rules opening outside access, and repo settings and release gates (including non-dependency `package.json` edits and removing, skipping or weakening tests). Unlisted changes in these classes need review. Routine dependency changes merge on green required CI and dependency review. WasalX has no safety-critical domain rules. Other changes merge on green required CI, with a ready rollback for DEV, CI and test host changes. See [DELIVERY.md](DELIVERY.md#branching-and-merging).
+[.github/critical-paths.json](.github/critical-paths.json) maps critical classes: production and its hosts/VMs, secrets and credentials, real people's or customer data and hosts holding it (the server is the exposure boundary), making anything public, network or access rules opening outside access, and repo settings and release gates (including non-dependency `package.json` edits and [critical test changes](DELIVERY.md#test-policy)). Unlisted changes in these classes need review. Routine dependency changes merge on green required CI and dependency review. WasalX has no safety-critical domain rules. Other changes merge on green required CI, with a ready rollback for DEV, CI and test host changes. See [DELIVERY.md](DELIVERY.md#branching-and-merging).
 
 ## Data safety
 
