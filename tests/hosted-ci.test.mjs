@@ -1898,6 +1898,74 @@ function fixtureObservationWindow(label, durations, firstRun = 110, hour = 2) {
   return { ...fixtureMatrix(legs), ...window, first_run: firstRun, last_run: firstRun + 4 };
 }
 
+function portalBuildWindow(label, seconds, firstRun = 110, hour = 13) {
+  const window = fixtureObservationWindow(label, seconds, firstRun, hour);
+  for (const sample of window.samples) sample.build_step = "Build the portal twice and require identical client output";
+  return window;
+}
+
+test("only complete double-build measurements can release Portal limits", async t => {
+  const http = "ci.yml/portal-http";
+  const browser = "ci.yml/portal-browser-build";
+  const fast = "main-fast.yml/build-integration";
+  const setup = ({ timing, workflows, holds }) => {
+    workflows["main-fast.yml"].jobs["build-integration"] = { "timeout-minutes": 4 };
+    timing.main_fast.jobs["build-integration"] = { runs: 6, p95_minutes: 0.7333 };
+    timing.jobs["portal-browser-build"].max_success = { run: 104, job: 5000, seconds: 146 };
+    holds[fast] = holds[browser] = 4;
+  };
+  for (const label of [http, browser, fast]) {
+    const check = (record, minutes = 2, keepHold = false) => checkMeasurementChange(setup, ({ timing, workflows, holds }) => {
+      const [file, id] = label.split("/");
+      workflows[file].jobs[id]["timeout-minutes"] = minutes;
+      if (!keepHold) delete holds[label];
+      if (label === browser) timing.whole_jobs[http] = portalBuildWindow(http, 170, 160);
+      if (record) timing.whole_jobs[label] = record;
+    });
+    const rejection = /Portal HTTP must share|must stay at its held limit|has no recorded sample|removing its pending hold/u;
+    await t.test(label + " rejects a single build between #1049 and #1431", () =>
+      assert.rejects(() => check(fixtureObservationWindow(label, 51, 110, 9), label === http ? 1 : 2), rejection));
+    await t.test(label + " cannot release a hold using an older window at the same limit", () =>
+      assert.rejects(() => check(portalBuildWindow(label, 170, 110, 9), 4), rejection));
+    await t.test(label + " cannot cut under an unchanged hold with stale measurements", () =>
+      assert.rejects(() => check(portalBuildWindow(label, 100, 110, 9), 3, true), rejection));
+    await t.test(label + " rejects a mixed window across the workload change", () => {
+      const mixed = portalBuildWindow(label, 68);
+      mixed.window_start = "2026-12-08T11:00:00Z";
+      mixed.samples[0].started_at = "2026-12-08T11:42:00Z";
+      mixed.samples[0].completed_at = "2026-12-08T11:43:08Z";
+      return assert.rejects(() => check(mixed), rejection);
+    });
+    await t.test(label + " requires the double-build step even on a later job", () => {
+      const mixed = portalBuildWindow(label, 68);
+      mixed.samples[0].build_step = "Build the portal";
+      return assert.rejects(() => check(mixed), /double-build step/u);
+    });
+    await t.test(label + " rejects missing build identity", () =>
+      assert.rejects(() => check(fixtureObservationWindow(label, 68, 110, 13)), /double-build step/u));
+    await t.test(label + " validates every current job before releasing a hold", () => {
+      const invalid = portalBuildWindow(label, 68);
+      invalid.samples[0].attempt = 2;
+      return assert.rejects(() => check(invalid), /successful first-attempt jobs/u);
+    });
+    await t.test(label + " accepts a complete double-build window", () => check(portalBuildWindow(label, 68)));
+    await t.test(label + " keeps history without carrying over its old maximum", () =>
+      check([fixtureObservationWindow(label, 146, 110, 9), portalBuildWindow(label, 68, 120)]));
+    await t.test(label + " derives the cap only from current builds", () =>
+      assert.rejects(() => check([fixtureObservationWindow(label, 170, 110, 9), portalBuildWindow(label, 68, 120)], 3),
+        /above its 2 min cap|must stay at its held limit/u));
+    await t.test(label + " preserves current slow successes", () =>
+      assert.rejects(() => check(portalBuildWindow(label, 68), 1), /slowest recorded success took 68 s/u));
+  }
+  await t.test("stale Portal HTTP evidence cannot end the shared browser budget", () =>
+    assert.rejects(() => checkMeasurementChange(setup, ({ ci, timing, holds }) => {
+      ci["portal-browser-build"]["timeout-minutes"] = 2;
+      delete holds[browser];
+      timing.whole_jobs[browser] = portalBuildWindow(browser, 68);
+      timing.whole_jobs[http] = fixtureObservationWindow(http, 51, 130, 9);
+    }), /Portal HTTP must share the browser build limit/u));
+});
+
 test("a raise requires five distinct runs after the base workload window", async t => {
   for (const matrix of [false, true]) {
     const label = matrix ? "branch-image.yml/publish zammad" : "cache-seed.yml/seed-caches";
