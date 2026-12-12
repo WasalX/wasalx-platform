@@ -45,6 +45,7 @@ import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
 import { registerDialogFocusJourneys } from "./dialog-focus.fixture";
 import { registerConnectionNotFoundJourneys } from "./connection-not-found.fixture";
+import { registerCaseWorkspaceHealthJourneys } from "./case-workspace-health.fixture";
 import {
   consumeExpectedTeamActionError,
   registerTeamActionJourneys,
@@ -2145,3 +2146,4 @@ registerDialogFocusJourneys("en", role, open, (page, path) =>
 registerConnectionNotFoundJourneys("en", role, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
+registerCaseWorkspaceHealthJourneys("en", role, open);
