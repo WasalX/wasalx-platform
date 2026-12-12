@@ -423,6 +423,9 @@ esac
               ["wrong run", { result: "ROLLED_BACK", run: 18 }, /invalid stored dev deployment receipt/u],
               ["wrong attempt", { result: "ROLLED_BACK", attempt: 1 }, /invalid stored dev deployment receipt/u],
               ["invalid digest", { result: "ROLLED_BACK", images: ["invalid"] }, /invalid stored dev deployment receipt/u],
+              ["two digests for one image", {
+                result: "ROLLED_BACK", images: [image, image.replace(/a{64}$/u, "b".repeat(64))],
+              }, /invalid stored dev deployment receipt/u],
             ];
             for (const [label, changes, diagnostic] of invalidPayloads) {
               for (const hasExactReceipt of [false, true]) {
@@ -539,7 +542,9 @@ esac
                 assert.ifError(duplicate.error);
                 assert.equal(duplicate.status, 0, duplicate.stderr);
               }
-              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+              const calls = await readFile(ghCalls, "utf8");
+              assert.doesNotMatch(calls, /--method POST/u);
+              assert.deepEqual(calls.match(/deployments\/\d+\/statuses/gu), ["deployments/41/statuses", "deployments/42/statuses"]);
             });
             const newer = { ...deployed, run: 18, attempt: 1 };
             const newerOptions = {
@@ -588,15 +593,27 @@ esac
                 assert.equal(current.status, 0, current.stderr);
                 assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "success");
                 if (interrupted) {
+                  await Promise.all([writeFile(ghCalls, ""), writeFile(summary, "")]);
                   const failed = markCurrent(newerOptions, { FAIL_CURRENT_STATUS: "yes" });
                   assert.ifError(failed.error);
                   assert.ok(failed.status > 0, failed.stderr);
                   assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "inactive");
                   assert.equal(await readFile(secondStatus, "utf8"), "");
+                  assert.equal(await readFile(summary, "utf8"), "");
+                  const calls = await readFile(ghCalls, "utf8");
+                  assert.deepEqual(calls.match(/deployments\/\d+\/statuses --input -/gu), [
+                    "deployments/41/statuses --input -", "deployments/42/statuses --input -",
+                  ]);
+                  await writeFile(ghCalls, "");
                 }
                 const next = markCurrent(newerOptions);
                 assert.ifError(next.error);
                 assert.equal(next.status, 0, next.stderr);
+                if (interrupted) {
+                  const calls = await readFile(ghCalls, "utf8");
+                  assert.doesNotMatch(calls, /--method POST .*\/deployments --input/u);
+                  assert.deepEqual(calls.match(/deployments\/\d+\/statuses --input -/gu), ["deployments/42/statuses --input -"]);
+                }
                 assert.equal(JSON.parse(await readFile(firstStatus, "utf8")).state, "inactive");
                 assert.equal(JSON.parse(await readFile(secondStatus, "utf8")).state, "success");
                 const statusHistory = (await readFile(join(directory, "status-history-41.jsonl"), "utf8"))
@@ -644,6 +661,106 @@ esac
                   JSON.stringify({ state: id === 41 || id === 43 ? "success" : "inactive" }))),
               ]);
             };
+            const submitOutcome = (result, images, current = false) => {
+              const options = {
+                ...runOptions,
+                env: { ...runOptions.env, DEV_RECEIPT: JSON.stringify({ ...receipt, result, images }) },
+              };
+              return current ? markCurrent(options) : spawnSync(bash, args, options);
+            };
+            const rejectImageConflict = async (rows, result, images, current = false) => {
+              await seedHistory(rows);
+              await Promise.all([writeFile(firstStatus, JSON.stringify(originalStatus)), writeFile(summary, "")]);
+              const before = await readFile(deployments, "utf8");
+              const invalid = submitOutcome(result, images, current);
+              assert.ifError(invalid.error);
+              const calls = await readFile(ghCalls, "utf8");
+              assert.match(calls, /--method GET .*\/deployments/u);
+              assert.doesNotMatch(calls, /--method POST/u);
+              assert.ok(invalid.status > 0, invalid.stderr);
+              assert.match(invalid.stderr, /conflicting dev deployment receipt images/u);
+              assert.equal(await readFile(deployments, "utf8"), before);
+              assert.equal(await readFile(summary, "utf8"), "");
+            };
+            const changed = [image.replace(/a{64}$/u, "b".repeat(64))];
+            await scenario.test("only a gate failure may omit verified images", async () => {
+              await Promise.all([writeFile(deployments, ""), writeFile(ghCalls, ""), writeFile(summary, "")]);
+              for (const outcome of ["DEPLOYED", "DEPLOY_FAILED", "ROLLED_BACK", "RECOVERY_REQUIRED"]) {
+                const invalid = submitOutcome(outcome, []);
+                assert.ifError(invalid.error);
+                assert.ok(invalid.status > 0, invalid.stderr);
+                assert.match(invalid.stderr, /invalid dev receipt/u);
+              }
+              assert.equal(await readFile(ghCalls, "utf8"), "");
+              assert.equal(await readFile(summary, "utf8"), "");
+            });
+            for (const current of [false, true]) {
+              const action = current ? "reconciliation" : "ordinary recording";
+              await scenario.test(`${action} rejects two digests for one image on first receipt`, async () => {
+                await Promise.all([writeFile(deployments, ""), writeFile(ghCalls, ""), writeFile(summary, "")]);
+                const images = current ? [...changed, image] : [image, ...changed];
+                const invalid = submitOutcome("DEPLOYED", images, current);
+                assert.ifError(invalid.error);
+                assert.ok(invalid.status > 0, invalid.stderr);
+                assert.match(invalid.stderr, /invalid dev receipt/u);
+                assert.equal(await readFile(ghCalls, "utf8"), "");
+                assert.equal(await readFile(deployments, "utf8"), "");
+                assert.equal(await readFile(summary, "utf8"), "");
+              });
+            }
+            for (const current of [false, true]) {
+              for (const exact of [false, true]) {
+                const action = current ? "reconciliation" : "ordinary recording";
+                const context = exact ? "alongside an exact success" : "before a new success";
+                await scenario.test(`${action} rejects later-page rollback image conflict ${context}`, async () => {
+                  const rows = history.slice(0, current ? 101 : 2);
+                  // The newest-first API returns this rollback on the last page.
+                  rows[0] = { ...original, payload: exact ? JSON.stringify(original.payload) : original.payload };
+                  if (exact) rows[1] = { ...rows[1], payload: { ...original.payload, result: "DEPLOYED", images: changed } };
+                  await rejectImageConflict(rows, "DEPLOYED", changed, current);
+                });
+              }
+            }
+            await scenario.test("rejects inconsistent stored images even when the incoming gate has no images", async () => {
+              const failure = { ...original, id: 42, payload: { ...original.payload, result: "DEPLOY_FAILED", images: changed } };
+              await rejectImageConflict([original, failure], "GATE_FAILED", []);
+            });
+            await scenario.test("rejects changed image multiplicity across outcomes", async () => {
+              await rejectImageConflict([original], "RECOVERY_REQUIRED", [image, image]);
+            });
+            await scenario.test("rejects a different image name with the same digest across outcomes", async () => {
+              await rejectImageConflict([original], "DEPLOYED", [legacyImages[0]]);
+            });
+            await scenario.test("rejects different verified images on a gate failure", async () => {
+              await rejectImageConflict([original], "GATE_FAILED", changed);
+            });
+            await scenario.test("accepts an empty gate and reordered equivalent images across rollback and success", async () => {
+              const rollback = { ...original, payload: { ...original.payload, images: legacyImages } };
+              await seedHistory([rollback]);
+              const thirdStatus = join(directory, "status-43.json");
+              await Promise.all([writeFile(firstStatus, JSON.stringify(originalStatus)), writeFile(secondStatus, ""), writeFile(thirdStatus, "")]);
+              const gate = submitOutcome("GATE_FAILED", []);
+              assert.ifError(gate.error);
+              assert.equal(gate.status, 0, gate.stderr);
+              const success = submitOutcome("DEPLOYED", canonicalImages);
+              assert.ifError(success.error);
+              assert.equal(success.status, 0, success.stderr);
+              const current = submitOutcome("DEPLOYED", legacyImages, true);
+              assert.ifError(current.error);
+              assert.equal(current.status, 0, current.stderr);
+              const stored = (await readFile(deployments, "utf8")).trim().split("\n").map(row => JSON.parse(row).payload);
+              assert.deepEqual(stored, [
+                rollback.payload, { ...original.payload, result: "GATE_FAILED", images: [] },
+                { ...original.payload, result: "DEPLOYED", images: canonicalImages },
+              ]);
+              assert.deepEqual(JSON.parse(await readFile(firstStatus, "utf8")), originalStatus);
+              assert.equal(JSON.parse(await readFile(thirdStatus, "utf8")).state, "success");
+              await writeFile(ghCalls, "");
+              const replay = submitOutcome("GATE_FAILED", []);
+              assert.ifError(replay.error);
+              assert.equal(replay.status, 0, replay.stderr);
+              assert.doesNotMatch(await readFile(ghCalls, "utf8"), /--method POST/u);
+            });
             for (const current of [false, true]) {
               for (const exact of [false, true]) {
                 const action = current ? "reconciliation" : "ordinary recording";
