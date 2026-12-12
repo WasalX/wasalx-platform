@@ -59,6 +59,33 @@ WRAPPED_LABELS = (
     '[**VER**](#part_(one) "1) decision")<i>DICT</i> -',
     "[VERDICT](#reviewer's-note):",
 )
+DECISION_MENTIONS = (
+    f"Review verdict: NO_GO {HEAD}",
+    f"Final verdict: NO_GO {HEAD}",
+    f"NO_GO {HEAD}",
+    f"**NO_GO** {HEAD}",
+    f"VERDICT NO_GO {HEAD[:7]}",
+    "Review notes: no-go until the failure is resolved.",
+    "Please hold. No go.",
+    "Evidence attached.\nThe decision is NO/GO.",
+    "The decision is NO\nGO.",
+    "The decision is **N**<i>O</i>–**GO**.",
+    "Still waiting for the final verdict.",
+    "1. Explain why the verdict changed.",
+    "The earlier VERDICT: NO_GO was superseded.",
+    "A **VERDICT**: label belongs on the first line.",
+    "[Verdict](#review) discussion continues here.",
+    "[**Verdict**](#review) discussion continues here.",
+    "<strong>Verdict</strong> discussion: still open.",
+    "<em>Discuss</em> [**VERDICT**](#review): NO_GO",
+    "[**VER**](#review)<i>DICT</i> discussion： still open.",
+    "See [**VER**](#review)<i>DICT</i>： NO_GO in the guide.",
+    "VERDICT NO_GO is the rejection format.",
+    f"VERDICT - discussion of GO {HEAD}",
+    f"VERDICT - GO for the change at {HEAD}",
+    '[VERDICT](#review "1) decision") discussion continues here.',
+    f'VER[DICT](#review "NO_GO {HEAD}") is the label.',
+)
 NUMBER, RUN, GATE = 72, 9001, 77
 PULL = f"{REPO}/pulls/{NUMBER}"
 QUERY = f"event=pull_request&head_sha={HEAD}&per_page=100"
@@ -165,11 +192,15 @@ def previous_review():
     return data
 
 
-def superseded_review(label):
+def review_followed_by(body):
     data = review_responses()
-    newer = event(f"{label} NO_GO {HEAD}")["comment"]
+    newer = event(body)["comment"]
     data[COMMENTS].append([{**newer, "id": 9037}])
     return data
+
+
+def superseded_review(label):
+    return review_followed_by(f"{label} NO_GO {HEAD}")
 
 
 class SignedReviewTest(unittest.TestCase):
@@ -207,6 +238,13 @@ class SignedReviewTest(unittest.TestCase):
             with self.subTest(label=label):
                 with self.assertRaisesRegex(ValueError, "malformed verdict.*9037"):
                     self.check(superseded_review(label))
+
+    def test_newer_decision_mentions_block_both_admission_modes(self):
+        for body in DECISION_MENTIONS:
+            for account in ("", SIGNED[ACCOUNT]):
+                with self.subTest(body=body, signed=bool(account)):
+                    with self.assertRaisesRegex(ValueError, "malformed verdict.*9037"):
+                        self.check(review_followed_by(body), account=account)
 
     def test_comment_carry_forward_cannot_supply_a_signed_go(self):
         data = previous_review()
@@ -500,22 +538,25 @@ class VerdictRerunTest(unittest.TestCase):
                             review.reviewed_commit(REPO, NUMBER, {REVIEWER})
                     self.assertEqual(self.assert_skipped("single", body=body), [])
 
-    def test_discussion_of_a_verdict_is_not_a_new_decision(self):
+    def test_newer_decision_mentions_block_both_recovery_modes(self):
+        for body in DECISION_MENTIONS:
+            for status, earlier_id in ((None, 5), (RECEIPT, 9035)):
+                with self.subTest(body=body, signed=status is not None):
+                    data = review_followed_by(body)
+                    data[COMMENTS][0][0]["id"] = earlier_id
+                    calls = []
+                    with self.assertRaisesRegex(ValueError, "malformed verdict.*9037"):
+                        self.rerun(status=status, review_data=data, calls=calls)
+                    self.assertIn(("--paginate", "--slurp", COMMENTS), calls)
+                    self.assertFalse(any("POST" in call for call in calls))
+
+    def test_discussion_without_decision_tokens_preserves_the_go(self):
         for body in (
-            "1. Explain why the verdict changed.",
-            "The earlier VERDICT: NO_GO was superseded.",
-            "A **VERDICT**: label belongs on the first line.",
-            "[Verdict](#review) discussion continues here.",
-            "[**Verdict**](#review) discussion continues here.",
-            "<strong>Verdict</strong> discussion: still open.",
-            "<em>Discuss</em> [**VERDICT**](#review): NO_GO",
-            "[**VER**](#review)<i>DICT</i> discussion： still open.",
-            "See [**VER**](#review)<i>DICT</i>： NO_GO in the guide.",
-            "VERDICT NO_GO is the rejection format.",
-            f"VERDICT - discussion of GO {HEAD}",
-            f"VERDICT - GO for the change at {HEAD}",
-            '[VERDICT](#review "1) decision") discussion continues here.',
-            f'VER[DICT](#review "NO_GO {HEAD}") is the label.',
+            "1. Please explain why the integration result changed.",
+            "<strong>Discussion</strong> on the browser evidence continues.",
+            '[**Coverage**](#review "1) decision") is documented here.',
+            "The Bingo and Nogood fixtures are synthetic.",
+            "Verdicts are tracked in the review guide.",
         ):
             with self.subTest(body=body):
                 pages = [[event()["comment"]], [{**event(body)["comment"], "id": 6}]]
