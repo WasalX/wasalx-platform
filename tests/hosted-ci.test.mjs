@@ -3213,6 +3213,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   };
   const mismatchedArgument = contextualEdit(exportTest, csvCheck.slice(0, 2), [csvCheck[2]], ['  "text/plain",'], [");"]);
   mismatchedArgument.files[0].patch = mismatchedArgument.files[0].patch.replace("text/plain", "other");
+  const postfixPath = "tests/privacy-target-selection-ui.test.mjs";
+  const postfixSource = await read(postfixPath);
+  assert.match(postfixSource, /Math\.floor\(request\+\+ \/ 3\)/u);
   const assertionCases = [
     ["different multiline arguments", csvCheck, auditCheck],
     ["literal whitespace in an argument", csvCheck, csvCheck.map(line => line.replace("; ", ";"))],
@@ -3257,6 +3260,66 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["tests/portal-workspace-native.rb", "load ENV.fetch('WASALX_NATIVE_MAILBOX_TEST_PATH'), true", "nil"],
   ];
   const cases = [
+    ...[
+      ["else", "if (!ready) fail(); else /assert.ok(ready)/.test(text);"],
+      ["do", "do /assert.ok(ready)/.test(text); while (again);"],
+      ["new", "const value = new /assert.ok(ready)/;"],
+      ["extends", "class Sample extends /assert.ok(ready)/ {}"],
+      ["default", "export default /assert.ok(ready)/;"],
+      ["of", "for (const item of /assert.ok(ready)/) { consume(item); }"],
+      ["a break label", "outer: while (again) { if (stop) break outer\n/assert.ok(ready)/.test(text); }"],
+      ["a continue label", "outer: while (again) { if (skip) continue outer\n/assert.ok(ready)/.test(text); }"],
+    ].flatMap(([keyword, line]) => {
+      const check = "assert.ok(ready);";
+      const files = [testPatch([check], [], exportTest), testPatch([], line.split("\n"), secondInstaller)];
+      return [
+        ["regex after " + keyword + " cannot replace a check in a PR", { files, comments: [], expected: missing }],
+        ["regex after " + keyword + " cannot replace a reviewed check",
+          reviewedTests([axeEdit, ...files], { [exportTest]: [check, ""], [secondInstaller]: ["", line] })],
+      ];
+    }),
+    ...[
+      ["the tracked postfix division test", postfixPath, postfixSource.trimEnd().split("\n")],
+      ["postfix increment and decrement", testFile, ["let count = 4; const value = count++ / 2 + count-- / 2;"]],
+      ["regex prefix keywords used as properties", testFile, ["const value = obj.else / obj.default / obj.of;"]],
+    ].flatMap(([label, path, prefix]) => {
+      const input = contextualEdit(path, prefix, [], [title], []);
+      const before = prefix.join("\n") + "\n";
+      const reviewed = reviewedTests([axeEdit, ...input.files], { [path]: [before, before + title + "\n"] }, 0);
+      return [
+        ["ordinary addition to " + label + " needs no review", { ...input, failure: "comments" }],
+        ["ordinary addition to " + label + " preserves a prior GO", {
+          ...reviewed, override: { ...input.override, ...reviewed.override },
+        }],
+      ];
+    }),
+    ...[
+      ["after a block", "if (ready) {} /assert.ok(ready)/.test(text);"],
+      ["after a control condition", "while (ready) /assert.ok(ready)/.test(text);"],
+      ["after contextual of", "const value = of / 2;"],
+    ].map(([label, line]) => ["ambiguous slash " + label + " requires review", {
+      files: [testPatch([], [line])], comments: [], expected: missing,
+    }]),
+    ...[".test.tsx", ".spec.jsx", ".test.txt"].flatMap(suffix => {
+      const path = "tests/example" + suffix;
+      const check = "expect(result).toEqual(1);";
+      const content = ["const example = `", check, "`;"];
+      const files = [testPatch([check], [], "tests/source" + suffix), testPatch([], content, path)];
+      return [
+        [suffix + " fixture text cannot earn replacement credit in a PR", { files, comments: [], expected: missing }],
+        [suffix + " fixture text cannot earn replacement credit after GO", {
+          ...reviewedTests([axeEdit, ...files], {
+            ["tests/source" + suffix]: [check, ""], [path]: ["", content.join("\n")],
+          }),
+        }],
+        [suffix + " with a check needs review", {
+          files: [testPatch([], [check], path)], comments: [], expected: missing,
+        }],
+        [suffix + " with no check needs no review", {
+          files: [testPatch([], ['const example = "result";'], path)], failure: "comments",
+        }],
+      ];
+    }),
     ...[
       ["numeric and identifier division", testFile, "const ratio = elapsed / 1000 / divisor;", title],
       ["division after calls and indexes", testFile, "const ratio = Math.floor(Date.now()/1000) / counts[0];", title],
