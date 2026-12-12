@@ -429,7 +429,16 @@ test("test quarantine register rejects ambiguous and invalid rows", () => {
   }
 });
 
-test("automatic quarantine requires a verified transient fingerprint, independent pass and High Bug", () => {
+test("test quarantine Bug due dates start on the UTC start day", () => {
+  const entry = { ...quarantineEntry, startedAt: "2030-01-02T23:59:59Z" };
+  for (const dueOn of ["2030-01-02", "2030-01-03"]) {
+    const row = { ...entry, dueOn };
+    assert.deepEqual(validateQuarantine([row]), [row]);
+  }
+  assert.throws(() => validateQuarantine([{ ...entry, dueOn: "2030-01-01" }]), /row 1: due date precedes UTC start day/u);
+});
+
+test("automatic quarantine requires a verified transient fingerprint, independent pass and High Bug", async t => {
   const scope = { ...quarantineCase, repositoryId: 1, workflowId: 2, configurationSha: "a".repeat(40) };
   const current = {
     ...scope, sha: "b".repeat(40), runId: 10, jobId: 20, attempt: 1, outcome: "fail", failureFingerprint: "c".repeat(64),
@@ -441,7 +450,9 @@ test("automatic quarantine requires a verified transient fingerprint, independen
     state: "open", ownerId: quarantineEntry.ownerId, dueOn: quarantineEntry.dueOn, createdAt: quarantineEntry.startedAt,
   };
   const verified = { current, history: [pass], casePolicy, bug, now: "2030-01-14T23:59:59Z" };
+  const priorFailure = { ...current, runId: 12, jobId: 22 };
   assert.equal(qualifiesForQuarantine([quarantineEntry], verified), true);
+  assert.equal(qualifiesForQuarantine([quarantineEntry], { ...verified, history: [pass, priorFailure] }), true);
   assert.equal(qualifiesForQuarantine([], verified), false);
   assert.equal(qualifiesForQuarantine([quarantineEntry]), false);
   const blocked = changes => assert.equal(qualifiesForQuarantine([quarantineEntry], { ...verified, ...changes }), false, JSON.stringify(changes));
@@ -450,14 +461,21 @@ test("automatic quarantine requires a verified transient fingerprint, independen
   blocked({ now: undefined });
   assert.equal(qualifiesForQuarantine([quarantineEntry], { ...verified, now: quarantineEntry.startedAt }), true);
   blocked({ history: [] });
-  blocked({ history: [pass, { ...pass, outcome: "fail" }] });
+  blocked({ history: [priorFailure] });
+  blocked({ history: [pass, { ...priorFailure, runId: pass.runId }] });
+  blocked({ history: [pass, { ...priorFailure, jobId: pass.jobId }] });
+  blocked({ history: [pass, { ...priorFailure, attempt: 2 }] });
   blocked({ history: [{ ...pass, failureFingerprint: current.failureFingerprint }] });
+  assert.equal(qualifiesForQuarantine([quarantineEntry], {
+    ...verified, history: [pass, { ...priorFailure, configurationSha: "d".repeat(40), failureFingerprint: "d".repeat(64) }],
+  }), true);
   for (const changes of [{ repositoryId: 2 }, { workflowId: 3 }, { sha: "d".repeat(40) }, { suite: "integration" },
     { file: "tests/another.test.mjs" }, { test: "another test" }, { configurationSha: "d".repeat(40) },
     { runId: current.runId }, { jobId: current.jobId }, { attempt: 2 }, { outcome: "fail" }]) {
     blocked({ history: [{ ...pass, ...changes }] });
   }
   blocked({ current: { ...current, failureFingerprint: "d".repeat(64) } });
+  blocked({ current: { ...current, failureFingerprint: undefined } });
   blocked({ current: { ...current, attempt: 2 } });
   blocked({ current: { ...current, outcome: "error" } });
   blocked({ casePolicy: undefined });
@@ -470,6 +488,14 @@ test("automatic quarantine requires a verified transient fingerprint, independen
     { ownerId: 456 }, { dueOn: "" }, { test: "another test" }, { createdAt: "2029-12-31T00:00:00Z" }]) {
     blocked({ bug: { ...bug, ...changes } });
   }
+  await t.test("blocks a prior failure with another fingerprint", () => {
+    blocked({ history: [pass, { ...priorFailure, failureFingerprint: "d".repeat(64) }] });
+  });
+  await t.test("blocks a prior failure without a fingerprint", () => {
+    const unidentified = { ...priorFailure };
+    delete unidentified.failureFingerprint;
+    blocked({ history: [pass, unidentified] });
+  });
 });
 
 test("timing reporter emits unit timings only", async () => {
