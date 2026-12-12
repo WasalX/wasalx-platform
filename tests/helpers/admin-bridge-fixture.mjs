@@ -111,6 +111,8 @@ export function adminFixture() {
   };
   const writes = [],
     reads = [];
+  let mutationAttempts = 0;
+  let heldReads = 0;
   const error = (status, code = "FORBIDDEN") =>
     Object.assign(new Error("Synthetic fixture policy rejection"), {
       status,
@@ -138,10 +140,15 @@ export function adminFixture() {
   const hold = (operation, matches = () => true) => {
     const entered = deferred(),
       released = deferred();
-    control.gate = { operation, matches, entered, released };
-    return { entered: entered.promise, release: () => released.resolve() };
+    const readId = String(++heldReads);
+    control.gate = { operation, matches, entered, released, readId };
+    return { entered: entered.promise, release: () => released.resolve(), readId };
   };
   const execute = (operation, input) => {
+    const writesState = operation.endsWith("_RECEIPT")
+      ? input.cancel_if_missing === true
+      : !/(?:_LIST|_SHOW|_VERIFY_STATUS)$/u.test(operation);
+    if (writesState) mutationAttempts++;
     if (control.denied) throw error(403);
     if (control.failRead === operation) {
       control.failRead = null;
@@ -324,29 +331,31 @@ export function adminFixture() {
   const install = async (page) => {
     await page.route("**/api/inbox", async (route) => {
       const { operation, input } = route.request().postDataJSON();
+      let reply;
       try {
-        const result = execute(operation, input);
-        const gate = control.gate;
-        if (gate?.operation === operation && gate.matches(input)) {
-          control.gate = null;
-          gate.entered.resolve();
-          await gate.released.promise;
-        }
-        if (control.loseCommit === operation) {
-          control.loseCommit = null;
-          return route.abort("failed");
-        }
-        await route.fulfill({ status: 200, json: clone(result) });
+        reply = { status: 200, json: clone(execute(operation, input)) };
       } catch (failure) {
         if (!failure.status) throw failure;
-        await route.fulfill({
+        reply = {
           status: failure.status,
           json: {
             code: failure.code,
             error: "SYNTHETIC_INTERNAL_FAILURE_MUST_NOT_RENDER",
           },
-        });
+        };
       }
+      const gate = control.gate;
+      if (gate?.operation === operation && gate.matches(input)) {
+        control.gate = null;
+        gate.entered.resolve(route.request());
+        await gate.released.promise;
+        reply.headers = { "x-synthetic-admin-read": gate.readId };
+      }
+      if (reply.status === 200 && control.loseCommit === operation) {
+        control.loseCommit = null;
+        return route.abort("failed");
+      }
+      await route.fulfill(reply);
     });
   };
   return {
@@ -357,6 +366,7 @@ export function adminFixture() {
     signatures,
     control,
     writes,
+    get mutationAttempts() { return mutationAttempts; },
     reads,
     install,
     hold,
