@@ -1998,7 +1998,6 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             ("verify-attestation", f"{only_image_signature}, {sign}", True, []),
             ("verify-attestation", f"{only_image_signature},,{sign}", True, []),
             ("verify-attestation", f"{only_image_signature},custom,{sign}", True, []),
-            ("verify-attestation", duplicate + ",unexpected HTTP status: 503", True, []),
             ("verify-attestation", "signature verification failed\nError: " + duplicate, True, []),
             ("verify-attestation", duplicate + "\nError: certificate identity mismatch", True, []),
             ("verify-attestation", "no matching attestations:", False, []),
@@ -2033,10 +2032,14 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
     def test_signature_only_list_requires_the_exact_slsa_lookup_and_diagnostic(self):
         found = ("Error: none of the attestations matched the predicate type: slsaprovenance, "
                  "found: https://sigstore.dev/cosign/sign/v1,https://sigstore.dev/cosign/sign/v1")
-        for predicate, reason in (("custom", found), ("slsaprovenance", found + " ")):
+        for predicate, reason in (
+            ("custom", found),
+            ("slsaprovenance", found + " "),
+            ("slsaprovenance", found + ",unexpected HTTP status: 503"),
+        ):
             command = ("cosign", "verify-attestation", "--type", predicate, "example.test/image@sha256:" + "1" * 64)
             failure = subprocess.CalledProcessError(1, command, stderr=(reason + "\n").encode())
-            with (self.subTest(predicate=predicate), patch.object(subprocess, "run", side_effect=failure) as run,
+            with (self.subTest(predicate=predicate, reason=reason), patch.object(subprocess, "run", side_effect=failure) as run,
                   patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
                 with self.assertRaises(subprocess.CalledProcessError):
                     images.registry_output(*command, retry_missing_bundle=True)
@@ -2127,6 +2130,10 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         receipt = {"image": "control-api", "reference": f"ghcr.io/wasalx/control-api:{commit}",
                    "commit": commit, "tree": tree, "status": "built", "inspection": inspection,
                    "sourceArchiveDigest": "", "addonSource": None, "dockerfileDigest": ""}
+        # The digest is recorded after the push, but the receipt must remain built and unverified.
+        pending = {**receipt, "digest": digest, "configDigest": inspection["configDigest"],
+                   "pullReference": reference, "workflow": images.MAIN_PUBLISHER,
+                   "workflowSha": commit, "runId": "1", "runAttempt": "1"}
         common = ("--certificate-identity", images.MAIN_PUBLISHER,
                   "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com")
         verify_image = ("cosign", "verify", *common, reference)
@@ -2184,7 +2191,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     return subprocess.CompletedProcess(args, 0, stdout=f"digest: {digest}".encode())
                 if args[:3] == ("docker", "buildx", "imagetools"):
                     return subprocess.CompletedProcess(args, 0, stdout=manifest)
-                self.assertEqual(json.loads(path.read_text()), receipt, "verification must precede any receipt change")
+                self.assertEqual(json.loads(path.read_text()), pending, "both checks must pass before publication")
                 checks.append(args)
                 if args == verify_image:
                     self.assertLessEqual(now - 100, 60, "the upload retry must fit its original budget")
@@ -2216,12 +2223,12 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 if published:
                     images.publish(path)
                     pull.assert_called_once_with(reference)
-                    self.assertEqual(json.loads(path.read_text())["status"], "published")
+                    self.assertEqual(json.loads(path.read_text()), {**pending, "status": "published", "verified": True})
                 else:
                     with self.assertRaisesRegex(RuntimeError, "Cosign verify-attestation failed"):
                         images.publish(path)
                     pull.assert_not_called()
-                    self.assertEqual(json.loads(path.read_text()), receipt)
+                    self.assertEqual(json.loads(path.read_text()), pending)
                 self.assertEqual(signed, ["sign", "attest"], "registry retries must not sign again")
                 self.assertEqual(len(bundles), 2)
                 self.assertFalse(any(bundle.exists() for bundle in bundles))

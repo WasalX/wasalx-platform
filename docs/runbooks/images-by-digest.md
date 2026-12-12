@@ -117,13 +117,9 @@ Immediately after uploading the Cosign signature and attestation, verification
 uses the same backoff for Cosign's `no valid bundles exist in registry`,
 `no signatures found`, and `no attestations found` responses. The SLSA read
 also backs off when Cosign reports `no matching attestations:` with an empty
-reason or lists one or more copies of the exact image-signing predicate.
-For example, a lost upload response can leave two signature referrers visible
-before provenance appears. Only this post-upload SLSA lookup treats a
-signature-only list as incomplete. Mixed or malformed lists and verification
-errors stop immediately. Each SLSA read has a 20-second timeout and the
-attempts share a 90-second budget within the job deadline.
-The publisher requires verified SLSA provenance for the exact image
+reason or finds only its image-signing predicate. Each SLSA read has a
+20-second timeout and the attempts share a 90-second budget within the job
+deadline. The publisher requires verified SLSA provenance for the exact image
 digest and expected signer before recording a successful publication receipt.
 Exhaustion reports the digest, signer, and failed Cosign operation. Other
 predicate failures and signer, issuer, authorization, and digest errors stop immediately.
