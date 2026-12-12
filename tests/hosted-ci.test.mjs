@@ -1288,6 +1288,78 @@ test("Actions compares cache-hit outputs as strings or coerces mixed operands to
   }
 });
 
+async function addonFixture(file, job) {
+  const [workflows, actions, , configs] = await readCacheContractInputs();
+  const { steps } = workflows[file].jobs[job];
+  const check = () => {
+    const leg = cacheLegs(workflows, actions, []).find(item => item.job === workflows[file].jobs[job]);
+    assert(leg, job);
+    verifyWorkspaceOutputs(leg, JSON.parse(configs["package.json"]).scripts);
+  };
+  return { steps, check };
+}
+
+test("a workspace reinstall cannot replace the sidebar add-on checkout", async () => {
+  const { steps, check } = await addonFixture("zammad-compatibility.yml", "source-checks");
+  const fetch = steps.find(step => step.run === "pnpm run zammad:fetch");
+  const index = steps.indexOf(fetch) + 1;
+  steps.splice(index, 0, structuredClone(steps[0]), { uses: "./.github/actions/ci-pnpm" });
+  assert.throws(check, /source-checks.*pinned add-on/u);
+  steps.splice(index + 2, 0, structuredClone(fetch));
+  check();
+});
+
+test("the sidebar harness needs its own install even after a successful refetch", async () => {
+  const { steps, check } = await addonFixture("zammad-compatibility.yml", "source-checks");
+  const install = steps.find(step => step["working-directory"]?.startsWith(".zammad-addon/"));
+  steps.splice(steps.indexOf(install) + 1, 0, { run: "git clean -ffdx" },
+    { uses: "./.github/actions/ci-pnpm" }, { run: "pnpm run zammad:fetch" });
+  assert.throws(check, /source-checks.*sidebar dependencies/u);
+  steps.splice(-1, 0, structuredClone(install));
+  check();
+});
+
+test("a comparison cleanup cannot borrow the other checkout's add-on", async () => {
+  const { steps, check } = await addonFixture("typescript-comparison.yml", "typescript-comparison");
+  const at = steps.findIndex(step => step.id === "compare") + 1;
+  const clean = { "working-directory": "baseline", run: "git clean -ffdx" };
+  steps.splice(at, 0, clean);
+  check();
+  clean["working-directory"] = "candidate";
+  assert.throws(check, /typescript-comparison.*pinned add-on/u);
+  const restore = { "working-directory": "candidate", run: "pnpm install --frozen-lockfile --fetch-retries=2\npnpm run zammad:package" };
+  steps.splice(at + 1, 0, restore);
+  check();
+  restore.run = restore.run.replace("zammad:package", "zammad:fetch");
+  assert.throws(check, /typescript-comparison.*built package/u);
+  restore.run = restore.run.replace("zammad:fetch", "zammad:package");
+  const unit = steps.at(-1);
+  unit.run = unit.run.replace("node scripts/test-unit.mjs", "rm -rf .zammad-addon/node_modules\nnode scripts/test-unit.mjs");
+  assert.throws(check, /typescript-comparison.*installed add-on dependencies/u);
+});
+
+test("direct add-on installs remain checked in a job without a cache action", () => {
+  const steps = [
+    { uses: "actions/checkout@v7", with: { path: "work" } },
+    { run: "pnpm install --frozen-lockfile\npnpm run zammad:package" },
+    { run: "git clean -ffdx", if: "github.event_name == 'push'" },
+    { run: "cd .zammad-addon\npnpm install --frozen-lockfile" },
+  ];
+  const job = { steps, defaults: { run: { "working-directory": "work" } } };
+  const workflows = { "fixture.yml": { on: { pull_request: null }, jobs: { direct: job } } };
+  const check = () => {
+    const [leg] = cacheLegs(workflows, {}, []);
+    assert(leg, "direct add-on consumer must be inspected");
+    verifyWorkspaceOutputs(leg, { "zammad:package": "pnpm run zammad:fetch && node scripts/build-zammad-package.mjs",
+      "zammad:fetch": "node scripts/fetch-zammad-addon.mjs" });
+  };
+  check();
+  delete steps[2].if;
+  assert.throws(check, /direct.*pinned add-on/u);
+  steps.splice(3, 0, structuredClone(steps[1]));
+  check();
+});
+
 test("a workspace reinstall after checkout supplies subsequent seed readers", async () => {
   const [workflows, actions, scripts, configs] = await readCacheContractInputs();
   const { steps } = workflows["cache-seed.yml"].jobs["seed-caches"];
@@ -1875,6 +1947,56 @@ test("reusable workflows forward the selected string operand on each PR matrix r
       assert.equal(workflowEvents(workflows)["leaf.yml"].has("pull_request"), mode !== "other", value + " -> " + mode);
     }
   }
+});
+
+test("embedded matrix inputs reach only matching PR routes across nested workflow calls", () => {
+  const dispatch = { uses: "./.github/workflows/middle.yml", strategy: { matrix: { mode: ["check", "release"] } },
+    with: { mode: "ci-${{ matrix.mode }}" } };
+  const forward = { uses: "./.github/workflows/leaf.yml", with: { mode: "${{ inputs.mode }}-pr" } };
+  const final = { uses: "./.github/workflows/end.yml" };
+  const accepts = { workflow_call: { inputs: { mode: { type: "string" } } } };
+  const workflows = {
+    "caller.yml": { on: { pull_request: null }, jobs: { dispatch } },
+    "middle.yml": { on: accepts, jobs: { forward } },
+    "leaf.yml": { on: accepts, jobs: { final } },
+    "end.yml": { on: { workflow_call: null }, jobs: {} },
+  };
+  const reaches = mode => {
+    final.if = "inputs.mode == '" + mode + "'";
+    return workflowEvents(workflows)["end.yml"].has("pull_request");
+  };
+  forward.if = "inputs.mode == 'ci-check'";
+  assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+  forward.if = "inputs.mode == 'ci-other'";
+  assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+  delete forward.if;
+  assert(reaches("ci-check-pr"));
+  assert(reaches("ci-release-pr"));
+  assert(!reaches("ci-other-pr"));
+  dispatch.strategy.matrix.exclude = [{ mode: "release" }];
+  assert(!reaches("ci-release-pr"));
+  dispatch.with.mode = "ci-${{ matrix.mode }}-${{ github.event_name }}";
+  assert(reaches("ci-check-pull_request-pr"));
+  assert(!reaches("ci-check-push-pr"));
+  dispatch.with.mode = "ci-${{ needs.select.outputs.mode }}";
+  assert(reaches("ci-check-pr"), "unknown outputs cannot exclude a route");
+});
+
+test("interpolation inside matrix rows preserves PR calls and literal exclusions", () => {
+  const call = { uses: "./.github/workflows/leaf.yml" };
+  const workflows = {
+    "caller.yml": { on: { pull_request: null }, jobs: { call: {
+      uses: "./.github/workflows/middle.yml",
+      strategy: { matrix: { include: [{ mode: "ci-${{ github.event_name }}" }] } },
+      with: { mode: "${{ matrix.mode }}" },
+    } } },
+    "middle.yml": { on: { workflow_call: { inputs: { mode: { type: "string" } } } }, jobs: { call } },
+    "leaf.yml": { on: { workflow_call: null }, jobs: {} },
+  };
+  call.if = "inputs.mode == 'ci-pull_request'";
+  assert(workflowEvents(workflows)["leaf.yml"].has("pull_request"));
+  call.if = "inputs.mode == 'ci-push'";
+  assert(!workflowEvents(workflows)["leaf.yml"].has("pull_request"));
 });
 
 test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
