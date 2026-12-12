@@ -3100,9 +3100,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const partialPatch = { ...testPatch([], ["assert.ok(result);"]), additions: 2 };
   const pythonTest = "tests/test_fixture.py";
   const skipTest = "self.skipTest('Native Node required')";
-  const pythonChange = (changes, tail = [], { source: blobSource, ...blobResponse } = {}) => {
+  const pythonChange = (changes, tail = [], { filename = pythonTest, source: blobSource, ...blobResponse } = {}) => {
     const lines = ["     pass", ...changes];
-    const hunk = testHunk(lines, pythonTest);
+    const hunk = testHunk(lines, filename);
     const oldCount = lines.length - hunk.additions;
     const newCount = lines.length - hunk.deletions;
     const source = [
@@ -3128,6 +3128,24 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const specPath = "tests/e2e/application.spec.ts";
   const fixturePath = "tests/e2e/connection-access.fixture.ts";
   const fixtureEntry = { ...file(blob), path: fixturePath };
+  const axeEdit = testPatch(["const root = 'main';"], ["const root = 'body';"], "tests/helpers/axe.ts");
+  const reviewedLoss = (changes, changedPath) => {
+    const current = changes.map(change => ({ ...file(blob), path: change.filename }));
+    return {
+      files: changes, comments: [[priorGo]], current,
+      earlier: current.map(entry => entry.path === changedPath ? { ...entry, sha: otherBlob } : entry),
+      expected: stale,
+    };
+  };
+  const firstInstaller = "tests/installer-held-stack.test.mjs";
+  const secondInstaller = "tests/installer-hosted-images.test.mjs";
+  const exportTest = "tests/csv-export-portal.test.mjs";
+  const responseCheck = "assert.equal(response.status, 200);";
+  // Reproduce the original helper and rollback classifications against the base of #1547.
+  const originalBase = {
+    [origin + "/contents/" + policyPath + "?ref=" + base]: JSON.parse(await read("tests/fixtures/review-base/critical-paths.json")),
+    [origin + "/contents/.github/critical-review.py?ref=" + base]: await read("tests/fixtures/review-base/critical-review.py"),
+  };
   const cases = [
     ["docs only with no comment API call", { files: [docs], failure: "comments" }],
     ["base policy directory read recovers after one timeout", { retryEndpoint: baseDirectory }],
@@ -3206,12 +3224,43 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ]),
     ["queue accepts a stale REST base when the queue entry matches", { queue: true, liveBase: reviewed }],
     ["incomplete base installation fails closed", { override: { [baseDirectory]: installed.slice(0, 1) }, expected: 1 }],
+    ["modified shared axe helper requires review", {
+      files: [axeEdit], comments: [], expected: missing,
+      override: originalBase,
+    }],
     ...[
-      ["modified shared axe helper", testPatch(["const root = 'main';"], ["const root = 'body';"], "tests/helpers/axe.ts")],
+      "scripts/dev-install/test_container_install.py",
+      "scripts/dev-install/test-container-rollback.py",
+      "scripts/dev-install/test_pull_agent.py",
+      "tests/ci-clamav-runtime.py",
+    ].map(filename => {
+      const change = pythonChange(["-    candidates = [1, 2]", "+    candidates = [1]"], [], {
+        filename,
+      });
+      if (filename.endsWith("/test-container-rollback.py")) Object.assign(change.override, originalBase);
+      return ["setup-only edit to " + filename + " requires review", { ...change, comments: [], expected: missing }];
+    }),
+    ...[
       ...[
         "tests/meta-account-transition-observer-fixture-postgres.mjs",
         "tests/qualification-fixtures-postgres.mjs",
         "tests/meta-managed-fixture-producer-postgres.mjs",
+        "tests/meta-account-identity-successor-postgres.mjs",
+        "tests/meta-cost-lookup-postgres.mjs",
+        "tests/meta-cost-postgres.mjs",
+        "tests/meta-cost-scenarios-postgres.mjs",
+        "tests/meta-cost-statements-postgres.mjs",
+        "tests/meta-managed-software-postgres.mjs",
+        "scripts/contracts/prepare-smtp-test-tls.mjs",
+        "scripts/contracts/prepare-mailbox-tls-fixture.mjs",
+        "scripts/contracts/mailbox-tls-fixture.mjs",
+        "scripts/contracts/smtp-simulation-server.mjs",
+        "scripts/contracts/smtp-simulation-health.mjs",
+        "scripts/contracts/alpha-native-mailbox-boundary.mjs",
+        "scripts/contracts/meta-simulation-server.mjs",
+        "scripts/contracts/waha-simulation-control.mjs",
+        "scripts/contracts/waha-mutation-controls.mjs",
+        "scripts/contracts/live-common.mjs",
         "tests/helpers/shared.test.mjs",
         "tests/fixtures/shared.spec.ts",
         "tests/support/shared-postgres.mjs",
@@ -3220,7 +3269,7 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
       ["added e2e fixture", { ...testPatch([], ["export const ready = true;"], "tests/e2e/example.fixture.ts"), status: "added" }],
       ["modified browser harness", testPatch([], ["const enabled = true;"], "tests/admin-browser.mjs")],
       ["modified test script", testPatch([], ["# Run the smoke checks."], "scripts/test-docker-stack.sh")],
-      ...["test-container-rollback.py", "test-database-restore.sh", "test-compose-model.mjs"]
+      ...["test-database-restore.sh", "test-compose-model.mjs"]
         .map(name => ["modified DEV test harness " + name,
           testPatch(["# Set up the fixture."], ["# Set up the container fixture."], "scripts/dev-install/" + name)]),
       ["modified nested test harness",
@@ -3269,7 +3318,31 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
         expected: stale,
       },
     ]),
-    ...["scripts/dev-install/README.md", "scripts/test-tools/README.md"].map(path => [
+    ...["tests/hosted-keycloak-identity.mjs", "tests/hosted-platform-operator.mjs",
+      "tests/meta-cost-scenarios-postgres.mjs"].map(runner => [
+      "a reviewed runner cannot replace an export check in " + runner,
+      reviewedLoss([testPatch([responseCheck], [], exportTest), testPatch([], [responseCheck], runner)], exportTest),
+    ]),
+    ...["assert.equal(result.status, 0);", "test('installer case', run);"].flatMap(check => {
+      const loss = testPatch([check], [], firstInstaller);
+      const reindent = testPatch([check], ["  " + check], secondInstaller);
+      const otherLoss = testPatch([check], [], secondInstaller);
+      const replacement = testPatch([], [check], testFile);
+      return [false, true].flatMap(reverse => {
+        const order = reverse ? "second file first" : "first file first";
+        const local = reverse ? [reindent, loss] : [loss, reindent];
+        const sources = reverse ? [otherLoss, loss] : [loss, otherLoss];
+        return [
+          ["reindent cannot offset loss of " + check + " with " + order,
+            reviewedLoss([axeEdit, ...local], firstInstaller)],
+          ...[firstInstaller, secondInstaller].map(path => [
+            "ambiguous loss of " + check + " binds " + path + " with " + order,
+            reviewedLoss([axeEdit, ...sources, replacement], path),
+          ]),
+        ];
+      });
+    }),
+    ...["scripts/dev-install/README.md", "scripts/test-tools/README.md", "scripts/contracts/README.md"].map(path => [
       "an unrelated script path needs no review " + path, {
         files: [testPatch([], ["# Document the tools."], path)], failure: "comments",
       },
