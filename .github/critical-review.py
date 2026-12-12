@@ -3,6 +3,7 @@
 import ast
 import base64
 from collections import Counter
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -59,6 +60,7 @@ PATCH_HUNK = re.compile(
 )
 COUNT = re.compile(r"\d(?:_?\d)*")
 PACKAGE_MANIFEST = "package.json"
+JSON_WHITESPACE = re.compile(r"[ \t\n\r]*")
 PACKAGE_STRING_DEPENDENCY_FIELDS = frozenset(
     {
         "dependencies",
@@ -253,7 +255,7 @@ def pr_snapshot(endpoint, number):
 
 def changed_files(endpoint, number, head, branch):
     snapshot = pr_snapshot(endpoint, number)
-    live_head, live_branch, _, count = snapshot
+    live_head, live_branch, live_base, count = snapshot
     if live_head != head or live_branch != branch:
         raise ValueError(
             f"PR #{number} no longer matches the event's head or target branch"
@@ -279,7 +281,7 @@ def changed_files(endpoint, number, head, branch):
         for path in paths
     ):
         raise ValueError(f"PR #{number} has an invalid changed-file path")
-    return paths, files
+    return paths, files, live_base
 
 
 def patch_lines(file):
@@ -455,41 +457,48 @@ def python_skip_markers(source):
     return markers
 
 
-def reconstruct_before_after(repo, file, hunks):
-    sha = commit_sha(file["sha"])
+def blob_text(repo, sha):
     blob = github(f"{repo}/git/blobs/{sha}")
-    if blob["sha"] != sha or blob["encoding"] != "base64":
+    if blob["sha"] != sha:
+        raise ValueError(f"Git blob response did not match {sha}")
+    if blob["encoding"] != "base64":
         return None
     try:
         content = base64.b64decode("".join(blob["content"].split()), validate=True)
-        after = [
-            line.removesuffix("\r") for line in content.decode("utf-8").split("\n")
-        ]
-        before = []
-        end = 0
-        # The PR patch uses the merge base, which can differ from the event's base commit.
-        for start, hunk in hunks:
-            new = [
-                line[1:].removesuffix("\r")
-                for line in hunk
-                if line.startswith((" ", "+"))
-            ]
-            if (
-                start < end
-                or start > len(after)
-                or after[start : start + len(new)] != new
-            ):
-                return None
-            before.extend(after[end:start])
-            before.extend(
-                line[1:].removesuffix("\r")
-                for line in hunk
-                if line.startswith((" ", "-"))
-            )
-            end = start + len(new)
-        before.extend(after[end:])
     except ValueError:
         return None
+    digest = hashlib.sha1(f"blob {len(content)}\0".encode("ascii"))
+    digest.update(content)
+    if digest.hexdigest() != sha:
+        raise ValueError(f"Git blob contents did not match {sha}")
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def reconstruct_before_after(repo, file, hunks):
+    content = blob_text(repo, commit_sha(file["sha"]))
+    if content is None:
+        return None
+    after = [line.removesuffix("\r") for line in content.split("\n")]
+    before = []
+    end = 0
+    # The PR patch uses the merge base, which can differ from the event's base commit.
+    for start, hunk in hunks:
+        new = [
+            line[1:].removesuffix("\r")
+            for line in hunk
+            if line.startswith((" ", "+"))
+        ]
+        if start < end or start > len(after) or after[start : start + len(new)] != new:
+            return None
+        before.extend(after[end:start])
+        before.extend(
+            line[1:].removesuffix("\r") for line in hunk if line.startswith((" ", "-"))
+        )
+        end = start + len(new)
+    before.extend(after[end:])
     return (
         "\n".join(before).removeprefix("\ufeff"),
         "\n".join(after).removeprefix("\ufeff"),
@@ -530,26 +539,27 @@ def parse_unique_json_object(source):
     return parsed
 
 
-def exact_json_value(value):
-    if isinstance(value, dict):
-        return (
-            "object",
-            tuple((key, exact_json_value(item)) for key, item in value.items()),
-        )
-    if isinstance(value, list):
-        return ("array", tuple(exact_json_value(item) for item in value))
-    if isinstance(value, float):
-        # Preserve float distinct from int/bool and distinguish 0.0 from -0.0.
-        return ("float", repr(value))
-    return (type(value).__name__, value)
-
-
-def non_dependency_manifest_signature(manifest):
-    return tuple(
-        (key, exact_json_value(value))
-        for key, value in manifest.items()
-        if key not in PACKAGE_DEPENDENCY_FIELDS
-    )
+def package_manifest_sections(source):
+    source = source.removeprefix("\ufeff")
+    manifest = parse_unique_json_object(source)
+    decoder = json.JSONDecoder()
+    non_dependencies = []
+    dependencies = {}
+    separator = JSON_WHITESPACE.match(source).end()
+    # Walk the validated object for spans. Decoded values can lose source spelling.
+    for field, value in manifest.items():
+        start = JSON_WHITESPACE.match(source, separator + 1).end()
+        _, key_end = decoder.raw_decode(source, start)
+        colon = JSON_WHITESPACE.match(source, key_end).end()
+        value_start = JSON_WHITESPACE.match(source, colon + 1).end()
+        _, value_end = decoder.raw_decode(source, value_start)
+        member = source[start:value_end]
+        separator = JSON_WHITESPACE.match(source, value_end).end()
+        if field in PACKAGE_DEPENDENCY_FIELDS:
+            dependencies[field] = (member, value)
+        else:
+            non_dependencies.append(member)
+    return non_dependencies, dependencies
 
 
 def valid_dependency_section(field, value):
@@ -575,46 +585,65 @@ def is_package_manifest(path):
     return path == PACKAGE_MANIFEST or path.endswith(f"/{PACKAGE_MANIFEST}")
 
 
-def package_manifest_requires_review(repo, file):
-    if file["status"] != "modified":
+def package_manifest_requires_review(repo, file, previous, current):
+    if previous is None or current is None:
         return True
-    patch = patch_lines(file) if file.get("patch") else None
-    if patch is None:
+    previous_mode, previous_sha = previous
+    current_mode, current_sha = current
+    if file["sha"] != current_sha:
+        raise ValueError(
+            f"PR file blob does not match the head tree for {file['filename']}"
+        )
+    if previous_mode not in {"100644", "100755"} or previous_mode != current_mode:
         return True
-    _, _, hunks = patch
-    reconstructed = reconstruct_before_after(repo, file, hunks)
-    if reconstructed is None:
+    before_text = blob_text(repo, previous_sha)
+    after_text = blob_text(repo, current_sha)
+    if before_text is None or after_text is None:
         return True
-    before_text, after_text = reconstructed
     try:
-        before = parse_unique_json_object(before_text)
-        after = parse_unique_json_object(after_text)
+        before_fields, before_dependencies = package_manifest_sections(before_text)
+        after_fields, after_dependencies = package_manifest_sections(after_text)
     except ValueError:
         return True
-    if non_dependency_manifest_signature(before) != non_dependency_manifest_signature(
-        after
-    ):
+    if before_fields != after_fields:
         return True
     return any(
-        field in after
-        and (
-            field not in before
-            or exact_json_value(before[field]) != exact_json_value(after[field])
-        )
-        and not valid_dependency_section(field, after[field])
-        for field in PACKAGE_DEPENDENCY_FIELDS
+        (field not in before_dependencies or before_dependencies[field][0] != member)
+        and not valid_dependency_section(field, value)
+        for field, (member, value) in after_dependencies.items()
     )
 
 
-def package_manifest_review_paths(files, repo):
+def package_manifest_review_paths(files, repo, base, head):
     paths = set()
+    modified = {}
     for file in files:
         path = file["filename"]
         old = file.get("previous_filename", path)
         if not is_package_manifest(path) and not is_package_manifest(old):
             continue
-        if package_manifest_requires_review(repo, file):
+        if (
+            file["status"] == "modified"
+            and old == path
+            and file.get("patch")
+            and patch_lines(file) is not None
+        ):
+            modified[path] = file
+        else:
             paths.update({old, path})
+    if modified:
+        # Read the original blobs so patch formatting cannot change the manifest bytes.
+        comparison = github(f"{repo}/compare/{base}...{head}?per_page=1")
+        merge_base = commit_sha(comparison["merge_base_commit"]["sha"])
+        previous = critical_entries(repo, merge_base, modified)
+        current = critical_entries(repo, head, modified)
+        paths.update(
+            path
+            for path, file in modified.items()
+            if package_manifest_requires_review(
+                repo, file, previous.get(path), current.get(path)
+            )
+        )
     return paths
 
 
@@ -750,7 +779,7 @@ def check(event_name, event, repository, ref, candidate, base):
         event_name, event, repository, ref, commit_sha(candidate), commit_sha(base)
     )
     reviewer_ids, patterns, support_patterns = load_policy(repo, base)
-    paths, files = changed_files(f"{repo}/pulls/{number}", number, head, branch)
+    paths, files, live_base = changed_files(f"{repo}/pulls/{number}", number, head, branch)
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
     }
@@ -762,7 +791,7 @@ def check(event_name, event, repository, ref, candidate, base):
             flush=True,
         )
         critical.update(test_paths)
-    manifest_paths = package_manifest_review_paths(files, repo)
+    manifest_paths = package_manifest_review_paths(files, repo, live_base, head)
     if manifest_paths:
         print(
             "Package manifest changes requiring independent review:",

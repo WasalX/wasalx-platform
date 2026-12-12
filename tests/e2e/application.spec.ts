@@ -40,6 +40,7 @@ import { registerSliceThreeAccessJourneys, registerSliceThreeTabletJourneys } fr
 import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
 import { registerSliceSixJourneys } from "./slice-six.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
+import { registerInboxUrlStateJourneys } from "./inbox-url-state.fixture";
 import { registerSettingsControlJourneys } from "./settings-controls.fixture";
 import { registerConnectionFieldErrorJourneys } from "./connection-field-errors.fixture";
 import { registerDialogFocusJourneys } from "./dialog-focus.fixture";
@@ -2135,6 +2136,7 @@ registerSliceFourTabletJourneys("en", role, open, (page, path) =>
   expectNetworkFailure(page, new RegExp(`${escapeRegExp(path)}$`, "u")),
 );
 registerUrlStateJourneys("en", role, open);
+registerInboxUrlStateJourneys("en", role, open);
 registerSettingsControlJourneys("en", role, open);
 registerConnectionFieldErrorJourneys("en", role, open);
 registerDialogFocusJourneys("en", role, open, (page, path) =>
