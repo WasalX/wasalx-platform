@@ -13,7 +13,10 @@ import sys
 
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
-VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
+VERDICT = re.compile(rf"VERDICT: (GO|NO_GO) ({SHA.pattern})")
+# Match the whole comment so a Markdown example or a contradictory finding
+# cannot supply the attestation. Accept GitHub's LF and CRLF line endings.
+GO_COMMENT = re.compile(rf"VERDICT: GO ({SHA.pattern})\r?\nFindings: none(?:\r?\n)?")
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
@@ -720,6 +723,11 @@ def reviewed_commit(repo, number, reviewer_ids):
             )
         if match[1] != "GO":
             raise ValueError(f"PR #{number} has a NO_GO verdict on {match[2]}")
+        if not GO_COMMENT.fullmatch(comment["body"]):
+            raise ValueError(
+                f"GO in comment {comment['id']} must contain only the verdict "
+                "and a second line reading 'Findings: none'"
+            )
         return match[2]
     raise ValueError(f"PR #{number} needs a VERDICT: GO from a configured reviewer")
 

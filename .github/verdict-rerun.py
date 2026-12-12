@@ -3,13 +3,14 @@
 import json
 import os
 from pathlib import Path
-import re
+import runpy
 import subprocess
 import sys
 
 
 POLICY_PATH = Path(__file__).resolve().parent / "critical-paths.json"
-GO = re.compile(r"VERDICT: GO ([0-9a-f]{40})")
+VERIFIER = POLICY_PATH.with_name("critical-review.py")
+GO_COMMENT = runpy.run_path(str(VERIFIER))["GO_COMMENT"]
 CI_WORKFLOW = ".github/workflows/ci.yml"
 GATE_JOB = "ci-gate"
 FAILED = frozenset(
@@ -49,13 +50,11 @@ def verdict_head(event, reviewers):
     author = (comment.get("user") or {}).get("id")
     if author not in reviewers:
         raise Skip(f"comment {comment['id']} author {author} is not a reviewer")
-    lines = (comment.get("body") or "").splitlines()
-    match = GO.fullmatch(lines[0]) if lines else None
-    verdicts = [line for line in lines if line.lstrip().startswith("VERDICT:")]
-    # ci-gate rejects a comment with more than one verdict line.
-    if not match or len(verdicts) != 1:
+    match = GO_COMMENT.fullmatch(comment.get("body") or "")
+    if not match:
         raise Skip(
-            f"comment {comment['id']} is not a single 'VERDICT: GO <sha>' first line"
+            f"comment {comment['id']} must contain a single 'VERDICT: GO <sha>' "
+            "line followed only by 'Findings: none'"
         )
     return issue["number"], match[1]
 
