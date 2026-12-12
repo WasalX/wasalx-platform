@@ -946,6 +946,47 @@ function assertWorkflowCacheContracts(workflows, actions, scripts, configs) {
 }
 
 const cacheContractRegressions = [
+  ["a PR checkout cleaning restored infrastructure tools", /infra-validate.*pull_request.*restore.*infra-tools/u, workflows => {
+    const { steps } = workflows["ci.yml"].jobs["infra-validate"];
+    const checkout = { ...steps[0], if: "github.event_name == 'pull_request'" };
+    steps.splice(steps.findIndex(cacheRestore) + 1, 0, checkout);
+  }],
+  ...["step", "job", "workflow"].map(scope => [
+    `a selector running below the checkout via ${scope} settings`, /seed-selection.*checkout root/u, workflows => {
+      const workflow = workflows["cache-seed.yml"];
+      const job = workflow.jobs["seed-selection"];
+      if (scope === "step") job.steps.find(step => step.id === "select")["working-directory"] = "scripts";
+      else if (scope === "job") job.defaults = { run: { "working-directory": "scripts" } };
+      else {
+        workflow.defaults.run["working-directory"] = "scripts";
+        for (const seed of ["seed-caches", "seed-zammad-cache"]) {
+          workflow.jobs[seed].defaults = { run: { "working-directory": "." } };
+        }
+      }
+    },
+  ]),
+  ["a miss compared to boolean false in the ESLint restore guard", /seed-caches.*eslint.*restore/u, workflows => {
+    const { steps } = workflows["cache-seed.yml"].jobs["seed-caches"];
+    steps.find(step => step.id === "eslint-cache").if = "steps.workflow-tool-cache.outputs.cache-hit != false";
+  }],
+  ["a quoted store override during dependency population", /seed-caches.*store path/u, (_workflows, actions) => {
+    const { steps } = actions["./.github/actions/ci-pnpm"].runs;
+    const install = steps.find(step => step.run?.includes("pnpm install"));
+    install.run = install.run.replace("--fetch-retries=2", "'--store-dir' .elsewhere --fetch-retries=2");
+  }],
+  ["a quoted store option on the candidate reader", /typescript-comparison.*store path/u, workflows => {
+    const { steps } = workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
+    const candidate = steps.find(step => step.id === "compare");
+    candidate.run = candidate.run.replace("pnpm install", 'pnpm install "--store-dir=.elsewhere"');
+  }],
+  ["a missing store fallback after a lockfile change", /pnpm-.*main writer/u, (_workflows, actions) => {
+    const { steps } = actions["./.github/actions/ci-pnpm"].runs;
+    delete steps.find(step => step.id === "store").with["restore-keys"];
+  }],
+  ["a missing comparison store fallback after a lockfile change", /typescript-comparison.*pnpm-.*main writer/u, workflows => {
+    const { steps } = workflows["typescript-comparison.yml"].jobs["typescript-comparison"];
+    delete steps.find(cacheRestore).with["restore-keys"];
+  }],
   ["a clean checkout between infrastructure preparation and save", /infra-tools.*consecutive/u, workflows => {
     const { steps } = workflows["cache-seed.yml"].jobs["seed-zammad-cache"];
     const index = steps.findIndex(step => step.id === "infra-tool-cache");
@@ -1061,6 +1102,22 @@ for (const [name, diagnostic, mutate] of cacheContractRegressions) {
     assert.throws(() => assertWorkflowCacheContracts(workflows, actions, scripts, configs), diagnostic);
   });
 }
+
+test("Actions compares cache-hit outputs as strings or coerces mixed operands to numbers", () => {
+  const literals = ["false", "true", "'false'", "'true'", "0", "1"];
+  for (const [hit, expected] of [
+    ["", [true, false, false, false, true, false]],
+    ["false", [false, false, true, false, false, false]],
+    ["true", [false, false, false, true, false, false]],
+    ["1", [false, true, false, false, false, true]],
+  ]) {
+    const values = { "steps.cache.outputs.cache-hit": hit };
+    for (const [index, literal] of literals.entries()) {
+      assert.equal(conditionResult("steps.cache.outputs.cache-hit == " + literal, values), expected[index], hit + " == " + literal);
+      assert.equal(conditionResult(literal + " != steps.cache.outputs.cache-hit", values), !expected[index], literal + " != " + hit);
+    }
+  }
+});
 
 test("a repository-relative pnpm store differs across checkout locations", async () => {
   const [workflows, actions, scripts, configs] = await readCacheContractInputs();
