@@ -19,7 +19,12 @@ import tomllib
 import urllib.request
 import zipfile
 
-from image_registry_retry import TRANSIENT, last_diagnostic, registry_output
+from image_registry_retry import (
+    TRANSIENT,
+    CosignPublicationFailure,
+    last_diagnostic,
+    registry_output,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1119,7 +1124,7 @@ def verify_signatures(reference, *, commit=None, retry_missing_bundle=False):
             ) from error
 
 
-def publish(receipt_path):
+def publish(receipt_path, *, report_cosign_failure=False):
     ref = os.environ.get("GITHUB_REF")
     require(
         os.environ.get("GITHUB_EVENT_NAME") == "push" and ref == "refs/heads/main",
@@ -1212,7 +1217,15 @@ def publish(receipt_path):
     }
     predicate_path = str(receipt_path) + ".predicate.json"
     write(predicate_path, predicate)
-    signing_limits = dict(timeout=28, budget=60, delays=(2,), retry_actions_oidc=True)
+    # Admit a retry only when the budget still covers a full attempt and cleanup.
+    signing_limits = dict(
+        timeout=28,
+        budget=60,
+        delays=(2,),
+        retry_actions_oidc=True,
+        stack_dump_grace=1,
+        report_final_failure=report_cosign_failure,
+    )
     registry_output("cosign", "sign", "--yes", reference, **signing_limits)
     registry_output(
         "cosign",
@@ -1522,7 +1535,11 @@ if __name__ == "__main__":
     elif args.command == "build":
         build(args.image, args.output, args.cache, ci=args.ci)
     elif args.command == "publish":
-        publish(args.output)
+        try:
+            publish(args.output, report_cosign_failure=True)
+        except CosignPublicationFailure:
+            # Tracebacks and interpreter shutdown can block on the same stderr sink.
+            os._exit(1)
     elif args.command == "verify-publication":
         verify_publication(args.manifest)
     elif args.command == "pending":
