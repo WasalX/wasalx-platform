@@ -1790,13 +1790,13 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
 });
 
-function simultaneousMatrixLegs(strategy, job) {
+function simultaneousMatrixLegs(strategy, job, context) {
   if (!strategy) return 1;
   const limit = strategy["max-parallel"];
   let maxParallel = limit;
   if (typeof limit === "string") {
     assert.match(limit, /^\$\{\{ (?:github\.event_name == '[a-z_]+' && [1-9]\d* \|\| )+[1-9]\d* \}\}$/u, job);
-    maxParallel = Math.max(...limit.match(/\d+/gu).map(Number));
+    maxParallel = expressionValue(limit, context) ?? Math.max(...limit.match(/\d+/gu).map(Number));
   }
   assert(limit === undefined || (Number.isSafeInteger(maxParallel) && maxParallel > 0), job + " needs a positive matrix cap");
   const { matrix } = strategy;
@@ -1811,21 +1811,63 @@ function simultaneousMatrixLegs(strategy, job) {
   assert(axes.every(([, values]) => Array.isArray(values)), job + " needs an inspectable matrix");
   // Include rows can add legs. Exclusions can only reduce the bound.
   const legs = (axes.length ? axes.reduce((count, [, values]) => count * values.length, 1) : 0) + (matrix.include?.length ?? 0);
-  return maxParallel ? Math.min(legs, maxParallel) : legs;
+  const bound = maxParallel ? Math.min(legs, maxParallel) : legs;
+  assert(Number.isSafeInteger(bound) && bound > 0, job + " needs a positive matrix bound");
+  return bound;
 }
 
-function runnerBound(workflows, file, callers = []) {
+// At any instant the active jobs are pairwise unordered by needs. Count the
+// maximum weight of such a set, treating each reusable call as its own peak.
+function maximumOverlap(jobs, ancestors) {
+  const overlaps = (first, second) => !ancestors.get(first.id).has(second.id) && !ancestors.get(second.id).has(first.id);
+  const peak = ([first, ...rest]) => {
+    if (!first) return 0;
+    const concurrent = rest.filter(second => overlaps(first, second));
+    const withFirst = first.runners + peak(concurrent);
+    return concurrent.length === rest.length ? withFirst : Math.max(withFirst, peak(rest));
+  };
+  return peak(jobs);
+}
+
+function runnerBound(workflows, file, context, callers = []) {
   assert(!callers.includes(file), "Recursive reusable workflow call: " + file);
   const workflow = workflows.get(file);
-  assert(workflow, "Workflow cannot be inspected: " + file);
-  return Object.entries(workflow.jobs).reduce((total, [id, job]) => {
+  assert(workflow?.jobs, "Workflow cannot be inspected: " + file);
+  const dependencies = new Map(Object.entries(workflow.jobs).map(([id, job]) => [id, [job.needs ?? []].flat()]));
+  const jobs = Object.entries(workflow.jobs).flatMap(([id, job]) => {
     const name = file + ":" + id;
-    const legs = simultaneousMatrixLegs(job.strategy, name);
-    if (job["runs-on"]) return total + legs;
+    // Unknown guards can run, including after upstream failure or cancellation.
+    if (context && conditionResult(job.if, context) === false) return [];
+    const legs = simultaneousMatrixLegs(job.strategy, name, context);
+    if (job["runs-on"]) return [{ id, runners: legs }];
     const called = job.uses?.match(/^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u)?.[1];
     assert(called, name + " needs a local, inspectable reusable workflow");
-    return total + legs * runnerBound(workflows, called, [...callers, file]);
-  }, 0);
+    // A callee inherits the caller's event. Its input values are conservatively
+    // unknown, since they belong to the call and may vary by matrix leg.
+    const event = context && Object.fromEntries(Object.entries(context).filter(([key]) => !key.startsWith("inputs.")));
+    return [{ id, runners: legs * runnerBound(workflows, called, event, [...callers, file]) }];
+  });
+  const reachable = new Set(jobs.map(job => job.id));
+  const ancestors = new Map();
+  const upstream = (id, path = []) => {
+    assert(dependencies.has(id), file + " needs unknown job " + id);
+    assert(!path.includes(id), file + " has cyclic needs at " + id);
+    if (!ancestors.has(id)) {
+      const result = new Set();
+      for (const need of dependencies.get(id)) {
+        const parents = upstream(need, [...path, id]);
+        result.add(need);
+        // Do not assume that an unreachable job provides a transitive barrier.
+        if (reachable.has(need)) for (const parent of parents) result.add(parent);
+      }
+      ancestors.set(id, result);
+    }
+    return ancestors.get(id);
+  };
+  for (const id of dependencies.keys()) upstream(id);
+  // Keep the old whole-pool check conservative even without an event context.
+  if (!context) return jobs.reduce((total, job) => total + job.runners, 0);
+  return maximumOverlap(jobs, ancestors);
 }
 
 function assertRunnerPool(workflows, file, pool) {
@@ -1833,12 +1875,26 @@ function assertRunnerPool(workflows, file, pool) {
   assert(bound < pool, file + " can run " + bound + " jobs against a runner pool of " + pool);
 }
 
+const readHostedCiConfig = async () => JSON.parse(await read("scripts/hosted-ci-config.json"));
+
+function runnerPoolSize({ runnerPoolSize: pool }) {
+  assert(Number.isSafeInteger(pool) && pool > 0, "runnerPoolSize must be a positive safe integer");
+  return pool;
+}
+
+function ciRunRunnerLimit(config) {
+  const pool = runnerPoolSize(config);
+  const { ciRunRunnerLimit: limit } = config;
+  assert(Number.isSafeInteger(limit) && limit > 0, "ciRunRunnerLimit must be a positive safe integer");
+  assert(limit < pool, "ciRunRunnerLimit must be below runnerPoolSize");
+  return limit;
+}
+
 test("Each hosted workflow run fits below the runner pool", async t => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
   const workflows = new Map(await Promise.all(files.map(async file => [file, parse(await read(directory + "/" + file))])));
-  const { runnerPoolSize: pool } = JSON.parse(await read("scripts/hosted-ci-config.json"));
-  assert(Number.isSafeInteger(pool) && pool > 0);
+  const pool = runnerPoolSize(await readHostedCiConfig());
   for (const file of files) assertRunnerPool(workflows, file, pool);
 
   const runner = { "runs-on": "ubuntu-24.04", strategy: { matrix: { platform: ["first", "second"] } } };
@@ -1876,6 +1932,89 @@ for (const target of ["runner", "caller"]) {
     assertRunnerPool(workflows, "caller.yml", 180);
   });
 }
+
+test("CI runs fit the configured runner limit", async t => {
+  const limit = ciRunRunnerLimit(await readHostedCiConfig());
+  const workflows = new Map(Object.entries(await readWorkflows()));
+  for (const [label, context] of [
+    ["PR", eventContext("pull_request")],
+    ["Full dispatch", { ...eventContext("workflow_dispatch"), "inputs.maintenance_only": false }],
+    ["Maintenance dispatch", { ...eventContext("workflow_dispatch"), "inputs.maintenance_only": true }],
+  ]) {
+    await t.test(label + " CI fits within " + limit + " hosted runners", subtest => {
+      const peak = runnerBound(workflows, "ci.yml", context);
+      assert(peak <= limit, label + " can run " + peak + " jobs (limit " + limit + ")");
+      subtest.diagnostic(label + " peak bound: " + peak + " (limit " + limit + ")");
+    });
+  }
+});
+
+test("CI rejects missing and invalid per-run runner limits", () => {
+  const config = { runnerPoolSize: 10 };
+  assert.throws(() => ciRunRunnerLimit(config), /ciRunRunnerLimit must be a positive safe integer/u);
+  for (const limit of [null, 0, -1, 1.5, "2", Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => ciRunRunnerLimit({ ...config, ciRunRunnerLimit: limit }),
+      /ciRunRunnerLimit must be a positive safe integer/u);
+  }
+  for (const limit of [10, 11]) {
+    assert.throws(() => ciRunRunnerLimit({ ...config, ciRunRunnerLimit: limit }), /ciRunRunnerLimit must be below runnerPoolSize/u);
+  }
+  assert.equal(ciRunRunnerLimit({ ...config, ciRunRunnerLimit: 9 }), 9);
+});
+
+for (const [event, parallel] of [["schedule", 2], ["merge_group", 12]]) {
+  test("Application browsers retain their launch order and runner cap on " + event, async () => {
+    const { jobs } = parse(await read(".github/workflows/ci.yml"));
+    const application = jobs["application-e2e"];
+    const context = { ...eventContext(event), "needs.portal-browser-build.result": "success" };
+    assert.notEqual(conditionResult(application.if, context), false);
+    assert.equal(expressionValue(application.strategy["max-parallel"], context), parallel);
+    assert.deepEqual([application.needs].flat(), ["portal-browser-build"],
+      event + " application browsers must start when the portal browser build succeeds");
+  });
+}
+
+test("Runner bounds include nested calls and jobs that run after failed dependencies", () => {
+  const runner = { "runs-on": "ubuntu-24.04" };
+  const shards = { ...runner, strategy: {
+    matrix: "${{ fromJSON(needs.plan.outputs.rows) }}",
+    "max-parallel": "${{ github.event_name == 'workflow_dispatch' && 2 || 5 }}",
+  } };
+  const workflows = new Map([
+    ["root.yml", { jobs: {
+      call: { uses: "./.github/workflows/called.yml", strategy: { matrix: { suite: [1, 2] } } },
+      independent: runner,
+      report: { ...runner, needs: "call", if: "always()", strategy: { matrix: { shard: [1, 2, 3, 4, 5, 6] } } },
+      prOnly: { ...runner, if: "github.event_name == 'pull_request'" },
+    } }],
+    ["called.yml", { jobs: { nested: { uses: "./.github/workflows/nested.yml" }, sibling: runner } }],
+    ["nested.yml", { jobs: { shards } }],
+  ]);
+  const context = eventContext("workflow_dispatch");
+  assert.equal(runnerBound(workflows, "root.yml", context), 7);
+  workflows.get("nested.yml").jobs.extra = runner;
+  assert.equal(runnerBound(workflows, "root.yml", context), 9);
+  const { jobs } = workflows.get("root.yml");
+  jobs.report.strategy.matrix.shard = Array.from({ length: 10 }, (_, index) => index + 1);
+  assert.equal(runnerBound(workflows, "root.yml", context), 11);
+  jobs.report.if = "failure() || cancelled()";
+  assert.equal(runnerBound(workflows, "root.yml", context), 11);
+  jobs.independent.if = "vars.RUN_CHECK == 'true'";
+  assert.equal(runnerBound(workflows, "root.yml", context), 11);
+  delete shards.strategy["max-parallel"];
+  assert.throws(() => runnerBound(workflows, "root.yml", context), /needs a max-parallel cap for a dynamic matrix/u);
+});
+
+test("Runner bounds reject uninspectable workflow calls and cyclic dependencies", () => {
+  const runner = { "runs-on": "ubuntu-24.04" };
+  const jobs = { first: { ...runner, needs: "second" }, second: runner };
+  const workflows = new Map([["root.yml", { jobs }]]);
+  const context = eventContext("workflow_dispatch");
+  jobs.second = { uses: "./.github/workflows/missing.yml" };
+  assert.throws(() => runnerBound(workflows, "root.yml", context), /Workflow cannot be inspected: missing.yml/u);
+  jobs.second = { ...runner, needs: "first" };
+  assert.throws(() => runnerBound(workflows, "root.yml", context), /has cyclic needs/u);
+});
 
 test("CI dispatch uses a single entry point without a ref probe", async () => {
   const files = await readdir(join(repository, ".github/workflows"));
@@ -1927,7 +2066,7 @@ test("GitHub Actions workflow display names are unique", async () => {
 test("CodeQL covers main pushes and Tier 3 within its measured budget", async () => {
   const { on, jobs: { analyze } } = parse(await read(".github/workflows/codeql.yml"));
   assert.deepEqual(on, { push: { branches: ["main"] }, workflow_call: null });
-  assert.equal(analyze.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 1 || 5 }}");
+  assert.equal(analyze.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 1 || github.event_name == 'workflow_dispatch' && 2 || 5 }}");
   assert.deepEqual(analyze.strategy.matrix.language, [
     "actions", "java-kotlin", "javascript-typescript", "python", "ruby",
   ]);
@@ -4314,7 +4453,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, {
     "fail-fast": false,
-    "max-parallel": "${{ github.event_name == 'schedule' && 1 || 4 }}",
+    "max-parallel": "${{ github.event_name == 'schedule' && 1 || github.event_name == 'workflow_dispatch' && 2 || 4 }}",
     matrix: { shard: [1, 2, 3, 4] },
   });
   assert.match(integration.services.postgres.options, /--tmpfs /u);
@@ -4459,7 +4598,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.equal(operatorRun.id, "operator-cases");
   assert.equal(operatorRun.env.WASALX_E2E_OPERATOR_FAILURE_DIR, "${{ runner.temp }}/platform-operator-failure");
   assert.equal(application.needs, "portal-browser-build");
-  assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 12 }}");
+  assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || github.event_name == 'workflow_dispatch' && 2 || 12 }}");
   const { locale, suite } = application.strategy.matrix;
   assert.deepEqual(locale, ["en", "ar"]);
   const [{ shard_weights: ownerWeights, timeout_minutes: ownerTimeout }] = suite;
@@ -5990,7 +6129,7 @@ test("Tier 1 and the merge-group fallback fail closed on every required result",
   const privacyTests = checks.steps.find(step => runsFile(step.run ?? "", "tests/test_public_privacy.py"));
   assert.equal(privacyTests?.if, "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'");
   assert.equal(privacyTests["continue-on-error"], undefined);
-  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || 5 }}");
+  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || github.event_name == 'workflow_dispatch' && 4 || 5 }}");
   assert.deepEqual(checks.strategy.matrix.include.map(row => row.name),
     ["Lint", "Unit 1/2", "Typecheck", "Unit 2/2", "Collection"]);
   assert.equal(checks["continue-on-error"], undefined);
@@ -7117,7 +7256,7 @@ test("the full image matrix and main publication share pinned build tools", asyn
   assert(gate.needs.includes("images"));
   assert.deepEqual(images.needs, ["changes"]);
   assert.equal(images.if, "${{ !cancelled() && " + fullSuiteEvents + " && needs.changes.result == 'success' }}");
-  assert.equal(images.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 8 }}");
+  assert.equal(images.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || github.event_name == 'workflow_dispatch' && 2 || 8 }}");
   assert.equal(images.strategy["fail-fast"], false);
   const imageBuilder = images.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   const publisherBuilder = branch.publish.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));

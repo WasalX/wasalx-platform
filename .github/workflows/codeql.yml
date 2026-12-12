@@ -20,7 +20,7 @@ jobs:
       security-events: write
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 5 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 1 || github.event_name == 'workflow_dispatch' && 2 || 5 }}
       matrix:
         language: [actions, java-kotlin, javascript-typescript, python, ruby]
     steps:

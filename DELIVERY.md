@@ -122,7 +122,9 @@ Use PR checks for branch work. Only Delivery's Tier 3 exception queue may dispat
 
 Manual CI runs use [GitHub's extended queue](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) per ref. It keeps up to 100 pending runs behind the active run. A later coverage request or a dispatch on a ref differing only by case can join that queue without replacing a pending full qualification. Coverage alone cannot qualify a commit for DEV. In this workflow, only PR runs cancel earlier revisions.
 
-The [hosted CI guard](tests/hosted-ci.test.mjs) checks that each run, including a branch dispatch, stays below the [runner pool size](scripts/hosted-ci-config.json). It counts matrix legs and reusable workflows and requires `max-parallel` when the matrix size is dynamic.
+The [hosted CI guard](tests/hosted-ci.test.mjs) checks the [runner pool size](scripts/hosted-ci-config.json) for every workflow. It also enforces the [configured per-run runner limit](scripts/hosted-ci-config.json) for each PR and manual CI run. The bound counts overlapping jobs, including nested reusable workflows and jobs that can run after a dependency fails. Dynamic matrices require an inspectable `max-parallel` cap.
+
+Full manual CI uses smaller matrix waves for checks, integration, application browsers, images and CodeQL on every ref. Manual application browser runs need more matrix waves. Application browsers can start as soon as the portal browser build succeeds on every full-suite route. Scheduled and merge-group runs retain their original ordering and matrix caps. All matrix rows and qualification gates still run. The PR slot configuration, main push coverage and maintenance-only selection stay as before. To roll back the scheduling change, revert this PR and use PR checks for branch work until a bounded manual schedule is restored.
 
 ## Test policy
 

@@ -1,5 +1,6 @@
 {
   "runnerPoolSize": 180,
+  "ciRunRunnerLimit": 25,
   "excludedPatterns": [
     "tests/portal-security-headers.test.mjs",
     "tests/rendered-html.test.mjs",
