@@ -403,8 +403,11 @@ function runsFile(text, file, option) {
   });
 }
 
-test("timing reporter emits unit timings only and no test quarantine file exists", async () => {
-  await assert.rejects(stat(join(repository, "scripts/test-quarantine.json")), { code: "ENOENT" });
+test("the test quarantine register starts empty", async () => {
+  assert.deepEqual(JSON.parse(await read("scripts/test-quarantine.json")), []);
+});
+
+test("timing reporter emits unit timings only", async () => {
   const unitFile = join(process.cwd(), "tests/hosted-ci.test.mjs");
   const outsideFile = join(process.cwd(), "scripts/hosted-ci.mjs");
   const reports = await Array.fromAsync(reportTimings([
@@ -6272,7 +6275,7 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
     assert(critical.includes(name), name);
   }
   assert(!critical.includes("package.json"), "routine package.json dependency updates are filtered in critical-review.py");
-  assert(!critical.includes("scripts/test-quarantine.json"), "removed quarantine file must not stay in critical-paths.json");
+  assert(critical.includes("scripts/test-quarantine.json"), "the test quarantine register requires critical review");
   for (const file of ["AGENTS.md", "DELIVERY.md"]) assert((await read(file)).includes("(" + path + ")"), file);
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
 });
