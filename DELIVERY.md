@@ -21,6 +21,8 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 - [Nightly install](.github/workflows/nightly-install.yml) independently rehearses installation and recreation from published images. RC tags trigger a rehearsal for the exact tagged commit. See the [installer evidence rules](docs/release.md#nightly-installer-evidence).
 - Nightly container proof delivery is required. The job records the rehearsal and cleanup result before choosing between one proof upload and one diagnostics upload. Both use the existing job deadline.
 - The [quarterly restore workflow](.github/workflows/control-plane-restore.yml) tests control-plane PostgreSQL recovery on a disposable runner. Use the [backup and restore runbook](docs/runbooks/control-plane-backup-restore.md#rehearse-recovery) for the separate object-backed rehearsal.
+- The [advisory Zammad browser workflow](.github/workflows/zammad-browser-evidence.yml) uses the verified selector and runs the synthetic browser leg on affected PRs. It reports fixture preparation and browser journeys in its own check. Tier 3 and nightly CI run the full [Zammad compatibility workflow](.github/workflows/zammad-compatibility.yml).
+- Stage new Playwright fixture pins in the [Compose inventory](compose.full.yaml) on `main` and wait for [mirror publication](.github/workflows/mirror-images.yml) before activating them. Required CI verifies that the active digest is present in the protected base inventory and available through an authenticated registry read.
 
 ### CI/CD tiers
 
@@ -61,6 +63,8 @@ Sparse checkout for selection and prebuilt toolchains are tracked in [#511](http
 | CI | `code-scanning-gate` | 3 | Checks open platform code-scanning alerts after CodeQL and verifies Tier 3 CI and code-scanning qualification for the pinned Zammad add-on commit. Blocking alerts or unavailable evidence fail the gate. |
 | CI | `test-coverage` | 2, 3 | Reports UI coverage on main pushes and unit coverage on scheduled Tier 3 and maintenance-only dispatches. |
 | CI | `ci-gate` | 1, 2, 3 | Requires applicable PR checks and review, main publication, or every scheduled or manual Tier 3 suite job. |
+| [Zammad browser evidence](.github/workflows/zammad-browser-evidence.yml) | `select-zammad-browser` | 1 | Selects advisory evidence through the verified PR diff. |
+| Zammad browser evidence | `zammad-browser` | 1 | Reuses the measured Zammad browser leg and its fixture preparation. |
 | [Branch image](.github/workflows/branch-image.yml) | `queue` | 2 | Verifies admission for the exact main commit before publication, using the merged PR's Tier 1 gate for direct squash merges. |
 | Branch image | `publish` | 2 | Builds, inspects and signs the main image matrix. |
 | Branch image | `manifest` | 2 | Records the published image digests for promotion. |
@@ -109,6 +113,12 @@ CI preserves applied service migrations and checks that new SQL migration number
 ## Hosted runner queue
 
 WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs for the same PR. PR jobs share repository concurrency slots, with four `checks` legs allowed per PR. Scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
+
+Use PR checks for branch work. Only Delivery's Tier 3 exception queue may dispatch [CI](.github/workflows/ci.yml) on a branch other than `main`, one run at a time. The exception ends by 2026-12-13T12:00Z. A dispatch uses the selected ref's workflow. Keep older branches on PR checks until they include the extended per-ref queue.
+
+Manual CI runs use [GitHub's extended queue](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) per ref. It keeps up to 100 pending runs behind the active run. A later coverage request or a dispatch on a ref differing only by case can join that queue without replacing a pending full qualification. Coverage alone cannot qualify a commit for DEV. In this workflow, only PR runs cancel earlier revisions.
+
+The [hosted CI guard](tests/hosted-ci.test.mjs) checks that each run, including a branch dispatch, stays below the [runner pool size](scripts/hosted-ci-config.json). It counts matrix legs and reusable workflows and requires `max-parallel` when the matrix size is dynamic.
 
 ## Test policy
 
@@ -222,3 +232,4 @@ The [CI job limit holds](#ci-job-limit-holds) record the affected rule, reason a
 | Pending whole-job evidence | `zammad-compatibility.yml/database-upgrade` (39 min) awaits whole-job measurements. Its estimate comes from compatibility jobs before the split. `main-fast.yml/typecheck` (4 min) has six recorded runs and needs a larger sample. | [#1443](https://github.com/WasalX/wasalx-platform/issues/1443) | WasalX Delivery | 2026-12-22 |
 | Pending whole-job evidence | No sample is recorded yet for `ci.yml/code-scanning-gate` (2 min), `clamav-runtime.yml/clamav-runtime` (3 min), `branch-image.yml/queue` (2 min), `control-plane-restore.yml/rehearse` (5 min), `deploy.yml/record` (5 min), `deploy.yml/record-dev-receipt` (5 min), `mirror-images.yml/mirror` (15 min), `nightly-install.yml/nightly-guard` (2 min), `nightly-install.yml/docker-smoke` (60 min), `nightly-install.yml/nightly-install` (60 min), `release.yml/stg` (15 min), `release.yml/stable-preflight` (5 min), `release.yml/prod` (15 min) and `verdict-rerun.yml/rerun-ci-gate` (2 min). Each needs a recorded sample. | [#1443](https://github.com/WasalX/wasalx-platform/issues/1443) | WasalX Delivery | 2026-12-22 |
 | Pending whole-job evidence | Seed selection is new and has no recorded sample yet: `cache-seed.yml/seed-selection` (1 min) makes one shallow checkout and one local diff. Record its sample once main pushes have run the cache seed workflow. | [#1443](https://github.com/WasalX/wasalx-platform/issues/1443) | WasalX Delivery | 2026-12-22 |
+| Pending whole-job evidence | `zammad-browser-evidence.yml/select-zammad-browser` (2 min) shares the CI changes job's limit. Record whole-job observations from advisory PR runs before cutting it. | [#1443](https://github.com/WasalX/wasalx-platform/issues/1443) | WasalX Delivery | 2026-12-22 |

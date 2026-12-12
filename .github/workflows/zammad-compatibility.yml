@@ -2,6 +2,11 @@ name: Zammad compatibility
 
 on:
   workflow_call:
+    inputs:
+      browser-only:
+        description: Run the browser leg for advisory PR evidence.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,8 +28,9 @@ jobs:
       max-parallel: 2
       matrix:
         part: [browser, native]
+        exclude: ${{ fromJSON(inputs.browser-only && '[{"part":"native"}]' || '[]') }}
     concurrency:
-      group: ${{ format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad-browser' || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: &compatibility-timeout 31
@@ -59,26 +65,18 @@ jobs:
       - &fetch-addon
         name: Fetch the pinned add-on
         run: pnpm run zammad:fetch
-      - name: Install Chromium system dependencies
-        if: matrix.part == 'browser'
-        timeout-minutes: 7
-        run: |
-          sudo tee /etc/apt/apt.conf.d/99playwright-downloads >/dev/null <<'APT'
-          Acquire::http::Timeout "30";
-          Acquire::https::Timeout "30";
-          Acquire::Retries "3";
-          APT
-          pnpm exec playwright install-deps chromium
-      - if: matrix.part == 'browser'
-        uses: ./.github/actions/ci-chromium
-        with:
-          variant: shell
       - name: Log in to the fixture registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - name: Prepare pinned Zammad Chromium runtime
+        if: matrix.part == 'browser'
+        timeout-minutes: 7
+        run: |
+          playwright_image=$(python3 -B scripts/release/installer-mirror-images.py fixture playwright-runtime --pull)
+          printf 'WASALX_CI_PLAYWRIGHT_IMAGE=%s\n' "$playwright_image" >> "$GITHUB_ENV"
       - name: Preload the pinned mailbox fixture image
         run: |
           # The fixture uses pull_policy: never and cannot rely on BuildKit's cache.
@@ -89,9 +87,10 @@ jobs:
         id: compatibility-tests
         env:
           WASALX_ZAMMAD_COMPATIBILITY_PART: ${{ matrix.part }}
+          WASALX_ZAMMAD_PINNED_BROWSER: ${{ matrix.part == 'browser' && '1' || '' }}
           WASALX_IMAGE_CATALOG: release/installer-images.json
           WASALX_ZAMMAD_CAPTURE_MANIFEST: &zammad-capture-manifest ${{ runner.temp }}/zammad-agent-panel-paths
-        run: pnpm run zammad:compat:browser
+        run: exec node --experimental-test-isolation=none --test tests/zammad-image-browser-compat.test.mjs
       - name: Verify and stage Zammad agent panel captures
         id: journey-captures
         if: success() && matrix.part == 'browser'
@@ -138,6 +137,7 @@ jobs:
         run: python3 -I -B scripts/ci-browser-evidence.py report
 
   source-checks:
+    if: ${{ !inputs.browser-only }}
     concurrency:
       group: ${{ format('non-pr-zammad-source-checks-{0}', github.run_id) }}
       queue: max
@@ -163,7 +163,7 @@ jobs:
     permissions: {actions: read, contents: read, packages: read}
     name: Zammad compatibility (${{ matrix.part }})
     needs: source-checks
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !inputs.browser-only }}
     strategy:
       matrix:
         part: [upgrade]

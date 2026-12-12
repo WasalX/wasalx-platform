@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix } from "node:path";
+import { delimiter, join, posix } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -24,10 +24,12 @@ import { operatorAssertionMessage, operatorCaseProgress } from "./support/operat
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 import { fixtureImage } from "./support/ci-fixture-image.mjs";
+import { playwrightFixtureImage } from "../scripts/release/ci-browser-runtime.mjs";
 
 const repository = fileURLToPath(new URL("../", import.meta.url));
 const read = file => readFile(join(repository, file), "utf8");
 const cosignAction = "./.github/actions/cosign";
+const zammadBrowserSpec = "tests/zammad-image-browser-compat.test.mjs";
 const fullDispatch = "(github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)";
 const ciDiffEvents = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
 const tier3Events = "github.event_name == 'schedule' || " + fullDispatch;
@@ -78,7 +80,6 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     "ci.yml:platform-operator-e2e": "platform-operator-e2e",
     "ci.yml:storybook": "storybook",
     "ci.yml:keycloak-identity": "keycloak-identity",
-    "zammad-compatibility.yml:compatibility": "zammad-compatibility",
     "zammad-compatibility.yml:source-checks": "zammad-source-checks",
     "zammad-compatibility.yml:database-upgrade": "zammad-upgrade",
   }));
@@ -92,6 +93,14 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       if (job.uses) assert.equal(job["runs-on"], undefined, name);
       else assert(job["runs-on"], name + " must run on a runner or call a reusable workflow");
       if (locks.has(name)) continue;
+      if (name === "zammad-compatibility.yml:compatibility") {
+        assert.deepEqual(job.concurrency, {
+          group: "${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad-browser' || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}",
+          queue: "max",
+        });
+        slotUsers.set("zammad-browser", [{ job: name, pending: 1 }]);
+        continue;
+      }
       if (fullSuiteQueues.has(name)) {
         const suffix = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
         const group = "${{ format('non-pr-" + fullSuiteQueues.get(name) + "-" + suffix + ") }}";
@@ -135,7 +144,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
   assert.deepEqual([...queues.keys()], []);
   assert.deepEqual([...fullSuiteQueues.keys()], []);
-  assert.equal(slotUsers.size, 12);
+  assert.equal(slotUsers.size, 13);
   const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
   const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
@@ -147,6 +156,128 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
     const pending = maximumPending(users) * openPullRequestCeiling;
     assert(pending < 100, slot + " can queue " + pending + " jobs");
   }
+});
+
+function simultaneousMatrixLegs(strategy, job) {
+  if (!strategy) return 1;
+  const limit = strategy["max-parallel"];
+  let maxParallel = limit;
+  if (typeof limit === "string") {
+    assert.match(limit, /^\$\{\{ (?:github\.event_name == '[a-z_]+' && [1-9]\d* \|\| )+[1-9]\d* \}\}$/u, job);
+    maxParallel = Math.max(...limit.match(/\d+/gu).map(Number));
+  }
+  assert(limit === undefined || (Number.isSafeInteger(maxParallel) && maxParallel > 0), job + " needs a positive matrix cap");
+  const { matrix } = strategy;
+  // An expression can expand to any number of rows, regardless of its source length.
+  if (typeof matrix === "string" || typeof matrix?.include === "string") {
+    assert(maxParallel, job + " needs a max-parallel cap for a dynamic matrix");
+    return maxParallel;
+  }
+  assert(matrix && typeof matrix === "object" && !Array.isArray(matrix), job + " must declare a matrix");
+  assert(matrix.include === undefined || Array.isArray(matrix.include), job + " must declare an include list");
+  const axes = Object.entries(matrix).filter(([key]) => key !== "include" && key !== "exclude");
+  assert(axes.every(([, values]) => Array.isArray(values)), job + " needs an inspectable matrix");
+  // Include rows can add legs. Exclusions can only reduce the bound.
+  const legs = (axes.length ? axes.reduce((count, [, values]) => count * values.length, 1) : 0) + (matrix.include?.length ?? 0);
+  return maxParallel ? Math.min(legs, maxParallel) : legs;
+}
+
+function runnerBound(workflows, file, callers = []) {
+  assert(!callers.includes(file), "Recursive reusable workflow call: " + file);
+  const workflow = workflows.get(file);
+  assert(workflow, "Workflow cannot be inspected: " + file);
+  return Object.entries(workflow.jobs).reduce((total, [id, job]) => {
+    const name = file + ":" + id;
+    const legs = simultaneousMatrixLegs(job.strategy, name);
+    if (job["runs-on"]) return total + legs;
+    const called = job.uses?.match(/^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u)?.[1];
+    assert(called, name + " needs a local, inspectable reusable workflow");
+    return total + legs * runnerBound(workflows, called, [...callers, file]);
+  }, 0);
+}
+
+function assertRunnerPool(workflows, file, pool) {
+  const bound = runnerBound(workflows, file);
+  assert(bound < pool, file + " can run " + bound + " jobs against a runner pool of " + pool);
+}
+
+test("Each hosted workflow run fits below the runner pool", async t => {
+  const directory = ".github/workflows";
+  const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
+  const workflows = new Map(await Promise.all(files.map(async file => [file, parse(await read(directory + "/" + file))])));
+  const { runnerPoolSize: pool } = JSON.parse(await read("scripts/hosted-ci-config.json"));
+  assert(Number.isSafeInteger(pool) && pool > 0);
+  for (const file of files) assertRunnerPool(workflows, file, pool);
+
+  const runner = { "runs-on": "ubuntu-24.04", strategy: { matrix: { platform: ["first", "second"] } } };
+  const fixed = new Map([
+    ["caller.yml", { jobs: { call: { uses: "./.github/workflows/called.yml", strategy: { matrix: { suite: [1, 2] } } } } }],
+    ["called.yml", { jobs: { runner } }],
+  ]);
+  assertRunnerPool(fixed, "caller.yml", 5);
+  assert.throws(() => assertRunnerPool(fixed, "caller.yml", 4), failure => {
+    t.diagnostic(failure.message);
+    return /caller\.yml can run 4 jobs against a runner pool of 4/u.test(failure.message);
+  });
+  runner.strategy.matrix = "${{ fromJSON(needs.changes.outputs.matrix) }}";
+  assert.throws(() => runnerBound(fixed, "caller.yml"), /needs a max-parallel cap for a dynamic matrix/u);
+  runner.strategy["max-parallel"] = 1;
+  assert.equal(runnerBound(fixed, "caller.yml"), 2);
+});
+
+for (const target of ["runner", "caller"]) {
+  test("Dynamic matrix includes require a parallel bound on a reusable " + target, () => {
+    const runner = { "runs-on": "ubuntu-24.04", strategy: { matrix: { shard: [1, 2] } } };
+    const caller = { uses: "./.github/workflows/called.yml", strategy: { matrix: { suite: [1, 2] } } };
+    const workflows = new Map([
+      ["caller.yml", { jobs: { caller } }],
+      ["called.yml", { jobs: { runner } }],
+    ]);
+    const job = target === "runner" ? runner : caller;
+    job.strategy.matrix = { include: "${{ fromJSON(needs.changes.outputs.rows) }}" };
+    assert.throws(() => runnerBound(workflows, "caller.yml"), /needs a max-parallel cap for a dynamic matrix/u,
+      target + " must reject a dynamic include without max-parallel");
+    job.strategy["max-parallel"] = 90;
+    assert.equal(runnerBound(workflows, "caller.yml"), 180);
+    assert.throws(() => assertRunnerPool(workflows, "caller.yml", 180), /can run 180 jobs/u);
+    job.strategy["max-parallel"] = 89;
+    assertRunnerPool(workflows, "caller.yml", 180);
+  });
+}
+
+test("CI dispatch uses a single entry point without a ref probe", async () => {
+  const files = await readdir(join(repository, ".github/workflows"));
+  assert(!files.includes("ci-branch-dispatch.yml"), "Remove the separate branch dispatcher");
+  const { on } = parse(await read(".github/workflows/ci.yml"));
+  assert(Object.hasOwn(on, "workflow_dispatch"));
+  assert(!Object.hasOwn(on, "workflow_call"));
+});
+
+test("A third dispatch preserves the active run and pending full qualification", async () => {
+  const { concurrency } = parse(await read(".github/workflows/ci.yml"));
+  const format = concurrency.group.match(/workflow_dispatch' && format\('([^']+)', github\.ref\)/u)?.[1];
+  assert.equal(format, "ci-dispatch-{0}");
+  assert.equal(concurrency["cancel-in-progress"], "${{ github.event_name == 'pull_request' }}");
+  // GitHub folds group names and replaces the pending run in a single-slot queue.
+  const group = request => format.replace("{0}", "refs/heads/" + request.ref).toLowerCase();
+  const queue = concurrency.queue ?? "single";
+  const mode = queue.match(/workflow_dispatch' && '(max|single)'/u)?.[1] ?? queue;
+  const pendingSlots = mode === "max" ? 100 : 1;
+  const retained = [];
+  const expected = [];
+  for (const [ref, arrivingRef, maintenance] of [
+    ["main", "main", true], ["main", "main", false], ["main", "Main", true],
+    ["main", "Main", false], ["Main", "main", true], ["Main", "main", false],
+    ["topic/QA", "topic/qa", false], ["topic/qa", "topic/QA", true],
+  ]) {
+    const active = { ref, revision: 1, maintenance_only: false };
+    const full = { ref, revision: 2, maintenance_only: false };
+    const third = { ref: arrivingRef, revision: 3, maintenance_only: maintenance };
+    const waiting = [full, third].filter(request => group(request) === group(active));
+    retained.push([active, ...waiting.slice(-pendingSlots)]);
+    expected.push([active, full, third]);
+  }
+  assert.deepEqual(retained, expected, "A later dispatch must not evict a pending full qualification");
 });
 
 test("GitHub Actions workflow display names are unique", async () => {
@@ -192,6 +323,16 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
         );
       }
     }
+    if (file === "ci.yml") {
+      assert.deepEqual(concurrency, {
+        group: "${{ github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}', github.ref) || "
+          + "github.event_name == 'pull_request' && format('wasalx-run-ci-pr-{0}', github.event.pull_request.number) || "
+          + "format('wasalx-run-ci-run-{0}', github.run_id) }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+        queue: "${{ github.event_name == 'workflow_dispatch' && 'max' || 'single' }}",
+      }, "Dispatches must queue by ref with cancellation limited to PR runs");
+      continue;
+    }
     if (file === "main-fast.yml") {
       assert.deepEqual(concurrency, { group: "wasalx-tier-2-main", "cancel-in-progress": true });
       continue;
@@ -225,7 +366,7 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     }, file);
   }
   assert.deepEqual(pullRequestWorkflows.sort(), [
-    "ci.yml", "clamav-runtime.yml", "control-plane-restore.yml", "privacy.yml", "typescript-comparison.yml",
+    "ci.yml", "clamav-runtime.yml", "control-plane-restore.yml", "privacy.yml", "typescript-comparison.yml", "zammad-browser-evidence.yml",
   ]);
 });
 
@@ -252,7 +393,7 @@ test("control-plane recovery rehearses on quarterly schedules and affected PRs",
 function runsFile(text, file, option) {
   return commands(text).some(command => {
     let w = words(command);
-    if (w[0] === "sudo") w = w.slice(1);
+    if (w[0] === "sudo" || w[0] === "exec") w = w.slice(1);
     const [exe, ...args] = w;
     if (!["node", "python", "python3", "ruby", "bash"].includes(exe) || (option && !args.includes(option))) return false;
     const paths = args.map(arg => arg.replace(/^\.\//u, ""));
@@ -552,8 +693,8 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       }
       case "test:unit":
         return isTestFile(file) && runsFile(command, "scripts/test-unit.mjs");
-      case "zammad:compat:browser":
-        return runsFile(command, "tests/zammad-image-browser-compat.test.mjs")
+      case "zammad-compatibility":
+        return runsFile(command, zammadBrowserSpec)
           && (referencesFile(zammadBrowser, file)
             || (posix.dirname(file) === "tests" && referencesFile(zammadBrowser, posix.basename(file))));
       case "application-e2e":
@@ -3373,6 +3514,41 @@ ${step.run}`, { BASE: base, DIFF: diff, VERIFY: verify, SHA: sha });
   assert.doesNotMatch(dependabot, /manual ghcr\.io\/wasalx mirror dispatch/u);
 });
 
+test("required CI verifies the protected Playwright fixture using read-only registry access", async () => {
+  const { jobs } = parse(await read(".github/workflows/ci.yml"));
+  const { changes, "ci-gate": gate } = jobs;
+  assert(gate.needs.includes("changes"));
+  assert.deepEqual(changes.permissions, { contents: "read", packages: "read" });
+  const at = changes.steps.findIndex(step => step.name === "Verify the staged Playwright fixture mirror");
+  assert(at > 0);
+  const verify = changes.steps[at];
+  const login = changes.steps[at - 1];
+  assert.match(login.uses, /^docker\/login-action@[a-f0-9]{40}$/u);
+  assert.deepEqual(login.with, { registry: "ghcr.io", username: "${{ github.actor }}", password: "${{ github.token }}" });
+  assert.equal(login.if, verify.if);
+  assert.equal(verify.if, "(" + ciDiffEvents + ") && (steps.selection.outputs.full != 'false' || steps.selection.outputs.zammad != 'false')");
+  assert.equal(verify["continue-on-error"], undefined);
+  assert.equal(verify.env.DOCKER_CONFIG, login.env.DOCKER_CONFIG);
+  assert.equal(verify.env.BASE, "${{ steps.selector-base.outputs.sha }}");
+  for (const [base, manifestStatus, status] of [["HEAD^1", 0, 0], ["HEAD^1", 1, 1], ["", 0, 1]]) {
+    const sha = "a".repeat(40);
+    const result = runWorkflowScript(`
+git() {
+  [[ "$*" == 'rev-parse --verify HEAD^1^{commit}' ]] || exit 99
+  echo "$SHA"
+}
+timeout() {
+  [[ "$*" == "30s python3 -B scripts/release/installer-mirror-images.py verify-fixture playwright-runtime --base $SHA" ]] || exit 98
+  echo inspected
+  return "$MANIFEST_STATUS"
+}
+${verify.run}`, { BASE: base, MANIFEST_STATUS: manifestStatus, SHA: sha });
+    assert.ifError(result.error);
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(result.stdout.includes("inspected"), Boolean(base));
+  }
+});
+
 test("hosted fixture images reach every consumer through the workflow environment", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const { jobs: zammad } = parse(await read(".github/workflows/zammad-compatibility.yml"));
@@ -3382,7 +3558,7 @@ test("hosted fixture images reach every consumer through the workflow environmen
     [jobs["portal-integration"], "tests/multitenant-e2e.test.mjs", portalExport],
     [jobs["portal-integration"], "tests/platform-invitation-e2e.test.mjs", portalExport],
     [jobs["platform-operator-e2e"], "tests/hosted-platform-operator.mjs", portalExport],
-    [zammad.compatibility, "pnpm run zammad:compat:browser", mailboxExport],
+    [zammad.compatibility, zammadBrowserSpec, mailboxExport],
   ]) {
     const exportAt = job.steps.findIndex(step => step.run?.split("\n").includes(exportLine));
     const runAt = job.steps.findIndex(step => step.run?.includes(run));
@@ -5660,10 +5836,10 @@ test("browser jobs share the pinned Chromium archive installer and only main see
   assert.deepEqual(seeds["seed-caches"].steps.find(step => step.uses === action).with, { seed: "true" });
 
   const { jobs: zammadJobs } = parse(await read(".github/workflows/zammad-compatibility.yml"));
-  const browser = zammadJobs.compatibility.steps.find(step => step.uses === action);
-  assert.equal(browser.if, "matrix.part == 'browser'");
-  assert.deepEqual(browser.with, { variant: "shell" });
-  assert.deepEqual(seeds["seed-zammad-cache"].steps.find(step => step.uses === action).with, { variant: "shell", seed: "true" });
+  assert(!zammadJobs.compatibility.steps.some(step => step.uses === action));
+  assert(!seeds["seed-zammad-cache"].steps.some(step => step.uses === action));
+  const zammadSeedInputs = seeds["seed-selection"].steps.find(step => step.id === "select").env.SEED_ZAMMAD_CACHE_INPUTS;
+  assert(!zammadSeedInputs.includes(action.slice(2) + "/"));
   const { inputs, runs: { steps: [pin, restore, install, save] } } = parse(await read(action + "/action.yml"));
   assert.equal(inputs.variant.default, "browser");
   assert.equal(inputs.seed.default, "false");
@@ -6978,9 +7154,12 @@ test("fixture-only PRs select dependency lanes and fail closed on an unmapped he
   const preload = "tests/helpers/operator-input-fixtures.mjs";
   const unmapped = "tests/helpers/unmapped.fixture.mjs";
   const workflow = ".github/workflows/zammad-compatibility.yml";
+  const actionPaths = ["ci-pnpm", "zammad-compat-image", "ci-buildx"]
+    .map(name => `.github/actions/${name}/action.yml`);
   for (const [path, contents] of Object.entries({
     "package.json": await read("package.json"),
     [workflow]: await read(workflow),
+    ...Object.fromEntries(await Promise.all(actionPaths.map(async path => [path, await read(path)]))),
     "tests/multitenant-e2e.test.mjs": 'import "./support/workspace-picker.fixture.mjs";\n',
     "tests/zammad-image-browser-compat.test.mjs": 'import "./fixtures/zammad-ticket-template-fixture.mjs";\n',
     [portal]: "export const fixture = true;\n",
@@ -7045,27 +7224,17 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert(Object.hasOwn(compatibility.on, "workflow_call"));
   assert.deepEqual(compatibility.permissions, { contents: "read" });
   const { compatibility: shards, "source-checks": source, "database-upgrade": upgrade } = compatibility.jobs;
-  assert.deepEqual(shards.strategy, { "fail-fast": false, "max-parallel": 2, matrix: { part: ["browser", "native"] } });
+  assert.deepEqual(shards.strategy, { "fail-fast": false, "max-parallel": 2, matrix: {
+    part: ["browser", "native"],
+    exclude: "${{ fromJSON(inputs.browser-only && '[{\"part\":\"native\"}]' || '[]') }}",
+  } });
   assert.deepEqual(upgrade.strategy, { matrix: { part: ["upgrade"] } });
   assert.equal(upgrade.needs, "source-checks");
-  assert.equal(upgrade.if, "${{ !cancelled() }}");
+  assert.equal(upgrade.if, "${{ !cancelled() && !inputs.browser-only }}");
   assert.equal(upgrade["runs-on"], shards["runs-on"]);
   assert.equal(upgrade["continue-on-error"], undefined);
   assert.deepEqual(upgrade.steps, shards.steps);
-  const chromiumDeps = shards.steps.find(step => step.name === "Install Chromium system dependencies");
-  assert(chromiumDeps, "Zammad browser compatibility must install Chromium system dependencies");
-  assert.equal(chromiumDeps.if, "matrix.part == 'browser'");
-  assert.equal(chromiumDeps["timeout-minutes"], 7);
-  assert.equal(chromiumDeps["continue-on-error"], undefined);
-  assert.equal(chromiumDeps.run.trimEnd(), [
-    "sudo tee /etc/apt/apt.conf.d/99playwright-downloads >/dev/null <<'APT'",
-    'Acquire::http::Timeout "30";',
-    'Acquire::https::Timeout "30";',
-    'Acquire::Retries "3";',
-    "APT",
-    "pnpm exec playwright install-deps chromium",
-  ].join("\n"));
-  const part = shards.steps.find(step => step.run === "pnpm run zammad:compat:browser");
+  const part = shards.steps.find(step => runsFile(step.run ?? "", zammadBrowserSpec));
   const outbound = source.steps.find(step => runsFile(step.run ?? "", "tests/outbound-media.test.mjs"));
   assertRequiredZammadStep(part);
   assertRequiredZammadStep(outbound);
@@ -7074,7 +7243,7 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   for (const [lane, check] of [[shards, part], [source, outbound]]) {
     assert.equal(lane["runs-on"], "ubuntu-24.04");
     assert.equal(lane.needs, undefined);
-    assert.equal(lane.if, undefined);
+    assert.equal(lane.if, lane === source ? "${{ !inputs.browser-only }}" : undefined);
     assert.equal(lane["continue-on-error"], undefined);
     const steps = lane.steps;
     const pnpm = steps.find(step => step.id === "pnpm" && step.uses === "./.github/actions/ci-pnpm");
@@ -7125,7 +7294,9 @@ pnpm() {
   const directory = await mkdtemp(join(tmpdir(), "zammad-toolchain-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   assert.equal(job.with, undefined);
-  assert.deepEqual(compatibility.on, { workflow_call: null });
+  assert.deepEqual(compatibility.on, { workflow_call: { inputs: {
+    "browser-only": { description: "Run the browser leg for advisory PR evidence.", type: "boolean", default: false },
+  } } });
   const pinManifest = join(directory, "package.json").replaceAll("\\", "/");
   const version = "11.21.0";
   for (const packageManager of [undefined, "yarn@1.0.0", "pnpm@latest", "pnpm@11.21.0+sha512.00"]) {
@@ -7146,6 +7317,65 @@ pnpm() {
   const typecheck = dockerfile.split(/^RUN /mu).find(run => run.includes("pnpm lint:ts"));
   assert(dockerfile.includes("COPY --chown=1000:1000 --from=typecheck-source /source/ /tmp/typecheck-upstream/"));
   assert.match(typecheck, /prepare-zammad-typecheck\.mjs restore \/opt\/zammad \/tmp\/typecheck-upstream\.json \/tmp\/typecheck-upstream [\s\S]+rm -rf \/tmp\/typecheck-upstream[\s\S]+pnpm lint:ts[\s\S]+prepare-zammad-typecheck\.mjs remove/u);
+});
+
+test("advisory Zammad browser evidence uses verified selection and the measured compatibility leg", async () => {
+  const { on, jobs } = parse(await read(".github/workflows/zammad-browser-evidence.yml"));
+  const { jobs: tierOne } = parse(await read(".github/workflows/ci.yml"));
+  assert.deepEqual(on, { pull_request: { types: ["opened", "synchronize", "reopened", "closed"] } });
+  assert.deepEqual(Object.keys(jobs), ["select-zammad-browser", "zammad-browser"]);
+  const select = jobs["select-zammad-browser"];
+  assert.equal(select["timeout-minutes"], tierOne.changes["timeout-minutes"]);
+  assert.equal(select.if, "github.event.action != 'closed'");
+  assert.deepEqual(select.steps[0].with, { "fetch-depth": 2, "persist-credentials": false });
+  assert.deepEqual(select.steps[1], { id: "selection", env: { BASE: "HEAD^1" }, run: "node scripts/ci-selection.mjs" });
+  assert.equal(select.outputs.needed, "${{ steps.selection.outputs.full == 'false' && steps.selection.outputs.zammad == 'false' && 'false' || 'true' }}");
+  const browser = jobs["zammad-browser"];
+  assert.equal(browser.needs, "select-zammad-browser");
+  assert.equal(browser.if, "${{ !cancelled() && github.event.action != 'closed' && needs.select-zammad-browser.outputs.needed != 'false' }}");
+  assert.equal(browser.uses, tierOne["zammad-compatibility"].uses);
+  assert.deepEqual(browser.permissions, tierOne["zammad-compatibility"].permissions);
+  assert.deepEqual(browser.with, { "browser-only": true });
+  assert(!Object.hasOwn(tierOne, "zammad-browser"));
+});
+
+test("Zammad browser compatibility prepares Chromium without Ubuntu package downloads", async t => {
+  const { jobs } = parse(await read(".github/workflows/zammad-compatibility.yml"));
+  const steps = jobs.compatibility.steps;
+  for (const step of steps) {
+    assert.doesNotMatch(step.run ?? "", /\b(?:apt-get|install-deps)\b/u,
+      "Zammad Chromium setup must not fetch Ubuntu packages during compatibility runs");
+    assert.notEqual(step.uses, "./.github/actions/ci-chromium", "The pinned runtime supplies Chromium itself");
+  }
+
+  const prepare = steps.find(step => step.name === "Prepare pinned Zammad Chromium runtime");
+  assert(prepare, "The browser lane must prepare the pinned Playwright runtime");
+  assert.equal(prepare.if, "matrix.part == 'browser'");
+  assert.equal(prepare["timeout-minutes"], 7);
+  assert.equal(prepare["continue-on-error"], undefined);
+  const scenario = steps.find(step => runsFile(step.run ?? "", zammadBrowserSpec));
+  assert.equal(scenario.run, `exec node --experimental-test-isolation=none --test ${zammadBrowserSpec}`);
+  assert(steps.indexOf(prepare) < steps.indexOf(scenario));
+  assert.equal(scenario.env.WASALX_ZAMMAD_PINNED_BROWSER, "${{ matrix.part == 'browser' && '1' || '' }}");
+
+  const directory = await mkdtemp(join(tmpdir(), "zammad-chromium-prepare-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const githubEnv = join(directory, "github-env");
+  const { mirror, source } = playwrightFixtureImage();
+  const registry = parse(await read("compose.full.yaml"), { logLevel: "silent" });
+  assert.equal(source, registry["x-ci-fixture-mirrors"]["playwright-runtime"].source);
+  await writeFile(join(directory, "docker"), '#!/usr/bin/env bash\n[[ "$#" == 2 && "$1" == pull && "$2" == "$EXPECTED_MIRROR" ]]\n', { mode: 0o700 });
+  for (const tool of ["apt", "apt-get", "pnpm", "sudo"]) {
+    await writeFile(join(directory, tool), '#!/usr/bin/env bash\necho "Live package installation is forbidden" >&2\nexit 97\n', { mode: 0o700 });
+  }
+  const env = { PATH: directory + delimiter + process.env.PATH, GITHUB_ENV: githubEnv, EXPECTED_MIRROR: mirror };
+  const old = runWorkflowScript("bash -c 'pnpm exec playwright install-deps chromium'", env, repository);
+  assert.equal(old.status, 97);
+  assert.match(old.stderr, /Live package installation is forbidden/u);
+  const result = runWorkflowScript(prepare.run, env, repository);
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(await readFile(githubEnv, "utf8"), `WASALX_CI_PLAYWRIGHT_IMAGE=${mirror}\n`);
 });
 
 test("PostgreSQL coverage requires an exact report from every shard", async t => {
