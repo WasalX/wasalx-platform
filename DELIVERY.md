@@ -109,9 +109,11 @@ CI preserves applied service migrations and checks that new SQL migration number
 
 WasalX uses GitHub-hosted runners. The main CI workflow supersedes older runs for the same PR. PR jobs share repository concurrency slots, with four `checks` legs allowed per PR. Scheduled qualification and main publication use separate groups. The standalone privacy workflow keeps one run per event. Delivery tracks pickup and queue cancellations under [#952](https://github.com/WasalX/wasalx-platform/issues/952).
 
-Use PR checks for branch work. Only Delivery's Tier 3 exception queue may dispatch [CI](.github/workflows/ci.yml) on a branch other than `main`, one run at a time. The exception ends by 2026-12-13T12:00Z. A dispatch uses the selected ref's workflow. Keep older branches on PR checks until they include the per-ref group.
+Use PR checks for branch work. Only Delivery's Tier 3 exception queue may dispatch [CI](.github/workflows/ci.yml) on a branch other than `main`, one run at a time. The exception ends by 2026-12-13T12:00Z. A dispatch uses the selected ref's workflow. Keep older branches on PR checks until they include the extended per-ref queue.
 
-Manual CI runs queue by ref without cancelling an active run. GitHub treats group names case-insensitively, so refs that differ only by case can share a queue. The [hosted CI guard](tests/hosted-ci.test.mjs) checks that each run, including a branch dispatch, stays below the [runner pool size](scripts/hosted-ci-config.json). It counts matrix legs and reusable workflows and requires `max-parallel` when the matrix size is dynamic.
+Manual CI runs use [GitHub's extended queue](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) per ref. It keeps up to 100 pending runs behind the active run. A later coverage request or a dispatch on a ref differing only by case can join that queue without replacing a pending full qualification. Coverage alone cannot qualify a commit for DEV. In this workflow, only PR runs cancel earlier revisions.
+
+The [hosted CI guard](tests/hosted-ci.test.mjs) checks that each run, including a branch dispatch, stays below the [runner pool size](scripts/hosted-ci-config.json). It counts matrix legs and reusable workflows and requires `max-parallel` when the matrix size is dynamic.
 
 ## Test policy
 
