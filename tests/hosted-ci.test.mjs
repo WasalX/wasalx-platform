@@ -2094,6 +2094,17 @@ function fixtureObservationWindow(label, durations, firstRun = 110, hour = 2, da
   return { ...fixtureMatrix(legs), ...window, first_run: firstRun, last_run: firstRun + 4 };
 }
 
+function fullSelectionWindow(seconds, firstRun, day = 12) {
+  const window = fixtureObservationWindow("ci.yml/changes", seconds, firstRun, 8, day);
+  for (const sample of window.samples) {
+    sample.selection_step = "Check fail-safe test selection";
+    sample.selection_conclusion = "success";
+    sample.fixture_step = "Verify the staged Playwright fixture mirror";
+    sample.fixture_conclusion = "success";
+  }
+  return window;
+}
+
 test("Zammad selector and pinned runtime limits require their own current measurements", async t => {
   const selector = "zammad-browser-evidence.yml/select-zammad-browser";
   const changes = "ci.yml/changes";
@@ -2109,9 +2120,9 @@ test("Zammad selector and pinned runtime limits require their own current measur
       const [file, job] = label.split("/");
       workflows[file].jobs[job]["timeout-minutes"] = minutes;
       delete holds[label];
-      records[label] = fixtureObservationWindow(label, seconds, first, 8, day);
+      records[label] = label === changes ? fullSelectionWindow(seconds, first, day)
+        : fixtureObservationWindow(label, seconds, first, 8, day);
     }
-    for (const sample of records[changes].samples) sample.fixture_step = "Verify the staged Playwright fixture mirror";
     for (const sample of records[seed].samples) sample.chromium_seed = false;
     for (const sample of records[compatibility].legs.browser.samples) sample.runtime_step = "Prepare pinned Zammad Chromium runtime";
     corrupt(records);
@@ -2136,6 +2147,46 @@ test("Zammad selector and pinned runtime limits require their own current measur
   await t.test("selection alone cannot justify a full admission cut", () => assert.rejects(() => check(12, records => {
     delete records[changes].samples[0].fixture_step;
   }), /full fixture admission/u));
+  await t.test("five Zammad-only admissions cannot replace full selection", () => assert.rejects(() => check(12, records => {
+    for (const sample of records[changes].samples) {
+      delete sample.selection_step;
+      delete sample.selection_conclusion;
+    }
+  }), /full selection/u));
+  for (const [field, value] of [
+    ["selection_step", "Run node scripts/ci-selection.mjs"],
+    ["selection_conclusion", "skipped"], ["selection_conclusion", "failure"], ["selection_conclusion", undefined],
+    ["fixture_step", "Log in to the CI fixture registry for admission"],
+    ["fixture_conclusion", "skipped"], ["fixture_conclusion", "failure"], ["fixture_conclusion", undefined],
+  ]) {
+    await t.test(`one ${field} of ${value} invalidates a mixed window`, () => assert.rejects(() => check(12, records => {
+      records[changes].samples.at(-1)[field] = value;
+    }), field.startsWith("selection") ? /full selection/u : /full fixture admission/u));
+  }
+  await t.test("a second faster window cannot discard a current full selection success", () =>
+    assert.rejects(() => check(12, records => {
+      records[changes] = [fullSelectionWindow(92, 105), records[changes]];
+    }), /slowest recorded success took 92 s/u));
+  for (const label of [changes, selector]) {
+    await t.test(label + " cannot release its hold alone at two minutes", () => assert.rejects(() =>
+      checkMeasurementChange(() => {}, ({ timing, holds }) => {
+        timing.whole_jobs[label] = label === changes ? fullSelectionWindow(92, 120)
+          : fixtureObservationWindow(selector, 60, 110, 8, 12);
+        delete holds[label];
+      }), /both selection holds/u));
+  }
+  const release = window => checkMeasurementChange(() => {}, ({ timing, holds }) => {
+    timing.whole_jobs[changes] = window;
+    timing.whole_jobs[selector] = fixtureObservationWindow(selector, 60, 110, 8, 12);
+    delete holds[changes];
+    delete holds[selector];
+  });
+  await t.test("fixture-only evidence cannot release the changes hold at two minutes", () => {
+    const window = fullSelectionWindow(92, 120);
+    for (const sample of window.samples) sample.selection_conclusion = "skipped";
+    return assert.rejects(() => release(window), /full selection/u);
+  });
+  await t.test("both complete windows can release the two-minute holds", () => release(fullSelectionWindow(92, 120)));
 });
 
 function portalBuildWindow(label, seconds, firstRun = 110, hour = 13) {
