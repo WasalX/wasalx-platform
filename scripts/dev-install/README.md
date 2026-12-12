@@ -50,9 +50,11 @@ separate GitHub deployment. A `DEPLOYED` receipt after a `ROLLED_BACK` receipt
 preserves both outcomes in the deployment history. The
 receiver sorts complete image references before writing or comparing a receipt.
 A replay with the same references in a different order reuses its deployment.
-Before selecting by outcome, the receiver checks the schema and CI attempt
-binding of all stored receipts for that attempt and refuses duplicate
-deployments for any outcome.
+Before selecting by outcome, the receiver checks stored receipts that match
+either the receipt ID or the commit, run and attempt. Both identities must
+agree. It rejects duplicate deployments for any outcome. An ordinary replay
+preserves a verified success even if its description is absent or different.
+It fills in a missing status only after validating an empty status history.
 
 Receipt statuses record historical outcomes. Hold the agent's `tick.lock`
 through verification, dispatch and readback so an overlapping tick exits
