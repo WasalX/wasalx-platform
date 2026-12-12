@@ -12,6 +12,8 @@ The runner builds and starts the portal with synthetic fixtures and drives the f
 
 These results are simulated-provider evidence. For a change, verify the affected journey and its outcome in the running app. For a fix, record the failing case before the change and the passing case after it, then rerun it on `main` after merge.
 
+The [UI coverage map](../scripts/ui-coverage.mjs) estimates route and control coverage per profile and viewport from the journey source. A control earns credit when the locator identifies its rendered target, the element supports the action, and the action can be shown to stay on the route. Unresolved target or navigation effects withhold credit. A possible route change clears route evidence until the journey establishes a known URL. Use the Playwright reports above to check which journeys passed.
+
 For tenant workspace journeys, `waitForTenantView` waits for the access-verified, hydrated shell and the requested primary view to commit, then returns the active workspace locator. Scope primary-view controls to that locator so hidden streaming copies under `body` cannot match. Use role and accessible name where available. Sections that load independently expose their own loading and enabled states.
 
 Take each viewport screenshot in `tests/e2e/` with [`captureViewport`](../tests/e2e/viewport-capture.ts). It scrolls to the frame's subject and asserts that the subject and the details the frame exists to show are in the viewport, so a frame that misses its subject fails. Full-page and element screenshots contain their subject and use `screenshot` directly. The [browser readiness guard](../tests/browser-readiness.test.mjs) rejects any other viewport `page.screenshot()`.
