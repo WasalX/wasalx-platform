@@ -1978,6 +1978,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             "none of the attestations matched the predicate type: slsaprovenance, "
             "found: https://sigstore.dev/cosign/sign/v1"
         )
+        sign = "https://sigstore.dev/cosign/sign/v1"
+        duplicate = f"{only_image_signature},{sign}"
         for action, reason, retry_missing_bundle, delays in [
             ("verify", missing, True, [10, 20]),
             ("verify", missing, False, []),
@@ -1988,6 +1990,17 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
             ("verify-attestation", "no matching attestations", True, []),
             ("verify-attestation", "no matching attestations:", True, [10, 20]),
             ("verify-attestation", only_image_signature, True, [10, 20]),
+            ("verify-attestation", f"{duplicate},{sign}", True, [10, 20]),
+            ("verify-attestation", duplicate, False, []),
+            ("verify", duplicate, True, []),
+            ("verify-attestation", duplicate + ",", True, []),
+            ("verify-attestation", duplicate + "/extra", True, []),
+            ("verify-attestation", f"{only_image_signature}, {sign}", True, []),
+            ("verify-attestation", f"{only_image_signature},,{sign}", True, []),
+            ("verify-attestation", f"{only_image_signature},custom,{sign}", True, []),
+            ("verify-attestation", duplicate + ",unexpected HTTP status: 503", True, []),
+            ("verify-attestation", "signature verification failed\nError: " + duplicate, True, []),
+            ("verify-attestation", duplicate + "\nError: certificate identity mismatch", True, []),
             ("verify-attestation", "no matching attestations:", False, []),
             ("verify-attestation", only_image_signature, False, []),
             ("verify", "no matching attestations:", True, []),
@@ -2016,6 +2029,19 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 self.assertIn(f"Cosign {action} failed", str(raised.exception))
                 self.assertEqual([call.args[0][1] for call in run.call_args_list], expected_actions)
                 self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in delays])
+
+    def test_signature_only_list_requires_the_exact_slsa_lookup_and_diagnostic(self):
+        found = ("Error: none of the attestations matched the predicate type: slsaprovenance, "
+                 "found: https://sigstore.dev/cosign/sign/v1,https://sigstore.dev/cosign/sign/v1")
+        for predicate, reason in (("custom", found), ("slsaprovenance", found + " ")):
+            command = ("cosign", "verify-attestation", "--type", predicate, "example.test/image@sha256:" + "1" * 64)
+            failure = subprocess.CalledProcessError(1, command, stderr=(reason + "\n").encode())
+            with (self.subTest(predicate=predicate), patch.object(subprocess, "run", side_effect=failure) as run,
+                  patch("time.sleep") as sleep, redirect_stderr(io.StringIO())):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    images.registry_output(*command, retry_missing_bundle=True)
+                run.assert_called_once()
+                sleep.assert_not_called()
 
     def test_publication_retries_push_blob_and_exact_digest_read_back_failures(self):
         commit, tree, digest = "a" * 40, "b" * 40, "sha256:" + "1" * 64
@@ -2101,9 +2127,19 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         receipt = {"image": "control-api", "reference": f"ghcr.io/wasalx/control-api:{commit}",
                    "commit": commit, "tree": tree, "status": "built", "inspection": inspection,
                    "sourceArchiveDigest": "", "addonSource": None, "dockerfileDigest": ""}
-        for action in ("sign", "attest"):
+        common = ("--certificate-identity", images.MAIN_PUBLISHER,
+                  "--certificate-oidc-issuer", "https://token.actions.githubusercontent.com")
+        verify_image = ("cosign", "verify", *common, reference)
+        verify_slsa = ("cosign", "verify-attestation", *common, "--type", "slsaprovenance", reference)
+        for action, visibility, failures, read_delays, published in (
+            ("sign", "immediate", 0, [], True),
+            ("attest", "immediate", 0, [], True),
+            ("sign", "duplicate", 1, [10], True),
+            ("sign", "exhausted", 3, [10, 20], False),
+            ("sign", "mixed", 1, [], False),
+        ):
             now = 100
-            signed, uploads, processes = [], [], []
+            signed, uploads, processes, checks = [], [], [], []
             bundles = {}
 
             def advance(seconds):
@@ -2143,18 +2179,49 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                     processes.append(process)
                 return process
 
-            with (self.subTest(action=action), tempfile.TemporaryDirectory() as directory,
+            def execute(args, **kwargs):
+                if args[:2] == ("docker", "push"):
+                    return subprocess.CompletedProcess(args, 0, stdout=f"digest: {digest}".encode())
+                if args[:3] == ("docker", "buildx", "imagetools"):
+                    return subprocess.CompletedProcess(args, 0, stdout=manifest)
+                self.assertEqual(json.loads(path.read_text()), receipt, "verification must precede any receipt change")
+                checks.append(args)
+                if args == verify_image:
+                    self.assertLessEqual(now - 100, 60, "the upload retry must fit its original budget")
+                else:
+                    self.assertEqual(args, verify_slsa)
+                    self.assertEqual(kwargs["timeout"], 20)
+                    advance(20)
+                    if checks.count(verify_slsa) <= failures:
+                        # Each accepted write can leave a referrer, even when the first response was lost.
+                        predicates = ["https://sigstore.dev/cosign/sign/v1"] * len(uploads)
+                        if visibility == "mixed":
+                            predicates[-1] = "https://example.test/other"
+                        reason = ("none of the attestations matched the predicate type: slsaprovenance, "
+                                  "found: " + ",".join(predicates))
+                        diagnostic = f"Error: {reason}\nerror during command execution: {reason}\n".encode()
+                        raise subprocess.CalledProcessError(1, args, stderr=diagnostic)
+                return subprocess.CompletedProcess(args, 0, stdout=b"")
+
+            with (self.subTest(action=action, visibility=visibility), tempfile.TemporaryDirectory() as directory,
                   patch.dict(os.environ, env, clear=True), patch.object(images, "coordinates", return_value=(commit, tree)),
-                  patch.object(images, "pull"), patch.object(images, "inspect_image", return_value=inspection),
-                  patch.object(images, "verify_signatures") as verify,
-                  patch.object(subprocess, "run", side_effect=[
-                      subprocess.CompletedProcess((), 0, stdout=f"digest: {digest}".encode()),
-                      subprocess.CompletedProcess((), 0, stdout=manifest)]),
+                  patch.object(images, "pull") as pull, patch.object(images, "inspect_image", return_value=inspection),
+                  patch.object(images, "verify_signatures", wraps=images.verify_signatures) as verify,
+                  patch.object(images, "registry_output", wraps=images.registry_output) as registry,
+                  patch.object(subprocess, "run", side_effect=execute),
                   mock_cosign_start(start), patch("time.sleep", side_effect=advance) as sleep,
                   patch("time.monotonic", side_effect=lambda: now), redirect_stderr(io.StringIO()) as logs):
                 path = Path(directory) / "receipt.json"
                 images.write(path, receipt)
-                images.publish(path)
+                if published:
+                    images.publish(path)
+                    pull.assert_called_once_with(reference)
+                    self.assertEqual(json.loads(path.read_text())["status"], "published")
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "Cosign verify-attestation failed"):
+                        images.publish(path)
+                    pull.assert_not_called()
+                    self.assertEqual(json.loads(path.read_text()), receipt)
                 self.assertEqual(signed, ["sign", "attest"], "registry retries must not sign again")
                 self.assertEqual(len(bundles), 2)
                 self.assertFalse(any(bundle.exists() for bundle in bundles))
@@ -2162,10 +2229,11 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 self.assertEqual([p.events[0] for p in processes], [("wait", 23), ("wait", 28)])
                 self.assertIn("registry write", logs.getvalue())
                 self.assertNotIn(uploads[0].decode(), logs.getvalue())
-                sleep.assert_called_once_with(2)
+                self.assertEqual(sleep.call_args_list, [mock.call(delay) for delay in [2, *read_delays]])
                 verify.assert_called_once_with(reference, retry_missing_bundle=True)
-                self.assertEqual(json.loads(path.read_text())["status"], "published")
-                self.assertLessEqual(now - 100, 60)
+                registry.assert_any_call(*verify_slsa, retry_missing_bundle=True, timeout=20, budget=90)
+                self.assertEqual(checks, [verify_image] + [verify_slsa] * (1 + len(read_delays)))
+                self.assertEqual(now - 100, 31 + 20 * (1 + len(read_delays)) + sum(read_delays))
 
     def test_bundle_creation_and_upload_share_one_retry_and_deadline(self):
         reference = "example.test/image@sha256:" + "1" * 64
