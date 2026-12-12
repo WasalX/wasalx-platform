@@ -3257,6 +3257,44 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["tests/portal-workspace-native.rb", "load ENV.fetch('WASALX_NATIVE_MAILBOX_TEST_PATH'), true", "nil"],
   ];
   const cases = [
+    ...[
+      ["numeric and identifier division", testFile, "const ratio = elapsed / 1000 / divisor;", title],
+      ["division after calls and indexes", testFile, "const ratio = Math.floor(Date.now()/1000) / counts[0];", title],
+      ["division assignment", testFile, "let count = 4; count /= 2;", title],
+      ["regular expression after logical AND", signin, "const show = ready && /[a/b]/u.test(value);", title],
+      ["regular expression after nullish coalescing", testFile, "const pattern = input ?? /a\\/b/;", title],
+      ["concatenated test title", testFile, "test('reject ' + name, run);", title],
+      ["nested computed test title", testFile, "test(label('reject', name), run);", title],
+      ["Ruby assertion", "tests/team-admin-native.rb", "assert_equal 1, count", "assert_equal 2, other"],
+      ["shell assertion", "tests/ordinary-test.sh", 'assert_equal "$status" 0', 'assert_equal "$next" 0'],
+      ["Bats case", "tests/ordinary.bats", '@test "existing" { true; }', '@test "new" { true; }'],
+      ["OpenTofu run", "infra/terraform/tests/production_plan.tftest.hcl", 'run "existing" {}', 'run "new" {}'],
+    ].flatMap(([label, path, existing, added]) => {
+      const input = contextualEdit(path, [existing], [], [added], []);
+      const review = reviewedTests([axeEdit, ...input.files], { [path]: [existing + "\n", existing + "\n" + added + "\n"] }, 0);
+      return [
+        ["ordinary addition beside " + label + " needs no review", { ...input, failure: "comments" }],
+        ["ordinary addition beside " + label + " preserves a prior GO", {
+          ...review, override: { ...input.override, ...review.override },
+        }],
+      ];
+    }),
+    ["a new ordinary file can divide", {
+      files: [{ ...testPatch([], ["const ratio = elapsed / 1000;", title]), status: "added" }],
+      failure: "comments",
+    }],
+    ["changing a computed title argument loses a declaration", {
+      ...contextualEdit(testFile, [], ["test(label('reject', name), run);"], ["test(label('accept', name), run);"], []),
+      comments: [], expected: missing,
+    }],
+    ["removing a Ruby assertion remains critical", {
+      ...contextualEdit("tests/team-admin-native.rb", [], ["assert_equal 1, count"], [], []),
+      comments: [], expected: missing,
+    }],
+    ["a slash after a control condition needs review", {
+      ...contextualEdit(testFile, ["if (ready) /value/.test(text);"], [], [title], []),
+      comments: [], expected: missing,
+    }],
     ...assertionCases.flatMap(([label, before, after, intact]) => [
       [label + " in PR patches", {
         files: [testPatch(before, [], exportTest), testPatch([], after, "tests/audit-export.test.mjs")],
