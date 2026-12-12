@@ -325,14 +325,16 @@ def test_review_paths(files, repo, support_patterns):
         if not support and not TEST_FILE.search(path):
             continue
         patch = patch_lines(file) if file.get("patch") and status != "changed" else None
-        if patch is None:
+        sources = test_sources(repo, file, patch) if patch is not None else None
+        before = source_checks(old, sources[0]) if sources else None
+        after = source_checks(path, sources[1]) if sources else None
+        if before is None or after is None:
+            # Neither an incomplete source nor an uncertain expression can
+            # establish that an existing check survived.
             paths.add(path)
             if status != "added":
                 unknown_losses = True
             continue
-        added, removed, hunks = patch
-        old_tests = declarations(removed)
-        before = old_tests + assertions(removed)
         if status == "removed":
             # A reviewed deletion still consumes its share of the replacements.
             paths.add(path)
@@ -340,18 +342,17 @@ def test_review_paths(files, repo, support_patterns):
             continue
         # A launcher can also run tests. Count outgoing checks from every file,
         # but only ordinary tests can supply replacements for another file.
-        after = declarations(added) + assertions(added)
         losses[path] = before - after
         total_losses.update(losses[path])
         if support:
             continue
         replacements.update(after - before)
         if any(
-            weakened_hunk(hunk, path.startswith("tests/e2e/"), old_tests)
-            for _, hunk in hunks
+            weakened_hunk(hunk, path.startswith("tests/e2e/"), before)
+            for _, hunk in patch[2]
         ):
             paths.add(path)
-        elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
+        elif path.endswith(".py") and python_skips_changed(*sources):
             paths.add(path)
 
     # An unobserved loss could consume any replacement. Bind every possible source.
@@ -362,13 +363,16 @@ def test_review_paths(files, repo, support_patterns):
     return paths
 
 
-def assertions(lines):
-    return Counter(
-        re.sub(r"\s+", "", line[match.start() :])
-        for line in lines
-        if not line.lstrip().startswith(("//", "#", "*"))
-        for match in ASSERTION.finditer(line)
-    )
+def test_sources(repo, file, patch):
+    added, removed, hunks = patch
+    if file["status"] == "removed":
+        return "\n".join(removed), ""
+    if file["status"] == "added":
+        return "", "\n".join(added)
+    if not file.get("sha"):
+        return None
+    # An opener, argument or surrounding literal may be outside every hunk.
+    return reconstruct_before_after(repo, file, hunks)
 
 
 def declaration_key(match):
@@ -382,13 +386,163 @@ def declaration_key(match):
     )
 
 
-def declarations(lines):
-    return Counter(
-        declaration_key(match)
-        for line in lines
-        if not line.lstrip().startswith(("//", "#", "*"))
-        for match in TEST_DECLARATION.finditer(line)
-    )
+JS_TOKEN = re.compile(
+    r"(?P<ignore>\s+|//[^\r\n\u2028\u2029]*|/\*.*?\*/)"
+    r"""|'(?:\\.|[^'\\\r\n])*'|"(?:\\.|[^"\\\r\n])*"|"""
+    r"[\w$]+|=>|\?\.|\+\+|--|&&|\|\||\?\?|\*\*|.",
+    re.DOTALL,
+)
+JS_TEMPLATE = re.compile(r"\\.|`|\$\{", re.DOTALL)
+JS_REGEX = re.compile(r"/(?:\\.|[^/\\[\r\n]|\[(?:\\.|[^\]\\\r\n])*\])+/[a-z]*")
+JS_PAIRS = {"(": ")", "[": "]", "{": "}"}
+REGEX_PREFIX = {"(", "[", "{", ",", ":", "=", "=>", "!", "?", "return"}
+CHECK_NAME = re.compile(r"assert(?:_\w+|[A-Z]\w+)?|expect|refute(?:_\w+)?")
+
+
+def javascript_checks(source):
+    # Keep literals intact as argument tokens. Only code, including template
+    # substitutions, can contribute declarations and assertions.
+    checks = Counter()
+
+    def template(start):
+        while match := JS_TEMPLATE.search(source, start):
+            start = match.end()
+            if match[0] == "`":
+                return start
+            if match[0] == "${":
+                start = code(start, substitution=True)
+        raise ValueError("Unterminated template")
+
+    def code(position, substitution=False):
+        tokens = []
+        stack = []
+        ends = {}
+        while position < len(source):
+            match = JS_TOKEN.match(source, position)
+            position = match.end()
+            if match["ignore"]:
+                continue
+            value = match[0]
+            if value == "}" and substitution and not stack:
+                break
+            if value == "`":
+                position = template(position)
+                value = source[match.start() : position]
+            elif value in {"'", '"', "\\"}:
+                raise ValueError("Uncertain JavaScript literal")
+            elif value == "/":
+                # Slash is ambiguous outside a clear expression prefix.
+                if tokens and tokens[-1] not in REGEX_PREFIX:
+                    raise ValueError("Ambiguous slash")
+                literal = JS_REGEX.match(source, match.start())
+                if not literal or source.startswith("/*", match.start()):
+                    raise ValueError("Uncertain regular expression")
+                value, position = literal[0], literal.end()
+            elif value in JS_PAIRS:
+                stack.append((len(tokens), JS_PAIRS[value]))
+            elif value in JS_PAIRS.values():
+                if not stack or stack[-1][1] != value:
+                    raise ValueError("Unmatched delimiter")
+                ends[stack.pop()[0]] = len(tokens) + 1
+            tokens.append(value)
+        else:
+            if substitution:
+                raise ValueError("Unterminated substitution")
+        if stack:
+            raise ValueError("Unclosed delimiter")
+        checks.update(javascript_calls(tokens, ends))
+        return position
+
+    code(0)
+    return checks
+
+
+def javascript_declaration(tokens, index):
+    # A regular expression's .test("text") and test.describe("group")
+    # cannot replace an executable case. Keep Node's t.test and the
+    # application's (role ? test : test.skip)("title", ...) partitions.
+    if index and tokens[index - 1] in {".", "?."}:
+        if index < 2 or tokens[index - 2] != "t":
+            return None
+    cursor = index + 1
+    kind = "test"
+    if tokens[cursor : cursor + 3] == [".", "skip", ")"]:
+        cursor += 3
+    elif tokens[cursor : cursor + 1] == ["."] and cursor + 1 < len(tokens):
+        kind = tokens[cursor + 1]
+        if kind not in {"skip", "only", "todo"}:
+            return None
+        cursor += 2
+    if tokens[cursor : cursor + 1] != ["("]:
+        return None
+    title = tokens[cursor + 1]
+    if title[0] not in {"'", '"', "`"}:
+        return None
+    if tokens[cursor + 2] not in {",", ")"}:
+        raise ValueError("Uncertain test title")
+    return (kind, title[1:-1])
+
+
+def javascript_calls(tokens, ends):
+    for index, name in enumerate(tokens):
+        if name in {"test", "it"}:
+            declaration = javascript_declaration(tokens, index)
+            if declaration:
+                yield declaration
+            continue
+        if not CHECK_NAME.fullmatch(name):
+            continue
+        # Include the whole call chain, e.g. expect.poll(...).not.toEqual(...).
+        cursor = index + 1
+        called = False
+        while cursor < len(tokens):
+            if tokens[cursor] in {".", "?."}:
+                if cursor + 1 >= len(tokens):
+                    raise ValueError("Incomplete member access")
+                cursor += 1 if tokens[cursor + 1] in {"(", "["} else 2
+            elif tokens[cursor] in {"(", "["}:
+                called |= tokens[cursor] == "("
+                cursor = ends[cursor]
+            elif tokens[cursor] in {"<", "!"}:
+                raise ValueError("Uncertain call continuation")
+            else:
+                break
+        if called:
+            start = index - 1 if index and tokens[index - 1] == "await" else index
+            yield ("assertion", tuple(tokens[start:cursor]))
+
+
+def python_checks(source):
+    checks = Counter()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test_"):
+                checks["python-test", node.name] += 1
+        elif isinstance(node, ast.Assert) or (
+            isinstance(node, ast.Call)
+            and CHECK_NAME.fullmatch(python_target_name(node.func).split(".")[-1])
+        ):
+            checks["python-assertion", ast.dump(node)] += 1
+    return checks
+
+
+def source_checks(path, source):
+    if not source:
+        return Counter()
+    try:
+        if path.endswith(".py"):
+            return python_checks(source)
+        if re.search(r"\.[cm]?[jt]s$", path):
+            return javascript_checks(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    # Unsupported syntax must never earn credit from literal fixture text.
+    if any(
+        TEST_DECLARATION.search(line) or ASSERTION.search(line)
+        for line in source.splitlines()
+    ):
+        return None
+    return Counter()
 
 
 def expression(source, start):
@@ -523,11 +677,7 @@ def reconstruct_before_after(repo, file, hunks):
     )
 
 
-def python_skips_changed(repo, file, hunks):
-    reconstructed = reconstruct_before_after(repo, file, hunks)
-    if reconstructed is None:
-        return True
-    before, after = reconstructed
+def python_skips_changed(before, after):
     try:
         return bool(python_skip_markers(after) - python_skip_markers(before))
     except (SyntaxError, ValueError):
@@ -823,12 +973,14 @@ def review_changed(repo, reviewed, head, critical, support_patterns):
             source = blob_text(repo, sha) if mode in {"100644", "100755"} else None
             if source is None:
                 raise ValueError(f"Could not read test contents for {path}")
-            lines = source.splitlines()
-            total.update(declarations(lines))
-            total.update(assertions(lines))
+            counts = source_checks(path, source)
+            if counts is None:
+                return None
+            total.update(counts)
         return total
 
-    return bool(checks(previous) - checks(current))
+    before, after = checks(previous), checks(current)
+    return before is None or after is None or bool(before - after)
 
 
 def check(event_name, event, repository, ref, candidate, base):
