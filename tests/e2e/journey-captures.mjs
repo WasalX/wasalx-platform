@@ -11,6 +11,8 @@ export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
 export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
+export const identityCaptureTitle = (locale) =>
+  `native ${locale} sign-in supports themes, autofill, recovery and MFA`;
 
 const tenantDesign = {
   ...standardCapture,
@@ -40,6 +42,12 @@ const metaCostCapture = {
   ...standardCapture,
   file: "meta-cost-captures.fixture.ts",
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
+};
+const identityCapture = {
+  ...standardCapture,
+  file: "keycloak-signin.spec.ts",
+  project: "", // The identity case sets each viewport itself.
+  title: (_theme, locale) => identityCaptureTitle(locale),
 };
 
 const publicSiteSpec = "public-site.spec.ts";
@@ -106,11 +114,18 @@ const adminCaptures = {
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
 };
-const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
+const identityCaptures = {
+  "identity-signin": identityCapture,
+  "identity-recovery": identityCapture,
+  "identity-error": identityCapture,
+  "identity-otp": identityCapture,
+};
+const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures, ...identityCaptures };
 const captureSets = {
   "tenant-owner": applicationCaptures,
   "tenant-admin": adminCaptures,
   platform: platformCaptures,
+  "keycloak-identity": identityCaptures,
 };
 
 export function journeyCapturePath(capture, viewport, theme, locale) {
@@ -134,14 +149,17 @@ export function journeyCaptureProducers(locale, shard) {
       entry.themes.map((theme) => ({
         path: journeyCapturePath(capture, viewport, theme, locale),
         file: entry.file ?? applicationSpec,
-        project,
-        title: entry.title(theme),
+        project: entry.project ?? project,
+        title: entry.title(theme, locale),
       })),
     ),
   );
 }
 
 export function journeyCapturePaths(locale, shard, cases = []) {
+  if (shard === "keycloak-identity") {
+    return journeyCaptureProducers(locale, shard).map(({ path }) => path);
+  }
   if (shard === "tenant-admin") {
     return cases.flatMap(({ title, project }) =>
       Object.entries(adminCaptures).flatMap(([capture, entry]) =>
@@ -213,6 +231,8 @@ if (
       );
     }
     paths = journeyCapturePaths(locale, kind, report.cases);
+  } else if (part === "keycloak-identity" && locale === "all") {
+    paths = locales.flatMap((language) => journeyCapturePaths(language, part));
   } else {
     paths = journeyCapturePaths(locale, part);
   }
