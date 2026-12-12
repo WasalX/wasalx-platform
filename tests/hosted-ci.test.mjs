@@ -1197,25 +1197,39 @@ test("a shared matrix raise needs fresh runs from a leg that supports the raised
   }
 });
 
-// A reviewed workload change is separate from the measurement that follows it. Until a
-// complete post-change window exists, the previous successes still have to fit.
+// #1049 removed Chromium from the browser build at 2026-12-04T07:22:35Z. Those
+// single builds predate #1431. A queued job from an older revision can start later,
+// so also check the successful build step recorded by Actions.
+const portalDoubleBuild = {
+  since: "2026-12-08T11:43:02Z",
+  buildStep: "Build the portal twice and require identical client output",
+};
 const reviewedWorkloadChanges = new Map([
-  ["ci.yml/portal-browser-build", "2026-12-04T07:22:35Z"], // #1049 removed the Chromium install.
+  ["ci.yml/portal-http", portalDoubleBuild],
+  ["ci.yml/portal-browser-build", portalDoubleBuild],
+  ["main-fast.yml/build-integration", portalDoubleBuild],
 ]);
 
 function currentWorkloadTiming(timings, change, legs = [null]) {
   const combined = combinedTiming(timings);
   if (change === undefined) return combined;
-  const changedAt = utcTimestamp(change);
+  const changedAt = utcTimestamp(change.since);
   assert(Number.isFinite(changedAt), "A reviewed workload change needs a UTC boundary");
   const observations = combined.wholeJobObservations ?? [];
   const current = sample => utcTimestamp(sample.started_at) >= changedAt;
-  const complete = observations.filter(samples => samples.length >= 5 && samples.every(current));
-  const covered = new Set(complete.map(samples => samples[0].matrix_leg));
-  if (!legs.every(leg => covered.has(leg))) return combined;
-
   // A window straddling the change can still contain a slow success on the new workload.
   const successes = observations.flat().filter(current);
+  if (change.buildStep) {
+    for (const sample of successes) {
+      assert.equal(sample.build_step, change.buildStep, "Portal measurements require the successful double-build step");
+    }
+  }
+  const complete = observations.filter(samples => samples.length >= 5 && samples.every(current));
+  const covered = new Set(complete.map(samples => samples[0].matrix_leg));
+  if (!legs.every(leg => covered.has(leg))) {
+    // Keep the old safety floor, but never let obsolete jobs supply a cap or release a hold.
+    return { slowestSeconds: combined.slowestSeconds, wholeJobObservations: [] };
+  }
   return {
     p95Seconds: Math.max(...complete.map(samples => nearestRankP95(samples.map(sample => sample.seconds)))),
     slowestSeconds: Math.max(...successes.map(sample => sample.seconds)),
@@ -1512,14 +1526,14 @@ async function checkCiJobTimeouts(t, { read = readCiInput, files, today = new Da
   for (const [id, job] of Object.entries(measuredJobs)) {
     if (unsampled.has(id)) {
       const label = "ci.yml/" + id;
-      if (id === "portal-http" && !wholeJobRecords.has(label)) {
-        assert.equal(job["timeout-minutes"], jobs["portal-browser-build"]["timeout-minutes"],
-          "Portal HTTP must share the browser build limit pending whole-job evidence");
-      }
       if (id === "code-scanning-gate") {
         assert(job["timeout-minutes"] >= 2, "The code-scanning gate must cover its two-minute API budget");
       }
       addLimit(label, job["timeout-minutes"]);
+      if (id === "portal-http" && !limits.get(label).wholeJobObservations?.length) {
+        assert.equal(job["timeout-minutes"], jobs["portal-browser-build"]["timeout-minutes"],
+          "Portal HTTP must share the browser build limit pending current whole-job evidence");
+      }
       continue;
     }
     if (Object.hasOwn(scheduledCalls, id)) {
@@ -1790,7 +1804,7 @@ function jobLimitFixture(change = () => {}) {
       steps: [{ uses: "github/codeql-action/init@fixture", with: { "build-mode": "none" } }] } }),
     "main-fast.yml": workflow({ lint: job(2) }),
   };
-  const holds = { [manifest]: 5, [aliases]: 10, [codeql]: 6, "ci.yml/portal-http": 4,
+  const holds = { [manifest]: 5, [aliases]: 10, [codeql]: 6, "ci.yml/portal-http": 4, "ci.yml/portal-browser-build": 4,
     "ci.yml/code-scanning-gate": 2, "ci.yml/ci-gate": 5 };
   const portalTenant = samples(260);
   const portal = fixtureMatrix({ tenant: fixtureTiming(portalTenant), platform: fixtureTiming(samples(200)) });
@@ -1912,7 +1926,7 @@ test("only complete double-build measurements can release Portal limits", async 
     workflows["main-fast.yml"].jobs["build-integration"] = { "timeout-minutes": 4 };
     timing.main_fast.jobs["build-integration"] = { runs: 6, p95_minutes: 0.7333 };
     timing.jobs["portal-browser-build"].max_success = { run: 104, job: 5000, seconds: 146 };
-    holds[fast] = holds[browser] = 4;
+    holds[fast] = 4;
   };
   for (const label of [http, browser, fast]) {
     const check = (record, minutes = 2, keepHold = false) => checkMeasurementChange(setup, ({ timing, workflows, holds }) => {
@@ -2059,16 +2073,17 @@ test("only post-change whole jobs supersede the historical cap and slowest succe
       }
       holds[label] = 4;
     };
-    const changed = { workloadChanges: new Map([[label, "2026-12-08T01:00:00Z"]]) };
+    const changed = { workloadChanges: new Map([[label, { since: "2026-12-08T01:00:00Z" }]]) };
     const check = (hour, minutes = 2, options = changed) => checkMeasurementChange(setup, ({ ci, timing, holds }) => {
       delete holds[label];
       if (id === "checks") ci.checks["timeout-minutes"] = ci.checks["timeout-minutes"].replace("4", String(minutes));
       else ci[id]["timeout-minutes"] = minutes;
       if (id === "portal-browser-build") {
         delete holds["ci.yml/portal-http"];
-        timing.whole_jobs["ci.yml/portal-http"] = fixtureObservationWindow("ci.yml/portal-http", 170, 140);
+        timing.whole_jobs["ci.yml/portal-http"] = portalBuildWindow("ci.yml/portal-http", 170, 140);
       }
-      if (hour !== undefined) timing.whole_jobs[label] = fixtureObservationWindow(label, durations, 110, hour);
+      if (hour !== undefined) timing.whole_jobs[label] = id === "portal-browser-build"
+        ? portalBuildWindow(label, durations, 110, hour) : fixtureObservationWindow(label, durations, 110, hour);
     }, options);
     await t.test(label + " retains the old maximum before replacement", () => assert.rejects(
       () => check(undefined), /slowest recorded success took 146 s/u));
@@ -2078,7 +2093,7 @@ test("only post-change whole jobs supersede the historical cap and slowest succe
     await t.test(label + " uses the new p95 for the cap", () => assert.rejects(
       () => check(2, 3), /above its 2 min cap/u));
     if (id === "portal-browser-build") {
-      await t.test("the Portal build recognizes the reviewed Chromium removal", () => check(2, 2, {}));
+      await t.test("the Portal build recognizes the reviewed Chromium removal and double build", () => check(13, 2, {}));
     } else {
       await t.test(label + " still needs a reviewed workload change", () => assert.rejects(
         () => check(2, 2, { workloadChanges: new Map() }), /slowest recorded success took 146 s/u));
@@ -2160,11 +2175,10 @@ test("Portal HTTP shares the browser build limit until it has whole-job evidence
   await assert.rejects(() => checkJobLimitFixture(lower), /Portal HTTP.*browser build.*limit/u);
   await checkJobLimitFixture(fixture => {
     lower(fixture);
-    const { timing, holds, samples } = fixture;
+    const { timing, holds } = fixture;
     const label = "ci.yml/portal-http";
     delete holds[label];
-    timing.whole_jobs[label] = { ...fixtureWindow,
-      ...fixtureWholeJob({ workflow: "ci.yml", job_key: "portal-http" }, samples(130)) };
+    timing.whole_jobs[label] = portalBuildWindow(label, 130);
   });
 });
 
@@ -2329,9 +2343,8 @@ test("pull requests retain base timing evidence before a limit can use a fallbac
       sample.completed_at = "2026-12-08T00:11:10.000Z";
     }), /jobs\/changes\/recent\/samples.*must retain base timing evidence/u,
   ));
-  await t.test("a valid whole-job record may be added while retaining the base samples", () => check(({ timing, samples }) => {
-    timing.whole_jobs["ci.yml/portal-browser-build"] = { ...fixtureWindow,
-      ...fixtureWholeJob({ workflow: "ci.yml", job_key: "portal-browser-build" }, samples(185)) };
+  await t.test("a valid whole-job record may be added while retaining the base samples", () => check(({ timing }) => {
+    timing.whole_jobs["ci.yml/portal-browser-build"] = portalBuildWindow("ci.yml/portal-browser-build", 185);
   }));
 });
 
