@@ -528,7 +528,8 @@ export const englishAutomationMessages = {
   "bot.canvas.title": "Workflow canvas",
   "bot.canvas.help":
     "Drag nodes to inspect the system, connect an output to change its durable path, or select a node to edit it in the accessible form below.",
-  "bot.canvas.edit": "Edit {name} node",
+  "bot.canvas.edit": "{content}, edit node",
+  "bot.canvas.textSeparator": ", ",
   "bot.canvas.edge": "From {from} to {to}: {transition}",
   "bot.canvas.edgeRole": "workflow transition",
   "bot.canvas.nodeKeyboardHelp":

@@ -1145,8 +1145,8 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     const workflowCanvas = page.getByRole("region", { name: "Interactive workflow graph" });
     await expect(workflowCanvas).toBeVisible();
     await expect(workflowCanvas.getByLabel("Workflow minimap")).toBeVisible();
-    const firstCanvasNode = workflowCanvas.getByRole("button", { name: /^Edit .+ node$/u }).first();
-    const secondCanvasNode = workflowCanvas.getByRole("button", { name: /^Edit .+ node$/u }).nth(1);
+    const firstCanvasNode = workflowCanvas.getByRole("button", { name: /^\d+\. .+, edit node$/u }).first();
+    const secondCanvasNode = workflowCanvas.getByRole("button", { name: /^\d+\. .+, edit node$/u }).nth(1);
     await pressWhenReady(firstCanvasNode, "Enter");
     await expect(firstCanvasNode).toHaveClass(/selected/u);
     await page.keyboard.down("ControlOrMeta");
@@ -1171,7 +1171,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(page.getByText("Unsaved workflow changes were recovered on this device.", { exact: true })).toBeVisible();
     await expect(page.getByLabel("Flow name")).toHaveValue("Recovered operator draft");
     await expect(page.getByRole("combobox", { name: /^Handoff destination(?: |$)/u })).toHaveValue("CLIENT_PRIMARY");
-    const recoveredCanvasNodes = page.getByRole("region", { name: "Interactive workflow graph" }).getByRole("button", { name: /^Edit .+ node$/u });
+    const recoveredCanvasNodes = page.getByRole("region", { name: "Interactive workflow graph" }).getByRole("button", { name: /^\d+\. .+, edit node$/u });
     await expect(recoveredCanvasNodes).toHaveCount(3);
     expect(await Promise.all([recoveredCanvasNodes.nth(0),recoveredCanvasNodes.nth(1)].map(node=>node.evaluate(element=>(element as HTMLElement).style.transform)))).toEqual(movedTransforms);
     const nodeTypes = await page.getByRole("combobox", { name: "New step type", exact: true }).locator("option").evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value));

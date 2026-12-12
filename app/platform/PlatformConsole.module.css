@@ -17,6 +17,7 @@
 .operatorCard button,.textButton { min-inline-size: 24px; min-block-size: 24px; border: 0; background: transparent; color: var(--wx-color-text-muted); }
 .operatorCard button { display: inline-grid; place-items: center; }
 .textButton { display: inline-flex; align-items: center; justify-content: center; padding-inline: var(--wx-space-1); }
+.textButton[aria-busy="true"] { gap: var(--wx-space-1); }
 .operatorCard button:hover,.textButton:hover { color: var(--wx-color-text); }
 .main { min-height: 100vh; margin-inline-start: var(--wx-sidebar-width); }
 .topbar { position: sticky; inset-block-start: 0; z-index: 8; display: flex; height: var(--wx-topbar-height); align-items: center; justify-content: space-between; gap: var(--wx-space-4); border-block-end: 1px solid var(--wx-color-border); background: color-mix(in srgb,var(--wx-color-page) 88%,transparent); padding: 0 var(--wx-space-8); backdrop-filter: blur(var(--wx-space-4)); color: var(--wx-color-text-muted); font: var(--wx-font-size-1) var(--wx-font-sans); }
