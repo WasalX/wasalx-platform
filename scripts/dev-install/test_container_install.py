@@ -1,6 +1,7 @@
 """Exercise the installer using only the receiving wrapper's command surface."""
 
 from contextlib import redirect_stdout
+import fcntl
 import hashlib
 import io
 import json
@@ -479,6 +480,39 @@ class ContainerInstallerTest(ContainerInstallerFixture, unittest.TestCase):
         )
         work, _ = self.make_candidate(1, "a" * 40)
         self.expect("prepare", work, "PREPARED")
+
+    def test_tick_lock_excludes_discovery_without_blocking_installer_verify(self):
+        work = self.fixtures()
+        self.expect("install", work, "HEALTHY")
+        agent = run_path(str(HERE / "templates/dev-deploy.py"))
+        baseline = self.root / "baseline"
+        baseline.write_text(json.loads((work / "candidate.json").read_bytes())["commit"])
+        token = self.root / "token"
+        token.write_text("fixture")
+        argv = [
+            "dev-deploy.py",
+            "--driver",
+            str(self.root / "compose-wrapper"),
+            "--token-file",
+            str(token),
+            "--baseline-file",
+            str(baseline),
+        ]
+        discovery = MagicMock(side_effect=AssertionError("overlapping tick ran"))
+        self.addCleanup(os.umask, os.umask(0o077))
+        with (
+            (self.state / "tick.lock").open("a") as lock,
+            patch.dict(agent["PULL"], {"GitHub": discovery}),
+            patch.dict(os.environ, {"STATE_DIRECTORY": str(self.state)}),
+            patch.object(sys, "argv", argv),
+            redirect_stdout(io.StringIO()) as output,
+        ):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertEqual(agent["main"](), 0)
+            discovery.assert_not_called()
+            self.assertEqual(output.getvalue(), "")
+            self.assertFalse(list((self.state / "records").glob("*.json")))
+            self.expect("verify", work, "HEALTHY")
 
     def test_prepare_serializes_migration_environment_list_overrides(self):
         work, _ = self.make_candidate(

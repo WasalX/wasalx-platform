@@ -76,6 +76,7 @@ Sparse checkout for selection and prebuilt toolchains are tracked in [#511](http
 | [Control-plane restore](.github/workflows/control-plane-restore.yml) | `rehearse` | 3 | Restores a synthetic archive with the full control API schema. |
 | [Deploy](.github/workflows/deploy.yml) | `record` | 3 | Records the promotion gate and deploy evidence. |
 | Deploy | `record-dev-receipt` | 3 | Binds the DEV receipt to its deployed revision and image digests. |
+| Deploy | `record-dev-manifest` | 3 | Verifies the DEV manifest without writing a deployment status. |
 | [Main image aliases](.github/workflows/main-image-aliases.yml) | `aliases` | 2 | Advances registry aliases from verified main publication. |
 | [Mirror images](.github/workflows/mirror-images.yml) | `mirror` | 2 | Prepares pinned upstream objects used by main builds and installers. |
 | [Nightly install](.github/workflows/nightly-install.yml) | `nightly-guard` | 3 | Checks whether a recent successful installer run covers the scheduled slot. |
@@ -167,6 +168,21 @@ DEV runs the [container installer](scripts/dev-install/README.md#container-insta
 The non-production deploy gate checks build provenance for the admitted digests and verifies pending migrations against the [reviewed ledger](scripts/release/migration-reviewed.json). It refuses a missing entry, a digest mismatch, or a destructive migration. DEV uses synthetic data, so the gate requires no backup. Record the cause and expected fix time within an hour if a deploy is held.
 
 The [deployment workflow](.github/workflows/deploy.yml) records the exact commit, verified digests, and terminal outcome. Failed attempts create a private bug. The owner approves each production deployment through the `prod` environment. Production requires a verified restorable backup, the previous installed state, and post-deployment health checks.
+
+### Reconcile the current DEV deployment
+
+An unattended receipt records history. A successful receipt received on its own has GitHub status `inactive` with description `DEPLOYED`. The DEV manifest check is also read-only with respect to deployments. Reconcile after each verified DEV cutover or recovery to mark the running deployment active.
+
+The receiver uses one list of `deploy:unattended` deployments in `dev` to identify the exact receipt and read latest statuses in one GraphQL request per page of up to 100 deployments. It checks each returned node against the requested deployment and finishes every page before creating a deployment or changing a status. An incomplete response, duplicate identity, or unknown state stops reconciliation. A deployment with no status can be completed after an interrupted write.
+
+For both receipt recording and reconciliation, a stored row that matches the requested receipt ID must also match the deployment SHA, publication run and attempt, and vice versa. A disagreement on any page stops the operation before writes, even if another row matches exactly.
+
+An ordinary replay checks the entire status history of the matching deployment. For `DEPLOYED`, both `success` and `inactive` count as recorded regardless of the description. A failure must name the recorded outcome. Malformed pages, repeated status IDs and contradictory states stop recording. Only a single empty status page permits a recovery write. An ordinary replay cannot retire a verified success.
+
+1. Acquire an exclusive `flock` on the DEV agent's `$STATE_DIRECTORY/tick.lock` and hold it across verification, dispatch and GitHub readback. Use the agent's state directory and keep the locked descriptor open throughout. An overlapping scheduled tick exits before discovery and writes no receipt. Resolve any unfinished install or recovery before proceeding.
+2. Leave the installer's configured `lock_file` to the installer. Run its `verify` action on the running candidate directory with `--target dev` and require `DEV_DEPLOY_HEALTHY`. Compare the commit and image digests with the active Compose model and the retained successful record for that cutover. After recovery, use the verified restored build's record. Stop if the running build or publication attempt is ambiguous.
+3. Use the verified `DEPLOYED` record from `records/` as `$record`. Set `ref` to its `commit` and `dev_receipt_id` to its `id`. For `dev_receipt`, supply only the JSON emitted by `jq -c '{run, attempt, result, images}' "$record"`. This keeps local record metadata out of the workflow input. Start a fresh [deployment workflow](.github/workflows/deploy.yml) dispatch from `main` with environment `dev` and `dev_current` enabled. The shared DEV queue serializes receipts and cutovers. The receiver retires superseded successes and marks only the verified deployment successful.
+4. Before releasing `tick.lock`, check workflow completion, confirm the verified deployment is the sole unattended DEV deployment whose latest status is `success`, and compare its payload with the verified commit and digests. If recording stops partway, reverify under the same lock and send a fresh dispatch. Completed writes are reused. GitHub's rerun action cannot reuse an earlier cutover attestation.
 
 ### Production backup and restore evidence
 

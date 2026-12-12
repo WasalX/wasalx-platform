@@ -1,28 +1,135 @@
 #!/usr/bin/env bash
 
+# WasalX DEV receipt protocol: attempt-outcome/sorted-images-v1
+
+dev_receipt_query() {
+  local filter=$1
+  shift
+  jq "$@" '
+    def valid_pages:
+      type == "array" and length > 0
+      and (length as $count | all(.[]; type == "array" and length <= 100 and (length > 0 or $count == 1)));
+    def positive_integer: type == "number" and . > 0 and . == floor;
+    def valid_outcome: IN("DEPLOYED", "GATE_FAILED", "DEPLOY_FAILED", "ROLLED_BACK", "RECOVERY_REQUIRED");
+    def valid_receipt($commit; $id):
+      type == "object" and (keys == ["attempt", "images", "result", "run"])
+      and (.run | positive_integer) and (.attempt | positive_integer)
+      and $id == ("\($commit)-\(.run)-\(.attempt)")
+      and (.result | valid_outcome)
+      and (.images | type == "array" and length <= 100)
+      and (.result == "GATE_FAILED" or (.images | length > 0))
+      and all(.images[]; type == "string" and test("\\Aghcr\\.io/wasalx/[a-z0-9]+(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}\\z"));
+  '"$filter"
+}
+
 validate_dev_receipt() {
   local commit=$1 id=$2 receipt=$3
-  jq -ces --arg commit "$commit" --arg id "$id" '
+  dev_receipt_query '
     if length == 1 then .[0] else error("expected one dev receipt") end
-    | if type == "object" and (keys == ["attempt", "images", "result", "run"])
-        and (.run | type == "number" and . > 0 and . == floor)
-        and (.attempt | type == "number" and . > 0 and . == floor)
-        and $id == ("\($commit)-\(.run)-\(.attempt)")
-        and (.result | IN("DEPLOYED", "GATE_FAILED", "DEPLOY_FAILED", "ROLLED_BACK", "RECOVERY_REQUIRED"))
-        and (.images | type == "array" and length <= 100)
-        and (.result == "GATE_FAILED" or (.images | length > 0))
-        and all(.images[]; type == "string" and test("\\Aghcr\\.io/wasalx/[a-z0-9]+(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}\\z"))
-      then .
-      else error("invalid dev receipt") end
-  ' <<< "$receipt"
+    | if valid_receipt($commit; $id) then .images |= sort else error("invalid dev receipt") end
+  ' -ces --arg commit "$commit" --arg id "$id" <<< "$receipt"
+}
+
+post_dev_deployment_status() {
+  local endpoint=$1 deployment=$2 state=$3 description=$4
+  local log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+  jq -cn --arg state "$state" --arg description "$description" --arg url "$log_url" '
+    {state: $state, description: $description, log_url: $url, auto_inactive: false}
+  ' | gh api --method POST "$endpoint/$deployment/statuses" --input - >/dev/null
+}
+
+dev_deployment_history() {
+  local endpoint=$1 commit=$2 requested=$3
+  # Select receipts and status batches from the same pages. A separate SHA
+  # lookup can miss a new deployment whose first status write was interrupted.
+  gh api --method GET --paginate --slurp "$endpoint" \
+    -f environment=dev -f task=deploy:unattended -f per_page=100 | dev_receipt_query '
+      def requested_publication:
+        if (.payload | type) == "string" then .payload |= fromjson else . end
+        | (.payload.receipt_id == $requested.receipt_id) as $by_id
+        | (.sha == $commit and .payload.run == $requested.run and .payload.attempt == $requested.attempt) as $by_attempt
+        | if (.payload.receipt_id | type != "string" or length == 0)
+            then error("missing stored dev deployment receipt identity")
+          elif $by_id != $by_attempt then error("invalid stored dev deployment receipt identity")
+          elif $by_id then . else empty end;
+      if length == 1 and (.[0] | valid_pages) then .[0] else error("invalid DEV deployment pages") end
+      | . as $pages | add
+      | if all(.[]; (.id | positive_integer) and (.node_id | type == "string" and length > 0)
+            and .environment == "dev" and .task == "deploy:unattended")
+          and length == (unique_by(.id) | length)
+          and length == (unique_by(.node_id) | length)
+        then . else error("ambiguous DEV deployment history") end
+      | {
+          pages: ($pages | map(map({id, node_id}))),
+          receipts: [.[] | requested_publication | {id, payload}]
+        }
+    ' -ecs --arg commit "$commit" --argjson requested "$requested"
+}
+
+dev_status_recorded() {
+  local endpoint=$1 result=$2
+  # Only a single empty page proves there is no status to replay. Check all
+  # pages even when the first row already shows a verified success.
+  gh api --paginate --slurp "$endpoint" | dev_receipt_query '
+    def valid_status:
+      type == "object" and ((has("id") | not) or (.id | positive_integer))
+      and (.description == null or (.description | type == "string"))
+      and (if $result == "DEPLOYED" then (.state | IN("success", "inactive"))
+           else .state == "failure" and .description == $result end);
+    if length == 1 and (.[0] | valid_pages) then .[0] | add
+    else error("invalid DEV deployment status history") end
+    | if all(.[]; valid_status) and ([.[].id | select(. != null)] | length == (unique | length))
+      then (length > 0 | tostring) else error("invalid DEV deployment status history") end
+  ' -ser --arg result "$result"
+}
+
+active_dev_deployments() {
+  local page response
+  # Bind each GraphQL node to its REST deployment ID before returning successes.
+  while IFS= read -r page; do
+    [[ "$page" != '[]' ]] || continue
+    response=$(jq -c '{
+      query: "query($ids: [ID!]!) { nodes(ids: $ids) { ... on Deployment { id latestStatus { state } } } }",
+      variables: {ids: map(.node_id)}
+    }' <<< "$page" | gh api graphql --input -) || return
+    jq -sr --argjson page "$page" '
+      def valid_status:
+        has("latestStatus") and (.latestStatus == null or (.latestStatus.state |
+          IN("ERROR", "FAILURE", "INACTIVE", "IN_PROGRESS", "QUEUED", "PENDING", "SUCCESS", "WAITING")));
+      if length != 1 then error("invalid DEV status response") else .[0] end
+      | if has("errors") or (.data.nodes | type != "array")
+          or (.data.nodes | map(.id)) != ($page | map(.node_id))
+          or any(.data.nodes[]; valid_status | not)
+        then error("incomplete or ambiguous DEV deployment statuses") else .data.nodes end
+      | to_entries[] | select(.value.latestStatus.state == "SUCCESS") | $page[.key].id
+    ' <<< "$response" || return
+  done
+}
+
+reconcile_dev_deployments() {
+  local endpoint=$1 target=$2 active=$3 id target_active=false
+  while IFS= read -r id; do
+    if [[ "$id" == "$target" ]]; then
+      target_active=true
+    elif [[ -n "$id" ]]; then
+      post_dev_deployment_status "$endpoint" "$id" inactive "Superseded by verified DEV cutover" || return
+    fi
+  done <<< "$active"
+  if [[ "$target_active" == false ]]; then
+    post_dev_deployment_status "$endpoint" "$target" success DEPLOYED || return
+  fi
 }
 
 record_dev_receipt() {
-  local commit=${1,,} id=$2 receipt=$3 result run attempt run_info
-  local endpoint deployment payload state log_url statuses recorded
+  local commit=${1,,} id=$2 receipt=$3 current=${4:-false} result run attempt run_info
+  local endpoint history deployment payload state recorded active
   receipt=$(validate_dev_receipt "$commit" "$id" "$receipt") || return
   require_main_ancestor "$commit" || return
   read -r run attempt result < <(jq -r '[.run, .attempt, .result] | @tsv' <<< "$receipt") || return
+  if [[ "$current" == true && ( "$result" != DEPLOYED || "${GITHUB_RUN_ATTEMPT:-}" != 1 ) ]]; then
+    echo '::error::DEV reconciliation requires a fresh dispatch with a verified DEPLOYED receipt' >&2
+    return 1
+  fi
   run_info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/attempts/$attempt") || return
   jq -e --arg commit "$commit" --arg repo "$GITHUB_REPOSITORY" --argjson run "$run" --argjson attempt "$attempt" '
     .head_sha == $commit and .head_repository.full_name == $repo and .head_branch == "main"
@@ -32,14 +139,26 @@ record_dev_receipt() {
 
   endpoint="repos/$GITHUB_REPOSITORY/deployments"
   payload=$(jq -c --arg id "$id" '. + {receipt_id: $id}' <<< "$receipt") || return
-  deployment=$(gh api --method GET --paginate --slurp "$endpoint" \
-    -f sha="$commit" -f environment=dev -f task=deploy:unattended | jq -er --argjson payload "$payload" '
-      add | map(if (.payload | type) == "string" then .payload |= fromjson else . end)
-      | map(select(.payload.receipt_id == $payload.receipt_id))
+  history=$(dev_deployment_history "$endpoint" "$commit" "$payload") || return
+  # Keep each terminal result in its own deployment so a successful install preserves the rollback history.
+  deployment=$(dev_receipt_query '
+      .receipts
+      | map(
+          if (.payload.result | valid_outcome | not) then error("invalid stored dev deployment receipt outcome")
+          elif (.payload | del(.receipt_id) | valid_receipt($commit; $payload.receipt_id)) then .
+          else error("invalid stored dev deployment receipt") end
+        )
+      | if group_by(.payload.result) | any(.[]; length > 1)
+        then error("duplicate stored dev deployment receipt outcome") else . end
+      | map(select(.payload.result == $payload.result))
       | if length == 0 then ""
-        elif length == 1 and .[0].payload == $payload then .[0].id
+        elif length == 1 and (.[0].payload | .images |= sort) == $payload then .[0].id
         else error("conflicting dev deployment receipt") end
-    ') || return
+    ' -er --arg commit "$commit" --argjson payload "$payload" <<< "$history") || return
+  if [[ "$current" == true ]]; then
+    # The agent tick lock and DEV workflow queue cover the scan and all writes.
+    active=$(jq -ec '.pages[]' <<< "$history" | active_dev_deployments) || return
+  fi
   if [[ -z "$deployment" ]]; then
     deployment=$(jq -cn --arg ref "$commit" --argjson payload "$payload" '
       {ref: $ref, environment: "dev", task: "deploy:unattended", auto_merge: false,
@@ -48,17 +167,15 @@ record_dev_receipt() {
   fi
   [[ "$deployment" =~ ^[1-9][0-9]*$ ]] || return 1
 
-  state=failure
-  if [[ "$result" == DEPLOYED ]]; then state=success; fi
-  log_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-  statuses=$(gh api --paginate --slurp "$endpoint/$deployment/statuses") || return
-  recorded=$(jq -er --arg state "$state" --arg result "$result" '
-    any(.[][]; .state == $state and .description == $result) | tostring
-  ' <<< "$statuses") || return
-  if [[ "$recorded" == false ]]; then
-    jq -cn --arg state "$state" --arg result "$result" --arg url "$log_url" '
-      {state: $state, description: $result, log_url: $url, auto_inactive: ($state == "success")}
-    ' | gh api --method POST "$endpoint/$deployment/statuses" --input - >/dev/null || return
+  if [[ "$current" == true ]]; then
+    reconcile_dev_deployments "$endpoint" "$deployment" "$active" || return
+  else
+    state=failure
+    if [[ "$result" == DEPLOYED ]]; then state=inactive; fi
+    recorded=$(dev_status_recorded "$endpoint/$deployment/statuses" "$result") || return
+    if [[ "$recorded" == false ]]; then
+      post_dev_deployment_status "$endpoint" "$deployment" "$state" "$result" || return
+    fi
   fi
   jq -r --arg commit "$commit" --arg deployment "$deployment" '
     "### dev deployment \(.result)\n\nCommit `\($commit)` · CI run \(.run) attempt \(.attempt) · Deployment \($deployment)\n",
