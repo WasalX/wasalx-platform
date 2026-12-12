@@ -216,6 +216,34 @@ test("Each hosted workflow run fits below the runner pool", async t => {
   assert.equal(runnerBound(fixed, "caller.yml"), 2);
 });
 
+for (const target of ["runner", "caller"]) {
+  test("Dynamic matrix includes require a parallel bound on a reusable " + target, () => {
+    const runner = { "runs-on": "ubuntu-24.04", strategy: { matrix: { shard: [1, 2] } } };
+    const caller = { uses: "./.github/workflows/called.yml", strategy: { matrix: { suite: [1, 2] } } };
+    const workflows = new Map([
+      ["caller.yml", { jobs: { caller } }],
+      ["called.yml", { jobs: { runner } }],
+    ]);
+    const job = target === "runner" ? runner : caller;
+    job.strategy.matrix = { include: "${{ fromJSON(needs.changes.outputs.rows) }}" };
+    assert.throws(() => runnerBound(workflows, "caller.yml"), /needs a max-parallel cap for a dynamic matrix/u,
+      target + " must reject a dynamic include without max-parallel");
+    job.strategy["max-parallel"] = 90;
+    assert.equal(runnerBound(workflows, "caller.yml"), 180);
+    assert.throws(() => assertRunnerPool(workflows, "caller.yml", 180), /can run 180 jobs/u);
+    job.strategy["max-parallel"] = 89;
+    assertRunnerPool(workflows, "caller.yml", 180);
+  });
+}
+
+test("CI dispatch uses a single entry point without a ref probe", async () => {
+  const files = await readdir(join(repository, ".github/workflows"));
+  assert(!files.includes("ci-branch-dispatch.yml"), "Remove the separate branch dispatcher");
+  const { on } = parse(await read(".github/workflows/ci.yml"));
+  assert(Object.hasOwn(on, "workflow_dispatch"));
+  assert(!Object.hasOwn(on, "workflow_call"));
+});
+
 test("CI branch dispatch supersedes only the exact ref", async t => {
   const workflow = parse(await read(".github/workflows/" + branchDispatchWorkflow));
   assert.deepEqual(workflow.on, { workflow_dispatch: null });
@@ -298,6 +326,15 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
           file + " does not check PR metadata",
         );
       }
+    }
+    if (file === "ci.yml") {
+      assert.deepEqual(concurrency, {
+        group: "${{ github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}', github.ref) || "
+          + "github.event_name == 'pull_request' && format('wasalx-run-ci-pr-{0}', github.event.pull_request.number) || "
+          + "format('wasalx-run-ci-run-{0}', github.run_id) }}",
+        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}",
+      }, "Dispatches must queue by ref with cancellation limited to PR runs");
+      continue;
     }
     if (file === "main-fast.yml") {
       assert.deepEqual(concurrency, { group: "wasalx-tier-2-main", "cancel-in-progress": true });
