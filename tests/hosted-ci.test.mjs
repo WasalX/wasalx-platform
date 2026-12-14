@@ -5431,6 +5431,44 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["adding an assertion does not require review", {
       files: [testPatch([], ["assert.equal(result, 1);"])], failure: "comments",
     }],
+    ["refactoring or strengthening an assertion in place does not require review", {
+      files: [testPatch(
+        ["expect(value).toBeTruthy();"],
+        ['expect(value).toBe("exact");', "expect(other).toBeVisible();"],
+        "tests/e2e/meta-cost.spec.ts",
+      )],
+      failure: "comments",
+    }],
+    ["an add-only test file after a file removing an assertion is not bound to review", {
+      files: [
+        testPatch(["assert.equal(result, 1);"], [], "tests/a-removes.test.mjs"),
+        testPatch([], ["assert.ok(extra);"], "tests/b-adds.test.mjs"),
+      ],
+      comments: [[priorGo]],
+      current: [
+        { ...file(blob), path: "tests/a-removes.test.mjs" },
+        { ...file(otherBlob), path: "tests/b-adds.test.mjs" },
+      ],
+      earlier: [
+        { ...file(blob), path: "tests/a-removes.test.mjs" },
+        { ...file(blob), path: "tests/b-adds.test.mjs" },
+      ],
+    }],
+    ["an add-only test file after a file removing a test declaration is not bound to review", {
+      files: [
+        testPatch(["test('old case', helper);"], [], "tests/a-removes-decl.test.mjs"),
+        testPatch([], ["test('new case', helper);"], "tests/b-adds-decl.test.mjs"),
+      ],
+      comments: [[priorGo]],
+      current: [
+        { ...file(blob), path: "tests/a-removes-decl.test.mjs" },
+        { ...file(otherBlob), path: "tests/b-adds-decl.test.mjs" },
+      ],
+      earlier: [
+        { ...file(blob), path: "tests/a-removes-decl.test.mjs" },
+        { ...file(blob), path: "tests/b-adds-decl.test.mjs" },
+      ],
+    }],
     ["an unchanged assertion can move to a covered browser fixture", {
       files: [testPatch(["  await expect(locator).toBeVisible();"], []),
         testPatch([], ["await expect(locator).toBeVisible();"], "tests/e2e/example.fixture.ts")],
@@ -5615,55 +5653,49 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   for (const [name, input] of cases) await t.test(name, () => run(input));
 
   for (const criticalPath of [
-    "packages/core/src/meta-account-policy.ts",
-    "packages/core/src/meta-account-relation.ts",
-    "packages/core/src/meta-account-transition-context.ts",
-    "packages/core/src/meta-account-transition-execution.ts",
-    "packages/core/src/meta-account-transition-observation.ts",
-    "packages/core/src/meta-billing-diagnostic.ts",
-    "packages/core/src/meta-coexistence.ts",
-    "packages/core/src/meta-cost.ts",
-    "packages/core/src/meta-routing.ts",
-    "packages/core/src/meta-signup.ts",
-    "packages/core/src/meta-template-inventory.ts",
-    "packages/core/src/meta-test-phone-policy.ts",
-    "services/connector-worker/src/waha-rollout-preflight-bootstrap.ts",
-    "services/connector-worker/src/waha-rollout-preflight.ts",
-    "services/control-api/src/meta-account-policy.ts",
-    "services/control-api/src/meta-account-transition.ts",
-    "services/control-api/src/meta-add-access-activation.ts",
-    "services/control-api/src/meta-connection-binding.ts",
-    "services/control-api/src/meta-deletion.service.ts",
-    "services/control-api/src/meta-legacy-migration.ts",
-    "services/control-api/src/meta-number-release.ts",
-    "services/control-api/src/waha-workers.service.ts",
-    "app/api/meta-deletion/status/route.ts",
+    "compose.yaml",
+    "infra/helm/wasalx/Chart.yaml",
+    "infra/terraform/main.tf",
+    "packages/core/src/security.ts",
     "services/control-api/src/invitation-token.service.ts",
+    "services/control-api/src/meta-deletion.service.ts",
     "services/control-api/src/native-membership.controller.ts",
-    "app/api/invitations/accept/start/route.ts",
-    "app/api/team/invitations/route.ts",
-    "packages/core/src/direct-keep-open.ts",
-    "services/connector-worker/src/main.ts",
-    "services/connector-worker/src/meta-account-transition-execution-repository.ts",
-    "services/connector-worker/src/meta-account-transition-execution.ts",
-    "services/connector-worker/src/meta-account-transition-processor.ts",
-    "services/connector-worker/src/meta-account-transition-target.ts",
-    "services/connector-worker/src/meta-legacy-migration-repository.ts",
-    "services/connector-worker/src/meta-legacy-migration.ts",
-    "services/connector-worker/src/meta-managed-funding.ts",
-    "services/connector-worker/src/meta-template-preparation-repository.ts",
-    "services/connector-worker/src/meta-template-preparation.ts",
-    "services/connector-worker/src/routing-sync-processor.ts",
-    "services/connector-worker/src/waha-worker-registry.ts",
     "services/control-api/src/health.controller.ts",
-    "services/control-api/src/meta-managed-approval.service.ts",
     "services/control-api/src/tenant-health.controller.ts",
     "services/control-api/src/waha-workers.controller.ts",
+    "app/api/meta-deletion/status/route.ts",
+    "app/api/invitations/accept/start/route.ts",
+    "app/api/team/invitations/route.ts",
+    "app/privacy/meta-deletion/page.tsx",
+    "scripts/build-corresponding-source.sh",
+    "scripts/public-privacy.py",
+    "scripts/ci-selection.mjs",
+    "scripts/release/installer-nightly.sh",
   ]) {
     await t.test(criticalPath + " requires a verdict", () => run({
       files: [{ filename: criticalPath, status: "modified" }], comments: [], expected: missing,
     }));
   }
+
+  for (const nonCriticalPath of [
+    "app/page.tsx",
+    "app/platform/page.tsx",
+    "app/api/dashboard/route.ts",
+    "packages/core/src/meta-account-policy.ts",
+    "packages/core/src/meta-routing.ts",
+    "services/connector-worker/src/routing-sync-processor.ts",
+    "tests/app-first-load-js-budget.json",
+    "scripts/ci-browser-evidence.py",
+    "DESIGN.md",
+  ]) {
+    await t.test(nonCriticalPath + " passes without a verdict", () => run({
+      files: [{ filename: nonCriticalPath, status: "modified" }], failure: "comments",
+    }));
+  }
+  await t.test("tests/e2e/journey-captures.mjs non-weakening edit passes without a verdict", () => run({
+    files: [testPatch([], ["const captureHelper = true;"], "tests/e2e/journey-captures.mjs")],
+    failure: "comments",
+  }));
 
   const manifestBlob = lines => gitBlob(lines.join("\n") + "\n");
   const manifestChange = (
@@ -8169,17 +8201,21 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
 });
 
-test("qualification producers and their evidence helpers require critical-path review", async () => {
+test("release gates require critical-path review while test helpers and budgets do not", async () => {
   const { classes } = JSON.parse(await read(".github/critical-paths.json"));
   const releaseGates = classes["repo-settings-branch-protection-and-release-gates"];
   for (const path of [
-    "scripts/ci-browser-evidence.py",
-    "scripts/dev-install/test-container-rollback.py",
+    "scripts/ci-selection.mjs",
+    "scripts/pr-format-check.py",
+    "scripts/public-privacy.py",
     "scripts/release/installer-nightly.sh",
-    "scripts/zammad-compat-image.mjs",
-    "tests/e2e/journey-captures.mjs",
-    "tests/zammad-image-browser-compat.test.mjs",
+    "tests/source-endpoint-allowlist.json",
   ]) assert(releaseGates.some(glob => posix.matchesGlob(path, glob)), path);
+  for (const path of [
+    "scripts/ci-browser-evidence.py",
+    "tests/app-first-load-js-budget.json",
+    "tests/e2e/journey-captures.mjs",
+  ]) assert(!Object.values(classes).some(globs => globs.some(glob => posix.matchesGlob(path, glob))), path);
 });
 
 test("host review covers production and outside access while DEV credentials stay critical", async () => {
@@ -8220,7 +8256,7 @@ test("host review covers production and outside access while DEV credentials sta
       "scripts/dev-install/templates/pull-agent.py",
       "scripts/dev-install/templates/wasalx-dev-pull.service",
     ]],
-    [realData, ["packages/core/src/meta-account-policy.ts", "packages/core/src/meta-routing.ts"]],
+    [realData, ["services/control-api/src/privacy.controller.ts", "services/control-api/src/database.service.ts"]],
     [releaseGates, [
       "scripts/dev-install/pull-verify.mjs",
       "scripts/dev-install/templates/dev-deploy.py",
