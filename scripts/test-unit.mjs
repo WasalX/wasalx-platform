@@ -158,7 +158,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         "--test",
         `--test-concurrency=${unitConcurrency()}`,
         "--test-reporter=spec",
-        "--test-reporter=./scripts/hosted-ci-timing-reporter.mjs",
+        `--test-reporter=${new URL("./hosted-ci-timing-reporter.mjs", import.meta.url).href}`,
         "--test-reporter-destination=stdout",
         "--test-reporter-destination=stdout",
         ...localUnitFiles,

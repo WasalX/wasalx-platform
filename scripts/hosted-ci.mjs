@@ -135,8 +135,9 @@ async function main() {
     console.log(summary);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
     if (!selected.length) return;
+    const timingReporter = new URL("./hosted-ci-timing-reporter.mjs", import.meta.url).href;
     const reporters = [
-      "--test-reporter=spec", "--test-reporter=./scripts/hosted-ci-timing-reporter.mjs",
+      "--test-reporter=spec", `--test-reporter=${timingReporter}`,
       "--test-reporter-destination=stdout", "--test-reporter-destination=stdout",
     ];
     const coverageDir = process.env.WASALX_UNIT_COVERAGE_DIR;
