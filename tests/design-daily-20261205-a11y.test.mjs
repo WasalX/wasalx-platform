@@ -215,8 +215,13 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
   ]);
 
   // WCAG 4.1.3: no live-region ancestor in interactive Platform Console surfaces sets aria-busy.
+  // The support Review button is the one exception: a button is not a live
+  // region, and it keeps its visible label while busy (WCAG 2.5.3, #1508).
+  const busyReviewButton =
+    /<button type="button" className=\{styles\.textButton\} disabled=\{loadingSupport === request\.id\} aria-busy=\{loadingSupport === request\.id \|\| undefined\}/u;
+  assert.match(platformConsole, busyReviewButton);
   for (const [name, source] of [
-    ["PlatformConsole.tsx", platformConsole],
+    ["PlatformConsole.tsx", platformConsole.replace(busyReviewButton, "")],
     ["MetaDeletionReview.tsx", deletionReview],
     ["MetaCostManagement.tsx", costManagement],
     ["MetaCostStatementManagement.tsx", costStatements],

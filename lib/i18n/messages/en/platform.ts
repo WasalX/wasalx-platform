@@ -232,7 +232,6 @@ export const englishPlatformMessages = {
   "platform.support.newRequest": "New request",
   "platform.support.empty": "No operator support requests.",
   "platform.support.inspect": "Review",
-  "platform.support.loading": "Loading…",
   "platform.support.inspectLabel": "Review support request for {tenant}",
   "platform.support.workspaceFallback": "Support request",
   "platform.support.requested": "Requested {time}",
