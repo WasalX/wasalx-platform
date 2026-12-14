@@ -1,4 +1,4 @@
-import { axeOnReady } from "../helpers/browser-readiness.mjs";
+import { captureElement, axeOnReady } from "../helpers/browser-readiness.mjs";
 import { expect,test,type Page,type TestInfo } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import type { Locale } from "../../lib/i18n/locales.ts";
@@ -91,6 +91,6 @@ export async function metaDeletionStatusJourney(page:Page,locale:Locale,testInfo
   }
   expect(await root.evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
   const result=await (await axeOnReady(page, "main")).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();expect(result.violations).toEqual([]);
-  await testInfo.attach(`meta-deletion-status-${locale}`,{body:await root.screenshot(),contentType:"image/png"});
+  await testInfo.attach(`meta-deletion-status-${locale}`,{body:await captureElement(root),contentType:"image/png"});
   expect(calls).toBe(5);
 }

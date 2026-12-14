@@ -17,7 +17,7 @@ import { prepareMailboxFixture } from "../scripts/contracts/prepare-mailbox-tls-
 import { launchPinnedZammadChromium } from "../scripts/release/zammad-browser-runtime.mjs";
 import { fixtureImage } from "./support/ci-fixture-image.mjs";
 
-import { axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
+import { captureViewport, axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
 import { chromium, expect } from "@playwright/test";
 
 const compatibilityPart = process.env.WASALX_ZAMMAD_COMPATIBILITY_PART ?? "all";
@@ -1746,7 +1746,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await adminPage.waitForFunction(() => window.App?.WebSocket?.channel()
         && !window.App.Config.get('core_workflow_ajax_mode')
         && Object.keys(window.App.FormHandlerCoreWorkflow.getRequests()).length === 0);
-      await adminPage.screenshot({ path: join(evidenceDirectory, `native-permission-${scenario.name}-before.png`), fullPage: false });
+      await captureViewport(adminPage, fullGrant.locator(".."), [machineDialog], { path: join(evidenceDirectory, `native-permission-${scenario.name}-before.png`) });
       saveAttempted = true;
       const [machineSave] = await Promise.all([
         adminPage.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/users/${machineUiSeed.id}`
@@ -1761,7 +1761,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await adminPage.getByPlaceholder(language.search).fill(machineUiSeed.login);
       await adminPage.locator(`tr[data-id="${machineUiSeed.id}"]`).click();
       assert.equal(await fullGrant.isChecked(), true);
-      await adminPage.screenshot({ path: join(evidenceDirectory, `native-permission-${scenario.name}-after.png`), fullPage: false });
+      await captureViewport(adminPage, fullGrant.locator(".."), [machineDialog], { path: join(evidenceDirectory, `native-permission-${scenario.name}-after.png`) });
       const legacyGrantUiProof = JSON.parse((await runStep("Read the legacy user grants", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
         require 'json'; user=User.find(${machineUiSeed.id}); puts JSON.generate(id:user.id,email:user.email,roles:user.role_ids.sort,
           grants:user.group_ids_access_map,admin:user.permissions?('admin'),password:user.password.present?,authorizations:Authorization.where(user_id:user.id).count)
@@ -1917,7 +1917,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.equal(await page.locator("[data-wasalx-test-root]").count(), 1);
     const axe = await (await axeOnReady(page, "[data-wasalx-test-root]")).analyze();
     assert.deepEqual(axe.violations.filter((violation) => ["critical", "serious"].includes(violation.impact ?? "")), []);
-    await page.screenshot({ path: join(evidenceDirectory, "group-workspace.png"), fullPage: true });
+    await captureViewport(page, page.locator("[data-wasalx-test-root]"), [heading], { path: join(evidenceDirectory, "group-workspace.png") });
 
     await page.getByRole("button", { name: "Collapse sidebar", exact: true }).click();
     for (const width of [820, 390]) {
@@ -1935,7 +1935,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         .slice(0, 5),
     }));
     assert.ok(narrowLayout.overflow <= 1 && narrowLayout.right <= width + 1, `group workspace overflows ${width} CSS px: ${JSON.stringify(narrowLayout)}`);
-    await page.screenshot({ path: join(evidenceDirectory, `group-workspace-${width}.png`), fullPage: true });
+    await captureViewport(page, page.locator("[data-wasalx-test-root]"), [heading], { path: join(evidenceDirectory, `group-workspace-${width}.png`) });
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole("button", { name: "Expand sidebar", exact: true }).click();
@@ -1956,7 +1956,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     await wasalxSidebar.click();
     await page.getByRole("region", { name: "Riyadh Operations" }).filter({ hasText: `#${state.ticketNumber}` }).waitFor({ state: "visible" });
     await page.getByRole("link", { name: "Show triggering message" }).waitFor({ state: "visible" });
-    await page.screenshot({ path: join(evidenceDirectory, "ticket-plugins.png"), fullPage: true });
+    await captureViewport(page, page.getByRole("link", { name: "Show triggering message" }), [], { path: join(evidenceDirectory, "ticket-plugins.png") });
 
     // Native save/reset regression. Client responses and state mirrors are simulated;
     // actual Rails, GraphQL, article/storage, WebSocket and mounted-form behavior are tested.
@@ -2078,7 +2078,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
             ariaLabelledBy: node.getAttribute('aria-labelledby'),
           })),
         }), collapseControl));
-        const screenshotCaptured = passed ? undefined : await ticketPage.screenshot({
+        const screenshotCaptured = passed ? undefined : await /* capture: desktop-ticket-failure */ ticketPage.screenshot({
           path: join(evidenceDirectory, 'native-desktop-ticket-state-failure.png'),
           timeout: 5_000,
         }).then(() => true, () => false);
@@ -2561,9 +2561,9 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       assert.deepEqual({ width: current.width, height: current.height, coarse: current.coarse },
         { width: 390, height: 844, coarse: true }, `native mobile emulation changed at ${phase}`);
     };
-    const mobileScreenshot = async (name) => {
+    const mobileScreenshot = async (name, subject) => {
       await checkMobileState(`${name}-before-capture`);
-      await mobilePage.screenshot({ path: join(evidenceDirectory, `native-mobile-${name}-390.png`), fullPage: false });
+      await captureViewport(mobilePage, subject, [], { path: join(evidenceDirectory, `native-mobile-${name}-390.png`) });
       await checkMobileState(`${name}-after-capture`);
     };
     let nativeMobileStorageState;
@@ -2656,7 +2656,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         });
         // Preserve every candidate and the rendered state before evaluating a gate.
         await writeFile(join(evidenceDirectory, `native-mobile-${surface}-geometry.json`), JSON.stringify(geometry, null, 2));
-        await mobileScreenshot(surface);
+        await mobileScreenshot(surface, locator);
         if (!(geometry.overflow <= 1 && geometry.right <= 391)) mobileFailures.push({ surface, check: "overflow", geometry });
         const undersized = geometry.targets.filter((target) => target.width < 43.5 || target.height < 43.5);
         if (!geometry.targets.length || undersized.length) mobileFailures.push({ surface, check: "44px targets", targets: undersized });
@@ -2730,7 +2730,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       if (!linkedTicketBox || linkedTicketBox.y < -1 || linkedTicketBox.y + linkedTicketBox.height > ticketScroll.visibleBottom + 1)
         mobileFailures.push({ surface: "groups", check: "linked ticket reachability", box: linkedTicketBox });
       await writeFile(join(evidenceDirectory, "native-mobile-groups-scroll.json"), JSON.stringify(groupScrollSamples, null, 2));
-      await mobileScreenshot("groups-scroll");
+      await mobileScreenshot("groups-scroll", nativeMobileTicket);
       for (const sample of groupScrollSamples) {
         if (sample.documentHeight > sample.height + 1 || Math.abs(sample.windowY - scrollStart.windowY) > 1)
           mobileFailures.push({ surface: "groups", check: "outer document scroll containment", sample });
@@ -2832,7 +2832,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       const chooserPromise = mobilePage.waitForEvent("filechooser");
       await reply.getByRole("button", { name: "Attach files", exact: true }).click();
       const chooser = await chooserPromise;
-      await mobileScreenshot("reply-attachment");
+      await mobileScreenshot("reply-attachment", reply.getByRole("button", { name: "Attach files", exact: true }));
       assert.equal(chooser.isMultiple(), true);
       assert.equal(await reply.locator('input[type="file"]').evaluate((input) => input.files?.length ?? 0), 0);
       // No file is selected; cancel the draft rather than triggering an empty upload.
@@ -2847,7 +2847,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await stateField.click();
       const selectionDialog = mobilePage.getByRole("dialog", { name: "Dialog window with selections", exact: true });
       await selectionDialog.getByRole("listbox").waitFor();
-      await mobileScreenshot("state-chooser");
+      await mobileScreenshot("state-chooser", selectionDialog.getByRole("listbox"));
       await mobilePage.keyboard.press("Escape");
       await selectionDialog.waitFor({ state: "hidden" });
       assert.equal(await stateField.innerText(), originalStateLabel);
@@ -2890,7 +2890,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         checks: mobileFailures.map(({ surface, check }) => ({ surface, check })),
       }, null, 2)).catch(() => t.diagnostic("Unable to retain the public native mobile failure diagnostics."));
       const failureStateBeforeCapture = await mobileState().catch((stateError) => ({ error: String(stateError) }));
-      const screenshotError = await mobilePage.screenshot({ path: join(evidenceDirectory, "native-mobile-failure.png"), fullPage: false })
+      const screenshotError = await /* capture: mobile-ticket-failure */ mobilePage.screenshot({ path: join(evidenceDirectory, "native-mobile-failure.png"), fullPage: false })
         .then(() => null, (captureError) => String(captureError));
       const failureStateAfterCapture = await mobileState().catch((stateError) => ({ error: String(stateError) }));
       await writeFile(join(evidenceDirectory, "native-mobile-failure.json"), JSON.stringify({
@@ -2944,7 +2944,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
           if (theme === "light") lightBackground = background;
           else assert.notEqual(background, lightBackground, `${screen} must render both panel themes`);
           const path = join(captureDirectory, `${screen}-${viewport}-${theme}-${locale}.png`);
-          const png = await capturePage.screenshot({ path, animations: "disabled" });
+          const png = await captureViewport(capturePage, target, [panel], { path, animations: "disabled" });
           assert.ok(png.length > 0, `Empty screenshot for ${screen}/${viewport}/${theme}/${locale}`);
           capturePaths.push(path);
         }
@@ -3083,7 +3083,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         await matrixPage.getByRole("button", { name: scenario.locale === "ar" ? "العودة إلى الأحدث" : "Return to latest", exact: true }).click();
         await latest();
         await sample("returned-to-latest");
-        await matrixPage.screenshot({ path: join(evidenceDirectory, `native-groups-${scenario.name}.png`), fullPage: false });
+        await captureViewport(matrixPage, matrixPage.locator(".wasalx-timeline"), [], { path: join(evidenceDirectory, `native-groups-${scenario.name}.png`) });
         const mutations = state.requests.slice(matrixStart).filter(request => request.method !== "GET");
         assert.ok(mutations.every(request => request.method === "POST"
           && request.path === `/internal/v1/zammad/group-workspace/groups/${groupId}/read`));
@@ -3097,7 +3097,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
         await captureAgentPanel(matrixPage, scenario);
       } catch (error) {
         t.diagnostic(`native ${scenario.name} failed during ${phase}`);
-        await matrixPage.screenshot({ path: join(evidenceDirectory, `native-groups-${scenario.name}-failure.png`), fullPage: false }).catch(() => undefined);
+        await /* capture: native-groups-failure */ matrixPage.screenshot({ path: join(evidenceDirectory, `native-groups-${scenario.name}-failure.png`), fullPage: false }).catch(() => undefined);
         await writeFile(join(evidenceDirectory, `native-groups-${scenario.name}-failure.json`), JSON.stringify({ ...scenario, phase, samples, error: String(error) }, null, 2));
         throw error;
       } finally { await matrixContext.close(); }

@@ -143,7 +143,7 @@ for (const theme of ["light", "dark"] as const) {
             const signup = content.getByRole("region", { name: messages["tenant.metaSignup.title"], exact: true });
             const screenshot = async (state: "ready" | "recovery") => {
               await expectMetaSignupLayout(signup, viewport, state === "recovery" ? 5 : 0);
-              return page.screenshot({ fullPage: true, animations: "disabled", caret: "hide", scale: "css" });
+              return /* capture: story-recovery */ page.screenshot({ fullPage: true, animations: "disabled", caret: "hide", scale: "css" });
             };
 
             const prepare = signup.getByRole("button", { name: messages["tenant.metaSignup.prepare"], exact: true });
@@ -224,7 +224,7 @@ for (const theme of ["light", "dark"] as const) {
             caret: "hide",
             scale: "css",
           } as const;
-          await page.screenshot({ ...screenshotOptions, path: testInfo.outputPath(storyId + ".png") });
+          await /* capture: story-canvas */ page.screenshot({ ...screenshotOptions, path: testInfo.outputPath(storyId + ".png") });
 
           const { violations } = await (await axeOnReady(page, "#storybook-root")).withTags(wcagTags).analyze();
           const findings = violations.flatMap(violation =>
@@ -234,7 +234,7 @@ for (const theme of ["light", "dark"] as const) {
           expect.soft(errors, "Uncaught errors during story render").toEqual([]);
           expect(findings, "Automated WCAG 2.2 AA violations").toEqual([]);
           if (locale === "ar" && rtlBaselineStories.has(storyId)) {
-            await expect(page).toHaveScreenshot(`${storyId}-ar-${theme}.png`, {
+            await /* capture: story-rtl-baseline */ expect(page).toHaveScreenshot(`${storyId}-ar-${theme}.png`, {
               ...screenshotOptions,
               maxDiffPixels: 2,
             });
@@ -289,7 +289,7 @@ for (const theme of ["light", "dark"] as const) {
         await expect(continueInMeta).toBeDisabled();
         await expect(continueInMeta).toHaveClass(/\bsecondary\b/u);
         await expect(content.getByRole("button", { name: messages["tenant.metaSignup.cancel"], exact: true })).toBeEnabled();
-        await page.screenshot({
+        await /* capture: signup-pending-canvas */ page.screenshot({
           path: testInfo.outputPath(`meta-signup-authorization-${viewport}-${theme}-${locale}.png`),
           fullPage: true,
           animations: "disabled",
@@ -311,7 +311,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(continueInMeta).toBeEnabled();
       await expect(continueInMeta).toHaveClass(/\bprimary\b/u);
       await expect(cancel).toBeEnabled();
-      await page.screenshot({
+      await /* capture: signup-ready-canvas */ page.screenshot({
         path: testInfo.outputPath(`meta-signup-authorization-ready-${viewport}-${theme}-${initialLocale}.png`),
         fullPage: true, animations: "disabled", caret: "hide", scale: "css",
       });

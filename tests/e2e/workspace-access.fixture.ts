@@ -1,4 +1,4 @@
-import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { captureElement, axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
@@ -212,7 +212,14 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   expect(guidanceBounds!.x + guidanceBounds!.width).toBeLessThan(dialogBounds!.x + dialogBounds!.width - 12);
   const accessibility = await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
   expect(accessibility.violations.map(({ id }) => id)).toEqual([]);
-  await page.screenshot({ path: testInfo.outputPath(`workspace-adoption-${locale}.png`), fullPage: true });
+  // The review dialog scrolls inside its own frame, so a full-page capture could cut off its consent and apply controls.
+  await captureViewport(page, dialog.locator(".workspace-access-dialog"), [], {
+    path: journeyCapturePath("workspace-adoption", testInfo.project.name, "default", locale),
+  }, [
+    dialog.getByRole("combobox"),
+    dialog.getByRole("checkbox"),
+    dialog.getByRole("button", { name: t("tenant.workspaceAccess.apply") }),
+  ]);
   await dialog.getByRole("button", { name: t("tenant.workspaceAccess.apply") }).click();
   await expect(section).toContainText(t("tenant.workspaceAccess.state.READY"));
   await expect(section).toContainText(t("tenant.workspaceAccess.observation.VERIFIED"));
@@ -274,7 +281,7 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   await page.getByRole("button", { name: t("tenant.theme.switchLight"), exact: true }).click();
   await expect(appShell).toHaveClass("theme-light");
   await expectReloadLabelToFit();
-  await testInfo.attach(`workspace-access-light-${locale}`, { body: await section.screenshot(), contentType: "image/png" });
+  await testInfo.attach(`workspace-access-light-${locale}`, { body: await captureElement(section), contentType: "image/png" });
   await page.getByRole("button", { name: t("tenant.theme.switchDark"), exact: true }).click();
   await expect(appShell).toHaveClass("theme-dark");
   await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
@@ -298,7 +305,7 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
       theme,
       locale,
     );
-    const screenshot = await section.screenshot({
+    const screenshot = await captureElement(section, {
       path,
       animations: "disabled",
       caret: "hide",
@@ -416,7 +423,7 @@ export async function supportScopeJourney(page: Page, testInfo: TestInfo, locale
   const accessibility = await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze();
   // Name each failing node and axe's reason, so a failure shows which target and why.
   expect(accessibility.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })) }))).toEqual([]);
-  await page.screenshot({ path: testInfo.outputPath(`support-scope-${locale}.png`), fullPage: true });
+  await captureViewport(page, scope, [supportCheckbox, scope.getByText("Riyadh Operations", { exact: true })], { path: testInfo.outputPath(`support-scope-${locale}.png`) });
   const saved = page.waitForResponse(response => new URL(response.url()).pathname === "/api/client-routing" && response.request().method() === "POST");
   await editor.getByRole("button", { name: t("routing.editor.create"), exact: true }).click();
   const response = await saved;
@@ -436,5 +443,5 @@ export async function supportScopeJourney(page: Page, testInfo: TestInfo, locale
   await expect(simulator).toContainText(t("routing.simulator.department"));
   await expect(simulator).not.toContainText(t("routing.simulator.conflict"));
   await expect(simulator).not.toContainText("Review: .");
-  await simulator.screenshot({ path: testInfo.outputPath(`department-result-${locale}.png`) });
+  await captureElement(simulator, { path: testInfo.outputPath(`department-result-${locale}.png`) });
 }

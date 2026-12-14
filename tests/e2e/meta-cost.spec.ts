@@ -1,4 +1,4 @@
-import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { captureElement, axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect,test,type Route } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
 import type { MetaCostUsageSnapshot } from "../../packages/core/src/meta-cost";
@@ -107,7 +107,7 @@ test("cost usage preserves exact money, role boundaries, account changes and com
   await expect(cost).toHaveJSProperty("open", true);
   const audit = await axeOnReady(page, "#main-content details[open]");
   expect((await audit.analyze()).violations).toEqual([]);
-  await testInfo.attach(`meta-cost-${locale}-${testInfo.project.name}`,{body:await cost.screenshot(),contentType:"image/png"});
+  await testInfo.attach(`meta-cost-${locale}-${testInfo.project.name}`,{body:await captureElement(cost),contentType:"image/png"});
 });
 
 // Period checks run for both cost roles outside the owner shard budget (#527):

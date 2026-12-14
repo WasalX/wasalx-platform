@@ -479,8 +479,10 @@ test("visual gate reports browser absence truthfully and can fail closed", async
   const config = await read("playwright.storybook.config.ts");
   assert.match(runner, /SKIP design-system visual regression/u);
   assert.match(runner, /WASALX_REQUIRE_VISUAL/u);
-  assert.match(spec, /toHaveScreenshot/u);
+  assert.match(spec, /await expectElementScreenshot\(root,/u);
   const readinessHelper = await read("tests/helpers/browser-readiness.mjs");
+  assert.match(readinessHelper, /export async function expectElementScreenshot\(/u);
+  assert.match(readinessHelper, /await expect\(subject\)\.toHaveScreenshot\(name,/u);
   assert.match(readinessHelper, /import AxeBuilder from "@axe-core\/playwright"/u);
   assert.match(readinessHelper, /export async function axeOnReady\(page, \.\.\.selectors\) \{\s*const audit = new AxeBuilder\(\{ page \}\)/u);
   for (const browserSpec of [spec, await read("tests/visual/storybook-ci.spec.ts")]) {

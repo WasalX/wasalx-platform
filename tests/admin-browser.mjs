@@ -1,6 +1,6 @@
 // Actual component interaction with a synthetic bridge: exploratory UI evidence only.
 // This never verifies SMTP/IMAP, a real provider, the native gateway or a release candidate.
-import { axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
+import { captureViewport, axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
@@ -63,7 +63,7 @@ async function captureAndAudit(test, state) {
     await page.getByRole("button").filter({ visible: true }).first().focus();
     await page.keyboard.press("Tab");
     assert.equal(await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement !== document.body && document.activeElement.matches(":focus-visible")), true, `${surface}/${locale}/${name}: keyboard focus`);
-    await page.screenshot({ path: `${output}/${surface}-${locale}-${state}-${name}.png`, fullPage: true });
+    await captureViewport(page, page.locator(":focus-visible").last(), [], { path: `${output}/${surface}-${locale}-${state}-${name}.png` });
     await assertFormContainment(test, name);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, `${surface}/${locale}/${name}: horizontal overflow`);
     const audit = await (await axeOnReady(page, "main")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
@@ -80,7 +80,10 @@ async function captureCoherence(test, state, { signature = false, unknown = fals
     await page.setViewportSize({ width, height }); await page.evaluate(() => document.fonts.ready);
     if (mailboxAddress) await expect(page.locator(".mailbox-list").getByText(mailboxAddress, { exact: true })).toBeVisible();
     if (signature) { await page.keyboard.press("Tab"); await page.locator(".settings-form > label > textarea").focus(); }
-    await page.screenshot({ path: `${output}/${surface}-${locale}-${state}-${size}.png`, fullPage: true });
+    const subject = signature ? page.locator(".settings-form > label > textarea")
+      : mailboxAddress ? page.locator(".mailbox-list").getByText(mailboxAddress, { exact: true })
+        : page.locator("main");
+    await captureViewport(page, subject, [], { path: `${output}/${surface}-${locale}-${state}-${size}.png` });
     await assertFormContainment(test, size);
     const report = await page.locator("main").evaluate((main, { signature, unknown }) => {
       const errors = [], count = { lists: 0, checks: 0, signatures: 0, actions: 0 };
@@ -154,10 +157,10 @@ async function teamsListRecovery(locale) {
     const empty = page.getByText(t("teamsAdmin.empty"), { exact: true });
     const choose = page.getByText(t("teamsAdmin.choose"), { exact: true });
     const team = page.getByRole("button", { name: /Synthetic customer support/u });
-    const capture = async state => {
+    const capture = async (state, subject) => {
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
-      await page.screenshot({ path: `${output}/teams-${locale}-list-${state}-${size}.png`, fullPage: true });
+      await captureViewport(page, subject, [], { path: `${output}/teams-${locale}-list-${state}-${size}.png` });
     };
     await expect(page.getByRole("alert")).toHaveText(t("teamsAdmin.listFailed"));
     await expect(button("common.actions.retry")).toBeEnabled();
@@ -165,7 +168,7 @@ async function teamsListRecovery(locale) {
     await expect(empty).toHaveCount(0);
     await expect(choose).toHaveCount(0);
     assert.ok(await page.evaluate(() => { const alert = document.querySelector(".settings-feedback.error"); return alert.parentElement.getBoundingClientRect().bottom - alert.getBoundingClientRect().bottom >= 12; }), "the load-failure alert touches the bottom of its card");
-    await capture("failed");
+    await capture("failed", page.getByRole("alert"));
 
     await button("common.actions.retry").click();
     await expect(team).toBeVisible();
@@ -173,7 +176,7 @@ async function teamsListRecovery(locale) {
     await expect(button("teamsAdmin.createTeam")).toBeEnabled();
     await expect(page.getByRole("alert")).toHaveCount(0);
     await expect(empty).toHaveCount(0);
-    await capture("retried-populated");
+    await capture("retried-populated", team);
 
     fixture.teams.length = 0;
     await test.open();
@@ -182,7 +185,7 @@ async function teamsListRecovery(locale) {
     await expect(button("teamsAdmin.createTeam")).toBeEnabled();
     await expect(team).toHaveCount(0);
     await expect(button("common.actions.retry")).toHaveCount(0);
-    await capture("empty");
+    await capture("empty", empty);
     await trace.closeContext(test.context);
   }
 }

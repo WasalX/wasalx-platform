@@ -5,7 +5,7 @@ import { mkdir } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { languageTag } from "../lib/i18n/locales.ts";
-import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
+import { captureViewport, axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
 async function assertMobileAssignment(page, locale) {
@@ -258,9 +258,9 @@ try {
     await page.locator("#inbox-kind").selectOption("reply");
     await expect(page.getByText("Please check the delivery for order 1042.", { exact: true })).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
-    await page.screenshot({ path: `${output}/inbox-${locale}-desktop.png`, fullPage: true });
+    await captureViewport(page, page.locator("#inbox-message"), [], { path: `${output}/inbox-${locale}-desktop.png` });
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.screenshot({ path: `${output}/inbox-${locale}-mobile.png`, fullPage: true });
+    await captureViewport(page, page.locator("#inbox-message"), [], { path: `${output}/inbox-${locale}-mobile.png` });
     await assertMobileAssignment(page, locale);
     const accessibility = await (await axeOnReady(page, "section")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
     assert.deepEqual(accessibility.violations.map(item => item.id), [], `${locale}: automated accessibility violations`);
@@ -272,10 +272,10 @@ try {
     await page.goto(`${base}/iframe.html?id=product-inbox--${locale === "ar" ? "arabic" : "english"}&globals=theme:dark`, { waitUntil: "networkidle" });
     await page.getByRole("button").filter({ hasText: "#1042" }).click();
     await expect(page.locator("#inbox-message")).toBeVisible();
-    await page.screenshot({ path: `${output}/inbox-${locale}-dark-mobile.png`, fullPage: true });
+    await captureViewport(page, page.locator("#inbox-message"), [], { path: `${output}/inbox-${locale}-dark-mobile.png` });
     await assertMobileAssignment(page, locale);
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.screenshot({ path: `${output}/inbox-${locale}-dark-desktop.png`, fullPage: true });
+    await captureViewport(page, page.locator("#inbox-message"), [], { path: `${output}/inbox-${locale}-dark-desktop.png` });
     await page.setViewportSize({ width: 720, height: 500 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false, "200% equivalent viewport overflows");
     await page.locator("#inbox-kind").focus();

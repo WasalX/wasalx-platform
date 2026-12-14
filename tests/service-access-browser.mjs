@@ -1,5 +1,5 @@
 // Exploratory owner UI using synthetic identity receipts. No native/provider acceptance.
-import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
+import { captureViewport, axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
@@ -18,7 +18,7 @@ async function captureReview(page, dialog, locale, state, disabled = false, them
   for (const [size,width,height] of [["desktop",1440,1000],["mobile",390,844],["zoom-equivalent",720,500]]) {
     await page.setViewportSize({width,height}); await page.evaluate(()=>document.fonts.ready);
     const check=dialog.getByRole("checkbox").last(); if (!disabled) { await page.keyboard.press("Tab"); await check.focus(); }
-    await page.screenshot({path:`${output}/service-access-${locale}-${captureState}-${size}.png`,fullPage:true,animations:"disabled"});
+    await captureViewport(page, dialog, [dialog.getByRole("heading").first()], { path: `${output}/service-access-${locale}-${captureState}-${size}.png`, animations: "disabled" });
     const result=await dialog.evaluate((root, disabled)=>{
       const errors=[],box=root.querySelector(".modal")??root,r=box.getBoundingClientRect();
       if (r.width > 520 || r.left < 0 || r.right > innerWidth || r.top < 0 || r.bottom > innerHeight || box.scrollWidth > box.clientWidth + 1) errors.push(`dialog outer size or overflow (${r.width}px wide)`);
@@ -140,7 +140,7 @@ try {
 
       await open(); await expect(page.getByText(t("serviceAccess.notGranted"), { exact: true })).toBeVisible(); await expect(page.getByText("Synthetic earlier service", { exact: true })).toBeVisible(); assert.equal(writes.length, 0);
       for(const [size,width,height] of [["desktop",1440,1000],["mobile",390,844],["zoom-equivalent",720,500]]) {
-        await page.setViewportSize({width,height}); await page.screenshot({path:`${output}/service-access-${locale}-legacy-summary-${size}.png`,fullPage:true});
+        await page.setViewportSize({width,height}); await captureViewport(page, page.locator(".settings-summary"), [], { path: `${output}/service-access-${locale}-legacy-summary-${size}.png` });
         assert.equal(await page.locator(".settings-summary").evaluate(element=>{const s=getComputedStyle(element),r=element.getBoundingClientRect();return s.display==="grid"&&[...element.children].every(child=>{const c=child.getBoundingClientRect();return c.left>=r.left-1&&c.right<=r.right+1&&child.scrollWidth<=child.clientWidth+1;});}),true,"Long service summary remains bounded and stacked");
         for(const action of await page.locator(".settings-actions > button").all())assert.equal(await action.evaluate(button=>{const a=button.getBoundingClientRect(),b=button.parentElement.getBoundingClientRect();return a.left>=b.left-1&&a.right<=b.right+1;}),true);
       }
@@ -176,7 +176,7 @@ try {
       await expect(page.getByText(t("serviceAccess.granted"), { exact: true })).toBeVisible();
       for (const [size, width, height] of [["desktop", 1440, 1000], ["mobile", 390, 844]]) {
         await page.setViewportSize({ width, height });
-        await page.screenshot({ path: `${output}/service-access-${locale}-grant-success-${size}.png`, fullPage: true });
+        await captureViewport(page, page.getByText(t("serviceAccess.granted"), { exact: true }), [], { path: `${output}/service-access-${locale}-grant-success-${size}.png` });
       }
       await page.setViewportSize({ width: 1440, height: 1000 });
       await button("serviceAccess.bind").click(); await approve(); await expect(button("serviceAccess.complete")).toBeDisabled(); await expect(page.getByText(t("serviceAccess.removeLegacyFirst"), { exact: true })).toBeVisible();
@@ -231,9 +231,11 @@ try {
       state.mode = "FRESH"; state.phase = "BOUND"; state.portal_ready = false; state.can_complete = false; await reload(); await expect(page.getByText(t("serviceAccess.fresh"), { exact: true })).toBeVisible(); await expect(button("serviceAccess.complete")).toHaveCount(0); await expect(button("serviceAccess.initialize")).toHaveCount(0);
       state.portal_ready = true; await reload();
       for (const [size, width, height] of [["desktop", 1440, 1000], ["mobile", 390, 844]]) {
-        await page.setViewportSize({ width, height }); await page.evaluate(() => document.fonts.ready); await page.screenshot({ path: `${output}/service-access-${locale}-${size}.png`, fullPage: true });
+        await page.setViewportSize({ width, height });
         // Reload returns the first authoritative page; selected team 3 is no longer present.
-        await expect(page.getByText(t("serviceAccess.teamUnavailable"), { exact: true })).toBeVisible();
+        const unavailable = page.getByText(t("serviceAccess.teamUnavailable"), { exact: true });
+        await expect(unavailable).toBeVisible();
+        await captureViewport(page, unavailable, [], { path: `${output}/service-access-${locale}-${size}.png` });
         await expect(page.locator(".settings-summary")).toHaveCount(0);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
         const audit = await (await axeOnReady(page, "main")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze(); assert.deepEqual(audit.violations, []);

@@ -6,6 +6,7 @@ import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
 import { installRequestDeadlineClock } from "./request-deadline-clock.fixture";
 import { captureViewport } from "./viewport-capture";
+import { journeyCapturePath } from "./journey-captures.mjs";
 
 const expectedCoexistenceFailures = new WeakMap<Page, { url: string; status: number }[]>();
 export function consumeExpectedCoexistenceDenial(page: Page, message: ConsoleMessage) {
@@ -303,7 +304,11 @@ export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", ro
   await expect(region().getByText(t("tenant.metaCoexistence.hold.STOPPED"), { exact: true })).toBeVisible();
   expect(writes.filter(write => write.path.endsWith("/consent"))).toHaveLength(1);
   await page.reload(); await expect(region().getByText(t("tenant.metaCoexistence.hold.STOPPED"), { exact: true })).toBeVisible();
-  await testInfo.attach("coexistence-stopped", { body: await captureViewport(page, region().getByText(t("tenant.metaCoexistence.hold.STOPPED"), { exact: true })), contentType: "image/png" });
+  const stoppedFrame = "coexistence-stopped";
+  const body = await captureViewport(page, region().getByText(t("tenant.metaCoexistence.hold.STOPPED"), { exact: true }), [], {
+    path: journeyCapturePath(stoppedFrame, testInfo.project.name, "default", locale),
+  });
+  await testInfo.attach(stoppedFrame, { body, contentType: "image/png" });
   stallSummary = true;
   await page.reload(); await expect.poll(() => Boolean(pendingSummary.release)).toBe(true);
   const deadlineAlert = region().getByRole("alert");
