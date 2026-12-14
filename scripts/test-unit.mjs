@@ -142,6 +142,7 @@ export const unitFiles = ["tests/operator-input.test.mjs","tests/no-agent-instru
   "tests/design-1314-quick-jump.test.mjs",
   "tests/label-in-name.test.mjs",
   "tests/slow-test-reporters.test.mjs",
+  "tests/feature-flags.test.mjs",
 ];
 export const { unitAllowlist } = JSON.parse(readFileSync(new URL("./hosted-ci-config.json", import.meta.url)));
 const localUnitFiles = [...unitFiles, ...Object.keys(unitAllowlist).filter(file => unitAllowlist[file].runner === "test:unit")];
