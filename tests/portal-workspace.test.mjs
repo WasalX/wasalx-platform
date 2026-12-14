@@ -1,3 +1,4 @@
+import { safeNavigationTarget } from "../app/url-view-state.ts";
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -314,13 +315,12 @@ test("source navigation keeps exact UUID targets on WasalX and removes malformed
   const declaration = name => {
     const node = file.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name);
     assert.ok(node, name);
-    // Shared helpers are exported from tenant-ui; the compiled declaration is evaluated as a plain function.
     return ts.transpileModule(node.getText(file).replace(/^export /u, ""), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   };
   const variable = file.statements.find(node => ts.isVariableStatement(node) && node.declarationList.declarations.some(item => item.name.getText(file) === "NAVIGATION_TARGET_KEYS"));
   assert.ok(variable);
   const keys = ts.transpileModule(variable.getText(file), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-  const { navigationUrl, safeNavigationTarget } = new Function(keys + declaration("safeNavigationTarget") + declaration("navigationUrl") + ";return { navigationUrl, safeNavigationTarget };")();
+  const navigationUrl = new Function("safeNavigationTarget", keys + declaration("navigationUrl") + ";return navigationUrl;")(safeNavigationTarget);
   const group = "12000000-0000-4000-8000-000000000001", message = "13000000-0000-4000-8000-000000000001";
   const result = navigationUrl("https://portal.example.test/app?ticket=1042&message=old", "inbox", { workspace: "groups", group, message });
   assert.equal(result.pathname, "/app"); assert.equal(result.origin, "https://portal.example.test");

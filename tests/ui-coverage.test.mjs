@@ -79,7 +79,7 @@ test("UI coverage maps tracked pages and attributable visits", () => {
 });
 
 test("real application and Storybook tests cover controls in the app inventory", (t) => {
-  const { controls, rows } = repositoryUiCoverage();
+  const { screens, controls, rows } = repositoryUiCoverage();
   const total = [...controls.values()].reduce(
     (count, entries) => count + entries.length,
     0,
@@ -90,8 +90,84 @@ test("real application and Storybook tests cover controls in the app inventory",
   t.diagnostic(
     `UI controls covered across all profiles: ${covered.size}/${total}`,
   );
-  for (const { role, viewport, coveredControls } of rows)
-    t.diagnostic(`${role}/${viewport}: ${coveredControls.size}/${total}`);
+  for (const { role, viewport, coveredControls, covered: routes } of rows)
+    t.diagnostic(
+      `${role}/${viewport}: ${coveredControls.size}/${total} controls, ${routes.length}/${screens.length} routes`,
+    );
+
+  // Collection floors: the map once reported 2/1,175 while every role passed dozens of journeys (#1419).
+  // These are measured floors for the stricter attribution rules (#1433).
+  // Raise them when more controls are proven. QA records any correction in the PR.
+  const totalFloor = 10;
+  const desktopFloors = {
+    tenant_owner: { controls: 7, routes: 7 },
+    tenant_admin: { controls: 4, routes: 2 },
+    supervisor: { controls: 2, routes: 1 },
+    agent: { controls: 1, routes: 2 },
+    auditor: { controls: 3, routes: 1 },
+  };
+  assert(
+    covered.size >= totalFloor,
+    `Only ${covered.size} controls are credited across all profiles (floor ${totalFloor})`,
+  );
+  for (const [role, floor] of Object.entries(desktopFloors)) {
+    const row = rows.find(
+      (entry) => entry.role === role && entry.viewport === "desktop",
+    );
+    assert(
+      row.coveredControls.size >= floor.controls &&
+        row.covered.length >= floor.routes,
+      `${role}/desktop credits ${row.coveredControls.size} controls on ${row.covered.length} routes (floor ${floor.controls} on ${floor.routes})`,
+    );
+  }
+
+  // Hand-checked against the journeys: each control is used only by the roles its journey gates allow.
+  const usedBy = (file, name, route = "/app") => {
+    const control = controls
+      .get(route)
+      .find(
+        ({ source, name: names }) =>
+          source.startsWith(file + ":") && names.includes(name),
+      );
+    assert(control, `${file} declares ${name}`);
+    return (role) =>
+      rows
+        .find((row) => row.role === role && row.viewport === "desktop")
+        .coveredControls.has(route + " " + control.source);
+  };
+  const auditScope = usedBy("app/Audit.tsx", "Audit activity scope");
+  assert(
+    auditScope("auditor") && !auditScope("agent"),
+    "Audit scope is used by auditors; the agent journey returns first",
+  );
+  const exportAudit = usedBy("app/Audit.tsx", "Export CSV…");
+  assert(
+    !exportAudit("tenant_owner") && !exportAudit("supervisor"),
+    "A data-named notification button can also match the owner's Export CSV query",
+  );
+  const loadMore = usedBy("app/Inbox.tsx", "Load more conversations");
+  assert(
+    !loadMore("agent") && !loadMore("auditor"),
+    "A data-named workspace option can also match the agent's Load more query",
+  );
+  const workspaceName = usedBy("app/TenantSettings.tsx", "Workspace name");
+  assert(
+    !workspaceName("tenant_owner") && !workspaceName("tenant_admin"),
+    "The owner's Workspace name query can also match the forwarded NativeDateField label",
+  );
+
+  assert(
+    usedBy("app/GroupInbox.tsx", "Show groups")("tenant_admin"),
+    "The administrator chooses the Group Inbox scope by its fixed field ID",
+  );
+  assert(
+    usedBy("app/MarketingInbox.tsx", "Match rule", "/")("tenant_owner"),
+    "The owner selects the demo rule by its fixed field name",
+  );
+  assert(
+    usedBy("app/MarketingInbox.tsx", "Message contains", "/")("tenant_owner"),
+    "The owner fills the demo pattern by its fixed field name",
+  );
 
   const owner = rows.find(
     ({ role, viewport }) => role === "tenant_owner" && viewport === "desktop",
@@ -189,7 +265,7 @@ test("UI control inventory follows pages, layouts and shared components and coun
   const source = {
     "tsconfig.json": `{ "compilerOptions": { "paths": { "@/*": ["./*"] } } }`,
     "app/layout.tsx": `export default function Layout({ children }) {
-      return <><a href="/">Home</a>{children}</>;
+      return <><a href="#home">Home</a>{children}</>;
     }`,
     "app/(tenant)/items/[id]/page.tsx": `
       import { Editor as ItemEditor } from "@/app/components";
@@ -356,7 +432,6 @@ test("UI control inventory follows pages, layouts and shared components and coun
     );
   };
   assert.deepEqual(controlNames("owner", "desktop"), [
-    item + " Operations",
     item + " Review",
     item + " Routing mode",
     item + " Save",
@@ -414,12 +489,13 @@ function reviewFixture(spec, page, files) {
   return { routes: row.covered, names: coveredNames(controls, row, false) };
 }
 
-test("forwarded JSX props block a selector only when a caller can set that attribute", async (t) => {
+test("forwarded JSX props can establish a competing selector match", async (t) => {
   for (const [label, use, expected] of [
     ["other attributes only", '<Region title="Details" />', ["Review"]],
     ["matching ID", '<Region id="review" />', []],
-    ["unresolved spread", "<Region {...unknown} />", []],
-    ["indirect use", "<Region />{render(Region)}", []],
+    ["different ID", '<Region id="details" />', ["Review"]],
+    ["unresolved spread", "<Region {...unknown} />", ["Review"]],
+    ["indirect use", "<Region />{render(Region)}", ["Review"]],
   ]) {
     await t.test(label, () => {
       const result = reviewFixture(
@@ -442,10 +518,11 @@ test("forwarded JSX props block a selector only when a caller can set that attri
   }
 });
 
-test("translated names resolve conditional keys and retain ambiguous interpolation", async (t) => {
-  for (const [label, name, expected] of [
+test("translated names resolve conditional keys and interpolated names earn no credit", async (t) => {
+  for (const [label, name, expected, withAlternate = true] of [
     ["disjoint exact name", "Inspect", ["Inspect"]],
     ["exact name can match interpolation", "Review draft", []],
+    ["only possible conditional match", "Review draft", ["Inspect"], false],
   ]) {
     await t.test(label, () => {
       const { controls, row } = coverageForFixture(
@@ -455,7 +532,7 @@ test("translated names resolve conditional keys and retain ambiguous interpolati
         });`,
         `
           <button>{t(draft ? "inspect" : "reviewDraft")}</button>
-          <button>{t("reviewItem", { name: unknown })}</button>
+          ${withAlternate ? '<button>{t("reviewItem", { name: unknown })}</button>' : ""}
         `,
         {},
         {
@@ -471,30 +548,34 @@ test("translated names resolve conditional keys and retain ambiguous interpolati
   }
 });
 
-test("unknown control names, labels and attributes prevent unique Playwright matches", async (t) => {
+test("unknown control names, labels and attributes neither earn nor block credit", async (t) => {
   const cases = [
     [
       "accessible name",
       '<button role="tab">Privacy & retention</button><button role="tab">{tab.title}</button>',
       'getByRole("tab", { name: "Privacy & retention" })',
+      ["Privacy & retention"],
     ],
     [
       "partial conditional name",
       '<button>Review</button><button>{ready ? "Open" : tab.title}</button>',
       'getByRole("button", { name: "Review", exact: true })',
+      ["Review"],
     ],
     [
       "label",
       '<input aria-label="Title" /><input aria-label={field.label} />',
       'getByLabel("Title")',
+      ["Title"],
     ],
     [
       "CSS attribute with a spread",
       '<button name="review">Review</button><button {...props}>Open</button>',
       'locator("button[name=review]")',
+      ["Review"],
     ],
   ];
-  for (const [field, page, selector] of cases) {
+  for (const [field, page, selector, expected] of cases) {
     await t.test(field, () => {
       const { names } = reviewFixture(
         `test("action", async ({ page }) => {
@@ -503,7 +584,7 @@ test("unknown control names, labels and attributes prevent unique Playwright mat
       });`,
         page,
       );
-      assert.deepEqual(names, []);
+      assert.deepEqual(names, expected);
     });
   }
 });
@@ -728,9 +809,10 @@ test("a locator retains its page when passed beside a differently bound page", (
 test("unresolved navigation and asynchronous siblings do not supply route evidence", async (t) => {
   const cases = [
     [
-      "arrow helper",
+      "awaited arrow helper navigates in order",
       "await nav(page);",
       'const nav = async (p) => { await p.goto("/platform"); };',
+      ["/", "/platform"],
     ],
     [
       "external helper",
@@ -787,7 +869,7 @@ test("unresolved navigation and asynchronous siblings do not supply route eviden
       'await Promise.all([page.waitForURL("/platform"), page.getByRole("button", { name: "Finish" }).click()]);',
     ],
   ];
-  for (const [name, action, outer = ""] of cases) {
+  for (const [name, action, outer = "", routes = ["/"]] of cases) {
     await t.test(name, () => {
       const result = reviewFixture(
         `${outer}
@@ -799,12 +881,12 @@ test("unresolved navigation and asynchronous siblings do not supply route eviden
       `,
         '<a href="/platform">Operations</a><button>Review</button>',
       );
-      assert.deepEqual(result, { routes: ["/"], names: [] });
+      assert.deepEqual(result, { routes, names: [] });
     });
   }
 });
 
-test("unknown locator options and potentially interactive elements block matches", async (t) => {
+test("unknown locator options block matches; uncertain elements earn no credit", async (t) => {
   const cases = [
     [
       "unknown role exact option",
@@ -840,21 +922,25 @@ test("unknown locator options and potentially interactive elements block matches
       "dynamic role without locator name",
       "<button>Review</button><div role={dynamicRole}>Other</div>",
       'getByRole("button")',
+      ["Review"],
     ],
     [
       "dynamic role with locator name",
       "<button>Review</button><div role={dynamicRole}>Other</div>",
       'getByRole("button", { name: "Review" })',
+      ["Review"],
     ],
     [
       "a spread can override hidden",
       "<button>Review</button><div hidden {...props} role={dynamicRole}>Other</div>",
       'getByRole("button")',
+      ["Review"],
     ],
     [
       "anchor with spread props",
-      '<a href="/">Home</a><a {...props}>Other</a>',
+      '<a href="#home">Home</a><a {...props}>Other</a>',
       'getByRole("link", { name: "Home" })',
+      ["Home"],
     ],
     [
       "false JSX attribute",
@@ -862,7 +948,7 @@ test("unknown locator options and potentially interactive elements block matches
       'locator("button[disabled]")',
     ],
   ];
-  for (const [name, page, locator] of cases) {
+  for (const [name, page, locator, expected = []] of cases) {
     await t.test(name, () => {
       const result = reviewFixture(
         `
@@ -874,12 +960,12 @@ test("unknown locator options and potentially interactive elements block matches
       `,
         page,
       );
-      assert.deepEqual(result.names, []);
+      assert.deepEqual(result.names, expected);
     });
   }
 });
 
-test("dynamic labels in a reachable component can target controls in another file", () => {
+test("dynamic labels in a reachable component leave other files' controls unnamed, not blocking", () => {
   const result = reviewFixture(
     `test("label", async ({ page }) => {
     await page.goto("/");
@@ -893,11 +979,11 @@ test("dynamic labels in a reachable component can target controls in another fil
         "export function Field() { return <label htmlFor={target}>Title</label>; }",
     },
   );
-  assert.deepEqual(result.names, []);
+  assert.deepEqual(result.names, ["Title"]);
 });
 
 test("only known interactive declarations enter the inventory", async (t) => {
-  const controls = '<button>Review</button><a href="/">Home</a>';
+  const controls = '<button>Review</button><a href="#home">Home</a>';
   const passive = `<div role={a ? "alert" : b ? "status" : undefined}>Other</div>
     <aside role={(open ? "dialog" : null)}>Other</aside>`;
   const cases = [
@@ -911,25 +997,25 @@ test("only known interactive declarations enter the inventory", async (t) => {
       "unknown role",
       "<div role={dynamicRole}>Other</div>",
       'getByRole("button", { name: "Review" })',
-      [],
+      ["Review"],
     ],
     [
       "unknown anchor props",
       "<a {...props}>Other</a>",
       'getByRole("link", { name: "Home" })',
-      [],
+      ["Home"],
     ],
     [
       "unknown role with JSX props",
       "<div {...props}>Other</div>",
       'getByRole("button")',
-      [],
+      ["Review"],
     ],
     [
       "unknown dialog props",
       "<dialog {...props} />",
       'getByRole("button")',
-      [],
+      ["Review"],
     ],
   ];
   for (const [name, extra, locator, covered] of cases) {
@@ -1078,18 +1164,22 @@ test("module initialization and uncertain calls invalidate stale bindings", asyn
 
 test("unmodeled navigation and exception paths prevent stale route credit", async (t) => {
   const review = 'await page.getByRole("button", { name: "Review" }).click();';
-  for (const [name, statements] of [
+  const platform = ["/", "/platform"];
+  for (const [name, statements, routes = ["/"]] of [
     [
-      "nested member call",
+      "nested member call navigates in order",
       'const obj = { sub: { open: async () => { await page.goto("/platform"); } } }; await obj.sub.open();',
+      platform,
     ],
     [
-      "element access call",
+      "element access call navigates in order",
       'const helpers = { open: async () => { await page.goto("/platform"); } }; await helpers["open"]();',
+      platform,
     ],
     [
-      "immediately invoked function",
+      "immediately invoked function navigates in order",
       'await (async () => { await page.goto("/platform"); })();',
+      platform,
     ],
     [
       "named callback",
@@ -1117,7 +1207,7 @@ test("unmodeled navigation and exception paths prevent stale route credit", asyn
         ${statements}
         ${review}
       });`);
-      assert.deepEqual(result, { routes: ["/"], names: [] });
+      assert.deepEqual(result, { routes, names: [] });
     });
   }
   await t.test(
@@ -1169,7 +1259,7 @@ test("unmodeled navigation and exception paths prevent stale route credit", asyn
   }
 });
 
-test("hidden name contributions and unmodeled role options prevent credit", async (t) => {
+test("unmodeled role options prevent credit; uncertain hidden text earns none", async (t) => {
   const visible = "<button>Review</button>";
   const duplicate = visible + "<button hidden>Review</button>";
   for (const [name, page, options, names = []] of [
@@ -1178,16 +1268,19 @@ test("hidden name contributions and unmodeled role options prevent credit", asyn
       visible +
         "<button>Review<span aria-hidden={unknown}> draft</span></button>",
       "",
+      ["Review"],
     ],
     [
       "dynamic hidden descendant",
       visible + "<button>Review<span hidden={unknown}> draft</span></button>",
       "",
+      ["Review"],
     ],
     [
       "spread can hide descendant",
       visible + "<button>Review<span {...props}> draft</span></button>",
       "",
+      ["Review"],
     ],
     [
       "explicitly hidden descendant",

@@ -47,6 +47,7 @@ export const unitFiles = ["tests/operator-input.test.mjs","tests/no-agent-instru
   "tests/group-workspace-receipts.test.mjs",
   "tests/hosted-ci.test.mjs",
   "tests/ui-coverage.test.mjs",
+  "tests/ui-coverage-attribution.test.mjs",
   "tests/pr-size.test.mjs",
   "tests/source-endpoint-literals.test.mjs",
   "tests/i18n-foundation.test.mjs",
