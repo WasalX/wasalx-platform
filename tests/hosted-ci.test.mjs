@@ -2358,20 +2358,39 @@ function referencesFile(source, file) {
   return source.includes(`"${file}"`) || source.includes(`'${file}'`);
 }
 
+function isEnglishApplicationSpec(file) {
+  return /^tests\/e2e\/application(?:-[a-z0-9-]+)?\.spec\.ts$/u.test(file);
+}
+
+function isArabicApplicationSpec(file) {
+  return /^tests\/e2e\/arabic(?:-[a-z0-9-]+)?\.spec\.ts$/u.test(file);
+}
+
 function hostedApplicationOwns(file, fixtureSpecs) {
   if (file.endsWith("-operator.spec.ts")) return false;
-  return (file === "tests/e2e/arabic.spec.ts" || fixtureSpecs.get("en").has(file))
-    && (file === "tests/e2e/application.spec.ts" || fixtureSpecs.get("ar").has(file));
+  return (isArabicApplicationSpec(file) || fixtureSpecs.get("en").has(file))
+    && (isEnglishApplicationSpec(file) || fixtureSpecs.get("ar").has(file));
 }
 
 test("application ownership rejects a shared spec moved out of hosted fixture mode", () => {
   const shared = "tests/e2e/meta-cost-statements.spec.ts";
   const english = "tests/e2e/application.spec.ts";
+  const englishSplit = "tests/e2e/application-connections.spec.ts";
   const arabic = "tests/e2e/arabic.spec.ts";
-  const fixtureSpecs = new Map([["en", new Set([english, shared])], ["ar", new Set([arabic, shared])]]);
+  const arabicSplit = "tests/e2e/arabic-connections.spec.ts";
+  const fixtureSpecs = new Map([
+    ["en", new Set([english, englishSplit, shared])],
+    ["ar", new Set([arabic, arabicSplit, shared])],
+  ]);
   assert(hostedApplicationOwns(english, fixtureSpecs));
+  assert(hostedApplicationOwns(englishSplit, fixtureSpecs));
   assert(hostedApplicationOwns(arabic, fixtureSpecs));
+  assert(hostedApplicationOwns(arabicSplit, fixtureSpecs));
   assert(hostedApplicationOwns(shared, fixtureSpecs));
+  fixtureSpecs.get("en").delete(englishSplit);
+  assert(!hostedApplicationOwns(englishSplit, fixtureSpecs), "an unregistered English split spec has no hosted fixture owner");
+  fixtureSpecs.get("ar").delete(arabicSplit);
+  assert(!hostedApplicationOwns(arabicSplit, fixtureSpecs), "an unregistered Arabic split spec has no hosted fixture owner");
   fixtureSpecs.get("ar").delete(shared);
   assert(!hostedApplicationOwns(shared, fixtureSpecs), "a shared spec must be selected in Arabic too");
   fixtureSpecs.get("en").delete(shared);
@@ -2532,6 +2551,29 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   });
   await t.test("owner fixture shards reserve two minutes of planned job time", async () => {
     const { application_owner_planning: timing, jobs: measurements } = JSON.parse(await read(".github/ci-timings.json"));
+    const splitParentKey = (key) => {
+      const match = /^([^/]+)\/(application|arabic)(?:-[a-z0-9-]+)?\.spec\.ts$/u.exec(key);
+      return match ? `${match[1]}/${match[2]}.spec.ts` : null;
+    };
+    const localeFamilyTotals = new Map();
+    const localeSplitParents = new Map();
+    for (const locale of new Set(ownerPlans.map(plan => plan.locale))) {
+      const { groups } = timing[locale];
+      const counts = Map.groupBy(
+        ownerPlans.filter(plan => plan.locale === locale).flatMap(plan => plan.cases),
+        ({ project, file }) => project + "/" + file,
+      );
+      const totals = new Map();
+      const unmeasuredParents = new Set();
+      for (const [key, group] of counts) {
+        const parentKey = splitParentKey(key);
+        if (!parentKey) continue;
+        totals.set(parentKey, (totals.get(parentKey) ?? 0) + group.length);
+        if (key !== parentKey && groups[key] === undefined) unmeasuredParents.add(parentKey);
+      }
+      localeFamilyTotals.set(locale, totals);
+      localeSplitParents.set(locale, unmeasuredParents);
+    }
     const plans = ownerPlans.map(({ locale, suite, cases }) => {
       assert(Number.isSafeInteger(suite.timeout_minutes) && suite.timeout_minutes > 0, "Missing owner shard timeout");
       const limitMs = suite.timeout_minutes * 60_000;
@@ -2543,12 +2585,31 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       assert.deepEqual(samples.map(([run, jobs]) => [run, jobs[shardIndex]]),
         wallTimes.map(({ run, job }) => [run, job]), "Planning and wall-time samples differ for " + leg);
       const counts = Map.groupBy(cases, ({ project, file }) => project + "/" + file);
+      const familyTotals = localeFamilyTotals.get(locale);
+      const unmeasuredParents = localeSplitParents.get(locale);
       const plannedMs = samples.map(([, , overhead], index) => {
         const overheadMs = overhead[shardIndex];
         assert(Number.isSafeInteger(overheadMs) && overheadMs >= 0 && overheadMs <= wallTimes[index].seconds * 1_000,
           "Invalid job overhead for " + leg);
         return overheadMs + [...counts].reduce((total, [key, group]) => {
           const observations = groups[key];
+          const parentKey = splitParentKey(key);
+          if (parentKey && unmeasuredParents.has(parentKey) && groups[parentKey] && (observations === undefined || key === parentKey)) {
+            const parentObservations = groups[parentKey];
+            assert(parentObservations.length === samples.length && parentObservations[index],
+              "Missing timing for " + parentKey);
+            const [parentMeasuredCount, parentDurationMs] = parentObservations[index];
+            assert([parentMeasuredCount, parentDurationMs].every(value => Number.isSafeInteger(value) && value >= 0),
+              "Invalid timing for " + parentKey);
+            assert(parentMeasuredCount > 0, "Invalid parent baseline count for " + parentKey);
+            const totalFamilyCases = familyTotals.get(parentKey);
+            const excessCases = Math.max(0, totalFamilyCases - parentMeasuredCount);
+            const proratedMs = Math.ceil((parentDurationMs * group.length) / parentMeasuredCount);
+            const excessPenaltyMs = excessCases > 0
+              ? Math.ceil((excessCases * group.length) / totalFamilyCases) * timing.unmeasured_case_ms
+              : 0;
+            return total + proratedMs + excessPenaltyMs;
+          }
           const [measuredCount, durationMs] = observations?.[index] ?? [0, 0];
           assert(observations === undefined || (observations.length === samples.length && observations[index]),
             "Missing timing for " + key);
