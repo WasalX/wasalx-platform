@@ -197,7 +197,7 @@ function extractTokens(
 }
 
 const staticImportPattern =
-  /^[ \t]*(?:import[ \t]+(?!type[ \t])(?:\{[^{}]*\}[ \t\r\n]*from[ \t]+|[^;=\r\n]*?[ \t]from[ \t]+)?|export[ \t]+(?!type[ \t])(?:\*(?:[ \t]+as[ \t]+\S+)?|\{[^{}]*\})[ \t\r\n]*from[ \t]+)["']([^"']+)["']/gmu;
+  /^[ \t]*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?:\*|\{)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu;
 const dynamicImportPattern = /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu;
 
 function sourceImports(contents) {
@@ -509,13 +509,15 @@ function dependencyGraph(tracked, cwd) {
       const runtimeFiles = new Set([file]);
       for (const runtimeFile of runtimeFiles) {
         const source = runtimeFile === file ? contents : read(runtimeFile);
-        for (const reference of sourceImports(source)) {
-          const fixture = posix.join(posix.dirname(runtimeFile), reference);
-          if (
-            /^tests\/(?:fixtures|helpers|support)\//u.test(fixture) &&
-            tracked.has(fixture)
-          )
-            runtimeFiles.add(fixture);
+        if (/\.[cm]?[jt]sx?$/u.test(runtimeFile)) {
+          for (const reference of sourceImports(source)) {
+            const fixture = posix.join(posix.dirname(runtimeFile), reference);
+            if (
+              /^tests\/(?:fixtures|helpers|support)\//u.test(fixture) &&
+              tracked.has(fixture)
+            )
+              runtimeFiles.add(fixture);
+          }
         }
         for (const [, workspace] of source.matchAll(
           /\b((?:services|packages)\/[\w-]+)\/dist\/[\w./-]+/gu,

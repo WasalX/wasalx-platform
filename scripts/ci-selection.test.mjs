@@ -53,9 +53,13 @@ function selectedLanes(plan) {
   return Object.keys(plan.lanes).filter((lane) => plan.lanes[lane]);
 }
 
-test(
+const topLevelTests = [];
+function concurrentTest(name, fn) {
+  topLevelTests.push([name, fn]);
+}
+
+concurrentTest(
   "selection follows dependencies and falls back to the full suite",
-  { concurrency: true },
   async (t) => {
     const cwd = mkdtempSync(join(tmpdir(), "ci-selection-"));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -200,9 +204,8 @@ test(
   },
 );
 
-test(
+concurrentTest(
   "Zammad selection follows composite build actions and their inputs",
-  { concurrency: true },
   (t) => {
     const cwd = mkdtempSync(join(tmpdir(), "ci-selection-zammad-"));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -262,9 +265,8 @@ test(
   },
 );
 
-test(
+concurrentTest(
   "portal runners trace worker, Vite build plugin, drizzle, and hosting inputs",
-  { concurrency: true },
   async (t) => {
     const cwd = mkdtempSync(join(tmpdir(), "ci-selection-portal-"));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -348,9 +350,8 @@ test(
   },
 );
 
-test(
+concurrentTest(
   "dev-install traces preflight script, SMTP bind mounts, and Compose asset directories",
-  { concurrency: true },
   async (t) => {
     const cwd = mkdtempSync(join(tmpdir(), "ci-selection-dev-install-"));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
@@ -441,9 +442,8 @@ console.log(refs);
   },
 );
 
-test(
+concurrentTest(
   "single-file changes in the PR tree reach only affected lanes",
-  { concurrency: true },
   async (t) => {
     const cwd = (
       await gitAsync(process.cwd(), "rev-parse", "--show-toplevel")
@@ -927,9 +927,8 @@ test(
   },
 );
 
-test(
+concurrentTest(
   "check:changed shares ci-selection for inert docs, affected modules, and fail-open triggers",
-  { concurrency: true },
   (t) => {
     const pkgJson = JSON.parse(
       readFileSync(join(process.cwd(), "package.json"), "utf8"),
@@ -1036,3 +1035,67 @@ test(
     assert.match(badArg.err, /Unknown argument/u);
   },
 );
+
+concurrentTest(
+  "selection traces multiline JS/TS imports without lane escape",
+  (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), "ci-selection-multiline-"));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const fixtures = {
+      "package.json": "{}",
+      "scripts/test-postgres-integration.mjs": `
+import defaultHelper, {
+  namedHelper,
+} from "../tests/multiline-default-named.test.mjs";
+import { fromNewline } from
+  "../tests/multiline-from-path.test.mjs";
+import
+  afterImport from "../tests/multiline-after-import.test.mjs";
+import *
+  as starNamespace from "../tests/multiline-star-as.test.mjs";
+import
+  "../tests/multiline-bare-import.test.mjs";
+export {
+  reexported,
+} from
+  "../tests/multiline-export-from.test.mjs";
+console.log(defaultHelper, namedHelper, fromNewline, afterImport, starNamespace);
+`,
+      "tests/multiline-default-named.test.mjs":
+        "export default 1; export const namedHelper = 2;",
+      "tests/multiline-from-path.test.mjs": "export const fromNewline = 3;",
+      "tests/multiline-after-import.test.mjs": "export default 4;",
+      "tests/multiline-star-as.test.mjs": "export const star = 5;",
+      "tests/multiline-bare-import.test.mjs": "export const bare = 6;",
+      "tests/multiline-export-from.test.mjs": "export const reexported = 7;",
+    };
+    for (const [file, contents] of Object.entries(fixtures))
+      write(join(cwd, file), contents);
+    const planChanges = createSelectionPlanner(
+      new Set(Object.keys(fixtures)),
+      cwd,
+    );
+    const change = (file) => planChanges([{ status: "M", file }]);
+
+    for (const file of [
+      "tests/multiline-default-named.test.mjs",
+      "tests/multiline-from-path.test.mjs",
+      "tests/multiline-after-import.test.mjs",
+      "tests/multiline-star-as.test.mjs",
+      "tests/multiline-bare-import.test.mjs",
+      "tests/multiline-export-from.test.mjs",
+    ]) {
+      assert.deepEqual(
+        selectedLanes(change(file)),
+        ["integration"],
+        `${file} must select integration via multiline import`,
+      );
+    }
+  },
+);
+
+test("ci-selection", { concurrency: true }, async (t) => {
+  await Promise.all(
+    topLevelTests.map(([name, fn]) => t.test(name, { concurrency: true }, fn)),
+  );
+});
