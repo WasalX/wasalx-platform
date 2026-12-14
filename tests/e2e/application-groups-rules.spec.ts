@@ -23,188 +23,357 @@ if (role === "tenant_owner") {
   });
 }
 
-(role === "tenant_owner" ? test : test.skip)("alpha repair union clones one rule draft after an uncertain response", async ({ page }, testInfo) => {
-  test.skip(!["desktop", "mobile-390"].includes(testInfo.project.name));
-  await open(page, "rules");
-  await page.getByRole("button", { name: "Compare versions", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Compare, activate, or roll back" });
-  const original = dialog.locator(".rule-version-list > article").first();
-  await expect(original.getByRole("button", { name: "New draft version", exact: true })).toBeEnabled();
-  const before = await dialog.locator(".rule-version-list > article").count();
-  const keys: string[] = [];
-  const results: Array<{ resultId: string; duplicate: boolean }> = [];
-  expectNetworkFailure(page, /\/api\/rule-sets\/[^/]+\/clone$/u);
-  await page.route("**/api/rule-sets/*/clone", async route => {
-    keys.push(route.request().headers()["idempotency-key"]);
-    const response = await route.fetch();
-    expect(response.ok()).toBeTruthy();
-    results.push(await response.json());
-    if (keys.length === 1) await route.abort("failed");
-    else await route.fulfill({ response });
-  });
-  await original.getByRole("button", { name: "New draft version", exact: true }).click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
-  await original.getByRole("button", { name: "New draft version", exact: true }).click();
-  await expect(dialog.locator(".rule-version-list > article")).toHaveCount(before + 1);
-  expect(keys).toHaveLength(2);
-  expect(keys[0]).toBeTruthy();
-  expect(keys[1]).toBe(keys[0]);
-  expect(results[1].resultId).toBe(results[0].resultId);
-  expect(results[1].duplicate).toBe(true);
-  await expect(dialog.getByRole("combobox", { name: "From", exact: true })).toHaveValue(results[0].resultId);
-  await expect(dialog.locator(".rule-version-list > article").filter({ hasText: "Draft" }).getByRole("button", { name: "Activate…", exact: true }).last()).toBeVisible();
-});
+(role === "tenant_owner" ? test : test.skip)(
+  "alpha repair union clones one rule draft after an uncertain response",
+  async ({ page }, testInfo) => {
+    test.skip(!["desktop", "mobile-390"].includes(testInfo.project.name));
+    await open(page, "rules");
+    await page
+      .getByRole("button", { name: "Compare versions", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: "Compare, activate, or roll back",
+    });
+    const original = dialog.locator(".rule-version-list > article").first();
+    await expect(
+      original.getByRole("button", { name: "New draft version", exact: true }),
+    ).toBeEnabled();
+    const before = await dialog.locator(".rule-version-list > article").count();
+    const keys: string[] = [];
+    const results: Array<{ resultId: string; duplicate: boolean }> = [];
+    expectNetworkFailure(page, /\/api\/rule-sets\/[^/]+\/clone$/u);
+    await page.route("**/api/rule-sets/*/clone", async (route) => {
+      keys.push(route.request().headers()["idempotency-key"]);
+      const response = await route.fetch();
+      expect(response.ok()).toBeTruthy();
+      results.push(await response.json());
+      if (keys.length === 1) await route.abort("failed");
+      else await route.fulfill({ response });
+    });
+    await original
+      .getByRole("button", { name: "New draft version", exact: true })
+      .click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await original
+      .getByRole("button", { name: "New draft version", exact: true })
+      .click();
+    await expect(dialog.locator(".rule-version-list > article")).toHaveCount(
+      before + 1,
+    );
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBeTruthy();
+    expect(keys[1]).toBe(keys[0]);
+    expect(results[1].resultId).toBe(results[0].resultId);
+    expect(results[1].duplicate).toBe(true);
+    await expect(
+      dialog.getByRole("combobox", { name: "From", exact: true }),
+    ).toHaveValue(results[0].resultId);
+    await expect(
+      dialog
+        .locator(".rule-version-list > article")
+        .filter({ hasText: "Draft" })
+        .getByRole("button", { name: "Activate…", exact: true })
+        .last(),
+    ).toBeVisible();
+  },
+);
 
-(role === "tenant_owner" ? test : test.skip)("owner configures a group and validates normalized identifiers", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop");
+(role === "tenant_owner" ? test : test.skip)(
+  "owner configures a group and validates normalized identifiers",
+  async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop");
 
-  await open(page, "groups");
-  await page.getByRole("button", { name: "Configure Riyadh · Last mile" }).click();
-  const groupDialog = page.getByRole("dialog", { name: "Riyadh · Last mile" });
-  await expect(groupDialog.getByRole("heading", { name: /Riyadh · Last mile/u })).toBeVisible();
-  await groupDialog.getByRole("combobox", { name: "Group state", exact: true }).selectOption("DRAFT");
-  await groupDialog.getByLabel("Agent reply label").fill("E2E Support");
-  await groupDialog.getByRole("button", { name: "Save draft" }).click();
-  await expect(page.locator(".toast")).toContainText("Group configuration saved");
+    await open(page, "groups");
+    await page
+      .getByRole("button", { name: "Configure Riyadh · Last mile" })
+      .click();
+    const groupDialog = page.getByRole("dialog", {
+      name: "Riyadh · Last mile",
+    });
+    await expect(
+      groupDialog.getByRole("heading", { name: /Riyadh · Last mile/u }),
+    ).toBeVisible();
+    await groupDialog
+      .getByRole("combobox", { name: "Group state", exact: true })
+      .selectOption("DRAFT");
+    await groupDialog.getByLabel("Agent reply label").fill("E2E Support");
+    await groupDialog.getByRole("button", { name: "Save draft" }).click();
+    await expect(page.locator(".toast")).toContainText(
+      "Group configuration saved",
+    );
 
-  await open(page, "rules");
-  await page.getByLabel("Sample WhatsApp message").fill("Shipment ١٢٣٤٥٦٧٨٩٠ and case ABC1234567");
-  await page.getByRole("button", { name: "Run test" }).click();
-  await expect(page.locator(".test-result")).toContainText("1234567890");
-  await expect(page.locator(".test-result")).toContainText("ABC1234567");
-  await page.getByLabel("Sample WhatsApp message").fill(Array.from({ length: 21 }, (_, index) => String(1_000_000_000 + index)).join(" "));
-  await page.getByRole("button", { name: "Run test" }).click();
-  await expect(page.locator(".test-result")).toContainText("Would be held for review because it exceeds the group limit of 20.");
-  await page.getByRole("button", { name: "Inspect Ten-digit shipment ID" }).click();
-  await page.keyboard.press("Escape");
-});
+    await open(page, "rules");
+    await page
+      .getByLabel("Sample WhatsApp message")
+      .fill("Shipment ١٢٣٤٥٦٧٨٩٠ and case ABC1234567");
+    await page.getByRole("button", { name: "Run test" }).click();
+    await expect(page.locator(".test-result")).toContainText("1234567890");
+    await expect(page.locator(".test-result")).toContainText("ABC1234567");
+    await page
+      .getByLabel("Sample WhatsApp message")
+      .fill(
+        Array.from({ length: 21 }, (_, index) =>
+          String(1_000_000_000 + index),
+        ).join(" "),
+      );
+    await page.getByRole("button", { name: "Run test" }).click();
+    await expect(page.locator(".test-result")).toContainText(
+      "Would be held for review because it exceeds the group limit of 20.",
+    );
+    await page
+      .getByRole("button", { name: "Inspect Ten-digit shipment ID" })
+      .click();
+    await page.keyboard.press("Escape");
+  },
+);
 
-(role === "tenant_owner" ? test : test.skip)("unknown group member counts remain distinct from known counts in both locales", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop");
-  const withCounts = (rows: Array<Record<string, unknown>>) => {
-    expect(rows.length).toBeGreaterThanOrEqual(2);
-    return rows.slice(0, 2).map((row, index) => ({ ...row, name: "Count provenance", members: index === 0 ? null : 7 }));
-  };
-  await page.route("**/api/dashboard", async route => {
-    const response = await route.fetch();
-    const data = await response.json();
-    data.data.groups = withCounts(data.data.groups);
-    await route.fulfill({ response, json: data });
-  });
-  const refreshCounts = async () => {
-    const refreshed = page.waitForResponse(response => response.url().endsWith("/api/dashboard"));
-    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await refreshed;
-  };
-  await open(page, "groups");
-  for (const language of ["en", "ar"] as const) {
-    if (language === "ar") {
-      await page.getByRole("button", { name: "العربية" }).click();
-      await expect(page.locator("html")).toHaveAttribute("lang", "ar");
-      await page.locator("nav").getByRole("link", { name: "المجموعات", exact: true }).click();
+(role === "tenant_owner" ? test : test.skip)(
+  "unknown group member counts remain distinct from known counts in both locales",
+  async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop");
+    const withCounts = (rows: Array<Record<string, unknown>>) => {
+      expect(rows.length).toBeGreaterThanOrEqual(2);
+      return rows.slice(0, 2).map((row, index) => ({
+        ...row,
+        name: "Count provenance",
+        members: index === 0 ? null : 7,
+      }));
+    };
+    await page.route("**/api/dashboard", async (route) => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.data.groups = withCounts(data.data.groups);
+      await route.fulfill({ response, json: data });
+    });
+    const refreshCounts = async () => {
+      const refreshed = page.waitForResponse((response) =>
+        response.url().endsWith("/api/dashboard"),
+      );
+      await page.evaluate(() =>
+        document.dispatchEvent(new Event("visibilitychange")),
+      );
+      await refreshed;
+    };
+    await open(page, "groups");
+    for (const language of ["en", "ar"] as const) {
+      if (language === "ar") {
+        await page.getByRole("button", { name: "العربية" }).click();
+        await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+        await page
+          .locator("nav")
+          .getByRole("link", { name: "المجموعات", exact: true })
+          .click();
+      }
+      await refreshCounts();
+      await expect(
+        page.getByTitle(
+          language === "en"
+            ? "Count not available from WhatsApp"
+            : "عدد الأعضاء غير متاح من واتساب",
+          { exact: true },
+        ),
+      ).toHaveText("—");
+      await expect(
+        page.getByRole("cell", {
+          name: language === "en" ? "7" : "٧",
+          exact: true,
+        }),
+      ).toBeVisible();
+      // Client navigation preserves the refreshed fixture; a full SSR reload would restore its original groups.
+      await page
+        .locator("nav")
+        .getByRole("link", {
+          name: language === "en" ? "Rules" : "القواعد",
+          exact: true,
+        })
+        .click();
+      await expect(
+        page.locator("select option").filter({
+          hasText:
+            language === "en"
+              ? /Count provenance.*Members: —/u
+              : /Count provenance.*الأعضاء: —/u,
+        }),
+      ).toHaveCount(1);
+      await expect(
+        page.locator("select option").filter({
+          hasText:
+            language === "en"
+              ? /Count provenance.*7 members/u
+              : /Count provenance.*٧ عضوًا/u,
+        }),
+      ).toHaveCount(1);
     }
-    await refreshCounts();
-    await expect(page.getByTitle(language === "en" ? "Count not available from WhatsApp" : "عدد الأعضاء غير متاح من واتساب", { exact: true })).toHaveText("—");
-    await expect(page.getByRole("cell", { name: language === "en" ? "7" : "٧", exact: true })).toBeVisible();
-    // Client navigation preserves the refreshed fixture; a full SSR reload would restore its original groups.
-    await page.locator("nav").getByRole("link", { name: language === "en" ? "Rules" : "القواعد", exact: true }).click();
-    await expect(page.locator("select option").filter({ hasText: language === "en" ? /Count provenance.*Members: —/u : /Count provenance.*الأعضاء: —/u })).toHaveCount(1);
-    await expect(page.locator("select option").filter({ hasText: language === "en" ? /Count provenance.*7 members/u : /Count provenance.*٧ عضوًا/u })).toHaveCount(1);
-  }
-});
+  },
+);
 
-(role === "tenant_owner" ? test : test.skip)("owner enables bounded group history and grants agent access", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "desktop");
+(role === "tenant_owner" ? test : test.skip)(
+  "owner enables bounded group history and grants agent access",
+  async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop");
 
-  await open(page, "groups");
-  await page.getByRole("button", { name: "Configure Riyadh · Last mile" }).click();
-  const dialog = page.getByRole("dialog", { name: "Riyadh · Last mile" });
-  const history = dialog.getByRole("region", { name: "Agent group history" });
-  await expect(history).toBeVisible();
-  await expect(history).toContainText("Earlier messages are never imported.");
+    await open(page, "groups");
+    await page
+      .getByRole("button", { name: "Configure Riyadh · Last mile" })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Riyadh · Last mile" });
+    const history = dialog.getByRole("region", { name: "Agent group history" });
+    await expect(history).toBeVisible();
+    await expect(history).toContainText("Earlier messages are never imported.");
 
-  const capture = history.getByRole("checkbox", { name: "Capture new group messages" });
-  if (!(await capture.isChecked())) await capture.check();
-  const retention = history.getByLabel("History retention in days");
-  const originalRetention = await retention.inputValue();
-  await retention.fill("0");
-  await expect(history).toContainText("Retention must be between 1 and 3,650 days.");
-  await expect(history.getByRole("button", { name: "Save history settings" })).toBeDisabled();
-  await retention.fill(originalRetention === "120" ? "121" : "120");
-  await history.getByRole("button", { name: "Save history settings" }).click();
-  await expect(history.getByRole("status")).toContainText("Group history settings saved.");
+    const capture = history.getByRole("checkbox", {
+      name: "Capture new group messages",
+    });
+    if (!(await capture.isChecked())) await capture.check();
+    const retention = history.getByLabel("History retention in days");
+    const originalRetention = await retention.inputValue();
+    await retention.fill("0");
+    await expect(history).toContainText(
+      "Retention must be between 1 and 3,650 days.",
+    );
+    await expect(
+      history.getByRole("button", { name: "Save history settings" }),
+    ).toBeDisabled();
+    await retention.fill(originalRetention === "120" ? "121" : "120");
+    await history
+      .getByRole("button", { name: "Save history settings" })
+      .click();
+    await expect(history.getByRole("status")).toContainText(
+      "Group history settings saved.",
+    );
 
-  const grants = history.locator(".group-history-grants");
-  if (!(await grants.getByText("Riyadh Operations", { exact: true }).isVisible())) {
-    const team = history.getByRole("combobox", { name: "Support team" });
-    await team.fill("Riyadh");
-    await history.getByRole("option", { name: /Riyadh Operations/u }).click();
-    await history.getByRole("button", { name: "Add access" }).click();
-  }
-  await expect(grants.getByText("Riyadh Operations", { exact: true })).toBeVisible();
-  await expect(history).toContainText("Ticket access does not automatically grant group history access.");
-  await expectAxeClean(page);
-
-  await page.keyboard.press("Escape");
-  await open(page, "settings");
-  await page.getByRole("tab", { name: "Group history" }).click();
-  await expect(page.getByRole("heading", { name: "Group history defaults" })).toBeVisible();
-  await expect(page.getByText("Messages received before capture is enabled are not imported or presented as history.")).toBeVisible();
-  await expect(page.getByLabel("Default retention in days")).toHaveValue("90");
-  await expectAxeClean(page);
-  await page.getByRole("button", { name: "العربية" }).click();
-  await expect(page.locator("html")).toHaveAttribute("lang", "ar");
-  await expect(page.getByRole("heading", { name: "إعدادات سجل المجموعات" })).toBeVisible();
-  await page.getByRole("button", { name: "English" }).click();
-  await expect(page.getByRole("heading", { name: "Group history defaults" })).toBeVisible();
-});
-
-(role === "tenant_owner" ? test : test.skip)("tablet group grant controls and save footer remain unobstructed", { tag: ["@tablet", "@tablet-only"] }, async ({ page }) => {
-  const mutations: string[] = [];
-  await page.route("**/api/group-workspace/groups/*", async route => {
-    if (route.request().method() !== "GET") {
-      mutations.push(route.request().method());
-      await route.abort("blockedbyclient");
-      return;
+    const grants = history.locator(".group-history-grants");
+    if (
+      !(await grants
+        .getByText("Riyadh Operations", { exact: true })
+        .isVisible())
+    ) {
+      const team = history.getByRole("combobox", { name: "Support team" });
+      await team.fill("Riyadh");
+      await history.getByRole("option", { name: /Riyadh Operations/u }).click();
+      await history.getByRole("button", { name: "Add access" }).click();
     }
-    const response = await route.fetch();
-    const body = await response.json();
-    expect(Array.isArray(body.grants)).toBe(true);
-    // Deterministic scroll pressure at the existing fixture API boundary.
-    // These grants are display fixtures; no grant is created or removed.
-    await route.fulfill({ response, json: { ...body, visibility: "RESTRICTED", grants: Array.from({ length: 20 }, (_, i) => ({
-      id: `99000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
-      subject_type: "TEAM", subject_external_id: "1"
-    })) } });
-  });
-  await open(page, "groups");
-  await page.getByRole("button", { name: "Configure Riyadh · Last mile", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Riyadh · Last mile", exact: true });
-  const history = dialog.getByRole("region", { name: "Agent group history", exact: true });
-  const picker = history.getByRole("combobox", { name: "Support team", exact: true });
-  await expect(picker).toBeEnabled();
-  await picker.scrollIntoViewIfNeeded();
-  await picker.click({ trial: true });
-  await picker.click();
-  await expect(picker).toBeFocused();
-  const lastGrant = history.locator(".group-history-grants > div").last();
-  await expect(history.locator(".group-history-grants > div")).toHaveCount(20);
-  const remove = lastGrant.getByRole("button", { name: /^Remove: /u });
-  await remove.scrollIntoViewIfNeeded();
-  await remove.click({ trial: true });
-  const footer = dialog.locator(".group-drawer-footer");
-  const save = footer.locator('button[type="submit"]');
-  await save.scrollIntoViewIfNeeded();
-  await expect(save).toBeVisible();
-  expect(await save.evaluate(element => {
-    const r = element.getBoundingClientRect();
-    const x = r.left + r.width / 2, y = r.top + r.height / 2;
-    const hit = document.elementFromPoint(x, y);
-    return y >= 0 && y < innerHeight && x >= 0 && x < innerWidth && !!hit && (hit === element || element.contains(hit));
-  })).toBe(true);
-  await footer.getByRole("button", { name: "Close", exact: true }).click({ trial: true });
-  expect(mutations).toEqual([]);
-});
+    await expect(
+      grants.getByText("Riyadh Operations", { exact: true }),
+    ).toBeVisible();
+    await expect(history).toContainText(
+      "Ticket access does not automatically grant group history access.",
+    );
+    await expectAxeClean(page);
+
+    await page.keyboard.press("Escape");
+    await open(page, "settings");
+    await page.getByRole("tab", { name: "Group history" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Group history defaults" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText(
+        "Messages received before capture is enabled are not imported or presented as history.",
+      ),
+    ).toBeVisible();
+    await expect(page.getByLabel("Default retention in days")).toHaveValue(
+      "90",
+    );
+    await expectAxeClean(page);
+    await page.getByRole("button", { name: "العربية" }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+    await expect(
+      page.getByRole("heading", { name: "إعدادات سجل المجموعات" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "English" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Group history defaults" }),
+    ).toBeVisible();
+  },
+);
+
+(role === "tenant_owner" ? test : test.skip)(
+  "tablet group grant controls and save footer remain unobstructed",
+  { tag: ["@tablet", "@tablet-only"] },
+  async ({ page }) => {
+    const mutations: string[] = [];
+    await page.route("**/api/group-workspace/groups/*", async (route) => {
+      if (route.request().method() !== "GET") {
+        mutations.push(route.request().method());
+        await route.abort("blockedbyclient");
+        return;
+      }
+      const response = await route.fetch();
+      const body = await response.json();
+      expect(Array.isArray(body.grants)).toBe(true);
+      // Deterministic scroll pressure at the existing fixture API boundary.
+      // These grants are display fixtures; no grant is created or removed.
+      await route.fulfill({
+        response,
+        json: {
+          ...body,
+          visibility: "RESTRICTED",
+          grants: Array.from({ length: 20 }, (_, i) => ({
+            id: `99000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+            subject_type: "TEAM",
+            subject_external_id: "1",
+          })),
+        },
+      });
+    });
+    await open(page, "groups");
+    await page
+      .getByRole("button", {
+        name: "Configure Riyadh · Last mile",
+        exact: true,
+      })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: "Riyadh · Last mile",
+      exact: true,
+    });
+    const history = dialog.getByRole("region", {
+      name: "Agent group history",
+      exact: true,
+    });
+    const picker = history.getByRole("combobox", {
+      name: "Support team",
+      exact: true,
+    });
+    await expect(picker).toBeEnabled();
+    await picker.scrollIntoViewIfNeeded();
+    await picker.click({ trial: true });
+    await picker.click();
+    await expect(picker).toBeFocused();
+    const lastGrant = history.locator(".group-history-grants > div").last();
+    await expect(history.locator(".group-history-grants > div")).toHaveCount(
+      20,
+    );
+    const remove = lastGrant.getByRole("button", { name: /^Remove: /u });
+    await remove.scrollIntoViewIfNeeded();
+    await remove.click({ trial: true });
+    const footer = dialog.locator(".group-drawer-footer");
+    const save = footer.locator('button[type="submit"]');
+    await save.scrollIntoViewIfNeeded();
+    await expect(save).toBeVisible();
+    expect(
+      await save.evaluate((element) => {
+        const r = element.getBoundingClientRect();
+        const x = r.left + r.width / 2,
+          y = r.top + r.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return (
+          y >= 0 &&
+          y < innerHeight &&
+          x >= 0 &&
+          x < innerWidth &&
+          !!hit &&
+          (hit === element || element.contains(hit))
+        );
+      }),
+    ).toBe(true);
+    await footer
+      .getByRole("button", { name: "Close", exact: true })
+      .click({ trial: true });
+    expect(mutations).toEqual([]);
+  },
+);
 
 registerGroupInviteJourneys("en", role, open);
 registerQuickJumpJourneys("en", role, open);

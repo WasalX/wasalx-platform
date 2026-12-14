@@ -2,7 +2,10 @@ import { waitForTenantView } from "./tenant-view-ready";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { consumeExpectedPrivacyResponse } from "./privacy-settings.fixture";
 import { consumeExpectedLegacyDenial } from "./meta-legacy-migration.fixture";
-import { consumeExpectedRoutingDenial, installMetaRoutingReadFixture } from "./meta-routing.fixture";
+import {
+  consumeExpectedRoutingDenial,
+  installMetaRoutingReadFixture,
+} from "./meta-routing.fixture";
 import { consumeExpectedCoexistenceDenial } from "./meta-coexistence.fixture";
 import { consumeExpectedTemplateDenial } from "./meta-template-preparation.fixture";
 import { consumeExpectedAddAccessDenial } from "./meta-add-access.fixture";
@@ -43,11 +46,79 @@ export const titles: Record<string, string> = {
 };
 
 export const navigationByRole: Record<string, string[]> = {
-  tenant_owner: ["Overview", "Inbox", "Connections", "Groups", "Rules", "Workflows", "Plugins", "Client routing", "Cases", "Deliveries", "Team & access", "Support access", "Audit", "Settings"],
-  tenant_admin: ["Overview", "Inbox", "Connections", "Groups", "Rules", "Workflows", "Plugins", "Client routing", "Cases", "Deliveries", "Team & access", "Support access", "Audit", "Settings"],
-  supervisor: ["Overview", "Inbox", "Connections", "Groups", "Rules", "Workflows", "Plugins", "Client routing", "Cases", "Deliveries", "Team & access", "Audit", "Settings"],
-  agent: ["Overview", "Inbox", "Connections", "Groups", "Rules", "Workflows", "Plugins", "Client routing", "Deliveries"],
-  auditor: ["Overview", "Connections", "Groups", "Rules", "Workflows", "Plugins", "Client routing", "Cases", "Deliveries", "Team & access", "Support access", "Audit", "Settings"],
+  tenant_owner: [
+    "Overview",
+    "Inbox",
+    "Connections",
+    "Groups",
+    "Rules",
+    "Workflows",
+    "Plugins",
+    "Client routing",
+    "Cases",
+    "Deliveries",
+    "Team & access",
+    "Support access",
+    "Audit",
+    "Settings",
+  ],
+  tenant_admin: [
+    "Overview",
+    "Inbox",
+    "Connections",
+    "Groups",
+    "Rules",
+    "Workflows",
+    "Plugins",
+    "Client routing",
+    "Cases",
+    "Deliveries",
+    "Team & access",
+    "Support access",
+    "Audit",
+    "Settings",
+  ],
+  supervisor: [
+    "Overview",
+    "Inbox",
+    "Connections",
+    "Groups",
+    "Rules",
+    "Workflows",
+    "Plugins",
+    "Client routing",
+    "Cases",
+    "Deliveries",
+    "Team & access",
+    "Audit",
+    "Settings",
+  ],
+  agent: [
+    "Overview",
+    "Inbox",
+    "Connections",
+    "Groups",
+    "Rules",
+    "Workflows",
+    "Plugins",
+    "Client routing",
+    "Deliveries",
+  ],
+  auditor: [
+    "Overview",
+    "Connections",
+    "Groups",
+    "Rules",
+    "Workflows",
+    "Plugins",
+    "Client routing",
+    "Cases",
+    "Deliveries",
+    "Team & access",
+    "Support access",
+    "Audit",
+    "Settings",
+  ],
 };
 
 export const viewForNavigation: Record<string, string> = {
@@ -80,26 +151,52 @@ export function installApplicationHooks() {
     page.on("console", (message) => {
       if (message.type() === "error") {
         if (consumeExpectedTeamActionError(page, message)) return;
-        if (consumeExpectedNumberReleaseDenial(page, message) || consumeExpectedPrivacyResponse(page, message) || consumeExpectedActivationDenial(page, message) || consumeExpectedDirectSetupDenial(page, message) || consumeExpectedSignupDenial(page, message) || consumeExpectedReconnectDenial(page, message) || consumeExpectedCoexistenceDenial(page, message) || consumeExpectedAddAccessDenial(page, message) || consumeExpectedRoutingDenial(page, message) || consumeExpectedTemplateDenial(page, message) || consumeExpectedLegacyDenial(page, message) || consumeExpectedObservationFailure(page, message)) return;
+        if (
+          consumeExpectedNumberReleaseDenial(page, message) ||
+          consumeExpectedPrivacyResponse(page, message) ||
+          consumeExpectedActivationDenial(page, message) ||
+          consumeExpectedDirectSetupDenial(page, message) ||
+          consumeExpectedSignupDenial(page, message) ||
+          consumeExpectedReconnectDenial(page, message) ||
+          consumeExpectedCoexistenceDenial(page, message) ||
+          consumeExpectedAddAccessDenial(page, message) ||
+          consumeExpectedRoutingDenial(page, message) ||
+          consumeExpectedTemplateDenial(page, message) ||
+          consumeExpectedLegacyDenial(page, message) ||
+          consumeExpectedObservationFailure(page, message)
+        )
+          return;
         const location = message.location().url;
         if (
           message.text().startsWith("Failed to load resource:") &&
-          expectedNetworkErrors.get(page)?.some((pattern) => pattern.test(location))
-        ) return;
-        problems.push(`console: ${message.text()}${location ? ` · ${location}` : ""}`);
+          expectedNetworkErrors
+            .get(page)
+            ?.some((pattern) => pattern.test(location))
+        )
+          return;
+        problems.push(
+          `console: ${message.text()}${location ? ` · ${location}` : ""}`,
+        );
       }
     });
-    page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
+    page.on("pageerror", (error) =>
+      problems.push(`pageerror: ${error.message}`),
+    );
   });
 
   test.afterEach(async ({ page }) => {
-    expect(pageProblems.get(page) ?? [], "the browser must not emit console errors or uncaught exceptions").toEqual([]);
+    expect(
+      pageProblems.get(page) ?? [],
+      "the browser must not emit console errors or uncaught exceptions",
+    ).toEqual([]);
   });
 }
 
 export async function open(page: Page, view = "overview") {
   await page.goto(view === "overview" ? "/app" : `/app?view=${view}`);
-  await expect(page.getByRole("heading", { level: 1, name: titles[view] })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { level: 1, name: titles[view] }),
+  ).toBeVisible();
   await waitForTenantView(page, view);
   await expect(page).toHaveTitle(`${titles[view]} · WasalX`);
 }
@@ -111,13 +208,23 @@ export function escapeRegExp(value: string) {
 export function navigationLink(page: Page, name: string) {
   return page
     .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("link", { name: new RegExp(`${escapeRegExp(name)}(?:\\s+\\d+|, \\d+ needs? action)?$`, "u") });
+    .getByRole("link", {
+      name: new RegExp(
+        `${escapeRegExp(name)}(?:\\s+\\d+|, \\d+ needs? action)?$`,
+        "u",
+      ),
+    });
 }
 
-export async function navigateFromSidebar(page: Page, name: string, projectName: string) {
+export async function navigateFromSidebar(
+  page: Page,
+  name: string,
+  projectName: string,
+) {
   if (projectName === "mobile-390") {
     const menu = page.getByRole("button", { name: "Menu" });
-    if (await menu.getAttribute("aria-expanded") === "false") await menu.click();
+    if ((await menu.getAttribute("aria-expanded")) === "false")
+      await menu.click();
   }
   await navigationLink(page, name).click();
 }
