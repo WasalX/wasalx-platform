@@ -1,0 +1,1008 @@
+import {
+  pressWhenReady,
+  readyBoundingBox,
+} from "../helpers/browser-readiness.mjs";
+import { waitForTenantView } from "./tenant-view-ready";
+import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
+import { ticketEventWorkflowJourney } from "./ticket-event-workflows.fixture";
+import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
+import { expectAxeClean } from "../helpers/axe";
+import { registerWorkflowOutputJourneys } from "./workflow-output.fixture";
+import { registerSliceFourJourneys } from "./slice-four.fixture";
+import { registerSliceFourRegressionJourneys } from "./slice-four-regressions.fixture";
+import { registerSliceFourTabletJourneys } from "./slice-four-tablet.fixture";
+import {
+  expectNetworkFailure,
+  expectPathFailure,
+  installApplicationHooks,
+  navigateFromSidebar,
+  open,
+  role,
+} from "./application-spec.fixture";
+import { expect, test } from "@playwright/test";
+
+installApplicationHooks();
+
+(role === "tenant_owner" ? test : test.skip)(
+  "alpha repair union loads pinned execution detail and fences stale same-target requests",
+  async ({ page }, testInfo) => {
+    test.skip(!["desktop", "mobile-390"].includes(testInfo.project.name));
+    await open(page, "automation");
+    await page.getByRole("tab", { name: "Conversations", exact: true }).click();
+    const opener = page
+      .getByRole("article")
+      .filter({ hasText: /Support case.*#10421/u })
+      .getByRole("button", { name: "View execution history" });
+    // Existing fixture: conversation850...001 is pinned to flow820...001;
+    // definition nodes welcome/location/handoff are real fixture schema nodes.
+    const endpoint = "**/api/bot-flows/82000000-0000-4000-8000-000000000001";
+    let mode: "fail" | "hold" | "pass" = "fail";
+    const releases: Array<() => void> = [];
+    let requests = 0;
+    expectNetworkFailure(
+      page,
+      /\/api\/bot-flows\/82000000-0000-4000-8000-000000000001$/u,
+    );
+    await page.route(endpoint, async (route) => {
+      requests += 1;
+      const currentMode = mode;
+      if (currentMode === "fail") {
+        await route.fulfill({
+          status: 503,
+          json: { error: "Temporarily unavailable" },
+        });
+        return;
+      }
+      const response = await route.fetch();
+      if (currentMode === "hold")
+        await new Promise<void>((resolve) => releases.push(resolve));
+      // Closing the viewer intentionally cancels its fetch; fulfilling that
+      // cancelled request can fail in Playwright and must not mask other errors.
+      try {
+        await route.fulfill({ response });
+      } catch (error) {
+        if (
+          !/cancel|closed|disposed|invalid interception/iu.test(String(error))
+        )
+          throw error;
+      }
+    });
+    const dialog = page.getByRole("dialog", {
+      name: /Execution history.*#10421/u,
+    });
+    await opener.click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Execution history could not be loaded",
+    );
+    mode = "pass";
+    await dialog.getByRole("button", { name: "Reload", exact: true }).click();
+    await expect(dialog).toContainText("Request location");
+    await expect(dialog).not.toContainText("Unavailable workflow step");
+    await page.keyboard.press("Escape");
+    mode = "hold";
+    const before = requests;
+    await opener.click();
+    await expect.poll(() => releases.length).toBe(1);
+    await expect(dialog.locator('[aria-busy="true"]')).toBeVisible();
+    await page.keyboard.press("Escape");
+    await opener.click();
+    await expect.poll(() => releases.length).toBe(2);
+    releases[0]();
+    await expect(dialog.locator('[aria-busy="true"]')).toBeVisible();
+    releases[1]();
+    await expect(dialog).toContainText("Request location");
+    await expect(dialog.locator('[aria-busy="true"]')).toHaveCount(0);
+    expect(requests - before).toBe(2);
+  },
+);
+
+(role === "tenant_owner" ? test : test.skip)(
+  "mobile workflow controls keep usable touch targets",
+  async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "mobile-390");
+    await open(page, "automation");
+    expect(
+      await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches),
+    ).toBe(true);
+    await page.getByRole("tab", { name: "Flows", exact: true }).click();
+    const assertTargets = async (
+      selector: string,
+      minimumHeight: number,
+      minimumWidth = 0,
+    ) => {
+      const controls = page.locator(selector).filter({ visible: true });
+      await expect(controls.first()).toBeVisible();
+      expect(await controls.count()).toBeGreaterThan(0);
+      for (const control of await controls.all()) {
+        const bounds = await readyBoundingBox(control);
+        expect(
+          bounds?.height,
+          (await control.textContent()) ?? undefined,
+        ).toBeGreaterThanOrEqual(minimumHeight);
+        expect(bounds?.width).toBeGreaterThanOrEqual(minimumWidth);
+      }
+    };
+    await assertTargets(".top-locale-switcher .wx-button", 44);
+    await assertTargets(".bot-starter select", 48);
+    await assertTargets(".bot-automation .button.small", 48);
+    await page.getByRole("button", { name: "New flow", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Flow draft" }),
+    ).toBeVisible();
+    await assertTargets(".bot-automation .button.small", 48);
+    await assertTargets(".workflow-graph .react-flow__controls-button", 48, 44);
+    await page
+      .getByRole("button", { name: "Close editor", exact: true })
+      .click();
+    await page
+      .getByRole("tab", { name: "Numbers & handoff", exact: true })
+      .click();
+    await assertTargets(".bot-assignment-list .button.small", 48);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(390);
+  },
+);
+
+(role === "tenant_owner" ? test : test.skip)(
+  "mobile loading and delivery drawers expose state without clipping at large text",
+  async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name !== "mobile-390");
+    let releaseCatalog = () => {};
+    const catalogGate = new Promise<void>((resolve) => {
+      releaseCatalog = resolve;
+    });
+    await page.route("**/api/bot-flows/catalog?limit=25", async (route) => {
+      await catalogGate;
+      await route.continue();
+    });
+    await page.goto("/app?view=automation");
+    const loading = page.locator('.bot-loading[aria-busy="true"]');
+    await expect(
+      loading.getByRole("status", { name: "Loading workflows" }),
+    ).toHaveText("Loading workflows");
+    await expect(loading.getByRole("status")).not.toHaveAttribute("aria-busy");
+    await expect(loading.locator('[aria-hidden="true"]')).toHaveCount(3);
+    releaseCatalog();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Workflows" }),
+    ).toBeVisible();
+
+    await open(page, "deliveries");
+    await verifyDeliveryTimelineKeyboardScroll(page, testInfo, "en");
+    await expectAxeClean(page);
+  },
+);
+
+test("one-to-one bot configuration, simulation, handoff, and role boundaries stay usable", async ({
+  page,
+}, testInfo) => {
+  const clonedFlowVersions = new Map<number, string>();
+  const saveClonedVersion = async (expectedVersion: number) => {
+    const pending = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        /^\/api\/bot-flows\/[^/]+\/clone$/u.test(
+          new URL(response.url()).pathname,
+        ),
+    );
+    await page.getByRole("button", { name: "Save as new draft" }).click();
+    const response = await pending;
+    expect(response.ok()).toBe(true);
+    const created = (await response.json()) as { id: string; version: number };
+    expect(created.id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu,
+    );
+    expect(created.version).toBe(expectedVersion);
+    clonedFlowVersions.set(expectedVersion, created.id);
+  };
+  await page.route("**/api/bot-flows/ticket-events", async (route) => {
+    expect(route.request().method()).toBe("GET");
+    await route.fulfill({ json: { bindings: [], groups: [], members: [] } });
+  });
+  await open(page, "automation");
+  const canWrite = ["tenant_owner", "tenant_admin"].includes(role);
+
+  await expect(
+    page.getByRole("region", { name: "Workflow summary" }),
+  ).toContainText("active flows");
+  const flowsTab = page.getByRole("tab", { name: "Flows", exact: true });
+  const ticketWorkflowsTab = page.getByRole("tab", {
+    name: "Ticket workflows",
+    exact: true,
+  });
+  const conversationsTab = page.getByRole("tab", {
+    name: "Conversations",
+    exact: true,
+  });
+  const directEditor = page.locator(
+    "form.panel.bot-flow-editor:has(#bot-flow-editor-title)",
+  );
+  await flowsTab.focus();
+  await flowsTab.press("ArrowRight");
+  await expect(ticketWorkflowsTab).toBeFocused();
+  await expect(ticketWorkflowsTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#bot-panel-ticket-events")).toBeVisible();
+  await ticketWorkflowsTab.press("ArrowRight");
+  await expect(conversationsTab).toBeFocused();
+  await expect(conversationsTab).toHaveAttribute("aria-selected", "true");
+  await expect(
+    page.getByRole("heading", { name: "Direct conversations" }),
+  ).toBeVisible();
+  const humanConversation = page
+    .getByRole("article")
+    .filter({ hasText: /Support case.*#10421/u });
+  const unknownConversation = page
+    .getByRole("article")
+    .filter({ hasText: /Support case.*#10422/u });
+  await expect(humanConversation).toBeVisible();
+  await expect(unknownConversation).toContainText(
+    "The external action outcome is unknown",
+  );
+  await expect(unknownConversation).not.toContainText(
+    "The order system may have accepted the request, but its response was not received.",
+  );
+  const executionHistory = humanConversation.getByRole("button", {
+    name: "View execution history",
+  });
+  await executionHistory.click();
+  const executionDialog = page.getByRole("dialog", {
+    name: /Execution history.*#10421/u,
+  });
+  await expect(executionDialog).toContainText(
+    "Retained, read-only workflow evidence",
+  );
+  await expect(executionDialog).toContainText("Handoff requested");
+  await expect(executionDialog).toContainText("External action succeeded");
+  await expect(executionDialog).toContainText("External action failed");
+  await expect(executionDialog).toContainText(
+    "External action retry requested",
+  );
+  await expect(executionDialog).toContainText("Request location");
+  await expect(executionDialog).not.toContainText("zammad_ticket");
+  await page.keyboard.press("Escape");
+  await expect(executionDialog).toBeHidden();
+  await expect(executionHistory).toBeFocused();
+  if (role === "auditor") {
+    await expect(page.getByRole("button", { name: "Resume bot" })).toHaveCount(
+      0,
+    );
+    await expect(
+      page.getByRole("button", { name: "Retry external action" }),
+    ).toHaveCount(0);
+  } else {
+    await humanConversation.getByRole("button", { name: "Resume bot" }).click();
+    const resumeBotDialog = page.getByRole("dialog", {
+      name: "Resume bot automation?",
+    });
+    await expect(
+      resumeBotDialog.getByRole("heading", { name: "Resume bot automation?" }),
+    ).toBeVisible();
+    await expect(
+      resumeBotDialog.getByRole("button", { name: "Cancel" }),
+    ).toBeFocused();
+    await resumeBotDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(
+      humanConversation.getByRole("button", { name: "Resume bot" }),
+    ).toBeFocused();
+    await humanConversation
+      .getByRole("button", { name: "Close conversation" })
+      .click();
+    const closeConversationDialog = page.getByRole("dialog", {
+      name: "Close this conversation?",
+    });
+    await expect(
+      closeConversationDialog.getByRole("heading", {
+        name: "Close this conversation?",
+      }),
+    ).toBeVisible();
+    await closeConversationDialog
+      .getByRole("button", { name: "Cancel" })
+      .click();
+    await expect(
+      humanConversation.getByRole("button", { name: "Close conversation" }),
+    ).toBeFocused();
+    await unknownConversation
+      .getByRole("button", { name: "Retry external action" })
+      .click();
+    const retryActionDialog = page.getByRole("dialog", {
+      name: "Retry this uncertain external action?",
+    });
+    await expect(
+      retryActionDialog.getByRole("heading", {
+        name: "Retry this uncertain external action?",
+      }),
+    ).toBeVisible();
+    await expect(
+      retryActionDialog.getByRole("button", { name: "Cancel" }),
+    ).toBeFocused();
+    await retryActionDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(
+      unknownConversation.getByRole("button", {
+        name: "Retry external action",
+      }),
+    ).toBeFocused();
+    await unknownConversation
+      .getByRole("button", { name: "Hand off to person" })
+      .click();
+    const handoffDialog = page.getByRole("dialog", {
+      name: "Hand this conversation to a person?",
+    });
+    await expect(
+      handoffDialog.getByRole("heading", {
+        name: "Hand this conversation to a person?",
+      }),
+    ).toBeVisible();
+    await expect(
+      handoffDialog.getByRole("button", { name: "Cancel" }),
+    ).toBeFocused();
+    await handoffDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(
+      unknownConversation.getByRole("button", { name: "Hand off to person" }),
+    ).toBeFocused();
+  }
+  await conversationsTab.press("ArrowLeft");
+  await expect(ticketWorkflowsTab).toBeFocused();
+  await expect(ticketWorkflowsTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#bot-panel-ticket-events")).toBeVisible();
+  await ticketWorkflowsTab.press("ArrowLeft");
+  await expect(flowsTab).toBeFocused();
+  await expect(flowsTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#bot-panel-ticket-events")).toBeHidden();
+  await expect(
+    page.getByRole("heading", { name: /Customer care · version 1/u }),
+  ).toBeVisible();
+  await expect(page.getByText("Linked-device connection")).toBeVisible();
+  if (canWrite) {
+    if (testInfo.project.name === "desktop") {
+      const mediaAssetId = "64700000-0000-4000-8000-000000000099";
+      let mediaReady = false;
+      expectNetworkFailure(page, /\/api\/bot-flows\/media-assets/u);
+      await page.route("**/api/bot-flows/media-assets*", async (route) => {
+        if (route.request().method() === "GET") {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify(
+              mediaReady
+                ? [
+                    {
+                      id: mediaAssetId,
+                      filename: "operator-proof.png",
+                      mime_type: "image/png",
+                      byte_size: 8,
+                      state: "READY",
+                    },
+                  ]
+                : [],
+            ),
+          });
+          return;
+        }
+        if (route.request().headers()["content-type"] !== "image/png") {
+          await route.fulfill({
+            status: 422,
+            contentType: "application/json",
+            body: JSON.stringify({
+              error:
+                "Choose a supported image, document, audio file, or MP4 video.",
+            }),
+          });
+          return;
+        }
+        expect(route.request().headers()["x-content-sha256"]).toMatch(
+          /^[0-9a-f]{64}$/u,
+        );
+        mediaReady = true;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ id: mediaAssetId, state: "READY" }),
+        });
+      });
+      await page.getByRole("button", { name: "Clone as draft" }).click();
+      await expect(
+        page.getByLabel("Show one execution on the canvas"),
+      ).toHaveValue("85000000-0000-4000-8000-000000000001");
+      await expect(
+        page
+          .locator(".workflow-node-overlay")
+          .filter({ hasText: "Hand off to a person" }),
+      ).toHaveText("Hand off to a person");
+      await page
+        .getByRole("combobox", { name: "New step type", exact: true })
+        .selectOption("send_media");
+      await page.getByRole("button", { name: "Add step" }).click();
+      const mediaNode = directEditor
+        .locator(".bot-node-card")
+        .filter({ hasText: "Send media" })
+        .last();
+      const mediaNodeId = (await mediaNode.getAttribute("id"))?.replace(
+        /^bot-node-/u,
+        "",
+      );
+      expect(mediaNodeId).toBeTruthy();
+      const locationNode = directEditor.locator(
+        '.bot-node-card:has(select[id$="-type"] option[value="request_location"]:checked)',
+      );
+      await expect(locationNode).toHaveCount(1);
+      await locationNode.getByLabel("Next step").selectOption(mediaNodeId!);
+      await expect(mediaNode.getByLabel("Saved media")).toHaveValue("");
+      await mediaNode.getByLabel("Add a file").setInputFiles({
+        name: "blocked.exe",
+        mimeType: "application/x-msdownload",
+        buffer: Buffer.from("blocked"),
+      });
+      await expect(mediaNode.getByRole("alert")).toHaveText(
+        "Check the information and try again.",
+      );
+      await mediaNode.getByLabel("Add a file").setInputFiles({
+        name: "operator-proof.png",
+        mimeType: "image/png",
+        buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      });
+      await expect(mediaNode.getByLabel("Saved media")).toHaveValue(
+        mediaAssetId,
+      );
+      await mediaNode
+        .getByLabel("Caption (optional)")
+        .fill("Shipment {{message.text}}");
+      await saveClonedVersion(2);
+      await page
+        .getByRole("button", { name: /Customer care.*Version 2/u })
+        .click();
+      await expect(
+        page.getByRole("heading", { name: "Version comparison" }),
+      ).toBeVisible();
+      await expect(page.getByLabel("Compare with")).toHaveValue(
+        "82000000-0000-4000-8000-000000000001",
+      );
+      await expect(
+        page.getByText("1 added · 0 removed · 1 changed", { exact: true }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Review activation" }).click();
+      await expect(
+        page.getByRole("heading", { name: "Activate version 2?" }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Activate version" }).click();
+      await expect(page.locator('.bot-feedback[role="status"]')).toContainText(
+        "version is active",
+      );
+      await page
+        .getByRole("button", { name: /Customer care.*Version 1/u })
+        .click();
+      await page.getByRole("button", { name: "Restore as draft" }).click();
+      await saveClonedVersion(3);
+      await page
+        .getByRole("button", { name: /Customer care.*Version 3/u })
+        .click();
+      await page.getByRole("button", { name: "Review activation" }).click();
+      await page.getByRole("button", { name: "Activate version" }).click();
+      await expect(page.locator('.bot-feedback[role="status"]')).toContainText(
+        "version is active",
+      );
+    }
+    const newFlowButton = page.getByRole("button", { name: "New flow" });
+    await newFlowButton.click();
+    await expect(
+      page.getByRole("heading", { name: "Flow draft" }),
+    ).toBeFocused();
+    await expect(page.getByLabel("Flow definition")).toHaveCount(0);
+    const workflowCanvas = page.getByRole("region", {
+      name: "Interactive workflow graph",
+    });
+    await expect(workflowCanvas).toBeVisible();
+    await expect(workflowCanvas.getByLabel("Workflow minimap")).toBeVisible();
+    const firstCanvasNode = workflowCanvas
+      .getByRole("button", { name: /^Edit .+ node$/u })
+      .first();
+    const secondCanvasNode = workflowCanvas
+      .getByRole("button", { name: /^Edit .+ node$/u })
+      .nth(1);
+    await pressWhenReady(firstCanvasNode, "Enter");
+    await expect(firstCanvasNode).toHaveClass(/selected/u);
+    await page.keyboard.down("ControlOrMeta");
+    await pressWhenReady(secondCanvasNode, "Enter");
+    await page.keyboard.up("ControlOrMeta");
+    await expect(firstCanvasNode).toHaveClass(/selected/u);
+    await expect(secondCanvasNode).toHaveClass(/selected/u);
+    // Focusing a step outside the phone viewport pans it into view, so measure after focus.
+    const firstPosition = await readyBoundingBox(firstCanvasNode);
+    const secondPosition = await readyBoundingBox(secondCanvasNode);
+    await secondCanvasNode.press("ArrowRight");
+    const movedPosition = await readyBoundingBox(firstCanvasNode);
+    const secondMovedPosition = await readyBoundingBox(secondCanvasNode);
+    expect(movedPosition?.x).toBeGreaterThan(firstPosition?.x ?? 0);
+    expect(secondMovedPosition?.x).toBeGreaterThan(secondPosition?.x ?? 0);
+    const movedTransforms = await Promise.all(
+      [firstCanvasNode, secondCanvasNode].map((node) =>
+        node.evaluate((element) => (element as HTMLElement).style.transform),
+      ),
+    );
+    await page.getByLabel("Flow name").fill("Recovered operator draft");
+    await expect(
+      page.getByText("Recovery copy saved on this device", { exact: true }),
+    ).toBeVisible();
+    await page.reload();
+    await waitForTenantView(page, "automation");
+    await page.getByRole("button", { name: "New flow" }).click();
+    await expect(
+      page.getByText(
+        "Unsaved workflow changes were recovered on this device.",
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(page.getByLabel("Flow name")).toHaveValue(
+      "Recovered operator draft",
+    );
+    await expect(
+      page.getByRole("combobox", { name: /^Handoff destination(?: |$)/u }),
+    ).toHaveValue("CLIENT_PRIMARY");
+    const recoveredCanvasNodes = page
+      .getByRole("region", { name: "Interactive workflow graph" })
+      .getByRole("button", { name: /^Edit .+ node$/u });
+    await expect(recoveredCanvasNodes).toHaveCount(3);
+    expect(
+      await Promise.all(
+        [recoveredCanvasNodes.nth(0), recoveredCanvasNodes.nth(1)].map((node) =>
+          node.evaluate((element) => (element as HTMLElement).style.transform),
+        ),
+      ),
+    ).toEqual(movedTransforms);
+    const nodeTypes = await page
+      .getByRole("combobox", { name: "New step type", exact: true })
+      .locator("option")
+      .evaluateAll((options) =>
+        options.map((option) => (option as HTMLOptionElement).value),
+      );
+    expect(nodeTypes).toEqual([
+      "send_text",
+      "send_media",
+      "choice",
+      "request_location",
+      "send_location",
+      "send_template",
+      "action",
+      "handoff",
+      "end",
+    ]);
+    await page
+      .getByRole("combobox", { name: /^Handoff destination(?: |$)/u })
+      .selectOption("FIXED");
+    const fixedSupportTeam = page.locator('select[id$="-group"]');
+    await expect(fixedSupportTeam).toHaveValue("2");
+    await expect(fixedSupportTeam.locator("option:checked")).toHaveText(
+      "Riyadh Operations",
+    );
+    await page
+      .getByRole("combobox", { name: /^Handoff destination(?: |$)/u })
+      .selectOption("CLIENT_ESCALATION");
+    await expect(fixedSupportTeam).toHaveCount(0);
+    await page
+      .getByRole("combobox", { name: /^Handoff destination(?: |$)/u })
+      .selectOption("CLIENT_PRIMARY");
+    await page
+      .getByRole("combobox", { name: /^Editing direction(?: |$)/u })
+      .selectOption("rtl");
+    await page.getByLabel("Flow name").fill("دعم العملاء");
+    await page.getByLabel("Question").fill("كيف يمكننا مساعدتك؟");
+    await expect(directEditor.locator(".bot-editor-layout")).toHaveAttribute(
+      "dir",
+      "rtl",
+    );
+    await page.getByRole("button", { name: "Add step" }).click();
+    await expect(directEditor.locator(".bot-node-card")).toHaveCount(4);
+    await expect(page.getByText("Draft needs attention.")).toBeVisible();
+    await page.getByRole("button", { name: "Close editor" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Discard draft changes?" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Keep editing" }),
+    ).toBeFocused();
+    await page.getByRole("button", { name: "Discard changes" }).click();
+    await expect(newFlowButton).toBeFocused();
+  }
+  await page.getByLabel("Example values").fill("{");
+  await page.getByRole("button", { name: "Start simulation" }).click();
+  await expect(page.getByLabel("Example values")).toHaveAttribute(
+    "aria-invalid",
+    "true",
+  );
+  await expect(
+    page.getByText(
+      "Check the example values. Keep the format of the starting example: each name and value in quotes, separated by commas.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await page.getByLabel("Example values").fill("{}");
+  await page.getByRole("button", { name: "Start simulation" }).click();
+  await page.getByRole("button", { name: "Share my location" }).click();
+  await page
+    .getByRole("button", { name: "Share example Riyadh location" })
+    .click();
+  await expect(page.locator(".bot-transcript")).toContainText(
+    "A person will join shortly.",
+  );
+
+  if (canWrite) {
+    await page
+      .getByRole("combobox", { name: "Starter", exact: true })
+      .selectOption("lookup");
+    await page.getByRole("button", { name: "New flow" }).click();
+    await expect(
+      page.getByRole("combobox", { name: /^Handoff destination(?: |$)/u }),
+    ).toHaveValue("CLIENT_ESCALATION");
+    await page.getByRole("button", { name: "Save as new draft" }).click();
+    await page
+      .getByRole("button", { name: /Order lookup/u })
+      .last()
+      .click();
+    await expect(page.getByLabel("Example values")).toHaveValue(
+      '{"message.text":"ORD-42","action.status":"shipped"}',
+    );
+    await page.getByRole("button", { name: "Start simulation" }).click();
+    await page.getByRole("button", { name: "Simulate failure" }).click();
+    await expect(page.locator(".bot-transcript")).toContainText(
+      "We could not retrieve the order. A person will help.",
+    );
+  }
+
+  await page.getByRole("tab", { name: "Numbers & handoff" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Assigned numbers" }),
+  ).toBeVisible();
+  await expect(page.getByText("Support team: Riyadh Operations")).toBeVisible();
+
+  await navigateFromSidebar(page, "Plugins", testInfo.project.name);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Plugins" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Plugin catalog" }),
+  ).toBeVisible();
+  await expect(page.getByText("Create Notion case")).toBeVisible();
+
+  await navigateFromSidebar(page, "Client routing", testInfo.project.name);
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Client routing" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Configuration sources" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Notion client directory", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Last complete pull", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Version 8", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Copy webhook endpoint" }),
+  ).toHaveCount(canWrite ? 1 : 0);
+  await expect(page.getByText("Acme Logistics", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Client routing table" }),
+  ).toBeVisible();
+  await page
+    .getByLabel("Search clients and match values")
+    .fill("missing-client");
+  await expect(page.getByText("No matching clients")).toBeVisible();
+  await page.getByLabel("Search clients and match values").fill("");
+  await page.getByLabel("Email").fill("operator@acme.example");
+  await page
+    .getByRole("combobox", { name: "Initial queue", exact: true })
+    .selectOption("2");
+  await page.getByRole("button", { name: "Test route" }).click();
+  await expect(page.locator(".routing-result")).toContainText(
+    "Matched Acme Logistics",
+  );
+  if (canWrite && testInfo.project.name === "desktop") {
+    await page.getByRole("button", { name: "New draft" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Create routing draft" }),
+    ).toBeFocused();
+    await expect(
+      page.getByRole("group", { name: "Configuration sources" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("group", { name: "Clients and ownership" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("combobox", { name: "Connector", exact: true }).first(),
+    ).toHaveValue("MANUAL");
+    await page.getByRole("button", { name: "Add source" }).click();
+    const connector = page
+      .getByRole("combobox", { name: "Connector", exact: true })
+      .last();
+    const sourceCard = connector.locator("xpath=ancestor::article");
+    expect(
+      await connector
+        .locator("option")
+        .evaluateAll((options) =>
+          options.map((option) => (option as HTMLOptionElement).value),
+        ),
+    ).toEqual(["MANUAL", "NOTION", "ZOHO", "HTTP_JSON"]);
+    await connector.selectOption("NOTION");
+    await expect(
+      sourceCard.getByLabel("Notion data source query URL"),
+    ).toBeVisible();
+    await expect(
+      sourceCard.getByLabel("Connected Notion workspace"),
+    ).not.toHaveValue("");
+    await sourceCard.getByLabel("Sync mode").selectOption("HYBRID");
+    await expect(
+      sourceCard.getByLabel("Refresh interval (minutes)"),
+    ).toHaveValue("60");
+    await connector.selectOption("ZOHO");
+    await expect(sourceCard.getByLabel("Zoho CRM v8 module URL")).toBeVisible();
+    await expect(sourceCard.getByLabel("Connected data service")).toHaveValue(
+      "",
+    );
+    await connector.selectOption("HTTP_JSON");
+    await expect(sourceCard.getByLabel("HTTPS endpoint")).toBeVisible();
+    await connector.selectOption("MANUAL");
+    await page.getByRole("button", { name: "Remove source" }).last().click();
+    const clientCard = page
+      .getByRole("group", { name: "Clients and ownership" })
+      .getByLabel("Client ID")
+      .first()
+      .locator("xpath=ancestor::article");
+    await expect(clientCard.getByLabel("Client name")).toHaveValue(
+      "Acme Logistics",
+    );
+    await expect(clientCard.getByLabel("Support team")).not.toHaveValue("");
+    await expect(clientCard.getByLabel("Escalation group")).not.toHaveValue("");
+    expect(
+      await clientCard
+        .getByLabel("Type")
+        .first()
+        .locator("option")
+        .evaluateAll((options) =>
+          options.map((option) => (option as HTMLOptionElement).value),
+        ),
+    ).toEqual(["DOMAIN", "EMAIL", "CLIENT_IDENTIFIER", "WHATSAPP_GROUP"]);
+    await clientCard.getByRole("button", { name: "Add match value" }).click();
+    const matcher = clientCard.locator(".routing-matcher-row").last();
+    await matcher.getByLabel("Type").selectOption("WHATSAPP_GROUP");
+    await expect(matcher.getByLabel("Connection")).toBeVisible();
+    expect(
+      await matcher.getByLabel("Connection").locator("option").count(),
+    ).toBeGreaterThan(1);
+    await matcher.getByRole("button", { name: "Remove match" }).click();
+    await expect(page.getByText("Advanced: edit as text")).toBeVisible();
+    await page.getByText("Advanced: edit as text").click();
+    await expect(page.getByLabel("Routing settings as text")).toBeVisible();
+    // Use the existing request interceptor to read the actual server body;
+    // the browser Response.body reader can remain pending after a successful save.
+    let createdRouting: { id: string; version: number } | undefined;
+    await page.route("**/api/client-routing", async (route) => {
+      const response = await route.fetch();
+      if (route.request().method() === "POST" && response.status() === 201)
+        createdRouting = await response.json();
+      await route.fulfill({ response });
+    });
+    const createdRoutingResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname === "/api/client-routing" &&
+        response.request().method() === "POST" &&
+        response.status() === 201,
+    );
+    await page.getByRole("button", { name: "Create draft" }).click();
+    await createdRoutingResponse;
+    expect(createdRouting).toBeDefined();
+    if (!createdRouting)
+      throw new Error("The created routing draft identity is missing");
+    await expect(
+      page.getByText("Routing draft created. Review it, then activate it."),
+    ).toBeVisible();
+    await page
+      .getByRole("button", {
+        name: new RegExp(`^Version ${createdRouting.version} Created `, "u"),
+      })
+      .click();
+    await page.getByRole("button", { name: "Review activation" }).click();
+    const activateRoutingDialog = page.getByRole("dialog", {
+      name: `Activate routing version ${createdRouting.version}?`,
+    });
+    await expect(
+      activateRoutingDialog.getByRole("heading", {
+        name: `Activate routing version ${createdRouting.version}?`,
+      }),
+    ).toBeVisible();
+    await expect(
+      activateRoutingDialog.getByRole("button", { name: "Cancel" }),
+    ).toBeFocused();
+    await activateRoutingDialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(
+      page.getByRole("button", { name: "Review activation" }),
+    ).toBeFocused();
+    await page.getByRole("button", { name: "Review activation" }).click();
+    const activatedRoutingResponse = page.waitForResponse(
+      (response) =>
+        new URL(response.url()).pathname ===
+          `/api/client-routing/${createdRouting!.id}/activate` &&
+        response.request().method() === "POST" &&
+        response.ok(),
+    );
+    await activateRoutingDialog
+      .getByRole("button", { name: "Activate routing" })
+      .click();
+    await activatedRoutingResponse;
+    await expect(
+      page.getByText(
+        "Routing version activated in WasalX. Check the ticket routing sync status below.",
+      ),
+    ).toBeVisible();
+  }
+  await navigateFromSidebar(page, "Plugins", testInfo.project.name);
+
+  if (canWrite) {
+    await expect(
+      page.getByRole("button", { name: "New plugin action" }),
+    ).toBeVisible();
+    if (testInfo.project.name === "desktop") {
+      await page.getByRole("button", { name: "Configure action" }).click();
+      const actionDialog = page.getByRole("dialog", {
+        name: "Configure action",
+      });
+      await expect(
+        actionDialog.getByRole("heading", { name: "Configure action" }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(
+        page.getByRole("heading", { name: "Configure action" }),
+      ).toHaveCount(0);
+      await page.getByRole("button", { name: "Configure action" }).click();
+      await expect(actionDialog.getByLabel("Fixed HTTPS endpoint")).toHaveValue(
+        "https://api.notion.com/v1/pages",
+      );
+      await expect(
+        actionDialog.getByLabel("Request timeout (milliseconds)"),
+      ).toHaveValue("5000");
+      await expect(
+        actionDialog.getByLabel("Maximum response size (bytes)"),
+      ).toHaveValue("262144");
+      const actionForm = actionDialog.locator(".bot-action-form");
+      await actionForm
+        .getByLabel("Connected account")
+        .selectOption({ label: "Northstar workspace" });
+      await expect(
+        actionForm.getByLabel("Credential", { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        actionForm.getByText(
+          "Uses the same secure connection for routing and workflow actions. No credential is copied.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await actionDialog.getByRole("button", { name: "Cancel" }).click();
+      const discardActionChanges = actionDialog.getByRole("alertdialog", {
+        name: "Discard unsaved changes?",
+      });
+      await expect(discardActionChanges).toBeVisible();
+      await expect(
+        discardActionChanges.getByRole("button", { name: "Keep editing" }),
+      ).toBeFocused();
+      await discardActionChanges
+        .getByRole("button", { name: "Discard changes" })
+        .click();
+      await expect(
+        page.getByRole("heading", { name: "Configure action" }),
+      ).toHaveCount(0);
+      await navigateFromSidebar(page, "Workflows", testInfo.project.name);
+      await page.getByRole("tab", { name: "Numbers & handoff" }).click();
+      await expect(page.locator("#bot-assignment-zammad")).toHaveValue("2");
+      await expect(
+        page.locator("#bot-assignment-zammad option:checked"),
+      ).toHaveText("Riyadh Operations");
+      await page.getByRole("button", { name: "Pause" }).click();
+      const pauseDialog = page.getByRole("dialog", { name: /^Pause ·/u });
+      await expect(
+        pauseDialog.getByRole("heading", { name: /^Pause ·/u }),
+      ).toBeVisible();
+      await expect(
+        pauseDialog.getByRole("button", { name: "Cancel" }),
+      ).toBeFocused();
+      await pauseDialog.getByRole("button", { name: "Pause" }).click();
+      await expect(
+        page
+          .getByRole("status")
+          .filter({ hasText: "Direct bot intake is paused for this number." }),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Resume" }).click();
+      const resumeDialog = page.getByRole("dialog", { name: /^Resume ·/u });
+      await expect(
+        resumeDialog.getByRole("heading", { name: /^Resume ·/u }),
+      ).toBeVisible();
+      await expect(
+        resumeDialog.getByRole("button", { name: "Cancel" }),
+      ).toBeFocused();
+      await resumeDialog.getByRole("button", { name: "Resume" }).click();
+      await expect(
+        page
+          .getByRole("status")
+          .filter({ hasText: "Direct bot intake is active for this number." }),
+      ).toBeVisible();
+      await page.reload();
+      await open(page, "audit");
+      const auditResponse = await page.request.get("/api/audit");
+      expect(auditResponse.ok()).toBe(true);
+      const auditRows = (await auditResponse.json()) as Array<{
+        id: string;
+        action: string;
+        target: string;
+        detail: string;
+      }>;
+      // Other flow families can legitimately share these summaries. Keep exact
+      // event identity/uniqueness checks and verify every matching rendered row.
+      for (const expected of [
+        {
+          action: "bot_flow.cloned",
+          target: clonedFlowVersions.get(2),
+          detail: "Cloned bot flow version 1 into immutable version 2",
+        },
+        {
+          action: "bot_flow.cloned",
+          target: clonedFlowVersions.get(3),
+          detail: "Cloned bot flow version 1 into immutable version 3",
+        },
+        {
+          action: "bot_flow.activated",
+          target: clonedFlowVersions.get(3),
+          detail: "Activated bot flow version 3; retired version 2",
+        },
+      ]) {
+        expect(expected.target).toBeDefined();
+        const ownEvents = auditRows.filter(
+          (row) =>
+            row.action === expected.action && row.target === expected.target,
+        );
+        expect(ownEvents).toHaveLength(1);
+        expect(ownEvents[0].detail).toBe(expected.detail);
+        const matchingRows = auditRows.filter(
+          (row) => row.detail === expected.detail,
+        );
+        expect(new Set(matchingRows.map((row) => row.id)).size).toBe(
+          matchingRows.length,
+        );
+        const rendered = page.getByText(expected.detail, { exact: true });
+        await expect(rendered).toHaveCount(matchingRows.length);
+        for (const row of await rendered.all()) await expect(row).toBeVisible();
+      }
+    }
+  } else {
+    await expect(page.getByText("Read only", { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "New plugin action" }),
+    ).toHaveCount(0);
+  }
+
+  const geometry = await page.evaluate(() => ({
+    viewport: window.innerWidth,
+    root: document.documentElement.scrollWidth,
+  }));
+  expect(geometry.root).toBeLessThanOrEqual(geometry.viewport);
+  await expectAxeClean(page);
+});
+
+(role === "tenant_owner" ? test : test.skip)(
+  "ticket event workflows edit publish and bind with pinned versions",
+  async ({ page }, testInfo) => {
+    test.skip(!["desktop", "mobile-390"].includes(testInfo.project.name));
+    await ticketEventWorkflowJourney(page, testInfo, "en");
+  },
+);
+
+(role === "tenant_owner" ? test : test.skip)(
+  "keep-open bot policy preserves legacy and immutable draft settings",
+  async ({ page }, testInfo) => {
+    test.skip(!["desktop", "mobile-390"].includes(testInfo.project.name));
+    await keepOpenPolicyJourney(page, testInfo, "en");
+  },
+);
+
+registerWorkflowOutputJourneys("en", role, open, expectPathFailure);
+registerSliceFourJourneys("en", role, open, expectPathFailure);
+registerSliceFourRegressionJourneys("en", role, open);
+registerSliceFourTabletJourneys("en", role, open, expectPathFailure);

@@ -859,7 +859,7 @@ jobs:
           # Playwright assigns whole test groups using these relative shard sizes.
           - roles: tenant_owner
             shard: 1
-            shard_weights: &owner-shard-weights '25:25:50'
+            shard_weights: &owner-shard-weights '44:42:14'
             timeout_minutes: &owner-shard-timeout 11
           - roles: tenant_owner
             shard: 2
