@@ -99,10 +99,11 @@ The selector runs at the checkout root so its Git pathspecs cover the same files
 | Zammad compatibility | `database-upgrade` | 3 | Rehearses the database upgrade and pre-upgrade restore with the previous published image, after the source checks. |
 | [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal twice, fails if the client output differs, and tests its HTTP rendering, `/app` JS bundle budget and security headers on each main push. |
 | Main fast guard | `typecheck` | 2 | Builds the services and runs the TypeScript checks on each main push. |
-| [PR hygiene](.github/workflows/pr-hygiene.yml) | `hygiene` | 1 | Calls the pinned shared PR hygiene workflow to report preset label drift on PRs and mark merge conflicts on main pushes and hourly schedules. |
-| [Sync preset labels](.github/workflows/label-sync.yml) | `sync` | 3 | Calls the pinned shared label sync workflow daily and on dispatch to keep preset labels current without deleting existing repository labels. |
-| [Reconcile PR lanes](.github/workflows/lane-writer.yml) | `reconcile` | 1 | Calls the pinned shared lane writer workflow to reconcile PR lane labels, run migration steps, and manage serialized lane state. |
-| [Promote waiting drafts](.github/workflows/promote.yml) | `promote` | 1 | Calls the pinned shared draft promotion workflow on PR closure, draft conversion, and every 15 minutes to advance waiting drafts when lane slots open. |
+| [PR hygiene report](.github/workflows/pr-hygiene-report.yml) | `report` | 1 | Calls the pinned shared read-only PR hygiene report workflow on pull requests to report preset label drift without write permissions. |
+| [PR hygiene](.github/workflows/pr-hygiene.yml) | `hygiene` | 1 | Calls the pinned shared PR hygiene workflow on main pushes and hourly schedules to mark merge conflicts. |
+| [Sync preset labels](.github/workflows/label-sync.yml) | `sync` | 3 | Calls the pinned shared label sync workflow daily and on dispatch to keep preset labels current from the shared catalog without deleting existing repository labels. |
+| [Reconcile PR lanes](.github/workflows/lane-writer.yml) | `reconcile` | 1 | Calls the pinned shared lane writer workflow on main pushes, hourly schedules, and manual dispatches to reconcile PR lane labels, run migration steps, and manage serialized lane state. |
+| [Promote waiting drafts](.github/workflows/promote.yml) | `promote` | 1 | Calls the pinned shared draft promotion workflow on PR closure, draft conversion, and every 15 minutes to advance waiting drafts when lane slots open without dispatching PR branch CI. |
 
 ### Revert-first red main runbook
 

@@ -9,6 +9,7 @@
     "lane:security"
   ],
   "lane_cap": 3,
+  "dispatch_pr_workflow": false,
   "affected_graph": "scripts/ci-selection.mjs",
   "slow_by_nature": [],
   "lane_paths": {
@@ -27,7 +28,6 @@
       ".github/ci-settings.json",
       ".github/ci-timings.json",
       ".github/lane-state.json",
-      ".github/labels.json",
       ".github/dependabot.yml",
       ".pre-commit-config.yaml",
       "scripts/ci-*",
@@ -56,14 +56,8 @@
       "vite.config.ts",
       "*.css"
     ],
-    "lane:docs": [
-      "*.md",
-      "docs/*",
-      ".github/*.md"
-    ],
-    "lane:backend": [
-      "*"
-    ]
+    "lane:docs": ["*.md", "docs/*", ".github/*.md"],
+    "lane:backend": ["*"]
   },
   "pr_workflow": "ci.yml",
   "preview_host": null

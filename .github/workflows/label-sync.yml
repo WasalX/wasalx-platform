@@ -2,7 +2,7 @@ name: Sync preset labels
 
 on:
   schedule:
-    - cron: '23 2 * * *'
+    - cron: "23 2 * * *"
   workflow_dispatch:
 
 permissions:
@@ -13,4 +13,4 @@ jobs:
     permissions:
       contents: read
       issues: write
-    uses: OpsTechs3-Platform/ci-workflows/.github/workflows/label-sync.yml@5631ba692b8878b34f0a1f9543453da8b26a4af9
+    uses: OpsTechs3-Platform/ci-workflows/.github/workflows/label-sync.yml@0c415b795f020aa7d1a088e6be3324c66766b3fb

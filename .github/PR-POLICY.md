@@ -2,26 +2,29 @@
 
 `WasalX/wasalx-platform` calls the shared reusable PR and lane policy workflows
 from `OpsTechs3-Platform/ci-workflows` pinned at commit
-`5631ba692b8878b34f0a1f9543453da8b26a4af9`, using the repository token on
-GitHub-hosted runners.
+`0c415b795f020aa7d1a088e6be3324c66766b3fb`, using the repository token on
+GitHub-hosted runners and zero `pull_request_target` triggers.
 
 1. [Sync preset labels](workflows/label-sync.yml) runs daily and on manual
-   dispatch with `issues: write`. It creates and updates preset labels and
-   reports extra repository labels without deleting them.
-2. [PR hygiene](workflows/pr-hygiene.yml) runs on `pull_request_target` using
-   trusted default-branch settings and `.gitattributes` generated-file rules.
-   It reads changed paths and reports missing, stale, and unknown labels without
-   editing the PR. Every matching lane counts, including both sides of a rename,
-   with `*` supplying the fallback.
+   dispatch with `issues: write`. It reads the preset label catalog directly
+   from `OpsTechs3-Platform/ci-workflows`, creates and updates preset labels,
+   and reports extra repository labels without deleting them.
+2. [PR hygiene report](workflows/pr-hygiene-report.yml) runs on `pull_request`
+   with strictly read-only permissions (`contents: read`,
+   `pull-requests: read`), using trusted default-branch settings and
+   `.gitattributes` generated-file rules. It reads changed paths and reports
+   missing, stale, and unknown labels without editing the PR. Every matching
+   lane counts, including both sides of a rename, with `*` supplying the
+   fallback.
 3. On pushes to `main` and hourly, [PR hygiene](workflows/pr-hygiene.yml) runs
    the conflict scan with `pull-requests: write`. It adds `needs-rebase` on
    confirmed conflicts, removes it on confirmed clean merges, and leaves unknown
    states alone. Open drafts are included. Only authors declare `preview`,
    `context-increase`, and `ci-budget-increase`.
 
-The repository [label catalog](labels.json) documents the preset labels alongside
-the existing WasalX labels preserved by sync. Active lanes and path globs live in
-[CI settings](ci-settings.json), and rollout binding lives in
+Active lanes and path globs live in [CI settings](ci-settings.json), with
+`"dispatch_pr_workflow": false` so CI runs natively on `pull_request` and the
+lane writer never dispatches `ci.yml` on PR branches. Rollout binding lives in
 [lane state](lane-state.json).
 
 ## Rollout
@@ -46,9 +49,9 @@ the existing WasalX labels preserved by sync. Active lanes and path globs live i
 ## Events and permissions
 
 - [Reconcile PR lanes](workflows/lane-writer.yml) uses default-branch code,
-  settings, and generated-file attributes on `pull_request_target`, `push` to
-  `main`, hourly schedules, and manual migration dispatches. It never checks out
-  untrusted PR code.
+  settings, and generated-file attributes on `push` to `main`, hourly schedules,
+  and manual migration dispatches. It never uses `pull_request_target` and never
+  checks out untrusted PR code.
 - [Promote waiting drafts](workflows/promote.yml) runs on `pull_request`
   (`closed`, `converted_to_draft`) and every 15 minutes. A read-only job bundles
   trusted default-branch policy before the writer job advances waiting drafts.
@@ -57,4 +60,4 @@ the existing WasalX labels preserved by sync. Active lanes and path globs live i
   independent of `ci.yml`, `privacy.yml`, and `verdict-rerun.yml`.
 - Each ready PR counts in every lane it touches up to `lane_cap` (default `3`).
   Excess ready PRs are parked as drafts with `lane-full` and promoted when a
-  slot opens.
+  slot opens without dispatching `ci.yml` on PR branches.
