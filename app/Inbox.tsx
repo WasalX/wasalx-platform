@@ -513,6 +513,8 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
   const inlineListError = Boolean(error && !unknown && !rows.length && !selectedNumber);
   const conversationLoading = opening || (loading && Boolean(selectedNumber) && !detail) || Boolean(active && selectedId && !detail && settledDetailId !== selectedId);
   const newTicketAccessNote = denied ? t("tenant.inbox.newTicketAccessRequired") : undefined;
+  // The reason the assignment fields are disabled sits above them and describes each one (WCAG 3.3.2, 1.3.1).
+  const readOnlyNote = detail && (!canWrite || !detail.can_update) ? "inbox-read-only-note" : undefined;
   return <section className={styles.workspace} data-unsaved={dirty || Boolean(unknown) || Boolean(pendingCreate) || undefined} aria-label={t("inbox.title")}>
     {(error || unknown) && !inlineListError ? <div className={styles.feedback} role="alert"><p>{error || t("inbox.unknown")}</p>{unknown ?
       <><button className="wx-button wx-button-secondary" disabled={busy} onClick={() => void reconcile()}>{t("inbox.checkSubmission")}</button>
@@ -555,19 +557,23 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
             <div><h2 ref={heading} tabIndex={-1}><bdi dir="auto">{detail.title}</bdi></h2><p><bdi>#{detail.number}</bdi> · {t(`inbox.channel.${detail.channel}`)} · <bdi dir="auto">{detail.customer}</bdi></p></div>
             <span className="badge">{t(detail.closed ? "inbox.closed" : "inbox.open")}</span>
           </header>
+          {readOnlyNote ? <div className={styles.readOnly}>
+            <p id={readOnlyNote}>{t("inbox.readOnly", { owner: t("tenant.role.tenant_owner"), admin: t("tenant.role.tenant_admin"), access: t("teamsAdmin.change"), team: t("tenant.navigation.team") })}</p>
+            {onOpenTeamAccess ? <button type="button" className="wx-button wx-button-secondary" onClick={onOpenTeamAccess}>{t("tenant.actions.openTeamAccess")}</button> : null}
+          </div> : null}
           {detail.recipient_delivery && detail.recipient_delivery.state !== "CLEAR" ? <p className={styles.recipientNotice} data-recipient-delivery={detail.recipient_delivery.state}>
             {t(detail.recipient_delivery.state === "UNCONFIRMED" ? "inbox.email.recipientUnconfirmed" : detail.recipient_delivery.reason === "INVALID_ADDRESS" ? "inbox.email.invalidAddress" : "inbox.email.recipientFailure")}
           </p> : null}
           <form className={styles.assignment} onSubmit={saveAssignment}>
             <TicketTeamPicker id="inbox-team" teams={detail.teams.some(team => team.id === detail.team_id) ? detail.teams : [{ id: detail.team_id, name: detail.team }, ...detail.teams]}
-              value={targetTeam} disabled={!canWrite || !detail.can_update || busy || Boolean(unknown) || denied} change={value => editAssignment("team", value)} />
-            <label htmlFor="inbox-owner">{t("inbox.owner")}<select id="inbox-owner" disabled={!canWrite || !detail.can_update || busy || Boolean(unknown)}
+              value={targetTeam} disabled={!canWrite || !detail.can_update || busy || Boolean(unknown) || denied} describedBy={readOnlyNote} change={value => editAssignment("team", value)} />
+            <label htmlFor="inbox-owner">{t("inbox.owner")}<select id="inbox-owner" disabled={!canWrite || !detail.can_update || busy || Boolean(unknown)} aria-describedby={readOnlyNote}
               value={owner ?? detail.owner_id} onChange={event => editAssignment("owner", event.target.value)}>
               {(owner ?? detail.owner_id) !== "1" && !effectiveOwners.some(item => item.id === (owner ?? detail.owner_id)) ? <option value={owner ?? detail.owner_id}>{detail.owner || t("inbox.unassigned")}</option> : null}
               <option value="1">{t("inbox.unassigned")}</option>
               {effectiveOwners.filter(item => item.id !== "1").map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select></label>
-            <label htmlFor="inbox-state">{t("inbox.state")}<select id="inbox-state" disabled={!canWrite || !detail.can_update || busy || Boolean(unknown)}
+            <label htmlFor="inbox-state">{t("inbox.state")}<select id="inbox-state" disabled={!canWrite || !detail.can_update || busy || Boolean(unknown)} aria-describedby={readOnlyNote}
               value={state ?? detail.states.find(item => item.name === detail.state)?.id ?? ""} onChange={event => editAssignment("state", event.target.value)}>
               {!detail.states.some(item => item.name === detail.state) ? <option value="">{t("inbox.currentState")}</option> : null}
               {detail.states.map(item => <option key={item.id} value={item.id}>{t(item.closed ? "inbox.closed" : "inbox.open")}</option>)}
@@ -615,7 +621,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
             <div className={styles.composerActions}><p>{t(internal ? "inbox.noteHelp" : "inbox.replyHelp")}</p>
               <button className="wx-button wx-button-primary" disabled={busy || Boolean(unknown) || !recoveryReady || denied || (!draft.trim() && !currentFiles.length) || !internal && (!detail.can_reply || !currentPreview?.can_send)}>{t(busy ? "inbox.saving" : internal ? "inbox.addNote" : "inbox.send")}</button></div>
             {!detail.can_reply && !internal ? <p>{t("inbox.replyUnavailable")}</p> : null}
-          </form> : <p className={styles.empty}>{t("inbox.readOnly")}</p>}
+          </form> : null}
         </> : <div className={styles.empty}><h2>{t("inbox.choose")}</h2><p>{t(selectedNumber ? "inbox.unavailable" : "inbox.chooseBody")}</p></div>}
       </div>
     </div>
