@@ -22,6 +22,7 @@ import { parseTicketEventFlow } from "../../packages/core/src/ticket-event-flow.
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
+import { captureTableAtTablet } from "./tablet-table-capture";
 import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalForcedColors } from "./ui-regression.fixture";
 
 const now = "2026-11-28T12:00:00.000Z";
@@ -761,6 +762,12 @@ export function registerTeamActionJourneys(
         await expectRoundMark(page.locator(".support-origin-note > span"));
       }
       await capture("support-access", "support", pendingLabel, approvedLabel);
+      await captureTableAtTablet(page, testInfo, {
+        name: "support-access",
+        theme,
+        locale,
+        region: page.locator(".support-requests-table"),
+      });
       await review.click();
       const reviewDialog = page.getByRole("dialog");
       await expect(
@@ -988,6 +995,12 @@ export function registerTeamActionJourneys(
         "team",
         memberName,
       );
+      await captureTableAtTablet(page, testInfo, {
+        name: "team-access-members",
+        theme,
+        locale,
+        region: page.locator(".team-members-table"),
+      });
       await page
         .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
         .click();

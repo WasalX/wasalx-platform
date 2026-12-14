@@ -7,6 +7,7 @@ import { LIST_CURSOR_HEADER } from "../../packages/core/src/list-page.ts";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { frameDateFields } from "./native-date-frame";
 import { captureViewport } from "./viewport-capture";
+import { captureTableAtTablet } from "./tablet-table-capture";
 
 // Whether each element is set in the mono font.
 const usesMono = (target: Locator) =>
@@ -478,6 +479,14 @@ export async function captureTenantDesign(
         `tenant-${screen}`,
         view === "overview" ? page.locator("#main-content h1") : ready[view],
       );
+      if (view === "cases" || view === "groups") {
+        await captureTableAtTablet(page, testInfo, {
+          name: `tenant-${screen}`,
+          theme,
+          locale,
+          region: page.getByRole("table").filter({ has: ready[view] }),
+        });
+      }
       if (view === "groups" && testInfo.project.name === "mobile-390") {
         await capture("tenant-groups-paused", pausedRow, [
           pausedRow.getByRole("button", {

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, matchesGlob, posix } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
-import { sourceText } from "./helpers/css-source.mjs";
+import { canonicalCss, sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
 import { parse } from "yaml";
 
@@ -1199,6 +1199,35 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
       .filter((tag) => !/\btype="(?:button|submit|reset)"/u.test(tag));
     assert.deepEqual(missingType, [], `${name}: every <button> must declare an explicit type attribute`);
   }
+});
+
+test("every table's times stay on one line through one shared rule, and every capture checks them (#1493)", async () => {
+  const files = (await readdir(new URL("app/", root), { recursive: true }))
+    .map((file) => `app/${file.replaceAll("\\", "/")}`)
+    .filter((path) => path.endsWith(".css"))
+    .sort();
+  assert.ok(files.includes("app/design-system/primitives.css"), "app/ contains the shared primitives the app and Storybook both load");
+  const shared = [];
+  const perTable = [];
+  for (const path of files) {
+    // Compare every stylesheet, compact or Prettier-formatted, in one canonical form.
+    const css = canonicalCss(await readFile(new URL(path, root), "utf8")).replace(/\/\*[\s\S]*?\*\//gu, "");
+    for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
+      if (!/(?:^|;)white-space:/u.test(body)) continue;
+      for (const selector of selectors.split(",").map((part) => part.trim())) {
+        if (!/(?:^|[\s>+~])time$/u.test(selector)) continue;
+        if (path === "app/design-system/primitives.css" && selector === "td time" && body === "white-space:nowrap") shared.push(selector);
+        else if (/\b(?:td|th|table)\b|table/iu.test(selector)) perTable.push(`${path}: ${selector}{${body}}`);
+      }
+    }
+  }
+  assert.deepEqual(shared, ["td time"], "app/design-system/primitives.css keeps every table cell's time on one line with td time{white-space:nowrap}");
+  assert.deepEqual(perTable, [], "a table's times use the shared td time rule, not a rule of their own");
+  assert.match(
+    await read("tests/e2e/viewport-capture.ts"),
+    /await expectTableTimesOnOneLine\(page\);\s*return page\.screenshot\(options\);/u,
+    "every viewport capture checks that its tables' times render on one line",
+  );
 });
 
 test("every app stylesheet uses logical directional properties, never physical left/right", async () => {
