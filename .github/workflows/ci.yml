@@ -42,7 +42,7 @@ jobs:
       github.event_name == 'pull_request' || github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     outputs:
       full: ${{ steps.selection.outputs.full }}
       checks: ${{ steps.selection.outputs.checks }}
@@ -169,7 +169,7 @@ jobs:
   workflow-lint:
     if: github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     env:
       ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
       ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
@@ -261,7 +261,7 @@ jobs:
       group: ${{ format('non-pr-storybook-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 10
     env: &ci-chromium-env
       PLAYWRIGHT_BROWSERS_PATH: &ci-chromium-path ${{ github.workspace }}/.wrangler/ci-chromium
     steps:
@@ -307,7 +307,7 @@ jobs:
   dependency-review:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
@@ -353,7 +353,7 @@ jobs:
       ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
+    timeout-minutes: ${{ matrix.mode == 'unit' && 6 || matrix.mode == 'lint' && 3 || 3 }}
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 2 || 5 }}
@@ -657,7 +657,7 @@ jobs:
       group: ${{ format('non-pr-postgres-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 4
     permissions:
       contents: read
       packages: read
@@ -730,7 +730,7 @@ jobs:
       ${{ !cancelled() && github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.portal-http != 'false') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - *integration-checkout
       - *integration-node
@@ -747,7 +747,7 @@ jobs:
       group: ${{ format('non-pr-portal-browser-build-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - *integration-checkout
       - *integration-node
@@ -775,7 +775,7 @@ jobs:
       group: ${{ format('non-pr-portal-integration-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 8
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 1 || 2 }}
@@ -872,7 +872,7 @@ jobs:
           - roles: 'tenant_admin,supervisor'
             shard: 1
             shard_weights: ''
-            timeout_minutes: &application-default-timeout 14
+            timeout_minutes: &application-default-timeout 11
           - roles: 'tenant_admin,supervisor'
             shard: 2
             shard_weights: ''
@@ -1046,7 +1046,7 @@ jobs:
       group: ${{ format('non-pr-keycloak-identity-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 7
     env: *ci-chromium-env
     steps:
       - *integration-checkout
@@ -1078,7 +1078,7 @@ jobs:
       group: ${{ format('non-pr-integration-coverage-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-slim
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - *integration-checkout
       - *integration-node
@@ -1108,7 +1108,7 @@ jobs:
       (github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions:
       contents: read
     steps:
@@ -1133,7 +1133,7 @@ jobs:
       needs.changes.result == 'success' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}
+    timeout-minutes: ${{ matrix.image == 'zammad' && 4 || 6 }}
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 2 || 8 }}
@@ -1205,7 +1205,7 @@ jobs:
     needs: changes
     if: *full-suite
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1267,7 +1267,7 @@ jobs:
     if: *tier3-full
     needs: [codeql]
     runs-on: ubuntu-slim
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions: {contents: read, security-events: read}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1287,7 +1287,7 @@ jobs:
       && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     name: Test coverage
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 9
     steps:
       - *integration-checkout
       - *integration-node
@@ -1368,7 +1368,7 @@ jobs:
       - code-scanning-gate
       - publish
     runs-on: ubuntu-slim
-    timeout-minutes: 5
+    timeout-minutes: 3
     permissions:
       contents: read
       pull-requests: read

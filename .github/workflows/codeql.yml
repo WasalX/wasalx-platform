@@ -14,7 +14,7 @@ concurrency:
 jobs:
   analyze:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 9
     permissions:
       contents: read
       security-events: write

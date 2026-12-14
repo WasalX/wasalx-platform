@@ -22,7 +22,7 @@ jobs:
   privacy-scan:
     if: github.event_name != 'push' || !github.event.deleted
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     env:
       PR_METADATA_ONLY: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && github.workflow == 'privacy' }}
     steps:
