@@ -3,7 +3,6 @@ name: ci
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
-  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -40,11 +39,8 @@ jobs:
   changes:
     permissions: {contents: read, packages: read}
     if: >-
-      github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' ||
+      github.event_name == 'pull_request' || github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-changes-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
@@ -59,12 +55,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
+          fetch-depth: 2
           persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/LICENSES/
+            !/public/
+            !/app/fonts/
+            !/tests/visual/__screenshots__/
+            !*.png
+            !*.woff2
+            !*.ttf
+            !*.svg
+            !*.sql
+          sparse-checkout-cone-mode: false
       - id: selector-base
-        if: &with-diff-base github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: &with-diff-base github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+          BASE: HEAD^1
         run: |
           if [[ -n "$BASE" ]] && git merge-base --is-ancestor "$BASE" HEAD; then
             printf 'sha=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
@@ -140,7 +148,7 @@ jobs:
           fi
       - name: Log in to the CI fixture registry for admission
         if: &zammad-fixture-admission >-
-          (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+          github.event_name == 'pull_request' &&
           (steps.selection.outputs.full != 'false' || steps.selection.outputs.zammad != 'false')
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         env:
@@ -160,9 +168,6 @@ jobs:
 
   workflow-lint:
     if: github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-3' || format('non-pr-workflow-lint-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     env:
@@ -251,7 +256,7 @@ jobs:
   storybook:
     needs: changes
     if: &full-suite >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     concurrency:
       group: ${{ format('non-pr-storybook-{0}', github.run_id) }}
       queue: max
@@ -296,15 +301,11 @@ jobs:
           retention-days: 7
 
   privacy:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    if: github.event_name == 'pull_request'
     uses: ./.github/workflows/privacy.yml
 
   dependency-review:
-    needs: changes
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    concurrency:
-      group: wasalx-pr-control
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -316,12 +317,8 @@ jobs:
     needs: [changes, infra-validate]
     if: >-
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
-      github.event_name == 'merge_group' ||
       (github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.dev-install != 'false'))) }}
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-8' || format('non-pr-dev-install-dryrun-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -352,21 +349,14 @@ jobs:
         run: python3 -I -B scripts/dev-install/test_pull_agent.py
 
   checks:
-    needs: changes
     if: >-
-      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
-      ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.checks != 'false')) }}
+      ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     name: ${{ matrix.name }}
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-app-{0}', fromJSON('[0,4,2,5,1]')[strategy.job-index]) || format('non-pr-core-checks-{0}-{1}', github.run_id, strategy.job-index) }}
-      queue: max
-    env:
-      CI_FULL_SUITE: ${{ needs.changes.outputs.full }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.mode == 'unit' && 6 || matrix.mode == 'lint' && 3 || 3 }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || 5 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 2 || 5 }}
       matrix:
         include:
           - {name: Lint, mode: lint}
@@ -377,19 +367,58 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && matrix.mode == 'unit' && '2' || matrix.mode == 'lint' && (github.event_name == 'merge_group' && '0' || '2') || '1' }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' || matrix.mode == 'lint') && '2' || '1' }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.13.1'
           package-manager-cache: false
+      - name: Self-gate check leg
+        id: self-gate
+        env:
+          EVENT: ${{ github.event_name }}
+          MATRIX_MODE: ${{ matrix.mode }}
+        run: |
+          if [[ "$EVENT" != pull_request ]]; then
+            printf 'run_checks=true\nfull=true\ncosign=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$MATRIX_MODE" == lint ]]; then
+            cosign=true
+            if git merge-base --is-ancestor HEAD^1 HEAD && git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
+              scripts/release/cosign-pin.json .github/actions/cosign .github/workflows/ci.yml \
+              scripts/release/images-by-digest.py scripts/release/image_registry_retry.py; then
+              cosign=false
+            fi
+            printf 'run_checks=true\nfull=false\ncosign=%s\n' "$cosign" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$MATRIX_MODE" == typecheck ]]; then
+            printf 'run_checks=true\nfull=false\ncosign=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base=''
+          if git merge-base --is-ancestor HEAD^1 HEAD; then
+            base='HEAD^1'
+          fi
+          sel_out=$(mktemp)
+          trap 'rm -f "$sel_out"' EXIT
+          BASE="$base" GITHUB_OUTPUT="$sel_out" node scripts/ci-selection.mjs
+          full=$(awk -F= '$1 == "full" { print $2 }' "$sel_out")
+          checks=$(awk -F= '$1 == "checks" { print $2 }' "$sel_out")
+          full=${full:-true}
+          checks=${checks:-true}
+          printf 'run_checks=%s\nfull=%s\ncosign=false\n' "$checks" "$full" >> "$GITHUB_OUTPUT"
+          if [[ "$checks" == false ]]; then
+            printf 'Skipping unaffected %s leg after self-gate.\n' "$MATRIX_MODE" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Test DEV and smoke Compose preflights
-        if: matrix.mode == 'unit' && matrix.shard == 1
+        if: matrix.mode == 'unit' && matrix.shard == 1 && steps.self-gate.outputs.run_checks == 'true'
         env:
           WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
         run: bash scripts/test-docker-stack.sh --smoke-model
       - uses: ./.github/actions/cosign
-        if: &check-cosign matrix.mode == 'lint' && needs.changes.outputs.cosign != 'false'
+        if: &check-cosign matrix.mode == 'lint' && steps.self-gate.outputs.cosign != 'false'
       - name: Check pinned Cosign bundle flags without signing
         if: *check-cosign
         run: |
@@ -424,8 +453,28 @@ jobs:
       - name: Check browser runner network contracts
         if: matrix.mode == 'lint'
         run: python3 -B tests/playwright-network-native.test.py
+      - name: Start Ruby test prerequisites in background
+        if: (matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true'
+        run: |
+          if ruby -rminitest -e 'puts RUBY_VERSION' >/dev/null 2>&1; then
+            printf '0\n' > "$RUNNER_TEMP/ruby-apt.status"
+          else
+            rm -f "$RUNNER_TEMP/ruby-apt.status" "$RUNNER_TEMP/ruby-apt.log" "$RUNNER_TEMP/ruby-apt.pid"
+            # $status and $1 intentionally expand inside the detached child shell.
+            # shellcheck disable=SC2016
+            setsid bash -euo pipefail -c '
+              status=0
+              {
+                sudo apt-get -o Acquire::Retries=2 update
+                sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
+              } || status=$?
+              printf "%s\n" "$status" > "$1"
+            ' _ "$RUNNER_TEMP/ruby-apt.status" </dev/null >"$RUNNER_TEMP/ruby-apt.log" 2>&1 &
+            printf '%s\n' "$!" > "$RUNNER_TEMP/ruby-apt.pid"
+          fi
       - name: Set up pnpm dependencies
         id: pnpm
+        if: matrix.mode == 'lint' || matrix.mode == 'typecheck' || steps.self-gate.outputs.run_checks == 'true'
         uses: ./.github/actions/ci-pnpm
       - name: Verify the offline pnpm workspace cache
         if: matrix.mode == 'lint'
@@ -433,27 +482,36 @@ jobs:
           PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
           COREPACK_ENABLE_NETWORK: '0'
         run: bash tests/ci-pnpm-offline.test.sh
-      - name: Install Ruby test prerequisites
-        if: matrix.mode == 'unit' || matrix.mode == 'collection'
-        run: &unit-ruby-prerequisites |
-          if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
-            sudo apt-get -o Acquire::Retries=2 update
-            sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
+      - name: Wait for Ruby test prerequisites
+        if: (matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true'
+        run: |
+          status_file="$RUNNER_TEMP/ruby-apt.status"
+          pid_file="$RUNNER_TEMP/ruby-apt.pid"
+          if [[ -f "$pid_file" ]]; then
+            pid=$(<"$pid_file")
+            if kill -0 "$pid" 2>/dev/null; then
+              tail --pid="$pid" -f /dev/null 2>/dev/null || true
+            fi
           fi
+          status=$(cat "$status_file" 2>/dev/null || echo 1)
+          if [[ "$status" != 0 ]]; then
+            cat "$RUNNER_TEMP/ruby-apt.log" 2>/dev/null || true
+            exit "$status"
+          fi
+          ruby -rminitest -e 'puts RUBY_VERSION'
       - name: Build check prerequisites
-        if: matrix.mode == 'unit' || matrix.mode == 'collection' || matrix.mode == 'typecheck'
+        if: matrix.mode == 'typecheck' || ((matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true')
         env:
           GIT_TERMINAL_PROMPT: '0'
         run: &unit-addon-prerequisites pnpm run zammad:package
       - name: Build service prerequisites
-        if: matrix.mode != 'lint'
+        if: matrix.mode == 'typecheck' || ((matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true')
         uses: ./.github/actions/ci-pnpm
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-          force-build: ${{ github.event_name == 'merge_group' && matrix.mode == 'typecheck' }}
       - name: Check add-on session state
-        if: matrix.mode == 'unit' && matrix.shard == 1
+        if: matrix.mode == 'unit' && matrix.shard == 1 && steps.self-gate.outputs.run_checks == 'true'
         run: ruby tests/fixtures/native-session-state-contract.rb
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: eslint-cache
@@ -491,7 +549,7 @@ jobs:
         shell: bash
         env:
           PIPX_HOME: &source-hook-pipx ${{ github.workspace }}/.git/source-hook-pipx
-          STYLE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}
+          STYLE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}
         run: |
           # Pre-commit installs environments before applying its file filters.
           git diff --name-status --no-renames --diff-filter=AMT -z "$STYLE_BASE" HEAD |
@@ -582,11 +640,12 @@ jobs:
         if: matrix.mode == 'typecheck'
         run: pnpm exec tsc --noEmit
       - name: Collect tests
-        if: matrix.mode == 'collection'
+        if: matrix.mode == 'collection' && steps.self-gate.outputs.run_checks == 'true'
         run: node scripts/hosted-ci.mjs collection
       - name: Run unit shard
-        if: matrix.mode == 'unit'
+        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         env:
+          CI_FULL_SUITE: ${{ steps.self-gate.outputs.full }}
           SHARD: ${{ matrix.shard }}
         run: node scripts/hosted-ci.mjs unit "$SHARD" 2
 
@@ -669,9 +728,6 @@ jobs:
     if: >-
       ${{ !cancelled() && github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.portal-http != 'false') }}
-    concurrency:
-      group: wasalx-pr-app-6
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -709,7 +765,7 @@ jobs:
   portal-integration:
     needs: portal-browser-build
     if: &portal-browser-suite >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.portal-browser-build.result == 'success' }}
     name: Portal integration (${{ matrix.suite }})
     permissions: {contents: read, packages: read}
@@ -1015,7 +1071,7 @@ jobs:
   integration-coverage:
     needs: integration
     if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.integration.result != 'skipped' }}
     concurrency:
       group: ${{ format('non-pr-integration-coverage-{0}', github.run_id) }}
@@ -1048,11 +1104,8 @@ jobs:
     needs: changes
     if: >-
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
-      ((github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+      (github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-8' || format('non-pr-infra-validate-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -1075,7 +1128,7 @@ jobs:
   images:
     needs: [changes]
     if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.changes.result == 'success' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
@@ -1252,7 +1305,11 @@ jobs:
           retention-days: 7
       - name: Install Ruby test prerequisites
         if: github.event_name != 'push'
-        run: *unit-ruby-prerequisites
+        run: |
+          if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
+            sudo apt-get -o Acquire::Retries=2 update
+            sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
+          fi
       - name: Build check prerequisites
         if: github.event_name != 'push'
         env:
@@ -1309,9 +1366,6 @@ jobs:
       - codeql
       - code-scanning-gate
       - publish
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-ci-gate-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-slim
     timeout-minutes: 3
     permissions:
@@ -1352,8 +1406,8 @@ jobs:
           fi
 
           jq -er --arg event "$EVENT" --arg tier3 "$TIER3" '
-            ["changes", "workflow-lint", "privacy", "dependency-review"] as $pr
-            | ["checks", "infra-validate", "dev-install-dryrun"] as $selected
+            ["changes", "workflow-lint", "privacy", "dependency-review", "checks"] as $pr
+            | ["infra-validate", "dev-install-dryrun"] as $selected
             | ["portal-http"] as $prSelected
             | ["storybook", "integration", "portal-browser-build", "portal-integration",
                "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
@@ -1371,14 +1425,11 @@ jobs:
                   else $outputs end;
             (if $event == "pull_request" then
                selection as $outputs
-               | $pr + (["checks"] | map(select($outputs.checks == "true")))
-                     + (["portal-http"] | map(select($outputs["portal-http"] == "true")))
+               | $pr + (["portal-http"] | map(select($outputs["portal-http"] == "true")))
                      + (["infra-validate"] | map(select($outputs.infra == "true")))
                      + (["dev-install-dryrun"] | map(select($outputs["dev-install"] == "true")))
-             elif $event == "merge_group" then
-               ["changes", "workflow-lint", "privacy"] + $selected + $suites
              elif $tier3 == "true" and ($event == "schedule" or $event == "workflow_dispatch") then
-               ["changes", "workflow-lint"] + $selected + $suites + $qualification
+               ["changes", "workflow-lint", "checks"] + $selected + $suites + $qualification
              else error("Unexpected CI event: " + $event)
              end) as $required
             | ($known + keys_unsorted | unique)
@@ -1390,15 +1441,14 @@ jobs:
             | if length > 0 then error(join("\n"))
               elif $event == "pull_request" then
                 "Tier 1 checks passed (PR selection: \($needs.changes.outputs.reason))."
-              elif $event == "merge_group" then "Merge-group checks passed."
               elif $event == "schedule" then "Scheduled Tier 3 checks passed."
               else "Manual Tier 3 checks passed." end
           ' <<< "$REQUIRED_JOBS" >> "$GITHUB_STEP_SUMMARY"
       - name: Require the critical-path review verdict
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-          REVIEW_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          REVIEW_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           [[ "$REVIEW_BASE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
