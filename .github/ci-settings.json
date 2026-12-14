@@ -1,0 +1,70 @@
+{
+  "lanes": [
+    "lane:backend",
+    "lane:frontend",
+    "lane:infra",
+    "lane:ci",
+    "lane:qa",
+    "lane:docs",
+    "lane:security"
+  ],
+  "lane_cap": 3,
+  "affected_graph": "scripts/ci-selection.mjs",
+  "slow_by_nature": [],
+  "lane_paths": {
+    "lane:security": [
+      "security/*",
+      ".github/*privacy*",
+      ".github/critical-paths.json",
+      ".github/critical-review.py",
+      ".github/verdict-rerun.py",
+      "scripts/public-privacy.py",
+      "SECURITY.md"
+    ],
+    "lane:ci": [
+      ".github/workflows/*",
+      ".github/actions/*",
+      ".github/ci-settings.json",
+      ".github/ci-timings.json",
+      ".github/lane-state.json",
+      ".github/labels.json",
+      ".github/dependabot.yml",
+      ".pre-commit-config.yaml",
+      "scripts/ci-*",
+      "scripts/hosted-ci*",
+      "scripts/pr-format-check.py"
+    ],
+    "lane:infra": [
+      "infra/*",
+      "compose*.yaml",
+      "Dockerfile.*",
+      "release/*",
+      "zammad-addon.json",
+      "hosting.json"
+    ],
+    "lane:qa": [
+      "tests/*",
+      "playwright.*.config.ts",
+      "scripts/test-*",
+      "scripts/postgres-scenario-registry.mjs"
+    ],
+    "lane:frontend": [
+      "app/*",
+      "public/*",
+      ".storybook/*",
+      "next.config.ts",
+      "vite.config.ts",
+      "*.css"
+    ],
+    "lane:docs": [
+      "*.md",
+      "docs/*",
+      ".github/*.md"
+    ],
+    "lane:backend": [
+      "*"
+    ]
+  },
+  "pr_workflow": "ci.yml",
+  "preview_host": null
+}

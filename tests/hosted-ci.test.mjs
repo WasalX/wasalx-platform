@@ -1833,6 +1833,23 @@ function simultaneousMatrixLegs(strategy, job) {
   return maxParallel ? Math.min(legs, maxParallel) : legs;
 }
 
+const sharedPolicyWorkflowPin = "5631ba692b8878b34f0a1f9543453da8b26a4af9";
+const sharedPolicyWorkflowRunners = new Map([
+  ["pr-hygiene.yml", 2],
+  ["label-sync.yml", 1],
+  ["lane-writer.yml", 1],
+  ["promote.yml", 2],
+]);
+
+function sharedPolicyWorkflowName(uses) {
+  const match = String(uses ?? "").match(
+    /^OpsTechs3-Platform\/ci-workflows\/\.github\/workflows\/([\w-]+\.yml)@([0-9a-f]{40})$/u,
+  );
+  if (!match) return null;
+  const [, file, sha] = match;
+  return sha === sharedPolicyWorkflowPin && sharedPolicyWorkflowRunners.has(file) ? file : null;
+}
+
 function runnerBound(workflows, file, callers = []) {
   assert(!callers.includes(file), "Recursive reusable workflow call: " + file);
   const workflow = workflows.get(file);
@@ -1841,6 +1858,8 @@ function runnerBound(workflows, file, callers = []) {
     const name = file + ":" + id;
     const legs = simultaneousMatrixLegs(job.strategy, name);
     if (job["runs-on"]) return total + legs;
+    const shared = sharedPolicyWorkflowName(job.uses);
+    if (shared) return total + legs * sharedPolicyWorkflowRunners.get(shared);
     const called = job.uses?.match(/^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u)?.[1];
     assert(called, name + " needs a local, inspectable reusable workflow");
     return total + legs * runnerBound(workflows, called, [...callers, file]);
@@ -2191,6 +2210,16 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       assert.deepEqual(concurrency, { group: "wasalx-mirror-images", queue: "max" }, file);
       continue;
     }
+    if (sharedPolicyWorkflowRunners.has(file)) {
+      const [job] = Object.values(jobs);
+      assert.equal(Object.keys(jobs).length, 1, file);
+      assert.equal(sharedPolicyWorkflowName(job.uses), file, file);
+      assert.equal(concurrency, undefined, file + " delegates concurrency to the pinned reusable workflow");
+      if (file === "promote.yml") {
+        assert.deepEqual(on.pull_request.types, ["closed", "converted_to_draft"]);
+      }
+      continue;
+    }
     const workflow = file.replace(/\.ya?ml$/u, "");
     if (!events[file].has("pull_request")) {
       assert.deepEqual(concurrency, {
@@ -2204,7 +2233,7 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     }, file);
   }
   assert.deepEqual(pullRequestWorkflows.sort(), [
-    "ci.yml", "clamav-runtime.yml", "control-plane-restore.yml", "privacy.yml", "typescript-comparison.yml", "zammad-browser-evidence.yml",
+    "ci.yml", "clamav-runtime.yml", "control-plane-restore.yml", "privacy.yml", "promote.yml", "typescript-comparison.yml", "zammad-browser-evidence.yml",
   ]);
 });
 
@@ -8768,4 +8797,44 @@ test("expressionValue parses workflow expressions linearly without regex backtra
     const elapsedMs = performance.now() - start;
     assert(elapsedMs < 50, `Expected linear scan under 50ms, got ${elapsedMs.toFixed(2)}ms`);
   }
+});
+
+test("shared PR and lane policy callers pin OpsTechs3-Platform/ci-workflows and validate settings", async () => {
+  const workflows = await readWorkflows();
+  for (const [file, jobId] of [
+    ["pr-hygiene.yml", "hygiene"],
+    ["label-sync.yml", "sync"],
+    ["lane-writer.yml", "reconcile"],
+    ["promote.yml", "promote"],
+  ]) {
+    const workflow = workflows[file];
+    assert(workflow, `Missing ${file}`);
+    assert.deepEqual(Object.keys(workflow.jobs), [jobId], file);
+    assert.equal(
+      workflow.jobs[jobId].uses,
+      `OpsTechs3-Platform/ci-workflows/.github/workflows/${file}@${sharedPolicyWorkflowPin}`,
+      file,
+    );
+  }
+  const unpinned = new Map([
+    ["caller.yml", { jobs: { call: { uses: "OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@main" } } }],
+  ]);
+  assert.throws(() => runnerBound(unpinned, "caller.yml"), /needs a local, inspectable reusable workflow/u);
+
+  const settings = JSON.parse(await read(".github/ci-settings.json"));
+  const state = JSON.parse(await read(".github/lane-state.json"));
+  const labels = JSON.parse(await read(".github/labels.json"));
+  const labelNames = new Set(labels.map(row => row.name));
+  assert.equal(settings.pr_workflow, "ci.yml");
+  assert(Number.isInteger(settings.lane_cap) && settings.lane_cap >= 1);
+  assert.deepEqual(Object.keys(settings.lane_paths).sort(), [...settings.lanes].sort());
+  for (const lane of settings.lanes) {
+    assert(labelNames.has(lane), `Missing lane label ${lane}`);
+    assert(Array.isArray(settings.lane_paths[lane]) && settings.lane_paths[lane].length > 0, lane);
+  }
+  assert(Object.values(settings.lane_paths).some(patterns => patterns.includes("*")), "lane_paths needs a '*' fallback");
+  for (const existing of ["bug", "dependencies", "docker", "docker_compose", "documentation", "enhancement", "github_actions", "javascript"]) {
+    assert(labelNames.has(existing), `Preserved WasalX label missing: ${existing}`);
+  }
+  assert.equal(state.comment_id, null);
 });

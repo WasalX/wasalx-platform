@@ -1,0 +1,16 @@
+name: Sync preset labels
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    permissions:
+      contents: read
+      issues: write
+    uses: OpsTechs3-Platform/ci-workflows/.github/workflows/label-sync.yml@5631ba692b8878b34f0a1f9543453da8b26a4af9
