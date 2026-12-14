@@ -437,6 +437,9 @@ test("single-file changes in the PR tree reach only affected lanes", { concurren
     assert(lanes.includes("portal-http"), lanes.join(", "));
   const devInstall = (lanes) =>
     assert(lanes.includes("dev-install"), lanes.join(", "));
+  const infra = (lanes) => assert(lanes.includes("infra"), lanes.join(", "));
+  const storybook = (lanes) =>
+    assert(lanes.includes("storybook"), lanes.join(", "));
   const zammad = (lanes) => assert(lanes.includes("zammad"), lanes.join(", "));
   const noPortalHttp = (lanes) =>
     assert(!lanes.includes("portal-http"), lanes.join(", "));
@@ -644,6 +647,51 @@ test("single-file changes in the PR tree reach only affected lanes", { concurren
         noPortalHttp(lanes);
       },
     ],
+    [
+      "next-env.d.ts",
+      (lanes) => {
+        integration(lanes);
+        application(lanes);
+        zammad(lanes);
+        infra(lanes);
+        devInstall(lanes);
+      },
+    ],
+    [
+      ".env.example",
+      (lanes) => {
+        assert.deepEqual(lanes, ["integration", "dev-install"]);
+      },
+    ],
+    [
+      "app/Groups.tsx",
+      (lanes) => {
+        integration(lanes);
+        portalHttp(lanes);
+        application(lanes);
+        storybook(lanes);
+      },
+    ],
+    [
+      "infra/docker/full/postgres/seed.sql",
+      (lanes) => {
+        integration(lanes);
+        application(lanes);
+        zammad(lanes);
+        infra(lanes);
+        devInstall(lanes);
+      },
+    ],
+    [
+      "packages/core/src/delivery.ts",
+      (lanes) => {
+        integration(lanes);
+        application(lanes);
+        zammad(lanes);
+        infra(lanes);
+        devInstall(lanes);
+      },
+    ],
   ];
   for (const [file, check] of cases) {
     await t.test(file, (subtest) => {
@@ -771,5 +819,59 @@ test("single-file changes in the PR tree reach only affected lanes", { concurren
     });
     assert.deepEqual(orphans, [], "every tracked test file must be owned");
   });
+  await t.test(
+    "changes sparse-checkout includes every selector and test input",
+    () => {
+      const ciYaml = readFileSync(
+        join(cwd, ".github/workflows/ci.yml"),
+        "utf8",
+      );
+      const match =
+        /^\s*sparse-checkout:\s*\|\r?\n((?:[ \t]+\S[^\r\n]*\r?\n)+)/mu.exec(
+          ciYaml,
+        );
+      assert(match, "ci.yml changes job must declare sparse-checkout patterns");
+      const rules = match[1]
+        .split(/\r?\n/u)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const ruleDir = mkdtempSync(join(tmpdir(), "ci-sparse-rules-"));
+      try {
+        const rulesFile = join(ruleDir, "sparse-rules");
+        writeFileSync(rulesFile, rules.join("\n") + "\n");
+        const needed = [...tracked].filter(
+          (file) =>
+            /\.(?:[cm]?[jt]sx?|py|rb|sh|css|[jt]oml|json|ya?ml|hcl)$/u.test(
+              file,
+            ) ||
+            /(?:^|\/)Dockerfile(?:\.|$)/u.test(file) ||
+            file === "docs/runbooks/held-oneshot-prereqs.json",
+        );
+        const included = new Set(
+          execFileSync(
+            "git",
+            ["sparse-checkout", "check-rules", "--no-cone", "--rules-file", rulesFile],
+            {
+              cwd,
+              input: needed.join("\n") + "\n",
+              encoding: "utf8",
+              maxBuffer: 8 * 1024 * 1024,
+              windowsHide: true,
+            },
+          )
+            .split(/\r?\n/u)
+            .filter(Boolean),
+        );
+        const missing = needed.filter((file) => !included.has(file));
+        assert.deepEqual(
+          missing,
+          [],
+          "changes sparse-checkout must not exclude selector-readable files",
+        );
+      } finally {
+        rmSync(ruleDir, { recursive: true, force: true });
+      }
+    },
+  );
   t.diagnostic(`One full-tree planner for ${comparisons} path cases`);
 });

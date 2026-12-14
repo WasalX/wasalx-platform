@@ -1740,16 +1740,10 @@ test("cache checks use the reader's guard and the inner seed step's guard", () =
 test("PR runner slots bound each group's queue and isolate non-PR runs", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
-  const ci = parse(await read(directory + "/ci.yml")).jobs;
   const locks = new Set(["ci.yml:publish", "main-image-aliases.yml:aliases", "nightly-install.yml:nightly-guard"]);
-  const coreOrder = [0, 4, 2, 5, 1];
-  assert.equal(coreOrder.length, ci.checks.strategy.matrix.include.length);
-  const appSlots = order => order.map(slot => "app-" + slot);
-  const index = "format('wasalx-pr-app-{0}', fromJSON('" + JSON.stringify(coreOrder) + "')[strategy.job-index])";
   const queues = new Map(Object.entries({
     "typescript-comparison.yml:typescript-comparison": [["typescript-comparison"]],
     "clamav-runtime.yml:clamav-runtime": [["clamav"], "clamav"],
-    "privacy.yml:privacy-scan": [["app-9"]],
   }));
   const fullSuiteQueues = new Map(Object.entries({
     "ci.yml:integration": "postgres",
@@ -1794,10 +1788,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       const [slots, nonPr, route] = queues.get(name);
       const slot = "wasalx-pr-" + slots[0];
       let group = route ?? slot;
-      if (name === "privacy.yml:privacy-scan") {
-        assert.equal(ci.privacy.uses, "./.github/workflows/privacy.yml");
-        group = "${{ github.event_name == 'pull_request' && github.workflow == 'ci' && 'wasalx-pr-app-9' || format('privacy-scan-{0}', github.run_id) }}";
-      } else if (nonPr) {
+      if (nonPr) {
         const fallback = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
         group = "${{ github.event_name == 'pull_request' && " + (route ?? "'" + slot + "'")
           + " || format('non-pr-" + nonPr + "-" + fallback + ") }}";
@@ -1815,7 +1806,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
         const legs = slots.length === 1 && strategy ? prParallel : slots.filter(value => value === key).length;
         if (!slotUsers.has(key)) slotUsers.set(key, []);
         slotUsers.get(key).push({
-          job: name === "privacy.yml:privacy-scan" ? "ci.yml:privacy" : name,
+          job: name,
           pending: Math.min(legs, prParallel),
         });
       }
@@ -1824,7 +1815,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
   assert.deepEqual([...queues.keys()], []);
   assert.deepEqual([...fullSuiteQueues.keys()], []);
-  assert.equal(slotUsers.size, 4);
+  assert.equal(slotUsers.size, 3);
   const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
   const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
@@ -5993,7 +5984,7 @@ test("the delivery tiers table accounts for every job in its workflows", async (
   }
 });
 
-test("the CI workflow reserves the full suite for schedules, full dispatches and the merge-group fallback", async () => {
+test("the CI workflow reserves the full suite for schedules and full dispatches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(Object.keys(jobs).sort(),
     [...gateJobs, "test-coverage", "ci-gate"].sort());
@@ -6021,7 +6012,7 @@ test("the CI workflow reserves the full suite for schedules, full dispatches and
   assert.equal(jobs["ci-gate"].steps[0].env.REQUIRED_JOBS, "${{ toJSON(needs) }}");
 });
 
-test("Tier 1 and the merge-group fallback fail closed on every required result", async t => {
+test("Tier 1 and Tier 3 fail closed on every required result", async t => {
   const { jobs, on } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(on.schedule, [{ cron: "43 */6 * * *" }, { cron: "43 23 * * *" }]);
   const delivery = await read("DELIVERY.md");

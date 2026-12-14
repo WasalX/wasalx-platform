@@ -96,32 +96,18 @@ const isTokenChar = new Uint8Array(128);
 for (const ch of "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_@./-[]*${}") {
   isTokenChar[ch.charCodeAt(0)] = 1;
 }
-const bareFileExts = new Set([
-  "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs",
-  "json", "jsonc", "yaml", "yml", "toml", "py", "rb", "sh",
-  "css", "hcl", "sql", "svg", "txt", "md", "properties", "patch", "ftl", "java",
-]);
-const bareExtPrefixes = new Set(
-  [...bareFileExts].map((ext) => (ext.charCodeAt(0) << 8) | ext.charCodeAt(1)),
-);
 
-function extractTokens(contents, scanBareFiles = true) {
+function extractTokens(
+  contents,
+  validBasenames,
+  validAfterDot,
+  maxBasenameLen,
+  keepLeadingSlash,
+) {
   const tokens = new Set();
   const len = contents.length;
   let pos = 0;
   while ((pos = contents.indexOf("/", pos)) !== -1) {
-    const next = pos + 1 < len ? contents.charCodeAt(pos + 1) : 0;
-    const prev = pos > 0 ? contents.charCodeAt(pos - 1) : 0;
-    if (
-      next === 47 ||
-      next === 42 ||
-      prev === 60 ||
-      prev === 42 ||
-      next === 62
-    ) {
-      pos += 1;
-      continue;
-    }
     let start = pos;
     while (start > 0) {
       const c = contents.charCodeAt(start - 1);
@@ -134,42 +120,46 @@ function extractTokens(contents, scanBareFiles = true) {
       if (c >= 128 || !isTokenChar[c]) break;
       end++;
     }
-    if (end - start > 1) tokens.add(contents.slice(start, end));
+    if (
+      end - start > 1 &&
+      (keepLeadingSlash || contents.charCodeAt(start) !== 47)
+    ) {
+      tokens.add(contents.slice(start, end));
+    }
     pos = end;
   }
-  if (!scanBareFiles) return tokens;
   pos = 0;
   while ((pos = contents.indexOf(".", pos)) !== -1) {
-    const c1 = contents.charCodeAt(pos + 1);
-    const c2 = contents.charCodeAt(pos + 2);
-    if (!bareExtPrefixes.has((c1 << 8) | c2)) {
+    const c1 = pos + 1 < len ? contents.charCodeAt(pos + 1) : 0;
+    const t1 = c1 < 128 && isTokenChar[c1] ? c1 : 0;
+    const c2 = t1 && pos + 2 < len ? contents.charCodeAt(pos + 2) : 0;
+    const t2 = c2 < 128 && isTokenChar[c2] ? c2 : 0;
+    if (!validAfterDot.has((t1 << 8) | t2)) {
       pos += 1;
       continue;
     }
-    let end = pos + 3;
+    let hasSlash = false;
+    let start = pos;
+    while (start > 0) {
+      const c = contents.charCodeAt(start - 1);
+      if (c >= 128 || !isTokenChar[c]) break;
+      if (c === 47) {
+        hasSlash = true;
+        break;
+      }
+      start--;
+    }
+    let end = pos + 1;
     while (end < len) {
       const c = contents.charCodeAt(end);
-      if (c >= 128 || !isTokenChar[c] || c === 47 || c === 46) break;
+      if (c >= 128 || !isTokenChar[c]) break;
+      if (c === 47) hasSlash = true;
       end++;
     }
-    if (end - pos <= 12) {
-      const ext = contents.slice(pos + 1, end);
-      if (bareFileExts.has(ext)) {
-        let start = pos;
-        let hasSlash = false;
-        while (start > 0) {
-          const c = contents.charCodeAt(start - 1);
-          if (c >= 128 || !isTokenChar[c]) break;
-          if (c === 47) {
-            hasSlash = true;
-            break;
-          }
-          start--;
-        }
-        if (!hasSlash && start < pos) {
-          tokens.add(contents.slice(start, end));
-        }
-      }
+    const tokLen = end - start;
+    if (!hasSlash && tokLen > 1 && tokLen <= maxBasenameLen) {
+      const tok = contents.slice(start, end);
+      if (validBasenames.has(tok)) tokens.add(tok);
     }
     pos = end;
   }
@@ -266,6 +256,8 @@ function dependencyGraph(tracked, cwd) {
   const directories = new Map();
   const trackedLookup = new Map();
   const validBasenames = new Set();
+  const validAfterDot = new Set();
+  let maxBasenameLen = 0;
   const addLookup = (key, target) => {
     let list = trackedLookup.get(key);
     if (!list) {
@@ -274,7 +266,16 @@ function dependencyGraph(tracked, cwd) {
     }
     if (!list.includes(target)) list.push(target);
     const slash = key.lastIndexOf("/");
-    validBasenames.add(slash === -1 ? key : key.slice(slash + 1));
+    const base = slash === -1 ? key : key.slice(slash + 1);
+    if (!validBasenames.has(base)) {
+      validBasenames.add(base);
+      if (base.length > maxBasenameLen) maxBasenameLen = base.length;
+      for (let p = base.indexOf("."); p !== -1; p = base.indexOf(".", p + 1)) {
+        const c1 = p + 1 < base.length ? base.charCodeAt(p + 1) : 0;
+        const c2 = p + 2 < base.length ? base.charCodeAt(p + 2) : 0;
+        validAfterDot.add((c1 << 8) | c2);
+      }
+    }
   };
   for (const file of tracked) {
     addLookup(file, file);
@@ -360,7 +361,10 @@ function dependencyGraph(tracked, cwd) {
     }
     const tokens = extractTokens(
       contents,
-      !file.endsWith(".json") && !file.endsWith(".css"),
+      validBasenames,
+      validAfterDot,
+      maxBasenameLen,
+      dockerfile,
     );
     const testDir = browserDirectories.get(file);
     if (file === ".storybook/main.ts") {
@@ -429,9 +433,7 @@ function dependencyGraph(tracked, cwd) {
         }
       }
     }
-    const imports = /\.[cm]?[jt]sx?$/u.test(file)
-      ? sourceImports(contents)
-      : new Set();
+    const imports = sourceImports(contents);
     // Node resolves literal --import arguments from the child process's cwd.
     const preloads = new Set();
     if (contents.includes("--import")) {
@@ -520,9 +522,7 @@ function dependencyGraph(tracked, cwd) {
         if (token.charCodeAt(1) !== 47) continue;
       }
       const local = hasSlash
-        ? dir === "."
-          ? token
-          : posix.join(dir, token)
+        ? posix.join(dir, token)
         : dir === "."
           ? token
           : `${dir}/${token}`;
