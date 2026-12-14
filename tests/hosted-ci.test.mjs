@@ -2468,7 +2468,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   const identityRunner = await read("tests/hosted-keycloak-identity.mjs");
   const applicationMatrix = jobs["application-e2e"].strategy.matrix;
   const transitionOperatorSpec = "meta-transition-operator.spec.ts";
-  const publicSiteSpec = "public-site.spec.ts";
+  const publicSiteSpecs = new Set(["public-site.spec.ts", "public-site-surfaces.spec.ts"]);
   const ownerSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_owner");
   const adminSuites = applicationMatrix.suite.filter(suite => suite.roles === "tenant_admin,supervisor");
   const ownerPlans = [];
@@ -2486,7 +2486,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
     const cases = discoverBrowserCases({ argv, env });
     assert(cases.every(row => row.file !== transitionOperatorSpec),
       `Transition operator cases appeared in the ${locale} owner lane`);
-    const publicCases = cases.filter(row => row.file === publicSiteSpec);
+    const publicCases = cases.filter(row => publicSiteSpecs.has(row.file));
     assert.deepEqual(new Set(publicCases.map(row => row.project)),
       new Set(["desktop", "mobile-390", "tablet-820"]));
     assert(publicCases.every(row => row.expectedStatus === "passed"));
@@ -2510,7 +2510,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
       `Administrator and supervisor shards must run every ${locale} case exactly once`);
     const agentAndAuditor = discoverBrowserCases({ argv, env: { ...env, WASALX_E2E_ROLES: "agent,auditor" } });
     assert([...adminParts, ...agentAndAuditor].every(row =>
-      row.file !== publicSiteSpec && row.file !== transitionOperatorSpec),
+      !publicSiteSpecs.has(row.file) && row.file !== transitionOperatorSpec),
       `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`);
     const adminCaptures = journeyCapturePaths(locale, "tenant-admin",
       adminParts.filter(row => row.id.startsWith(`${locale}/tenant_admin/`)));
@@ -2541,7 +2541,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
         },
       });
       assertCaptureProducers(locale, "platform", cases);
-      assert(cases.every(row => row.file !== publicSiteSpec && row.expectedStatus === "passed"));
+      assert(cases.every(row => !publicSiteSpecs.has(row.file) && row.expectedStatus === "passed"));
       const tabletCases = cases.filter(row => row.project === "tablet-820");
       assert(tabletCases.some(row => row.file === transitionOperatorSpec &&
         row.title.startsWith("operator lost-response recovery keeps exact intent")));
@@ -2552,7 +2552,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   await t.test("owner fixture shards reserve two minutes of planned job time", async () => {
     const { application_owner_planning: timing, jobs: measurements } = JSON.parse(await read(".github/ci-timings.json"));
     const splitParentKey = (key) => {
-      const match = /^([^/]+)\/(application|arabic)(?:-[a-z0-9-]+)?\.spec\.ts$/u.exec(key);
+      const match = /^([^/]+)\/(application|arabic|meta-account-transition-execution|public-site)(?:-[a-z0-9-]+)?\.spec\.ts$/u.exec(key);
       return match ? `${match[1]}/${match[2]}.spec.ts` : null;
     };
     const localeFamilyTotals = new Map();
