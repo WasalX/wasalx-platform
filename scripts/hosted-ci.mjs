@@ -135,10 +135,11 @@ async function main() {
     console.log(summary);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
     if (!selected.length) return;
-    const reporters = process.env.GITHUB_ACTIONS === "true" ? [
-      "--test-reporter=spec", "--test-reporter=./scripts/hosted-ci-timing-reporter.mjs",
+    const timingReporter = new URL("./hosted-ci-timing-reporter.mjs", import.meta.url).href;
+    const reporters = [
+      "--test-reporter=spec", `--test-reporter=${timingReporter}`,
       "--test-reporter-destination=stdout", "--test-reporter-destination=stdout",
-    ] : [];
+    ];
     const coverageDir = process.env.WASALX_UNIT_COVERAGE_DIR;
     if (coverageDir) mkdirSync(coverageDir, { recursive: true });
     const coverage = coverageDir ? [
@@ -155,7 +156,10 @@ async function main() {
       reporters.push("--test-reporter=spec", "--test-reporter-destination=stdout");
     }
     const result = spawnSync(process.execPath, ["--experimental-strip-types", "--import", "./tests/helpers/operator-input-fixtures.mjs",
-      "--test", `--test-concurrency=${unitWorkers}`, ...reporters, ...coverage, ...selected], { stdio: "inherit", windowsHide: true });
+      "--test", `--test-concurrency=${unitWorkers}`, ...reporters, ...coverage, ...selected], {
+      stdio: "inherit",
+      windowsHide: true,
+    });
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
     return;
