@@ -333,7 +333,7 @@ def test_review_paths(files, repo):
     for path, removed in removed_checks.items():
         if removed - new_checks:
             paths.add(path)
-        new_checks.subtract(removed)
+        new_checks -= removed
     return paths
 
 
