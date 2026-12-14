@@ -13,6 +13,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 - **Verdict posting and blob-SHA `GO` carryover:** the project App posts the review as `VERDICT: GO <sha>` or `VERDICT: NO_GO <sha>` using the full reviewed head SHA. The base-branch verifier carries a `GO` forward across pushes when every reviewed critical file has the same Git blob ID and mode at the PR head; never start post-merge or follow-up re-checks when reviewed critical files are byte-identical. The same reviewer re-checks fixes after a `NO_GO` and any changed critical files after a `GO`. A `GO` whose first line names the PR's current head from a reviewer listed in `reviewerAccountIds` automatically re-runs that head's failed `ci-gate` job through the [verdict rerun workflow](.github/workflows/verdict-rerun.yml), when no other job in its latest CI run failed. The workflow logs why it skipped any other verdict comment. A `GO` posted before that run's `ci-gate` job starts needs no rerun, because `ci-gate` reads it when it runs.
 - Re-run the failed `ci-gate` by hand only where the workflow skips or fails: a `GO` naming an older head whose critical files match the current head, posted after that head's CI finished; a failed rerun API call; or a `GO` posted after `ci-gate` failed while other jobs in its run were still running. First check that the `GO` names the head, or an older head with matching critical files, and that no other job failed, then trigger one `--failed` re-run of `ci-gate` (`gh run rerun <run-id> --failed`) through the reviewed project GitHub App helper with `actions=write`. When other jobs failed too, fix them instead; their next run runs `ci-gate` again.
 - Enable auto-merge when opening PRs that leave workflows untouched. Required CI enforces listed reviews. For workflow edits, wait for a GO on the current head before enabling auto-merge and switch it off again before a later push. Use the reviewed project GitHub App for agent pushes, PRs, and reruns.
+- PR label hygiene, conflict marking, preset label sync, and lane policy follow the [PR policy](.github/PR-POLICY.md), calling pinned reusable workflows from `OpsTechs3-Platform/ci-workflows` with repository settings in [`.github/ci-settings.json`](.github/ci-settings.json) and rollout state in [`.github/lane-state.json`](.github/lane-state.json).
 
 ## Checks
 
@@ -98,6 +99,11 @@ The selector runs at the checkout root so its Git pathspecs cover the same files
 | Zammad compatibility | `database-upgrade` | 3 | Rehearses the database upgrade and pre-upgrade restore with the previous published image, after the source checks. |
 | [Main fast guard](.github/workflows/main-fast.yml) | `build-integration` | 2 | Builds the portal twice, fails if the client output differs, and tests its HTTP rendering, `/app` JS bundle budget and security headers on each main push. |
 | Main fast guard | `typecheck` | 2 | Builds the services and runs the TypeScript checks on each main push. |
+| [PR hygiene report](.github/workflows/pr-hygiene-report.yml) | `report` | 1 | Calls the pinned shared read-only PR hygiene report workflow on pull requests to report preset label drift without write permissions. |
+| [PR hygiene](.github/workflows/pr-hygiene.yml) | `hygiene` | 1 | Calls the pinned shared PR hygiene workflow on main pushes and hourly schedules to mark merge conflicts. |
+| [Sync preset labels](.github/workflows/label-sync.yml) | `sync` | 3 | Calls the pinned shared label sync workflow daily and on dispatch to keep preset labels current from the shared catalog without deleting existing repository labels. |
+| [Reconcile PR lanes](.github/workflows/lane-writer.yml) | `reconcile` | 1 | Calls the pinned shared lane writer workflow on main pushes, hourly schedules, and manual dispatches to reconcile PR lane labels, run migration steps, and manage serialized lane state. |
+| [Promote waiting drafts](.github/workflows/promote.yml) | `promote` | 1 | Calls the pinned shared draft promotion workflow on PR closure, draft conversion, and every 15 minutes to advance waiting drafts when lane slots open without dispatching PR branch CI. |
 
 ### Revert-first red main runbook
 
@@ -196,7 +202,7 @@ Use the [security policy](SECURITY.md) for private vulnerability reporting and [
 
 ## Speed and quality gates
 
-The [CI timing sample](.github/ci-timings.json) records 145 post-cutover first attempts, created from 2026-12-07 00:52Z to 2026-12-08 08:25Z and measured on 2026-12-08. From run creation to `ci-gate` completion, p50 was **5:33** and p95 was **15:01** (15.0 min). That is down 36% from the pre-cutover **23:24** (23.4 min) but up from the 30-run cutover sample of 2026-12-07 (p50 **4:32**, p95 **10:17**). That sample left out runs cancelled on their first attempt, as this one does, and four runs rerun before its snapshot. Counting those four reruns on their first attempts, as this sample counts reruns, its window has 34 runs with p50 4:33 and the same p95 of 10:17. `ci-gate` passed on 62 first attempts and failed on 83. Runs cancelled on their first attempt are excluded. [Tier 1 cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134)
+The [CI timing sample](.github/ci-timings.json) was refreshed on 2026-12-14 for r60 job timeout caps (`max(3 min, ceil(p95 * 1.5))`) and preserves the 2026-12-08 post-cutover baseline (145 first attempts created from 2026-12-07 00:52Z to 2026-12-08 08:25Z). From run creation to `ci-gate` completion in that post-cutover sample, p50 was **5:33** and p95 was **15:01** (15.0 min). That is down 36% from the pre-cutover **23:24** (23.4 min) but up from the 30-run cutover sample of 2026-12-07 (p50 **4:32**, p95 **10:17**). That sample left out runs cancelled on their first attempt, as this one does, and four runs rerun before its snapshot. Counting those four reruns on their first attempts, as this sample counts reruns, its window has 34 runs with p50 4:33 and the same p95 of 10:17. `ci-gate` passed on 62 first attempts and failed on 83. Runs cancelled on their first attempt are excluded. [Tier 1 cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134)
 
 Tier 1 targets are runner pickup under 5 seconds, job setup under 15 seconds, and PR feedback and time to mergeable at p50 under 1 minute and p95 at most 2 minutes [#511](https://github.com/WasalX/wasalx-platform/issues/511).
 
@@ -207,10 +213,8 @@ The 2026-12-07 cutover sample also recorded these findings:
 - Advisory TypeScript comparison finished last in 27 runs. It ran outside `ci-gate` dependencies. Sharing the CI workflow could delay a failed gate rerun after a review verdict. The comparison now runs in [its own workflow](.github/workflows/typescript-comparison.yml).
 - Both sampled docs-only PRs ran the source-check matrix and reached the gate in 4:00 and 5:14.
 
-The sample preserves existing job-limit evidence. Workflow YAML defines the limits. The portal's [page budgets](DESIGN.md#speed) track operator experience separately from CI timing.
+Workflow YAML defines the job limits from the measured p95 sample (`max(3 min, ceil(p95 * 1.5))`). The portal's [page budgets](DESIGN.md#speed) track operator experience separately from CI timing.
 
 ## Deviations
 
-| Rule | Reason | Review date |
-| --- | --- | --- |
-| CI/CD and Project definition files: Measure job durations and cap timeouts from p95 | The [sample](.github/ci-timings.json) covers the main image publication matrix. The code-scanning gate has a fixed two-minute API budget and `portal-http` shares the four-minute portal build cap pending hosted timing evidence. Some measured jobs retain explicit headroom for cold builds, retries on external operations, or slow setup. | 2026-12-14 |
+None.

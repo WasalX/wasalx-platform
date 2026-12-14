@@ -38,8 +38,21 @@ const artifactSuite = process.env.WASALX_E2E_LOCALES === "en" ? "application-en"
 const artifactRoot = resolve("output", "playwright", artifactSuite, language);
 const resultsDir = resolve(artifactRoot, "results", role);
 
+const englishApplicationSpecs = [
+  "application.spec.ts",
+  "application-meta-access.spec.ts",
+  "application-meta-migration.spec.ts",
+  "application-connections.spec.ts",
+  "application-bot-workflows.spec.ts",
+  "application-routing-plugins.spec.ts",
+  "application-groups-rules.spec.ts",
+  "application-deliveries.spec.ts",
+  "application-governance.spec.ts",
+  "application-roles.spec.ts",
+];
+
 const tenantSpecs = [
-  language === "ar" ? "arabic.spec.ts" : "application.spec.ts",
+  ...(language === "ar" ? ["arabic.spec.ts"] : englishApplicationSpecs),
   ...(role === "tenant_owner" ? ["public-site.spec.ts"] : []),
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",

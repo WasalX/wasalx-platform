@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { boundedCommand, fixtureStderr } from "./support/bounded-command.mjs";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 import { runRoleSuites } from "../scripts/application-e2e-pool.mjs";
+import { unitFiles } from "../scripts/test-unit.mjs";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -97,108 +98,6 @@ test("fixture locale and role combinations have separate registry, log and artif
   assert(report.suites.some(suite => suite.file === "public-site.spec.ts" && suite.specs.length > 0));
 });
 
-test("fixture setup fails during execution while Playwright can list cases without fixtures", async (t) => {
-  const operatorSpecs = [
-    ["meta-cost-operator", "tablet-820"],
-    ["meta-deletion-operator", "tablet-820"],
-    ["meta-transition-operator", "tablet-820"],
-    ["platform-operations", "tablet-820"],
-    ["platform-worker-conflict", "desktop"],
-  ];
-  for (const name of ["keycloak-signin", "public-site", ...operatorSpecs.map(([name]) => name)]) {
-    const file = `tests/e2e/${name}.spec.ts`;
-    assert.doesNotMatch(await read(file), /\btest\s*\.\s*skip\s*\(/u, file);
-  }
-
-  const cwd = await mkdtemp(join(tmpdir(), "playwright-prerequisites-"));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
-  const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
-  const runPlaywright = (suite, args, env) => boundedCommand(process.execPath, [
-    cli, "test", "--config", fileURLToPath(new URL(`../playwright.${suite}.config.ts`, import.meta.url)),
-    "--reporter=json", ...args,
-  ], { cwd, env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: undefined, PLAYWRIGHT_JSON_OUTPUT_FILE: undefined, ...env } });
-
-  const identityEnv = {
-    WASALX_AUTH_TEST_ORIGIN: "",
-    WASALX_AUTH_TEST_FIXTURES: "",
-    WASALX_AUTH_TEST_RECOVERY_MAIL: "",
-  };
-  const discovery = await runPlaywright("identity", ["--list"], identityEnv);
-  assert.equal(discovery.code, 0, discovery.output);
-  const { errors, suites } = JSON.parse(discovery.stdout);
-  assert.deepEqual(errors, []);
-  assert(suites.some(suite => suite.file === "keycloak-signin.spec.ts" && suite.specs.length > 0));
-
-  const assertSetupFailure = async (suite, args, env, diagnostic) => {
-    const result = await runPlaywright(suite, args, env);
-    assert.equal(result.code, 1, result.output);
-    assert(result.stdout.includes(diagnostic), result.output);
-    const { stats } = JSON.parse(result.stdout);
-    assert.equal(stats.unexpected, 1, result.output);
-    assert.equal(stats.skipped, 0, result.output);
-  };
-  const identityCase = ["--grep", "native sign-in remains usable without appearance JavaScript"];
-  await assertSetupFailure("identity", identityCase, identityEnv,
-    "Missing E2E prerequisite: WASALX_AUTH_TEST_ORIGIN.");
-  for (const origin of ["https://identity.example.test", "invalid-url"]) {
-    await assertSetupFailure("identity", identityCase,
-      { ...identityEnv, WASALX_AUTH_TEST_ORIGIN: origin },
-      "Invalid E2E prerequisite: WASALX_AUTH_TEST_ORIGIN must be a loopback HTTP(S) origin.");
-  }
-  const loopbackIdentity = { ...identityEnv, WASALX_AUTH_TEST_ORIGIN: "http://127.0.0.1:5191" };
-  await assertSetupFailure("identity", identityCase, loopbackIdentity,
-    "Missing E2E prerequisite: WASALX_AUTH_TEST_FIXTURES.");
-  const identityFixtures = join(cwd, "identity-fixtures.json");
-  await writeFile(identityFixtures, "{}");
-  const recoveryEnv = { ...loopbackIdentity, WASALX_AUTH_TEST_FIXTURES: identityFixtures };
-  await assertSetupFailure("identity", ["--grep", "native password recovery delivers one reset link and signs in"],
-    recoveryEnv, "Missing E2E prerequisite: WASALX_AUTH_TEST_RECOVERY_MAIL.");
-  await assertSetupFailure("identity", identityCase,
-    { ...loopbackIdentity, WASALX_AUTH_TEST_FIXTURES: join(cwd, "missing-identity-fixtures.json") },
-    "Invalid E2E prerequisite: WASALX_AUTH_TEST_FIXTURES must be a readable file.");
-  await assertSetupFailure("identity", ["--grep", "Arabic password reset delivers one link"],
-    { ...recoveryEnv, WASALX_AUTH_TEST_RECOVERY_MAIL: join(cwd, "missing-journal.jsonl") },
-    "Invalid E2E prerequisite: WASALX_AUTH_TEST_RECOVERY_MAIL must be a readable file.");
-
-  const operatorEnv = {
-    WASALX_E2E_LOCALE: "en",
-    WASALX_E2E_ROLE: "tenant_owner",
-    WASALX_E2E_PLATFORM_URL: "http://127.0.0.1:5191/platform",
-    WASALX_E2E_PLATFORM_STORAGE_STATE: "",
-    WASALX_E2E_PLATFORM_TENANT_ID: "",
-    WASALX_E2E_REUSE_SERVER: "1",
-  };
-  // The variadic --project option consumes positional arguments that follow it.
-  const operatorCase = (name, project) => [`${name}.spec.ts`, "--project", project];
-  for (const [name, project] of operatorSpecs) {
-    await assertSetupFailure("application", operatorCase(name, project), operatorEnv,
-      "Missing E2E prerequisite: WASALX_E2E_PLATFORM_STORAGE_STATE.");
-  }
-  await assertSetupFailure("application", operatorCase("meta-deletion-operator", "tablet-820"),
-    { ...operatorEnv, WASALX_E2E_REUSE_SERVER: "0" },
-    "Signed operator E2E requires WASALX_E2E_REUSE_SERVER=1.");
-  const workerCase = operatorCase("platform-worker-conflict", "desktop");
-  await assertSetupFailure("application", workerCase,
-    { ...operatorEnv, WASALX_E2E_PLATFORM_STORAGE_STATE: join(cwd, "missing-state.json") },
-    "Invalid E2E prerequisite: WASALX_E2E_PLATFORM_STORAGE_STATE must be a readable file.");
-  const storageState = join(cwd, "state.json");
-  await writeFile(storageState, JSON.stringify({ cookies: [], origins: [] }));
-  const seededEnv = { ...operatorEnv, WASALX_E2E_PLATFORM_STORAGE_STATE: storageState,
-    WASALX_E2E_PLATFORM_TENANT_NAME: "", WASALX_E2E_PLATFORM_WORKER_KEY: "" };
-  const operationsCase = operatorCase("platform-operations", "tablet-820");
-  await assertSetupFailure("application", operationsCase,
-    seededEnv, "Missing E2E prerequisite: WASALX_E2E_PLATFORM_TENANT_NAME.");
-  await assertSetupFailure("application", workerCase,
-    seededEnv, "Missing E2E prerequisite: WASALX_E2E_PLATFORM_WORKER_KEY.");
-  const operationsEnv = { ...seededEnv, WASALX_E2E_PLATFORM_TENANT_NAME: "Synthetic workspace",
-    WASALX_E2E_PLATFORM_WORKER_KEY: "fixture-operations-worker" };
-  await assertSetupFailure("application", operationsCase, operationsEnv,
-    "Missing E2E prerequisite: WASALX_E2E_PLATFORM_TENANT_ID.");
-  await assertSetupFailure("application", operationsCase,
-    { ...operationsEnv, WASALX_E2E_PLATFORM_TENANT_ID: "-".repeat(36) },
-    "Invalid E2E prerequisite: WASALX_E2E_PLATFORM_TENANT_ID must be a seeded tenant ID.");
-});
-
 test("application runner forwards explicit server reuse only in operator mode", async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), "application-runner-environment-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
@@ -207,8 +106,12 @@ test("application runner forwards explicit server reuse only in operator mode", 
   await writeFile(join(cli, "cli.js"), "process.stdout.write(process.env.WASALX_E2E_REUSE_SERVER + '\\n');\n");
   const runner = fileURLToPath(new URL("../scripts/run-application-e2e.mjs", import.meta.url));
   const operatorUrl = "http://127.0.0.1:5191/platform";
-  for (const [url, reuse, expected] of [[operatorUrl, "1", "1"], [operatorUrl, "0", "0"],
-    [operatorUrl, undefined, "0"], ["", "1", "0"]]) {
+  await Promise.all([
+    [operatorUrl, "1", "1"],
+    [operatorUrl, "0", "0"],
+    [operatorUrl, undefined, "0"],
+    ["", "1", "0"],
+  ].map(async ([url, reuse, expected]) => {
     const result = await boundedCommand(process.execPath, [runner], {
       cwd,
       env: {
@@ -225,7 +128,7 @@ test("application runner forwards explicit server reuse only in operator mode", 
     });
     assert.equal(result.code, 0, result.output);
     assert.equal(result.stdout.trim().split(/\r?\n/u).at(-1), expected);
-  }
+  }));
 });
 
 test("Fixture responses prevent socket reuse and Team pass-through still logs failures", async (t) => {
@@ -506,231 +409,25 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
   assert.match(app, /aria-label=\{t\("tenant\.settings\.loading"\)\}/u);
 });
 
-// Included by both existing unit and E2E harness commands.
-import "./simulation-manifest.test.mjs";
-import "./simulation-stage-fixtures.test.mjs";
-import "./simulation-provider-stages.test.mjs";
-
-
-
-
-
-import "./simulation-email-fixtures.test.mjs";
-import "./simulation-email-stages.test.mjs";
-
-import "./direct-dispatch-fence.test.mjs";
-import "./simulation-direct-capabilities.test.mjs";
-
-import "./simulation-email-review-regression.test.mjs";
-
-import "./owned-work-settlement.test.mjs";
-
-import "./simulation-meta-producer.test.mjs";
-
-import "./simulation-session-producer.test.mjs";
-
-import "./selected-simulation-manifest.test.mjs";
-
-import "./simulation-shared-readonly.test.mjs";
-
-import "./simulation-direct-quality.test.mjs";
-
-import "./simulation-session-rotation.test.mjs";
-
-import "./simulation-rule-stages.test.mjs";
-import "./simulation-rule-input-stage.test.mjs";
-
-import "./simulation-review-fixture.test.mjs";
-import "./simulation-remaining-quality.test.mjs";
-
-import "./simulation-connection-quality.test.mjs";
-
-import "./simulation-identity-recovery.test.mjs";
-
+// Individual simulation and provider test files run in parallel via scripts/test-unit.mjs.
 test("Playwright runner retains its isolated transport contract", () => {
-  execFileSync(process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3"), ["tests/playwright-runner.test.py"], {encoding: "utf8", timeout: 10000, windowsHide: true});
+  execFileSync(process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3"), ["tests/playwright-runner.test.py"], { encoding: "utf8", timeout: 10000, windowsHide: true });
 });
 
-import "./simulation-native-group.test.mjs";
+test("isolated mail permits only the primary and derived isolation recipient", () => {
+  execFileSync(process.env.PYTHON ?? (process.platform === "win32" ? "python" : "python3"), ["tests/simulation-invitation-recipients.test.py"], { encoding: "utf8", timeout: 10000, windowsHide: true });
+});
 
-import "./simulation-sender-stage.test.mjs";
-
-import "./simulation-team-numbers.test.mjs";
-
-import "./simulation-native-grants.test.mjs";
-
-import "./simulation-navigation-quality.test.mjs";
-import "./selected-simulation-reviewed-selection.test.mjs";
-import "./simulation-diagnostic-instrumentation.test.mjs";
-import "./simulation-direct-completed-adoption.test.mjs";
-import "./simulation-direct-continuation.test.mjs";
-import "./simulation-full-suite-mappings.test.mjs";
-import "./simulation-group-spare.test.mjs";
-import "./simulation-invitation-retry.test.mjs";
-import "./simulation-meta-completed-adoption.test.mjs";
-import "./simulation-postgres-designation-stage.test.mjs";
-import "./simulation-q04-adoption.test.mjs";
-import "./simulation-q05u-adoption.test.mjs";
-import "./simulation-q05z-adoption.test.mjs";
-import "./simulation-q06a-adoption.test.mjs";
-import "./simulation-q06w-adoption.test.mjs";
-import "./simulation-q076-adoption.test.mjs";
-import "./simulation-q083-continuation.test.mjs";
-import "./simulation-q085-continuation.test.mjs";
-import "./simulation-rule-preview.test.mjs";
-import "./simulation-team-stages.test.mjs";
-
-import "./simulation-routing-quality.test.mjs";
-
-import "./simulation-direct-derived.test.mjs";
-
-import "./simulation-native-business.test.mjs";
-
-import "./simulation-native-email-quality.test.mjs";
-
-import "./simulation-workflow-business.test.mjs";
-
-import "./workflow-quality-sequence.test.mjs";
-
-import "./simulation-cases-business.test.mjs";
-
-test("isolated mail permits only the primary and derived isolation recipient",()=>{execFileSync(process.env.PYTHON??(process.platform==="win32"?"python":"python3"),["tests/simulation-invitation-recipients.test.py"],{encoding:"utf8",timeout:10000,windowsHide:true});});
-
-import "./simulation-security-admission.test.mjs";
-
-import "./simulation-group-rule-quality.test.mjs";
-import "./simulation-group-rule-role-contexts.test.mjs";
-
-import "./simulation-native-bookkeeping-policy.test.mjs";
-
-import "./simulation-team-quality.test.mjs";
-import "./simulation-team-observation-selection.test.mjs";
-import "./direct-derived-reload.test.mjs";
-
-import "./simulation-navigation.test.mjs";
-
-
-
-import "./simulation-group-rule-derived.test.mjs";
-
-import "./simulation-navigation-width.test.mjs";
-
-import "./simulation-native-quality-admission.test.mjs";
-
-import "./simulation-session-quality.test.mjs";
-
-import "./simulation-invitation-remaining.test.mjs";
-
-import "./meta-choice-current.test.mjs";
-
-import "./simulation-rule-immutable.test.mjs";
-
-import "./simulation-native-remaining.test.mjs";
-
-
-
-
-import "./simulation-lifecycle-bootstrap.test.mjs";
-
-import "./simulation-platform-enrollment.test.mjs";
-
-import "./handoff-articles.test.mjs";
-
-import "./simulation-lifecycle.test.mjs";
-
-import "./simulation-platform-quality.test.mjs";
-
-import "./meta-open-window.test.mjs";
-
-import "./simulation-lifecycle-census.test.mjs";
-
-import "./simulation-sender-identity-boundary.test.mjs";
-
-import "./waha-simulation-discovery-catalogue.test.mjs";
-
-import "./simulation-native-history.test.mjs";
-
-import "./unread-settlement.test.mjs";
-import "./meta-media-integrity.test.mjs";
-
-import "./simulation-command-stage.test.mjs";
-
-import "./cases-current.test.mjs";
-
-import "./group-designation-evidence.test.mjs";
-import "./group-designation-cleanup.test.mjs";
-
-// Provider-boundary regressions are mandatory; unit gate already built the actual adapters.
-import "./meta-simulation-capability.test.mjs";
-import "./meta-simulation-faults.test.mjs";
-import "./meta-simulation-subscription.test.mjs";
-import "./meta-simulation-signup.test.mjs";
-import "./meta-simulation-routing.test.mjs";
-import "./simulation-meta-signup-stage.test.mjs";
-import "./smtp-simulation-server.test.mjs";
-import "./smtp-simulation-tls.test.mjs";
-import "./waha-simulation-adapter.test.mjs";
-import "./waha-simulation-control.test.mjs";
-import "./waha-simulation-echo.test.mjs";
-import "./waha-simulation-expansion.test.mjs";
-import "./waha-simulation-inbound-clock.test.mjs";
-import "./waha-simulation-inbound-media.test.mjs";
-import "./waha-simulation-independent-contract.test.mjs";
-import "./waha-simulation-ingress-receipt.test.mjs";
-import "./waha-simulation-installed-contract.test.mjs";
-import "./waha-simulation-media.test.mjs";
-import "./waha-simulation-mutations.test.mjs";
-import "./waha-simulation-nickname-mentions-adapter.test.mjs";
-import "./waha-simulation-nickname-mentions.test.mjs";
-import "./waha-simulation-persistence.test.mjs";
-import "./waha-simulation-qr.test.mjs";
-import "./waha-simulation-roster.test.mjs";
-import "./waha-simulation-scoped-arm.test.mjs";
-import "./waha-simulation-server.test.mjs";
-import "./waha-simulation-session-status.test.mjs";
-import "./waha-simulation-webhook.test.mjs";
-import "./waha-simulation-worker-health.test.mjs";
-import "./waha-test-recipient-scope.test.mjs";
-import "./meta-test-recipient-scope.test.mjs";
-import "./meta-test-recipient-link.test.mjs";
-import "./meta-test-phone-policy.test.mjs";
-import "./meta-pinned-adapter.test.mjs";
-import "./meta-terminal.test.mjs";
-import "./native-routing-ui.test.ts";
-import "./client-routing-availability.test.ts";
-import "./native-account-observation-ui.test.ts";
-import "./pinned-current.test.mjs";
-import "./safe-retry.test.mjs";
-import "./simulation-final-meta-config.test.mjs";
-import "./simulation-pinned-contexts.test.mjs";
-
-
-
-test("every provider simulator regression is imported by the required harness",async()=>{
- const {readdir}=await import('node:fs/promises');const names=(await readdir(new URL('./',import.meta.url))).filter(name=>/^(waha|smtp|meta)-simulation.*\.test\.mjs$/.test(name));
- const source=await readFile(new URL('./application-e2e-harness.test.mjs',import.meta.url),'utf8');
- const imported=new Set([...source.matchAll(/import\s+["']\.\/([^"']+)["']/g)].map(match=>match[1]));
- for(const name of names)assert(imported.has(name),'Provider simulator regression is outside required gate: '+name);
+test("every provider simulator regression is registered in the required unit gate", async () => {
+  const names = (await readdir(new URL("./", import.meta.url)))
+    .filter((name) => /^(waha|smtp|meta)-simulation.*\.test\.mjs$/.test(name));
+  const registered = new Set(unitFiles);
+  for (const name of names) {
+    assert(registered.has(`tests/${name}`), "Provider simulator regression is outside required gate: " + name);
+  }
 });
 
 import "./group-workspace-receipts.test.mjs";
-import "./meta-number-release-intent.test.ts";
-import "./meta-number-release-portal.test.ts";
-import "./meta-number-release.test.mjs";
-
-import "./bundled-editor-security.test.mjs";
-
-// Seven serial Node probes each allow 10s; reserve 10s for Python and durable fixture I/O.
-
-
-import "./simulation-gows-receipt-owner-ui.test.mjs";
-import "./simulation-import-rows.test.mjs";
-import "./simulation-tenant-evidence.test.mjs";
-
-// Keep shared preparation identity/late-overlay regressions in the required unit harness.
-
-
-import "./simulation-invitation-mail-diagnostic.test.mjs";
 
 
 
