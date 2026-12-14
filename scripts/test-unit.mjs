@@ -38,15 +38,20 @@ export const unitFiles = ["tests/operator-input.test.mjs","tests/no-agent-instru
   "tests/cases-current.test.mjs",
   "tests/ci-browser-runtime.test.mjs",
   "tests/ci-phase-admission.test.mjs",
+  "tests/ci-postgres-runtime.test.mjs",
+  "tests/ci-postgres-runtime-cancel.test.mjs",
   "tests/client-routing-availability.test.ts",
   "tests/csv-export-portal.test.mjs",
   "tests/dev-install-probe.test.mjs",
   "tests/direct-dispatch-fence.test.mjs",
+  "tests/e2e-prerequisites-identity.test.mjs",
+  "tests/e2e-prerequisites-operator.test.mjs",
   "tests/group-designation-cleanup.test.mjs",
   "tests/group-designation-evidence.test.mjs",
   "tests/group-workspace-receipts.test.mjs",
   "tests/hosted-ci.test.mjs",
   "tests/ui-coverage.test.mjs",
+  "tests/ui-coverage-repository.test.mjs",
   "tests/pr-size.test.mjs",
   "tests/source-endpoint-literals.test.mjs",
   "tests/i18n-foundation.test.mjs",
@@ -136,6 +141,7 @@ export const unitFiles = ["tests/operator-input.test.mjs","tests/no-agent-instru
   "tests/inbox-url-state.test.mjs",
   "tests/design-1314-quick-jump.test.mjs",
   "tests/label-in-name.test.mjs",
+  "tests/slow-test-reporters.test.mjs",
 ];
 export const { unitAllowlist } = JSON.parse(readFileSync(new URL("./hosted-ci-config.json", import.meta.url)));
 const localUnitFiles = [...unitFiles, ...Object.keys(unitAllowlist).filter(file => unitAllowlist[file].runner === "test:unit")];
@@ -145,7 +151,20 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     validateUnitAddonInputs();
     console.log(`Unit Ruby prerequisite: ${unitRubyPrerequisite()} (minitest available)`);
     // Bound file workers on the shared runner; suites also spawn Ruby/Python children.
-    const result = spawnSync(process.execPath, ["--experimental-strip-types", "--test", `--test-concurrency=${unitConcurrency()}`, ...localUnitFiles], { stdio: "inherit" });
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--test",
+        `--test-concurrency=${unitConcurrency()}`,
+        "--test-reporter=spec",
+        "--test-reporter=./scripts/hosted-ci-timing-reporter.mjs",
+        "--test-reporter-destination=stdout",
+        "--test-reporter-destination=stdout",
+        ...localUnitFiles,
+      ],
+      { stdio: "inherit", env: { ...process.env, WASALX_SLOW_TEST_SUMMARY: "1" } },
+    );
     if (result.error) console.error(result.error.message);
     process.exitCode = result.status ?? 1;
   } catch (error) {
