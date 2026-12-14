@@ -356,7 +356,7 @@ jobs:
     timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 5 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 4 || 5 }}
       matrix:
         include:
           - {name: Lint, mode: lint}
@@ -663,7 +663,7 @@ jobs:
       packages: read
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 4 }}
+      max-parallel: 4
       matrix:
         shard: [1, 2, 3, 4]
     services:
@@ -702,6 +702,25 @@ jobs:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
           force-build: 'true'
+      - name: Configure disposable PostgreSQL durability settings
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" psql --username postgres --dbname wasalx_ci --set ON_ERROR_STOP=1 --tuples-only --no-align \
+            --command "ALTER SYSTEM SET fsync = off;" \
+            --command "ALTER SYSTEM SET synchronous_commit = off;" \
+            --command "ALTER SYSTEM SET full_page_writes = off;" \
+            --command "SELECT pg_reload_conf();" >/dev/null
+          settings=""
+          for _ in $(seq 1 20); do
+            settings=$(docker exec "$POSTGRES_CONTAINER" psql --username postgres --dbname wasalx_ci --tuples-only --no-align \
+              --command "SELECT current_setting('fsync') || '|' || current_setting('synchronous_commit') || '|' || current_setting('full_page_writes')")
+            if [[ "$settings" == "off|off|off" ]]; then
+              break
+            fi
+            sleep 0.1
+          done
+          test "$settings" = "off|off|off"
       - name: Test PostgreSQL integration
         env:
           SHARD: ${{ matrix.shard }}
@@ -777,7 +796,7 @@ jobs:
     timeout-minutes: 6
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 2 }}
+      max-parallel: 2
       matrix:
         suite: [tenant, platform]
     steps:
@@ -852,7 +871,7 @@ jobs:
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 12 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 8 || 12 }}
       matrix:
         suite:
           # Playwright assigns whole test groups using these relative shard sizes.
@@ -977,7 +996,7 @@ jobs:
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 2 }}
+      max-parallel: 2
       matrix:
         locale: [en, ar]
     steps:
@@ -1064,6 +1083,7 @@ jobs:
           KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
+            --cache-from type=registry,ref=ghcr.io/wasalx/buildcache:foundation-keycloak \
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
@@ -1135,7 +1155,7 @@ jobs:
     timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 8 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 6 || 8 }}
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     permissions: {contents: read, packages: read}
     steps:

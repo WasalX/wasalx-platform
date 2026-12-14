@@ -25,12 +25,12 @@ jobs:
     name: Zammad compatibility (${{ matrix.part }})
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 3
       matrix:
-        part: [browser, native]
+        part: [browser-1, browser-2, native]
         exclude: ${{ fromJSON(inputs.browser-only && '[{"part":"native"}]' || '[]') }}
     concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad-browser' || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
+      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-browser-{0}', strategy.job-index) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: &compatibility-timeout 39
@@ -72,7 +72,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Prepare pinned Zammad Chromium runtime
-        if: matrix.part == 'browser'
+        if: matrix.part == 'browser-1' || matrix.part == 'browser-2'
         timeout-minutes: 7
         run: |
           playwright_image=$(python3 -B scripts/release/installer-mirror-images.py fixture playwright-runtime --pull)
@@ -87,13 +87,13 @@ jobs:
         id: compatibility-tests
         env:
           WASALX_ZAMMAD_COMPATIBILITY_PART: ${{ matrix.part }}
-          WASALX_ZAMMAD_PINNED_BROWSER: ${{ matrix.part == 'browser' && '1' || '' }}
+          WASALX_ZAMMAD_PINNED_BROWSER: ${{ (matrix.part == 'browser-1' || matrix.part == 'browser-2') && '1' || '' }}
           WASALX_IMAGE_CATALOG: release/installer-images.json
           WASALX_ZAMMAD_CAPTURE_MANIFEST: &zammad-capture-manifest ${{ runner.temp }}/zammad-agent-panel-paths
         run: exec node --experimental-test-isolation=none --test tests/zammad-image-browser-compat.test.mjs
       - name: Verify and stage Zammad agent panel captures
         id: journey-captures
-        if: success() && matrix.part == 'browser'
+        if: success() && matrix.part == 'browser-2'
         env:
           CAPTURE_NAME: zammad-agent-panel-captures
           WASALX_ZAMMAD_CAPTURE_MANIFEST: *zammad-capture-manifest
