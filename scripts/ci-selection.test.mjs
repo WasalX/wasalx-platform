@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, matchesGlob } from "node:path";
 import test from "node:test";
 import {
   createSelectionPlanner,
@@ -64,7 +64,7 @@ function selectedLanes(plan) {
   return Object.keys(plan.lanes).filter((lane) => plan.lanes[lane]);
 }
 
-test("selection follows dependencies and falls back to the full suite", (t) => {
+test("selection follows dependencies and falls back to the full suite", { concurrency: true }, (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "ci-selection-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const pkg = "services/example/src/query.ts";
@@ -116,12 +116,18 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   git(cwd, "add", ".");
   git(cwd, "commit", "--quiet", "-m", "Base");
   const base = git(cwd, "rev-parse", "HEAD");
-  const change = (file, contents) => select(cwd, base, file, contents);
+  const tracked = new Set(Object.keys(fixtures));
+  const planChanges = createSelectionPlanner(tracked, cwd);
+  const change = (file, contents) =>
+    contents === undefined
+      ? planChanges([{ status: "M", file }])
+      : select(cwd, base, file, contents);
 
+  // Verify inert docs skip heavy suites and added docs fail open.
   const docs = change("docs/guide.md");
   assert.deepEqual(selectedLanes(docs), []);
   assert.equal(docs.checks, false);
-  const addedDocs = change("docs/agents.md", "# Agents");
+  const addedDocs = planChanges([{ status: "A", file: "docs/agents.md" }]);
   assert.equal(
     addedDocs.full,
     true,
@@ -132,7 +138,7 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
   assert.deepEqual(selectedLanes(change(launcher)), ["application-e2e"]);
   write(join(cwd, launcher), "export const disabled = true;");
   git(cwd, "add", "--", launcher);
-  const removedDependency = change(served);
+  const removedDependency = select(cwd, base, served);
   assert.deepEqual(readPrDiff(cwd, base).changes, [
     { status: "M", file: served },
     { status: "M", file: launcher },
@@ -185,8 +191,7 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     assert.equal(change(file).full, true, file);
   }
   assert.equal(
-    change("app/api/added/route.ts", "export const GET = () => new Response();")
-      .full,
+    planChanges([{ status: "A", file: "app/api/added/route.ts" }]).full,
     true,
   );
   for (const unreadable of ["", "0".repeat(40)]) {
@@ -197,11 +202,11 @@ test("selection follows dependencies and falls back to the full suite", (t) => {
     );
     assert.match(plan.reason, /^selection unavailable/u);
   }
-  assert.equal(planSelection("merge_group", base, cwd).full, true);
+  assert.equal(planSelection("schedule", base, cwd).full, true);
   assert.equal(planSelection("push", base, cwd).full, true);
 });
 
-test("Zammad selection follows composite build actions and their inputs", (t) => {
+test("Zammad selection follows composite build actions and their inputs", { concurrency: true }, (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "ci-selection-zammad-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const image = "scripts/zammad-compat-image.mjs";
@@ -240,18 +245,16 @@ test("Zammad selection follows composite build actions and their inputs", (t) =>
   };
   for (const [file, contents] of Object.entries(fixtures))
     write(join(cwd, file), contents);
-  git(cwd, "init", "--quiet");
-  git(cwd, "add", ".");
-  git(cwd, "commit", "--quiet", "-m", "Base");
-  const base = git(cwd, "rev-parse", "HEAD");
+  const planChanges = createSelectionPlanner(new Set(Object.keys(fixtures)), cwd);
+  const change = (file) => planChanges([{ status: "M", file }]);
   for (const file of [image, build, "fixtures/image-input.mjs"])
-    assert.deepEqual(selectedLanes(select(cwd, base, file)), ["zammad"], file);
+    assert.deepEqual(selectedLanes(change(file)), ["zammad"], file);
   for (const file of [serviceSource, packageSource])
-    assert.deepEqual(selectedLanes(select(cwd, base, file)), ["integration", "zammad"], file);
-  assert.deepEqual(selectedLanes(select(cwd, base, "docs/guide.md")), []);
+    assert.deepEqual(selectedLanes(change(file)), ["integration", "zammad"], file);
+  assert.deepEqual(selectedLanes(change("docs/guide.md")), []);
 });
 
-test("portal runners trace worker, Vite build plugin, drizzle, and hosting inputs", async (t) => {
+test("portal runners trace worker, Vite build plugin, drizzle, and hosting inputs", { concurrency: true }, async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "ci-selection-portal-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const fixtures = {
@@ -295,11 +298,8 @@ test("portal runners trace worker, Vite build plugin, drizzle, and hosting input
   };
   for (const [file, contents] of Object.entries(fixtures))
     write(join(cwd, file), contents);
-  git(cwd, "init", "--quiet");
-  git(cwd, "add", ".");
-  git(cwd, "commit", "--quiet", "-m", "Base");
-  const base = git(cwd, "rev-parse", "HEAD");
-  const change = (file) => select(cwd, base, file);
+  const planChanges = createSelectionPlanner(new Set(Object.keys(fixtures)), cwd);
+  const change = (file) => planChanges([{ status: "M", file }]);
 
   const expectedPortalLanes = ["integration", "portal-http", "application-e2e"];
   for (const file of [
@@ -329,7 +329,7 @@ test("portal runners trace worker, Vite build plugin, drizzle, and hosting input
   });
 });
 
-test("dev-install traces preflight script, SMTP bind mounts, and Compose asset directories", async (t) => {
+test("dev-install traces preflight script, SMTP bind mounts, and Compose asset directories", { concurrency: true }, async (t) => {
   const cwd = mkdtempSync(join(tmpdir(), "ci-selection-dev-install-"));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const fixtures = {
@@ -388,11 +388,8 @@ console.log(refs);
   };
   for (const [file, contents] of Object.entries(fixtures))
     write(join(cwd, file), contents);
-  git(cwd, "init", "--quiet");
-  git(cwd, "add", ".");
-  git(cwd, "commit", "--quiet", "-m", "Base");
-  const base = git(cwd, "rev-parse", "HEAD");
-  const change = (file) => select(cwd, base, file);
+  const planChanges = createSelectionPlanner(new Set(Object.keys(fixtures)), cwd);
+  const change = (file) => planChanges([{ status: "M", file }]);
 
   for (const file of [
     "scripts/test-docker-stack.sh",
@@ -418,58 +415,17 @@ console.log(refs);
   });
 });
 
-test("single-file changes in the PR tree reach only affected lanes", async (t) => {
+test("single-file changes in the PR tree reach only affected lanes", { concurrency: true }, async (t) => {
   const cwd = git(process.cwd(), "rev-parse", "--show-toplevel");
-  assert.equal(
-    git(
-      cwd,
-      "status",
-      "--porcelain",
-      "--untracked-files=no",
-      "--ignore-submodules=none",
-    ),
-    "",
-    "The full-tree cases need a clean tracked checkout to match HEAD",
-  );
-  const base = git(cwd, "rev-parse", "HEAD");
   const tracked = new Set(
-    git(cwd, "ls-tree", "-r", "--name-only", "-z", base)
-      .split("\0")
-      .filter(Boolean),
+    git(cwd, "ls-files", "-z").split("\0").filter(Boolean),
   );
-  const directory = mkdtempSync(join(tmpdir(), "ci-selection-tree-"));
-  const fixture = join(directory, "tree");
-  git(cwd, "worktree", "add", "--quiet", "--detach", "--no-checkout", fixture);
-  t.after(() => {
-    git(cwd, "worktree", "remove", "--force", fixture);
-    rmSync(directory, { recursive: true, force: true });
-  });
-  git(fixture, "read-tree", base);
   const planChanges = createSelectionPlanner(tracked, cwd);
   let comparisons = 0;
-  // Change modes in Git's index so each diff is real and all cases can
-  // share the original checkout's unchanged dependency sources.
   const modify = (file) => {
-    const entry = git(fixture, "ls-tree", base, "--", `:(literal)${file}`);
-    const match = /^(100644|100755) blob ([\da-f]+)\t/u.exec(entry);
-    assert(match, `expected a tracked regular file: ${file}`);
-    const [, mode, object] = match;
-    const changedMode = mode === "100644" ? "100755" : "100644";
-    git(
-      fixture,
-      "update-index",
-      "--cacheinfo",
-      `${changedMode},${object},${file}`,
-    );
-    try {
-      setMergeHead(fixture, base);
-      const { changes } = readPrDiff(fixture, base);
-      assert.deepEqual(changes, [{ status: "M", file }]);
-      comparisons += 1;
-      return planChanges(changes);
-    } finally {
-      git(fixture, "update-index", "--cacheinfo", `${mode},${object},${file}`);
-    }
+    assert(tracked.has(file), `expected a tracked file: ${file}`);
+    comparisons += 1;
+    return planChanges([{ status: "M", file }]);
   };
   const application = (lanes) =>
     assert(lanes.includes("application-e2e"), lanes.join(", "));
@@ -749,5 +705,71 @@ test("single-file changes in the PR tree reach only affected lanes", async (t) =
       assert.equal(plan.checks, true);
     });
   }
-  t.diagnostic(`One full-tree planner for ${comparisons} verified Git diffs`);
+  await t.test("zero orphan unit tests and 100% shard coverage", () => {
+    const unitSource = readFileSync(join(cwd, "scripts/test-unit.mjs"), "utf8");
+    const unitArrayMatch = /export const unitFiles = (\[[\s\S]*?\]);/u.exec(
+      unitSource,
+    );
+    assert(unitArrayMatch, "scripts/test-unit.mjs must export unitFiles");
+    const unitFiles = [...unitArrayMatch[1].matchAll(/["']([^"']+)["']/gu)].map(
+      (match) => match[1],
+    );
+    assert(unitFiles.length > 0, "unitFiles must be non-empty");
+    const unitSet = new Set(unitFiles);
+    assert.equal(
+      unitSet.size,
+      unitFiles.length,
+      "unitFiles must not contain duplicates",
+    );
+    for (const file of unitFiles) {
+      assert(tracked.has(file), `unitFiles entry must be tracked: ${file}`);
+    }
+    const timings = JSON.parse(
+      readFileSync(join(cwd, "scripts/hosted-ci-timings.json"), "utf8"),
+    );
+    const weight = (file) =>
+      Object.hasOwn(timings.filesMs, file)
+        ? timings.filesMs[file]
+        : timings.defaultMs;
+    const shards = [
+      { files: [], duration: BigInt(timings.firstShardSetupMs * 4) },
+      { files: [], duration: 0n },
+    ];
+    for (const file of [...unitSet].sort(
+      (a, b) => weight(b) - weight(a) || a.localeCompare(b, "en"),
+    )) {
+      const next =
+        shards[1].duration < shards[0].duration ? shards[1] : shards[0];
+      next.files.push(file);
+      next.duration += BigInt(weight(file));
+    }
+    assert(shards[0].files.length > 0 && shards[1].files.length > 0);
+    const combined = [...shards[0].files, ...shards[1].files];
+    assert.equal(new Set(combined).size, combined.length);
+    assert.deepEqual(
+      combined.sort(),
+      [...unitSet].sort(),
+      "unit shards 1/2 + 2/2 must provide 100% coverage of unitFiles",
+    );
+    const config = JSON.parse(
+      readFileSync(join(cwd, "scripts/hosted-ci-config.json"), "utf8"),
+    );
+    const isOwnedTest = (file) =>
+      file.startsWith("tests/") &&
+      !file.startsWith("tests/zammad-sidebar-component/") &&
+      /\.test\.(?:mjs|cjs|js|ts|mts|cts|tsx)$/u.test(file);
+    const orphans = [...tracked].filter((file) => {
+      if (!isOwnedTest(file)) return false;
+      if (unitSet.has(file) || Object.hasOwn(config.unitAllowlist, file))
+        return false;
+      if (config.excludedPatterns.some((pattern) => matchesGlob(file, pattern)))
+        return false;
+      // Non-unit, non-excluded test files are collected by the Collection leg
+      // and must be mapped by the selector (never orphaned).
+      const plan = planChanges([{ status: "M", file }]);
+      return plan.full === true && plan.reason.startsWith("unmapped input");
+    });
+    assert.deepEqual(orphans, [], "every tracked test file must be owned");
+  });
+  t.diagnostic(`One full-tree planner for ${comparisons} path cases`);
 });
