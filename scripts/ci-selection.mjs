@@ -92,20 +92,99 @@ const runnerFiles = new Set(Object.values(runners).flat());
 const builtWorkspace = /^((?:services|packages)\/[^/]+)\/dist\/(.+)$/u;
 const nonFileToken = /^\/|[*${}]|(?:^|\/)\.\.?\/?$/u;
 
+const isTokenChar = new Uint8Array(128);
+for (const ch of "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_@./-[]*${}") {
+  isTokenChar[ch.charCodeAt(0)] = 1;
+}
+
+function extractTokens(
+  contents,
+  validBasenames,
+  validAfterDot,
+  maxBasenameLen,
+  keepLeadingSlash,
+) {
+  const tokens = new Set();
+  const len = contents.length;
+  let pos = 0;
+  while ((pos = contents.indexOf("/", pos)) !== -1) {
+    let start = pos;
+    while (start > 0) {
+      const c = contents.charCodeAt(start - 1);
+      if (c >= 128 || !isTokenChar[c]) break;
+      start--;
+    }
+    let end = pos + 1;
+    while (end < len) {
+      const c = contents.charCodeAt(end);
+      if (c >= 128 || !isTokenChar[c]) break;
+      end++;
+    }
+    if (
+      end - start > 1 &&
+      (keepLeadingSlash || contents.charCodeAt(start) !== 47)
+    ) {
+      tokens.add(contents.slice(start, end));
+    }
+    pos = end;
+  }
+  pos = 0;
+  while ((pos = contents.indexOf(".", pos)) !== -1) {
+    const c1 = pos + 1 < len ? contents.charCodeAt(pos + 1) : 0;
+    const t1 = c1 < 128 && isTokenChar[c1] ? c1 : 0;
+    const c2 = t1 && pos + 2 < len ? contents.charCodeAt(pos + 2) : 0;
+    const t2 = c2 < 128 && isTokenChar[c2] ? c2 : 0;
+    if (!validAfterDot.has((t1 << 8) | t2)) {
+      pos += 1;
+      continue;
+    }
+    let hasSlash = false;
+    let start = pos;
+    while (start > 0) {
+      const c = contents.charCodeAt(start - 1);
+      if (c >= 128 || !isTokenChar[c]) break;
+      if (c === 47) {
+        hasSlash = true;
+        break;
+      }
+      start--;
+    }
+    let end = pos + 1;
+    while (end < len) {
+      const c = contents.charCodeAt(end);
+      if (c >= 128 || !isTokenChar[c]) break;
+      if (c === 47) hasSlash = true;
+      end++;
+    }
+    const tokLen = end - start;
+    if (!hasSlash && tokLen > 1 && tokLen <= maxBasenameLen) {
+      const tok = contents.slice(start, end);
+      if (validBasenames.has(tok)) tokens.add(tok);
+    }
+    pos = end;
+  }
+  return tokens;
+}
+
 function sourceImports(contents) {
   const imports = new Set();
-  for (const [, reference] of contents.matchAll(
-    /^\s*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?!type\s)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu,
-  ))
-    imports.add(reference);
-  for (const [, reference] of contents.matchAll(
-    /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu,
-  ))
-    imports.add(reference);
+  if (contents.includes("import") || contents.includes("from")) {
+    for (const [, reference] of contents.matchAll(
+      /^\s*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?!type\s)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu,
+    ))
+      imports.add(reference);
+  }
+  if (contents.includes("require(") || contents.includes("import(")) {
+    for (const [, reference] of contents.matchAll(
+      /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu,
+    ))
+      imports.add(reference);
+  }
   return imports;
 }
 
 export function readPrDiff(cwd, base) {
+  if (!base) throw new Error("PR merge base unavailable");
   const git = (...args) =>
     execFileSync("git", args, {
       cwd,
@@ -175,7 +254,42 @@ function dependencyGraph(tracked, cwd) {
   }
   const browserSources = [...new Set(browserDirectories.values())];
   const directories = new Map();
+  const trackedLookup = new Map();
+  const validBasenames = new Set();
+  const validAfterDot = new Set();
+  let maxBasenameLen = 0;
+  const addLookup = (key, target) => {
+    let list = trackedLookup.get(key);
+    if (!list) {
+      list = [];
+      trackedLookup.set(key, list);
+    }
+    if (!list.includes(target)) list.push(target);
+    const slash = key.lastIndexOf("/");
+    const base = slash === -1 ? key : key.slice(slash + 1);
+    if (!validBasenames.has(base)) {
+      validBasenames.add(base);
+      if (base.length > maxBasenameLen) maxBasenameLen = base.length;
+      for (let p = base.indexOf("."); p !== -1; p = base.indexOf(".", p + 1)) {
+        const c1 = p + 1 < base.length ? base.charCodeAt(p + 1) : 0;
+        const c2 = p + 2 < base.length ? base.charCodeAt(p + 2) : 0;
+        validAfterDot.add((c1 << 8) | c2);
+      }
+    }
+  };
   for (const file of tracked) {
+    addLookup(file, file);
+    for (const extension of moduleExtensions) {
+      if (extension && file.endsWith(extension)) {
+        addLookup(file.slice(0, -extension.length), file);
+      }
+    }
+    if (file.endsWith(".ts")) {
+      const stem = file.slice(0, -3);
+      addLookup(`${stem}.js`, file);
+      addLookup(`${stem}.mjs`, file);
+      addLookup(`${stem}.cjs`, file);
+    }
     for (
       let directory = posix.dirname(file);
       directory !== ".";
@@ -245,7 +359,13 @@ function dependencyGraph(tracked, cwd) {
       ))
         if (scripts?.[name]) contents += "\n" + scripts[name];
     }
-    const tokens = new Set(contents.match(/[@.\w/\-[\]*${}]+/gu));
+    const tokens = extractTokens(
+      contents,
+      validBasenames,
+      validAfterDot,
+      maxBasenameLen,
+      dockerfile,
+    );
     const testDir = browserDirectories.get(file);
     if (file === ".storybook/main.ts") {
       for (const [, root] of contents.matchAll(
@@ -316,10 +436,12 @@ function dependencyGraph(tracked, cwd) {
     const imports = sourceImports(contents);
     // Node resolves literal --import arguments from the child process's cwd.
     const preloads = new Set();
-    for (const [, reference] of contents.matchAll(
-      /["']--import(?:["']\s*,\s*["']|=)(\.\/[\w./-]+)["']/gu,
-    ))
-      preloads.add(reference);
+    if (contents.includes("--import")) {
+      for (const [, reference] of contents.matchAll(
+        /["']--import(?:["']\s*,\s*["']|=)(\.\/[\w./-]+)["']/gu,
+      ))
+        preloads.add(reference);
+    }
     const commands = new Set();
     if (runner) {
       // Runner fixtures can start workspace executables through nested helpers.
@@ -380,19 +502,30 @@ function dependencyGraph(tracked, cwd) {
         if (token.endsWith("-browser.mjs")) imports.add(token);
     }
     // Joined fixture paths can name other tests, including Rails scenarios.
-    for (const [, parts] of contents.matchAll(
-      /\bjoin\(\s*process\.cwd\(\)((?:\s*,\s*["'][^"']+["'])+)\s*,?\s*\)/gu,
-    )) {
-      const segments = [...parts.matchAll(/["']([^"']+)["']/gu)];
-      const path = posix.join(...segments.map((match) => match[1]));
-      if (tracked.has(path)) edges.add(path);
+    if (contents.includes("process.cwd()")) {
+      for (const [, parts] of contents.matchAll(
+        /\bjoin\(\s*process\.cwd\(\)((?:\s*,\s*["'][^"']+["'])+)\s*,?\s*\)/gu,
+      )) {
+        const segments = [...parts.matchAll(/["']([^"']+)["']/gu)];
+        const path = posix.join(...segments.map((match) => match[1]));
+        if (tracked.has(path)) edges.add(path);
+      }
     }
+    const dir = posix.dirname(file);
     for (const token of tokens) {
+      const hasSlash = token.includes("/");
+      if (!hasSlash && !validBasenames.has(token)) continue;
       if (nonFileToken.test(token) || !/\w/u.test(token)) continue;
-      const workspace = /^(?<name>@[^/]+\/[^/]+)/u.exec(token)?.groups.name;
-      if (owned.has(workspace)) edges.add(owned.get(workspace));
-      if (!token.includes("/") && !token.includes(".")) continue;
-      const local = posix.join(posix.dirname(file), token);
+      if (hasSlash && token.charCodeAt(0) === 64) {
+        const workspace = /^(?<name>@[^/]+\/[^/]+)/u.exec(token)?.groups.name;
+        if (owned.has(workspace)) edges.add(owned.get(workspace));
+        if (token.charCodeAt(1) !== 47) continue;
+      }
+      const local = hasSlash
+        ? posix.join(dir, token)
+        : dir === "."
+          ? token
+          : `${dir}/${token}`;
       const path =
         token.startsWith("@/") ||
         (token.startsWith("./") && (workflow || action || preloads.has(token)))
@@ -402,7 +535,8 @@ function dependencyGraph(tracked, cwd) {
         for (const directory of new Set([local, path]))
           addDirectory(directory.replace(/\/$/u, ""));
       }
-      for (const reference of [local, path]) {
+      const refs = local === path ? [local] : [local, path];
+      for (const reference of refs) {
         const built = builtWorkspace.exec(reference);
         let source = reference;
         if (built) {
@@ -412,14 +546,12 @@ function dependencyGraph(tracked, cwd) {
             : `${workspace}/src/${output}`;
           if (imports.has(token)) edges.add(workspace);
         }
-        for (const candidate of new Set([
-          reference,
-          source,
-          source.replace(/\.[cm]?js$/u, ".ts"),
-        ])) {
-          for (const extension of moduleExtensions) {
-            const target = candidate + extension;
-            if (!tracked.has(target)) continue;
+        const candidates =
+          source === reference ? [reference] : [reference, source];
+        for (const candidate of candidates) {
+          const matches = trackedLookup.get(candidate);
+          if (!matches) continue;
+          for (const target of matches) {
             if (workflow || action || !tests.has(target) || imports.has(token))
               edges.add(target);
             if (tests.has(target) && commands.has(token))
@@ -429,44 +561,49 @@ function dependencyGraph(tracked, cwd) {
       }
     }
   }
-  return { dependencies, runnerInputs, owned, tests };
+  return { dependencies, directories, runnerInputs, owned, tests };
 }
 
-function reach(seeds, tracked, { dependencies, owned, tests }) {
+function reach(seeds, { dependencies, directories, owned, tests }) {
   const reached = new Set(seeds);
-  const directories = new Set(owned.values());
+  const ownedDirectories = new Set(owned.values());
   for (const file of reached) {
     for (const dependency of dependencies.get(file) ?? [])
       reached.add(dependency);
-    if (directories.has(file)) {
-      for (const input of tracked)
-        if (input.startsWith(`${file}/`) && !tests.has(input))
-          reached.add(input);
+    if (ownedDirectories.has(file)) {
+      for (const input of directories.get(file) ?? [])
+        if (!tests.has(input)) reached.add(input);
     }
   }
   return reached;
 }
 
-export function planSelection(event, base, cwd = process.cwd()) {
-  const full = (reason) => ({ full: true, checks: true, lanes: {}, reason });
-  if (event !== "pull_request") return full(`full suite for ${event}`);
-  try {
-    const { changes, tracked } = readPrDiff(cwd, base);
+const full = (reason) => ({ full: true, checks: true, lanes: {}, reason });
+
+function selectionInputs(tracked, cwd) {
+  const graph = dependencyGraph(tracked, cwd);
+  const jobInputs = Object.entries(runners).map(([job, seeds]) => {
+    const inputs = seeds.flatMap((seed) => [
+      seed,
+      ...(graph.runnerInputs.get(seed) ?? []),
+    ]);
+    return [job, reach(inputs, graph)];
+  });
+  return { jobInputs, checkInputs: reach(graph.tests, graph) };
+}
+
+// The caller supplies one fixed checkout for the lifetime of this planner.
+export function createSelectionPlanner(tracked, cwd) {
+  let inputs;
+  return (changes) => {
     for (const { status, file } of changes) {
       // Any added, deleted or renamed path runs everything: the checks matrix guards every new path name.
       if (fullInput.test(file) || status !== "M") {
         return full(`shared or structural input changed (${file})`);
       }
     }
-    const graph = dependencyGraph(tracked, cwd);
-    const jobInputs = Object.entries(runners).map(([job, seeds]) => {
-      const inputs = seeds.flatMap((seed) => [
-        seed,
-        ...(graph.runnerInputs.get(seed) ?? []),
-      ]);
-      return [job, reach(inputs, tracked, graph)];
-    });
-    const checkInputs = reach(graph.tests, tracked, graph);
+    inputs ??= selectionInputs(tracked, cwd);
+    const { jobInputs, checkInputs } = inputs;
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(
@@ -485,6 +622,14 @@ export function planSelection(event, base, cwd = process.cwd()) {
       ),
       reason: "verified diff and dependency graph",
     };
+  };
+}
+
+export function planSelection(event, base, cwd = process.cwd()) {
+  if (event !== "pull_request") return full(`full suite for ${event}`);
+  try {
+    const { changes, tracked } = readPrDiff(cwd, base);
+    return createSelectionPlanner(tracked, cwd)(changes);
   } catch (error) {
     return full(`selection unavailable (${error.code ?? error.message})`);
   }

@@ -33,12 +33,12 @@ const read = file => readFile(join(repository, file), "utf8");
 const cosignAction = "./.github/actions/cosign";
 const zammadBrowserSpec = "tests/zammad-image-browser-compat.test.mjs";
 const fullDispatch = "(github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)";
-const ciDiffEvents = "github.event_name == 'pull_request' || github.event_name == 'merge_group'";
+const ciDiffEvents = "github.event_name == 'pull_request'";
 const tier3Events = "github.event_name == 'schedule' || " + fullDispatch;
-const fullSuiteEvents = "(github.event_name == 'merge_group' || " + tier3Events + ")";
+const fullSuiteEvents = "(" + tier3Events + ")";
 const fullSuiteCondition = "${{ !cancelled() && " + fullSuiteEvents + " }}";
-const requiredPrJobs = ["changes", "workflow-lint", "privacy", "dependency-review"];
-const selectedPrJobs = ["checks", "infra-validate", "dev-install-dryrun"];
+const requiredPrJobs = ["changes", "workflow-lint", "privacy", "dependency-review", "checks"];
+const selectedPrJobs = ["infra-validate", "dev-install-dryrun"];
 const prOnlySelectedJobs = ["portal-http"];
 const fullSuiteJobs = [
   "storybook", "integration", "portal-browser-build", "portal-integration",
@@ -385,12 +385,68 @@ function entryConditions(entry, context) {
   ];
 }
 
+function topLevelSplit(text, operator) {
+  const parts = [];
+  let depth = 0;
+  let quote = "";
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === quote) quote = "";
+      continue;
+    }
+    if (ch === "'") { quote = ch; continue; }
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (depth === 0 && text.startsWith(operator, i)) {
+      parts.push(text.slice(start, i).trim());
+      i += operator.length - 1;
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start).trim());
+  return parts;
+}
+
+function unwrapParens(text) {
+  let s = text.trim();
+  while (s.startsWith("(") && s.endsWith(")")) {
+    let depth = 0;
+    let balanced = true;
+    for (let i = 0; i < s.length - 1; i++) {
+      if (s[i] === "(") depth++;
+      else if (s[i] === ")" && --depth === 0) { balanced = false; break; }
+    }
+    if (!balanced) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+function survivingTerms(expr, values) {
+  const branches = topLevelSplit(unwrapParens(expr), "||")
+    .filter(branch => conditionResult(branch, values) !== false);
+  if (branches.length !== 1) return [];
+  return topLevelSplit(unwrapParens(branches[0]), "&&").map(unwrapParens);
+}
+
 function runsWith(required, reference, context) {
   const referenceConditions = entryConditions(reference, context);
   return entryConditions(required, context).every(({ condition, context: values, scope }) => {
     const result = conditionResult(condition, values);
-    return result === true || (result === undefined && referenceConditions.some(other =>
-      other.scope === scope && expression(other.condition) === expression(condition)));
+    if (result === true) return true;
+    if (result !== undefined) return false;
+    const needed = expression(condition);
+    const neededTerms = survivingTerms(needed, values)
+      .filter(term => conditionResult(term, values) !== true);
+    return referenceConditions.some(other => {
+      if (other.scope !== scope) return false;
+      const expr = expression(other.condition);
+      if (expr === needed) return true;
+      const otherTerms = survivingTerms(expr, other.context);
+      return neededTerms.length > 0 && neededTerms.every(term => otherTerms.includes(term));
+    });
   });
 }
 
@@ -1703,24 +1759,10 @@ test("cache checks use the reader's guard and the inner seed step's guard", () =
 test("PR runner slots bound each group's queue and isolate non-PR runs", async () => {
   const directory = ".github/workflows";
   const files = (await readdir(join(repository, directory))).filter(file => /\.ya?ml$/u.test(file));
-  const ci = parse(await read(directory + "/ci.yml")).jobs;
   const locks = new Set(["ci.yml:publish", "main-image-aliases.yml:aliases", "nightly-install.yml:nightly-guard"]);
-  const coreOrder = [0, 4, 2, 5, 1];
-  assert.equal(coreOrder.length, ci.checks.strategy.matrix.include.length);
-  const appSlots = order => order.map(slot => "app-" + slot);
-  const index = "format('wasalx-pr-app-{0}', fromJSON('" + JSON.stringify(coreOrder) + "')[strategy.job-index])";
   const queues = new Map(Object.entries({
-    "ci.yml:checks": [appSlots(coreOrder), "core-checks", index],
-    "ci.yml:changes": [["control"], "changes"],
-    "ci.yml:workflow-lint": [["app-3"], "workflow-lint"],
-    "ci.yml:portal-http": [["app-6"]],
-    "ci.yml:infra-validate": [["app-8"], "infra-validate"],
-    "ci.yml:dev-install-dryrun": [["app-8"], "dev-install-dryrun"],
-    "ci.yml:dependency-review": [["control"]],
-    "ci.yml:ci-gate": [["control"], "ci-gate"],
     "typescript-comparison.yml:typescript-comparison": [["typescript-comparison"]],
     "clamav-runtime.yml:clamav-runtime": [["clamav"], "clamav"],
-    "privacy.yml:privacy-scan": [["app-9"]],
   }));
   const fullSuiteQueues = new Map(Object.entries({
     "ci.yml:integration": "postgres",
@@ -1765,10 +1807,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       const [slots, nonPr, route] = queues.get(name);
       const slot = "wasalx-pr-" + slots[0];
       let group = route ?? slot;
-      if (name === "privacy.yml:privacy-scan") {
-        assert.equal(ci.privacy.uses, "./.github/workflows/privacy.yml");
-        group = "${{ github.event_name == 'pull_request' && github.workflow == 'ci' && 'wasalx-pr-app-9' || format('privacy-scan-{0}', github.run_id) }}";
-      } else if (nonPr) {
+      if (nonPr) {
         const fallback = job.strategy ? "{0}-{1}', github.run_id, strategy.job-index" : "{0}', github.run_id";
         group = "${{ github.event_name == 'pull_request' && " + (route ?? "'" + slot + "'")
           + " || format('non-pr-" + nonPr + "-" + fallback + ") }}";
@@ -1786,7 +1825,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
         const legs = slots.length === 1 && strategy ? prParallel : slots.filter(value => value === key).length;
         if (!slotUsers.has(key)) slotUsers.set(key, []);
         slotUsers.get(key).push({
-          job: name === "privacy.yml:privacy-scan" ? "ci.yml:privacy" : name,
+          job: name,
           pending: Math.min(legs, prParallel),
         });
       }
@@ -1795,7 +1834,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
   assert.deepEqual([...queues.keys()], []);
   assert.deepEqual([...fullSuiteQueues.keys()], []);
-  assert.equal(slotUsers.size, 13);
+  assert.equal(slotUsers.size, 3);
   const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
   const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
@@ -2999,7 +3038,7 @@ test("the queue, both schedules and full dispatch select the full image matrix",
   const { on, jobs: { changes } } = parse(await read(".github/workflows/ci.yml"));
   const baseStep = changes.steps.find(step => step.id === "selector-base");
   const matrixStep = changes.steps.find(step => step.id === "matrix");
-  assert.equal(baseStep.env.BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}");
+  assert.equal(baseStep.env.BASE, "HEAD^1");
   assert.equal(matrixStep.if, "github.event_name != 'pull_request'");
   assert.equal(changes.outputs.matrix, "${{ steps.matrix.outputs.matrix }}");
   const directory = await mkdtemp(join(tmpdir(), "queue-installer-selection-"));
@@ -3020,7 +3059,7 @@ test("the queue, both schedules and full dispatch select the full image matrix",
   const expected = [...catalog, "production-secret-sidecar"].sort();
   assert.equal(expected.length, 22);
   for (const [event, cron] of [
-    ["merge_group", ""], ...on.schedule.map(({ cron }) => ["schedule", cron]), ["workflow_dispatch", ""],
+    ...on.schedule.map(({ cron }) => ["schedule", cron]), ["workflow_dispatch", ""],
   ]) {
     const result = await check(matrixStep.run, { GITHUB_EVENT_NAME: event, SCHEDULE: cron });
     assert.match(result, /^matrix=[^\n]+\n$/u);
@@ -3974,7 +4013,7 @@ test("required CI verifies the protected Playwright fixture using read-only regi
   assert.match(login.uses, /^docker\/login-action@[a-f0-9]{40}$/u);
   assert.deepEqual(login.with, { registry: "ghcr.io", username: "${{ github.actor }}", password: "${{ github.token }}" });
   assert.equal(login.if, verify.if);
-  assert.equal(verify.if, "(" + ciDiffEvents + ") && (steps.selection.outputs.full != 'false' || steps.selection.outputs.zammad != 'false')");
+  assert.equal(verify.if, ciDiffEvents + " && (steps.selection.outputs.full != 'false' || steps.selection.outputs.zammad != 'false')");
   assert.equal(verify["continue-on-error"], undefined);
   assert.equal(verify.env.DOCKER_CONFIG, login.env.DOCKER_CONFIG);
   assert.equal(verify.env.BASE, "${{ steps.selector-base.outputs.sha }}");
@@ -4316,7 +4355,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   const { integration, "integration-coverage": coverage, "portal-integration": portal,
     "ci-gate": gate, "dev-install-dryrun": dryrun } = jobs;
   assert(Object.hasOwn(on, "workflow_dispatch"));
-  assert(Object.hasOwn(on, "merge_group"));
+  assert(!Object.hasOwn(on, "merge_group"));
   assert.deepEqual(on.push.branches, ["main"]);
   assert.equal(integration.needs, "changes");
   assert.equal(integration.if, fullSuiteCondition);
@@ -4352,7 +4391,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert(runsFile(smokeSource, "scripts/dev-install/startup-preflight.test.mjs"));
   const devPreflightSteps = jobs.checks.steps.filter(step => runsFile(step.run ?? "", smokeScript, "--smoke-model"));
   assert.equal(devPreflightSteps.length, 1);
-  assert.equal(devPreflightSteps[0].if, "matrix.mode == 'unit' && matrix.shard == 1");
+  assert.equal(devPreflightSteps[0].if, "matrix.mode == 'unit' && matrix.shard == 1 && steps.self-gate.outputs.run_checks == 'true'");
   assert.match(devPreflightSteps[0].env?.WASALX_DEV_COMPOSE_BINARY ?? "", /^\/.*\/docker-compose$/u);
   assert(!unitFiles.includes(devPreflightFile));
   assert(!portal.steps.some(step => runsFile(step.run ?? "", devPreflightFile)));
@@ -4379,7 +4418,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.equal(
     dryrun.if,
     "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch +
-      " || github.event_name == 'merge_group' || (github.event_name == 'pull_request' &&" +
+      " || (github.event_name == 'pull_request' &&" +
       " (needs.changes.result != 'success' || needs.changes.outputs.dev-install != 'false'))) }}",
   );
   const portalInstall = portal.steps.find(step => step.id === "pnpm");
@@ -4418,10 +4457,9 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.equal(metadataWorkflow.jobs["privacy-scan"].steps.find(step => step.uses?.startsWith("actions/checkout@")).with["fetch-depth"],
     "${{ (github.event_name == 'issues' || env.PR_METADATA_ONLY == 'true') && '1' || '0' }}");
   assert(gate.needs.includes("installer-portal"));
-  assert.equal(jobs.checks.needs, "changes");
-  assert.equal(jobs.checks.if, "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch +
-    " || ((" + ciDiffEvents + ") && needs.changes.outputs.checks != 'false')) }}");
-  assert.match(jobs.checks.if, /needs\.changes\.outputs\.checks != 'false'/u);
+  assert.equal(jobs.checks.needs, undefined);
+  assert.equal(jobs.checks.if, "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || " + fullDispatch + ") }}");
+  assert(jobs.checks.steps.some(step => step.id === "self-gate"), "checks must self-gate at t=0");
 });
 
 test("privacy CI enforces the PR opener rule with redacted output", async (t) => {
@@ -5200,9 +5238,9 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
   const gate = jobs["ci-gate"];
   const step = gate.steps.find(row => row.name === "Require the critical-path review verdict");
   assert.deepEqual(gate.permissions, { contents: "read", "pull-requests": "read" });
-  assert.equal(step.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+  assert.equal(step.if, "github.event_name == 'pull_request'");
   assert.equal(step.env.GH_TOKEN, "${{ github.token }}");
-  assert.equal(step.env.REVIEW_BASE, "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}");
+  assert.equal(step.env.REVIEW_BASE, "${{ github.event.pull_request.base.sha }}");
   assert.equal(step["continue-on-error"], undefined);
   assert.equal(step.run.match(/timeout --kill-after=1s 20s gh api/gu)?.length, 2);
 
@@ -6000,7 +6038,7 @@ test("the delivery tiers table accounts for every job in its workflows", async (
   }
 });
 
-test("the CI workflow reserves the full suite for schedules, full dispatches and the merge-group fallback", async () => {
+test("the CI workflow reserves the full suite for schedules and full dispatches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(Object.keys(jobs).sort(),
     [...gateJobs, "test-coverage", "ci-gate"].sort());
@@ -6028,7 +6066,7 @@ test("the CI workflow reserves the full suite for schedules, full dispatches and
   assert.equal(jobs["ci-gate"].steps[0].env.REQUIRED_JOBS, "${{ toJSON(needs) }}");
 });
 
-test("Tier 1 and the merge-group fallback fail closed on every required result", async t => {
+test("Tier 1 and Tier 3 fail closed on every required result", async t => {
   const { jobs, on } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(on.schedule, [{ cron: "43 */6 * * *" }, { cron: "43 23 * * *" }]);
   const delivery = await read("DELIVERY.md");
@@ -6044,7 +6082,7 @@ test("Tier 1 and the merge-group fallback fail closed on every required result",
   const privacyTests = checks.steps.find(step => runsFile(step.run ?? "", "tests/test_public_privacy.py"));
   assert.equal(privacyTests?.if, "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'");
   assert.equal(privacyTests["continue-on-error"], undefined);
-  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || 5 }}");
+  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 5 }}");
   assert.deepEqual(checks.strategy.matrix.include.map(row => row.name),
     ["Lint", "Unit 1/2", "Typecheck", "Unit 2/2", "Collection"]);
   assert.equal(checks["continue-on-error"], undefined);
@@ -6089,7 +6127,7 @@ ${lint.run}`, {});
   optional.changes.outputs = { ...selection, checks: "false", "portal-http": "false", infra: "false", "dev-install": "false" };
   verify("pull_request", optional, 0);
   assert.match(await readFile(summary, "utf8"), /Tier 1 checks passed \(PR selection: verified diff and dependency graph\)/u);
-  for (const [id, key] of [["checks", "checks"], ["portal-http", "portal-http"], ["infra-validate", "infra"], ["dev-install-dryrun", "dev-install"]]) {
+  for (const [id, key] of [["portal-http", "portal-http"], ["infra-validate", "infra"], ["dev-install-dryrun", "dev-install"]]) {
     verify("pull_request", {
       ...optional,
       changes: { ...optional.changes, outputs: { ...optional.changes.outputs, [key]: "true" } },
@@ -6110,10 +6148,8 @@ ${lint.run}`, {});
     verify("pull_request", { ...optional, changes: { ...optional.changes, outputs } }, 5, "selection");
   }
 
-  const queueRequired = [...requiredPrJobs.filter(id => id !== "dependency-review"), ...selectedPrJobs, ...fullSuiteJobs];
-  const queue = expectations(queueRequired);
-  verify("merge_group", queue, 0);
-  for (const [event, expected, required] of [["pull_request", pr, prRequired], ["merge_group", queue, queueRequired]]) {
+  verify("merge_group", pr, 5, "Unexpected CI event: merge_group");
+  for (const [event, expected, required] of [["pull_request", pr, prRequired]]) {
     for (const id of required) {
       for (const result of ["skipped", "failure", "cancelled"]) {
         const needs = { ...expected, [id]: { ...expected[id], result } };
@@ -7003,7 +7039,7 @@ node() { echo "$NODE_VERSION"; }
   }
 
   const build = jobs.checks.steps.find(step => step.with?.task === "build");
-  assert.equal(build?.with["force-build"], "${{ github.event_name == 'merge_group' && matrix.mode == 'typecheck' }}");
+  assert.equal(build?.with["force-build"], undefined);
   for (const job of [jobs.integration, jobs["portal-integration"]]) {
     const build = job.steps.find(step => step.uses === actionPath && step.with?.task === "build");
     assert.equal(build?.with["force-build"], "true");
@@ -7210,7 +7246,7 @@ test("the full image matrix and main publication share pinned build tools", asyn
   assert.equal(build.run, 'python3 scripts/release/images-by-digest.py build --ci --cache read --image "$IMAGE" --output "records/$IMAGE.json"');
   assert.equal(publish.if, "${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform' }}");
   assert.equal(publish.uses, "./.github/workflows/branch-image.yml");
-  assert.equal(jobs.privacy.if, "github.event_name == 'pull_request' || github.event_name == 'merge_group'");
+  assert.equal(jobs.privacy.if, ciDiffEvents);
   assert.deepEqual(publish.concurrency, { group: "release-${{ github.sha }}", "cancel-in-progress": false });
   assert.equal(branch.publish.strategy["max-parallel"], 8);
   assert.equal(branch.manifest.needs, "publish");
@@ -7619,7 +7655,7 @@ test("Tier 1 PR portal HTTP job builds and checks bundle budget and security hea
     portalHttp.if,
     "${{ !cancelled() && github.event_name == 'pull_request' && (needs.changes.result != 'success' || needs.changes.outputs.portal-http != 'false') }}",
   );
-  assert.deepEqual(portalHttp.concurrency, { group: "wasalx-pr-app-6", queue: "max" });
+  assert.equal(portalHttp.concurrency, undefined);
   assert.equal(portalHttp["runs-on"], "ubuntu-24.04");
   assert.equal(portalHttp["continue-on-error"], undefined);
   assert.equal(portalHttp["timeout-minutes"], mainFast["build-integration"]["timeout-minutes"]);
@@ -7640,7 +7676,7 @@ test("PR infrastructure validation selects affected paths and runs on diff error
   assert(!Object.hasOwn(jobs, "terraform-test"));
   assert.equal(job.needs, "changes");
   assert.equal(job.if, "${{ !cancelled() && (github.event_name == 'schedule' || " + fullDispatch +
-    " || ((" + ciDiffEvents + ") && (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}");
+    " || (" + ciDiffEvents + " && (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}");
   assert.deepEqual(job.permissions, { contents: "read" });
   assert.deepEqual(job.steps.slice(-3).map(({ run, if: condition }) => [run, condition]), [
     ["timeout --verbose --kill-after=2s 25s bash scripts/validate-infra.sh --prepare-tools-only", undefined],
@@ -8002,7 +8038,7 @@ test("PR unit selection catches a hidden transitive regression and falls back on
   assert.deepEqual(jobs.checks.strategy.matrix.include.filter(row => row.mode === "unit"), [
     { name: "Unit 1/2", mode: "unit", shard: 1 }, { name: "Unit 2/2", mode: "unit", shard: 2 },
   ]);
-  assert.match(jobs.checks.steps[0].with["fetch-depth"], /github\.event_name == 'pull_request' && matrix\.mode == 'unit' && '2'/u);
+  assert.match(jobs.checks.steps[0].with["fetch-depth"], /\(github\.event_name == 'pull_request' \|\| matrix\.mode == 'lint'\) && '2' \|\| '1'/u);
   assert(jobs["ci-gate"].needs.includes("checks"));
 });
 
@@ -8058,10 +8094,10 @@ test("literal matching is case-insensitive", () => assert.equal(containsMatches(
 test("source style checks additions, rename destinations, and modified Java, FreeMarker, and Dockerfiles", async t => {
   const { env, jobs } = parse(await read(".github/workflows/ci.yml"));
   const step = jobs.checks.steps.find(step => step.name === "Check source style");
-  assert.match(jobs.checks.steps[0].with["fetch-depth"], /matrix\.mode == 'lint' && \(github\.event_name == 'merge_group' && '0' \|\| '2'\)/u);
+  assert.match(jobs.checks.steps[0].with["fetch-depth"], /\(github\.event_name == 'pull_request' \|\| matrix\.mode == 'lint'\) && '2' \|\| '1'/u);
   assert.equal(step.if, "matrix.mode == 'lint'");
-  assert.equal(step.env.STYLE_BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}");
-  assert.match(jobs.checks.if, /needs\.changes\.outputs\.checks != 'false'/u);
+  assert.equal(step.env.STYLE_BASE, "${{ github.event_name == 'pull_request' && 'HEAD^1' || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}");
+  assert.equal(jobs.checks.needs, undefined);
   const hooks = parse(await read(".pre-commit-config.yaml")).repos.find(({ repo }) => repo === "local").hooks;
   assert.equal(hooks.find(({ id }) => id === "dockerfile-format").files,
     hooks.find(({ id }) => id === "hadolint").files);
