@@ -115,7 +115,7 @@ The selector runs at the checkout root so its Git pathspecs cover the same files
 
 The [source hooks](.pre-commit-config.yaml) cover supported JavaScript, TypeScript, CSS, YAML, Python, Ruby, shell, SQL, Java, FreeMarker, and Dockerfile changes. Lint checks FreeMarker formatting and directive syntax using the prefetched FreeMarker IntelliSense release. It checks added and modified Dockerfiles with dprint and Hadolint in the same source-style pass. Use `pre-commit run --files <paths>` for the applicable local hooks and see the [development commands](docs/development.md). The infrastructure job validates Compose, Helm, and OpenTofu.
 
-The private pre-push hook runs the deny check. Installing and verifying staged-file checks in pre-commit and running affected fast checks in pre-push are tracked in [#1561](https://github.com/WasalX/wasalx-platform/issues/1561).
+Run `pnpm run check:changed` (with optional `--base <ref>`, `--dry-run`, or `--json`) to inspect and run the affected local Tier 1 checks using the shared [verified diff selector](scripts/ci-selection.mjs). The private pre-push hook runs the deny check. Installing and verifying staged-file checks in pre-commit and wiring affected fast checks into pre-push are tracked in [#1561](https://github.com/WasalX/wasalx-platform/issues/1561).
 
 Prettier formats non-workflow YAML, actionlint checks workflow YAML, and OpenTofu checks HCL formatting and validity. Missing non-workflow YAML and HCL lint, the remaining whole-tree style baselines, and SQLFluff coverage for control API migrations are tracked in [#876](https://github.com/WasalX/wasalx-platform/issues/876).
 
@@ -194,7 +194,8 @@ Verify the DEV guard after boot and confirm that held services remain stopped. P
 
 ## Hotfixes
 
-Use a release branch for an urgent fix to an already released version. Open an issue, land the fix on `main` through the [merge rules](#branching-and-merging), and qualify a new RC on that commit. Ship through the [production deploy gate](#deploys) and delete the release branch after it ships.
+- **Roll-forward from `main` (default fast path):** whenever `main` is shippable (feature flags keep unfinished work off), land the smallest safe fix on `main` through the [merge rules](#branching-and-merging), run Tier 3 immediately on that commit, cut a new RC if needed, and promote through the [production deploy gate](#deploys) with owner approval. Use runtime feature flags (`@wasalx/core/feature-flags`) and kill switches to disable broken features without a rebuild or deploy.
+- **Release-branch backport (fallback only):** use a release branch only when `main` cannot safely ship. Open an issue, verify the deployed revision against its shipped tag, backport the smallest safe fix to the release branch via a protected PR, run Tier 3 on the merged release revision, ship through the [production deploy gate](#deploys), and delete the release branch after it ships.
 
 ## Security
 
