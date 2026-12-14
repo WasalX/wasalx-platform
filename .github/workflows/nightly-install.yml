@@ -32,7 +32,7 @@ jobs:
       github.repository == 'WasalX/wasalx-platform' &&
       (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_nightly))
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     concurrency:
       group: nightly-install-admission
       queue: max
@@ -125,7 +125,7 @@ jobs:
     if: *full-nightly
     name: Docker smoke runtime
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 13
     defaults:
       run:
         shell: bash
@@ -159,7 +159,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && github.ref_type == 'tag'))
     runs-on: ubuntu-24.04
-    timeout-minutes: &nightly-install-timeout 60
+    timeout-minutes: &nightly-install-timeout 48
     # The job token reads main CI artifacts and private fixture packages.
     permissions: {contents: read, actions: read, packages: read}
     defaults:

@@ -33,9 +33,7 @@ jobs:
       group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad-browser' || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: &compatibility-timeout 39
-    env:
-      JOB_MINUTES: *compatibility-timeout
+    timeout-minutes: &compatibility-timeout 31
     steps: &compatibility-steps
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,6 +102,7 @@ jobs:
         id: browser-evidence
         if: always() && steps.compatibility-tests.outcome != 'skipped'
         env:
+          JOB_MINUTES: *compatibility-timeout
           JOB_STARTED_AT: ${{ steps.evidence-clock.outputs.started_at }}
           JOB_STATUS: ${{ job.status }}
           TEST_OUTCOME: ${{ steps.compatibility-tests.outcome }}
@@ -144,7 +143,7 @@ jobs:
       group: ${{ format('non-pr-zammad-source-checks-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
       - *checkout
       - *node
@@ -173,7 +172,5 @@ jobs:
       group: ${{ format('non-pr-zammad-upgrade-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: &upgrade-timeout 39
-    env:
-      JOB_MINUTES: *upgrade-timeout
+    timeout-minutes: *compatibility-timeout
     steps: *compatibility-steps
