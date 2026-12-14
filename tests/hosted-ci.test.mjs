@@ -1787,10 +1787,10 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       if (locks.has(name)) continue;
       if (name === "zammad-compatibility.yml:compatibility") {
         assert.deepEqual(job.concurrency, {
-          group: "${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad-browser' || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}",
+          group: "${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-browser-{0}', strategy.job-index) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}",
           queue: "max",
         });
-        slotUsers.set("zammad-browser", [{ job: name, pending: 1 }]);
+        for (const index of [0, 1]) slotUsers.set(`zammad-browser-${index}`, [{ job: name, pending: 1 }]);
         continue;
       }
       if (fullSuiteQueues.has(name)) {
@@ -1834,7 +1834,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
   assert.deepEqual([...queues.keys()], []);
   assert.deepEqual([...fullSuiteQueues.keys()], []);
-  assert.equal(slotUsers.size, 3);
+  assert.equal(slotUsers.size, 4);
   const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
   const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
@@ -2989,7 +2989,9 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
         assert.equal(called.analyze["timeout-minutes"], jobTimeoutCap(p95), id);
       } else if (id === "zammad-compatibility") {
         const compatibilityJobs = [called.compatibility, called["database-upgrade"]];
-        matrixP95(record, compatibilityJobs.flatMap(job => job.strategy.matrix.part), id);
+        const compatibilityParts = compatibilityJobs.flatMap(job => job.strategy.matrix.part);
+        const measuredParts = [...new Set(compatibilityParts.map(part => /^browser-\d+$/u.test(part) ? "browser" : part))];
+        matrixP95(record, measuredParts, id);
         const compatibilityLimit = jobTimeoutCap(p95);
         for (const job of compatibilityJobs) assert.equal(job["timeout-minutes"], compatibilityLimit, id);
         checkRunRange(record.source_checks, id + "/source-checks");
@@ -4407,7 +4409,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
   assert.deepEqual(portal.strategy, {
     "fail-fast": false,
-    "max-parallel": "${{ github.event_name == 'schedule' && 1 || 2 }}",
+    "max-parallel": 2,
     matrix: { suite: ["tenant", "platform"] },
   });
   const portalTiming = JSON.parse(await read(".github/ci-timings.json")).jobs["portal-integration"];
@@ -4416,7 +4418,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, {
     "fail-fast": false,
-    "max-parallel": "${{ github.event_name == 'schedule' && 1 || 4 }}",
+    "max-parallel": 4,
     matrix: { shard: [1, 2, 3, 4] },
   });
   assert.match(integration.services.postgres.options, /--tmpfs /u);
@@ -4550,7 +4552,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.equal(operator.needs, "portal-browser-build");
   assert.equal(build.needs, "changes");
   assert.match(jobs["dependency-review"].if, /github\.event_name == 'pull_request'/u);
-  assert.equal(operator.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 1 || 2 }}");
+  assert.equal(operator.strategy["max-parallel"], 2);
   assert.deepEqual(operator.strategy.matrix.locale, application.strategy.matrix.locale);
   const operatorRun = operator.steps.find(step => runsFile(step.run ?? "", "tests/hosted-platform-operator.mjs"));
   const operatorCapture = operator.steps.find(step => step.id === "journey-captures");
@@ -4560,7 +4562,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.equal(operatorRun.id, "operator-cases");
   assert.equal(operatorRun.env.WASALX_E2E_OPERATOR_FAILURE_DIR, "${{ runner.temp }}/platform-operator-failure");
   assert.equal(application.needs, "portal-browser-build");
-  assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 12 }}");
+  assert.equal(application.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 8 || 12 }}");
   const { locale, suite } = application.strategy.matrix;
   assert.deepEqual(locale, ["en", "ar"]);
   const [{ shard_weights: ownerWeights, timeout_minutes: ownerTimeout }] = suite;
@@ -4647,6 +4649,7 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
   assert.equal(job.if, fullSuiteCondition);
   const run = job.steps.find(step => runsFile(step.run ?? "", "tests/hosted-keycloak-identity.mjs"));
   assert.match(run.run, /^docker buildx build --load --file Dockerfile\.foundation-keycloak /u);
+  assert(run.run.includes("--cache-from type=registry,ref=ghcr.io/wasalx/buildcache:foundation-keycloak"));
   assert(!job.steps.some(step => step.uses?.startsWith("actions/upload-artifact@")));
   const gate = jobs["ci-gate"];
   assert(gate.needs.includes("keycloak-identity"));
@@ -4799,7 +4802,7 @@ test("Browser capture jobs make only bounded artifact delivery advisory", async 
 
   const zammadRun = zammad.jobs.compatibility.steps.find(step => step.id === "compatibility-tests");
   const zammadStage = zammad.jobs.compatibility.steps.find(step => step.id === "journey-captures");
-  assert.equal(zammadStage.if, "success() && matrix.part == 'browser'");
+  assert.equal(zammadStage.if, "success() && matrix.part == 'browser-2'");
   assert.equal(zammadStage.env.WASALX_ZAMMAD_CAPTURE_MANIFEST, "${{ runner.temp }}/zammad-agent-panel-paths");
   assert.equal(zammadStage.env.WASALX_ZAMMAD_CAPTURE_MANIFEST, zammadRun.env.WASALX_ZAMMAD_CAPTURE_MANIFEST);
   assert.match(zammadStage.run, /stage "\$WASALX_ZAMMAD_CAPTURE_MANIFEST" --require$/u);
@@ -6126,7 +6129,7 @@ test("Tier 1 and Tier 3 fail closed on every required result", async t => {
   const privacyTests = checks.steps.find(step => runsFile(step.run ?? "", "tests/test_public_privacy.py"));
   assert.equal(privacyTests?.if, "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'");
   assert.equal(privacyTests["continue-on-error"], undefined);
-  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 5 }}");
+  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 4 || 5 }}");
   assert.deepEqual(checks.strategy.matrix.include.map(row => row.name),
     ["Lint", "Unit 1/2", "Typecheck", "Unit 2/2", "Collection"]);
   assert.equal(checks["continue-on-error"], undefined);
@@ -7251,7 +7254,7 @@ test("the full image matrix and main publication share pinned build tools", asyn
   assert(gate.needs.includes("images"));
   assert.deepEqual(images.needs, ["changes"]);
   assert.equal(images.if, "${{ !cancelled() && " + fullSuiteEvents + " && needs.changes.result == 'success' }}");
-  assert.equal(images.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 8 }}");
+  assert.equal(images.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 6 || 8 }}");
   assert.equal(images.strategy["fail-fast"], false);
   const imageBuilder = images.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
   const publisherBuilder = branch.publish.steps.find(step => step.uses?.startsWith("docker/setup-buildx-action@"));
@@ -7834,12 +7837,16 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   assert(Object.hasOwn(compatibility.on, "workflow_call"));
   assert.deepEqual(compatibility.permissions, { contents: "read" });
   const { compatibility: shards, "source-checks": source, "database-upgrade": upgrade } = compatibility.jobs;
-  assert.deepEqual(shards.strategy, { "fail-fast": false, "max-parallel": 2, matrix: {
-    part: ["browser", "native"],
+  assert.deepEqual(shards.strategy, { "fail-fast": false, "max-parallel": 3, matrix: {
+    part: ["browser-1", "browser-2", "native"],
     exclude: "${{ fromJSON(inputs.browser-only && '[{\"part\":\"native\"}]' || '[]') }}",
   } });
-  assert.deepEqual(matrixRows(shards.strategy.matrix, { "inputs.browser-only": true }), [{ part: "browser" }]);
-  assert.deepEqual(matrixRows(shards.strategy.matrix, { "inputs.browser-only": false }), [{ part: "browser" }, { part: "native" }]);
+  assert.deepEqual(matrixRows(shards.strategy.matrix, { "inputs.browser-only": true }), [{ part: "browser-1" }, { part: "browser-2" }]);
+  assert.deepEqual(matrixRows(shards.strategy.matrix, { "inputs.browser-only": false }), [{ part: "browser-1" }, { part: "browser-2" }, { part: "native" }]);
+  const zammadCompatSource = await read(zammadBrowserSpec);
+  assert(zammadCompatSource.includes('["all", "browser", "browser-1", "browser-2", "native", "upgrade"]'));
+  assert(zammadCompatSource.includes('compatibilityPart === "browser-1"'));
+  assert(zammadCompatSource.includes('compatibilityPart === "browser-2"'));
   assert.deepEqual(upgrade.strategy, { matrix: { part: ["upgrade"] } });
   assert.equal(upgrade.needs, "source-checks");
   assert.equal(upgrade.if, "${{ !cancelled() && !inputs.browser-only }}");
@@ -7960,13 +7967,13 @@ test("Zammad browser compatibility prepares Chromium without Ubuntu package down
 
   const prepare = steps.find(step => step.name === "Prepare pinned Zammad Chromium runtime");
   assert(prepare, "The browser lane must prepare the pinned Playwright runtime");
-  assert.equal(prepare.if, "matrix.part == 'browser'");
+  assert.equal(prepare.if, "matrix.part == 'browser-1' || matrix.part == 'browser-2'");
   assert.equal(prepare["timeout-minutes"], 7);
   assert.equal(prepare["continue-on-error"], undefined);
   const scenario = steps.find(step => runsFile(step.run ?? "", zammadBrowserSpec));
   assert.equal(scenario.run, `exec node --experimental-test-isolation=none --test ${zammadBrowserSpec}`);
   assert(steps.indexOf(prepare) < steps.indexOf(scenario));
-  assert.equal(scenario.env.WASALX_ZAMMAD_PINNED_BROWSER, "${{ matrix.part == 'browser' && '1' || '' }}");
+  assert.equal(scenario.env.WASALX_ZAMMAD_PINNED_BROWSER, "${{ (matrix.part == 'browser-1' || matrix.part == 'browser-2') && '1' || '' }}");
 
   const directory = await mkdtemp(join(tmpdir(), "zammad-chromium-prepare-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
