@@ -1611,15 +1611,22 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       browser = await chromium.launch({ headless: true, timeout: 30_000 });
       closeBrowser = () => browser.close();
     }
-    const signIn = async (page, username, loginPassword) => {
+    const signIn = async (page, username, loginPassword, { locale = "en-us" } = {}) => {
       await page.goto(`${zammadOrigin}/desktop/login`, { waitUntil: "domcontentloaded" });
       assert.equal(await page.getByRole("link", { name: "Register" }).count(), 0);
       await page.getByLabel("Username / Email").fill(username);
       await page.getByLabel("Password").fill(loginPassword);
       await page.getByRole("button", { name: "Sign in" }).click();
-      const betaDisclaimer = page.getByRole("dialog", { name: "New desktop BETA UI" });
+      await page.waitForURL((url) => !url.pathname.endsWith("/login"));
+      const betaDisclaimer = locale === "ar"
+        ? page.getByRole("dialog").first()
+        : page.getByRole("dialog", { name: "New desktop BETA UI" });
       await betaDisclaimer.waitFor({ state: "visible", timeout: 5_000 }).catch(() => undefined);
-      if (await betaDisclaimer.isVisible()) await betaDisclaimer.getByRole("button", { name: "Confirm" }).click();
+      if (await betaDisclaimer.isVisible()) {
+        await (locale === "ar"
+          ? betaDisclaimer.getByRole("button").last()
+          : betaDisclaimer.getByRole("button", { name: "Confirm" })).click();
+      }
     };
     const nativeLocaleFixture = (login, locale) => {
       assert.ok([bootstrapEmail, agentEmail].includes(login));
@@ -2483,7 +2490,6 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       },
     ];
     const refusalCode = 'META_TICKET_TEMPLATE_PAYMENT_RESPONSIBILITY_REQUIRED';
-    // completed array hoisted above runBrowserJourneys
     try {
       for (const labels of locales) {
         await openTemplateComposer(labels);
@@ -2627,7 +2633,6 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await mobilePage.screenshot({ path: join(evidenceDirectory, `native-mobile-${name}-390.png`), fullPage: false });
       await checkMobileState(`${name}-after-capture`);
     };
-      // nativeMobileStorageState hoisted above runBrowserJourneys
     let mobilePhase = "navigation";
     const channelChooser = mobilePage.getByRole("dialog", {
       name: "Dialog window with selections",
@@ -2965,8 +2970,6 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await mobileContext.close();
     }
     } else {
-      await signIn(page, agentEmail, agentPassword);
-      nativeMobileStorageState = await context.storageState();
       templateFixture = await seedDirectTicket({
         title: templateTitle, participant: templateRecipient, provider: "META", article: templateArticle,
         createdAt: new Date(Date.now() - 2 * 60 * 60_000).toISOString(),
@@ -3061,17 +3064,37 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       }
       await capture("zammad-direct-template-action", templateAction);
     };
+    let signedInLocale = null;
+    let localeDesktopStorageState;
+    let localeMobileStorageState;
     for (const [index, scenario] of scenarios.entries()) {
       await setNativeLocale(agentEmail, scenario.locale);
+      if (!runBrowserJourneys && signedInLocale !== scenario.locale) {
+        const localeContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: "Asia/Riyadh" });
+        try {
+          const localePage = await localeContext.newPage();
+          capturePageErrors(localePage);
+          await signIn(localePage, agentEmail, agentPassword, { locale: scenario.locale });
+          await localePage.waitForFunction((expected) => document.documentElement.lang === expected, scenario.locale);
+          localeDesktopStorageState = await localeContext.storageState();
+          localeMobileStorageState = { cookies: localeDesktopStorageState.cookies, origins: [] };
+          signedInLocale = scenario.locale;
+        } finally {
+          await localeContext.close();
+        }
+      }
       const liveId = `17000000-0000-4000-8000-${String(index * 2 + 1).padStart(12, "0")}`;
       const incomingId = `17000000-0000-4000-8000-${String(index * 2 + 2).padStart(12, "0")}`;
       const prefix = scenario.locale === "ar" ? "تحديث الشحنة" : "Shipment update";
       state.liveMessages = [{ id: liveId, participant_name: "Native fixture", message_text: `${prefix} ${scenario.name}`,
         from_me: false, provider_timestamp: "2026-08-21T10:00:00.000Z", latest_mutation: null,
         quote_allowed: true, ticket_creatable: false, linked_to_ticket: false }];
+      const matrixStorageState = runBrowserJourneys
+        ? (scenario.mobile ? nativeMobileStorageState : await context.storageState())
+        : (scenario.mobile ? localeMobileStorageState : localeDesktopStorageState);
       const matrixContext = await browser.newContext({ viewport: scenario.viewport, timezoneId: "Asia/Riyadh",
         isMobile: scenario.mobile, hasTouch: scenario.mobile, reducedMotion: "reduce",
-        storageState: scenario.mobile ? nativeMobileStorageState : await context.storageState() });
+        storageState: matrixStorageState });
       const matrixPage = await matrixContext.newPage();
       const matrixStart = state.requests.length;
       const samples = [];
@@ -3194,15 +3217,19 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     }
 
     await writeFile(join(evidenceDirectory, "evidence.json"), JSON.stringify({
-      candidate: process.env.GITHUB_SHA ?? "local", image,
+      candidate: process.env.GITHUB_SHA ?? "local", image, compatibilityPart,
       requestPaths: state.requests.map((request) => `${request.method} ${request.path}${request.query}`),
       seriousAccessibilityViolations: 0,
       compiledPlugins: { workspaceRoute: true, ticketSidebar: true, ticketArticleAction: true },
-      ticketTemplate: { journeys: completed, provider: "simulated", missingAccountStatus: 409,
-        addonSource: packagePin.commit, packageVersion: packagePin.packageVersion, packageSha256: packagePin.packageSha256 },
-      legacyNativeUsersQueueGrant: legacyGrantUiProofs[0],
+      ...(runBrowserJourneys ? {
+        ticketTemplate: { journeys: completed, provider: "simulated", missingAccountStatus: 409,
+          addonSource: packagePin.commit, packageVersion: packagePin.packageVersion, packageSha256: packagePin.packageSha256 },
+        legacyNativeUsersQueueGrant: legacyGrantUiProofs[0],
+      } : {}),
       nativeLocaleViewportAcceptance: { permissionSaves: legacyGrantUiProofs, groups: followLatestProofs },
-          packageLifecycle: ["predecessor", "current-blocked-by-reference", "current", "rollback", "current"],
+      packageLifecycle: runLifecycleChecks
+        ? ["predecessor", "current-blocked-by-reference", "current", "rollback", "current"]
+        : ["current"],
     }, null, 2));
     await context.close();
     assert.deepEqual(observedGroupActors, new Set(groupActorExpectations.keys()));

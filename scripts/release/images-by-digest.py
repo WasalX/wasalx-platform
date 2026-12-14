@@ -63,6 +63,7 @@ RERUN_ALL = {
     "zammad-addon.json",  # Pins the public add-on source passed to image builds.
 }
 CACHED_IMAGES = {
+    "foundation-keycloak",
     "production-alertmanager",
     "production-prometheus",
     "zammad",

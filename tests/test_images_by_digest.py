@@ -1720,7 +1720,8 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
                 self.assertEqual(trace.read_text().splitlines(), calls)
 
     def test_registry_cache_roles_are_disjoint(self):
-        self.assertEqual(len(images.CACHED_IMAGES), 12)
+        self.assertEqual(len(images.CACHED_IMAGES), 13)
+        self.assertIn("foundation-keycloak", images.CACHED_IMAGES)
         self.assertLessEqual(images.CACHED_IMAGES, {row["image"] for row in images.catalog()})
         main = {
             "GITHUB_EVENT_NAME": "push",
@@ -1729,7 +1730,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         }
         ref = "type=registry,ref=ghcr.io/wasalx/buildcache:"
         with mock.patch.dict(os.environ, main, clear=True):
-            for image in ("production-prometheus", "production-alertmanager"):
+            for image in ("foundation-keycloak", "production-prometheus", "production-alertmanager"):
                 self.assertEqual(images.cache_options(image, "write"), ["--cache-to", ref + image + ",mode=max,ignore-error=true"])
             self.assertEqual(images.cache_options("portal", "off"), [])
             self.assertEqual(images.cache_options("postgres", "write"), [])
@@ -1738,7 +1739,7 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         for event in ("pull_request", "merge_group", "schedule", "workflow_dispatch"):
             environment = {**main, "GITHUB_EVENT_NAME": event}
             with self.subTest(event=event), mock.patch.dict(os.environ, environment, clear=True):
-                for image in ("production-prometheus", "production-alertmanager"):
+                for image in ("foundation-keycloak", "production-prometheus", "production-alertmanager"):
                     self.assertEqual(images.cache_options(image, "read"), ["--cache-from", ref + image])
                 self.assertEqual(images.cache_options("foundation-postgres", "read"), [])
                 with self.assertRaises(ValueError):
