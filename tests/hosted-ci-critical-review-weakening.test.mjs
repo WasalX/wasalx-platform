@@ -1,0 +1,367 @@
+import test from "node:test";
+import { createCriticalReviewHarness } from "./hosted-ci-support.mjs";
+
+test("critical review detects test weakening, skip guards, and deletions", async (t) => {
+  const {
+    run,
+    missing,
+    stale,
+    testFile,
+    testHunk,
+    testPatch,
+    deletion,
+    renameToSupport,
+    withoutPatch,
+    partialPatch,
+    retryConfig,
+    blob,
+    otherBlob,
+    priorGo,
+    file,
+  } = await createCriticalReviewHarness(t);
+
+  const cases = [
+    [
+      "adding an assertion does not require review",
+      {
+        files: [testPatch([], ["assert.equal(result, 1);"])],
+        failure: "comments",
+      },
+    ],
+    [
+      "an add-only test file after a file removing an assertion is not bound to review",
+      {
+        files: [
+          testPatch(
+            ["assert.equal(result, 1);"],
+            [],
+            "tests/a-removes.test.mjs",
+          ),
+          testPatch([], ["assert.ok(extra);"], "tests/b-adds.test.mjs"),
+        ],
+        comments: [[priorGo]],
+        current: [
+          { ...file(blob), path: "tests/a-removes.test.mjs" },
+          { ...file(otherBlob), path: "tests/b-adds.test.mjs" },
+        ],
+        earlier: [
+          { ...file(blob), path: "tests/a-removes.test.mjs" },
+          { ...file(blob), path: "tests/b-adds.test.mjs" },
+        ],
+      },
+    ],
+    [
+      "an add-only test file after a file removing a test declaration is not bound to review",
+      {
+        files: [
+          testPatch(
+            ["test('old case', helper);"],
+            [],
+            "tests/a-removes-decl.test.mjs",
+          ),
+          testPatch(
+            [],
+            ["test('new case', helper);"],
+            "tests/b-adds-decl.test.mjs",
+          ),
+        ],
+        comments: [[priorGo]],
+        current: [
+          { ...file(blob), path: "tests/a-removes-decl.test.mjs" },
+          { ...file(otherBlob), path: "tests/b-adds-decl.test.mjs" },
+        ],
+        earlier: [
+          { ...file(blob), path: "tests/a-removes-decl.test.mjs" },
+          { ...file(blob), path: "tests/b-adds-decl.test.mjs" },
+        ],
+      },
+    ],
+    [
+      "an unchanged assertion can move to a covered browser fixture",
+      {
+        files: [
+          testPatch(["  await expect(locator).toBeVisible();"], []),
+          testPatch(
+            [],
+            ["await expect(locator).toBeVisible();"],
+            "tests/e2e/example.fixture.ts",
+          ),
+        ],
+        failure: "comments",
+      },
+    ],
+    [
+      "a new test partitioned by browser project stays runnable",
+      {
+        files: [
+          testPatch(
+            [],
+            [
+              'test("new test", async () => {',
+              '  test.skip(testInfo.project.name !== "desktop");',
+              "});",
+            ],
+            "tests/e2e/example.spec.ts",
+          ),
+        ],
+        failure: "comments",
+      },
+    ],
+    [
+      "a new partition does not consume the existing block's unchanged skip",
+      {
+        files: [
+          testHunk(
+            [
+              '+test("new test", async () => {',
+              '+  test.skip(testInfo.project.name !== "desktop");',
+              "+});",
+              ' test("existing test", async () => {',
+              '   test.skip(testInfo.project.name !== "desktop");',
+              " });",
+            ],
+            "tests/e2e/example.spec.ts",
+          ),
+        ],
+        failure: "comments",
+      },
+    ],
+    [
+      "a test declaration can move with its coverage",
+      {
+        files: [
+          testPatch(["test('moved case', run);"], []),
+          testPatch(
+            [],
+            ['test("moved case", run);'],
+            "tests/e2e/example.fixture.ts",
+          ),
+        ],
+        failure: "comments",
+      },
+    ],
+    [
+      "retry reductions do not require a verdict",
+      {
+        files: [testPatch(["  retries: 2,"], ["  retries: 1,"], retryConfig)],
+        failure: "comments",
+      },
+    ],
+    [
+      "removing a timeout after an existing skip preserves the skip marker",
+      {
+        files: [
+          testPatch(
+            ["test.skip(!ready, 'Fixture required');test.setTimeout(90_000);"],
+            ["test.skip(!ready, 'Fixture required');"],
+          ),
+        ],
+        failure: "comments",
+      },
+    ],
+    ...[
+      ["removed assertion", testPatch(["assert.equal(result, 1);"], [])],
+      [
+        "assertion weakened to toBeTruthy in place",
+        testPatch(
+          ["expect(res.status).toBe(403);"],
+          ["expect(res.status).toBeTruthy();"],
+        ),
+      ],
+      [
+        "assertion replaced with tautology in place",
+        testPatch(
+          ["expect(items).toHaveLength(0);"],
+          ["expect(true).toBe(true);"],
+        ),
+      ],
+      [
+        "removed soft assertion",
+        testPatch(["await expect.soft(locator).toBeVisible();"], []),
+      ],
+      [
+        "removed repeated assertion",
+        testPatch(
+          ["assert.ok(result);", "assert.ok(result);"],
+          ["assert.ok(result);"],
+        ),
+      ],
+      [
+        "removed test declared without inline assertions",
+        testPatch(["test('old case', helper);"], []),
+      ],
+      [
+        "removed case alongside a genuinely new test",
+        testPatch(["test('old case', helper);"], ["test('new case', helper);"]),
+      ],
+      ["skip", testPatch(["test('case', run);"], ["test.skip('case', run);"])],
+      ["suite skip", testPatch([], ["describe.skip('suite', run);"])],
+      [
+        "skip option with a reason",
+        testPatch(
+          ["test('case', run);"],
+          ["test('case', {skip: 'flaky'}, run);"],
+        ),
+      ],
+      [
+        "skip option with an expression",
+        testPatch([], ["test('case', {skip: !!process.env.CI}, run);"]),
+      ],
+      [
+        "changed skip option condition",
+        testPatch(
+          ["test('case', {skip: !enabled}, run);"],
+          ["test('case', {skip: enabled}, run);"],
+        ),
+      ],
+      [
+        "changed multiline skip option",
+        testHunk([
+          " const options = { skip:",
+          "-  !enabled,",
+          "+  enabled,",
+          " };",
+        ]),
+      ],
+      [
+        "changed multiline skip call",
+        testHunk([
+          " test.skip(",
+          "-  !enabled,",
+          "+  enabled,",
+          "   'reason');",
+        ]),
+      ],
+      [
+        "changed inline skip guard",
+        testPatch(
+          ["if (!enabled) test.skip();"],
+          ["if (enabled) test.skip();"],
+        ),
+      ],
+      ...[
+        "test['fixme']('case', run);",
+        "test[`fixme`]('case', run);",
+        'test["fail"]("case", run);',
+        "test.fail.only('case', run);",
+        "testInfo.fixme();",
+        "testInfo.fail();",
+        "testInfo.skip();",
+        "testInfo['skip']();",
+        "test.info().skip();",
+        "test.info().fail();",
+        "const pending = test.fixme;",
+        "const expectedFailure = test.fail;",
+        "(ready ? test : test.fixme)('case', run);",
+      ].map((statement) => [
+        statement + " added",
+        testPatch([], [statement], "tests/e2e/example.spec.ts"),
+      ]),
+      ...[
+        "test.fixme",
+        "test.fail",
+        "test.describe.fixme",
+        "test.describe.fail",
+        "describe.fixme",
+        "describe.fail",
+      ].map((method) => [
+        method + " added",
+        testPatch([], [method + "('case', run);"], "tests/e2e/example.spec.ts"),
+      ]),
+      [
+        "skip added to an existing browser test",
+        testPatch(
+          [],
+          ['  test.skip(testInfo.project.name !== "desktop");'],
+          "tests/e2e/example.spec.ts",
+        ),
+      ],
+      [
+        "new browser partition does not exempt a skip in another block",
+        testHunk(
+          [
+            '+test("new test", async () => {',
+            '+  test.skip(testInfo.project.name !== "desktop");',
+            "+});",
+            ' test("existing test", async () => {',
+            '+  test.skip(testInfo.project.name !== "desktop");',
+            " });",
+          ],
+          "tests/e2e/example.spec.ts",
+        ),
+      ],
+      ["only", testPatch([], ["test.describe.only('case', run);"])],
+      ["todo", testPatch([], ["test.todo('case');"])],
+      [
+        "todo option with a reason",
+        testPatch(
+          ["test('case', run);"],
+          ["test('case', {todo: 'pending'}, run);"],
+        ),
+      ],
+      [
+        "lowered timeout",
+        testPatch(["test.setTimeout(8_000);"], ["test.setTimeout(4_000);"]),
+      ],
+      [
+        "increased retries",
+        testPatch(["  retries: 0,"], ["  retries: 2,"], retryConfig),
+      ],
+      ["new retries", testPatch([], ["  retries: 0,"], retryConfig)],
+      [
+        "new dynamic retries",
+        testPatch([], ["  retries: process.env.CI ? 2 : 0,"], retryConfig),
+      ],
+      [
+        "increased retries offset by a decrease elsewhere",
+        testPatch(
+          ["  retries: 0,", "  retries: 2,"],
+          ["  retries: 2,", "  retries: 0,"],
+          retryConfig,
+        ),
+      ],
+      ["test deleted without a replacement", deletion],
+      ["test renamed to a support file", renameToSupport],
+      ["test with an omitted GitHub patch", withoutPatch],
+      ["test with a partial GitHub patch", partialPatch],
+      ...[
+        "tests/admin-browser.mjs",
+        "tests/mailbox-admin-native.rb",
+        "tests/zammad-membership-integration.rb",
+        "tests/native-close-rails-scenario.rb",
+        "tests/ci-postgres-runtime.py",
+        "tests/quarantine-real-schema-check.mjs",
+        "tests/hosted-keycloak-identity.mjs",
+        "tests/fixtures/native-session-state-contract.rb",
+        "scripts/test-docker-stack.sh",
+      ].map((filename) => [
+        "deletion of " + filename,
+        { filename, status: "removed" },
+      ]),
+    ].flatMap(([name, diff]) =>
+      [false, true].map((queue) => [
+        name + (queue ? " in queue" : " on PR"),
+        { files: [diff], queue, comments: [], expected: missing },
+      ]),
+    ),
+    ...[deletion, renameToSupport, withoutPatch].map((change) => [
+      "GO clears " + change.status + " with no replacement or patch",
+      { files: [change] },
+    ]),
+    ["GO clears a partial patch", { files: [partialPatch] }],
+    ...[
+      ["omitted", withoutPatch],
+      ["partial", partialPatch],
+    ].map(([kind, change]) => [
+      "a test with a " + kind + " patch binds the candidate path after a GO",
+      {
+        files: [change],
+        comments: [[priorGo]],
+        current: [{ ...file(blob), path: testFile }],
+        earlier: [{ ...file(otherBlob), path: testFile }],
+        expected: stale,
+      },
+    ]),
+  ];
+  for (const [name, input] of cases) await t.test(name, () => run(input));
+});
