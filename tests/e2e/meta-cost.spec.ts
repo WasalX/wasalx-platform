@@ -1,13 +1,13 @@
 import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect,test,type Route } from "@playwright/test";
-import { captureViewport } from "./viewport-capture";
+import { captureViewport, pauseVisibleRefreshForCaptures } from "./viewport-capture";
 import type { MetaCostUsageSnapshot } from "../../packages/core/src/meta-cost";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
 import { formatNativeDateValue } from "../../lib/i18n/format";
 import { registerMetaCostCaptures } from "./meta-cost-captures.fixture";
 import { registerSliceFiveTabletJourney } from "./slice-five-tablet.fixture";
-import { waitForTenantView } from "./tenant-view-ready";
+import { waitForConnectionsDataServices, waitForTenantView } from "./tenant-view-ready";
 
 const role=process.env.WASALX_E2E_ROLE??"tenant_owner",locale=process.env.WASALX_E2E_LOCALE??"en";
 const messages:Readonly<Record<string,string>>=locale==="ar"?arabicTenantMessages:englishTenantMessages;
@@ -28,6 +28,7 @@ function result(accountId:string,count=1):MetaCostUsageSnapshot{
 // Mocked application rendering proves UX only. P08/P10 actual-stack fixtures own
 // authority, signed receipt, SQL arithmetic and managed workflow qualification.
 test("cost usage preserves exact money, role boundaries, account changes and complete exports",async({page},testInfo)=>{
+  await pauseVisibleRefreshForCaptures(page);
   let reads=0,failed=false,holdRetired=false,retiredRoute:Route|undefined;
   let notifyRetired:()=>void=()=>{};
   const retiredRequested=new Promise<void>(resolve=>{notifyRetired=resolve;});
@@ -84,6 +85,7 @@ test("cost usage preserves exact money, role boundaries, account changes and com
   await retiredRoute!.fulfill({json:{...result(accountB,0),totals:[],coverage:[]}});
   await expect(account).toHaveValue(accountA);
   await expect(cost.getByText("USD 12345678901234567890.12",{exact:true}).first()).toBeVisible();
+  await waitForConnectionsDataServices(workspace);
   const tableScroll=cost.getByRole("region",{name:t("cost.tableCaption"),exact:true});
   await cost.getByRole("button",{name:t("cost.export"),exact:true}).focus();
   await page.keyboard.press("Tab");await expect(tableScroll).toBeFocused();

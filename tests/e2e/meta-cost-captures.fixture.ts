@@ -10,10 +10,12 @@ import {
   journeyCapturePath,
   metaCostCaptureTitle,
 } from "./journey-captures.mjs";
-import { waitForTenantView } from "./tenant-view-ready";
-import { captureViewport } from "./viewport-capture";
 import { frameDateFields } from "./native-date-frame";
-import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import {
+  waitForConnectionsDataServices,
+  waitForTenantView,
+} from "./tenant-view-ready";
+import { captureViewport, pauseVisibleRefreshForCaptures } from "./viewport-capture";
 
 const account = "31000000-0000-4000-8000-000000000001";
 const statement: MetaCostStatementSummary = {
@@ -47,6 +49,15 @@ export function registerMetaCostCaptures(
   for (const theme of ["dark", "light"] as const) {
     test(`${metaCostCaptureTitle} in ${theme}`, async ({ page }, testInfo) => {
       await page.clock.setFixedTime(new Date("2026-10-15T12:00:00.000Z"));
+      await pauseVisibleRefreshForCaptures(page);
+      // Exercise the ordering where Meta costs renders before the lazy panel above it.
+      const dataServicesChunk = Promise.withResolvers<void>();
+      let dataServicesChunkHeld = false;
+      await page.route(/\/ClientRouting-[^/]+\.js$/, async (route) => {
+        dataServicesChunkHeld = true;
+        await dataServicesChunk.promise;
+        await route.continue();
+      });
       const usage = usageFor(account, 3);
       await page.route("**/api/meta-costs/**", (route) => {
         const url = new URL(route.request().url());
@@ -134,26 +145,27 @@ export function registerMetaCostCaptures(
         history.getByText(`USD ${statement.amount}`, { exact: true }),
       ).toBeVisible();
       await expect(cost.getByRole("status")).toHaveCount(0);
-      // captureViewport scrolls to each frame's subject and proves it and its
-      // details are on screen. Each amount must also be wholly on screen
-      // (#1453): a table that scrolls it sideways out of a 390 px frame fails.
-      const capture = async (
+      await expect
+        .poll(() => dataServicesChunkHeld, {
+          message: "Data services chunk is held while Meta costs are visible",
+        })
+        .toBe(true);
+      dataServicesChunk.resolve();
+      await waitForConnectionsDataServices(main);
+      // Require every detail marked as fully visible to fit in the same frame.
+      const capture = (
         name: string,
         subject: Locator,
         details: Locator[],
-        amounts: Locator[],
-      ) => {
-        await readyBoundingBox(subject);
-        await subject.scrollIntoViewIfNeeded();
-        for (const amount of amounts)
-          await expect(amount, `${name} amount`).toBeInViewport({ ratio: 1 });
-        await captureViewport(page, subject, details, {
+        fullyVisible: Locator[],
+      ) =>
+        captureViewport(page, subject, details, {
+          fullyVisible,
           path: journeyCapturePath(name, testInfo.project.name, theme, locale),
           animations: "disabled",
           caret: "hide",
           scale: "css",
         });
-      };
 
       // #1445: the period fields show their values in the page locale below them.
       const period = (["cost.from", "cost.to"] as const).map((key) =>

@@ -1,13 +1,14 @@
 import { axeOnReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
-import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
+import { installMetaPaymentCaptureReads, installMetaRoutingReadFixture, metaPaymentPolicyResult } from "./meta-routing.fixture";
 import {expect,test} from '@playwright/test';
-import {captureViewport} from './viewport-capture';
+import {captureViewport,pauseVisibleRefreshForCaptures} from './viewport-capture';
 import {formatNumber} from '../../lib/i18n/format';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import type {MetaTransitionPreviewView} from '../../packages/core/src/meta-account-transition-contract';
 
 test('Account preview preserves both payer intentions, recovers saved reads and never exposes an apply action',async({page},testInfo)=>{
+  await pauseVisibleRefreshForCaptures(page);
   const locale = process.env.WASALX_E2E_LOCALE === 'ar' ? 'ar' : 'en', role = process.env.WASALX_E2E_ROLE ?? 'tenant_owner';
   const copy:Record<string,string>=locale==='ar'?arabicTenantMessages:englishTenantMessages;
   const t=(key:string)=>copy[`tenant.connection.accountPreview.${key}`]!;
@@ -42,6 +43,7 @@ test('Account preview preserves both payer intentions, recovers saved reads and 
     return route.continue();
   });
   await installMetaRoutingReadFixture(page);
+  const ready=[...await installMetaPaymentCaptureReads(page,connection,copy),metaPaymentPolicyResult(page,connection,copy['tenant.connection.paymentPolicy.ready'])];
   await page.goto(`/app?view=connections&connection=${connection}`);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
   const section=page.locator('section[aria-labelledby^="account-preview-"]');await expect(section.getByRole('heading',{name:t('title'),exact:true})).toBeVisible();
   if(!['tenant_owner','tenant_admin'].includes(role)){
@@ -82,7 +84,8 @@ test('Account preview preserves both payer intentions, recovers saved reads and 
   }
   expect(writes.every(write=>write.path.includes('/account-transitions')&&!/resume|execute|register|start/u.test(write.path))).toBe(true);
   expect((await (await axeOnReady(page, 'section[aria-labelledby^="account-preview-"]')).analyze()).violations).toEqual([]);
-  await testInfo.attach('preview-top',{body:await captureViewport(page,section.getByRole('heading',{name:t('title'),exact:true})),contentType:'image/png'});
-  const buttons=section.getByRole('button');if(await buttons.count()){await testInfo.attach('preview-actions',{body:await captureViewport(page,buttons.last()),contentType:'image/png'});}
+  await expect(section.getByText(t('loading'),{exact:true})).toBeHidden();
+  await testInfo.attach('preview-top',{body:await captureViewport(page,section.getByRole('heading',{name:t('title'),exact:true}),[],{ready}),contentType:'image/png'});
+  const buttons=section.getByRole('button');if(await buttons.count()){await testInfo.attach('preview-actions',{body:await captureViewport(page,buttons.last(),[],{ready}),contentType:'image/png'});}
   expect((await readyBoundingBox(section))!.width).toBeLessThanOrEqual(page.viewportSize()!.width);expect(errors).toEqual([]);
 });
