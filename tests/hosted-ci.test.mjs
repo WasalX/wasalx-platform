@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join, posix } from "node:path";
+import { performance } from "node:perf_hooks";
 import { execFileSync, spawnSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -140,24 +141,42 @@ function conditionResult(condition, values) {
   return result === undefined ? undefined : Boolean(result);
 }
 
+function findExpressionClose(value, start) {
+  let inString = false;
+  for (let index = start; index < value.length; index += 1) {
+    const char = value[index];
+    if (inString) {
+      if (char === "'") {
+        if (value[index + 1] === "'") index += 1;
+        else inString = false;
+      }
+      continue;
+    }
+    if (char === "'") inString = true;
+    else if (char === "}" && value[index + 1] === "}") return index;
+  }
+  return -1;
+}
+
 function expressionValue(value, context) {
   if (typeof value !== "string" || !value.includes("${{")) return value;
   // A whole expression keeps its type. Embedded expressions form a string
   // only when every substitution is known for the current caller and row.
-  const matches = value.matchAll(/\$\{\{((?:'(?:[^']|'')*'|[^'}]|\}(?!\}))*)\}\}/gu);
   let result = "";
-  let start = 0;
-  for (const match of matches) {
-    const literal = value.slice(start, match.index);
-    if (literal.includes("${{")) return undefined;
-    const part = evaluateExpression(match[1], context);
+  let cursor = 0;
+  while (cursor < value.length) {
+    const open = value.indexOf("${{", cursor);
+    if (open === -1) return result + value.slice(cursor);
+    const close = findExpressionClose(value, open + 3);
+    if (close === -1) return undefined;
+    const end = close + 2;
+    const part = evaluateExpression(value.slice(open + 3, close), context);
     if (part === undefined || (typeof part === "object" && part !== null)) return undefined;
-    if (match[0] === value) return part;
-    result += literal + String(part ?? "");
-    start = match.index + match[0].length;
+    if (open === 0 && end === value.length) return part;
+    result += value.slice(cursor, open) + String(part ?? "");
+    cursor = end;
   }
-  const tail = value.slice(start);
-  return tail.includes("${{") ? undefined : result + tail;
+  return result;
 }
 
 const mainRef = "refs/heads/main";
@@ -8711,5 +8730,42 @@ test("full unit shards cover the unit inventory, including the add-on fixture co
   for (const file of ["workspace-binary", "simulation-native-group", "application-e2e-harness",
     "zammad-agent-context", "portal-workspace", "workspace-configurator"]) {
     assert(covered.includes(`tests/${file}.test.mjs`), file);
+  }
+});
+
+test("expressionValue parses workflow expressions linearly without regex backtracking", () => {
+  const context = {
+    "inputs.flag": true,
+    "inputs.count": 7,
+    "inputs.name": "alpha",
+    "inputs.obj": { nested: true },
+  };
+  assert.strictEqual(expressionValue("${{ inputs.flag }}", context), true);
+  assert.strictEqual(expressionValue("${{ inputs.count }}", context), 7);
+  assert.strictEqual(expressionValue("${{ null }}", context), null);
+  assert.strictEqual(expressionValue("${{ inputs.obj }}", context), undefined);
+  assert.strictEqual(expressionValue("prefix-${{ inputs.name }}-${{ inputs.count }}", context), "prefix-alpha-7");
+  assert.strictEqual(expressionValue("a-${{ null }}-b", context), "a--b");
+  assert.strictEqual(expressionValue("${{ 'it''s }} ok' }}", context), "it's }} ok");
+  assert.strictEqual(expressionValue("wrap:${{ 'a''b}}c' }}:end", context), "wrap:a'b}}c:end");
+  assert.strictEqual(expressionValue("${{ 'a' == '}' }}", context), false);
+  assert.strictEqual(expressionValue("${{ 'a' }}}", context), "a}");
+  assert.strictEqual(expressionValue("plain text", context), "plain text");
+  assert.strictEqual(expressionValue(42, context), 42);
+  assert.strictEqual(expressionValue("${{ inputs.flag", context), undefined);
+  assert.strictEqual(expressionValue("prefix ${{ 'unclosed", context), undefined);
+  assert.strictEqual(expressionValue("${{ 'ok' }} ${{ unclosed", context), undefined);
+  assert.strictEqual(expressionValue("${{ 'unclosed ${{ 'ok' }}", context), undefined);
+
+  const adversarialInputs = [
+    "${{" + "''".repeat(10_000) + "'",
+    "${{" + "}".repeat(10_000),
+    "${{".repeat(5_000) + "''".repeat(5_000) + "'",
+  ];
+  for (const input of adversarialInputs) {
+    const start = performance.now();
+    assert.strictEqual(expressionValue(input, context), undefined);
+    const elapsedMs = performance.now() - start;
+    assert(elapsedMs < 50, `Expected linear scan under 50ms, got ${elapsedMs.toFixed(2)}ms`);
   }
 });
