@@ -5431,14 +5431,6 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ["adding an assertion does not require review", {
       files: [testPatch([], ["assert.equal(result, 1);"])], failure: "comments",
     }],
-    ["refactoring or strengthening an assertion in place does not require review", {
-      files: [testPatch(
-        ["expect(value).toBeTruthy();"],
-        ['expect(value).toBe("exact");', "expect(other).toBeVisible();"],
-        "tests/e2e/meta-cost.spec.ts",
-      )],
-      failure: "comments",
-    }],
     ["an add-only test file after a file removing an assertion is not bound to review", {
       files: [
         testPatch(["assert.equal(result, 1);"], [], "tests/a-removes.test.mjs"),
@@ -5579,6 +5571,8 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     ])),
     ...[
       ["removed assertion", testPatch(["assert.equal(result, 1);"], [])],
+      ["assertion weakened to toBeTruthy in place", testPatch(["expect(res.status).toBe(403);"], ["expect(res.status).toBeTruthy();"])],
+      ["assertion replaced with tautology in place", testPatch(["expect(items).toHaveLength(0);"], ["expect(true).toBe(true);"])],
       ["removed soft assertion", testPatch(["await expect.soft(locator).toBeVisible();"], [])],
       ["removed repeated assertion", testPatch(["assert.ok(result);", "assert.ok(result);"], ["assert.ok(result);"])],
       ["removed test declared without inline assertions", testPatch(["test('old case', helper);"], [])],
@@ -5657,8 +5651,15 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     "infra/helm/wasalx/Chart.yaml",
     "infra/terraform/main.tf",
     "packages/core/src/security.ts",
+    "services/connector-worker/src/main.ts",
+    "services/connector-worker/src/routing-sync-processor.ts",
+    "services/connector-worker/src/waha-worker-registry.ts",
+    "services/control-api/src/app.module.ts",
     "services/control-api/src/invitation-token.service.ts",
+    "services/control-api/src/main.ts",
     "services/control-api/src/meta-deletion.service.ts",
+    "services/control-api/src/meta-signup.service.ts",
+    "services/control-api/src/meta-webhook-apps.ts",
     "services/control-api/src/native-membership.controller.ts",
     "services/control-api/src/health.controller.ts",
     "services/control-api/src/tenant-health.controller.ts",
@@ -5667,10 +5668,13 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     "app/api/invitations/accept/start/route.ts",
     "app/api/team/invitations/route.ts",
     "app/privacy/meta-deletion/page.tsx",
+    "scripts/affected-unit-tests.mjs",
     "scripts/build-corresponding-source.sh",
+    "scripts/hosted-ci.mjs",
     "scripts/public-privacy.py",
     "scripts/ci-selection.mjs",
     "scripts/release/installer-nightly.sh",
+    "scripts/run-application-e2e.mjs",
   ]) {
     await t.test(criticalPath + " requires a verdict", () => run({
       files: [{ filename: criticalPath, status: "modified" }], comments: [], expected: missing,
@@ -5683,7 +5687,6 @@ test("critical review uses the base policy and checks PR and queue verdicts", as
     "app/api/dashboard/route.ts",
     "packages/core/src/meta-account-policy.ts",
     "packages/core/src/meta-routing.ts",
-    "services/connector-worker/src/routing-sync-processor.ts",
     "tests/app-first-load-js-budget.json",
     "scripts/ci-browser-evidence.py",
     "DESIGN.md",
@@ -8205,10 +8208,15 @@ test("release gates require critical-path review while test helpers and budgets 
   const { classes } = JSON.parse(await read(".github/critical-paths.json"));
   const releaseGates = classes["repo-settings-branch-protection-and-release-gates"];
   for (const path of [
+    "scripts/affected-unit-tests.mjs",
     "scripts/ci-selection.mjs",
+    "scripts/hosted-ci.mjs",
     "scripts/pr-format-check.py",
     "scripts/public-privacy.py",
     "scripts/release/installer-nightly.sh",
+    "scripts/run-application-e2e.mjs",
+    "scripts/test-postgres-integration.mjs",
+    "scripts/test-unit.mjs",
     "tests/source-endpoint-allowlist.json",
   ]) assert(releaseGates.some(glob => posix.matchesGlob(path, glob)), path);
   for (const path of [
@@ -8232,6 +8240,7 @@ test("host review covers production and outside access while DEV credentials sta
     "infra/helm/wasalx/templates/networkpolicy.yaml",
     "infra/terraform/main.tf",
     "scripts/preflight-production.sh",
+    "services/control-api/src/main.ts",
     "services/tenant-provisioner/src/kubernetes.ts",
     "services/workspace-provider/src/kubernetes.ts",
   ]) assert(matches(path, classes[hosts]), path);

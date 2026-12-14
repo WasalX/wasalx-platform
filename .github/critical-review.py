@@ -301,10 +301,8 @@ def patch_lines(file):
 
 def test_review_paths(files, repo):
     paths = set()
-    removed_tests = {}
-    new_tests = Counter()
-    assertion_deficits = {}
-    surplus_assertions = Counter()
+    removed_checks = {}
+    new_checks = Counter()
     for file in files:
         path, status = file["filename"], file["status"]
         old = file.get("previous_filename", path)
@@ -322,53 +320,20 @@ def test_review_paths(files, repo):
             continue
         added, removed, hunks = patch
         old_tests = declarations(removed)
-        file_deficits = []
-        for _, hunk in hunks:
-            if weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests):
-                paths.add(path)
-            hunk_removed = assertions(line[1:] for line in hunk if line.startswith("-"))
-            hunk_added = assertions(line[1:] for line in hunk if line.startswith("+"))
-            removed_count = sum(hunk_removed.values())
-            added_count = sum(hunk_added.values())
-            if removed_count > added_count:
-                file_deficits.append(
-                    (removed_count - added_count, hunk_removed - hunk_added)
-                )
-            elif removed_count == 0 and added_count > 0:
-                surplus_assertions.update(hunk_added)
-        if (
-            path not in paths
-            and path.endswith(".py")
-            and python_skips_changed(repo, file, hunks)
+        if any(
+            weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)
+            for _, hunk in hunks
         ):
             paths.add(path)
-        if file_deficits:
-            assertion_deficits[path] = file_deficits
-        removed_tests[path] = old_tests
-        new_tests.update(declarations(added))
-
-    for path, removed in removed_tests.items():
-        if removed - new_tests:
+        elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
-        new_tests -= removed
+        removed_checks[path] = old_tests + assertions(removed)
+        new_checks.update(declarations(added) + assertions(added))
 
-    for path, deficits in assertion_deficits.items():
-        if path in paths:
-            continue
-        for deficit, candidates in deficits:
-            matched = candidates & surplus_assertions
-            if sum(matched.values()) < deficit:
-                paths.add(path)
-                break
-            remaining = deficit
-            for key, count in matched.items():
-                take = min(count, remaining)
-                surplus_assertions[key] -= take
-                if surplus_assertions[key] == 0:
-                    del surplus_assertions[key]
-                remaining -= take
-                if remaining == 0:
-                    break
+    for path, removed in removed_checks.items():
+        if removed - new_checks:
+            paths.add(path)
+        new_checks -= removed
     return paths
 
 
