@@ -51,8 +51,19 @@ const englishApplicationSpecs = [
   "application-roles.spec.ts",
 ];
 
+const arabicApplicationSpecs = [
+  "arabic.spec.ts",
+  "arabic-meta-access.spec.ts",
+  "arabic-meta-migration.spec.ts",
+  "arabic-routing.spec.ts",
+  "arabic-connections.spec.ts",
+  "arabic-workflows.spec.ts",
+  "arabic-groups-rules.spec.ts",
+  "arabic-governance.spec.ts",
+];
+
 const tenantSpecs = [
-  ...(language === "ar" ? ["arabic.spec.ts"] : englishApplicationSpecs),
+  ...(language === "ar" ? arabicApplicationSpecs : englishApplicationSpecs),
   ...(role === "tenant_owner" ? ["public-site.spec.ts"] : []),
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",

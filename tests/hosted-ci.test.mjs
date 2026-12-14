@@ -2606,7 +2606,7 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
             const excessCases = Math.max(0, totalFamilyCases - parentMeasuredCount);
             const proratedMs = Math.ceil((parentDurationMs * group.length) / parentMeasuredCount);
             const excessPenaltyMs = excessCases > 0
-              ? Math.ceil((excessCases * group.length) / totalFamilyCases) * timing.unmeasured_case_ms
+              ? Math.ceil((excessCases * timing.unmeasured_case_ms * group.length) / totalFamilyCases)
               : 0;
             return total + proratedMs + excessPenaltyMs;
           }
