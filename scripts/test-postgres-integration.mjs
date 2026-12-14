@@ -206,11 +206,15 @@ const tenantForeignKeys=[
   "zammad_service_assertion_jti_instance_fk","zammad_status_delivery_tenant_fk","zammad_ticket_state_instance_tenant_fk",
 ];
 let metaIdentityRoutingHistory;
+let pre0170TemplateDb;
 const metaLifecycleFailures=[];
+const SLOW_SCENARIO_TARGET_MS=2_000;
+const SLOW_SCENARIO_CEILING_MS=30_000;
+const scenarioTimings=[];
 async function prepareDatabase(){
 const migrationStartedAt=performance.now();
 const qualifyMigrations=shouldRun("migrations");
-const admin=new Client({connectionString:adminUrl});await admin.connect();
+let admin=new Client({connectionString:adminUrl});await admin.connect();let adminConnected=true;
 try{
   await admin.query(`DO $$
   BEGIN
@@ -460,13 +464,33 @@ try{
     const previousLedger=(await admin.query("SELECT name,checksum_sha256,applied_at FROM wasalx_schema_migrations ORDER BY name")).rows;
     assert.deepEqual(previousLedger.map(row=>[row.name,row.checksum_sha256]),prefixFiles.map(file=>[file,migrationChecksums.get(file)]));
     assert.equal((await admin.query("SELECT to_regclass('public.native_membership_projections')::text AS relation")).rows[0].relation,null);
+    // Snapshot the clean pre-0170 schema as a template DB so metaLegacyNullBilling
+    // clones it instead of replaying all 169 prefix migrations from scratch.
+    const prePolicyFiles=migrationFiles.filter(file=>file<"0170_meta_account_policy.sql");
+    assert.equal(prePolicyFiles.length,169);
+    assert.ok(prePolicyFiles.every((file,index)=>Number(file.slice(0,4))===index+1));
+    await Promise.all(prePolicyFiles.slice(prefixFiles.length).map(async file=>writeFile(resolve(protectedPrefix,file),await readFile(new URL(file,controlMigrationsUrl)))));
+    await migrate(protectedPrefix);
+    if(shouldRun("metaLegacyNullBilling")){
+      const sourceDb=decodeURIComponent(new URL(adminUrl).pathname.slice(1)).replaceAll('"','""');
+      const templateName=`wasalx_template_0169_${process.pid}_${Date.now()}`;
+      const maintenanceUrl=new URL(adminUrl);maintenanceUrl.pathname="/postgres";
+      await admin.end();adminConnected=false;
+      const maintenance=new Client({connectionString:maintenanceUrl.toString()});
+      await maintenance.connect();
+      try{
+        await maintenance.query(`CREATE DATABASE "${templateName}" TEMPLATE "${sourceDb}"`);
+        pre0170TemplateDb=templateName;
+      }finally{await maintenance.end();}
+      admin=new Client({connectionString:adminUrl});await admin.connect();adminConnected=true;
+    }
     // Apply the real prefix through customer policy170 before seeding the exact
     // original manual generation immediately ahead of routing171.
     const routingFiles=migrationFiles.filter(file=>file<"0171_meta_external_routing.sql");
     assert.equal(routingFiles.length,170);
     assert.ok(routingFiles.every((file,index)=>Number(file.slice(0,4))===index+1));
     assert.equal(routingFiles.at(-1),"0170_meta_account_policy.sql");
-    await Promise.all(routingFiles.map(async file=>writeFile(resolve(protectedPrefix,file),await readFile(new URL(file,controlMigrationsUrl)))));
+    await writeFile(resolve(protectedPrefix,"0170_meta_account_policy.sql"),await readFile(new URL("0170_meta_account_policy.sql",controlMigrationsUrl)));
     await migrate(protectedPrefix);
     const routingUpgrade=await seedMetaRoutingLegacyUpgrade(admin);
     metaIdentityRoutingHistory=await seedMetaDirectLegacyRoutingHistory(admin);
@@ -744,7 +768,7 @@ try{
     await admin.query("ROLLBACK");
   }catch(error){await admin.query("ROLLBACK");throw error}
 }finally{
-  await admin.end();
+  if(adminConnected)await admin.end();
   if(qualifyMigrations)printScenarioTiming("migrations",migrationStartedAt);
 }
 }
@@ -6086,6 +6110,7 @@ if(!sharedCorePrerequisitesPassed)throw sharedCoreFailure;
 return sharedCoreSummary;
 }
 
+try{
 await prepareDatabase();
 const sharedCoreSummary=shouldRun("sharedCore")?await runSharedCore():undefined;
 
@@ -6152,7 +6177,7 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
     ["metaDirectIdentity",()=>verifyMetaDirectIdentityPostgres(adminUrl,connectorWorkerConfig,appUrl,platformOperationsUrl.toString(),metaIdentityRoutingHistory)],
     ["metaBillingDiagnostics",()=>verifyMetaBillingDiagnostics(adminUrl,connectorWorkerConfig,appUrl)],
     ["metaAccountPolicy",()=>verifyMetaAccountPolicy(adminUrl,connectorWorkerConfig,appUrl)],
-    ["metaLegacyNullBilling",()=>verifyMetaLegacyNullBilling(adminUrl,connectorWorkerConfig,appUrl,true)],
+    ["metaLegacyNullBilling",()=>verifyMetaLegacyNullBilling(adminUrl,connectorWorkerConfig,appUrl,true,{templateDatabase:pre0170TemplateDb})],
     ["metaManagedSoftware",()=>verifyMetaManagedSoftware({
       adminUrl,workerConfig:connectorWorkerConfig,appUrl,platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence,
     })],
@@ -6180,10 +6205,66 @@ if(shard!==undefined){
   verifyPostgresShard(shard,executed);
   if(report!==undefined)await writeFile(report,JSON.stringify({shard,scenarios:executed})+"\n");
 }
+}finally{
+  try{
+    await cleanupTemplateDatabase();
+  }finally{
+    printSlowScenarioSummary();
+  }
+}
 
+
+async function cleanupTemplateDatabase() {
+  if (!pre0170TemplateDb) return;
+  const database = pre0170TemplateDb;
+  pre0170TemplateDb = undefined;
+  const maintenanceUrl = new URL(adminUrl);
+  maintenanceUrl.pathname = "/postgres";
+  const maintenance = new Client({ connectionString: maintenanceUrl.toString() });
+  await maintenance.connect();
+  try {
+    await maintenance.query(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
+  } finally {
+    await maintenance.end();
+  }
+}
+
+function printSlowScenarioSummary() {
+  if (scenarioTimings.length === 0) return;
+  const ranked = [...scenarioTimings].sort((a, b) => b.durationMs - a.durationMs || a.scenario.localeCompare(b.scenario));
+  const topSlowest = ranked.slice(0, 10).map(({ scenario, durationMs }) => ({
+    scenario,
+    durationMs,
+    status: durationMs > SLOW_SCENARIO_CEILING_MS
+      ? "exceeds-30s-ceiling"
+      : durationMs > SLOW_SCENARIO_TARGET_MS
+        ? "exceeds-2s-target"
+        : "ok",
+  }));
+  const overTargetCount = ranked.filter(({ durationMs }) => durationMs > SLOW_SCENARIO_TARGET_MS).length;
+  const overCeilingCount = ranked.filter(({ durationMs }) => durationMs > SLOW_SCENARIO_CEILING_MS).length;
+  console.log(JSON.stringify({
+    kind: "postgres-slow-scenario-summary",
+    shard: shard ?? "all",
+    totalScenarios: ranked.length,
+    targetMs: SLOW_SCENARIO_TARGET_MS,
+    ceilingMs: SLOW_SCENARIO_CEILING_MS,
+    overTargetCount,
+    overCeilingCount,
+    topSlowest,
+  }));
+  const header = `Slowest PostgreSQL scenarios (shard ${shard ?? "all"}, top ${topSlowest.length}/${ranked.length}; >2s target: ${overTargetCount}, >30s ceiling: ${overCeilingCount}):`;
+  const lines = topSlowest.map(({ scenario, durationMs, status }, index) => {
+    const flag = status === "exceeds-30s-ceiling" ? " [>30s CEILING]" : status === "exceeds-2s-target" ? " [>2s TARGET]" : "";
+    return `  ${index + 1}. ${scenario}: ${(durationMs / 1000).toFixed(2)}s${flag}`;
+  });
+  console.log([header, ...lines].join("\n"));
+}
 
 function printScenarioTiming(scenario, startedAt) {
-  console.log(JSON.stringify({ kind: "postgres-scenario-timing", scenario, durationMs: Math.round(performance.now() - startedAt) }));
+  const durationMs = Math.round(performance.now() - startedAt);
+  scenarioTimings.push({ scenario, durationMs });
+  console.log(JSON.stringify({ kind: "postgres-scenario-timing", scenario, durationMs }));
 }
 
 async function timeScenario(scenario, run) {
