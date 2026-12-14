@@ -4,7 +4,7 @@ import { join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const fullInput =
-  /(?:^\.github\/|^patches\/|^scripts\/ci-selection(?:\.test)?\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
+  /(?:^\.github\/|^patches\/|^scripts\/(?:ci-selection(?:\.test)?|check-changed)\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
 const documentation = /^docs\/.*\.md$/u;
 const moduleExtensions = [
   "",
@@ -101,30 +101,53 @@ function extractTokens(
   contents,
   validBasenames,
   validAfterDot,
+  validLast2,
   maxBasenameLen,
   keepLeadingSlash,
+  keepTrailingSlash,
 ) {
   const tokens = new Set();
   const len = contents.length;
   let pos = 0;
   while ((pos = contents.indexOf("/", pos)) !== -1) {
     let start = pos;
+    let invalid = false;
     while (start > 0) {
       const c = contents.charCodeAt(start - 1);
       if (c >= 128 || !isTokenChar[c]) break;
+      if (c === 42 || c === 36 || c === 123 || c === 125) invalid = true;
       start--;
     }
+    let lastSlash = pos;
     let end = pos + 1;
     while (end < len) {
       const c = contents.charCodeAt(end);
       if (c >= 128 || !isTokenChar[c]) break;
+      if (c === 47) lastSlash = end;
+      else if (c === 42 || c === 36 || c === 123 || c === 125) invalid = true;
       end++;
     }
     if (
+      !invalid &&
       end - start > 1 &&
       (keepLeadingSlash || contents.charCodeAt(start) !== 47)
     ) {
-      tokens.add(contents.slice(start, end));
+      const firstChar = contents.charCodeAt(start);
+      const trailingSlash = lastSlash === end - 1;
+      if (
+        keepLeadingSlash ||
+        firstChar === 64 ||
+        (keepTrailingSlash && trailingSlash) ||
+        (!trailingSlash &&
+          end - lastSlash - 1 <= maxBasenameLen &&
+          (end - lastSlash - 1 === 1 ||
+            validLast2[
+              (contents.charCodeAt(end - 2) << 8) | contents.charCodeAt(end - 1)
+            ]) &&
+          validBasenames.has(contents.slice(lastSlash + 1, end)))
+      ) {
+        tokens.add(contents.slice(start, end));
+      }
     }
     pos = end;
   }
@@ -134,7 +157,7 @@ function extractTokens(
     const t1 = c1 < 128 && isTokenChar[c1] ? c1 : 0;
     const c2 = t1 && pos + 2 < len ? contents.charCodeAt(pos + 2) : 0;
     const t2 = c2 < 128 && isTokenChar[c2] ? c2 : 0;
-    if (!validAfterDot.has((t1 << 8) | t2)) {
+    if (!validAfterDot[(t1 << 8) | t2]) {
       pos += 1;
       continue;
     }
@@ -157,7 +180,14 @@ function extractTokens(
       end++;
     }
     const tokLen = end - start;
-    if (!hasSlash && tokLen > 1 && tokLen <= maxBasenameLen) {
+    if (
+      !hasSlash &&
+      tokLen > 1 &&
+      tokLen <= maxBasenameLen &&
+      validLast2[
+        (contents.charCodeAt(end - 2) << 8) | contents.charCodeAt(end - 1)
+      ]
+    ) {
       const tok = contents.slice(start, end);
       if (validBasenames.has(tok)) tokens.add(tok);
     }
@@ -166,19 +196,25 @@ function extractTokens(
   return tokens;
 }
 
+const staticImportPattern =
+  /^[ \t]*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?:\*|\{)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu;
+const dynamicImportPattern = /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu;
+
 function sourceImports(contents) {
   const imports = new Set();
   if (contents.includes("import") || contents.includes("from")) {
-    for (const [, reference] of contents.matchAll(
-      /^\s*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?!type\s)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu,
-    ))
-      imports.add(reference);
+    staticImportPattern.lastIndex = 0;
+    let match;
+    while ((match = staticImportPattern.exec(contents)) !== null) {
+      imports.add(match[1]);
+    }
   }
   if (contents.includes("require(") || contents.includes("import(")) {
-    for (const [, reference] of contents.matchAll(
-      /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu,
-    ))
-      imports.add(reference);
+    dynamicImportPattern.lastIndex = 0;
+    let match;
+    while ((match = dynamicImportPattern.exec(contents)) !== null) {
+      imports.add(match[1]);
+    }
   }
   return imports;
 }
@@ -256,7 +292,8 @@ function dependencyGraph(tracked, cwd) {
   const directories = new Map();
   const trackedLookup = new Map();
   const validBasenames = new Set();
-  const validAfterDot = new Set();
+  const validAfterDot = new Uint8Array(65536);
+  const validLast2 = new Uint8Array(65536);
   let maxBasenameLen = 0;
   const addLookup = (key, target) => {
     let list = trackedLookup.get(key);
@@ -270,10 +307,15 @@ function dependencyGraph(tracked, cwd) {
     if (!validBasenames.has(base)) {
       validBasenames.add(base);
       if (base.length > maxBasenameLen) maxBasenameLen = base.length;
+      if (base.length >= 2) {
+        const l1 = base.charCodeAt(base.length - 2);
+        const l2 = base.charCodeAt(base.length - 1);
+        if (l1 < 128 && l2 < 128) validLast2[(l1 << 8) | l2] = 1;
+      }
       for (let p = base.indexOf("."); p !== -1; p = base.indexOf(".", p + 1)) {
         const c1 = p + 1 < base.length ? base.charCodeAt(p + 1) : 0;
         const c2 = p + 2 < base.length ? base.charCodeAt(p + 2) : 0;
-        validAfterDot.add((c1 << 8) | c2);
+        if (c1 < 128 && c2 < 128) validAfterDot[(c1 << 8) | c2] = 1;
       }
     }
   };
@@ -335,7 +377,8 @@ function dependencyGraph(tracked, cwd) {
           posix.join(directory, name),
         );
         const manifest = candidates.find((candidate) => tracked.has(candidate));
-        if (!manifest) throw new Error(`missing local action manifest (${directory})`);
+        if (!manifest)
+          throw new Error(`missing local action manifest (${directory})`);
         edges.add(manifest);
       }
       if (action) {
@@ -363,8 +406,10 @@ function dependencyGraph(tracked, cwd) {
       contents,
       validBasenames,
       validAfterDot,
+      validLast2,
       maxBasenameLen,
       dockerfile,
+      runner && !dockerfile,
     );
     const testDir = browserDirectories.get(file);
     if (file === ".storybook/main.ts") {
@@ -433,7 +478,23 @@ function dependencyGraph(tracked, cwd) {
         }
       }
     }
-    const imports = sourceImports(contents);
+    let imports;
+    const getImports = () => {
+      if (!imports) {
+        imports = /\.[cm]?[jt]sx?$/u.test(file)
+          ? sourceImports(contents)
+          : new Set();
+        // The visual spec delegates each browser journey to a child Node process.
+        if (
+          tests.has(file) &&
+          contents.includes("spawn(process.execPath, [script]")
+        ) {
+          for (const token of tokens)
+            if (token.endsWith("-browser.mjs")) imports.add(token);
+        }
+      }
+      return imports;
+    };
     // Node resolves literal --import arguments from the child process's cwd.
     const preloads = new Set();
     if (contents.includes("--import")) {
@@ -448,13 +509,15 @@ function dependencyGraph(tracked, cwd) {
       const runtimeFiles = new Set([file]);
       for (const runtimeFile of runtimeFiles) {
         const source = runtimeFile === file ? contents : read(runtimeFile);
-        for (const reference of sourceImports(source)) {
-          const fixture = posix.join(posix.dirname(runtimeFile), reference);
-          if (
-            /^tests\/(?:fixtures|helpers|support)\//u.test(fixture) &&
-            tracked.has(fixture)
-          )
-            runtimeFiles.add(fixture);
+        if (/\.[cm]?[jt]sx?$/u.test(runtimeFile)) {
+          for (const reference of sourceImports(source)) {
+            const fixture = posix.join(posix.dirname(runtimeFile), reference);
+            if (
+              /^tests\/(?:fixtures|helpers|support)\//u.test(fixture) &&
+              tracked.has(fixture)
+            )
+              runtimeFiles.add(fixture);
+          }
         }
         for (const [, workspace] of source.matchAll(
           /\b((?:services|packages)\/[\w-]+)\/dist\/[\w./-]+/gu,
@@ -493,14 +556,6 @@ function dependencyGraph(tracked, cwd) {
         }
       }
     }
-    // The visual spec delegates each browser journey to a child Node process.
-    if (
-      tests.has(file) &&
-      contents.includes("spawn(process.execPath, [script]")
-    ) {
-      for (const token of tokens)
-        if (token.endsWith("-browser.mjs")) imports.add(token);
-    }
     // Joined fixture paths can name other tests, including Rails scenarios.
     if (contents.includes("process.cwd()")) {
       for (const [, parts] of contents.matchAll(
@@ -517,12 +572,21 @@ function dependencyGraph(tracked, cwd) {
       if (!hasSlash && !validBasenames.has(token)) continue;
       if (nonFileToken.test(token) || !/\w/u.test(token)) continue;
       if (hasSlash && token.charCodeAt(0) === 64) {
-        const workspace = /^(?<name>@[^/]+\/[^/]+)/u.exec(token)?.groups.name;
+        const firstSlash = token.indexOf("/");
+        const secondSlash = token.indexOf("/", firstSlash + 1);
+        const workspace =
+          secondSlash === -1 ? token : token.slice(0, secondSlash);
         if (owned.has(workspace)) edges.add(owned.get(workspace));
         if (token.charCodeAt(1) !== 47) continue;
       }
       const local = hasSlash
-        ? posix.join(dir, token)
+        ? token.charCodeAt(0) === 46 ||
+          token.includes("/.") ||
+          token.includes("//")
+          ? posix.join(dir, token)
+          : dir === "."
+            ? token
+            : `${dir}/${token}`
         : dir === "."
           ? token
           : `${dir}/${token}`;
@@ -537,14 +601,16 @@ function dependencyGraph(tracked, cwd) {
       }
       const refs = local === path ? [local] : [local, path];
       for (const reference of refs) {
-        const built = builtWorkspace.exec(reference);
+        const built = reference.includes("/dist/")
+          ? builtWorkspace.exec(reference)
+          : null;
         let source = reference;
         if (built) {
           const [, workspace, output] = built;
           source = /^(?:services|packages)\/[^/]+\/src\//u.test(output)
             ? output
             : `${workspace}/src/${output}`;
-          if (imports.has(token)) edges.add(workspace);
+          if (getImports().has(token)) edges.add(workspace);
         }
         const candidates =
           source === reference ? [reference] : [reference, source];
@@ -552,7 +618,12 @@ function dependencyGraph(tracked, cwd) {
           const matches = trackedLookup.get(candidate);
           if (!matches) continue;
           for (const target of matches) {
-            if (workflow || action || !tests.has(target) || imports.has(token))
+            if (
+              workflow ||
+              action ||
+              !tests.has(target) ||
+              getImports().has(token)
+            )
               edges.add(target);
             if (tests.has(target) && commands.has(token))
               entryInputs.add(target);
