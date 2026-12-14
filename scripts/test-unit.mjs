@@ -163,7 +163,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         "--test-reporter-destination=stdout",
         ...localUnitFiles,
       ],
-      { stdio: "inherit", env: { ...process.env, WASALX_SLOW_TEST_SUMMARY: "1" } },
+      { stdio: "inherit" },
     );
     if (result.error) console.error(result.error.message);
     process.exitCode = result.status ?? 1;

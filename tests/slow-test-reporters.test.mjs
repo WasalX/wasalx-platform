@@ -27,6 +27,18 @@ test("unit timing reporter ranks top-10 slowest files and flags >2s and >30s bre
 
   const a = join(process.cwd(), "tests/a.test.mjs");
   const b = join(process.cwd(), "tests/b.test.mjs");
+  const singleFast = await Array.fromAsync(reportTimings([
+    { type: "test:summary", data: { file: a, duration_ms: 400 } },
+  ]));
+  assert.deepEqual(singleFast, ['UNIT_TIMING ["tests/a.test.mjs",400]\n']);
+
+  const singleSlow = await Array.fromAsync(reportTimings([
+    { type: "test:summary", data: { file: b, duration_ms: 2_000 } },
+  ]));
+  assert.equal(singleSlow.length, 2);
+  assert.equal(singleSlow[0], 'UNIT_TIMING ["tests/b.test.mjs",2000]\n');
+  assert.match(singleSlow[1], /Top 1 slowest unit test files/u);
+
   const output = await Array.fromAsync(reportTimings([
     { type: "test:summary", data: { file: a, duration_ms: 400 } },
     { type: "test:summary", data: { file: b, duration_ms: 2_600 } },

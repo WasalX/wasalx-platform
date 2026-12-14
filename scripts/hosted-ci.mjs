@@ -157,7 +157,6 @@ async function main() {
     const result = spawnSync(process.execPath, ["--experimental-strip-types", "--import", "./tests/helpers/operator-input-fixtures.mjs",
       "--test", `--test-concurrency=${unitWorkers}`, ...reporters, ...coverage, ...selected], {
       stdio: "inherit",
-      env: { ...process.env, WASALX_SLOW_TEST_SUMMARY: "1" },
       windowsHide: true,
     });
     if (result.error) throw result.error;

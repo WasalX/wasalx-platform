@@ -10,9 +10,12 @@ const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
 const identityConfig = fileURLToPath(new URL("../playwright.identity.config.ts", import.meta.url));
 
+let runCounter = 0;
+
 async function runPlaywright(cwd, args, env) {
+  const outputDir = join(cwd, `playwright-output-${++runCounter}`);
   return boundedCommand(process.execPath, [
-    cli, "test", "--config", identityConfig, "--reporter=json", ...args,
+    cli, "test", "--config", identityConfig, "--output", outputDir, "--reporter=json", ...args,
   ], {
     cwd,
     env: {

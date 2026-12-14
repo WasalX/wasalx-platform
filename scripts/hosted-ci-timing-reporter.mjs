@@ -38,9 +38,8 @@ export default async function* reportTimings(events) {
     }
   }
   const emitSummary = recorded.length > 1
-    || recorded.some(([, ms]) => ms > UNIT_SLOW_MS)
-    || process.env.WASALX_SLOW_TEST_SUMMARY === "1";
-  if (emitSummary && recorded.length > 0) {
+    || recorded.some(([, ms]) => ms >= UNIT_SLOW_MS);
+  if (emitSummary) {
     yield formatSlowestUnitSummary(recorded);
   }
 }
