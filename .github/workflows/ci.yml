@@ -859,7 +859,7 @@ jobs:
           - roles: tenant_owner
             shard: 1
             shard_weights: &owner-shard-weights '25:25:50'
-            timeout_minutes: &owner-shard-timeout 14
+            timeout_minutes: &owner-shard-timeout 11
           - roles: tenant_owner
             shard: 2
             shard_weights: *owner-shard-weights
@@ -871,7 +871,7 @@ jobs:
           - roles: 'tenant_admin,supervisor'
             shard: 1
             shard_weights: ''
-            timeout_minutes: &application-default-timeout 12
+            timeout_minutes: &application-default-timeout 11
           - roles: 'tenant_admin,supervisor'
             shard: 2
             shard_weights: ''

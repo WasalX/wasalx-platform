@@ -2879,7 +2879,9 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     const p95 = measuredP95(record, id);
     if (job.uses) {
       assert.equal(job.uses, "./" + record.workflow, id);
-      const { jobs: called } = parse(await read(record.workflow));
+      const calledWorkflow = parse(await read(record.workflow));
+      assert(Object.hasOwn(calledWorkflow.on, "workflow_call"), id);
+      const { jobs: called } = calledWorkflow;
       if (id === "privacy") {
         assert.equal(called["privacy-scan"]["timeout-minutes"], jobTimeoutCap(p95), id);
       } else if (id === "clamav-runtime") {

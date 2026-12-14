@@ -196,7 +196,7 @@ Use the [security policy](SECURITY.md) for private vulnerability reporting and [
 
 ## Speed and quality gates
 
-The [CI timing sample](.github/ci-timings.json) records 145 post-cutover first attempts, created from 2026-12-07 00:52Z to 2026-12-08 08:25Z and measured on 2026-12-08. From run creation to `ci-gate` completion, p50 was **5:33** and p95 was **15:01** (15.0 min). That is down 36% from the pre-cutover **23:24** (23.4 min) but up from the 30-run cutover sample of 2026-12-07 (p50 **4:32**, p95 **10:17**). That sample left out runs cancelled on their first attempt, as this one does, and four runs rerun before its snapshot. Counting those four reruns on their first attempts, as this sample counts reruns, its window has 34 runs with p50 4:33 and the same p95 of 10:17. `ci-gate` passed on 62 first attempts and failed on 83. Runs cancelled on their first attempt are excluded. [Tier 1 cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134)
+The [CI timing sample](.github/ci-timings.json) was refreshed on 2026-12-14 for r60 job timeout caps (`max(3 min, ceil(p95 * 1.5))`) and preserves the 2026-12-08 post-cutover baseline (145 first attempts created from 2026-12-07 00:52Z to 2026-12-08 08:25Z). From run creation to `ci-gate` completion in that post-cutover sample, p50 was **5:33** and p95 was **15:01** (15.0 min). That is down 36% from the pre-cutover **23:24** (23.4 min) but up from the 30-run cutover sample of 2026-12-07 (p50 **4:32**, p95 **10:17**). That sample left out runs cancelled on their first attempt, as this one does, and four runs rerun before its snapshot. Counting those four reruns on their first attempts, as this sample counts reruns, its window has 34 runs with p50 4:33 and the same p95 of 10:17. `ci-gate` passed on 62 first attempts and failed on 83. Runs cancelled on their first attempt are excluded. [Tier 1 cutover #1134](https://github.com/WasalX/wasalx-platform/issues/1134)
 
 Tier 1 targets are runner pickup under 5 seconds, job setup under 15 seconds, and PR feedback and time to mergeable at p50 under 1 minute and p95 at most 2 minutes [#511](https://github.com/WasalX/wasalx-platform/issues/511).
 
@@ -207,7 +207,7 @@ The 2026-12-07 cutover sample also recorded these findings:
 - Advisory TypeScript comparison finished last in 27 runs. It ran outside `ci-gate` dependencies. Sharing the CI workflow could delay a failed gate rerun after a review verdict. The comparison now runs in [its own workflow](.github/workflows/typescript-comparison.yml).
 - Both sampled docs-only PRs ran the source-check matrix and reached the gate in 4:00 and 5:14.
 
-The sample preserves existing job-limit evidence. Workflow YAML defines the limits. The portal's [page budgets](DESIGN.md#speed) track operator experience separately from CI timing.
+Workflow YAML defines the job limits from the measured p95 sample (`max(3 min, ceil(p95 * 1.5))`). The portal's [page budgets](DESIGN.md#speed) track operator experience separately from CI timing.
 
 ## Deviations
 
