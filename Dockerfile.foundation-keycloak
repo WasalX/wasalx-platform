@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM quay.io/keycloak/keycloak:26.8.2@sha256:b12c63c23040beff917078db3d32acfefae21383dc96362cd4b47dd7a9e3ec43 AS keycloak
+FROM quay.io/keycloak/keycloak:26.8.2@sha256:8671e6d0c04be1cbad611282a4f01180c548af08a2b028686b00245e90c24406 AS keycloak
 
 FROM docker.io/library/eclipse-temurin:21.0.13.1_2-jdk-alpine@sha256:c07bb82e004a166b5d3d63b84ad70e2e822f228505e2e0c0b8dfdc2890d22f13 AS mail-fence
 COPY infra/docker/full/keycloak/mail-fence/ /build/src/
@@ -10,7 +10,7 @@ RUN --network=none mkdir -p /build/classes /build/test \
     && java -cp '/keycloak-jars/*:/build/classes:/build/test' org.wasalx.keycloak.MailFenceTest \
     && jar --create --file /build/wasalx-mail-fence.jar -C /build/classes . -C /build/src META-INF
 
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:4e576f566f8cc4dba371eeb9fc83e919c39287a4ef70262ae1ecf02067db224d
 COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh
 RUN /bin/sh /tmp/apk-add-with-retry.sh 'libcrypto3=3.6.5-r1' 'libssl3=3.6.5-r1' \
       'bash=5.3-r13' \
