@@ -7,23 +7,29 @@ import { fileURLToPath } from "node:url";
 import { boundedCommand } from "./support/bounded-command.mjs";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
-const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
-const applicationConfig = fileURLToPath(new URL("../playwright.application.config.ts", import.meta.url));
+const cli = fileURLToPath(
+  new URL("../node_modules/@playwright/test/cli.js", import.meta.url),
+);
+const applicationConfig = fileURLToPath(
+  new URL("../playwright.application.config.ts", import.meta.url),
+);
 
 async function assertSetupFailure(baseDir, index, args, env, diagnostic) {
   const cwd = join(baseDir, `case-${index}`);
   await mkdir(cwd, { recursive: true });
-  const result = await boundedCommand(process.execPath, [
-    cli, "test", "--config", applicationConfig, "--reporter=json", ...args,
-  ], {
-    cwd,
-    env: {
-      ...process.env,
-      PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
-      PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
-      ...env,
+  const result = await boundedCommand(
+    process.execPath,
+    [cli, "test", "--config", applicationConfig, "--reporter=json", ...args],
+    {
+      cwd,
+      env: {
+        ...process.env,
+        PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
+        PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
+        ...env,
+      },
     },
-  });
+  );
   assert.equal(result.code, 1, result.output);
   assert(result.stdout.includes(diagnostic), result.output);
   const { stats } = JSON.parse(result.stdout);
@@ -39,12 +45,17 @@ test("operator fixture setup fails during execution without skipping cases", asy
     ["platform-operations", "tablet-820"],
     ["platform-worker-conflict", "desktop"],
   ];
-  for (const name of ["public-site", ...operatorSpecs.map(([specName]) => specName)]) {
+  for (const name of [
+    "public-site",
+    ...operatorSpecs.map(([specName]) => specName),
+  ]) {
     const file = `tests/e2e/${name}.spec.ts`;
     assert.doesNotMatch(await read(file), /\btest\s*\.\s*skip\s*\(/u, file);
   }
 
-  const baseDir = await mkdtemp(join(tmpdir(), "playwright-operator-prerequisites-"));
+  const baseDir = await mkdtemp(
+    join(tmpdir(), "playwright-operator-prerequisites-"),
+  );
   t.after(() => rm(baseDir, { recursive: true, force: true }));
 
   const operatorEnv = {
@@ -56,7 +67,11 @@ test("operator fixture setup fails during execution without skipping cases", asy
     WASALX_E2E_REUSE_SERVER: "1",
   };
   // The variadic --project option consumes positional arguments that follow it.
-  const operatorCase = (name, project) => [`${name}.spec.ts`, "--project", project];
+  const operatorCase = (name, project) => [
+    `${name}.spec.ts`,
+    "--project",
+    project,
+  ];
   const workerCase = operatorCase("platform-worker-conflict", "desktop");
   const operationsCase = operatorCase("platform-operations", "tablet-820");
   const storageState = join(baseDir, "state.json");
@@ -86,7 +101,10 @@ test("operator fixture setup fails during execution without skipping cases", asy
     ],
     [
       workerCase,
-      { ...operatorEnv, WASALX_E2E_PLATFORM_STORAGE_STATE: join(baseDir, "missing-state.json") },
+      {
+        ...operatorEnv,
+        WASALX_E2E_PLATFORM_STORAGE_STATE: join(baseDir, "missing-state.json"),
+      },
       "Invalid E2E prerequisite: WASALX_E2E_PLATFORM_STORAGE_STATE must be a readable file.",
     ],
     [
@@ -113,8 +131,17 @@ test("operator fixture setup fails during execution without skipping cases", asy
 
   for (let offset = 0; offset < cases.length; offset += 4) {
     await Promise.all(
-      cases.slice(offset, offset + 4).map(([args, env, diagnostic], batchIndex) =>
-        assertSetupFailure(baseDir, offset + batchIndex, args, env, diagnostic)),
+      cases
+        .slice(offset, offset + 4)
+        .map(([args, env, diagnostic], batchIndex) =>
+          assertSetupFailure(
+            baseDir,
+            offset + batchIndex,
+            args,
+            env,
+            diagnostic,
+          ),
+        ),
     );
   }
 });
