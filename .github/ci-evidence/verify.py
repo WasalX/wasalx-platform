@@ -10,7 +10,10 @@ installs the verifier on BOOTSTRAP_BASE runs the candidate copy.
 Commands:
   gate                 gather evidence from the GitHub API and evaluate it
   evaluate             read one evidence object on stdin, print a JSON report
-  evaluate-batch       read a JSON array of evidence objects, print reports
+  evaluate-batch       read {"bases": {name: evidence}, "cases": [{"base",
+                       "set": [[path, value]], "delete": [path]}]} on stdin,
+                       apply each case's changes to a copy of its base and
+                       print one report per case
   owners               read {"policy", "tracked", "unitFiles", "config"} on
                        stdin and print each owned test file's owners
   selection            read {"policy", "needs", "tested", "base",
@@ -36,6 +39,7 @@ CRITICAL_PATHS = ".github/critical-paths.json"
 BOOTSTRAP_BASE = "4a24e11fdef46d3fe6b152e0c2a91dd132993045"
 MAIN_REF = "refs/heads/main"
 SHA = re.compile(r"[0-9a-f]{40}")
+SHA_LINES = re.compile(r"(?:[0-9a-f]{40}\n)*[0-9a-f]{40}")
 UNIT_FILES = re.compile(r"export const unitFiles = (\[[\s\S]*?\]);")
 QUOTED = re.compile(r"""["']([^"']+)["']""")
 JOB_MODES = {"always", "never"}
@@ -82,7 +86,15 @@ def glob_regex(pattern):
     return re.compile("".join(out) + r"\Z")
 
 
+@functools.lru_cache(maxsize=None)
+def any_glob(patterns):
+    return re.compile("|".join(f"(?:{glob_regex(p).pattern})" for p in patterns))
+
+
 def matches(path, patterns):
+    patterns = tuple(patterns)
+    if not patterns or not any_glob(patterns).match(path):
+        return []
     return [pattern for pattern in patterns if glob_regex(pattern).match(path)]
 
 
@@ -108,13 +120,27 @@ def selector_lanes(policy):
 JS_SOURCE = re.compile(r"\.[cm]?[jt]sx?\Z")
 JS_SPECIAL = re.compile(r"[/'\"`]")
 REGEX_BEFORE = set("(,=:[!&|?{};+-*%<>~^")
+# One literal from its opening character: an escape skips the next character,
+# a newline ends an unterminated string or regex, and `/` inside a regex
+# character class does not close it.
+JS_LITERALS = {
+    "'": re.compile(r"'(?:[^'\\\n]+|\\[\s\S]|\\\Z)*'?"),
+    '"': re.compile(r'"(?:[^"\\\n]+|\\[\s\S]|\\\Z)*"?'),
+    "`": re.compile(r"`(?:[^`\\]+|\\[\s\S]|\\\Z)*`?"),
+    "/": re.compile(
+        r"/(?:[^/\\\n\[]+|\\[\s\S]|\\\Z|\[(?:[^\]\\\n]+|\\[\s\S]|\\\Z)*\]?)*/?"
+    ),
+}
 
 
 @functools.lru_cache(maxsize=64)
-def strip_js_comments(source):
-    """Drop // and /* */ comments, keeping string, template and regex literals."""
-    out, i, n = [], 0, len(source)
-    previous = ""
+def scan_js(source):
+    """Drop // and /* */ comments, keeping string, template and regex literals.
+
+    Returns the code and the (start, end) span of each literal in it.
+    """
+    out, spans, i, n = [], [], 0, len(source)
+    size, previous = 0, ""
     while i < n:
         hit = JS_SPECIAL.search(source, i)
         if hit is None:
@@ -124,6 +150,7 @@ def strip_js_comments(source):
         if at > i:
             plain = source[i:at]
             out.append(plain)
+            size += len(plain)
             stripped = plain.rstrip()
             if stripped:
                 previous = stripped[-1]
@@ -137,33 +164,26 @@ def strip_js_comments(source):
             end = source.find("*/", i + 2)
             i = n if end < 0 else end + 2
             out.append(" ")
+            size += 1
             continue
         if char == "/" and previous and previous not in REGEX_BEFORE:
             # Division, not a regular expression literal.
             out.append(char)
+            size += 1
             previous = char
             i += 1
             continue
-        close, j, in_class = char, i + 1, False
-        while j < n:
-            current = source[j]
-            if current == "\\":
-                j += 2
-                continue
-            if current == "\n" and close != "`":
-                break
-            if close == "/" and current == "[":
-                in_class = True
-            elif close == "/" and current == "]":
-                in_class = False
-            elif current == close and not in_class:
-                j += 1
-                break
-            j += 1
+        j = JS_LITERALS[char].match(source, i).end()
         out.append(source[i:j])
-        previous = close
+        spans.append((size, size + j - i))
+        size += j - i
+        previous = char
         i = j
-    return "".join(out)
+    return "".join(out), tuple(spans)
+
+
+def strip_js_comments(source):
+    return scan_js(source)[0]
 
 
 def strip_hash_comments(source):
@@ -176,9 +196,15 @@ def strip_hash_comments(source):
 
 
 YAML_SOURCE = re.compile(r"\.ya?ml\Z")
-YAML_RUN = re.compile(r"^(\s*)(?:-\s+)?run\s*:(?:[ \t]+(.*))?$")
-# Only a Node process runs these test files; echo, printf and the like never do.
-RUNNER_PROGRAMS = {"node"}
+YAML_KEY = re.compile(
+    r"""(?P<key>[^\s#'"{\[\]}&*!|>%@`,?:-][^:#]*?|"[^"\\]*"|'[^']*')"""
+    r"""[ \t]*:(?:[ \t]+(?P<value>.*?))?[ \t]*\Z"""
+)
+YAML_ANCHOR = re.compile(r"&[^\s,\[\]{}]+[ \t]*")
+YAML_ALIAS = re.compile(r"\*([^\s,\[\]{}]+)\Z")
+# The workflow step whose command computes the candidate selection.
+SELECTION_JOB = "changes"
+SELECTION_STEP = "selection"
 COMMAND_PREFIXES = {
     "!",
     "{",
@@ -197,7 +223,8 @@ COMMAND_PREFIXES = {
 }
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 SHELL_OPERATORS = {";", "&&", "||", "|", "&", ";;", "(", ")", "|&"}
-# Node options whose next word is a module or file Node loads, not a test it runs.
+# Node options whose next word is a value, a module or a file Node loads, never
+# a script or test it runs.
 NODE_VALUE_OPTIONS = {
     "--import",
     "--require",
@@ -205,50 +232,144 @@ NODE_VALUE_OPTIONS = {
     "--loader",
     "--experimental-loader",
     "--env-file",
+    "--conditions",
+    "-C",
+    "--input-type",
     "--test-reporter",
     "--test-reporter-destination",
-    "--eval",
-    "-e",
-    "--print",
-    "-p",
+    "--test-name-pattern",
+    "--test-skip-pattern",
+    "--test-concurrency",
+    "--test-shard",
+    "--test-timeout",
 }
-JS_SPAWN = re.compile(r"\b(?:execFileSync|execFile|spawnSync|spawn|fork)\s*\(")
-JS_NODE = re.compile(r"""\s*(?:process\.execPath|(["'`])node\1)\s*,""")
+# Node options that run inline code: every later word is that code's argument.
+NODE_INLINE_OPTIONS = {"-e", "--eval", "-p", "--print"}
+CHILD_PROCESS = r"""(?P<quote>["'])(?:node:)?child_process(?P=quote)"""
+JS_IMPORTS = (
+    re.compile(r"\bimport\s*\{([^}]*)\}\s*from\s*" + CHILD_PROCESS),
+    re.compile(
+        r"\b(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(\s*"
+        + CHILD_PROCESS
+        + r"\s*\)"
+    ),
+)
+JS_NAMESPACES = (
+    re.compile(r"\bimport\s*\*\s*as\s+([\w$]+)\s+from\s*" + CHILD_PROCESS),
+    re.compile(r"\bimport\s+([\w$]+)\s*(?:,\s*\{[^}]*\})?\s*from\s*" + CHILD_PROCESS),
+    re.compile(
+        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*require\s*\(\s*"
+        + CHILD_PROCESS
+        + r"\s*\)"
+    ),
+)
+JS_NAME_CHAR = re.compile(r"[\w$.]")
+STATEMENT_END = re.compile(r"[;\n]")
+JS_SPECIFIER = re.compile(r"([\w$]+)(?:\s*(?:as|:)\s*([\w$]+))?")
+# Child-process calls whose first argument is the program and second its argv.
+JS_EXEC = {"execFile", "execFileSync", "spawn", "spawnSync"}
+JS_FORK = "fork"
+JS_LITERAL = re.compile(r"""\s*(?:"([^"\\\n]*)"|'([^'\\\n]*)'|`([^`\\$]*)`)\s*\Z""")
+JS_EXEC_PATH = re.compile(r"\s*process\s*\.\s*execPath\s*\Z")
+JS_OPEN = {"(": ")", "[": "]", "{": "}"}
 
 
-def yaml_runs(source):
-    """The shell scripts in a workflow's `run:` fields; names and keys never run."""
+def yaml_scalar(value, body):
+    """Decode a scalar value and its continuation lines; None for an alias."""
+    if value[:1] in ("|", ">"):
+        content = [line.strip() for line in body]
+        if value[:1] == ">":
+            # Folded: lines join with spaces; a blank line keeps a newline.
+            paragraphs = "\n".join(content).split("\n\n")
+            return "\n".join(p.replace("\n", " ") for p in paragraphs)
+        return "\n".join(content)
+    text = " ".join([value] + [line.strip() for line in body]).strip()
+    if len(text) > 1 and text[0] == "'" and text[-1] == "'":
+        return text[1:-1].replace("''", "'")
+    if len(text) > 1 and text[0] == '"' and text[-1] == '"':
+        return text[1:-1]
+    return text
+
+
+@functools.lru_cache(maxsize=64)
+def workflow_steps(source):
+    """Each `jobs.<id>.steps[*]` mapping's scalar fields, parsed by indentation.
+
+    Only these `run:` fields run; a `run` key under env, with, defaults or any
+    other mapping is data. Scalar aliases resolve to the anchored value; an
+    aliased or merged step is read where it is defined, so one defined outside
+    a job's steps runs nothing here (fail closed).
+    """
     lines = source.split("\n")
-    scripts, i = [], 0
+    stack, steps, anchors = [], [], {}
+    i = 0
     while i < len(lines):
-        match = YAML_RUN.match(lines[i])
+        text = lines[i].rstrip()
         i += 1
+        stripped = text.lstrip(" ")
+        if not stripped or stripped.startswith("#") or stripped in ("---", "..."):
+            continue
+        indent = len(text) - len(stripped)
+        item = stripped == "-" or stripped.startswith("- ")
+        while stack and (
+            stack[-1][0] > indent
+            or (stack[-1][0] == indent and (not item or stack[-1][1] == "-"))
+        ):
+            stack.pop()
+        while stripped == "-" or stripped.startswith("- "):
+            path = [entry[1] for entry in stack]
+            fields = {}
+            if (
+                len(path) == 3
+                and path[0] == "jobs"
+                and stack[0][0] == 0
+                and path[2] == "steps"
+            ):
+                steps.append((path[1], fields))
+            stack.append((indent, "-", fields))
+            rest = stripped[1:].lstrip(" ")
+            indent += len(stripped) - len(rest)
+            stripped = YAML_ANCHOR.sub("", rest, count=1) if rest[:1] == "&" else rest
+        match = YAML_KEY.match(stripped) if stripped else None
         if not match:
             continue
-        indent = len(match.group(1))
-        value = re.sub(r"^&\S+\s*", "", (match.group(2) or "").strip())
-        body = []
-        while i < len(lines) and (
-            not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > indent
-        ):
-            body.append(lines[i])
-            i += 1
+        key = match.group("key")
+        if key[:1] in ("'", '"'):
+            key = key[1:-1]
+        value = match.group("value") or ""
+        anchor = YAML_ANCHOR.match(value)
+        if anchor:
+            value = value[anchor.end() :]
         if value[:1] in ("|", ">"):
-            content = [line.strip() for line in body]
-            if value[:1] == ">":
-                # Folded: lines join with spaces; a blank line keeps a newline.
-                paragraphs = "\n".join(content).split("\n\n")
-                scripts.append("\n".join(p.replace("\n", " ") for p in paragraphs))
+            value = strip_hash_comments(value).strip()
+        body = []
+        if value:
+            while i < len(lines) and (
+                not lines[i].strip()
+                or len(lines[i]) - len(lines[i].lstrip(" ")) > indent
+            ):
+                body.append(lines[i])
+                i += 1
+            alias = YAML_ALIAS.match(value.strip())
+            if alias:
+                scalar = anchors.get(alias.group(1))
             else:
-                scripts.append("\n".join(content))
-        elif value.startswith("*"):
-            continue  # An alias repeats an anchored run that is read where defined.
-        else:
-            text = " ".join([value] + [line.strip() for line in body])
-            if text[:1] in ("'", '"') and text[-1:] == text[:1]:
-                text = text[1:-1]
-            scripts.append(text)
-    return scripts
+                scalar = yaml_scalar(value, body)
+                if anchor:
+                    anchors[anchor.group(0).strip()[1:]] = scalar
+            parent = stack[-1] if stack else None
+            if (
+                parent
+                and parent[1] == "-"
+                and len(stack) == 4
+                and stack[0][1] == "jobs"
+                and stack[0][0] == 0
+                and stack[2][1] == "steps"
+                and isinstance(scalar, str)
+            ):
+                parent[2][key] = scalar
+        stack.append((indent, key, None))
+    return tuple((job, dict(fields)) for job, fields in steps)
 
 
 def shell_commands(script):
@@ -295,65 +416,234 @@ def program_args(words):
     return None, []
 
 
-def shell_invokes(script, file):
+def node_scripts(args):
+    """The files a Node command line executes: its script, or each --test file.
+
+    Inline code (-e, --eval, -p, --print) runs no file, and words after the
+    script are only that script's arguments.
+    """
+    test_mode, i = False, 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--":
+            i += 1
+            break
+        if not arg.startswith("-") or arg == "-":
+            break
+        name = arg.split("=", 1)[0]
+        if name in NODE_INLINE_OPTIONS or (
+            re.fullmatch(r"-[A-Za-z]{2,}", arg) and set(arg[1:]) & {"e", "p"}
+        ):
+            return ()
+        if name == "--test":
+            test_mode = True
+        elif name in NODE_VALUE_OPTIONS and "=" not in arg:
+            i += 1
+        i += 1
+    positional = args[i:]
+    if not positional:
+        return ()
+    if test_mode:
+        return tuple(arg for arg in positional if not arg.startswith("-"))
+    return (positional[0],)
+
+
+def normal(path):
+    while path.startswith("./"):
+        path = path[2:]
+    return path
+
+
+@functools.lru_cache(maxsize=256)
+def shell_invoked(script):
+    """Every file a `node` command in shell code executes."""
+    found = set()
     for words in shell_commands(script):
         program, args = program_args(words)
-        if program is None or program.rsplit("/", 1)[-1] not in RUNNER_PROGRAMS:
-            continue
-        for index, arg in enumerate(args):
-            if arg in (file, "./" + file) and (
-                index == 0 or args[index - 1] not in NODE_VALUE_OPTIONS
-            ):
-                return True
-    return False
+        if program is not None and program.rsplit("/", 1)[-1] == "node":
+            found.update(normal(arg) for arg in node_scripts(args))
+    return frozenset(found)
 
 
-def call_arguments(code, start):
-    """The source between a call's opening parenthesis and its matching close."""
-    depth, i, n = 1, start, len(code)
-    while i < n:
-        char = code[i]
-        if char in "\"'`":
-            j = i + 1
-            while j < n and code[j] != char:
-                j += 2 if code[j] == "\\" else 1
-            i = j + 1
-            continue
-        if char in "([{":
+def matching(masked, start):
+    """The index of the bracket closing the one at `start` in masked code."""
+    stack = [JS_OPEN[masked[start]]]
+    for index in range(start + 1, len(masked)):
+        char = masked[index]
+        if char in JS_OPEN:
+            stack.append(JS_OPEN[char])
+        elif char in ")]}":
+            if char != stack.pop():
+                return None
+            if not stack:
+                return index
+    return None
+
+
+def split_top(masked, start, end):
+    """Split masked[start:end] at its top-level commas into (start, end) ranges."""
+    parts, depth, begin = [], 0, start
+    for index in range(start, end):
+        char = masked[index]
+        if char in JS_OPEN:
             depth += 1
         elif char in ")]}":
             depth -= 1
-            if depth == 0:
-                return code[start:i]
-        i += 1
-    return code[start:]
+        elif char == "," and depth == 0:
+            parts.append((begin, index))
+            begin = index + 1
+    if masked[begin:end].strip():
+        parts.append((begin, end))
+    return parts
 
 
-def js_invokes(code, file):
-    """A child-process call that runs Node (or forks) on `file` as a literal."""
-    literal = re.compile(r"""(["'`])(?:\./)?""" + re.escape(file) + r"\1")
-    for call in JS_SPAWN.finditer(code):
-        args = call_arguments(code, call.end())
-        if not call.group(0).startswith("fork") and not JS_NODE.match(args):
+def js_literal(text):
+    match = JS_LITERAL.match(text)
+    if not match:
+        return None
+    return next(group for group in match.groups() if group is not None)
+
+
+@functools.lru_cache(maxsize=256)
+def js_invoked(source):
+    """Every file a child-process call imported from node:child_process executes.
+
+    Only executable positions count: the script or --test files in the argv
+    array of execFile/execFileSync/spawn/spawnSync running Node, and the module
+    of fork. Every argv entry must be a plain string literal; a computed entry,
+    an options object (env, cwd) or any other call runs nothing here.
+    """
+    code, spans = scan_js(source)
+    pieces, position = [], 0
+    for start, end in spans:
+        if end - start > 2:
+            inner = code[start + 1 : end - 1]
+            pieces.append(code[position : start + 1])
+            pieces.append(
+                re.sub(r"[^\n]", " ", inner) if "\n" in inner else " " * len(inner)
+            )
+            position = end - 1
+    pieces.append(code[position:])
+    masked = "".join(pieces)
+
+    def in_literal(position):
+        return any(start <= position < end for start, end in spans)
+
+    # Import statements end at a child_process specifier, so only the code just
+    # before each one is searched, starting at a statement boundary.
+    imports, at = {}, code.find("child_process")
+    while at >= 0:
+        begin = max(0, at - 4096)
+        boundary = STATEMENT_END.search(code, begin, at) if begin else None
+        begin = boundary.end() if boundary else begin
+        for pattern in JS_IMPORTS + JS_NAMESPACES:
+            for match in pattern.finditer(code, begin, at + 64):
+                if not in_literal(match.start()):
+                    imports[(pattern.pattern, match.start())] = (pattern, match)
+        at = code.find("child_process", at + 1)
+    names, spaces = {}, set()
+    for pattern, match in imports.values():
+        if pattern in JS_IMPORTS:
+            for spec in JS_SPECIFIER.finditer(match.group(1)):
+                names[spec.group(2) or spec.group(1)] = spec.group(1)
+        else:
+            spaces.add(match.group(1))
+    callees = [(re.escape(local), name) for local, name in names.items()]
+    callees += [
+        (re.escape(space) + r"\s*\.\s*" + name, name)
+        for space in spaces
+        for name in sorted(JS_EXEC | {JS_FORK})
+    ]
+    found = set()
+    for callee, name in callees:
+        if name not in JS_EXEC and name != JS_FORK:
             continue
-        if literal.search(args):
-            return True
-    return False
+        pattern = re.compile(callee + r"\s*\(")
+        for call in pattern.finditer(masked):
+            if call.start() and JS_NAME_CHAR.match(masked, call.start() - 1):
+                continue  # part of a longer name or a member of another object
+            open_at = call.end() - 1
+            close = matching(masked, open_at)
+            if close is None:
+                continue
+            args = split_top(masked, open_at + 1, close)
+            if not args:
+                continue
+            first = code[args[0][0] : args[0][1]]
+            if name == JS_FORK:
+                module = js_literal(first)
+                if module:
+                    found.add(normal(module))
+                continue
+            if len(args) < 2 or not (
+                JS_EXEC_PATH.match(first) or js_literal(first) == "node"
+            ):
+                continue
+            begin, end = args[1]
+            array = masked[begin:end]
+            offset = len(array) - len(array.lstrip())
+            if array.strip()[:1] != "[":
+                continue
+            open_array = begin + offset
+            close_array = matching(masked, open_array)
+            if close_array is None or masked[close_array + 1 : end].strip():
+                continue
+            argv = [
+                js_literal(code[s:e])
+                for s, e in split_top(masked, open_array + 1, close_array)
+            ]
+            if all(isinstance(arg, str) for arg in argv):
+                found.update(normal(arg) for arg in node_scripts(argv))
+    return frozenset(found)
+
+
+@functools.lru_cache(maxsize=256)
+def workflow_invoked(source):
+    """Every file a Node command in a job step's `run:` script executes."""
+    found = set()
+    for _, fields in workflow_steps(source):
+        if isinstance(fields.get("run"), str):
+            found |= shell_invoked(fields["run"])
+    return frozenset(found)
+
+
+@functools.lru_cache(maxsize=64)
+def selection_invoked(source):
+    """The files the `changes` job's `selection` step executes; one step only."""
+    steps = [
+        fields
+        for job, fields in workflow_steps(source)
+        if job == SELECTION_JOB and fields.get("id") == SELECTION_STEP
+    ]
+    if len(steps) != 1 or not isinstance(steps[0].get("run"), str):
+        return frozenset()
+    return shell_invoked(steps[0]["run"])
+
+
+def invoked(path, source):
+    """Every file `path` executes with Node, parsed once per distinct source.
+
+    Workflows count only job step `run:` scripts; shell counts only the script
+    or --test files of a `node` command; JavaScript counts only executable
+    argument positions of a child-process call. Comments, names, messages,
+    environment values and inline code run nothing.
+    """
+    if not isinstance(source, str):
+        return frozenset()
+    if JS_SOURCE.search(path or ""):
+        return js_invoked(source)
+    if YAML_SOURCE.search(path or ""):
+        return workflow_invoked(source)
+    return shell_invoked(source)
 
 
 def invokes(path, source, file):
-    """True when `path` runs `file` with Node, outside comments, names and messages.
+    return normal(file) in invoked(path, source)
 
-    Workflows count only their `run:` scripts; shell counts only a node command
-    whose argument is the file; JavaScript counts only a child-process call
-    that runs Node with the file as a literal argument.
-    """
-    if not isinstance(source, str):
-        return False
-    if JS_SOURCE.search(path or ""):
-        return js_invokes(strip_js_comments(source), file)
-    scripts = yaml_runs(source) if YAML_SOURCE.search(path or "") else [source]
-    return any(shell_invokes(script, file) for script in scripts)
+
+def named(value):
+    """A non-blank name without surrounding whitespace."""
+    return isinstance(value, str) and bool(value.strip()) and value == value.strip()
 
 
 def validate_policy(policy):
@@ -526,7 +816,23 @@ def owners(policy, tracked, unit_files, config):
 
     Collection only imports a file, so it never owns one. A test needs exactly one
     execution owner: the unit plan, a named runner, or a protected executor.
+    Results are cached by the content of every input.
     """
+    key = (
+        json.dumps(policy["inventory"], sort_keys=True),
+        frozenset(tracked),
+        tuple(unit_files),
+        json.dumps(config, sort_keys=True),
+    )
+    if key not in OWNERS:
+        OWNERS[key] = compute_owners(policy, tracked, unit_files, config)
+    return {file: list(found) for file, found in OWNERS[key].items()}
+
+
+OWNERS = {}
+
+
+def compute_owners(policy, tracked, unit_files, config):
     inventory = policy["inventory"]
     owned_test = re.compile(inventory["ownedTest"])
     allowlist = config.get("unitAllowlist", {})
@@ -675,11 +981,10 @@ def image_matrix(spec, needs, protected):
         pending = {row[spec["key"]]: row.get("pending") for row in rows}
     except (KeyError, TypeError, ValueError):
         raise EvidenceError("external matrix plan is missing, empty or malformed")
-    if not all(isinstance(image, str) and image for image in images):
+    if not all(named(image) for image in images):
         raise EvidenceError("external matrix plan has an unnamed leg")
     if not isinstance(protected, list) or not all(
-        isinstance(row, dict) and isinstance(row.get(inventory["key"]), str)
-        for row in protected
+        isinstance(row, dict) and named(row.get(inventory["key"])) for row in protected
     ):
         raise EvidenceError(
             f"protected image inventory {inventory['path']} is unreadable"
@@ -994,7 +1299,7 @@ def check_protection(policy, globs, label):
     return [
         f"{label} critical paths do not protect {path}"
         for path in policy["protectedPaths"]
-        if not matches(path, globs)
+        if not (globs and any_glob(tuple(globs)).match(path))
     ]
 
 
@@ -1073,10 +1378,13 @@ def check_plan_sources(policy, tree, invocations):
     workflow = policy["workflow"]
     if not selector.endswith(".mjs"):
         errors.append(f"plan selector {selector} is not a Node selector module")
-    elif selector in tree and not invokes(
-        workflow, invocations.get(workflow), selector
+    elif selector in tree and normal(selector) not in selection_invoked(
+        invocations.get(workflow) if isinstance(invocations.get(workflow), str) else ""
     ):
-        errors.append(f"plan selector {selector} is not run by {workflow}")
+        errors.append(
+            f"plan selector {selector} is not run by {workflow} "
+            f"(job {SELECTION_JOB}, step {SELECTION_STEP})"
+        )
     for spec in policy["jobs"].values():
         if "matrixLegs" not in spec:
             continue
@@ -1094,8 +1402,7 @@ def check_plan_sources(policy, tree, invocations):
             or not rows
             or not all(
                 isinstance(row, dict)
-                and isinstance(row.get(inventory["key"]), str)
-                and row[inventory["key"]]
+                and named(row.get(inventory["key"]))
                 and row.get(inventory["pendingWhen"], False) in (True, False)
                 for row in rows
             )
@@ -1143,9 +1450,9 @@ def tree_of(evidence, key):
     if (
         not isinstance(tree, dict)
         or not tree
-        or not all(
-            isinstance(path, str) and is_sha(blob) for path, blob in tree.items()
-        )
+        or set(map(type, tree)) != {str}
+        or set(map(type, tree.values())) != {str}
+        or not SHA_LINES.fullmatch("\n".join(tree.values()))
     ):
         raise EvidenceError(f"{key} must map every tracked path to its blob")
     return tree
@@ -1266,6 +1573,36 @@ def evaluate(evidence):
 
 
 EXIT = {"pass": 0, "fail": 1, "invalid": 2}
+
+
+def assign(node, path, value, delete):
+    """A copy of `node` with the object member at `path` set or deleted.
+
+    Only the objects along the path are copied, so cases share every other value.
+    """
+    if not isinstance(node, dict) or not path:
+        raise EvidenceError("batch change path does not name an object member")
+    copy = dict(node)
+    head, rest = path[0], path[1:]
+    if rest:
+        copy[head] = assign(node.get(head), rest, value, delete)
+    elif delete:
+        copy.pop(head, None)
+    else:
+        copy[head] = value
+    return copy
+
+
+def batch_evidence(batch):
+    """Rebuild each case's evidence from its named base and its changes."""
+    bases = batch["bases"]
+    for case in batch["cases"]:
+        evidence = bases[case["base"]]
+        for path, value in case.get("set", []):
+            evidence = assign(evidence, path, value, False)
+        for path in case.get("delete", []):
+            evidence = assign(evidence, path, None, True)
+        yield evidence
 
 
 # ---------------------------------------------------------------- live gathering
@@ -1482,11 +1819,9 @@ def main(argv):
         print(json.dumps(report, sort_keys=True))
         return EXIT[report["status"]]
     if command == "evaluate-batch":
-        print(
-            json.dumps(
-                [evaluate(item) for item in json.load(sys.stdin)], sort_keys=True
-            )
-        )
+        batch = json.load(sys.stdin)
+        reports = [evaluate(item) for item in batch_evidence(batch)]
+        print(json.dumps(reports, sort_keys=True))
         return 0
     if command == "owners":
         data = json.load(sys.stdin)

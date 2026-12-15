@@ -710,11 +710,13 @@ def without_retry_values(line):
     """A line with each integer retry count masked; every other character is kept.
 
     Whitespace is compared exactly, so a change inside a Playwright regex or
-    string beside a retry count still needs a verdict.
+    string beside a retry count still needs a verdict. A `retries:` after a
+    quote, slash or backtick may sit inside a string, regex or comment, so it is
+    never masked and any change to it needs a verdict.
     """
     parts, position = [], 0
     for match in RETRIES.finditer(line):
-        if match.start() < position:
+        if match.start() < position or re.search(r"[\"'`/]", line[: match.start()]):
             continue
         value = expression(line, match.end())
         if not COUNT.fullmatch(value):

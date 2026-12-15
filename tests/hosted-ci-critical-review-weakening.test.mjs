@@ -374,6 +374,22 @@ test("critical review detects test weakening, skip guards, and deletions", async
         ),
       ],
       [
+        "Playwright regex holding a retries-like count changed",
+        testPatch(
+          ["  grep: /retries: 3,/, retries: 2,"],
+          ["  grep: /retries: 1,/, retries: 2,"],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright string holding a retries-like count changed",
+        testPatch(
+          ['  testIgnore: ["retries: 3,"],'],
+          ['  testIgnore: ["retries: 1,"],'],
+          retryConfig,
+        ),
+      ],
+      [
         "Playwright string whitespace changed beside a retry reduction",
         testPatch(
           ['  retries: 2, testIgnore: ["**/billing spec.ts"],'],

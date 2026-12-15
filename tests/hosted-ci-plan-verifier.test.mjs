@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
 import { read, repository } from "./hosted-ci-support.mjs";
 
@@ -30,10 +31,43 @@ function verifier(command, input) {
   return result;
 }
 
-function verifyPlans(evidence) {
-  const result = verifier("evaluate-batch", evidence);
+// The exact changes that turn `base` into `value`: object members are set or
+// deleted by path; any other differing value is replaced whole.
+function changes(base, value, path = [], found = { set: [], delete: [] }) {
+  if (base === value) return found;
+  const object = (item) =>
+    item !== null && typeof item === "object" && !Array.isArray(item);
+  if (object(base) && object(value)) {
+    for (const key in base)
+      if (!Object.hasOwn(value, key) || value[key] === undefined)
+        found.delete.push([...path, key]);
+    for (const key in value) {
+      const item = value[key];
+      if (item === undefined || item === base[key]) continue;
+      if (!Object.hasOwn(base, key)) found.set.push([[...path, key], item]);
+      else changes(base[key], item, [...path, key], found);
+    }
+  } else if (!isDeepStrictEqual(base, value)) {
+    found.set.push([path, value]);
+  }
+  return found;
+}
+
+// Each case travels as its changes against its shared control, so the batch
+// carries every fixture's exact evidence without repeating the tracked tree and
+// sources.
+function verifyPlans(evidence, bases) {
+  const cases = evidence.map((item) => {
+    const base = item.tier3 === true ? "tier3" : "pr";
+    const found = changes(bases[base], item);
+    assert(found.set.every(([path]) => path.length > 0));
+    return { base, ...found };
+  });
+  const result = verifier("evaluate-batch", { bases, cases });
   assert.equal(result.status, 0, result.stderr);
-  return JSON.parse(result.stdout);
+  const reports = JSON.parse(result.stdout);
+  assert.equal(reports.length, evidence.length);
+  return reports;
 }
 
 function trackedTree() {
@@ -228,7 +262,14 @@ async function planEvidence() {
 test("base-bound plan verifier passes controls and blocks each negative-proof fixture", async () => {
   const { pr, tier3, unitList, config, policy, critical, tree, products } =
     await planEvidence();
-  const clone = (value) => structuredClone(value);
+  // Evidence is JSON data: copy every object and array, share immutable strings.
+  const clone = (value) => {
+    if (Array.isArray(value)) return value.map(clone);
+    if (value === null || typeof value !== "object") return value;
+    const copy = {};
+    for (const key in value) copy[key] = clone(value[key]);
+    return copy;
+  };
   const unitFiles = [...unitList.matchAll(/["'](tests\/[^"']+)["']/gu)].map(
     (match) => match[1],
   );
@@ -505,6 +546,35 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       }),
       "fail",
       /protected image inventory .* is unreadable/u,
+    ],
+    [
+      "protected image inventory with a whitespace-only image name",
+      mutate(tier3, (e) => {
+        e.imageInventory = clone(products);
+        e.imageInventory[0].image = "   ";
+      }),
+      "fail",
+      /protected image inventory .* is unreadable/u,
+    ],
+    [
+      "external image plan with a whitespace-only leg",
+      mutate(tier3, (e) => {
+        imageMatrix(e, (rows) => rows.push({ image: " ", pending: false }));
+        e.jobs.push({ ...e.jobs[0], name: "Build  ", steps: [] });
+      }),
+      "fail",
+      /images: external matrix plan has an unnamed leg/u,
+    ],
+    [
+      "plan image inventory with a whitespace-only image name",
+      mutate(pr, (e) => {
+        const imagePath = policy.jobs.images.matrixLegs.inventory.path;
+        const rows = clone(products);
+        rows[0].image = " \t ";
+        e.invocations = { ...e.invocations, [imagePath]: JSON.stringify(rows) };
+      }),
+      "fail",
+      /plan image inventory scripts\/release\/product-images\.json has no named image rows/u,
     ],
     [
       "Tier 3 run from another ref",
@@ -957,6 +1027,71 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       "fail",
       /candidate plan: plan selector scripts\/test-unit\.mjs is not run by/u,
     ],
+    // Only the changes job's selection step command runs the selector.
+    [
+      "protected selector only as an argument of node --eval in the selection step",
+      mutate(pr, (e) => {
+        const step = "        run: node scripts/ci-selection.mjs\n";
+        e.invocations = {
+          ...e.invocations,
+          [policy.workflow]: e.invocations[policy.workflow].replace(
+            step,
+            "        run: node --eval 'void 0' scripts/ci-selection.mjs\n",
+          ),
+        };
+      }),
+      "fail",
+      /^plan selector scripts\/ci-selection\.mjs is not run by \.github\/workflows\/ci\.yml \(job changes, step selection\)/u,
+    ],
+    ...[
+      [
+        "the selector self-test another changes step runs",
+        "scripts/ci-selection.test.mjs",
+      ],
+      ["a module another job runs", "scripts/hosted-ci.mjs"],
+      [
+        "an argument of the selector in the selection step",
+        "scripts/test-unit.mjs",
+        "node scripts/ci-selection.mjs scripts/test-unit.mjs",
+      ],
+      [
+        "an argument of node -e in the selection step",
+        "scripts/test-unit.mjs",
+        `node -e "import(process.argv[1])" scripts/test-unit.mjs`,
+      ],
+      [
+        "a selection step outside the changes job",
+        "scripts/test-unit.mjs",
+        null,
+        "\n      - id: selection\n        run: node scripts/test-unit.mjs\n",
+      ],
+      [
+        "an env value named run in the selection step",
+        "scripts/test-unit.mjs",
+        "node scripts/ci-selection.mjs\n        env:\n          run: node scripts/test-unit.mjs",
+      ],
+    ].map(([kind, selector, command, appended]) => [
+      `candidate selector is ${kind}`,
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.selection.selector = selector;
+        const workflow = e.candidateInputs.invocations[policy.workflow];
+        const step = "        run: node scripts/ci-selection.mjs\n";
+        assert.equal(workflow.split(step).length, 2);
+        e.candidateInputs.invocations = {
+          ...e.candidateInputs.invocations,
+          [policy.workflow]:
+            (command
+              ? workflow.replace(step, `        run: ${command}\n`)
+              : workflow) + (appended ?? ""),
+        };
+      }),
+      "fail",
+      new RegExp(
+        `candidate plan: plan selector ${selector.replaceAll(".", "\\.")} is not run by \\.github/workflows/ci\\.yml \\(job changes, step selection\\)`,
+        "u",
+      ),
+    ]),
     [
       "candidate plan names a nonexistent image inventory",
       mutate(pr, (e) => {
@@ -1173,6 +1308,87 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
     ],
     [
+      "executor invocation only under env, with and defaults run keys",
+      mutate(pr, (e) => {
+        const run = "node --test tests/pull-verify.test.mjs";
+        e.invocations[".github/workflows/nightly-install.yml"] =
+          `env:\n  run: ${run}\ndefaults:\n  run:\n    shell: ${run}\n` +
+          `jobs:\n  verify:\n    env:\n      run: ${run}\n    steps:\n` +
+          `      - name: verify\n        env:\n          run: ${run}\n` +
+          `        with:\n          run: ${run}\n` +
+          "        run: node --test tests/installer-nightly-grafana.test.mjs\n";
+      }),
+      "fail",
+      /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
+    ],
+    [
+      "executor run by a compact step list after its env",
+      mutate(pr, (e) => {
+        e.invocations[".github/workflows/nightly-install.yml"] =
+          "jobs:\n  verify:\n    steps:\n    - name: verify\n      env:\n" +
+          "        run: echo\n      run: >-\n        node --test\n" +
+          "        ./tests/pull-verify.test.mjs tests/installer-nightly-grafana.test.mjs\n";
+      }),
+      "pass",
+    ],
+    [
+      "executor invocation only as inline-code and script arguments",
+      mutate(pr, (e) => {
+        e.invocations[".github/workflows/nightly-install.yml"] =
+          "jobs:\n  verify:\n    steps:\n      - run: |\n" +
+          "          node --test tests/installer-nightly-grafana.test.mjs\n" +
+          `          node -e "require('node:child_process')" tests/pull-verify.test.mjs\n` +
+          "          node --eval 'void 0' tests/pull-verify.test.mjs\n" +
+          "          node -p 1 --test tests/pull-verify.test.mjs\n" +
+          "          node scripts/hosted-ci.mjs tests/pull-verify.test.mjs\n";
+      }),
+      "fail",
+      /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
+    ],
+    [
+      "runner invocation only in non-executable child-process positions",
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(`"${first}",`, "");
+        e.inventory.candidate.config = clone(config);
+        e.inventory.candidate.config.unitAllowlist[first] = {
+          runner: "integration",
+          reason: "Needs PostgreSQL.",
+        };
+        e.invocations["scripts/test-postgres-integration.mjs"] +=
+          `\nexecFileSync(process.execPath, ["scripts/other.mjs"], { env: { TEST_FILE: "${first}" } });\n` +
+          `execFileSync(process.execPath, ["--test", console.log("${first}")]);\n` +
+          `execFileSync(process.execPath, ["scripts/other.mjs", "${first}"]);\n` +
+          `execFileSync(process.execPath, ["-e", "0", "${first}"]);\n` +
+          `execFileSync("bash", ["-c", "node --test ${first}"]);\n` +
+          `console.log(execFileSync, process.execPath, "${first}");\n` +
+          `function spawn(...args) { return args; }\n` +
+          `spawn(process.execPath, ["--test", "${first}"]);\n` +
+          `const text = 'execFileSync(process.execPath, ["--test", "${first}"])';\n`;
+      }),
+      "fail",
+      new RegExp(`${first} runner integration does not run it`, "u"),
+    ],
+    [
+      "runner invocation through a child_process namespace import",
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(`"${first}",`, "");
+        e.inventory.candidate.config = clone(config);
+        e.inventory.candidate.config.unitAllowlist[first] = {
+          runner: "integration",
+          reason: "Needs PostgreSQL.",
+        };
+        e.invocations["scripts/test-postgres-integration.mjs"] +=
+          `\nimport * as childProcess from "node:child_process";\n` +
+          `childProcess.spawnSync(process.execPath, ["--test", "--test-concurrency", "1", "./${first}"], { stdio: "inherit" });\n`;
+      }),
+      "pass",
+      null,
+      new RegExp(
+        `${first} moved from the unit plan to runner:integration`,
+        "u",
+      ),
+    ],
+    [
       "commented-out unit entry",
       mutate(pr, (e) => {
         e.inventory.candidate.unitList = unitList.replace(
@@ -1351,7 +1567,10 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
     ],
   ];
   assert(Object.keys(tree).length > 100 && products.length > 0);
-  const reports = verifyPlans(cases.map(([, evidence]) => evidence));
+  const reports = verifyPlans(
+    cases.map(([, evidence]) => evidence),
+    { pr, tier3 },
+  );
   for (const [index, [name, , status, error, deviation]] of cases.entries()) {
     const report = reports[index];
     assert.equal(report.status, status, `${name}: ${JSON.stringify(report)}`);
