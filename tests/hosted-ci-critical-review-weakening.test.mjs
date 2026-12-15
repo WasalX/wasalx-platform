@@ -518,6 +518,24 @@ test("critical review detects test weakening, skip guards, and deletions", async
         ["function grep() {", '  return /"/ + "\\'],
         ['";', "}"],
       ],
+      ...[
+        ["an if-header regex", 'if (ok) /"/; /*'],
+        ["an if-header regex test", 'if (ok) /"/.test("x"); /*'],
+        [
+          "an if-header regex beside a closed comment",
+          'if (ok) /"/.test("x"); /* retries: 3, */ /*',
+        ],
+        ["a division after a closing brace", "const y = {} / 2; /* /"],
+        ["a string after a brace division", 'const y = {} / 2 + "/ /*"'],
+        ["a division after a postfix increment", "const y = a++ / 2; /* /"],
+        ["a string after an increment division", 'const y = a++ / 2 + "/ /*"'],
+      ].map(([kind, lead]) => [
+        `a retry-like count changed on the line after ${kind}`,
+        ["  retries: 3,"],
+        ["  retries: 1,"],
+        [lead],
+        ["*/"],
+      ]),
       [
         "a retry-like count changed inside a multiline block comment",
         ["  retries: 3,"],

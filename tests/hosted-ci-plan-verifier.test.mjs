@@ -1459,6 +1459,45 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
           "    steps:\n      - run: echo\n",
         "  verify:\n    defaults:\n      run:\n        shell: pwsh\n",
       ],
+      [
+        "an empty-delimiter heredoc whose body has an indented whitespace-only line",
+        "      - run: |\n" +
+          "          cat <<''\n" +
+          "            \n" +
+          "          node --test tests/pull-verify.test.mjs\n" +
+          "\n",
+      ],
+      [
+        "a double-quoted scalar with escaped quotes",
+        '      - run: "echo \\"; node --test tests/pull-verify.test.mjs \\""\n',
+      ],
+      [
+        "a step whose shell value starts on the next line",
+        "      - shell:\n" +
+          "          pwsh\n" +
+          "        run: node --test tests/pull-verify.test.mjs\n",
+      ],
+      ...[
+        ["E'OF'", "E"],
+        ["E\\OF", "E\\OF"],
+        ["''EOF", ""],
+      ].map(([word, early]) => [
+        `a heredoc whose delimiter word ${word} ends only at EOF`,
+        "      - run: |\n" +
+          `          cat <<${word}\n` +
+          `          ${early}\n` +
+          "          node --test tests/pull-verify.test.mjs\n" +
+          "          EOF\n",
+      ]),
+      [
+        "a double-quoted string that spans lines after a quoted #",
+        "      - run: |\n" +
+          '          echo " # "\n' +
+          '          echo "\n' +
+          "          node --test tests/pull-verify.test.mjs\n" +
+          '          "\n' +
+          '          echo " # "\n',
+      ],
     ].map(([kind, steps, job = "  verify:\n"]) => [
       `executor invocation only in ${kind}`,
       mutate(pr, (e) => {
@@ -1537,6 +1576,34 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
           "}\n" +
           "const execFileSync = (...args) => args;\n" +
           "const star = /a*/;\n" +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "execFileSync shadowed by a second typed declarator in a block",
+        `{\n  const a = 1, execFileSync: any = () => {};\n  execFileSync(process.execPath, ["--test", "${first}"]);\n}\n`,
+      ],
+      [
+        "execFileSync shadowed by a with statement object",
+        `with ({ execFileSync: () => {} }) {\n  execFileSync(process.execPath, ["--test", "${first}"]);\n}\n`,
+      ],
+      [
+        "execFileSync shadowed after a regex that follows an if header",
+        'if (ok) /"/.test("x"); const execFileSync = (...args) => args; // "\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "execFileSync shadowed after an if-header regex beside a block comment",
+        'if (ok) /"/.test("x"); /* retries: 3, */ const execFileSync = (...args) => args; // "\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "execFileSync shadowed after a division that follows a closing brace",
+        'const y = {} / 2 + "/ /*"; const execFileSync = (...args) => args; // */\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "execFileSync shadowed after a division that follows a postfix increment",
+        'let a = 0;\nconst y = a++ / 2 + "/ /*"; const execFileSync = (...args) => args; // */\n' +
           `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
       ],
       [

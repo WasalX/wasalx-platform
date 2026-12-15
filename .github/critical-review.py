@@ -69,7 +69,7 @@ JS_QUOTED = {
     '"': re.compile(r'"(?:[^"\\\n]+|\\[\s\S])*"?'),
     "/": re.compile(r"/(?:[^/\\\n\[]+|\\[\s\S]|\[(?:[^\]\\\n]+|\\[\s\S])*\]?)*/?"),
 }
-JS_REGEX_BEFORE = set("(,=:[!&|?{};+-*%<>~^")
+JS_REGEX_BEFORE = set("(,=:[!&|?{;+-*%<>~^")
 # Keywords after which a `/` opens a regular expression, not a division.
 JS_REGEX_KEYWORDS = frozenset(
     {
@@ -89,6 +89,13 @@ JS_REGEX_KEYWORDS = frozenset(
         "do",
     }
 )
+# Keywords whose parenthesised header is followed by a statement, so a `/`
+# right after the header's `)` opens a regular expression.
+JS_HEADER_KEYWORDS = frozenset({"if", "while", "for", "with"})
+JS_HEADER_CLOSE = ")header"
+# After `}` (a block or an object literal) and after `++` or `--`, a `/` may be
+# a division or a regex, so nothing from it on reads as code (fail closed).
+JS_AMBIGUOUS_BEFORE = frozenset({"}", "++", "--"})
 # A backslash-newline continues a string onto the next line.
 CONTINUED_LINE = re.compile(r"\\\r?\n")
 PACKAGE_MANIFEST = "package.json"
@@ -766,10 +773,12 @@ def js_code(source):
 
     Comments, strings, regexes and whole template literals (their `${}`
     substitutions included) are not code, so a value inside a multiline
-    template or block comment never reads as configuration.
+    template or block comment never reads as configuration. A `)` closing an
+    if, while, for or with header lets a `/` open a regex; after `}`, `++` or
+    `--` a `/` may be a division or a regex, so nothing from it on is code.
     """
     code, n = bytearray(len(source)), len(source)
-    templates, previous, i = [], "", 0
+    templates, previous, parens, i = [], "", [], 0
     # Where the name in `previous` ends, and whether a `.` came before it (a
     # member name such as `x.return` is not a keyword).
     word_end, dotted = -1, False
@@ -799,16 +808,24 @@ def js_code(source):
         elif source.startswith("/*", i):
             end = source.find("*/", i + 2)
             i = n if end < 0 else end + 2
+        elif char == "/" and previous in JS_AMBIGUOUS_BEFORE:
+            return code
         elif char in "'\"" or (
             char == "/"
             and (
                 not previous
                 or previous in JS_REGEX_BEFORE
+                or previous == JS_HEADER_CLOSE
                 or (previous in JS_REGEX_KEYWORDS and not dotted)
             )
         ):
             i = JS_QUOTED[char].match(source, i).end()
             previous = char
+        elif char in "+-" and source.startswith(char, i + 1):
+            if not templates:
+                code[i] = code[i + 1] = 1
+            previous = char * 2
+            i += 2
         else:
             if templates and char in "{}":
                 templates[-1] += 1 if char == "{" else -1
@@ -820,6 +837,12 @@ def js_code(source):
                 else:
                     dotted, previous = previous == ".", char
                 word_end = i + 1
+            elif char == "(":
+                parens.append(previous in JS_HEADER_KEYWORDS and not dotted)
+                previous = char
+            elif char == ")":
+                header = parens.pop() if parens else False
+                previous = JS_HEADER_CLOSE if header else char
             elif not char.isspace():
                 previous = char
             i += 1
