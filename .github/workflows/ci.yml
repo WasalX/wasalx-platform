@@ -1445,6 +1445,8 @@ jobs:
           retention-days: 7
 
   candidate-gate:
+    outputs:
+      needs_confirmation: ${{ steps.decision.outputs.needs_confirmation }}
     if: always() && github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
     needs: [changes, workflow-lint, checks, dev-install-dryrun, integration, portal-integration, application-e2e, platform-operator-e2e, storybook, keycloak-identity]
     permissions: {contents: read, actions: read}
@@ -1452,6 +1454,7 @@ jobs:
     timeout-minutes: 3
     steps:
       - name: Verify native evidence under the candidate plan
+        id: decision
         env:
           GH_TOKEN: ${{ github.token }}
           REQUIRED_JOBS: ${{ toJSON(needs) }}
@@ -1462,6 +1465,55 @@ jobs:
             "repos/$GITHUB_REPOSITORY/contents/.github/ci-evidence/verify.py?ref=$GITHUB_SHA" > "$verifier"
           test -s "$verifier"
           python3 -I -B "$verifier" shadow
+
+  unit-confirmation:
+    if: >-
+      github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) &&
+      !cancelled() && needs.candidate-gate.result == 'success' &&
+      needs.candidate-gate.outputs.needs_confirmation == 'true'
+    needs: [candidate-gate, changes]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - name: Set up pnpm dependencies
+        id: pnpm
+        uses: ./.github/actions/ci-pnpm
+      - name: Build check prerequisites
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: *unit-addon-prerequisites
+      - name: Build service prerequisites
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+      - name: Confirm both guarded unit shards sequentially
+        env:
+          NATIVE_UNIT: '1'
+          CI_FULL_SUITE: ${{ github.event_name != 'pull_request' || needs.changes.outputs.full == 'true' }}
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
+            sudo apt-get update
+            sudo apt-get install -y ruby ruby-minitest
+          fi
+          node scripts/hosted-ci.mjs unit 1 2
+          node scripts/hosted-ci.mjs unit 2 2
+      - name: Seal confirmation evidence
+        id: native
+        env:
+          NATIVE_LEG: unit-confirmation
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
+      - *upload-walltime
 
   ci-gate:
     if: always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
@@ -1489,6 +1541,7 @@ jobs:
       - codeql
       - code-scanning-gate
       - candidate-gate
+      - unit-confirmation
       - publish
     runs-on: ubuntu-slim
     timeout-minutes: 3
@@ -1538,7 +1591,7 @@ jobs:
                "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
                "images", "installer-portal", "zammad-compatibility"] as $suites
             | ["clamav-runtime", "codeql", "code-scanning-gate"] as $qualification
-            | ($pr + $selected + $prSelected + $suites + $qualification + ["publish"]) as $known
+            | ($pr + $selected + $prSelected + $suites + $qualification + ["publish", "unit-confirmation"]) as $known
             | . as $needs
             | def selection:
                 $needs.changes.outputs as $outputs
@@ -1557,6 +1610,8 @@ jobs:
                ["changes", "workflow-lint", "candidate-gate", "checks"] + $selected + $suites + $qualification
              else error("Unexpected CI event: " + $event)
              end) as $required
+            | ($required + (if $needs["candidate-gate"].outputs.needs_confirmation == "true"
+                            then ["unit-confirmation"] else [] end)) as $required
             | ($known + keys_unsorted | unique)
             | map(. as $job
               | (if $required | index($job) then "success" else "skipped" end) as $expected
@@ -1596,6 +1651,14 @@ jobs:
             "repos/$GITHUB_REPOSITORY/contents/.github/ci-evidence/verify.py?ref=$policy_ref" > "$verifier"
           test -s "$verifier"
           python3 -I -B "$verifier" gate
+      - name: Publish protected unit cost history
+        if: github.event_name == 'schedule' && github.run_attempt == '1'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-cost-1-ci-gate
+          path: ${{ runner.temp }}/cost.json
+          if-no-files-found: error
+          retention-days: 36
       - name: Require the critical-path review verdict
         if: github.event_name == 'pull_request'
         env:

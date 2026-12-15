@@ -1185,6 +1185,9 @@ ${lint.run}`, {});
   };
 
   verify("pull_request", pr, 0);
+  const suspected = { ...pr, "candidate-gate": { result: "success", outputs: { needs_confirmation: "true" } } };
+  verify("pull_request", suspected, 5, "unit-confirmation: expected success, got skipped");
+  verify("pull_request", { ...suspected, "unit-confirmation": { result: "success" } }, 0);
   verify("pull_request", { ...pr, changes: { ...pr.changes, outputs: { ...selection, full: "true" } } }, 0);
   const optional = expectations(requiredPrJobs);
   optional.changes.outputs = { ...selection, checks: "false", "portal-http": "false", infra: "false", "dev-install": "false" };
@@ -1335,7 +1338,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
     ...qualificationJobs,
   ];
   const inapplicable = [
-    "privacy", "dependency-review", "portal-http", "publish",
+    "privacy", "dependency-review", "portal-http", "publish", "unit-confirmation",
   ];
   assert.deepEqual([...gate.needs].sort(), [...required, ...inapplicable].sort());
   const results = Object.fromEntries(gate.needs.map(id => [id, {

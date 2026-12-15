@@ -24,6 +24,8 @@ Exit status: 0 pass, 1 plan failure, 2 invalid or unreadable evidence.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timedelta, timezone
+from statistics import median
 import functools
 import hashlib
 import io
@@ -38,6 +40,9 @@ import sys
 import time
 
 
+BUDGET_PATH = ".github/ci-evidence/budgets.json"
+CONFIRMATION = "unit-confirmation"
+HARD_CEILING = 30
 POLICY_PATH = ".github/ci-evidence/plan.json"
 VERIFIER_PATH = ".github/ci-evidence/verify.py"
 CRITICAL_PATHS = ".github/critical-paths.json"
@@ -1662,6 +1667,13 @@ def validate_policy(policy):
         if not isinstance(spec, dict):
             errors.append(f"plan job {job} must be an object")
             continue
+        if job == CONFIRMATION and (
+            spec.get("when") != "candidate-gate.needs_confirmation"
+            or spec.get("legs") != [CONFIRMATION]
+            or spec.get("pull_request") != "never"
+            or spec.get("tier3") != "never"
+        ):
+            errors.append("confirmation needs the protected cost decision")
         pr_mode = spec.get("pull_request")
         if pr_mode not in JOB_MODES and pr_mode not in outputs:
             errors.append(f"plan job {job} has an unknown pull_request mode")
@@ -2137,6 +2149,11 @@ def check_jobs(policy, other, evidence, selection, checks_required):
                 pass
     for name, spec in policy["jobs"].items():
         required = job_required(spec, event, selection)
+        if name == CONFIRMATION:
+            # The static modes keep installation compatible with the previous plan.
+            required = confirmation_flag(evidence) == "true"
+            if len(by_name.get(name, [])) != 1:
+                errors.append(f"{name}: missing or duplicate confirmation leg")
         also = bool(
             other
             and name in other["jobs"]
@@ -2210,6 +2227,15 @@ def check_jobs(policy, other, evidence, selection, checks_required):
     return errors
 
 
+def confirmation_flag(evidence):
+    return (
+        evidence.get("needs", {})
+        .get("candidate-gate", {})
+        .get("outputs", {})
+        .get("needs_confirmation")
+    )
+
+
 def check_provenance(policy, evidence):
     """Bind the run, attempt, workflow, tree and jobs to this repository and PR."""
     errors = []
@@ -2260,6 +2286,17 @@ def check_provenance(policy, evidence):
     for job in evidence.get("jobs", []):
         name = job.get("name")
         job_attempt = job.get("run_attempt")
+        if name == CONFIRMATION and "candidate-gate" in evidence.get("needs", {}):
+            expected = {"true": "success", "false": "skipped"}.get(
+                confirmation_flag(evidence)
+            )
+            if (
+                not expected
+                or job.get("status") != "completed"
+                or job.get("conclusion") != expected
+                or (expected == "success" and job_attempt != 1)
+            ):
+                errors.append(f"provenance mismatch: {name} expected {expected}")
         if job.get("run_id") != run.get("id") or job.get("head_sha") != api.get(
             "head_sha"
         ):
@@ -2660,6 +2697,235 @@ def read_archive(context, name, job, artifacts, download, prefix, member, *field
     return report
 
 
+def validate_gap(config, gap, today):
+    keys = {"scope", "id", "owner", "tracking", "due", "reason"}
+    if (
+        not isinstance(gap, dict)
+        or set(gap) != keys
+        or not all(isinstance(x, str) and x.strip() for x in gap.values())
+        or gap["owner"] != config["gap_owner"]
+        or gap["tracking"] != config["gap_tracking"]
+        or not (
+            (gap["scope"] == "unit" and gap["id"] == "baseline-comparison")
+            or (gap["scope"] == "file" and valid_file(gap["id"]))
+        )
+    ):
+        raise EvidenceError(f"invalid cost gap: {gap!r}")
+    try:
+        due = date.fromisoformat(gap["due"])
+    except ValueError as error:
+        raise EvidenceError(f"invalid gap due: {gap['id']}") from error
+    if due.isoformat() != gap["due"] or due < today:
+        raise EvidenceError(f"invalid or expired cost gap: {gap['id']}")
+
+
+def valid_file(path):
+    return (
+        isinstance(path, str)
+        and path.startswith("tests/")
+        and all(part not in ("", ".", "..") for part in path.split("/"))
+    )
+
+
+def validate_budget(config, today):
+    limits = {
+        "ceiling_seconds": HARD_CEILING,
+        "noise_margin_seconds": 2,
+        "noise_margin_ratio": 0.25,
+        "max_history_age_days": 35,
+    }
+    if (
+        not isinstance(config, dict)
+        or set(config)
+        != set(limits)
+        | {
+            "baseline_statistic",
+            "toolchain_files",
+            "history_runs",
+            "confirmation",
+            "gaps",
+            "gap_owner",
+            "gap_tracking",
+        }
+        or any(
+            type(config[k]) not in (int, float) or not 0 < config[k] <= cap
+            for k, cap in limits.items()
+        )
+        or type(config["max_history_age_days"]) is not int
+        or type(config["history_runs"]) is not int
+        or not 1 <= config["history_runs"] <= 10
+        or config["baseline_statistic"] != "median"
+        or config["gap_owner"] != "WasalX Delivery"
+        or config["gap_tracking"]
+        != "https://github.com/WasalX/wasalx-platform/issues/511"
+        or not isinstance(config["gaps"], list)
+        or not strings(config["toolchain_files"])
+        or not {
+            "package.json",
+            "pnpm-lock.yaml",
+            ".github/actions/ci-pnpm/action.yml",
+            ".github/actions/ci-pnpm/bootstrap.sh",
+            ".github/workflows/ci.yml",
+        }
+        <= set(config["toolchain_files"])
+        or len(set(config["toolchain_files"])) != len(config["toolchain_files"])
+        or config["confirmation"]
+        != dict(
+            mode="sequential",
+            observations=2,
+            attempt=1,
+            statistic="median",
+            stop="fixed",
+        )
+        or type(config["confirmation"]["attempt"]) is not int
+        or type(config["confirmation"]["observations"]) is not int
+    ):
+        raise EvidenceError("invalid cost budget")
+    seen = set()
+    for gap in config["gaps"]:
+        validate_gap(config, gap, today)
+        if gap["id"] in seen:
+            raise EvidenceError(f"duplicate cost gap: {gap['id']}")
+        seen.add(gap["id"])
+
+
+def conflict_gap(config, file, today, prior=None):
+    gap = (
+        prior
+        if prior is not None
+        else dict(
+            scope="file",
+            id=file,
+            owner=config["gap_owner"],
+            tracking=config["gap_tracking"],
+            due=(today + timedelta(days=14)).isoformat(),
+            reason="conflict_gap: missing or conflicting unit comparison",
+        )
+    )
+    validate_gap(config, gap, today)
+    if gap["id"] != file:
+        raise EvidenceError("cost gap belongs to another file")
+    return gap
+
+
+def valid_seconds(value):
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def noise_limit(config, baseline):
+    return min(
+        config["ceiling_seconds"],
+        max(
+            baseline * (1 + config["noise_margin_ratio"]),
+            baseline + config["noise_margin_seconds"],
+        ),
+    )
+
+
+def cost_decision(
+    config, files, history, repo, workflow, toolchain, now, workload, previous=None
+):
+    validate_budget(config, now.date())
+    seen, cohort, suspects, gaps = set(), [], {}, {}
+    prior = {g["id"]: g for g in config["gaps"] if g["scope"] == "file"}
+    for name, gap in (previous or {}).items():
+        carried = conflict_gap(config, name, now.date(), gap)
+        if name not in prior or carried["due"] < prior[name]["due"]:
+            prior[name] = carried
+    for row in history:
+        try:
+            created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
+            trusted = (
+                set(row)
+                == {
+                    "repository",
+                    "workflow",
+                    "branch",
+                    "attempt",
+                    "cached",
+                    "conclusion",
+                    "run_id",
+                    "created_at",
+                    "toolchain",
+                    "files",
+                    "workload",
+                }
+                and row["repository"] == repo
+                and row["workflow"] == workflow
+                and row["branch"] == "main"
+                and row["conclusion"] == "success"
+                and type(row["attempt"]) is int
+                and row["attempt"] == 1
+                and row["cached"] is False
+                and type(row["run_id"]) is int
+                and row["run_id"] > 0
+                and row["run_id"] not in seen
+                and created.utcoffset() == timedelta(0)
+                and created <= now
+                and re.fullmatch("[0-9a-f]{64}", row["toolchain"])
+                and row["workload"] in ("fast", "full")
+                and isinstance(row["files"], dict)
+                and row["files"]
+                and all(
+                    valid_file(k) and valid_seconds(v) for k, v in row["files"].items()
+                )
+            )
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            trusted = False
+        if not trusted:
+            raise EvidenceError("untrusted or duplicate main cost sample")
+        seen.add(row["run_id"])
+        if (
+            row["toolchain"] != toolchain
+            or row["workload"] != workload
+            or now - created > timedelta(days=config["max_history_age_days"])
+        ):
+            print(f"::warning::recent_gap: excluded incomparable run {row['run_id']}")
+            continue
+        cohort.append(row)
+    for file, seconds in files.items():
+        if not valid_seconds(seconds) or seconds > config["ceiling_seconds"]:
+            raise EvidenceError(f"{file}: wall time {seconds}s exceeds unit ceiling")
+        samples = sorted(r["files"][file] for r in cohort if file in r["files"])
+        # A split at the median leaves neither cluster with a majority.
+        middle = len(samples) // 2
+        conflict = (
+            samples
+            and len(samples) % 2 == 0
+            and samples[middle] > noise_limit(config, samples[middle - 1])
+        )
+        if not samples or median(samples) == 0 or conflict:
+            gap = conflict_gap(config, file, now.date(), prior.get(file))
+            if file not in prior and history and not conflict:
+                gap["reason"] = "recent_gap: no comparable nonzero file baseline"
+            gaps[file] = gap
+            continue
+        limit = noise_limit(config, median(samples))
+        if seconds > limit:
+            suspects[file] = limit
+    return suspects, gaps
+
+
+def confirm_cost(config, limit, samples):
+    plan = config["confirmation"]
+    if (
+        len(samples) != plan["observations"]
+        or any(
+            type(s["attempt"]) is not int
+            or s["attempt"] != plan["attempt"]
+            or type(s["job_id"]) is not int
+            or s["job_id"] <= 0
+            or not valid_seconds(s["seconds"])
+            or s["seconds"] > config["ceiling_seconds"]
+            for s in samples
+        )
+        or len({s["job_id"] for s in samples}) != len(samples)
+    ):
+        raise EvidenceError("missing, repeated or invalid isolated cost observation")
+    if median(s["seconds"] for s in samples) > limit:
+        raise EvidenceError(f"unit cost exceeds {limit}s after confirmation: {samples}")
+
+
 def walltime_files(rows):
     """The files a leg executed: assigned unit files and Python test suites."""
     unit = {
@@ -2677,11 +2943,11 @@ def check_walltime(leg, rows, report):
     if not isinstance(files, dict) or set(files) != expected:
         raise EvidenceError(f"{leg}: wall times do not match the executed files")
     for file, seconds in files.items():
-        if (
-            type(seconds) not in (int, float)
-            or not math.isfinite(seconds)
-            or seconds < 0
-        ):
+        if file in unit and valid_seconds(seconds) and seconds > HARD_CEILING:
+            raise EvidenceError(
+                f"{leg}: {file} exceeds the {HARD_CEILING}s unit ceiling"
+            )
+        if not valid_seconds(seconds):
             raise EvidenceError(f"{leg}: invalid wall time for {file}")
     if not isinstance(limits, dict) or set(limits) != unit:
         raise EvidenceError(f"{leg}: unit files without a test timeout")
@@ -2811,6 +3077,242 @@ def allowed_skips(policy, suite, ids):
     return allowed
 
 
+def cost_history(repo, workflow, config, cutoff, now):
+    """Only scheduled main runs produce protected full-workload history."""
+    endpoint = f"repos/{repo}/actions"
+    runs = github(
+        f"{endpoint}/workflows/{workflow.split('/')[-1]}/runs"
+        "?branch=main&event=schedule&status=success&per_page=30"
+    )["workflow_runs"]
+    candidates = []
+    seen = set()
+    for run in runs:
+        if (
+            run["repository"]["full_name"] != repo
+            or run["path"] != workflow
+            or run["head_branch"] != "main"
+            or run["event"] != "schedule"
+            or run["conclusion"] != "success"
+            or run["status"] != "completed"
+            or not is_sha(run["head_sha"])
+            or type(run["id"]) is not int
+            or run["id"] <= 0
+            or run["id"] in seen
+            or type(run["run_attempt"]) is not int
+            or run["run_attempt"] < 1
+        ):
+            raise EvidenceError("untrusted main history source")
+        seen.add(run["id"])
+        created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+        if created.utcoffset() != timedelta(0) or created > now:
+            raise EvidenceError("invalid main history timestamp")
+        if now - created > timedelta(days=config["max_history_age_days"]):
+            print(f"::warning::recent_gap: main run {run['id']} aged out")
+            continue
+        # A later completion cannot change a decision on a verdict-only rerun.
+        if run["updated_at"] <= cutoff and run["run_attempt"] == 1:
+            candidates.append(run)
+
+    def fetch(run):
+        key, sha = run["id"], run["head_sha"]
+        artifacts = github(f"{endpoint}/runs/{key}/artifacts?name=unit-cost-1-ci-gate")[
+            "artifacts"
+        ]
+        if not artifacts and BUDGET_PATH not in tree_blobs(repo, sha):
+            return None  # Before the protected history producer was installed.
+        jobs = [j for j in attempt_listing(repo, key, 1) if j["name"] == "ci-gate"]
+        if len(jobs) != 1 or jobs[0]["run_attempt"] != 1:
+            raise EvidenceError("missing or repeated history producer")
+        context = dict(
+            repository=repo,
+            event_name="schedule",
+            base_sha=sha,
+            head_sha=sha,
+            tested_sha=sha,
+            workflow=workflow,
+            run_id=str(key),
+        )
+        report = read_archive(
+            context,
+            "ci-gate",
+            jobs[0],
+            artifacts,
+            lambda item: github(f"{endpoint}/artifacts/{item}/zip", binary=True),
+            "unit-cost",
+            "cost.json",
+            "files",
+            "toolchain",
+            "cached",
+            "gaps",
+            "workload",
+        )
+        if report["workload"] != "full" or not isinstance(report["gaps"], dict):
+            raise EvidenceError("invalid scheduled cost report")
+        for name, gap in report["gaps"].items():
+            # Older reports can already have resolved gaps. Validate them at issuance.
+            issued = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+            conflict_gap(config, name, issued.date(), gap)
+        return (
+            dict(
+                repository=repo,
+                workflow=workflow,
+                branch=run["head_branch"],
+                attempt=run["run_attempt"],
+                conclusion=run["conclusion"],
+                run_id=key,
+                created_at=run["created_at"],
+                cached=report["cached"],
+                files=report["files"],
+                toolchain=report["toolchain"],
+                workload=report["workload"],
+            ),
+            report["gaps"],
+        )
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        samples = [
+            s for s in pool.map(fetch, candidates[: config["history_runs"]]) if s
+        ]
+    return [s[0] for s in samples], samples[0][1] if samples else {}
+
+
+def verify_confirmation(config, context, evidence, artifacts, originals, suspects):
+    jobs = [j for j in evidence["jobs"] if j["name"] == CONFIRMATION]
+    if len(jobs) != 1 or confirmation_flag(evidence) != str(bool(suspects)).lower():
+        raise EvidenceError("missing or inconsistent cost confirmation decision")
+    job = jobs[0]
+    if not suspects:
+        if job["status"] != "completed" or job["conclusion"] != "skipped":
+            raise EvidenceError("unexpected unit confirmation execution")
+        return {}
+    if (
+        job["status"] != "completed"
+        or job["run_attempt"] != 1
+        or job["conclusion"] != "success"
+    ):
+        raise EvidenceError("confirmation requires a successful first attempt")
+
+    def download(key):
+        return github(
+            f"repos/{context['repository']}/actions/artifacts/{key}/zip", binary=True
+        )
+
+    rows = read_native(context, CONFIRMATION, job, artifacts, download)
+    report = read_walltime(context, CONFIRMATION, job, artifacts, download)
+    check_walltime(CONFIRMATION, rows, report)
+    # Replay the same shards in sequence, including the same tests and assignment.
+    expected = [row for leg in sorted(originals) for row in originals[leg][0]]
+    if len(rows) != len(expected):
+        raise EvidenceError("confirmation suite count mismatch")
+    for row, original in zip(rows, expected):
+        reconcile(row, set(), row["suite"] == "unit-files")
+        if row["suite"] != original["suite"] or sorted(row["selected"]) != sorted(
+            original["selected"]
+        ):
+            raise EvidenceError("confirmation changed the unit workload")
+    gaps = {}
+    for leg, (_, times, producer) in originals.items():
+        if producer["completed_at"] > job["started_at"]:
+            raise EvidenceError("confirmation overlapped its initial observation")
+        for file, seconds in times.items():
+            repeat = report["files"][file]
+            samples = [
+                dict(job_id=j["id"], attempt=j["run_attempt"], seconds=t)
+                for j, t in ((producer, seconds), (job, repeat))
+            ]
+            try:
+                confirm_cost(
+                    config, suspects.get(file, config["ceiling_seconds"]), samples
+                )
+            except EvidenceError as error:
+                raise EvidenceError(f"{leg}: {file}: {error}") from error
+            if file in suspects:
+                print(f"cost disagreement {file}: {samples}")
+                gaps[file] = samples
+    return gaps
+
+
+def cost_gate(evidence, context, artifacts, originals, shadow):
+    repo, workflow = context["repository"], context["workflow"]
+    tested = context["tested_sha"]
+    ref = tested if shadow else context["base_sha"]
+    config = json.loads(
+        github(f"repos/{repo}/contents/{BUDGET_PATH}?ref={ref}", raw=True),
+        object_pairs_hook=unique_fields,
+    )
+    now = datetime.now(timezone.utc)
+    validate_budget(config, now.date())
+    fingerprint = hashlib.sha256(
+        json.dumps(
+            {path: evidence["tree"][path] for path in config["toolchain_files"]},
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+    full = (
+        not evidence["pr"] or evidence["needs"]["changes"]["outputs"]["full"] == "true"
+    )
+    workload = "full" if full else "fast"
+    files = {f: t for _, times, _ in originals.values() for f, t in times.items()}
+    history, prior = (
+        cost_history(repo, workflow, config, evidence["apiRun"]["created_at"], now)
+        if files
+        else ([], {})
+    )
+    suspects, gaps = cost_decision(
+        config, files, history, repo, workflow, fingerprint, now, workload, prior
+    )
+    if shadow:
+        if suspects and any(
+            need["result"] not in ("success", "skipped")
+            for need in evidence["needs"].values()
+        ):
+            raise EvidenceError(
+                "cost confirmation requires successful functional checks"
+            )
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+            print(f"needs_confirmation={str(bool(suspects)).lower()}", file=output)
+    else:
+        disagreements = verify_confirmation(
+            config, context, evidence, artifacts, originals, suspects
+        )
+        for file in disagreements:
+            recorded = next((g for g in config["gaps"] if g["id"] == file), None)
+            gaps[file] = conflict_gap(
+                config, file, now.date(), prior.get(file, recorded)
+            )
+        if evidence["event"] == "schedule" and evidence["run"]["attempt"] == 1:
+            provenance = dict(context, job="ci-gate", leg="ci-gate", run_attempt="1")
+            with open(
+                os.path.join(os.environ["RUNNER_TEMP"], "cost.json"),
+                "w",
+                encoding="utf-8",
+            ) as stream:
+                json.dump(
+                    dict(
+                        provenance=provenance,
+                        files=files,
+                        toolchain=fingerprint,
+                        cached=False,
+                        gaps=gaps,
+                        workload=workload,
+                    ),
+                    stream,
+                )
+    if gaps:
+        print(f"::warning::{len(gaps)} unit files have cost comparison gaps")
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
+        print("Unit cost history (run, UTC, seconds by file)", file=stream)
+        for sample in history:
+            print(
+                sample["run_id"],
+                sample["created_at"],
+                json.dumps(sample["files"]),
+                file=stream,
+            )
+        for gap in [*config["gaps"], *gaps.values()]:
+            print("-", json.dumps(gap), file=stream)
+
+
 def native_gate(evidence, policy):
     repo = evidence["repository"]
     run_id = evidence["run"]["id"]
@@ -2861,18 +3363,21 @@ def native_gate(evidence, policy):
             suites = ["unit-files"]
         if sorted(row["suite"] for row in rows) != sorted(suites):
             raise EvidenceError(f"{leg}: missing or unexpected native suite")
+        times = {}
         # A unit leg always seals a wall-time report, even an empty shard's,
         # so its archive is read and must list exactly the files it ran.
         if walltime_files(rows)[0] or any(row["suite"] == "unit-files" for row in rows):
-            check_walltime(
-                leg, rows, read_walltime(context, name, jobs[0], artifacts, download)
-            )
-        return name, leg, rows
+            report = read_walltime(context, name, jobs[0], artifacts, download)
+            check_walltime(leg, rows, report)
+            if any(row["suite"] == "unit-files" for row in rows):
+                times = report["files"]
+        return name, leg, rows, times, jobs[0]
 
+    originals = {}
     partitions = {}
     unit_ids = set()
     with ThreadPoolExecutor(max_workers=5) as pool:
-        for name, leg, rows in pool.map(
+        for name, leg, rows, times, producer in pool.map(
             fetch, native_jobs(policy, evidence["needs"], evidence["event"])
         ):
             for row in rows:
@@ -2881,6 +3386,8 @@ def native_gate(evidence, policy):
                     name in ("application-e2e", "integration") or suite == "unit-files"
                 )
                 reconcile(row, allowed_skips(policy, suite, row["selected"]), partition)
+                if suite == "unit-files":
+                    originals[leg] = (rows, times, producer)
                 if suite == "unit-files" and not row["selected"] and len(rows) != 1:
                     raise EvidenceError(f"{leg}: tests without assigned files")
                 if suite == "unit":
@@ -2911,6 +3418,8 @@ def native_gate(evidence, policy):
             )
             if not inventory <= files or (full and inventory != files):
                 raise EvidenceError("unit inventory differs from the plan")
+
+    return context, artifacts, originals
 
 
 def github(*args, raw=False, binary=False):
@@ -3016,6 +3525,8 @@ def attempt_jobs(repo, run_id, attempt):
                 raise EvidenceError("ambiguous copied execution")
             if matched:
                 current["run_attempt"] = earlier
+                if "id" in matched[0]:
+                    current["id"] = matched[0]["id"]
         carried = [job for job in previous if job["name"] not in seen]
         seen |= {job["name"] for job in carried}
         jobs += carried
@@ -3057,6 +3568,8 @@ def gather(shadow=False):
     gate = env.get("CI_PLAN_GATE_JOB", authority.get("gate", "ci-gate"))
     jobs = [
         {
+            "id": job["id"],
+            "status": job["status"],
             "started_at": job.get("started_at"),
             "completed_at": job.get("completed_at"),
             "name": job["name"],
@@ -3160,6 +3673,7 @@ def gather(shadow=False):
         "run": {"id": run_id, "attempt": attempt},
         "apiRun": {
             "id": api_run.get("id"),
+            "created_at": api_run["created_at"],
             "run_attempt": api_run.get("run_attempt"),
             "repository": (api_run.get("repository") or {}).get("full_name"),
             "event": api_run.get("event"),
@@ -3253,7 +3767,7 @@ def main(argv):
             if shadow and report["errors"]:
                 report["status"] = "fail"
             elif report["status"] == "pass":
-                native_gate(evidence, policy)
+                cost_gate(evidence, *native_gate(evidence, policy), shadow)
                 report["notes"].append("Native discovery and execution reconciled")
         except (
             EvidenceError,

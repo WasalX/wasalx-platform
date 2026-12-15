@@ -180,6 +180,12 @@
       "tier3": "never",
       "legs": []
     },
+    "unit-confirmation": {
+      "pull_request": "never",
+      "tier3": "never",
+      "when": "candidate-gate.needs_confirmation",
+      "legs": ["unit-confirmation"]
+    },
     "candidate-gate": {
       "pull_request": "always",
       "tier3": "always",
@@ -231,6 +237,7 @@
   },
   "protectedPaths": [
     ".github/ci-evidence/plan.json",
+    ".github/ci-evidence/budgets.json",
     ".github/ci-evidence/verify.py",
     ".github/ci-settings.json",
     ".github/ci-timings.json",
