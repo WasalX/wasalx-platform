@@ -27,6 +27,7 @@ const tier3Events = "github.event_name == 'schedule' || " + fullDispatch;
 const fullSuiteEvents = "(" + tier3Events + ")";
 const fullSuiteCondition = "${{ !cancelled() && " + fullSuiteEvents + " }}";
 const requiredPrJobs = [
+  "candidate-gate",
   "changes",
   "workflow-lint",
   "privacy",
@@ -2225,6 +2226,8 @@ function runsFile(text, file, option) {
     )
       return false;
     const paths = args.map((arg) => arg.replace(/^\.\//u, ""));
+    if (exe === "python3" && paths[2] === ".github/ci-evidence/record.py")
+      return paths.length === 4 && paths[3] === file;
     if (args.includes("unittest") && args.includes("discover")) {
       return (
         paths[args.indexOf("-s") + 1] === posix.dirname(file) &&

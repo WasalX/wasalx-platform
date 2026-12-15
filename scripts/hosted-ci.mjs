@@ -1,7 +1,12 @@
 import "../tests/helpers/operator-input-fixtures.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { matchesGlob, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -134,12 +139,30 @@ async function main() {
     const summary = `Unit shard ${shard}/${total}: ${selected.length} files (${candidates.length} of ${unitFiles.length} selected, ${reason})`;
     console.log(summary);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
+    if (process.env.NATIVE_UNIT === "1") {
+      assert.equal(process.argv.length, 5, "Unexpected unit runner arguments");
+      writeFileSync(
+        resolve(process.env.RUNNER_TEMP, "assigned.json"),
+        JSON.stringify({ candidates, selected }),
+      );
+      if (!selected.length) {
+        const { writeSuite } =
+          await import("../.github/ci-evidence/native.mjs");
+        writeSuite("unit-files", candidates, [], []);
+      }
+    }
     if (!selected.length) return;
     const timingReporter = new URL("./hosted-ci-timing-reporter.mjs", import.meta.url).href;
     const reporters = [
       "--test-reporter=spec", `--test-reporter=${timingReporter}`,
       "--test-reporter-destination=stdout", "--test-reporter-destination=stdout",
     ];
+    if (process.env.NATIVE_UNIT === "1") {
+      reporters.push(
+        `--test-reporter=${new URL("../.github/ci-evidence/unit.mjs", import.meta.url).href}`,
+        "--test-reporter-destination=stdout",
+      );
+    }
     const coverageDir = process.env.WASALX_UNIT_COVERAGE_DIR;
     if (coverageDir) mkdirSync(coverageDir, { recursive: true });
     const coverage = coverageDir ? [
@@ -155,11 +178,28 @@ async function main() {
     if (coverageDir && !reporters.length) {
       reporters.push("--test-reporter=spec", "--test-reporter-destination=stdout");
     }
-    const result = spawnSync(process.execPath, ["--experimental-strip-types", "--import", "./tests/helpers/operator-input-fixtures.mjs",
-      "--test", `--test-concurrency=${unitWorkers}`, ...reporters, ...coverage, ...selected], {
-      stdio: "inherit",
-      windowsHide: true,
-    });
+    // Only this invocation owns the shard's evidence. Tests can launch nested runners.
+    const env = { ...process.env };
+    delete env.NATIVE_UNIT;
+    delete env.NATIVE_LEG;
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--import",
+        "./tests/helpers/operator-input-fixtures.mjs",
+        "--test",
+        `--test-concurrency=${unitWorkers}`,
+        ...reporters,
+        ...coverage,
+        ...selected,
+      ],
+      {
+        env,
+        stdio: "inherit",
+        windowsHide: true,
+      },
+    );
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
     return;

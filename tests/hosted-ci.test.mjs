@@ -609,8 +609,13 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const { jobs: mainFast } = parse(await read(mainFastWorkflow));
   const { jobs: nightly } = parse(await read(nightlyWorkflow));
   assert.deepEqual(Object.keys(seeds).filter(id => Object.hasOwn(jobs, id)), [], "Seed job IDs must stay distinct from ci.yml jobs");
+  // The shadow uses the same verifier, runner and measured timeout as ci-gate.
+  const { "candidate-gate": shadow, ...timedJobs } = jobs;
+  assert.equal(shadow["timeout-minutes"], jobs["ci-gate"]["timeout-minutes"]);
+  assert.equal(shadow["runs-on"], jobs["ci-gate"]["runs-on"]);
+  assert.deepEqual(shadow.permissions, { contents: "read", actions: "read" });
   const measuredJobs = {
-    ...jobs,
+    ...timedJobs,
     ...seeds,
     "typescript-comparison": comparison["typescript-comparison"],
     "main-fast-typecheck": mainFast.typecheck,
@@ -1328,10 +1333,24 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async t 
   assert.deepEqual(jobs.codeql.permissions, { contents: "read", "security-events": "write" });
 
   const required = [
-    "changes", "workflow-lint", "storybook", "checks", "images", "installer-portal", "integration",
-    "portal-browser-build", "portal-integration", "application-e2e", "platform-operator-e2e",
-    "keycloak-identity", "integration-coverage", "infra-validate", "dev-install-dryrun",
-    "zammad-compatibility", ...qualificationJobs,
+    "candidate-gate",
+    "changes",
+    "workflow-lint",
+    "storybook",
+    "checks",
+    "images",
+    "installer-portal",
+    "integration",
+    "portal-browser-build",
+    "portal-integration",
+    "application-e2e",
+    "platform-operator-e2e",
+    "keycloak-identity",
+    "integration-coverage",
+    "infra-validate",
+    "dev-install-dryrun",
+    "zammad-compatibility",
+    ...qualificationJobs,
   ];
   const inapplicable = [
     "privacy", "dependency-review", "portal-http", "publish",
