@@ -61,6 +61,15 @@ PATCH_HUNK = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 COUNT = re.compile(r"\d(?:_?\d)*")
+# One string or regex literal from its opening character: an escape skips the
+# next character (a backslash-newline continues a string), a newline ends an
+# unterminated one, and `/` inside a regex character class does not close it.
+JS_QUOTED = {
+    "'": re.compile(r"'(?:[^'\\\n]+|\\[\s\S])*'?"),
+    '"': re.compile(r'"(?:[^"\\\n]+|\\[\s\S])*"?'),
+    "/": re.compile(r"/(?:[^/\\\n\[]+|\\[\s\S]|\[(?:[^\]\\\n]+|\\[\s\S])*\]?)*/?"),
+}
+JS_REGEX_BEFORE = set("(,=:[!&|?{};+-*%<>~^")
 PACKAGE_MANIFEST = "package.json"
 JSON_WHITESPACE = re.compile(r"[ \t\n\r]*")
 PACKAGE_STRING_DEPENDENCY_FIELDS = frozenset(
@@ -328,6 +337,9 @@ def test_review_paths(files, repo):
             weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)
             for _, hunk in hunks
         ):
+            paths.add(path)
+        elif config and (added or removed) and not retries_in_code(repo, file, hunks):
+            # A retry-only change binds review unless every changed line is code.
             paths.add(path)
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
@@ -726,6 +738,101 @@ def without_retry_values(line):
         position = start + len(value)
     parts.append(line[position:])
     return "".join(parts)
+
+
+def js_code(source):
+    """Mark each character of JavaScript source that is plain code.
+
+    Comments, strings, regexes and whole template literals (their `${}`
+    substitutions included) are not code, so a value inside a multiline
+    template or block comment never reads as configuration.
+    """
+    code, n = bytearray(len(source)), len(source)
+    templates, previous, i = [], "", 0
+    while i < n:
+        char = source[i]
+        if char == "`" or (char == "}" and templates and templates[-1] == 0):
+            if char == "}":
+                templates.pop()
+            i += 1
+            previous = "`"
+            while i < n:
+                if source[i] == "\\":
+                    i += 2
+                elif source[i] == "`":
+                    i += 1
+                    break
+                elif source.startswith("${", i):
+                    templates.append(0)
+                    i += 2
+                    previous = "{"
+                    break
+                else:
+                    i += 1
+        elif source.startswith("//", i):
+            end = source.find("\n", i)
+            i = n if end < 0 else end
+        elif source.startswith("/*", i):
+            end = source.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+        elif char in "'\"" or (
+            char == "/" and (not previous or previous in JS_REGEX_BEFORE)
+        ):
+            i = JS_QUOTED[char].match(source, i).end()
+            previous = char
+        else:
+            if templates and char in "{}":
+                templates[-1] += 1 if char == "{" else -1
+            elif not templates:
+                code[i] = 1
+            if not char.isspace():
+                previous = char
+            i += 1
+    return code
+
+
+def changed_rows(hunks):
+    """The before and after row of each changed line, blank lines included."""
+    before, after, shift = [], [], 0
+    for start, hunk in hunks:
+        old, new = start + shift, start
+        for line in hunk:
+            if line.startswith(" "):
+                old, new = old + 1, new + 1
+            elif line.startswith("-"):
+                before.append(old)
+                old += 1
+            elif line.startswith("+"):
+                after.append(new)
+                new += 1
+        shift = old - new
+    return before, after
+
+
+def retries_in_code(repo, file, hunks):
+    """Whether each changed line starts in plain code with every retry count in code.
+
+    The patch alone cannot show whether a line sits inside a template literal or
+    block comment opened earlier, so both whole files are read; the retry
+    exemption fails closed when they cannot be rebuilt.
+    """
+    reconstructed = reconstruct_before_after(repo, file, hunks)
+    if reconstructed is None:
+        return False
+    for text, rows in zip(reconstructed, changed_rows(hunks)):
+        code, lines, offsets, at = js_code(text), text.split("\n"), [], 0
+        for line in lines:
+            offsets.append(at)
+            at += len(line) + 1
+        for row in rows:
+            if row >= len(lines) or (row and not code[offsets[row] - 1]):
+                return False
+            if any(
+                not code[offsets[row] + match.start()]
+                for match in RETRIES.finditer(lines[row])
+            ):
+                return False
+    return True
 
 
 def retry_only_pairs(hunk):

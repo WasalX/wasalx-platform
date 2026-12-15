@@ -2655,6 +2655,30 @@ async function createCriticalReviewHarness(t) {
     };
   };
   const retryConfig = "playwright.application.config.ts";
+  // A Playwright configuration hunk with its whole head blob, so the retry
+  // exemption can read the template and comment state around the changed lines.
+  const configChange = (before, after, { lead = [], tail = [] } = {}) => {
+    const lines = [
+      ...before.map((line) => "-" + line),
+      ...after.map((line) => "+" + line),
+    ];
+    const hunk = testHunk(lines, retryConfig);
+    const headBlob = gitBlob([...lead, ...after, ...tail, ""].join("\n"));
+    const start = lead.length + 1;
+    return {
+      files: [
+        {
+          ...hunk,
+          sha: headBlob.sha,
+          patch: [
+            `@@ -${start},${before.length} +${start},${after.length} @@`,
+            ...lines,
+          ].join("\n"),
+        },
+      ],
+      override: { [blobEndpoint(headBlob.sha)]: headBlob },
+    };
+  };
   return {
     run,
     missing,
@@ -2673,6 +2697,7 @@ async function createCriticalReviewHarness(t) {
     skipTest,
     pythonChange,
     retryConfig,
+    configChange,
     base,
     head,
     reviewed,

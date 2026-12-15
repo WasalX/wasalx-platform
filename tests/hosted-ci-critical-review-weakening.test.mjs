@@ -6,6 +6,7 @@ test("critical review detects test weakening, skip guards, and deletions", async
     run,
     missing,
     stale,
+    apiError,
     testFile,
     testHunk,
     testPatch,
@@ -14,6 +15,7 @@ test("critical review detects test weakening, skip guards, and deletions", async
     withoutPatch,
     partialPatch,
     retryConfig,
+    configChange,
     blob,
     otherBlob,
     priorGo,
@@ -143,20 +145,24 @@ test("critical review detects test weakening, skip guards, and deletions", async
     [
       "retry reductions do not require a verdict",
       {
-        files: [testPatch(["  retries: 2,"], ["  retries: 1,"], retryConfig)],
+        ...configChange(["  retries: 2,"], ["  retries: 1,"], {
+          lead: ["export default defineConfig({"],
+          tail: ["});"],
+        }),
         failure: "comments",
       },
     ],
     [
       "an inline retry reduction beside unchanged settings does not require a verdict",
       {
-        files: [
-          testPatch(
-            ["  retries: 2, workers: 1,"],
-            ["  retries: 0, workers: 1,"],
-            retryConfig,
-          ),
-        ],
+        ...configChange(
+          ["  retries: 2, workers: 1,"],
+          ["  retries: 0, workers: 1,"],
+          {
+            lead: ["const grep = `smoke`; // `", "/* retries: 9 */"],
+            tail: ["});"],
+          },
+        ),
         failure: "comments",
       },
     ],
@@ -476,6 +482,65 @@ test("critical review detects test weakening, skip guards, and deletions", async
         { files: [diff], queue, comments: [], expected: missing },
       ]),
     ),
+    ...[
+      [
+        "a retry-like count changed inside a multiline template literal",
+        ["  retries: 3,"],
+        ["  retries: 1,"],
+        ["const grep = new RegExp(`"],
+        ["`);"],
+      ],
+      [
+        "a retry-like count changed inside a template after a substitution",
+        ["  retries: 3,"],
+        ["  retries: 1,"],
+        ["const grep = new RegExp(`${`}`}"],
+        ["`);"],
+      ],
+      [
+        "a retry-like count changed inside a multiline block comment",
+        ["  retries: 3,"],
+        ["  retries: 1,"],
+        ["/*"],
+        ["*/"],
+      ],
+      [
+        "a blank line added inside a multiline template literal",
+        [],
+        [""],
+        ["const grep = new RegExp(`billing"],
+        ["`);"],
+      ],
+    ].flatMap(([name, before, after, lead, tail]) =>
+      [false, true].map((queue) => [
+        name + (queue ? " in queue" : " on PR"),
+        {
+          ...configChange(before, after, { lead, tail }),
+          queue,
+          comments: [],
+          expected: missing,
+        },
+      ]),
+    ),
+    ...(() => {
+      const change = configChange(["  retries: 2,"], ["  retries: 1,"]);
+      const [[endpoint, headBlob]] = Object.entries(change.override);
+      return [
+        [
+          "a retry exemption with an undecodable head blob binds review",
+          {
+            ...change,
+            override: { [endpoint]: { ...headBlob, encoding: "utf-8" } },
+            comments: [],
+            expected: missing,
+          },
+        ],
+        [
+          "a retry exemption without a readable head blob fails closed",
+          { ...change, override: {}, comments: [], expected: apiError },
+        ],
+      ];
+    })(),
     ...[deletion, renameToSupport, withoutPatch].map((change) => [
       "GO clears " + change.status + " with no replacement or patch",
       { files: [change] },

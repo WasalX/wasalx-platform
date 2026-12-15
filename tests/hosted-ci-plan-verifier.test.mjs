@@ -1059,6 +1059,21 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
         "scripts/test-unit.mjs",
         `node -e "import(process.argv[1])" scripts/test-unit.mjs`,
       ],
+      ...["--check", "-c", "--version", "-h"].map((flag) => [
+        `only syntax-checked by node ${flag} in the selection step`,
+        "scripts/test-unit.mjs",
+        `node ${flag} scripts/test-unit.mjs`,
+      ]),
+      [
+        "only text in a multiline node -e string in the selection step",
+        "scripts/test-unit.mjs",
+        `|\n          node -e "\n          node scripts/test-unit.mjs\n          "`,
+      ],
+      [
+        "only a heredoc body line in the selection step",
+        "scripts/test-unit.mjs",
+        "|\n          cat <<'EOF'\n          node scripts/test-unit.mjs\n          EOF",
+      ],
       [
         "a selection step outside the changes job",
         "scripts/test-unit.mjs",
@@ -1345,6 +1360,59 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       "fail",
       /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
     ],
+    ...[
+      ["node --check", "node --check tests/pull-verify.test.mjs"],
+      ["node -c before --test", "node -c --test tests/pull-verify.test.mjs"],
+      ["node --test -c", "node --test -c tests/pull-verify.test.mjs"],
+      ["combined node -vc", "node -vc tests/pull-verify.test.mjs"],
+      ["node --help", "node --help tests/pull-verify.test.mjs"],
+      [
+        "a multiline node -e string",
+        'node -e "\n          node --test tests/pull-verify.test.mjs\n          "',
+      ],
+      [
+        "a multiline single-quoted node --print string",
+        "node --print 'x\n          node tests/pull-verify.test.mjs'",
+      ],
+      [
+        "a quoted heredoc body",
+        "cat <<'EOF'\n          node --test tests/pull-verify.test.mjs\n          EOF",
+      ],
+      [
+        "a tab-stripped heredoc body after another command",
+        "cat > run.sh <<-DONE && echo ok\n          node --test tests/pull-verify.test.mjs\n          DONE",
+      ],
+      [
+        "an unterminated heredoc body",
+        "cat <<EOF\n          node --test tests/pull-verify.test.mjs",
+      ],
+    ].map(([kind, line]) => [
+      `executor invocation only in ${kind}`,
+      mutate(pr, (e) => {
+        e.invocations[".github/workflows/nightly-install.yml"] =
+          "jobs:\n  verify:\n    steps:\n      - run: |\n" +
+          "          node --test tests/installer-nightly-grafana.test.mjs\n" +
+          `          ${line}\n`;
+      }),
+      "fail",
+      /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
+    ]),
+    [
+      "executor run after a heredoc and a multiline quoted string",
+      mutate(pr, (e) => {
+        e.invocations[".github/workflows/nightly-install.yml"] =
+          "jobs:\n  verify:\n    steps:\n      - run: |\n" +
+          "          cat <<'EOF' > notes.txt\n" +
+          "          node --test is documented here\n" +
+          "          EOF\n" +
+          '          echo "two\n' +
+          '          lines" |\n' +
+          "          tee -a notes.txt\n" +
+          "          node --test tests/installer-nightly-grafana.test.mjs \\\n" +
+          "            tests/pull-verify.test.mjs\n";
+      }),
+      "pass",
+    ],
     [
       "runner invocation only in non-executable child-process positions",
       mutate(pr, (e) => {
@@ -1368,6 +1436,57 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       "fail",
       new RegExp(`${first} runner integration does not run it`, "u"),
     ],
+    ...[
+      [
+        "execFileSync shadowed by a function parameter",
+        `function run(execFileSync) {\n  execFileSync(process.execPath, ["--test", "${first}"]);\n}\n`,
+      ],
+      [
+        "execFileSync shadowed by an arrow parameter",
+        `const run = (execFileSync) => execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "execFileSync shadowed by a bare arrow parameter",
+        `const run = execFileSync => execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "execFileSync shadowed by a destructured parameter",
+        `function run({ execFileSync }) {\n  execFileSync(process.execPath, ["--test", "${first}"]);\n}\n`,
+      ],
+      [
+        "execFileSync shadowed by a block-scoped const",
+        `{\n  const execFileSync = (...args) => args;\n  execFileSync(process.execPath, ["--test", "${first}"]);\n}\n`,
+      ],
+      [
+        "execFileSync shadowed by a let reassignment",
+        `{\n  let execFileSync;\n  execFileSync = () => 0;\n  execFileSync(process.execPath, ["--test", "${first}"]);\n}\n`,
+      ],
+      [
+        "execFileSync shadowed by a local function declaration",
+        `{\n  function execFileSync() {}\n  execFileSync(process.execPath, ["--test", "${first}"]);\n}\n`,
+      ],
+      [
+        "nothing but a node --check argv",
+        `execFileSync(process.execPath, ["--check", "${first}"]);\n`,
+      ],
+      [
+        "nothing but a node -c --test argv",
+        `execFileSync(process.execPath, ["-c", "--test", "${first}"]);\n`,
+      ],
+    ].map(([kind, code]) => [
+      `runner invocation only through ${kind}`,
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(`"${first}",`, "");
+        e.inventory.candidate.config = clone(config);
+        e.inventory.candidate.config.unitAllowlist[first] = {
+          runner: "integration",
+          reason: "Needs PostgreSQL.",
+        };
+        e.invocations["scripts/test-postgres-integration.mjs"] += "\n" + code;
+      }),
+      "fail",
+      new RegExp(`${first} runner integration does not run it`, "u"),
+    ]),
     [
       "runner invocation through a child_process namespace import",
       mutate(pr, (e) => {

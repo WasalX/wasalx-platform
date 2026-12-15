@@ -243,8 +243,25 @@ NODE_VALUE_OPTIONS = {
     "--test-shard",
     "--test-timeout",
 }
-# Node options that run inline code: every later word is that code's argument.
-NODE_INLINE_OPTIONS = {"-e", "--eval", "-p", "--print"}
+# Node options that run inline code or no code at all (a syntax check, the
+# version or help): no later word is a file Node executes.
+NODE_INLINE_OPTIONS = {
+    "-e",
+    "--eval",
+    "-p",
+    "--print",
+    "-c",
+    "--check",
+    "-v",
+    "--version",
+    "-h",
+    "--help",
+}
+NODE_INLINE_FLAGS = {"e", "p", "c", "v", "h"}
+# A heredoc operator (not a <<< here-string) and its optionally quoted delimiter.
+HEREDOC = re.compile(
+    r"(?<!<)<<(?!<)(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;&|()<>'\"]+))"
+)
 CHILD_PROCESS = r"""(?P<quote>["'])(?:node:)?child_process(?P=quote)"""
 JS_IMPORTS = (
     re.compile(r"\bimport\s*\{([^}]*)\}\s*from\s*" + CHILD_PROCESS),
@@ -272,6 +289,11 @@ JS_FORK = "fork"
 JS_LITERAL = re.compile(r"""\s*(?:"([^"\\\n]*)"|'([^'\\\n]*)'|`([^`\\$]*)`)\s*\Z""")
 JS_EXEC_PATH = re.compile(r"\s*process\s*\.\s*execPath\s*\Z")
 JS_OPEN = {"(": ")", "[": "]", "{": "}"}
+# The token after a name, and a declaration keyword right before one.
+JS_FOLLOW = re.compile(r"\s*(\?\.|[^\s]|\Z)")
+JS_DECLARES = re.compile(
+    r"(?:\bfunction\s*\*?|\b(?:const|let|var|class|async|get|set|static)|\*)\s*\Z"
+)
 
 
 def yaml_scalar(value, body):
@@ -372,25 +394,71 @@ def workflow_steps(source):
     return tuple((job, dict(fields)) for job, fields in steps)
 
 
-def shell_commands(script):
-    """Split shell code into simple commands of words; unparsable lines run nothing."""
-    code = strip_hash_comments(re.sub(r"\\\n", " ", script))
+def without_heredocs(code):
+    """Drop each heredoc body: it is data for a command, never a command.
+
+    An unterminated heredoc drops the rest of the script (fail closed).
+    """
+    kept, pending = [], []
     for line in code.split("\n"):
-        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|()")
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        try:
-            words = list(lexer)
-        except ValueError:
+        if pending:
+            strip_tabs, delimiter = pending[0]
+            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                pending.pop(0)
             continue
-        command = []
-        for word in words + [";"]:
-            if word in SHELL_OPERATORS:
-                if command:
-                    yield command
-                command = []
-            else:
-                command.append(word)
+        kept.append(line)
+        pending = [
+            (
+                match.group(1) == "-",
+                next(g for g in match.groups()[1:] if g is not None),
+            )
+            for match in HEREDOC.finditer(line)
+        ]
+    return "\n".join(kept)
+
+
+def command_lines(code):
+    """Turn each newline outside quotes into a `;` word; one in quotes stays put."""
+    out, quote, i = [], None, 0
+    while i < len(code):
+        char = code[i]
+        if quote != "'" and char == "\\":
+            out.append(code[i : i + 2])
+            i += 2
+            continue
+        if char == quote:
+            quote = None
+        elif quote is None and char in "'\"":
+            quote = char
+        elif quote is None and char == "\n":
+            char = " ; "
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def shell_commands(script):
+    """Split shell code into simple commands of words; unparsable code runs nothing.
+
+    A quoted word spans lines, so a multiline `node -e` string or other quoted
+    text is one word, and heredoc bodies are dropped before splitting.
+    """
+    code = without_heredocs(strip_hash_comments(re.sub(r"\\\n", " ", script)))
+    lexer = shlex.shlex(command_lines(code), posix=True, punctuation_chars=";&|()")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        words = list(lexer)
+    except ValueError:
+        return
+    command = []
+    for word in words + [";"]:
+        if word in SHELL_OPERATORS:
+            if command:
+                yield command
+            command = []
+        else:
+            command.append(word)
 
 
 def program_args(words):
@@ -419,8 +487,9 @@ def program_args(words):
 def node_scripts(args):
     """The files a Node command line executes: its script, or each --test file.
 
-    Inline code (-e, --eval, -p, --print) runs no file, and words after the
-    script are only that script's arguments.
+    Inline code (-e, --eval, -p, --print) and the non-running modes (-c,
+    --check, -v, --version, -h, --help) run no file, and words after the script
+    are only that script's arguments.
     """
     test_mode, i = False, 0
     while i < len(args):
@@ -432,7 +501,7 @@ def node_scripts(args):
             break
         name = arg.split("=", 1)[0]
         if name in NODE_INLINE_OPTIONS or (
-            re.fullmatch(r"-[A-Za-z]{2,}", arg) and set(arg[1:]) & {"e", "p"}
+            re.fullmatch(r"-[A-Za-z]{2,}", arg) and set(arg[1:]) & NODE_INLINE_FLAGS
         ):
             return ()
         if name == "--test":
@@ -504,6 +573,31 @@ def js_literal(text):
     return next(group for group in match.groups() if group is not None)
 
 
+def shadowed(masked, local, use, bound):
+    """Whether an imported name may be rebound anywhere outside its import.
+
+    Scopes are not tracked, so any other binding-like use (a parameter, a
+    declaration, an assignment, a method or function of the same name, or a
+    reference passed on) withdraws credit for the whole file (fail closed).
+    Only `use` (a call or member access), a property key and a member of
+    another object leave the import in force.
+    """
+    for hit in re.finditer(r"(?<![\w$.])" + re.escape(local) + r"(?![\w$])", masked):
+        if any(start <= hit.start() < end for start, end in bound):
+            continue
+        follow = JS_FOLLOW.match(masked, hit.end()).group(1)
+        if follow == ":":
+            continue
+        before = masked[max(0, hit.start() - 64) : hit.start()]
+        if follow != use or JS_DECLARES.search(before):
+            return True
+        if use == "(":
+            close = matching(masked, JS_FOLLOW.match(masked, hit.end()).end() - 1)
+            if close is None or masked[close + 1 :].lstrip()[:1] == "{":
+                return True
+    return False
+
+
 @functools.lru_cache(maxsize=256)
 def js_invoked(source):
     """Every file a child-process call imported from node:child_process executes.
@@ -548,10 +642,16 @@ def js_invoked(source):
                 names[spec.group(2) or spec.group(1)] = spec.group(1)
         else:
             spaces.add(match.group(1))
-    callees = [(re.escape(local), name) for local, name in names.items()]
+    bound = [(match.start(), match.end()) for _, match in imports.values()]
+    callees = [
+        (re.escape(local), name)
+        for local, name in names.items()
+        if not shadowed(masked, local, "(", bound)
+    ]
     callees += [
         (re.escape(space) + r"\s*\.\s*" + name, name)
         for space in spaces
+        if not shadowed(masked, space, ".", bound)
         for name in sorted(JS_EXEC | {JS_FORK})
     ]
     found = set()
