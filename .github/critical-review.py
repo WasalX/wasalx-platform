@@ -70,6 +70,27 @@ JS_QUOTED = {
     "/": re.compile(r"/(?:[^/\\\n\[]+|\\[\s\S]|\[(?:[^\]\\\n]+|\\[\s\S])*\]?)*/?"),
 }
 JS_REGEX_BEFORE = set("(,=:[!&|?{};+-*%<>~^")
+# Keywords after which a `/` opens a regular expression, not a division.
+JS_REGEX_KEYWORDS = frozenset(
+    {
+        "return",
+        "throw",
+        "case",
+        "delete",
+        "void",
+        "typeof",
+        "in",
+        "instanceof",
+        "new",
+        "of",
+        "yield",
+        "await",
+        "else",
+        "do",
+    }
+)
+# A backslash-newline continues a string onto the next line.
+CONTINUED_LINE = re.compile(r"\\\r?\n")
 PACKAGE_MANIFEST = "package.json"
 JSON_WHITESPACE = re.compile(r"[ \t\n\r]*")
 PACKAGE_STRING_DEPENDENCY_FIELDS = frozenset(
@@ -749,6 +770,9 @@ def js_code(source):
     """
     code, n = bytearray(len(source)), len(source)
     templates, previous, i = [], "", 0
+    # Where the name in `previous` ends, and whether a `.` came before it (a
+    # member name such as `x.return` is not a keyword).
+    word_end, dotted = -1, False
     while i < n:
         char = source[i]
         if char == "`" or (char == "}" and templates and templates[-1] == 0):
@@ -776,7 +800,12 @@ def js_code(source):
             end = source.find("*/", i + 2)
             i = n if end < 0 else end + 2
         elif char in "'\"" or (
-            char == "/" and (not previous or previous in JS_REGEX_BEFORE)
+            char == "/"
+            and (
+                not previous
+                or previous in JS_REGEX_BEFORE
+                or (previous in JS_REGEX_KEYWORDS and not dotted)
+            )
         ):
             i = JS_QUOTED[char].match(source, i).end()
             previous = char
@@ -785,7 +814,13 @@ def js_code(source):
                 templates[-1] += 1 if char == "{" else -1
             elif not templates:
                 code[i] = 1
-            if not char.isspace():
+            if char.isalnum() or char in "_$":
+                if word_end == i:
+                    previous += char
+                else:
+                    dotted, previous = previous == ".", char
+                word_end = i + 1
+            elif not char.isspace():
                 previous = char
             i += 1
     return code
@@ -815,7 +850,8 @@ def retries_in_code(repo, file, hunks):
     The patch alone cannot show whether a line sits inside a template literal or
     block comment opened earlier, so both whole files are read; the retry
     exemption fails closed when they cannot be rebuilt or when either file has
-    a backtick before a changed line.
+    a backtick or a backslash-newline (a continued string) before or on a
+    changed line.
     """
     reconstructed = reconstruct_before_after(repo, file, hunks)
     if reconstructed is None:
@@ -828,9 +864,11 @@ def retries_in_code(repo, file, hunks):
         for row in rows:
             if row >= len(lines) or (row and not code[offsets[row] - 1]):
                 return False
-            # Any backtick before or on a changed line may open a template that
-            # a regex/division guess misreads, so the exemption fails closed.
-            if "`" in text[: offsets[row] + len(lines[row])]:
+            # Any backtick before or on a changed line may open a template, and
+            # any backslash-newline may continue a string, that a regex or
+            # division guess misreads, so the exemption fails closed.
+            upto = text[: offsets[row] + len(lines[row]) + 1]
+            if "`" in upto or CONTINUED_LINE.search(upto):
                 return False
             if any(
                 not code[offsets[row] + match.start()]

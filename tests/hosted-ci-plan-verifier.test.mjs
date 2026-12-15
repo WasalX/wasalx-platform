@@ -1417,6 +1417,59 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       }),
       "pass",
     ],
+    ...[
+      [
+        "a block scalar with an explicit indentation indicator",
+        "      - run: |2\n" +
+          "            cat <<'EOF'\n" +
+          "            EOF\n" +
+          "            node --test tests/pull-verify.test.mjs\n",
+      ],
+      [
+        "a folded empty-delimiter heredoc across a blank line",
+        "      - run: >\n" +
+          "          cat <<''\n" +
+          "\n" +
+          "          node --test tests/pull-verify.test.mjs\n",
+      ],
+      [
+        "a quoted heredoc whose delimiter appears only across a backslash-newline",
+        "      - run: |\n" +
+          "          cat <<'E OF'\n" +
+          "          E\\\n" +
+          "          OF\n" +
+          "          node --test tests/pull-verify.test.mjs\n",
+      ],
+      [
+        "an empty-delimiter heredoc body with a comment-like line",
+        "      - run: |\n" +
+          "          cat <<''\n" +
+          "          # notes\n" +
+          "          node --test tests/pull-verify.test.mjs\n",
+      ],
+      [
+        "a step run by a non-POSIX shell",
+        "      - shell: python {0}\n" +
+          "        run: node --test tests/pull-verify.test.mjs\n",
+      ],
+      [
+        "a job whose default shell is not POSIX",
+        "      - run: node --test tests/pull-verify.test.mjs\n" +
+          "  other:\n    defaults:\n      run:\n        shell: bash\n" +
+          "    steps:\n      - run: echo\n",
+        "  verify:\n    defaults:\n      run:\n        shell: pwsh\n",
+      ],
+    ].map(([kind, steps, job = "  verify:\n"]) => [
+      `executor invocation only in ${kind}`,
+      mutate(pr, (e) => {
+        e.invocations[".github/workflows/nightly-install.yml"] =
+          `jobs:\n${job}    steps:\n` +
+          "      - run: node --test tests/installer-nightly-grafana.test.mjs\n" +
+          steps;
+      }),
+      "fail",
+      /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
+    ]),
     [
       "runner invocation only in non-executable child-process positions",
       mutate(pr, (e) => {
@@ -1472,6 +1525,26 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       [
         "execFileSync shadowed by a typed function parameter",
         `function run(execFileSync: typeof spawnSync) {\n  execFileSync(process.execPath, ["--test", "${first}"]);\n}\n`,
+      ],
+      [
+        "execFileSync shadowed by a typed const",
+        `const execFileSync: any = () => {};\nexecFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "execFileSync shadowed after a regex that follows return",
+        "function check(text) {\n" +
+          "  return /\"/.test('\"/*');\n" +
+          "}\n" +
+          "const execFileSync = (...args) => args;\n" +
+          "const star = /a*/;\n" +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "execFileSync shadowed after a template with a nested backtick string",
+        'const x = `${"`"}` // "`\n' +
+          "const execFileSync = (...args) => args;\n" +
+          'const tick = "`";\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
       ],
       [
         "a fork with execArgv options",

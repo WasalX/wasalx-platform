@@ -119,18 +119,132 @@ def selector_lanes(policy):
 
 JS_SOURCE = re.compile(r"\.[cm]?[jt]sx?\Z")
 JS_SPECIAL = re.compile(r"[/'\"`]")
+JS_SPECIAL_OR_BRACE = re.compile(r"[/'\"`{}]")
 REGEX_BEFORE = set("(,=:[!&|?{};+-*%<>~^")
+# Keywords after which a `/` opens a regular expression, not a division.
+REGEX_KEYWORDS = frozenset(
+    {
+        "return",
+        "throw",
+        "case",
+        "delete",
+        "void",
+        "typeof",
+        "in",
+        "instanceof",
+        "new",
+        "of",
+        "yield",
+        "await",
+        "else",
+        "do",
+    }
+)
 # One literal from its opening character: an escape skips the next character,
 # a newline ends an unterminated string or regex, and `/` inside a regex
-# character class does not close it.
+# character class does not close it. Templates are parsed by template_end.
 JS_LITERALS = {
     "'": re.compile(r"'(?:[^'\\\n]+|\\[\s\S]|\\\Z)*'?"),
     '"': re.compile(r'"(?:[^"\\\n]+|\\[\s\S]|\\\Z)*"?'),
-    "`": re.compile(r"`(?:[^`\\]+|\\[\s\S]|\\\Z)*`?"),
     "/": re.compile(
         r"/(?:[^/\\\n\[]+|\\[\s\S]|\\\Z|\[(?:[^\]\\\n]+|\\[\s\S]|\\\Z)*\]?)*/?"
     ),
 }
+
+
+def js_name_char(char):
+    return char.isalnum() or char in "_$"
+
+
+def last_token(plain, previous):
+    """The last token of plain code, given the token before it.
+
+    A trailing name is returned whole, so a keyword such as `return` is told
+    from other names; a member name after `.` reads as an ordinary name.
+    """
+    end = len(plain)
+    while end and plain[end - 1].isspace():
+        end -= 1
+    if not end:
+        return previous
+    start = end
+    while start and js_name_char(plain[start - 1]):
+        start -= 1
+    if start == end:
+        return plain[end - 1]
+    dot = start
+    while dot and plain[dot - 1].isspace():
+        dot -= 1
+    if (plain[dot - 1] == "." if dot else previous == "."):
+        return "x"
+    return plain[start:end]
+
+
+def regex_starts(previous):
+    """Whether a `/` after the token `previous` opens a regular expression."""
+    return not previous or previous in REGEX_BEFORE or previous in REGEX_KEYWORDS
+
+
+def template_end(source, i):
+    """The end of the template literal opening at source[i], nesting included.
+
+    A stack holds each open template (None) and each open `${...}`
+    substitution (its brace depth). A substitution is code with its own
+    strings, comments, regexes and nested templates, so a backtick inside a
+    substituted string never closes the template. An unterminated template
+    runs to the end of the source.
+    """
+    n, i, stack, previous = len(source), i + 1, [None], ""
+    while i < n:
+        if stack[-1] is None:
+            char = source[i]
+            if char == "\\":
+                i += 2
+            elif char == "`":
+                i += 1
+                stack.pop()
+                if not stack:
+                    return i
+                previous = "`"
+            elif source.startswith("${", i):
+                stack.append(0)
+                previous = "{"
+                i += 2
+            else:
+                i += 1
+            continue
+        hit = JS_SPECIAL_OR_BRACE.search(source, i)
+        if hit is None:
+            return n
+        at = hit.start()
+        previous = last_token(source[i:at], previous)
+        i, char = at, source[at]
+        if source.startswith("//", i):
+            end = source.find("\n", i)
+            i = n if end < 0 else end
+            continue
+        if source.startswith("/*", i):
+            end = source.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            continue
+        if char in "'\"" or (char == "/" and regex_starts(previous)):
+            i = JS_LITERALS[char].match(source, i).end()
+        elif char == "`":
+            stack.append(None)
+            i += 1
+        elif char == "{":
+            stack[-1] += 1
+            i += 1
+        elif char == "}":
+            if stack[-1]:
+                stack[-1] -= 1
+            else:
+                stack.pop()  # back in the template text
+            i += 1
+        else:
+            i += 1  # a division
+        previous = char
+    return n
 
 
 @functools.lru_cache(maxsize=64)
@@ -151,9 +265,7 @@ def scan_js(source):
             plain = source[i:at]
             out.append(plain)
             size += len(plain)
-            stripped = plain.rstrip()
-            if stripped:
-                previous = stripped[-1]
+            previous = last_token(plain, previous)
         i = at
         char = source[i]
         if source.startswith("//", i):
@@ -166,14 +278,17 @@ def scan_js(source):
             out.append(" ")
             size += 1
             continue
-        if char == "/" and previous and previous not in REGEX_BEFORE:
+        if char == "/" and not regex_starts(previous):
             # Division, not a regular expression literal.
             out.append(char)
             size += 1
             previous = char
             i += 1
             continue
-        j = JS_LITERALS[char].match(source, i).end()
+        if char == "`":
+            j = template_end(source, i)
+        else:
+            j = JS_LITERALS[char].match(source, i).end()
         out.append(source[i:j])
         spans.append((size, size + j - i))
         size += j - i
@@ -259,6 +374,8 @@ NODE_INLINE_OPTIONS = {
 }
 NODE_INLINE_FLAGS = {"e", "p", "c", "v", "h"}
 # A heredoc operator (not a <<< here-string) and its optionally quoted delimiter.
+# An odd run of trailing backslashes: the line continues on the next one.
+CONTINUED = re.compile(r"(?<!\\)(?:\\\\)*\\\Z")
 HEREDOC = re.compile(
     r"(?<!<)<<(?!<)(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([^\s;&|()<>'\"]+))"
 )
@@ -299,26 +416,33 @@ JS_DECLARES = re.compile(
 def yaml_scalar(value, body):
     """Decode a scalar value and its continuation lines; None for an alias."""
     if value[:1] in ("|", ">"):
+        if re.search(r"[1-9]", value):
+            # An explicit indentation indicator sets the indent the common
+            # indent below would misread, so the block runs nothing here.
+            return ""
         # Strip only the block's common indent; relative indentation is kept,
         # so an indented line never reads as an unindented heredoc delimiter.
         widths = [len(line) - len(line.lstrip(" ")) for line in body if line.strip()]
         base = min(widths, default=0)
         content = [line[base:] if line.strip() else "" for line in body]
         if value[:1] == ">":
-            # Folded: adjacent unindented lines join with a space; a blank or
-            # more-indented line keeps its newline.
-            folded = content[:1]
-            for previous, line in zip(content, content[1:]):
-                if (
-                    previous
-                    and line
-                    and not previous[0].isspace()
-                    and not line[0].isspace()
-                ):
-                    folded[-1] += " " + line
+            # Folded: adjacent unindented lines join with a space, and k blank
+            # lines between them leave k newlines (k - 1 blank lines). A line
+            # break next to a more-indented line is kept.
+            folded, previous, blanks = "", None, 0
+            for line in content:
+                if not line:
+                    blanks += 1
+                    continue
+                if previous is None:
+                    folded += "\n" * blanks
+                elif previous[0].isspace() or line[0].isspace():
+                    folded += "\n" * (blanks + 1)
                 else:
-                    folded.append(line)
-            return "\n".join(folded)
+                    folded += "\n" * blanks if blanks else " "
+                folded += line
+                previous, blanks = line, 0
+            return folded + "\n" * blanks
         return "\n".join(content)
     text = " ".join([value] + [line.strip() for line in body]).strip()
     if len(text) > 1 and text[0] == "'" and text[-1] == "'":
@@ -335,10 +459,12 @@ def workflow_steps(source):
     Only these `run:` fields run; a `run` key under env, with, defaults or any
     other mapping is data. Scalar aliases resolve to the anchored value; an
     aliased or merged step is read where it is defined, so one defined outside
-    a job's steps runs nothing here (fail closed).
+    a job's steps runs nothing here (fail closed). A step without its own
+    `shell` takes its job's, then the workflow's `defaults.run.shell`; a shell
+    alias that does not resolve reads as an unknown shell.
     """
     lines = source.split("\n")
-    stack, steps, anchors = [], [], {}
+    stack, steps, anchors, shells = [], [], {}, {}
     i = 0
     while i < len(lines):
         text = lines[i].rstrip()
@@ -394,6 +520,17 @@ def workflow_steps(source):
                 scalar = yaml_scalar(value, body)
                 if anchor:
                     anchors[anchor.group(0).strip()[1:]] = scalar
+            if key == "shell" and not isinstance(scalar, str):
+                scalar = ""
+            path = [entry[1] for entry in stack]
+            if key == "shell" and stack and stack[0][0] == 0:
+                if path == ["defaults", "run"]:
+                    shells[None] = scalar
+                elif len(path) == 4 and path[0] == "jobs" and path[2:] == [
+                    "defaults",
+                    "run",
+                ]:
+                    shells[path[1]] = scalar
             parent = stack[-1] if stack else None
             if (
                 parent
@@ -406,20 +543,42 @@ def workflow_steps(source):
             ):
                 parent[2][key] = scalar
         stack.append((indent, key, None))
+    for job, fields in steps:
+        if "shell" not in fields and (job in shells or None in shells):
+            fields["shell"] = shells.get(job, shells.get(None))
     return tuple((job, dict(fields)) for job, fields in steps)
 
 
-def without_heredocs(code):
-    """Drop each heredoc body: it is data for a command, never a command.
+def posix_step(fields):
+    """Whether a step's `run:` is shell code: no shell set, bash or sh."""
+    shell = fields.get("shell")
+    return shell is None or shell.strip() in ("bash", "sh")
 
-    An unterminated heredoc drops the rest of the script (fail closed).
+
+def without_heredocs(script):
+    """Join continued lines, drop # comments and drop each heredoc body.
+
+    A heredoc body is data for a command, never a command. Its delimiter is
+    matched against the raw body lines, before any comment stripping or
+    backslash-newline joining, so a `#` line or a continued line in the body
+    never ends it early. Comments are dropped and continuations joined only on
+    command lines. A continued line that also opens a heredoc, or an
+    unterminated heredoc, runs nothing more here (fail closed): None for the
+    former, and the rest of the script dropped for the latter.
     """
-    kept, pending = [], []
-    for line in code.split("\n"):
+    kept, pending, line = [], [], ""
+    for raw in script.split("\n"):
         if pending:
             strip_tabs, delimiter = pending[0]
-            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+            if (raw.lstrip("\t") if strip_tabs else raw) == delimiter:
                 pending.pop(0)
+            continue
+        line = strip_hash_comments(line + raw)
+        continued = CONTINUED.search(line)
+        if continued and HEREDOC.search(line):
+            return None
+        if continued:
+            line = line[:-1]  # a backslash-newline joins the next line
             continue
         kept.append(line)
         pending = [
@@ -429,6 +588,8 @@ def without_heredocs(code):
             )
             for match in HEREDOC.finditer(line)
         ]
+        line = ""
+    kept.append(line)
     return "\n".join(kept)
 
 
@@ -458,7 +619,9 @@ def shell_commands(script):
     A quoted word spans lines, so a multiline `node -e` string or other quoted
     text is one word, and heredoc bodies are dropped before splitting.
     """
-    code = without_heredocs(strip_hash_comments(re.sub(r"\\\n", " ", script)))
+    code = without_heredocs(script)
+    if code is None:
+        return
     lexer = shlex.shlex(command_lines(code), posix=True, punctuation_chars=";&|()")
     lexer.whitespace_split = True
     lexer.commenters = ""
@@ -624,17 +787,25 @@ def shadowed(masked, local, use, bound):
     declaration, an assignment, a method or function of the same name, or a
     reference passed on) withdraws credit for the whole file (fail closed).
     Only `use` (a call or member access), a property key and a member of
-    another object leave the import in force; a typed `name:` inside
-    parentheses is a parameter, so it shadows.
+    another object leave the import in force. A declaration keyword shadows
+    even with a type (`const name: T`), and `name:` is a property key only
+    right after `{` or `,` inside braces; elsewhere (a typed parameter, a
+    label, a ternary branch) it shadows.
     """
     for hit in re.finditer(r"(?<![\w$.])" + re.escape(local) + r"(?![\w$])", masked):
         if any(start <= hit.start() < end for start, end in bound):
             continue
-        follow = JS_FOLLOW.match(masked, hit.end()).group(1)
-        if follow == ":" and enclosing(masked, hit.start()) != "(":
-            continue  # a property key; `name:` in a parameter list is a binding
         before = masked[max(0, hit.start() - 64) : hit.start()]
-        if follow != use or JS_DECLARES.search(before):
+        if JS_DECLARES.search(before):
+            return True
+        follow = JS_FOLLOW.match(masked, hit.end()).group(1)
+        if (
+            follow == ":"
+            and enclosing(masked, hit.start()) == "{"
+            and before.rstrip()[-1:] in ("{", ",")
+        ):
+            continue  # a property key
+        if follow != use:
             return True
         if use == "(":
             close = matching(masked, JS_FOLLOW.match(masked, hit.end()).end() - 1)
@@ -743,7 +914,7 @@ def workflow_invoked(source):
     """Every file a Node command in a job step's `run:` script executes."""
     found = set()
     for _, fields in workflow_steps(source):
-        if isinstance(fields.get("run"), str):
+        if isinstance(fields.get("run"), str) and posix_step(fields):
             found |= shell_invoked(fields["run"])
     return frozenset(found)
 
@@ -756,7 +927,11 @@ def selection_invoked(source):
         for job, fields in workflow_steps(source)
         if job == SELECTION_JOB and fields.get("id") == SELECTION_STEP
     ]
-    if len(steps) != 1 or not isinstance(steps[0].get("run"), str):
+    if (
+        len(steps) != 1
+        or not isinstance(steps[0].get("run"), str)
+        or not posix_step(steps[0])
+    ):
         return frozenset()
     return shell_invoked(steps[0]["run"])
 

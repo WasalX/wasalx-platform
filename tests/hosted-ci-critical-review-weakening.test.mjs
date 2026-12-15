@@ -512,6 +512,13 @@ test("critical review detects test weakening, skip guards, and deletions", async
         ["});"],
       ],
       [
+        "a retry-like count changed inside a continued string after a return regex",
+        ["  retries: 3, \\"],
+        ["  retries: 2, \\"],
+        ["function grep() {", '  return /"/ + "\\'],
+        ['";', "}"],
+      ],
+      [
         "a retry-like count changed inside a multiline block comment",
         ["  retries: 3,"],
         ["  retries: 1,"],
