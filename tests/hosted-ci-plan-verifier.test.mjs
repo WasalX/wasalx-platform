@@ -2503,6 +2503,226 @@ esac
   assert.equal(tier3.stdout.trim().split("\n").at(-1), `ran ${head} false`);
 });
 
+// ------------------------------------------- rerun attempt job listings
+
+test("gate jobs carry forward earlier-attempt legs on a failed-jobs rerun and fail closed", async (t) => {
+  const { pr, tier3 } = await planEvidence();
+  const runId = pr.run.id;
+  const dir = mkdtempSync(join(tmpdir(), "plan-attempts-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  // Fake gh: serves each API path from a file named after it, or fails.
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/usr/bin/env bash
+file="$FAKE_DIR/$(printf '%s' "\${@: -1}" | tr '/?&=' '____').json"
+[ -f "$file" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+cat "$file"
+`,
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  const repo = pr.repository;
+  const served = (root, attempt, page) =>
+    join(
+      root,
+      `repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100&page=${page}`.replace(
+        /[/?&=]/gu,
+        "_",
+      ) + ".json",
+    );
+  // Each attempt's listing, split over two pages to cover pagination.
+  const gather = (attempt, listings) => {
+    const root = mkdtempSync(join(dir, "api-"));
+    for (const [number, jobs] of Object.entries(listings)) {
+      const half = Math.ceil(jobs.length / 2);
+      for (const [page, slice] of [
+        jobs.slice(0, half),
+        jobs.slice(half),
+      ].entries())
+        writeFileSync(
+          served(root, number, page + 1),
+          JSON.stringify({ total_count: jobs.length, jobs: slice }),
+        );
+    }
+    const result = spawnSync(
+      "python3",
+      [
+        "-I",
+        "-B",
+        "-c",
+        "import json, sys; sys.path.insert(0, sys.argv[1]); import verify; " +
+          "print(json.dumps(verify.attempt_jobs(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))))",
+        join(repository, ".github/ci-evidence"),
+        repo,
+        String(runId),
+        String(attempt),
+      ],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env: { PATH: `${bin}:${process.env.PATH}`, FAKE_DIR: root },
+        timeout: 20_000,
+      },
+    );
+    if (result.status !== 0) return null;
+    return JSON.parse(result.stdout).filter((job) => job.name !== "ci-gate");
+  };
+  const legs = pr.jobs.filter((job) => job.conclusion === "success");
+  assert(legs.length >= 7, "fixture has at least seven run legs");
+  const [first, second, third] = legs;
+  const at = (job, attempt, change = {}) => ({
+    ...job,
+    run_attempt: attempt,
+    ...change,
+  });
+  const gate = (attempt) => ({
+    ...at(pr.jobs[0], attempt),
+    name: "ci-gate",
+    conclusion: attempt === 1 ? "failure" : null,
+  });
+  const attempt1 = [...pr.jobs.map((job) => at(job, 1)), gate(1)];
+  // GitHub has copied every job except `missing` into a later attempt yet.
+  const copied = (attempt, missing, change = () => ({})) => [
+    ...pr.jobs
+      .filter((job) => !missing.includes(job.name))
+      .map((job) => at(job, attempt, change(job))),
+    gate(attempt),
+  ];
+  const evidence = (attempt, jobs) => ({
+    ...pr,
+    run: { ...pr.run, attempt },
+    apiRun: { ...pr.apiRun, run_attempt: attempt },
+    jobs,
+  });
+  const escape = (value) => value.replace(/[\\^$.*+?()[\]{}|/]/gu, "\\$&");
+  const names = (count) => legs.slice(0, count).map((job) => job.name);
+  const cases = [
+    [
+      // The old latest-attempt read saw only this listing.
+      "attempt 2 judged on its own partial listing (the live failure)",
+      2,
+      { 2: copied(2, names(3)) },
+      "fail",
+      new RegExp(`missing leg ${escape(first.name)}`, "u"),
+      true,
+    ],
+    [
+      "attempt 2 carries three uncopied legs from attempt 1",
+      2,
+      { 1: attempt1, 2: copied(2, names(3)) },
+      "pass",
+    ],
+    [
+      "attempt 3 carries seven uncopied legs from attempts 1 and 2",
+      3,
+      {
+        1: attempt1,
+        2: copied(2, []),
+        3: copied(3, names(7)),
+      },
+      "pass",
+    ],
+    [
+      "attempt 3 falls back past an attempt 2 that also lacks the legs",
+      3,
+      { 1: attempt1, 2: copied(2, names(2)), 3: copied(3, names(2)) },
+      "pass",
+    ],
+    [
+      "leg rerun on attempt 2 fails although attempt 1 passed",
+      2,
+      {
+        1: attempt1,
+        2: copied(2, [], (job) =>
+          job.name === first.name ? { conclusion: "failure" } : {},
+        ),
+      },
+      "fail",
+      new RegExp(`leg ${escape(first.name)} concluded failure`, "u"),
+    ],
+    [
+      "leg still running on attempt 2 is not shadowed by attempt 1",
+      2,
+      {
+        1: attempt1,
+        2: copied(2, [], (job) =>
+          job.name === first.name ? { conclusion: null } : {},
+        ),
+      },
+      "fail",
+      new RegExp(`leg ${escape(first.name)} concluded None`, "u"),
+    ],
+    [
+      "leg failed on attempt 1 and absent from attempt 2",
+      2,
+      {
+        1: attempt1.map((job) =>
+          job.name === first.name ? { ...job, conclusion: "failure" } : job,
+        ),
+        2: copied(2, [first.name]),
+      },
+      "fail",
+      new RegExp(
+        `job ${escape(first.name)} is stale evidence from attempt 1`,
+        "u",
+      ),
+    ],
+    [
+      "carried leg with another head SHA",
+      2,
+      {
+        1: attempt1.map((job) =>
+          job.name === second.name ? { ...job, head_sha: "f".repeat(40) } : job,
+        ),
+        2: copied(2, [second.name]),
+      },
+      "fail",
+      new RegExp(`job ${escape(second.name)} belongs to another run`, "u"),
+    ],
+    [
+      "carried leg from another run",
+      2,
+      {
+        1: attempt1.map((job) =>
+          job.name === third.name ? { ...job, run_id: runId + 1 } : job,
+        ),
+        2: copied(2, [third.name]),
+      },
+      "fail",
+      new RegExp(`job ${escape(third.name)} belongs to another run`, "u"),
+    ],
+  ];
+  const gathered = cases.map(([name, attempt, listings, , , own]) => {
+    const jobs = own
+      ? listings[attempt].filter((job) => job.name !== "ci-gate")
+      : gather(attempt, listings);
+    assert(jobs, `${name}: listings are readable`);
+    return evidence(attempt, jobs);
+  });
+  // An earlier listing that cannot be read stops the gate instead of passing.
+  assert.equal(gather(2, { 2: copied(2, names(3)) }), null);
+  // A carried leg keeps its own earlier attempt; a rerun leg keeps this one.
+  const carried = gathered[1].jobs.find((job) => job.name === first.name);
+  assert.equal(carried.run_attempt, 1);
+  const rerun = gathered[4].jobs.filter((job) => job.name === first.name);
+  assert.deepEqual(
+    rerun.map((job) => [job.run_attempt, job.conclusion]),
+    [[2, "failure"]],
+  );
+  const reports = verifyPlans(gathered, { pr, tier3 });
+  for (const [index, [name, , , status, error]] of cases.entries()) {
+    const report = reports[index];
+    assert.equal(report.status, status, `${name}: ${JSON.stringify(report)}`);
+    if (status === "pass") assert.deepEqual(report.errors, [], name);
+    if (error)
+      assert(
+        report.errors.some((line) => error.test(line)),
+        `${name}: ${JSON.stringify(report.errors)}`,
+      );
+  }
+});
+
 // ------------------------------------------- workflow-to-verifier handoff
 
 test("changes hands a full-SHA base record to the verifier on a partial PR selection", async (t) => {

@@ -2584,6 +2584,44 @@ def file_at(repo, blobs, path, ref, parse=False):
     return json.loads(text) if parse else text
 
 
+def attempt_listing(repo, run_id, attempt):
+    """Every job GitHub lists for one attempt of a run, across all pages."""
+    jobs, page = [], 1
+    while True:
+        listing = github(
+            f"repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs"
+            f"?per_page=100&page={page}"
+        )
+        jobs += listing["jobs"]
+        if len(jobs) >= listing["total_count"] or not listing["jobs"]:
+            return jobs
+        page += 1
+
+
+def attempt_jobs(repo, run_id, attempt):
+    """The jobs of this attempt, with carried-forward jobs GitHub has not copied yet.
+
+    On a rerun of failed jobs GitHub starts the gate while it is still copying
+    the earlier attempts' green jobs into this attempt's listing. Each job name
+    takes its records from the highest attempt listing that holds it, so a job
+    that ran (or is still running) in this attempt is never shadowed by an
+    older record. Older records keep their own run, commit, attempt and
+    conclusion, and check_provenance rejects any that is not an inherited green
+    job of this run.
+    """
+    jobs = attempt_listing(repo, run_id, attempt)
+    seen = {job["name"] for job in jobs}
+    for earlier in range(attempt - 1, 0, -1):
+        carried = [
+            job
+            for job in attempt_listing(repo, run_id, earlier)
+            if job["name"] not in seen
+        ]
+        seen |= {job["name"] for job in carried}
+        jobs += carried
+    return jobs
+
+
 def gather():
     env = os.environ
     repo = env["GITHUB_REPOSITORY"]
@@ -2602,16 +2640,7 @@ def gather():
             "base": pull["base"]["sha"],
         }
     api_run = github(f"repos/{repo}/actions/runs/{run_id}")
-    jobs, page = [], 1
-    while True:
-        listing = github(
-            f"repos/{repo}/actions/runs/{run_id}/jobs?filter=latest&per_page=100&page={page}"
-        )
-        jobs += listing["jobs"]
-        if len(jobs) >= listing["total_count"] or not listing["jobs"]:
-            break
-        page += 1
-    listed = jobs
+    listed = attempt_jobs(repo, run_id, attempt)
     commit = github(f"repos/{repo}/git/commits/{tested}")
     tested_blobs = tree_blobs(repo, tested)
     base_ref = pr["base"] if pr else None
