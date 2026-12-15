@@ -70,8 +70,9 @@ JS_QUOTED = {
     "/": re.compile(r"/(?:[^/\\\n\[]+|\\[\s\S]|\[(?:[^\]\\\n]+|\\[\s\S])*\]?)*/?"),
 }
 # Tokens after which a `/` opens a regular expression: operators, a division
-# `/` and a spread `...`. A regex literal itself reads as JS_REGEX_END.
-JS_REGEX_BEFORE = set("(,=:[!&|?{;+-*%<>~^/") | {"..."}
+# `/` and a spread `...`. A regex literal itself reads as JS_REGEX_END. `!` is
+# not one: after a TypeScript non-null assertion (`x!`) a `/` divides.
+JS_REGEX_BEFORE = set("(,=:[&|?{;+-*%<>~^/") | {"..."}
 JS_REGEX_END = "/regex"
 # Keywords after which a `/` opens a regular expression, not a division.
 JS_REGEX_KEYWORDS = frozenset(
@@ -85,9 +86,6 @@ JS_REGEX_KEYWORDS = frozenset(
         "in",
         "instanceof",
         "new",
-        "of",
-        "yield",
-        "await",
         "else",
         "do",
         "default",
@@ -100,9 +98,14 @@ JS_REGEX_KEYWORDS = frozenset(
 # right after the header's `)` opens a regular expression.
 JS_HEADER_KEYWORDS = frozenset({"if", "while", "for", "with"})
 JS_HEADER_CLOSE = ")header"
-# After `}` (a block or an object literal) and after `++` or `--`, a `/` may be
-# a division or a regex, so nothing from it on reads as code (fail closed).
-JS_AMBIGUOUS_BEFORE = frozenset({"}", "++", "--"})
+# After `}` (a block or an object literal), `++`, `--`, `!` (logical not or a
+# TypeScript non-null assertion) and the contextual keywords `of`, `await` and
+# `yield` (also plain names), a `/` may be a division or a regex, so nothing
+# from it on reads as code (fail closed).
+JS_AMBIGUOUS_BEFORE = frozenset({"}", "++", "--", "!", "of", "await", "yield"})
+# Line terminators other than `\n` (a lone `\r`, U+2028, U+2029) end a `//`
+# comment or a string where js_code does not; callers read `\r\n` as `\n`.
+JS_ODD_BREAKS = re.compile("\r|\u2028|\u2029")
 # A backslash-newline continues a string onto the next line.
 CONTINUED_LINE = re.compile(r"\\\r?\n")
 PACKAGE_MANIFEST = "package.json"
@@ -784,10 +787,15 @@ def js_code(source):
     if, while, for or with header lets a `/` open a regex; after `}`, `++` or
     `--`, or after a line break following a token a `/` would divide (automatic
     semicolon insertion), a `/` may be a division or a regex, so nothing from
-    it on is code.
+    it on is code. Source with a line terminator other than `\n` returns None
+    (fail closed); callers read `\r\n` as `\n` first.
     """
+    if JS_ODD_BREAKS.search(source):
+        return None
     code, n = bytearray(len(source)), len(source)
     templates, previous, parens, i = [], "", [], 0
+    # The token before the name in `previous`, so `for await (` opens a header.
+    before_word = ""
     # Whether a line break came after the token in `previous`.
     newline = False
     # Where the name in `previous` ends, and whether a `.` came before it (a
@@ -856,10 +864,17 @@ def js_code(source):
                 if word_end == i:
                     previous += char
                 else:
+                    before_word = previous
                     dotted, previous = previous == ".", char
                 word_end = i + 1
             elif char == "(":
-                parens.append(previous in JS_HEADER_KEYWORDS and not dotted)
+                parens.append(
+                    not dotted
+                    and (
+                        previous in JS_HEADER_KEYWORDS
+                        or (previous == "await" and before_word == "for")
+                    )
+                )
                 previous = char
             elif char == ")":
                 header = parens.pop() if parens else False
@@ -905,7 +920,13 @@ def retries_in_code(repo, file, hunks):
     if reconstructed is None:
         return False
     for text, rows in zip(reconstructed, changed_rows(hunks)):
-        code, lines, offsets, at = js_code(text), text.split("\n"), [], 0
+        # `\r\n` reads as `\n` (a `\\\r\n` continues a string like `\\\n`);
+        # any other line terminator leaves no code (fail closed).
+        text = text.replace("\r\n", "\n")
+        code = js_code(text)
+        if code is None:
+            return False
+        lines, offsets, at = text.split("\n"), [], 0
         for line in lines:
             offsets.append(at)
             at += len(line) + 1

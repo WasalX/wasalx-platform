@@ -1411,6 +1411,30 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
         `a node ${args.split(/[ =]/u).find((word) => word !== "--test")} option`,
         `node ${args}`,
       ]),
+      [
+        "a command substitution whose quote hides a comment",
+        `echo "$(echo '"')"\n          # '; node --test tests/pull-verify.test.mjs`,
+      ],
+      [
+        "a parameter expansion whose quote hides a comment",
+        `echo "\${x:-"'"}"\n          # '; node --test tests/pull-verify.test.mjs`,
+      ],
+      [
+        "a backtick substitution whose quote hides a comment",
+        "echo \"`echo '\"'`\"\n          # '; node --test tests/pull-verify.test.mjs",
+      ],
+      ...[
+        "NODE_OPTIONS=--test-only node",
+        "env NODE_OPTIONS=--test-only node",
+        "PATH=/tmp/fake node",
+        "env -u FOO node",
+        "env -S node",
+        "export NODE_OPTIONS=--test-only\n          node",
+        'echo "NODE_OPTIONS=--test-only" >> "$GITHUB_ENV"\n          node',
+      ].map((prefix) => [
+        `a node command after ${prefix.split("\n")[0].replace(/ node$/u, "")}`,
+        `${prefix} --test tests/pull-verify.test.mjs`,
+      ]),
     ].map(([kind, line]) => [
       `executor invocation only in ${kind}`,
       mutate(pr, (e) => {
@@ -1422,6 +1446,20 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       "fail",
       /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
     ]),
+    [
+      "executor run beside nested substitutions, PATH=$PATH and a commented uses",
+      mutate(pr, (e) => {
+        e.invocations[".github/workflows/nightly-install.yml"] =
+          "jobs:\n  verify:\n    steps:\n" +
+          "      - uses: actions/checkout@v1 # pinned\n" +
+          "      - run: |\n" +
+          `          ids="$(node -p "require('./x.json').ids.join('\\n')")"\n` +
+          '          sha="${SHA:-$(git rev-parse HEAD)}"\n' +
+          '          env -i PATH="$PATH" node --test tests/installer-nightly-grafana.test.mjs \\\n' +
+          "            tests/pull-verify.test.mjs # done\n";
+      }),
+      "pass",
+    ],
     [
       "executor run after a heredoc and a multiline quoted string",
       mutate(pr, (e) => {
@@ -1556,6 +1594,47 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
           "          node --test tests/pull-verify.test.mjs\n" +
           '          "\n' +
           '          echo " # "\n',
+      ],
+      [
+        "a plain scalar whose comment holds a quote",
+        "      - run: echo ' # '; node --test tests/pull-verify.test.mjs\n",
+      ],
+      [
+        "a step that merges a non-POSIX shell",
+        "      - <<: *py\n        run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n",
+        "x-py: &py\n  shell: python {0}\n",
+      ],
+      [
+        "a workflow default run given as a next-line flow mapping",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n",
+        "defaults:\n  run:\n    { shell: python }\n",
+      ],
+      [
+        "a job default run given as a next-line flow mapping",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n    defaults:\n      run:\n        { shell: python }\n",
+      ],
+      ...[
+        ["an escaped shell key", '"\\u0073hell": python'],
+        ["an explicit shell key", "? shell\n        : python"],
+        ["a tagged shell key", "!!str shell: python"],
+        ["a NODE_OPTIONS env", "env:\n          NODE_OPTIONS: --test-only"],
+      ].map(([kind, line]) => [
+        `a step with ${kind}`,
+        `      - run: node --test tests/pull-verify.test.mjs\n        ${line}\n`,
+      ]),
+      [
+        "a job whose env alias sets NODE_OPTIONS",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n    env: *runtime\n",
+        "x-env: &runtime\n  NODE_OPTIONS: --test-only\n",
+      ],
+      [
+        "a job that writes NODE_OPTIONS to GITHUB_ENV",
+        '      - run: echo "NODE_OPTIONS=--test-only" >> "$GITHUB_ENV"\n' +
+          "      - run: node --test tests/pull-verify.test.mjs\n",
       ],
     ].map(([kind, steps, job = "  verify:\n", head = ""]) => [
       `executor invocation only in ${kind}`,
@@ -1723,6 +1802,82 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       [
         "nothing but a node -c --test argv",
         `execFileSync(process.execPath, ["-c", "--test", "${first}"]);\n`,
+      ],
+      ...[
+        ["a TypeScript non-null division", "const y = x! / "],
+        ["a division by a name called of", "const of = 4;\nconst y = of / "],
+      ].map(([kind, lead]) => [
+        `execFileSync shadowed after ${kind}`,
+        `${lead}"/" ; const execFileSync = (...args) => args; // "\n` +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ]),
+      [
+        "execFileSync shadowed after a regex that follows a for await header",
+        'for await (const x of xs) /"/; const execFileSync = (...args) => args; // "\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "execFileSync shadowed after a CRLF string continuation",
+        'const s = "a\\\r\n"; const execFileSync = (...args) => args; // "\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      ...[
+        ["U+2028", " "],
+        ["U+2029", " "],
+        ["lone carriage return", "\r"],
+      ].map(([kind, end]) => [
+        `execFileSync shadowed after a line comment ended by a ${kind}`,
+        `// c${end}const execFileSync = (...args) => args;\n` +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ]),
+      [
+        "a shadowed process",
+        'const process = { execPath: "/bin/true", env: {} };\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "a reassigned process.execPath",
+        'process.execPath = "/bin/true";\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "process.execPath after a working directory change",
+        'process.chdir("/tmp");\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "process.execPath after a NODE_OPTIONS write",
+        'process.env.NODE_OPTIONS = "--test-only";\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "a grammar-rejected require binding of the same name",
+        'const { nonexistent: execFileSync = Boolean } = require("node:child_process");\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "a local bound twice by require",
+        'var { fork: spawnNode } = require("node:child_process");\n' +
+          `spawnNode(process.execPath, ["--test", "${first}"]);\n` +
+          'var { execFileSync: spawnNode } = require("node:child_process");\n',
+      ],
+      [
+        "an execFileSync shell option",
+        `execFileSync("node", ["--test", "${first}"], { shell: "/bin/true" });\n`,
+      ],
+      [
+        "a spawnSync env option",
+        'import { spawnSync } from "node:child_process";\n' +
+          `spawnSync(process.execPath, ["--test", "${first}"], ` +
+          '{ env: { ...process.env, NODE_OPTIONS: "--test-only" } });\n',
+      ],
+      [
+        "an options object with a spread",
+        `execFileSync(process.execPath, ["--test", "${first}"], { ...opts });\n`,
+      ],
+      [
+        "a fourth argument",
+        `execFileSync(process.execPath, ["--test", "${first}"], { stdio: "inherit" }, x);\n`,
       ],
     ].map(([kind, code]) => [
       `runner invocation only through ${kind}`,

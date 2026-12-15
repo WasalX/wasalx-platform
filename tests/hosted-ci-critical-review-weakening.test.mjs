@@ -537,6 +537,12 @@ test("critical review detects test weakening, skip guards, and deletions", async
           "a regex after a line break that ends a statement",
           ['import { execFileSync } from "node:child_process"', '/"/; /*'],
         ],
+        ["a TypeScript non-null division", "const y = x! / 2 /* /"],
+        ["a division by a name called of", ["const of = 4;", "of / 2 /* /"]],
+        ["a regex after a for await header", 'for await (const x of xs) /"/; /*'],
+        ["a line comment ended by U+2028", "// c\u2028/*"],
+        ["a line comment ended by U+2029", "// c\u2029/*"],
+        ["a line comment ended by a lone carriage return", "// c\r/*"],
       ].map(([kind, lead]) => [
         `a retry-like count changed on the line after ${kind}`,
         ["  retries: 3,"],
@@ -544,6 +550,13 @@ test("critical review detects test weakening, skip guards, and deletions", async
         [lead].flat(),
         ["*/"],
       ]),
+      [
+        "a retry-like count changed inside a CRLF-continued string",
+        ["  retries: 3, \\\r"],
+        ["  retries: 2, \\\r"],
+        ['const grep = "a\\\r'],
+        ['";'],
+      ],
       [
         "a retry-like count changed inside a multiline block comment",
         ["  retries: 3,"],

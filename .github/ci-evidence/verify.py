@@ -121,8 +121,9 @@ JS_SOURCE = re.compile(r"\.[cm]?[jt]sx?\Z")
 JS_SPECIAL = re.compile(r"[/'\"`]")
 JS_SPECIAL_OR_BRACE = re.compile(r"[/'\"`{}]")
 # Tokens after which a `/` opens a regular expression: operators, a division
-# `/` and a spread `...`. A regex literal itself reads as REGEX_END.
-REGEX_BEFORE = set("(,=:[!&|?{;+-*%<>~^/") | {"..."}
+# `/` and a spread `...`. A regex literal itself reads as REGEX_END. `!` is
+# not one: after a TypeScript non-null assertion (`x!`) a `/` divides.
+REGEX_BEFORE = set("(,=:[&|?{;+-*%<>~^/") | {"..."}
 REGEX_END = "/regex"
 # Keywords after which a `/` opens a regular expression, not a division.
 REGEX_KEYWORDS = frozenset(
@@ -136,9 +137,6 @@ REGEX_KEYWORDS = frozenset(
         "in",
         "instanceof",
         "new",
-        "of",
-        "yield",
-        "await",
         "else",
         "do",
         "default",
@@ -152,10 +150,15 @@ REGEX_KEYWORDS = frozenset(
 HEADER_KEYWORDS = frozenset({"if", "while", "for", "with"})
 # The token a `)` closing such a header reads as.
 HEADER_CLOSE = ")header"
-# After `}` (a block or an object literal) and after `++` or `--` (postfix or
-# prefix), a `/` may be a division or a regex; the scan cannot tell, so code
-# with one fails closed.
-AMBIGUOUS_BEFORE = frozenset({"}", "++", "--"})
+# After `}` (a block or an object literal), `++` or `--` (postfix or prefix),
+# `!` (logical not or a TypeScript non-null assertion) and the contextual
+# keywords `of`, `await` and `yield` (also plain names), a `/` may be a
+# division or a regex; the scan cannot tell, so code with one fails closed.
+AMBIGUOUS_BEFORE = frozenset({"}", "++", "--", "!", "of", "await", "yield"})
+# Line terminators other than `\n` (a lone `\r`, U+2028, U+2029) end a `//`
+# comment or a string where this scan does not, so source with one fails
+# closed; a `\r\n` pair reads as `\n`.
+JS_ODD_BREAKS = re.compile("\r|\u2028|\u2029")
 JS_TOKEN = re.compile(r"[\w$]+|\+\+|--|\.\.\.|\S")
 # One literal from its opening character: an escape skips the next character,
 # a newline ends an unterminated string or regex, and `/` inside a regex
@@ -180,13 +183,16 @@ def last_token(plain, previous, parens):
     from other names; a member name after `.` reads as an ordinary name.
     `++` and `--` are tokens of their own. `parens` holds, for each open `(`,
     whether a statement keyword (if, while, for, with) opened it; the `)`
-    closing such a header reads as HEADER_CLOSE.
+    closing such a header reads as HEADER_CLOSE. In `for await (`, the
+    `await` keeps the `for` header open.
     """
     for token in JS_TOKEN.findall(plain):
         if token == "(":
             parens.append(previous in HEADER_KEYWORDS)
         elif token == ")":
             token = HEADER_CLOSE if parens and parens.pop() else ")"
+        elif token == "await" and previous == "for":
+            token = "for"
         elif js_name_char(token[0]) and previous == ".":
             token = "x"
         previous = token
@@ -299,7 +305,11 @@ def scan_js(source):
 
     Returns the code, the (start, end) span of each literal in it, and whether
     any `/` could be either a division or a regex (the caller fails closed).
+    `\r\n` reads as `\n`; any other line terminator fails closed.
     """
+    source = source.replace("\r\n", "\n")
+    if JS_ODD_BREAKS.search(source):
+        return "", (), True
     out, spans, i, n = [], [], 0, len(source)
     size, previous, parens, ambiguous = 0, "", [], False
     newline = False
@@ -356,7 +366,9 @@ def strip_js_comments(source):
     code, _, ambiguous = scan_js(source)
     if ambiguous:
         raise EvidenceError(
-            "a `/` after `}`, `++`, `--` or a line break may be a division or a regex"
+            "a `/` after `}`, `++`, `--`, `!`, `of`, `await`, `yield` or a line"
+            " break may be a division or a regex, or the source has a lone"
+            " carriage return or a U+2028/U+2029 line terminator"
         )
     return code
 
@@ -370,47 +382,105 @@ def strip_hash_comments(source):
 SHELL_WORD_BREAK = frozenset(" \t;&|()<>")
 
 
-def scan_shell_line(line, quote, boundary):
-    """Drop a shell # comment from one line, given the quote open at its start.
+# Shell contexts open across a scan: quotes, a `$(...)` command substitution
+# (DQ_SUBST when it opened inside double quotes), a `(` nested in one and a
+# `${...}` parameter expansion. Code inside a substitution is shell code.
+DQ_SUBST = '$("'
+SHELL_CODE = frozenset({"$(", DQ_SUBST, "("})
 
-    `#` starts a comment only outside quotes and at the start of a word (after
-    `boundary`, unquoted whitespace or an operator), so a `#` inside '...' or
-    "..." is kept and never flips the quote state of later lines. Heredoc
+
+def scan_shell_line(line, stack, boundary):
+    """Drop a shell # comment from one line, given the contexts open at its start.
+
+    `#` starts a comment only in shell code (outside quotes) and at the start
+    of a word (after `boundary`, unquoted whitespace or an operator), so a `#`
+    inside '...' or "..." is kept and never flips the quote state of later
+    lines. A `$(...)` substitution is shell code with its own quotes, also
+    inside "...": the kept code closes the double quote before it and reopens
+    it after, so every quote in it is flat for the word splitter. Heredoc
     operators are found in the same pass, so a `<<` inside quotes is text.
-    Returns the kept code, the quote still open at the line's end and the
-    offset of each heredoc operator outside quotes; ANSI-C quoting ($'...'),
-    whose escapes this scan and the word splitter read differently, returns
-    None (fail closed).
+    Returns the kept code, the contexts still open at the line's end (a
+    tuple) and the offset in the kept code of each heredoc operator.
+
+    Forms this scan and the word splitter may read differently return None
+    (fail closed): ANSI-C quoting ($'...'), a backtick substitution, a quote,
+    backtick, brace or substitution inside `${...}`, an unclosed `${...}`, and
+    a comment or `case` inside a `$(...)` substitution.
     """
-    i, n, dollar, heredocs = 0, len(line), False, []
+    stack, out, heredocs = list(stack), [], []
+    i, n, dollar = 0, len(line), False
     while i < n:
-        char = line[i]
-        if quote == "'":
+        char, top = line[i], stack[-1] if stack else None
+        code = top is None or top in SHELL_CODE
+        boundary = boundary and code
+        if top == "'":
             if char == "'":
-                quote = None
-        elif quote == '"':
-            if char == "\\":
-                i += 1
-            elif char == '"':
-                quote = None
+                stack.pop()
+        elif top in ('"', "${"):
+            if char == "\\" and top == '"':
+                out.append(line[i : i + 2])
+                i += 2
+                continue
+            if line.startswith("$(", i):
+                # Inside double quotes (directly or through `${...}`) the
+                # substitution's own quotes are flattened out of them.
+                quoted = next((c for c in reversed(stack) if c != "${"), None) == '"'
+                out.append('"$(' if quoted else "$(")
+                stack.append(DQ_SUBST if quoted else "$(")
+                i += 2
+                continue
+            if line.startswith("${", i):
+                stack.append("${")
+                out.append("${")
+                i += 2
+                continue
+            if char == "`" or (top == "${" and char in "'\"{\\"):
+                return None
+            if char == ('"' if top == '"' else "}"):
+                stack.pop()
         elif char == "\\":
+            out.append(line[i : i + 2])
             i += 2
             boundary = dollar = False
             continue
         elif char == "#" and boundary:
-            return line[:i], quote, heredocs
+            if top is not None:
+                return None
+            break
+        elif char == "`":
+            return None
         elif char == "'":
             if dollar:
                 return None
-            quote = "'"
+            stack.append("'")
         elif char == '"':
-            quote = '"'
+            stack.append('"')
+        elif char == "{" and dollar:
+            stack.append("${")
+        elif char == "(" and (dollar or top is not None):
+            stack.append("$(" if dollar else "(")
+        elif char == ")" and top is not None:
+            stack.pop()
+            if top == DQ_SUBST:
+                out.append(')"')
+                i += 1
+                boundary = dollar = False
+                continue
         elif char == "<" and HEREDOC.match(line, i):
-            heredocs.append(i)
-        boundary = quote is None and char in SHELL_WORD_BREAK
-        dollar = quote is None and char == "$"
+            heredocs.append(sum(map(len, out)))
+        elif (
+            top is not None and boundary and re.match(r"case(?![^\s;&|()<>])", line[i:])
+        ):
+            return None
+        out.append(char)
+        top = stack[-1] if stack else None
+        code = top is None or top in SHELL_CODE
+        boundary = code and char in SHELL_WORD_BREAK
+        dollar = code and char == "$"
         i += 1
-    return line, quote, heredocs
+    if "${" in stack:
+        return None
+    return "".join(out), tuple(stack), heredocs
 
 
 YAML_SOURCE = re.compile(r"\.ya?ml\Z")
@@ -440,6 +510,16 @@ COMMAND_PREFIXES = {
     "nohup",
 }
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+# Variables that change which program or code Node runs: an assignment to one
+# (in a command prefix, through env, export or declare, or in a workflow env
+# map or $GITHUB_ENV) credits nothing. PATH=$PATH keeps the runner's PATH.
+RUNTIME_VARIABLE = re.compile(r"(?:NODE_\w*|PATH|LD_\w*|DYLD_\w*)\Z")
+KEPT_ASSIGNMENTS = frozenset({"PATH=$PATH"})
+# The env options a credited command may carry; any other (-u, -C, -S, ...)
+# runs nothing here.
+ENV_OPTIONS = frozenset({"-i", "--ignore-environment"})
+# Builtins that assign or export variables for later commands.
+DECLARE_COMMANDS = frozenset({"export", "declare", "typeset", "readonly", "local"})
 SHELL_OPERATORS = {";", "&&", "||", "|", "&", ";;", "(", ")", "|&"}
 # The only Node options a credited command line may carry (an allowlist: any
 # other option, including test filters such as --test-only, --test-name-pattern,
@@ -541,10 +621,67 @@ def yaml_scalar(value, body):
                 previous, blanks = line, 0
             return folded + "\n" * blanks
         return "\n".join(content)
-    text = " ".join([value] + [line.strip() for line in body]).strip()
-    if text[:1] in ("'", '"'):
-        return quoted_scalar(text)
-    return text
+    if value[:1] in ("'", '"'):
+        return quoted_scalar(" ".join([value] + [line.strip() for line in body]))
+    # A plain scalar ends at a ` #` comment; a comment on a continuation line
+    # (or a value that is only a comment) leaves the scalar unreadable here.
+    if value[:1] == "#" or any(PLAIN_COMMENT.search(line.strip()) for line in body):
+        return ""
+    value = PLAIN_COMMENT.sub("", value)
+    return " ".join([value] + [line.strip() for line in body]).strip()
+
+
+# A # comment in a plain scalar: at its start or after a space or tab.
+PLAIN_COMMENT = re.compile(r"(?:\A|[ \t]+)#.*", re.DOTALL)
+# Mappings, by path, whose every line this parser must read: the workflow
+# root, `jobs`, defaults and env; a job's root, defaults, env, steps and
+# container; a step's root and env. A line there that is not a plain key (a
+# tag, an escaped or explicit `?` key, a flow collection, an alias), a `<<`
+# merge and an env variable that changes what Node runs (RUNTIME_VARIABLE)
+# make every step in that scope run nothing (fail closed).
+WORKFLOW_SCOPES = ((), ("jobs",), ("defaults",), ("defaults", "run"), ("env",))
+JOB_SCOPES = (
+    (),
+    ("defaults",),
+    ("defaults", "run"),
+    ("env",),
+    ("steps",),
+    ("container",),
+    ("container", "env"),
+)
+STEP_SCOPES = ((), ("env",))
+
+
+def safe_env(value, mappings):
+    """Whether an `env:` value is a block mapping (read line by line) or an
+    alias of an anchored block mapping that sets no runtime variable, has no
+    `<<` merge and no line this parser cannot read."""
+    if not value or value.startswith("#"):
+        return True
+    alias = YAML_ALIAS.match(PLAIN_COMMENT.sub("", value))
+    keys = mappings.get(alias.group(1)) if alias else None
+    return keys is not None and not any(
+        key in ("<<", "?") or RUNTIME_VARIABLE.match(key) for key in keys
+    )
+
+
+def yaml_scope(stack):
+    """The scope whose steps a line under `stack` can change, else None.
+
+    Returns ("workflow", None), ("job", name) or ("step", fields).
+    """
+    path = tuple(entry[1] for entry in stack)
+    if stack and stack[0][0] != 0:
+        return None
+    if path in WORKFLOW_SCOPES:
+        return ("workflow", None)
+    if path[:1] != ("jobs",):
+        return None
+    if path[2:] in JOB_SCOPES:
+        return ("job", path[1])
+    if len(stack) >= 4 and path[2:4] == ("steps", "-") and path[4:] in STEP_SCOPES:
+        return ("step", stack[3][2])
+    return None
 
 
 # What may follow a quoted scalar's closing quote: spaces and a # comment.
@@ -589,6 +726,16 @@ def workflow_steps(source):
     """
     lines = source.split("\n")
     stack, steps, anchors, shells, unknown = [], [], {}, {}, set()
+    poisoned, forced, mappings = set(), [], {}
+
+    def poison(scope):
+        if scope is None:
+            return
+        if scope[0] == "step":
+            forced.append(scope[1])
+        else:
+            poisoned.add(scope[1])
+
     i = 0
     while i < len(lines):
         text = lines[i].rstrip()
@@ -618,15 +765,30 @@ def workflow_steps(source):
             indent += len(stripped) - len(rest)
             stripped = YAML_ANCHOR.sub("", rest, count=1) if rest[:1] == "&" else rest
         match = YAML_KEY.match(stripped) if stripped else None
+        # The keys of an anchored block mapping, so an aliased env is read.
+        keys = stack[-1][2] if stack and isinstance(stack[-1][2], set) else None
         if not match:
+            if stripped:
+                poison(yaml_scope(stack))
+                if keys is not None:
+                    keys.add("?")
             continue
         key = match.group("key")
         if key[:1] in ("'", '"'):
             key = key[1:-1]
+        if keys is not None:
+            keys.add(key)
         value = match.group("value") or ""
         anchor = YAML_ANCHOR.match(value)
         if anchor:
             value = value[anchor.end() :]
+        scope = yaml_scope(stack)
+        if scope is not None and (
+            key == "<<"
+            or (stack and stack[-1][1] == "env" and RUNTIME_VARIABLE.match(key))
+            or (key == "env" and not safe_env(value, mappings))
+        ):
+            poison(scope)
         if value[:1] in ("|", ">"):
             value = strip_hash_comments(value).strip()
         body, scalar = [], ""
@@ -688,12 +850,24 @@ def workflow_steps(source):
                 and isinstance(scalar, str)
             ):
                 parent[2][key] = scalar
-        stack.append((indent, key, None))
+        keys = None
+        if anchor and not value:
+            keys = mappings[anchor.group(0).strip()[1:]] = set()
+        stack.append((indent, key, keys))
     for scope in unknown:
         shells[scope] = ""
     for job, fields in steps:
         if "shell" not in fields and (job in shells or None in shells):
             fields["shell"] = shells.get(job, shells.get(None))
+        run = fields.get("run")
+        # A step writing a runtime variable to $GITHUB_ENV or $GITHUB_PATH
+        # changes what Node runs in every later step of its job.
+        if isinstance(run, str) and GITHUB_ENV_WRITE.search(run):
+            if runtime_environment(run):
+                poisoned.add(job)
+    for job, fields in steps:
+        if None in poisoned or job in poisoned or any(f is fields for f in forced):
+            fields["shell"] = ""
     return tuple((job, dict(fields)) for job, fields in steps)
 
 
@@ -744,7 +918,7 @@ def without_heredocs(script):
     nothing (None), and an unterminated heredoc drops the rest of the script
     (fail closed).
     """
-    kept, pending, line, quote, heredocs = [], [], "", None, []
+    kept, pending, line, stack, heredocs = [], [], "", (), []
     for raw in script.split("\n"):
         if pending:
             strip_tabs, delimiter = pending[0]
@@ -752,10 +926,10 @@ def without_heredocs(script):
                 pending.pop(0)
             continue
         boundary = not line or line[-1] in SHELL_WORD_BREAK
-        scanned = scan_shell_line(raw, quote, boundary and quote is None)
+        scanned = scan_shell_line(raw, stack, boundary)
         if scanned is None:
             return None
-        code, quote, found = scanned
+        code, stack, found = scanned
         heredocs += [len(line) + at for at in found]
         line += code
         continued = CONTINUED.search(line)
@@ -764,7 +938,7 @@ def without_heredocs(script):
         if continued:
             line = line[:-1]  # a backslash-newline joins the next line
             continue
-        if heredocs and quote is not None:
+        if heredocs and stack and stack[-1] not in SHELL_CODE:
             return None  # a heredoc opened on a line whose quote stays open
         kept.append(line)
         for at in heredocs:
@@ -774,6 +948,8 @@ def without_heredocs(script):
                 return None
             pending.append((match.group(1) == "-", delimiter))
         line, heredocs = "", []
+    if stack:
+        return None  # a quote or substitution never closes
     kept.append(line)
     return "\n".join(kept)
 
@@ -825,17 +1001,29 @@ def shell_commands(script):
 
 
 def program_args(words):
-    """Drop assignments and prefixes such as env, exec and timeout from a command."""
+    """Drop assignments and prefixes such as env, exec and timeout from a command.
+
+    An assignment that changes which program or code Node runs (NODE_*, PATH,
+    LD_*, DYLD_*; PATH=$PATH alone keeps it) and an env option other than
+    -i / --ignore-environment run nothing (None, fail closed).
+    """
     i = 0
     while i < len(words):
         word = words[i]
         if ASSIGNMENT.match(word) or word in COMMAND_PREFIXES:
+            if runtime_assignment(word):
+                return None, []
             i += 1
         elif word == "env":
             i += 1
             while i < len(words) and (
                 ASSIGNMENT.match(words[i]) or words[i].startswith("-")
             ):
+                if words[i].startswith("-"):
+                    if words[i] not in ENV_OPTIONS:
+                        return None, []
+                elif runtime_assignment(words[i]):
+                    return None, []
                 i += 1
         elif word == "timeout":
             i += 1
@@ -845,6 +1033,12 @@ def program_args(words):
         else:
             return word, words[i + 1 :]
     return None, []
+
+
+def runtime_assignment(word):
+    """Whether `word` assigns a variable that changes what Node runs."""
+    name = word.split("=", 1)[0].removesuffix("+")
+    return RUNTIME_VARIABLE.match(name) is not None and word not in KEPT_ASSIGNMENTS
 
 
 def node_scripts(args):
@@ -880,6 +1074,49 @@ def node_scripts(args):
     return (positional[0],)
 
 
+# Text that may write a runtime variable to $GITHUB_ENV: one named outright
+# (`NAME=` or `NAME<<`), or a name built from a format, an expansion, an
+# escape or adjoining quotes (`%s=`, `${n}_X=`, `\x4e=`, `N""ODE=`).
+GITHUB_ENV_WRITE = re.compile(r"\bGITHUB_(?:ENV|PATH)\b")
+RUNTIME_TEXT = re.compile(
+    r"(?<![\w$])(?:NODE_\w*|PATH|LD_\w*|DYLD_\w*)(?:\+?=|<<)"
+    r"|(?:[%}$)\\]|[\w'\"]['\"])\w*(?:\+?=|<<)"
+)
+
+
+def runtime_environment(script):
+    """Whether shell code may change, for itself or later steps, what Node runs.
+
+    A declaration builtin (export, declare, ...) or a bare assignment naming a
+    RUNTIME_VARIABLE (other than PATH=$PATH) counts, as does any write to
+    $GITHUB_PATH and a $GITHUB_ENV write whose text names one or builds a
+    name dynamically. Unparsable code counts (fail closed).
+    """
+    if "GITHUB_PATH" in GITHUB_ENV_WRITE.findall(script):
+        return True
+    if without_heredocs(script) is None:
+        return True
+    # A printf `\n` or `\t` separates entries; any other escape may build a name.
+    flat = script.replace("\\n", " ").replace("\\t", " ")
+    if GITHUB_ENV_WRITE.search(script) and RUNTIME_TEXT.search(flat):
+        return True
+    for words in shell_commands(script):
+        assignments = words
+        if words[0] in DECLARE_COMMANDS:
+            assignments = words[1:]
+        elif not all(ASSIGNMENT.match(word) for word in words):
+            continue
+        for word in assignments:
+            if word.startswith("-"):
+                continue
+            name = word.split("=", 1)[0]
+            if runtime_assignment(word) or (
+                "=" not in word and RUNTIME_VARIABLE.match(name)
+            ):
+                return True
+    return False
+
+
 def normal(path):
     while path.startswith("./"):
         path = path[2:]
@@ -888,7 +1125,13 @@ def normal(path):
 
 @functools.lru_cache(maxsize=256)
 def shell_invoked(script):
-    """Every file a `node` command in shell code executes."""
+    """Every file a `node` command in shell code executes.
+
+    A script that exports, declares or sets a variable changing what Node runs
+    (RUNTIME_VARIABLE), or writes one to $GITHUB_ENV, runs nothing here.
+    """
+    if runtime_environment(script):
+        return frozenset()
     found = set()
     for words in shell_commands(script):
         program, args = program_args(words)
@@ -949,6 +1192,56 @@ def literal_array(code, masked, begin, end):
         js_literal(code[s:e]) for s, e in split_top(masked, open_array + 1, close_array)
     ]
     return items if all(isinstance(item, str) for item in items) else None
+
+
+# A write to `process.execPath` (`=`, `+=`, `++`, `delete`), a working
+# directory change (relative scripts resolve elsewhere), a path to `process`
+# through the global object, and a `with` statement, which puts an object's
+# members in scope.
+PROCESS_WRITE = re.compile(
+    r"(?<![\w$.])process\s*\??\.\s*execPath\s*"
+    r"(?:(?:[-+*/%&|^]|\*\*|<<|>>>?|&&|\|\||\?\?)?=(?!=)|\+\+|--)"
+    r"|\bdelete\s+process\s*\??\.\s*execPath\b"
+    r"|(?<![\w$.])process\s*\??\.\s*chdir\b"
+)
+# A runtime variable named in code (`process.env.NODE_OPTIONS`, an object key)
+# or as a whole string literal: the file may change what Node runs.
+JS_RUNTIME_NAME = re.compile(
+    r"(?<![\w$])(?:NODE_\w+|LD_\w+|DYLD_\w+)(?![\w$])|\.\s*PATH\b"
+)
+GLOBAL_PROCESS = re.compile(
+    r"\b(?:globalThis|global|self|window)\s*(?:\[|\??\.\s*process\b)"
+)
+JS_WITH = re.compile(r"(?<![\w$.])with\s*\(")
+# The options an execFile/spawn call may pass, each with a literal value:
+# never shell, env, cwd, argv0 or execArgv, a spread or a computed key.
+EXEC_OPTIONS = {
+    "stdio": re.compile(r"""\s*(["'])(?:inherit|pipe|ignore)\1\s*\Z"""),
+    "windowsHide": re.compile(r"\s*(?:true|false)\s*\Z"),
+    "encoding": re.compile(r"""\s*(["'])[\w-]+\1\s*\Z"""),
+}
+EXEC_OPTION = re.compile(r"\s*([A-Za-z]\w*)\s*:(.*)\Z", re.DOTALL)
+
+
+def exec_options(code, masked, begin, end):
+    """Whether an options argument is a plain object literal of EXEC_OPTIONS."""
+    text = masked[begin:end]
+    if text.strip()[:1] != "{":
+        return False
+    start = begin + len(text) - len(text.lstrip())
+    close = matching(masked, start)
+    if close is None or masked[close + 1 : end].strip():
+        return False
+    keys = set()
+    for s, e in split_top(masked, start + 1, close):
+        entry = EXEC_OPTION.match(code[s:e])
+        if not entry or entry.group(1) in keys:
+            return False
+        keys.add(entry.group(1))
+        value = EXEC_OPTIONS.get(entry.group(1))
+        if value is None or not value.match(entry.group(2)):
+            return False
+    return True
 
 
 def shadowed(masked, local, use, bound):
@@ -1020,32 +1313,66 @@ def js_invoked(source):
                 if not in_literal(match.start()):
                     imports[(pattern.pattern, match.start())] = (pattern, match)
         at = code.find("child_process", at + 1)
-    bound = [(match.start(), match.end()) for _, match in imports.values()]
+    # Only a binding whose whole grammar is accepted is exempt from the
+    # shadowing scan; a rejected one (a default, string or nested pattern) is
+    # read as a rebinding of every name in it (fail closed).
+    accepted = [
+        (pattern, match)
+        for pattern, match in imports.values()
+        if pattern not in JS_IMPORTS
+        or JS_SPECIFIER_LISTS[JS_IMPORTS.index(pattern)].fullmatch(match.group(1))
+    ]
     # A require() binding counts only while `require` is never rebound.
-    require_ok = not shadowed(masked, "require", "(", bound)
-    names, spaces = {}, set()
-    for pattern, match in imports.values():
-        if "require" in pattern.pattern and not require_ok:
-            continue
+    require_ok = not shadowed(
+        masked, "require", "(", [(m.start(), m.end()) for _, m in accepted]
+    )
+    accepted = [
+        (pattern, match)
+        for pattern, match in accepted
+        if require_ok or "require" not in pattern.pattern
+    ]
+    bound = [(match.start(), match.end()) for _, match in accepted]
+    names, spaces, seen, twice = {}, set(), set(), set()
+    for pattern, match in accepted:
         if pattern in JS_IMPORTS:
-            grammar = JS_SPECIFIER_LISTS[JS_IMPORTS.index(pattern)]
-            if not grammar.fullmatch(match.group(1)):
-                continue  # a default, string or nested pattern: fail closed
-            for spec in JS_SPECIFIER.finditer(match.group(1)):
-                names[spec.group(2) or spec.group(1)] = spec.group(1)
+            locals_ = [
+                (spec.group(2) or spec.group(1), spec.group(1))
+                for spec in JS_SPECIFIER.finditer(match.group(1))
+            ]
         else:
-            spaces.add(match.group(1))
+            locals_ = [(match.group(1), None)]
+        for local, name in locals_:
+            # A name bound more than once (`var` redeclares) credits nothing.
+            twice.update({local} & seen)
+            seen.add(local)
+            if name is None:
+                spaces.add(local)
+            else:
+                names[local] = name
     callees = [
         (re.escape(local), name)
         for local, name in names.items()
-        if not shadowed(masked, local, "(", bound)
+        if local not in twice and not shadowed(masked, local, "(", bound)
     ]
     callees += [
         (re.escape(space) + r"\s*\.\s*" + name, name)
         for space in spaces
-        if not shadowed(masked, space, ".", bound)
+        if space not in twice and not shadowed(masked, space, ".", bound)
         for name in sorted(JS_EXEC | {JS_FORK})
     ]
+    # process.execPath names Node only while `process` is the global object:
+    # never rebound, reassigned in part, reached through the global object or
+    # put in scope by a `with` statement.
+    exec_path_ok = not (
+        shadowed(masked, "process", ".", bound) or GLOBAL_PROCESS.search(masked)
+    )
+    if (
+        JS_WITH.search(masked)
+        or PROCESS_WRITE.search(masked)
+        or JS_RUNTIME_NAME.search(masked)
+        or any(RUNTIME_VARIABLE.match(code[a + 1 : b - 1]) for a, b in spans)
+    ):
+        return frozenset()
     found = set()
     for callee, name in callees:
         if name not in JS_EXEC and name != JS_FORK:
@@ -1075,8 +1402,14 @@ def js_invoked(source):
                 if module:
                     found.add(normal(module))
                 continue
-            if len(args) < 2 or not (
-                JS_EXEC_PATH.match(first) or js_literal(first) == "node"
+            if (
+                len(args) < 2
+                or len(args) > 3
+                or not (
+                    (exec_path_ok and JS_EXEC_PATH.match(first))
+                    or js_literal(first) == "node"
+                )
+                or (len(args) == 3 and not exec_options(code, masked, *args[2]))
             ):
                 continue
             argv = literal_array(code, masked, *args[1])
@@ -2168,7 +2501,21 @@ def gather():
         if len(jobs) >= listing["total_count"] or not listing["jobs"]:
             break
         page += 1
-    gate = env.get("CI_PLAN_GATE_JOB", "ci-gate")
+    listed = jobs
+    commit = github(f"repos/{repo}/git/commits/{tested}")
+    tested_blobs = tree_blobs(repo, tested)
+    base_ref = pr["base"] if pr else None
+    base_blobs = tree_blobs(repo, base_ref) if base_ref else None
+    base_policy = (
+        file_at(repo, base_blobs, POLICY_PATH, base_ref, True) if base_ref else None
+    )
+    candidate_policy = file_at(repo, tested_blobs, POLICY_PATH, tested, True)
+    authority = base_policy or candidate_policy
+    if not isinstance(authority, dict):
+        raise EvidenceError("no readable plan")
+    # The gate job (its own verdict, still running) is named by the authority
+    # plan; evaluate rejects a plan whose gate is not a string.
+    gate = env.get("CI_PLAN_GATE_JOB", authority.get("gate", "ci-gate"))
     jobs = [
         {
             "name": job["name"],
@@ -2181,20 +2528,9 @@ def gather():
                 for step in job.get("steps") or []
             ],
         }
-        for job in jobs
+        for job in listed
         if job["name"] != gate
     ]
-    commit = github(f"repos/{repo}/git/commits/{tested}")
-    tested_blobs = tree_blobs(repo, tested)
-    base_ref = pr["base"] if pr else None
-    base_blobs = tree_blobs(repo, base_ref) if base_ref else None
-    base_policy = (
-        file_at(repo, base_blobs, POLICY_PATH, base_ref, True) if base_ref else None
-    )
-    candidate_policy = file_at(repo, tested_blobs, POLICY_PATH, tested, True)
-    authority = base_policy or candidate_policy
-    if not isinstance(authority, dict):
-        raise EvidenceError("no readable plan")
     authority_blobs, authority_ref = (
         (base_blobs, base_ref) if base_policy else (tested_blobs, tested)
     )
