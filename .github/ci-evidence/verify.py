@@ -594,7 +594,7 @@ def workflow_steps(source):
             if key == "shell" and stack and stack[0][0] == 0:
                 if path == ["defaults", "run"]:
                     shells[None] = scalar
-                elif len(path) == 4 and path[::2] == ["jobs", "defaults"]:
+                elif len(path) == 4 and [path[0], path[2]] == ["jobs", "defaults"]:
                     if path[3] == "run":
                         shells[path[1]] = scalar
             parent = stack[-1] if stack else None
