@@ -139,7 +139,11 @@ export function expectBackendUrlError(
 }
 
 export function installArabicHooks() {
-  test.beforeEach(async ({ page }) => {
+  test.beforeEach(async ({ page, request }) => {
+    if (!process.env.WASALX_E2E_PLATFORM_URL) {
+      const response = await request.post("/api/fixture/reset");
+      expect(response.ok()).toBe(true);
+    }
     await installMetaRoutingReadFixture(page);
     await installWorkspaceReadFixture(page, role);
     const observed: string[] = [];
