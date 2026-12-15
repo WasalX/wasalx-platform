@@ -707,17 +707,23 @@ def retries_increased(before, after):
 
 
 def without_retry_values(line):
-    """A line with each retry value masked, so only the retry count can differ."""
+    """A line with each integer retry count masked; every other character is kept.
+
+    Whitespace is compared exactly, so a change inside a Playwright regex or
+    string beside a retry count still needs a verdict.
+    """
     parts, position = [], 0
     for match in RETRIES.finditer(line):
         if match.start() < position:
             continue
         value = expression(line, match.end())
-        end = line.find(value, match.end()) + len(value) if value else match.end()
-        parts.append(line[position : match.end()] + " <retries>")
-        position = end
+        if not COUNT.fullmatch(value):
+            continue
+        start = line.find(value, match.end())
+        parts.append(line[position:start] + "<retries>")
+        position = start + len(value)
     parts.append(line[position:])
-    return re.sub(r"\s+", " ", "".join(parts)).strip()
+    return "".join(parts)
 
 
 def retry_only_pairs(hunk):

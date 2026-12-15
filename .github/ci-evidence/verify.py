@@ -23,6 +23,7 @@ import functools
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -104,7 +105,6 @@ def selector_lanes(policy):
     return policy["selection"]["lanes"]
 
 
-PATH_CHAR = re.compile(r"[\w./-]")
 JS_SOURCE = re.compile(r"\.[cm]?[jt]sx?\Z")
 JS_SPECIAL = re.compile(r"[/'\"`]")
 REGEX_BEFORE = set("(,=:[!&|?{};+-*%<>~^")
@@ -175,31 +175,185 @@ def strip_hash_comments(source):
     return re.sub(r"(?m)(?:^|(?<=\s))#.*$", "", source)
 
 
-@functools.lru_cache(maxsize=64)
-def code_of(path, source):
-    if not isinstance(source, str):
-        return None
-    if JS_SOURCE.search(path or ""):
-        return strip_js_comments(source)
-    return strip_hash_comments(source)
+YAML_SOURCE = re.compile(r"\.ya?ml\Z")
+YAML_RUN = re.compile(r"^(\s*)(?:-\s+)?run\s*:(?:[ \t]+(.*))?$")
+# Only a Node process runs these test files; echo, printf and the like never do.
+RUNNER_PROGRAMS = {"node"}
+COMMAND_PREFIXES = {
+    "!",
+    "{",
+    "(",
+    "if",
+    "then",
+    "else",
+    "elif",
+    "do",
+    "while",
+    "until",
+    "exec",
+    "command",
+    "time",
+    "nohup",
+}
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+SHELL_OPERATORS = {";", "&&", "||", "|", "&", ";;", "(", ")", "|&"}
+# Node options whose next word is a module or file Node loads, not a test it runs.
+NODE_VALUE_OPTIONS = {
+    "--import",
+    "--require",
+    "-r",
+    "--loader",
+    "--experimental-loader",
+    "--env-file",
+    "--test-reporter",
+    "--test-reporter-destination",
+    "--eval",
+    "-e",
+    "--print",
+    "-p",
+}
+JS_SPAWN = re.compile(r"\b(?:execFileSync|execFile|spawnSync|spawn|fork)\s*\(")
+JS_NODE = re.compile(r"""\s*(?:process\.execPath|(["'`])node\1)\s*,""")
+
+
+def yaml_runs(source):
+    """The shell scripts in a workflow's `run:` fields; names and keys never run."""
+    lines = source.split("\n")
+    scripts, i = [], 0
+    while i < len(lines):
+        match = YAML_RUN.match(lines[i])
+        i += 1
+        if not match:
+            continue
+        indent = len(match.group(1))
+        value = re.sub(r"^&\S+\s*", "", (match.group(2) or "").strip())
+        body = []
+        while i < len(lines) and (
+            not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > indent
+        ):
+            body.append(lines[i])
+            i += 1
+        if value[:1] in ("|", ">"):
+            content = [line.strip() for line in body]
+            if value[:1] == ">":
+                # Folded: lines join with spaces; a blank line keeps a newline.
+                paragraphs = "\n".join(content).split("\n\n")
+                scripts.append("\n".join(p.replace("\n", " ") for p in paragraphs))
+            else:
+                scripts.append("\n".join(content))
+        elif value.startswith("*"):
+            continue  # An alias repeats an anchored run that is read where defined.
+        else:
+            text = " ".join([value] + [line.strip() for line in body])
+            if text[:1] in ("'", '"') and text[-1:] == text[:1]:
+                text = text[1:-1]
+            scripts.append(text)
+    return scripts
+
+
+def shell_commands(script):
+    """Split shell code into simple commands of words; unparsable lines run nothing."""
+    code = strip_hash_comments(re.sub(r"\\\n", " ", script))
+    for line in code.split("\n"):
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=";&|()")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        try:
+            words = list(lexer)
+        except ValueError:
+            continue
+        command = []
+        for word in words + [";"]:
+            if word in SHELL_OPERATORS:
+                if command:
+                    yield command
+                command = []
+            else:
+                command.append(word)
+
+
+def program_args(words):
+    """Drop assignments and prefixes such as env, exec and timeout from a command."""
+    i = 0
+    while i < len(words):
+        word = words[i]
+        if ASSIGNMENT.match(word) or word in COMMAND_PREFIXES:
+            i += 1
+        elif word == "env":
+            i += 1
+            while i < len(words) and (
+                ASSIGNMENT.match(words[i]) or words[i].startswith("-")
+            ):
+                i += 1
+        elif word == "timeout":
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                i += 1
+            i += 1  # the duration
+        else:
+            return word, words[i + 1 :]
+    return None, []
+
+
+def shell_invokes(script, file):
+    for words in shell_commands(script):
+        program, args = program_args(words)
+        if program is None or program.rsplit("/", 1)[-1] not in RUNNER_PROGRAMS:
+            continue
+        for index, arg in enumerate(args):
+            if arg in (file, "./" + file) and (
+                index == 0 or args[index - 1] not in NODE_VALUE_OPTIONS
+            ):
+                return True
+    return False
+
+
+def call_arguments(code, start):
+    """The source between a call's opening parenthesis and its matching close."""
+    depth, i, n = 1, start, len(code)
+    while i < n:
+        char = code[i]
+        if char in "\"'`":
+            j = i + 1
+            while j < n and code[j] != char:
+                j += 2 if code[j] == "\\" else 1
+            i = j + 1
+            continue
+        if char in "([{":
+            depth += 1
+        elif char in ")]}":
+            depth -= 1
+            if depth == 0:
+                return code[start:i]
+        i += 1
+    return code[start:]
+
+
+def js_invokes(code, file):
+    """A child-process call that runs Node (or forks) on `file` as a literal."""
+    literal = re.compile(r"""(["'`])(?:\./)?""" + re.escape(file) + r"\1")
+    for call in JS_SPAWN.finditer(code):
+        args = call_arguments(code, call.end())
+        if not call.group(0).startswith("fork") and not JS_NODE.match(args):
+            continue
+        if literal.search(args):
+            return True
+    return False
 
 
 def invokes(path, source, file):
-    """True when the non-comment code of `path` names `file` as a whole token."""
-    code = code_of(path, source)
-    if code is None:
+    """True when `path` runs `file` with Node, outside comments, names and messages.
+
+    Workflows count only their `run:` scripts; shell counts only a node command
+    whose argument is the file; JavaScript counts only a child-process call
+    that runs Node with the file as a literal argument.
+    """
+    if not isinstance(source, str):
         return False
-    at = code.find(file)
-    while at >= 0:
-        before = code[at - 2 : at] if code[at - 2 : at] == "./" else ""
-        start = at - len(before)
-        end = at + len(file)
-        if not (start and PATH_CHAR.match(code[start - 1])) and not (
-            end < len(code) and PATH_CHAR.match(code[end])
-        ):
-            return True
-        at = code.find(file, at + 1)
-    return False
+    if JS_SOURCE.search(path or ""):
+        return js_invokes(strip_js_comments(source), file)
+    scripts = yaml_runs(source) if YAML_SOURCE.search(path or "") else [source]
+    return any(shell_invokes(script, file) for script in scripts)
 
 
 def validate_policy(policy):
@@ -452,35 +606,45 @@ def check_inventory(policy, tree, base_tree, candidate, base, invocations):
     if base is None or base_tree is None:
         return errors, deviations
     previous = owners(policy, set(base_tree), base["unitFiles"], base["config"])
-    added = {
-        tree[file]: file
-        for file in current
-        if file not in base_tree and len(execution(current[file])) == 1
-    }
     # Every tracked test, not only owned Node tests: browser specs, PostgreSQL
     # checks, Python, Ruby and shell suites must not disappear either.
     tracked_test = re.compile(policy["inventory"]["trackedTest"])
-    is_test = lambda file: tracked_test.search(file) or owned_test.search(file)
-    moved = {
-        blob: file
-        for file, blob in tree.items()
+
+    def is_test(file):
+        return bool(tracked_test.search(file) or owned_test.search(file))
+
+    def destinations(files):
+        """New files by blob; a rename consumes one, so each new file explains one deletion."""
+        pool = {}
+        for file in sorted(files):
+            pool.setdefault(tree[file], []).append(file)
+        return pool
+
+    added = destinations(
+        file
+        for file in current
+        if file not in base_tree and len(execution(current[file])) == 1
+    )
+    moved = destinations(
+        file
+        for file in tree
         if file not in base_tree and file not in current and is_test(file)
-    }
+    )
+
+    def deleted(file, pool):
+        candidates = pool.get(base_tree[file])
+        if candidates:
+            deviations.append(f"base test {file} moved to {candidates.pop(0)}")
+        else:
+            errors.append(f"base test {file} was deleted")
+
     for file in sorted(base_tree):
         if file in previous or file in tree or not is_test(file):
             continue
-        renamed = moved.get(base_tree[file])
-        if renamed:
-            deviations.append(f"base test {file} moved to {renamed}")
-        else:
-            errors.append(f"base test {file} was deleted")
+        deleted(file, moved)
     for file, before in previous.items():
         if file not in tree:
-            renamed = added.get(base_tree[file])
-            if renamed:
-                deviations.append(f"base test {file} moved to {renamed}")
-            else:
-                errors.append(f"base test {file} was deleted")
+            deleted(file, added)
             continue
         after = current.get(file, [])
         was_excluded = any(owner.startswith("excluded:") for owner in before)
@@ -491,9 +655,9 @@ def check_inventory(policy, tree, base_tree, candidate, base, invocations):
             )
             continue
         if "unit" in before and "unit" not in after:
-            moved = [owner for owner in after if owner.startswith("runner:")]
-            if moved:
-                deviations.append(f"{file} moved from the unit plan to {moved[0]}")
+            runner = [owner for owner in after if owner.startswith("runner:")]
+            if runner:
+                deviations.append(f"{file} moved from the unit plan to {runner[0]}")
             else:
                 errors.append(f"unexplained removal of {file} from the unit plan")
     return errors, deviations
@@ -845,6 +1009,7 @@ def evaluate_policy(policy, other, evidence, inputs, authority):
     selection, checks_required = {}, True
     errors = check_provenance(policy, evidence)
     errors += plan_paths(policy, evidence["tree"])
+    errors += check_plan_sources(policy, evidence["tree"], inputs["invocations"])
     if evidence["event"] == "pull_request":
         found, selection, checks_required = check_selection(
             policy,
@@ -883,11 +1048,60 @@ def plan_paths(policy, tree):
         for entry in inventory["runners"].values()
         for path in entry["invokedBy"]
     ]
+    named += [("workflow", policy["workflow"])]
+    named += [("image inventory", path) for path in image_inventory_paths(policy)]
     return [
         f"plan {label} {path} is not tracked on the tested tree"
         for label, path in named
         if path not in tree
     ]
+
+
+def image_inventory_paths(policy):
+    return [
+        spec["matrixLegs"]["inventory"]["path"]
+        for spec in policy["jobs"].values()
+        if "matrixLegs" in spec
+    ]
+
+
+def check_plan_sources(policy, tree, invocations):
+    """The selector must be a Node module the plan's workflow runs, and each image
+    inventory must parse into named rows; a tracked but unrelated file is neither."""
+    errors = []
+    selector = policy["selection"]["selector"]
+    workflow = policy["workflow"]
+    if not selector.endswith(".mjs"):
+        errors.append(f"plan selector {selector} is not a Node selector module")
+    elif selector in tree and not invokes(
+        workflow, invocations.get(workflow), selector
+    ):
+        errors.append(f"plan selector {selector} is not run by {workflow}")
+    for spec in policy["jobs"].values():
+        if "matrixLegs" not in spec:
+            continue
+        inventory = spec["matrixLegs"]["inventory"]
+        path = inventory["path"]
+        if path not in tree:
+            continue  # plan_paths reports it
+        try:
+            rows = json.loads(invocations.get(path))
+        except (TypeError, ValueError):
+            errors.append(f"plan image inventory {path} is missing or not JSON")
+            continue
+        if (
+            not isinstance(rows, list)
+            or not rows
+            or not all(
+                isinstance(row, dict)
+                and isinstance(row.get(inventory["key"]), str)
+                and row[inventory["key"]]
+                and row.get(inventory["pendingWhen"], False) in (True, False)
+                for row in rows
+            )
+        ):
+            errors.append(f"plan image inventory {path} has no named image rows")
+    return errors
 
 
 def plan_inputs(raw, label, pull, fallback_base=None):
@@ -1167,11 +1381,20 @@ def gather():
                 return None
             return {"unitList": unit, "config": config}
 
-        sources = [entry.get("invokedBy") for entry in paths.get("executors", {}).values()]
+        sources = [
+            entry.get("invokedBy") for entry in paths.get("executors", {}).values()
+        ]
         sources += [
             path
             for entry in paths.get("runners", {}).values()
             for path in entry.get("invokedBy", [])
+        ]
+        # The workflow that must run the selector, and each image inventory, read
+        # as text so evaluate can reject an unrelated or unparsable file.
+        sources.append(plan.get("workflow"))
+        sources += [
+            ((spec.get("matrixLegs") or {}).get("inventory") or {}).get("path")
+            for spec in plan.get("jobs", {}).values()
         ]
         invocations = {}
         for path in sources:

@@ -63,6 +63,10 @@ async function planEvidence() {
     invocations[invokedBy] = await read(invokedBy);
   for (const { invokedBy } of Object.values(policy.inventory.runners))
     for (const path of invokedBy) invocations[path] = await read(path);
+  // The plan's workflow (which must run the selector) and its image inventory.
+  invocations[policy.workflow] = await read(policy.workflow);
+  const imagePath = policy.jobs.images.matrixLegs.inventory.path;
+  invocations[imagePath] = await read(imagePath);
   const base = "b".repeat(40);
   const head = "c".repeat(40);
   const tested = "d".repeat(40);
@@ -553,7 +557,7 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
           reason: "Needs PostgreSQL.",
         };
         e.invocations["scripts/test-postgres-integration.mjs"] +=
-          `\nrun(["--test", "${first}"]);\n`;
+          `\nexecFileSync(process.execPath, ["--test", "${first}"], { stdio: "inherit" });\n`;
       }),
       "pass",
       null,
@@ -924,6 +928,73 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       /candidate plan: plan selector scripts\/missing-selector\.mjs is not tracked/u,
     ],
     [
+      "candidate plan names a non-selector file as its selector",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.selection.selector = "DELIVERY.md";
+      }),
+      "fail",
+      /candidate plan: plan selector DELIVERY\.md is not a Node selector module/u,
+    ],
+    [
+      "candidate plan names a module its workflow never runs as its selector",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.selection.selector = "scripts/test-unit.mjs";
+      }),
+      "fail",
+      /candidate plan: plan selector scripts\/test-unit\.mjs is not run by \.github\/workflows\/ci\.yml/u,
+    ],
+    [
+      "candidate selector named only in a step name and a diagnostic",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.selection.selector = "scripts/test-unit.mjs";
+        e.candidateInputs.invocations = { ...e.candidateInputs.invocations };
+        e.candidateInputs.invocations[".github/workflows/ci.yml"] +=
+          "\n      - name: node scripts/test-unit.mjs\n        run: echo node scripts/test-unit.mjs\n";
+      }),
+      "fail",
+      /candidate plan: plan selector scripts\/test-unit\.mjs is not run by/u,
+    ],
+    [
+      "candidate plan names a nonexistent image inventory",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.jobs.images.matrixLegs.inventory.path =
+          "scripts/release/missing-images.json";
+        e.candidateInputs.invocations = { ...e.candidateInputs.invocations };
+        e.candidateInputs.invocations["scripts/release/missing-images.json"] =
+          null;
+      }),
+      "fail",
+      /candidate plan: plan image inventory scripts\/release\/missing-images\.json is not tracked/u,
+    ],
+    [
+      "candidate plan names an unparsable image inventory",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.jobs.images.matrixLegs.inventory.path = "DELIVERY.md";
+        e.candidateInputs.invocations = { ...e.candidateInputs.invocations };
+        e.candidateInputs.invocations["DELIVERY.md"] = "# Delivery\n";
+      }),
+      "fail",
+      /candidate plan: plan image inventory DELIVERY\.md is missing or not JSON/u,
+    ],
+    [
+      "candidate plan names a JSON file without image rows",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.jobs.images.matrixLegs.inventory.path =
+          ".github/critical-paths.json";
+        e.candidateInputs.invocations = { ...e.candidateInputs.invocations };
+        e.candidateInputs.invocations[".github/critical-paths.json"] =
+          JSON.stringify(critical);
+      }),
+      "fail",
+      /candidate plan: plan image inventory \.github\/critical-paths\.json has no named image rows/u,
+    ],
+    [
       "candidate plan names a nonexistent executor script",
       mutate(pr, (e) => {
         e.candidatePolicy = clone(policy);
@@ -1056,6 +1127,52 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
     ],
     [
+      "runner invocation only in a step name and diagnostics",
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(`"${first}",`, "");
+        e.inventory.candidate.config = clone(config);
+        e.inventory.candidate.config.unitAllowlist[first] = {
+          runner: "portal-integration",
+          reason: "Needs the portal stack.",
+        };
+        e.invocations[".github/workflows/ci.yml"] +=
+          `\n      - name: node --test ${first}\n` +
+          `        run: |\n` +
+          `          echo "node --test ${first}"\n` +
+          `          printf '%s\\n' ${first}\n` +
+          `          node -e "console.log('${first}')"\n`;
+      }),
+      "fail",
+      new RegExp(`${first} runner portal-integration does not run it`, "u"),
+    ],
+    [
+      "runner invocation only in a log line and an error message",
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(`"${first}",`, "");
+        e.inventory.candidate.config = clone(config);
+        e.inventory.candidate.config.unitAllowlist[first] = {
+          runner: "integration",
+          reason: "Needs PostgreSQL.",
+        };
+        e.invocations["scripts/test-postgres-integration.mjs"] +=
+          `\nconsole.log("${first}");\nthrow new Error("run ${first} by hand");\n` +
+          `const skipped = ["--test", "${first}"];\n`;
+      }),
+      "fail",
+      new RegExp(`${first} runner integration does not run it`, "u"),
+    ],
+    [
+      "executor invocation only in a step name",
+      mutate(pr, (e) => {
+        e.invocations[".github/workflows/nightly-install.yml"] =
+          "jobs:\n  verify:\n    steps:\n" +
+          "      - name: node --test tests/pull-verify.test.mjs\n" +
+          "        run: echo tests/installer-nightly-grafana.test.mjs\n";
+      }),
+      "fail",
+      /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
+    ],
+    [
       "commented-out unit entry",
       mutate(pr, (e) => {
         e.inventory.candidate.unitList = unitList.replace(
@@ -1114,6 +1231,52 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
         ],
       ];
     }),
+    (() => {
+      // Two deleted browser specs with the same content cannot both be explained
+      // by one new file: each rename destination is consumed once.
+      const [specA, specB] = Object.keys(tree)
+        .filter((file) => /^tests\/e2e\/[^/]+\.spec\.ts$/u.test(file))
+        .sort();
+      assert(specA && specB, "need two tracked browser specs");
+      return [
+        "two identical deleted browser specs share one rename destination",
+        mutate(pr, (e) => {
+          e.baseTree[specB] = e.baseTree[specA];
+          e.tree[specA.replace(/\/(?=[^/]+$)/u, "/renamed-")] =
+            e.baseTree[specA];
+          delete e.tree[specA];
+          delete e.tree[specB];
+        }),
+        "fail",
+        new RegExp(
+          `base test ${specB.replaceAll(".", "\\.")} was deleted`,
+          "u",
+        ),
+        new RegExp(`base test ${specA.replaceAll(".", "\\.")} moved to`, "u"),
+      ];
+    })(),
+    (() => {
+      // The same 1:1 rule holds for owned tests with a single execution owner.
+      return [
+        "two identical deleted unit tests share one rename destination",
+        mutate(pr, (e) => {
+          e.baseTree[second] = e.baseTree[first];
+          const renamed = first.replace(/\.test\.mjs$/u, "-renamed.test.mjs");
+          e.tree[renamed] = e.baseTree[first];
+          delete e.tree[first];
+          delete e.tree[second];
+          e.inventory.candidate.unitList = unitList
+            .replace(`"${first}"`, `"${renamed}"`)
+            .replace(`"${second}",`, "");
+        }),
+        "fail",
+        new RegExp(
+          `base test (?:${[first, second].map((file) => file.replaceAll(".", "\\.")).join("|")}) was deleted`,
+          "u",
+        ),
+        /moved to tests\/.*-renamed\.test\.mjs/u,
+      ];
+    })(),
     [
       "missing base plan file",
       mutate(pr, (e) => {

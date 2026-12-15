@@ -366,6 +366,22 @@ test("critical review detects test weakening, skip guards, and deletions", async
         ),
       ],
       [
+        "Playwright filter whitespace changed beside a retry reduction",
+        testPatch(
+          ['  retries: 2, grep: /billing smoke/, testIgnore: ["a b"],'],
+          ['  retries: 1, grep: /billing  smoke/, testIgnore: ["a b"],'],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright string whitespace changed beside a retry reduction",
+        testPatch(
+          ['  retries: 2, testIgnore: ["**/billing spec.ts"],'],
+          ['  retries: 1, testIgnore: ["**/billing\tspec.ts"],'],
+          retryConfig,
+        ),
+      ],
+      [
         "Playwright retry line replaced by a filter line",
         testPatch(
           ["  retries: 1,", "  workers: 2,"],
