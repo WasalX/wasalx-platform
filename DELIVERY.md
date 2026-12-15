@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r60.
+Follows engineering standard r62.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 

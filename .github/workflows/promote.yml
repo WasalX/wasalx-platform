@@ -8,6 +8,10 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: wasalx-run-promote-run-${{ github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   promote:
     permissions:
