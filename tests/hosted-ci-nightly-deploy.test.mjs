@@ -2134,6 +2134,8 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
     "synchronize",
     "reopened",
     "edited",
+    "labeled",
+    "unlabeled",
   ]);
   const format = jobs["workflow-lint"].steps.find((step) =>
     runsFile(step.run ?? "", "scripts/pr-format-check.py", "--event"),
