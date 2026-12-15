@@ -571,6 +571,90 @@ ${body}`,
   });
 });
 
+// P0-2 regression: the guard classifies the host and forwards it exactly as
+// Node's Socket#connect reads them, so no decorated host, falsy path or
+// non-decimal port can pass as loopback to the guard and reach an unguarded
+// lookup or address in Node. Every refused case carries a fake answer or an
+// address literal, so even a regressed guard reaches no resolver: it reaches
+// 0.0.0.0 on this host only and fails this test at once.
+test("the unit guard and Node read every connect form alike", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "native-guard-forms-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const guard = new URL("../.github/ci-evidence/guard.mjs", import.meta.url);
+  const receipt = join(dir, "walltime.jsonl");
+  writeFileSync(
+    join(dir, "forms.test.mjs"),
+    `import test from "node:test";
+import assert from "node:assert/strict";
+import net from "node:net";
+import { once } from "node:events";
+const answer = (address, family) => (host, o, cb) =>
+  cb(null, o.all ? [{ address, family }] : address, family);
+const outside = answer("0.0.0.0", 4);
+const local = answer("127.0.0.1", 4);
+const outcome = (socket) =>
+  Promise.race([
+    once(socket, "error").then(([e]) => e.code),
+    once(socket, "data").then(([d]) => String(d)),
+  ]).finally(() => socket.destroy());
+test("decorated hosts, falsy paths and non-decimal ports stay guarded", async () => {
+  const server = net.createServer((socket) => socket.end("ok"));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  const hex = "0x" + port.toString(16);
+  const blocked = {
+    "bracketed IPv4 with a fake answer": () => net.connect({ host: "[127.0.0.1]", port, lookup: outside }),
+    "bracketed IPv6 with a fake answer": () => net.connect({ host: "[::1]", port, lookup: outside }),
+    "padded IPv4 with a fake answer": () => net.connect({ host: " 127.0.0.1 ", port, lookup: outside }),
+    "trailing-dot IPv4 with a fake answer": () => net.connect({ host: "127.0.0.1.", port, lookup: outside }),
+    "uppercase localhost with a fake answer": () => net.connect({ host: "LOCALHOST", port, lookup: outside }),
+    "trailing-dot localhost without a lookup": () => net.connect({ host: "localhost.", port }),
+    "uppercase localhost without a lookup": () => net.createConnection(port, "LOCALHOST"),
+    "lookup that is not a function": () => net.connect({ host: "localhost", port, lookup: "dns" }),
+    "empty path beside an address": () => net.connect({ path: "", host: "0.0.0.0", port }),
+    "hexadecimal positional port": () => new net.Socket().connect(hex, "0.0.0.0"),
+    "pre-normalized arguments": () => new net.Socket().connect(net._normalizeArgs([{ host: "[127.0.0.1]", port, lookup: outside }])),
+  };
+  for (const [name, open] of Object.entries(blocked))
+    assert.equal(await outcome(open()), "ERR_UNIT_ISOLATION", name);
+  const open = {
+    "IPv4 literal": () => net.connect({ host: "127.0.0.1", port }),
+    "bracketed name with a loopback answer": () => net.connect({ host: "[127.0.0.1]", port, lookup: local }),
+    "positional decimal port": () => new net.Socket().connect(String(port), "127.0.0.1"),
+    "hexadecimal positional port to loopback": () => new net.Socket().connect(hex, "127.0.0.1"),
+    "pre-normalized loopback arguments": () => new net.Socket().connect(net._normalizeArgs([port, "127.0.0.1"])),
+  };
+  for (const [name, connect] of Object.entries(open))
+    assert.equal(await outcome(connect()), "ok", name);
+  server.close();
+});
+`,
+  );
+  const env = { ...process.env, NATIVE_UNIT_GUARD: receipt };
+  delete env.NODE_TEST_CONTEXT;
+  const run = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      guard.href,
+      "--test",
+      "--test-timeout=30000",
+      "--test-reporter=tap",
+      "forms.test.mjs",
+    ],
+    { cwd: dir, env, encoding: "utf8", timeout: 60000 },
+  );
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(
+    run.stdout,
+    /^ok \d+ - decorated hosts, falsy paths and non-decimal ports stay guarded$/mu,
+    run.stdout + run.stderr,
+  );
+  const [row] = readFileSync(receipt, "utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(row.violations, 11);
+});
+
 test("the guard accepts only loopback addresses and reads the runner test timeout", async () => {
   const { guardLookup, isLoopback, testTimeout } =
     await import("../.github/ci-evidence/guard.mjs");
@@ -578,9 +662,9 @@ test("the guard accepts only loopback addresses and reads the runner test timeou
     "127.0.0.1",
     "127.9.8.7",
     "::1",
-    "[::1]",
     "0:0:0:0:0:0:0:1",
     "::ffff:127.0.0.1",
+    "::FFFF:127.0.0.1",
   ])
     assert.equal(isLoopback(host), true, String(host));
   for (const host of [
@@ -592,6 +676,12 @@ test("the guard accepts only loopback addresses and reads the runner test timeou
     "::2",
     "2001:db8::1",
     "::ffff:192.0.2.1",
+    // Not IP literals to Node's net.isIP, so not loopback addresses either.
+    "[::1]",
+    "[127.0.0.1]",
+    " 127.0.0.1",
+    "127.0.0.1 ",
+    "127.0.0.1.",
     undefined,
     "",
     "localhost",

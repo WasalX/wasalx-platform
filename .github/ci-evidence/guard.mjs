@@ -9,30 +9,41 @@ import net from "node:net";
 import { relative } from "node:path";
 import { performance } from "node:perf_hooks";
 
+// Socket#connect normalizes its arguments with net._normalizeArgs unless it
+// receives an array that function already produced (net.connect passes one).
+// The guard uses the same function and symbol, so it reads (options[, listener]),
+// (port[, host][, listener]) and (path[, listener]) exactly as Node does.
+const normalizeArgs = net._normalizeArgs;
+const normalizedArgs =
+  typeof normalizeArgs === "function"
+    ? Object.getOwnPropertySymbols(normalizeArgs([]))[0]
+    : undefined;
+
 const receipt = process.env.NATIVE_UNIT_GUARD;
 if (receipt !== undefined && process.env.NODE_TEST_CONTEXT === "child-v8") {
   delete process.env.NATIVE_UNIT_GUARD;
   install(receipt);
 }
 
-// Loopback addresses only. A name is never trusted by itself: every address a
-// lookup answers for it, including for localhost, must pass this check.
+// Loopback addresses only, in the exact form Node's net.isIP accepts: a
+// bracketed, padded or otherwise decorated address is not an IP literal to
+// Node, so it is not one here either. A name is never trusted by itself: every
+// address a lookup answers for it, including for localhost, must pass this check.
 export function isLoopback(address) {
-  const name = String(address ?? "")
-    .toLowerCase()
-    .replace(/^\[(.*)\]$/u, "$1");
+  const name = typeof address === "string" ? address : "";
   if (net.isIPv4(name)) return name.split(".")[0] === "127";
   if (!net.isIPv6(name)) return false;
-  const mapped = /^(?:0{0,4}:){0,5}:?ffff:(\d+\.\d+\.\d+\.\d+)$/u.exec(name);
+  const lower = name.toLowerCase();
+  const mapped = /^(?:0{0,4}:){0,5}:?ffff:(\d+\.\d+\.\d+\.\d+)$/u.exec(lower);
   if (mapped) return mapped[1].split(".")[0] === "127";
-  return /^(?:0{0,4}:){7}0{0,3}1$|^::(?:0{0,4}:){0,5}0{0,3}1$/u.test(name);
+  return /^(?:0{0,4}:){7}0{0,3}1$|^::(?:0{0,4}:){0,5}0{0,3}1$/u.test(lower);
 }
 
-// Names that may reach the system resolver. Any other name needs a custom
-// lookup (such as a fake DNS answer); without one it is refused before any
-// resolver runs.
+// Names that may reach the system resolver. Any other name, including a case,
+// padding or trailing-dot variant, needs a custom lookup (such as a fake DNS
+// answer); without one it is refused before any resolver runs.
 function localName(name) {
-  return name === "localhost" || name.endsWith(".localhost");
+  return /^(?:[a-z\d-]+\.)*localhost$/u.test(name);
 }
 
 // Wrap a lookup so that an error passes through and any answer with an address
@@ -60,21 +71,6 @@ function blocked(target) {
   return error;
 }
 
-// Socket#connect receives (options[, listener]), (port[, host][, listener]),
-// (path[, listener]) or the array that net.connect normalizes them into.
-function destination(args) {
-  const first = Array.isArray(args[0]) ? args[0][0] : args[0];
-  if (first !== null && typeof first === "object") {
-    if (first.path !== undefined && first.path !== null) return null;
-    return { host: first.host, port: first.port, options: first };
-  }
-  if (typeof first === "string" && !/^\s*\d+\s*$/u.test(first)) return null;
-  return {
-    host: typeof args[1] === "string" ? args[1] : undefined,
-    port: first,
-  };
-}
-
 export function install(path, report = (line) => appendFileSync(path, line)) {
   const violations = [];
   const fail = (target) => {
@@ -84,43 +80,46 @@ export function install(path, report = (line) => appendFileSync(path, line)) {
     process.exitCode = 1;
     return error;
   };
+  if (typeof normalizedArgs !== "symbol")
+    throw new Error("Unit isolation needs net._normalizeArgs; none was found");
   const connect = net.Socket.prototype.connect;
   net.Socket.prototype.connect = function guardedConnect(...args) {
-    const target = destination(args);
-    if (!target) return connect.apply(this, args);
-    // Socket#connect defaults an absent or empty host to localhost.
-    const host =
-      String(target.host ?? "")
-        .toLowerCase()
-        .replace(/^\[(.*)\]$/u, "$1") || "localhost";
-    const name = host + ":" + String(target.port);
+    const [options, listener] =
+      Array.isArray(args[0]) && args[0][normalizedArgs]
+        ? args[0]
+        : normalizeArgs(args);
+    // Node reads every option from this one snapshot, so the values the guard
+    // checks are the values the runtime connects with.
+    const checked = { ...options };
+    const forward = (extra) => {
+      const normalized = [{ ...checked, ...extra }, listener];
+      normalized[normalizedArgs] = true;
+      return connect.call(this, normalized);
+    };
+    // Node treats any truthy path as a local pipe and ignores host and port.
+    if (checked.path) return forward();
+    // Node connects to options.host || "localhost": directly when net.isIP
+    // accepts that exact string, and through options.lookup or dns.lookup
+    // otherwise.
+    const host = checked.host || "localhost";
+    const name = String(host) + ":" + String(checked.port);
     const refuse = (error) => {
       process.nextTick(() => this.destroy(error));
       return this;
     };
+    if (typeof host !== "string") return refuse(fail(name));
     if (net.isIP(host))
-      return isLoopback(host) ? connect.apply(this, args) : refuse(fail(name));
-    const custom =
-      typeof target.options?.lookup === "function"
-        ? target.options.lookup
-        : null;
+      return isLoopback(host) ? forward() : refuse(fail(name));
+    // Every other host reaches a lookup, so the guard always supplies one.
+    const custom = checked.lookup ?? null;
+    if (custom !== null && typeof custom !== "function")
+      return refuse(fail(name));
     if (!custom && !localName(host)) return refuse(fail(name));
-    const guarded = {
-      ...(target.options ?? { port: target.port, host: target.host }),
+    return forward({
       lookup: guardLookup(custom ?? dns.lookup, (via) =>
         fail(name + " (" + via + ")"),
       ),
-    };
-    if (Array.isArray(args[0])) {
-      const normalized = [guarded, ...args[0].slice(1)];
-      for (const symbol of Object.getOwnPropertySymbols(args[0]))
-        normalized[symbol] = args[0][symbol];
-      return connect.call(this, normalized);
-    }
-    const listener = args.find((arg) => typeof arg === "function");
-    return listener
-      ? connect.call(this, guarded, listener)
-      : connect.call(this, guarded);
+    });
   };
   const file = relative(process.cwd(), process.argv[1] ?? "");
   const timeout = testTimeout(process.execArgv);
