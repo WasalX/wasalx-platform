@@ -46,6 +46,7 @@ export const unitFiles = ["tests/operator-input.test.mjs","tests/no-agent-instru
   "tests/direct-dispatch-fence.test.mjs",
   "tests/e2e-prerequisites-identity.test.mjs",
   "tests/e2e-prerequisites-operator.test.mjs",
+  "tests/fixture-data-reset.test.mjs",
   "tests/group-designation-cleanup.test.mjs",
   "tests/group-designation-evidence.test.mjs",
   "tests/group-workspace-receipts.test.mjs",

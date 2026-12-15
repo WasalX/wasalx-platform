@@ -4517,3 +4517,105 @@ function syncActiveFixtureRules() {
     }),
   );
 }
+
+const initialFixtureState = structuredClone({
+  tenant,
+  workspaceSettings,
+  groupWorkspaceSettings,
+  nativeRoutingSync,
+  connections,
+  wahaOutboundPolicies,
+  groups,
+  rules,
+  ruleSetVersions,
+  deliveries,
+  reviews,
+  cases,
+  audit,
+  teamMembers,
+  teamInvitations,
+  supportAccessRequests,
+  privacyRetentionPolicy,
+  privacyLegalHolds,
+  privacyRequests,
+  botFlows,
+  botActions,
+  botActionRevisions: Array.from(botActionRevisions.entries()),
+  botAssignments,
+  botConversations,
+  clientRoutingVersions,
+  clientRoutingIntegrations,
+  clientRoutingQualifications,
+});
+
+function replaceRecord(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+) {
+  for (const key of Object.keys(target)) {
+    delete target[key];
+  }
+  Object.assign(target, source);
+}
+
+function replaceArray<T>(target: T[], source: readonly T[]) {
+  target.splice(0, target.length, ...source);
+}
+
+export function resetFixtureData(): void {
+  const snapshot = structuredClone(initialFixtureState);
+  replaceRecord(tenant as Record<string, unknown>, snapshot.tenant);
+  replaceRecord(
+    workspaceSettings as Record<string, unknown>,
+    snapshot.workspaceSettings,
+  );
+  replaceRecord(
+    groupWorkspaceSettings as Record<string, unknown>,
+    snapshot.groupWorkspaceSettings,
+  );
+  replaceRecord(
+    nativeRoutingSync as unknown as Record<string, unknown>,
+    snapshot.nativeRoutingSync as unknown as Record<string, unknown>,
+  );
+  replaceRecord(privacyRetentionPolicy, snapshot.privacyRetentionPolicy);
+
+  replaceArray(connections, snapshot.connections);
+  replaceArray(wahaOutboundPolicies, snapshot.wahaOutboundPolicies);
+  replaceArray(groups, snapshot.groups);
+  replaceArray(rules, snapshot.rules);
+  replaceArray(ruleSetVersions, snapshot.ruleSetVersions);
+  replaceArray(deliveries, snapshot.deliveries);
+  replaceArray(reviews, snapshot.reviews);
+  replaceArray(cases, snapshot.cases);
+  replaceArray(audit, snapshot.audit);
+  replaceArray(teamMembers, snapshot.teamMembers);
+  replaceArray(teamInvitations, snapshot.teamInvitations);
+  replaceArray(supportAccessRequests, snapshot.supportAccessRequests);
+  replaceArray(privacyLegalHolds, snapshot.privacyLegalHolds);
+  replaceArray(privacyRequests, snapshot.privacyRequests);
+  replaceArray(botFlows, snapshot.botFlows);
+  replaceArray(botActions, snapshot.botActions);
+  replaceArray(botAssignments, snapshot.botAssignments);
+  replaceArray(botConversations, snapshot.botConversations);
+  replaceArray(clientRoutingVersions, snapshot.clientRoutingVersions);
+  replaceArray(clientRoutingIntegrations, snapshot.clientRoutingIntegrations);
+  replaceArray(
+    clientRoutingQualifications,
+    snapshot.clientRoutingQualifications,
+  );
+
+  groupWorkspaceGroups.clear();
+  groupWorkspaceGrants.clear();
+  nativeRoutingCommands.clear();
+  privacyRequestKeys.clear();
+  providerEvents.clear();
+  outbox.clear();
+  caseDetachOperations.clear();
+  botActionRevisions.clear();
+  for (const [key, value] of snapshot.botActionRevisions) {
+    botActionRevisions.set(key, value);
+  }
+  botActionQualifications.clear();
+  fixturePrivacyAdmissions.clear();
+  ruleCloneOperations.clear();
+}
