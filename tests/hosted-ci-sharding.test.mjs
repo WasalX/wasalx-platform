@@ -18,6 +18,8 @@ import {
   collectionFiles,
   inventory,
   shardFiles,
+  unitTestTimeout,
+  unitTestTimeoutMs,
   validateTimings,
 } from "../scripts/hosted-ci.mjs";
 import { selectUnitFiles } from "../scripts/affected-unit-tests.mjs";
@@ -834,6 +836,21 @@ test("nested hosted run preserves outer evidence", () => {
     ["unit-files", "unit"],
   );
   assert.deepEqual(rows[0].results, [[fixture, "pass"]]);
+  // The guarded file process records its wall time and the bounded test timeout;
+  // the nested runner it starts records nothing.
+  const walltimes = (await readFile(join(directory, "walltime.jsonl"), "utf8"))
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  assert.deepEqual(
+    walltimes.map(({ file, test_timeout_ms, violations }) => [
+      file,
+      test_timeout_ms,
+      violations,
+    ]),
+    [[fixture, unitTestTimeoutMs, 0]],
+  );
+  assert(Number.isFinite(walltimes[0].seconds) && walltimes[0].seconds > 0);
   assert.match(
     await readFile(join(coverageDir, "unit-coverage.md"), "utf8"),
     /Line coverage: 100\.00%/u,
@@ -862,4 +879,31 @@ test("full unit shards cover the unit inventory, including the add-on fixture co
   ]) {
     assert(covered.includes(`tests/${file}.test.mjs`), file);
   }
+});
+
+test("unit tests run under a measured, bounded per-test hang timeout", async () => {
+  const timings = JSON.parse(
+    await readFile(
+      new URL("../scripts/hosted-ci-timings.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const slowest = Math.max(
+    timings.defaultMs,
+    ...Object.values(timings.filesMs),
+  );
+  assert.equal(unitTestTimeoutMs, unitTestTimeout(timings));
+  assert(
+    unitTestTimeoutMs >= slowest * 2 && unitTestTimeoutMs < slowest * 2 + 1000,
+  );
+  // The verifier's ceiling stays below the six-minute unit job limit.
+  assert(unitTestTimeoutMs <= 5 * 60_000);
+  assert.equal(
+    unitTestTimeout({ defaultMs: 4000, filesMs: { "tests/a.test.mjs": 1200 } }),
+    8000,
+  );
+  assert.equal(
+    unitTestTimeout({ defaultMs: 100, filesMs: { "tests/a.test.mjs": 1001 } }),
+    3000,
+  );
 });

@@ -2,10 +2,12 @@
 
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
 import sys
+import time
 import unittest
 
 
@@ -40,6 +42,8 @@ class Result(unittest.TextTestResult):
 
 
 def python_suite(path):
+    # Full-file wall time: import, discovery, fixtures, execution and teardown.
+    started = time.perf_counter()
     spec = importlib.util.spec_from_file_location(Path(path).stem, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -61,7 +65,33 @@ def python_suite(path):
             ),
             file=stream,
         )
+    seconds = time.perf_counter() - started
+    with walltimes.open("a") as stream:
+        row = dict(file=path, seconds=seconds, test_timeout_ms=None, violations=0)
+        print(json.dumps(row), file=stream)
     return not result.wasSuccessful()
+
+
+def walltime_report(lines):
+    """Merge per-file receipts; a repeated, negative or non-finite one fails."""
+    files, limits = {}, {}
+    for line in lines:
+        row = json.loads(line)
+        file, seconds, limit = row["file"], row["seconds"], row["test_timeout_ms"]
+        if (
+            not isinstance(file, str)
+            or not file
+            or file in files
+            or type(seconds) not in (int, float)
+            or not math.isfinite(seconds)
+            or seconds < 0
+            or row["violations"] != 0
+        ):
+            raise SystemExit(f"invalid wall-time receipt for {file!r}")
+        files[file] = seconds
+        if limit is not None:
+            limits[file] = limit
+    return dict(files=files, test_timeouts_ms=limits)
 
 
 def seal():
@@ -85,13 +115,19 @@ def seal():
     reports.with_name("evidence.json").write_text(
         json.dumps(dict(provenance=provenance, suites=suites))
     )
+    lines = walltimes.read_text().splitlines() if walltimes.exists() else []
+    reports.with_name("walltime.json").write_text(
+        json.dumps(dict(provenance=provenance, **walltime_report(lines)))
+    )
     slug = re.sub("[^a-zA-Z0-9-]", "_", leg)
     with open(env["GITHUB_OUTPUT"], "a") as out:
         print(f"name=native-{provenance['run_attempt']}-{slug}", file=out)
+        print(f"walltime=native-walltime-{provenance['run_attempt']}-{slug}", file=out)
 
 
 if __name__ == "__main__":
     reports = Path(os.environ["RUNNER_TEMP"]) / "native.jsonl"
+    walltimes = reports.with_name("walltime.jsonl")
     if sys.argv[1:] == ["seal"]:
         seal()
     else:

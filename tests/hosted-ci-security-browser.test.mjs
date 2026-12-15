@@ -582,6 +582,18 @@ function requireNativeUpload(step) {
   });
 }
 
+// Full-file wall times travel in their own archive, which the base verifier ignores.
+function requireWalltimeUpload(step) {
+  assert.match(step.uses, /^actions\/upload-artifact@[a-f0-9]{40}$/u);
+  assert.equal(step.if, "steps.native.outcome == 'success'");
+  assert.equal(step["continue-on-error"], undefined);
+  assert.deepEqual(step.with, {
+    name: "${{ steps.native.outputs.walltime }}",
+    path: "${{ runner.temp }}/walltime.json",
+    "if-no-files-found": "error",
+  });
+}
+
 test("Hosted Keycloak identity job builds the project image and requires the isolated cases", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const job = jobs["keycloak-identity"];
@@ -602,8 +614,9 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
   const uploads = job.steps.filter((step) =>
     step.uses?.startsWith("actions/upload-artifact@"),
   );
-  assert.equal(uploads.length, 1);
+  assert.equal(uploads.length, 2);
   requireNativeUpload(uploads[0]);
+  requireWalltimeUpload(uploads[1]);
   const gate = jobs["ci-gate"];
   assert(gate.needs.includes("keycloak-identity"));
 });
@@ -757,10 +770,13 @@ test("Browser capture jobs make only bounded artifact delivery advisory", async 
     );
     assert.equal(
       uploads.length,
-      testId === "compatibility-tests" ? 1 : 2,
+      testId === "compatibility-tests" ? 1 : 3,
       "each producer gets one delivery attempt per artifact",
     );
-    if (testId !== "compatibility-tests") requireNativeUpload(uploads[1]);
+    if (testId !== "compatibility-tests") {
+      requireNativeUpload(uploads[1]);
+      requireWalltimeUpload(uploads[2]);
+    }
     const [upload] = uploads;
     const clock = steps.find((step) => step.id === "evidence-clock");
     const testStep = steps.find((step) => step.id === testId);
@@ -1059,8 +1075,9 @@ test("Storybook uploads native IDs and limits diagnostics to failures", async ()
   const uploads = jobs.storybook.steps.filter((step) =>
     step.uses?.startsWith("actions/upload-artifact@"),
   );
-  assert.equal(uploads.length, 2);
+  assert.equal(uploads.length, 3);
   requireNativeUpload(uploads[1]);
+  requireWalltimeUpload(uploads[2]);
   const [upload] = uploads;
   assert.equal(upload.if, "failure()");
   assert.equal(upload.with.name, "storybook-audit");

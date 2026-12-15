@@ -17,6 +17,9 @@ const config = JSON.parse(readFileSync(new URL("./hosted-ci-config.json", import
 const unitWorkers = 4;
 const timingProfileFile = "hosted-ci-timings.json";
 const timings = validateTimings(JSON.parse(readFileSync(new URL(timingProfileFile, import.meta.url))));
+// Each unit test fails at twice the slowest measured unit file, before the
+// six-minute unit job limit, so a hang names the responsible test.
+export const unitTestTimeoutMs = unitTestTimeout(timings);
 
 function assertPlainObject(value, field) {
   assert(value !== null && typeof value === "object" && !Array.isArray(value), `${field} must be a plain object`);
@@ -59,6 +62,11 @@ export function validateTimings(profile) {
   setupWeight(profile.firstShardSetupMs, `${timingProfileFile}.firstShardSetupMs`);
   validateDurations(profile.filesMs, `${timingProfileFile}.filesMs`);
   return profile;
+}
+
+export function unitTestTimeout(profile) {
+  const slowest = Math.max(profile.defaultMs, ...Object.values(profile.filesMs));
+  return Math.ceil((slowest * 2) / 1000) * 1000;
 }
 
 export function shardFiles(
@@ -182,14 +190,24 @@ async function main() {
     const env = { ...process.env };
     delete env.NATIVE_UNIT;
     delete env.NATIVE_LEG;
+    delete env.NATIVE_UNIT_GUARD;
+    // Each test file process loads the isolation guard, which records the
+    // file's full wall time and drops this variable before any test runs.
+    const guard = [];
+    if (process.env.NATIVE_UNIT === "1") {
+      env.NATIVE_UNIT_GUARD = resolve(process.env.RUNNER_TEMP, "walltime.jsonl");
+      guard.push("--import", new URL("../.github/ci-evidence/guard.mjs", import.meta.url).href);
+    }
     const result = spawnSync(
       process.execPath,
       [
         "--experimental-strip-types",
         "--import",
         "./tests/helpers/operator-input-fixtures.mjs",
+        ...guard,
         "--test",
         `--test-concurrency=${unitWorkers}`,
+        `--test-timeout=${unitTestTimeoutMs}`,
         ...reporters,
         ...coverage,
         ...selected,

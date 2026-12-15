@@ -29,6 +29,7 @@ import hashlib
 import io
 import zipfile
 import json
+import math
 import os
 import re
 import shlex
@@ -59,6 +60,15 @@ RECORD_KEYS = {
     "selector",
 }
 INHERITED = {"success", "skipped"}
+# A unit test's hang timeout must fire before the six-minute unit job limit, so
+# a hang fails with the responsible test rather than the cancelled job.
+UNIT_TEST_TIMEOUT_MAX_MS = 5 * 60_000
+# Tier 3 targets 20 minutes end to end. A job limit beyond an hour is unbounded
+# for this pipeline, as is GitHub's 360-minute default for a missing one.
+JOB_TIMEOUT_MAX_MINUTES = 60
+JOB_KEY = re.compile(r"  ([A-Za-z_][\w-]*):[ \t]*(?:#.*)?")
+JOB_FIELD = re.compile(r"    ([\w-]+):(?:[ \t]+(.*?))?[ \t]*(?:[ \t]#.*)?")
+LITERAL_MINUTES = re.compile(r"(?:&[\w-]+[ \t]+)?([1-9][0-9]*)")
 
 
 class EvidenceError(Exception):
@@ -2284,6 +2294,7 @@ def evaluate_policy(policy, other, evidence, inputs, authority):
     errors = check_provenance(policy, evidence)
     errors += plan_paths(policy, evidence["tree"])
     errors += check_plan_sources(policy, evidence["tree"], inputs["invocations"])
+    errors += check_job_limits(policy, inputs["invocations"].get(policy["workflow"]))
     if evidence["event"] == "pull_request":
         found, selection, checks_required = check_selection(
             policy,
@@ -2585,13 +2596,34 @@ def unique_fields(pairs):
 
 def read_native(context, name, job, artifacts, download):
     """Bind the archive to the actual producer, including inherited successes."""
+    return read_archive(
+        context, name, job, artifacts, download, "native", "evidence.json", "suites"
+    )["suites"]
+
+
+def read_walltime(context, name, job, artifacts, download):
+    """Read the producer's full-file wall times from their own bound archive."""
+    return read_archive(
+        context,
+        name,
+        job,
+        artifacts,
+        download,
+        "native-walltime",
+        "walltime.json",
+        "files",
+        "test_timeouts_ms",
+    )
+
+
+def read_archive(context, name, job, artifacts, download, prefix, member, *fields):
     leg = job["name"]
     attempt = str(job["run_attempt"])
     slug = re.sub("[^a-zA-Z0-9-]", "_", leg)
-    matches = [a for a in artifacts if a["name"] == f"native-{attempt}-{slug}"]
+    matches = [a for a in artifacts if a["name"] == f"{prefix}-{attempt}-{slug}"]
     if len(matches) != 1:
         raise EvidenceError(
-            f"{leg}: expected one native artifact for attempt {attempt}"
+            f"{leg}: expected one {prefix} artifact for attempt {attempt}"
         )
     artifact = matches[0]
     run = artifact["workflow_run"]
@@ -2616,18 +2648,83 @@ def read_native(context, name, job, artifacts, download):
         raise EvidenceError(f"{leg}: artifact digest mismatch")
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         if (
-            archive.namelist() != ["evidence.json"]
+            archive.namelist() != [member]
             or archive.infolist()[0].file_size > 16 * 1024 * 1024
         ):
             raise EvidenceError(f"{leg}: unexpected archive contents")
-        report = json.loads(
-            archive.read("evidence.json"), object_pairs_hook=unique_fields
-        )
-    if set(report) != {"provenance", "suites"} or report["provenance"] != dict(
+        report = json.loads(archive.read(member), object_pairs_hook=unique_fields)
+    if set(report) != {"provenance", *fields} or report["provenance"] != dict(
         context, job=name, leg=leg, run_attempt=attempt
     ):
-        raise EvidenceError(f"{leg}: native provenance mismatch")
-    return report["suites"]
+        raise EvidenceError(f"{leg}: {prefix} provenance mismatch")
+    return report
+
+
+def walltime_files(rows):
+    """The files a leg executed: assigned unit files and Python test suites."""
+    unit = {
+        file for row in rows if row["suite"] == "unit-files" for file in row["selected"]
+    }
+    python = {row["suite"] for row in rows if row["suite"].endswith(".py")}
+    return unit | python, unit
+
+
+def check_walltime(leg, rows, report):
+    """Every executed file has one finite, non-negative full-file wall time, and
+    every unit file ran under a bounded per-test hang timeout."""
+    expected, unit = walltime_files(rows)
+    files, limits = report["files"], report["test_timeouts_ms"]
+    if not isinstance(files, dict) or set(files) != expected:
+        raise EvidenceError(f"{leg}: wall times do not match the executed files")
+    for file, seconds in files.items():
+        if (
+            type(seconds) not in (int, float)
+            or not math.isfinite(seconds)
+            or seconds < 0
+        ):
+            raise EvidenceError(f"{leg}: invalid wall time for {file}")
+    if not isinstance(limits, dict) or set(limits) != unit:
+        raise EvidenceError(f"{leg}: unit files without a test timeout")
+    for file, limit in limits.items():
+        if type(limit) is not int or not 0 < limit <= UNIT_TEST_TIMEOUT_MAX_MS:
+            raise EvidenceError(f"{leg}: unbounded test timeout for {file}")
+
+
+def check_job_limits(policy, source):
+    """Each planned job that runs steps sets a literal, bounded timeout-minutes.
+    An expression, alias, zero, missing or excessive limit fails closed."""
+    if not isinstance(source, str):
+        return [f"plan workflow {policy['workflow']} is unreadable for job limits"]
+    jobs, current, inside = {}, None, False
+    for line in source.splitlines():
+        if line and not line[0].isspace() and not line.startswith("#"):
+            inside, current = line.rstrip() == "jobs:", None
+            continue
+        if not inside:
+            continue
+        key = JOB_KEY.fullmatch(line)
+        if key:
+            current = jobs.setdefault(key.group(1), {})
+            continue
+        field = JOB_FIELD.fullmatch(line)
+        if current is not None and field:
+            current.setdefault(field.group(1), []).append(field.group(2) or "")
+    errors = []
+    for name in policy["jobs"]:
+        fields = jobs.get(name)
+        if fields is None:
+            errors.append(f"job {name} is missing from {policy['workflow']}")
+            continue
+        if "uses" in fields:
+            continue  # A reusable workflow call sets limits in the called jobs.
+        values = fields.get("timeout-minutes", [])
+        literal = LITERAL_MINUTES.fullmatch(values[0]) if len(values) == 1 else None
+        if not literal or int(literal.group(1)) > JOB_TIMEOUT_MAX_MINUTES:
+            errors.append(
+                f"job {name} needs one literal timeout-minutes from 1 to "
+                f"{JOB_TIMEOUT_MAX_MINUTES}, not {values or 'none'}"
+            )
+    return errors
 
 
 def reconcile(row, allowed, partition=False):
@@ -2764,6 +2861,10 @@ def native_gate(evidence, policy):
             suites = ["unit-files"]
         if sorted(row["suite"] for row in rows) != sorted(suites):
             raise EvidenceError(f"{leg}: missing or unexpected native suite")
+        if walltime_files(rows)[0]:
+            check_walltime(
+                leg, rows, read_walltime(context, name, jobs[0], artifacts, download)
+            )
         return name, leg, rows
 
     partitions = {}
@@ -3012,15 +3113,17 @@ def gather(shadow=False):
         }
 
     if shadow:
-        # Native shadow verification needs only the candidate unit inventory.
+        # Native shadow verification needs the candidate unit inventory, and
+        # the job-limit check needs the candidate workflow.
         unit_path = candidate_policy["inventory"]["unitList"]
+        workflow = candidate_policy["workflow"]
         authority_inputs = {
             "inventory": {
                 "candidate": {
                     "unitList": file_at(repo, tested_blobs, unit_path, tested)
                 }
             },
-            "invocations": {},
+            "invocations": {workflow: file_at(repo, tested_blobs, workflow, tested)},
         }
     else:
         authority_inputs = inputs_for(authority)
@@ -3137,7 +3240,10 @@ def main(argv):
                     "status": "pass",
                     "notes": [],
                     "deviations": [],
-                    "errors": check_provenance(policy, evidence),
+                    "errors": check_provenance(policy, evidence)
+                    + check_job_limits(
+                        policy, evidence["invocations"].get(policy["workflow"])
+                    ),
                 }
                 if shadow
                 else evaluate(evidence)

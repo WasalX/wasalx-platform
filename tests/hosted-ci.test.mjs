@@ -858,20 +858,12 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     const legs = matrixLegs[id];
     assert.equal(Boolean(job.strategy?.matrix), Boolean(legs), id);
     if (legs) matrixP95(record, legs, id);
-    const separateZammad = id === "images";
-    const defaultP95 = separateZammad
-      ? Math.max(...legs.filter(leg => leg !== "zammad").map(leg => record.legs[leg].p95_minutes))
-      : p95;
     const retryBudget = retryBudgets.get("ci.yml/" + id) ?? 0;
-    const limit = Math.max(jobTimeoutCap(defaultP95), retryBudget);
-    if (id === "checks") {
-      const unitLimit = jobTimeoutCap(Math.max(record.legs["Unit 1/2"].p95_minutes, record.legs["Unit 2/2"].p95_minutes));
-      const lintLimit = jobTimeoutCap(record.legs.Lint.p95_minutes);
-      const otherLimit = jobTimeoutCap(Math.max(record.legs.Collection.p95_minutes, record.legs.Typecheck.p95_minutes));
-      assert.equal(job["timeout-minutes"], "${{ matrix.mode == 'unit' && " + unitLimit +
-        " || matrix.mode == 'lint' && " + lintLimit + " || " + otherLimit + " }}",
-        id + " matrix timeouts must match r60 caps");
-      continue;
+    // r63: a matrix job sets one literal limit from its slowest leg, so the
+    // standard's job-limit check reads it without an expression.
+    const limit = Math.max(jobTimeoutCap(p95), retryBudget);
+    if (legs) {
+      assert.equal(p95, Math.max(...legs.map(leg => record.legs[leg].p95_minutes)), id + " p95 is its slowest leg");
     }
     if (id === "application-e2e") {
       const ownerLegs = legs.filter(leg => leg.split(", ")[1] === "tenant_owner");
@@ -881,14 +873,9 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       assert.deepEqual(ownerTimeouts, [ownerLimit, ownerLimit, ownerLimit], id + " owner caps");
       const nonOwnerLimit = limitForLegs(otherLegs);
       assert.deepEqual(nonOwnerTimeouts, [nonOwnerLimit, nonOwnerLimit, nonOwnerLimit, nonOwnerLimit], id + " non-owner caps");
-      assert.equal(job["timeout-minutes"], "${{ matrix.suite.timeout_minutes }}", id);
-      continue;
+      assert.equal(job["timeout-minutes"], Math.max(ownerLimit, nonOwnerLimit), id);
     }
-    const zammadLimit = separateZammad ? jobTimeoutCap(record.legs.zammad.p95_minutes) : 0;
-    const expectedLimit = separateZammad
-      ? "${{ matrix.image == 'zammad' && " + zammadLimit + " || " + limit + " }}"
-      : limit;
-    assert.equal(job["timeout-minutes"], expectedLimit, id);
+    assert.equal(job["timeout-minutes"], limit, id);
   }
 
   const { publish } = timing.jobs;
@@ -898,17 +885,12 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const defaultPublishP95 = Math.max(...Object.entries(publish.image_legs)
     .filter(([image]) => image !== "zammad")
     .map(([image, sample]) => measuredP95(sample, "publish/" + image)));
-  const image = "connector-worker";
-  const connectorTimeout = jobTimeoutCap(publish.image_legs[image].p95_minutes);
-  const matrixTimeout = jobTimeoutCap(defaultPublishP95);
   const zammadP95 = measuredP95(publish.image_legs.zammad, "publish/zammad");
   assert.equal(publish.p95_minutes, Math.max(defaultPublishP95, zammadP95));
-  const zammadPublishTimeout = jobTimeoutCap(zammadP95);
   assert.equal(
     release["timeout-minutes"],
-    "${{ matrix.image == '" + image + "' && " + connectorTimeout +
-      " || matrix.image == 'zammad' && " + zammadPublishTimeout + " || " + matrixTimeout + " }}",
-    "publish job limits must match their timing samples",
+    jobTimeoutCap(publish.p95_minutes),
+    "publish sets one literal limit from its slowest image leg",
   );
   const timeoutDeviation = (await read("DELIVERY.md")).split("\n")
     .find(line => line.includes("Measure job durations and cap timeouts from p95 |"));
@@ -1566,8 +1548,8 @@ test("main pushes gate publication and report UI coverage while maintenance seed
   const imageSeed = seedJobDefinitions["seed-zammad-cache"];
   assert.equal(imageSeed.if, "needs.seed-selection.outputs.seed-zammad-cache == 'true'");
   assert.equal(imageSeed["continue-on-error"], undefined, "A failed or cut-off cache seed must fail its run visibly");
-  const zammadBuildLimit = jobs.images["timeout-minutes"].match(/matrix\.image == 'zammad' && (\d+)/u)?.[1];
-  assert(imageSeed["timeout-minutes"] > Number(zammadBuildLimit),
+  assert(Number.isSafeInteger(jobs.images["timeout-minutes"]), "images needs a literal job limit");
+  assert(imageSeed["timeout-minutes"] > jobs.images["timeout-minutes"],
     "The Zammad cache seed needs time beyond the cold build allowance to export and save layers");
   assert.equal(imageSeed.needs, "seed-selection");
   assert(!jobs["ci-gate"].needs.includes("seed-zammad-cache"));
