@@ -43,13 +43,26 @@ export async function* nodeReporter(events) {
   // Node 24.13 groups events by entry and ends each group with its file
   // summary. Newer runners may interleave events and supply entryFile directly.
   const pending = [];
+  const paths = new Map();
   function record(entry, type, data, file) {
+    // Enqueue can run ahead of execution. Dequeue identifies the parent
+    // registering children, while start follows the ordered result stream.
+    if (!paths.has(entry)) paths.set(entry, { running: [], reporting: [] });
+    const { running, reporting } = paths.get(entry);
+    if (type === "test:dequeue" || type === "test:start") {
+      const stack = type === "test:dequeue" ? running : reporting;
+      stack.length = data.nesting;
+      stack.push(data.name);
+      return;
+    }
+    const parents = type === "test:enqueue" ? running : reporting;
+    if (parents.length < data.nesting) errors.push("missing parent test");
     const id = JSON.stringify([
       relative(process.cwd(), entry),
       file,
       data.line,
       data.column,
-      data.nesting,
+      parents.slice(0, data.nesting),
       data.name,
     ]);
     if (type === "test:enqueue") discovered.push(id);
@@ -78,7 +91,16 @@ export async function* nodeReporter(events) {
     }
     if (type === "test:summary" && !data.success)
       errors.push("collection or execution failed");
-    if (!["test:enqueue", "test:pass", "test:fail"].includes(type)) continue;
+    if (
+      ![
+        "test:enqueue",
+        "test:dequeue",
+        "test:start",
+        "test:pass",
+        "test:fail",
+      ].includes(type)
+    )
+      continue;
     const file = relative(process.cwd(), data.file);
     if (data.name === file || data.name === data.file) continue;
     if (data.entryFile) record(data.entryFile, type, data, file);
@@ -112,26 +134,47 @@ function listCases() {
   if (child.status !== 0) throw Error("Playwright collection failed");
   const report = JSON.parse(child.stdout);
   if (report.errors.length) throw Error("Playwright import error");
-  function ids(suite) {
+  function ids(suite, parents) {
     return [
       ...(suite.specs ?? []).flatMap((spec) =>
-        spec.tests.map((t) =>
-          [t.projectName, basename(spec.file), spec.id].join("/"),
+        spec.tests.map((test) =>
+          browserId(test.projectName, spec.file, [...parents, spec.title]),
         ),
       ),
-      ...(suite.suites ?? []).flatMap(ids),
+      ...(suite.suites ?? []).flatMap((child) =>
+        ids(child, [...parents, child.title]),
+      ),
     ];
   }
-  return ids(report);
+  return report.suites.flatMap((file) => ids(file, []));
 }
-const id = (test) =>
-  [test.parent.project().name, basename(test.location.file), test.id].join("/");
+
+// JSON merges specs across projects. Preserve the applicability prefix and
+// encode the complete relative path and titles without delimiter ambiguity.
+function browserId(project, file, titles) {
+  return [project, basename(file), JSON.stringify([file, ...titles])].join("/");
+}
 export default class NativeBrowserReporter {
   results = [];
   errors = [];
-  onBegin(_config, suite) {
+  id(test) {
+    const titles = [test.title];
+    for (
+      let suite = test.parent;
+      suite.type === "describe";
+      suite = suite.parent
+    )
+      titles.unshift(suite.title);
+    return browserId(
+      test.parent.project().name,
+      relative(this.rootDir, test.location.file).replaceAll("\\", "/"),
+      titles,
+    );
+  }
+  onBegin(config, suite) {
+    this.rootDir = config.rootDir;
     this.discovered = listCases();
-    this.selected = suite.allTests().map(id);
+    this.selected = suite.allTests().map((test) => this.id(test));
   }
   onError() {
     this.errors.push("runner error");
@@ -144,7 +187,7 @@ export default class NativeBrowserReporter {
     const skip = test.annotations.find((a) => a.type === "skip")?.location;
     if (status === "skip" && skip)
       status = "skip:" + relative(process.cwd(), skip.file) + ":" + skip.line;
-    this.results.push([id(test), status]);
+    this.results.push([this.id(test), status]);
   }
   onEnd(result) {
     if (result.status !== "passed") this.errors.push(result.status);

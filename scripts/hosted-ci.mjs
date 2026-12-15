@@ -1,7 +1,12 @@
 import "../tests/helpers/operator-input-fixtures.mjs";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { matchesGlob, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -136,7 +141,6 @@ async function main() {
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + "\n");
     if (process.env.NATIVE_UNIT === "1") {
       assert.equal(process.argv.length, 5, "Unexpected unit runner arguments");
-      const { writeFileSync } = await import("node:fs");
       writeFileSync(
         resolve(process.env.RUNNER_TEMP, "assigned.json"),
         JSON.stringify({ candidates, selected }),

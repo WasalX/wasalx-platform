@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
@@ -250,4 +251,107 @@ else:
     ],
     { input: JSON.stringify([together, ...split, duplicate]) },
   );
+});
+
+function reconcileNative(row, duplicate = false) {
+  execFileSync(
+    "python3",
+    [
+      "-I",
+      "-B",
+      "-c",
+      `
+import json,sys
+sys.path.insert(0,".github/ci-evidence")
+import verify as v
+row, duplicate = json.load(sys.stdin)
+try:
+    v.reconcile(row, set())
+except v.EvidenceError as error:
+    if not duplicate or "duplicate inventory" not in str(error):
+        raise
+else:
+    assert not duplicate, "accepted duplicate registration"
+`,
+    ],
+    { input: JSON.stringify([row, duplicate]) },
+  );
+}
+
+test("nested unit registrations distinguish ancestors and reject sibling duplicates", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "native-nested-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fixture = join(dir, "nested.mjs");
+  writeFileSync(
+    join(dir, "assigned.json"),
+    JSON.stringify({ candidates: [fixture], selected: [fixture] }),
+  );
+  const env = { ...process.env, RUNNER_TEMP: dir };
+  delete env.NODE_TEST_CONTEXT;
+  for (const duplicate of [false, true]) {
+    writeFileSync(
+      fixture,
+      `
+import test from "node:test";
+for (const name of ["first", "second"])
+  test(name, async t => {
+    await t.test("parent", async t => {
+      for (let i=0; i<${duplicate ? 2 : 1}; i++) await t.test("leaf",()=>{});
+    });
+  });
+`,
+    );
+    execFileSync(
+      process.execPath,
+      ["--test", "--test-reporter=./.github/ci-evidence/unit.mjs", fixture],
+      { env },
+    );
+    const row = JSON.parse(
+      readFileSync(join(dir, "native.jsonl"), "utf8").trim().split("\n").at(-1),
+    );
+    assert.equal(row.discovered.length, duplicate ? 8 : 6);
+    reconcileNative(row, duplicate);
+  }
+});
+
+test("Playwright list and execution reconcile each project and suite", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "native-browser-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const require = createRequire(import.meta.url);
+  const projects = [{ name: "desktop" }, { name: "mobile-390" }];
+  writeFileSync(
+    join(dir, "playwright.config.cjs"),
+    "module.exports=" + JSON.stringify({ projects, retries: 0, workers: 1 }),
+  );
+  writeFileSync(
+    join(dir, "cases.spec.cjs"),
+    `
+const {test}=require(${JSON.stringify(require.resolve("@playwright/test"))});
+for (const title of ["first","second"]) test.describe(title,()=>test("ok",()=>{}));
+`,
+  );
+  const reporter = join(process.cwd(), ".github/ci-evidence/native.mjs");
+  const env = { ...process.env, RUNNER_TEMP: dir, GITHUB_JOB: "browser" };
+  delete env.NODE_TEST_CONTEXT;
+  const report = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        require.resolve("@playwright/test/cli"),
+        "test",
+        `--reporter=${reporter},json`,
+      ],
+      { cwd: dir, env, encoding: "utf8" },
+    ),
+  );
+  assert.equal(report.stats.expected, 4);
+  const row = JSON.parse(readFileSync(join(dir, "native.jsonl"), "utf8"));
+  assert.equal(row.discovered.length, 4);
+  for (const { name } of projects)
+    assert.equal(
+      row.discovered.filter((key) => key.startsWith(name + "/cases.spec.cjs/"))
+        .length,
+      2,
+    );
+  reconcileNative(row);
 });
