@@ -1383,6 +1383,10 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
         "cat > run.sh <<-DONE && echo ok\n          node --test tests/pull-verify.test.mjs\n          DONE",
       ],
       [
+        "a heredoc body ended only by its unindented delimiter",
+        "cat <<'EOF'\n            EOF\n          node --test tests/pull-verify.test.mjs\n          EOF",
+      ],
+      [
         "an unterminated heredoc body",
         "cat <<EOF\n          node --test tests/pull-verify.test.mjs",
       ],
@@ -1464,6 +1468,14 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       [
         "execFileSync shadowed by a local function declaration",
         `{\n  function execFileSync() {}\n  execFileSync(process.execPath, ["--test", "${first}"]);\n}\n`,
+      ],
+      [
+        "execFileSync shadowed by a typed function parameter",
+        `function run(execFileSync: typeof spawnSync) {\n  execFileSync(process.execPath, ["--test", "${first}"]);\n}\n`,
+      ],
+      [
+        "a fork with execArgv options",
+        `import { fork } from "node:child_process";\nfork("${first}", { execArgv: ["--check"] });\n`,
       ],
       [
         "nothing but a node --check argv",

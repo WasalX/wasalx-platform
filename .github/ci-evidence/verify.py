@@ -299,11 +299,26 @@ JS_DECLARES = re.compile(
 def yaml_scalar(value, body):
     """Decode a scalar value and its continuation lines; None for an alias."""
     if value[:1] in ("|", ">"):
-        content = [line.strip() for line in body]
+        # Strip only the block's common indent; relative indentation is kept,
+        # so an indented line never reads as an unindented heredoc delimiter.
+        widths = [len(line) - len(line.lstrip(" ")) for line in body if line.strip()]
+        base = min(widths, default=0)
+        content = [line[base:] if line.strip() else "" for line in body]
         if value[:1] == ">":
-            # Folded: lines join with spaces; a blank line keeps a newline.
-            paragraphs = "\n".join(content).split("\n\n")
-            return "\n".join(p.replace("\n", " ") for p in paragraphs)
+            # Folded: adjacent unindented lines join with a space; a blank or
+            # more-indented line keeps its newline.
+            folded = content[:1]
+            for previous, line in zip(content, content[1:]):
+                if (
+                    previous
+                    and line
+                    and not previous[0].isspace()
+                    and not line[0].isspace()
+                ):
+                    folded[-1] += " " + line
+                else:
+                    folded.append(line)
+            return "\n".join(folded)
         return "\n".join(content)
     text = " ".join([value] + [line.strip() for line in body]).strip()
     if len(text) > 1 and text[0] == "'" and text[-1] == "'":
@@ -573,6 +588,35 @@ def js_literal(text):
     return next(group for group in match.groups() if group is not None)
 
 
+def literal_array(code, masked, begin, end):
+    """The strings of an array literal of plain string literals, else None."""
+    array = masked[begin:end]
+    if array.strip()[:1] != "[":
+        return None
+    open_array = begin + len(array) - len(array.lstrip())
+    close_array = matching(masked, open_array)
+    if close_array is None or masked[close_array + 1 : end].strip():
+        return None
+    items = [
+        js_literal(code[s:e]) for s, e in split_top(masked, open_array + 1, close_array)
+    ]
+    return items if all(isinstance(item, str) for item in items) else None
+
+
+def enclosing(masked, position):
+    """The innermost bracket open before `position`, or None at top level."""
+    depth = 0
+    for index in range(position - 1, -1, -1):
+        char = masked[index]
+        if char in ")]}":
+            depth += 1
+        elif char in JS_OPEN:
+            if not depth:
+                return char
+            depth -= 1
+    return None
+
+
 def shadowed(masked, local, use, bound):
     """Whether an imported name may be rebound anywhere outside its import.
 
@@ -580,14 +624,15 @@ def shadowed(masked, local, use, bound):
     declaration, an assignment, a method or function of the same name, or a
     reference passed on) withdraws credit for the whole file (fail closed).
     Only `use` (a call or member access), a property key and a member of
-    another object leave the import in force.
+    another object leave the import in force; a typed `name:` inside
+    parentheses is a parameter, so it shadows.
     """
     for hit in re.finditer(r"(?<![\w$.])" + re.escape(local) + r"(?![\w$])", masked):
         if any(start <= hit.start() < end for start, end in bound):
             continue
         follow = JS_FOLLOW.match(masked, hit.end()).group(1)
-        if follow == ":":
-            continue
+        if follow == ":" and enclosing(masked, hit.start()) != "(":
+            continue  # a property key; `name:` in a parameter list is a binding
         before = masked[max(0, hit.start() - 64) : hit.start()]
         if follow != use or JS_DECLARES.search(before):
             return True
@@ -671,7 +716,15 @@ def js_invoked(source):
                 continue
             first = code[args[0][0] : args[0][1]]
             if name == JS_FORK:
+                # Only fork(module) or fork(module, [literal args]) counts: an
+                # options object may carry execArgv (--check), so it runs nothing.
                 module = js_literal(first)
+                extra = args[1:]
+                if module and (
+                    len(extra) > 1
+                    or (extra and literal_array(code, masked, *extra[0]) is None)
+                ):
+                    module = None
                 if module:
                     found.add(normal(module))
                 continue
@@ -679,20 +732,8 @@ def js_invoked(source):
                 JS_EXEC_PATH.match(first) or js_literal(first) == "node"
             ):
                 continue
-            begin, end = args[1]
-            array = masked[begin:end]
-            offset = len(array) - len(array.lstrip())
-            if array.strip()[:1] != "[":
-                continue
-            open_array = begin + offset
-            close_array = matching(masked, open_array)
-            if close_array is None or masked[close_array + 1 : end].strip():
-                continue
-            argv = [
-                js_literal(code[s:e])
-                for s, e in split_top(masked, open_array + 1, close_array)
-            ]
-            if all(isinstance(arg, str) for arg in argv):
+            argv = literal_array(code, masked, *args[1])
+            if argv is not None:
                 found.update(normal(arg) for arg in node_scripts(argv))
     return frozenset(found)
 

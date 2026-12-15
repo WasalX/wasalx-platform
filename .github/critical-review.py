@@ -814,7 +814,8 @@ def retries_in_code(repo, file, hunks):
 
     The patch alone cannot show whether a line sits inside a template literal or
     block comment opened earlier, so both whole files are read; the retry
-    exemption fails closed when they cannot be rebuilt.
+    exemption fails closed when they cannot be rebuilt or when either file has
+    a backtick before a changed line.
     """
     reconstructed = reconstruct_before_after(repo, file, hunks)
     if reconstructed is None:
@@ -826,6 +827,10 @@ def retries_in_code(repo, file, hunks):
             at += len(line) + 1
         for row in rows:
             if row >= len(lines) or (row and not code[offsets[row] - 1]):
+                return False
+            # Any backtick before or on a changed line may open a template that
+            # a regex/division guess misreads, so the exemption fails closed.
+            if "`" in text[: offsets[row] + len(lines[row])]:
                 return False
             if any(
                 not code[offsets[row] + match.start()]

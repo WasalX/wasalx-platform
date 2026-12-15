@@ -159,7 +159,7 @@ test("critical review detects test weakening, skip guards, and deletions", async
           ["  retries: 2, workers: 1,"],
           ["  retries: 0, workers: 1,"],
           {
-            lead: ["const grep = `smoke`; // `", "/* retries: 9 */"],
+            lead: ['const grep = "smoke"; // "', "/* retries: 9 */"],
             tail: ["});"],
           },
         ),
@@ -496,6 +496,20 @@ test("critical review detects test weakening, skip guards, and deletions", async
         ["  retries: 1,"],
         ["const grep = new RegExp(`${`}`}"],
         ["`);"],
+      ],
+      [
+        "a retry-like count changed inside a template after a backtick regex",
+        ["  retries: 3,"],
+        ["  retries: 1,"],
+        ["const tick = /`/;", "const grep = new RegExp(`"],
+        ["`);"],
+      ],
+      [
+        "a retry count changed after a closed template literal",
+        ["  retries: 2, workers: 1,"],
+        ["  retries: 0, workers: 1,"],
+        ["const grep = `smoke`; // `", "/* retries: 9 */"],
+        ["});"],
       ],
       [
         "a retry-like count changed inside a multiline block comment",
