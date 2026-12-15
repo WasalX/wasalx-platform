@@ -1431,6 +1431,13 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
         "env -S node",
         "export NODE_OPTIONS=--test-only\n          node",
         'echo "NODE_OPTIONS=--test-only" >> "$GITHUB_ENV"\n          node',
+        "if export NODE_OPTIONS=--test-only; then :; fi\n          node",
+        "{ PATH=/tmp/fake; }\n          node",
+        "builtin export NODE_OPTIONS=--test-only\n          node",
+        "command export NODE_OPTIONS=--test-only\n          node",
+        "PATH+=:/tmp/fake\n          node",
+        "PATH[0]=/tmp/fake\n          node",
+        'echo "Tk9ERV9PUFRJT05TPS0tdGVzdC1vbmx5" | base64 -d >> "$GITHUB_ENV"\n          node',
       ].map((prefix) => [
         `a node command after ${prefix.split("\n")[0].replace(/ node$/u, "")}`,
         `${prefix} --test tests/pull-verify.test.mjs`,
@@ -1446,6 +1453,18 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       "fail",
       /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
     ]),
+    [
+      "executor run after literal echo and printf GITHUB_ENV writes",
+      mutate(pr, (e) => {
+        e.invocations[".github/workflows/nightly-install.yml"] =
+          "jobs:\n  verify:\n    steps:\n" +
+          "      - run: |\n" +
+          `          printf 'WASALX_A=%s\\nWASALX_B=%s\\n' "$a" "$b" >> "$GITHUB_ENV"\n` +
+          '          echo "WASALX_C=$c" >> "$GITHUB_ENV"\n' +
+          "      - run: node --test tests/installer-nightly-grafana.test.mjs tests/pull-verify.test.mjs\n";
+      }),
+      "pass",
+    ],
     [
       "executor run beside nested substitutions, PATH=$PATH and a commented uses",
       mutate(pr, (e) => {
@@ -1636,6 +1655,72 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
         '      - run: echo "NODE_OPTIONS=--test-only" >> "$GITHUB_ENV"\n' +
           "      - run: node --test tests/pull-verify.test.mjs\n",
       ],
+      [
+        "a job that pipes a decoded NODE_OPTIONS to GITHUB_ENV",
+        '      - run: echo "Tk9ERV9PUFRJT05TPS0tdGVzdC1vbmx5" | base64 -d >> "$GITHUB_ENV"\n' +
+          "      - run: node --test tests/pull-verify.test.mjs\n",
+      ],
+      [
+        "a step whose env header has only a comment",
+        "      - run: node --test tests/pull-verify.test.mjs\n" +
+          "        env: # runtime\n          NODE_OPTIONS: --test-only\n",
+      ],
+      [
+        "a job whose env header has only a comment",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n    env: # runtime\n      NODE_OPTIONS: --test-only\n",
+      ],
+      [
+        "a job whose container header has only a comment",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n    container: # image\n      env:\n        NODE_OPTIONS: --test-only\n",
+      ],
+      [
+        "a workflow whose defaults header has only a comment",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n",
+        "defaults: # shell\n  run:\n    shell: python {0}\n",
+      ],
+      [
+        "a workflow whose defaults.run header has only a comment",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n",
+        "defaults:\n  run: # shell\n    shell: python {0}\n",
+      ],
+      [
+        "a job env alias whose anchor is redefined as a flow mapping",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n    env: *e\n",
+        'x-a: &e\n  FOO: "1"\nx-b: &e { NODE_OPTIONS: --test-only }\n',
+      ],
+      [
+        "a job env alias whose anchor is redefined on a sequence item",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n    env: *e\n",
+        'x-a: &e\n  FOO: "1"\nx-list:\n  - &e\n    NODE_OPTIONS: --test-only\n',
+      ],
+      [
+        "a multiline quoted scalar whose blank lines fold into a heredoc",
+        "      - run: 'cat <<EOF\n\n" +
+          "          ; node --test tests/pull-verify.test.mjs\n\n" +
+          "          EOF'\n",
+      ],
+      [
+        "a step with a working directory",
+        "      - run: node --test tests/pull-verify.test.mjs\n" +
+          "        working-directory: elsewhere\n",
+      ],
+      [
+        "a job whose default run has a working directory",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n    defaults:\n      run:\n        working-directory: elsewhere\n",
+      ],
+      [
+        "a workflow whose default run has a working directory",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n",
+        "defaults:\n  run:\n    working-directory: elsewhere\n",
+      ],
     ].map(([kind, steps, job = "  verify:\n", head = ""]) => [
       `executor invocation only in ${kind}`,
       mutate(pr, (e) => {
@@ -1811,6 +1896,37 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
         `${lead}"/" ; const execFileSync = (...args) => args; // "\n` +
           `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
       ]),
+      ...["return", "in", "new", "default"].map((name) => [
+        `execFileSync shadowed after a division by a private field named ${name}`,
+        `const y = this.#${name} / "/" ; const execFileSync = (...args) => args; // "\n` +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ]),
+      [
+        "an import that binds process",
+        'import { execFileSync as runNode, fork as process } from "node:child_process";\n' +
+          `runNode(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "a default import whose specifier list binds process",
+        'import cp, { fork as process } from "node:child_process";\n' +
+          `cp.execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "a require destructuring that binds process",
+        'const { execFileSync: runNode, fork: process } = require("node:child_process");\n' +
+          `runNode(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "an import that binds require",
+        'import { fork as require } from "node:child_process";\n' +
+          'const { execFileSync: runNode } = require("node:child_process");\n' +
+          `runNode(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "a computed process member call",
+        'process["ch" + "dir"]("/tmp");\n' +
+          `execFileSync("node", ["--test", "${first}"]);\n`,
+      ],
       [
         "execFileSync shadowed after a regex that follows a for await header",
         'for await (const x of xs) /"/; const execFileSync = (...args) => args; // "\n' +

@@ -539,10 +539,17 @@ test("critical review detects test weakening, skip guards, and deletions", async
         ],
         ["a TypeScript non-null division", "const y = x! / 2 /* /"],
         ["a division by a name called of", ["const of = 4;", "of / 2 /* /"]],
-        ["a regex after a for await header", 'for await (const x of xs) /"/; /*'],
+        [
+          "a regex after a for await header",
+          'for await (const x of xs) /"/; /*',
+        ],
         ["a line comment ended by U+2028", "// c\u2028/*"],
         ["a line comment ended by U+2029", "// c\u2029/*"],
         ["a line comment ended by a lone carriage return", "// c\r/*"],
+        ...["return", "in", "new", "default"].map((name) => [
+          `a division by a private field named ${name}`,
+          `const y = this.#${name} / 1 /* /`,
+        ]),
       ].map(([kind, lead]) => [
         `a retry-like count changed on the line after ${kind}`,
         ["  retries: 3,"],

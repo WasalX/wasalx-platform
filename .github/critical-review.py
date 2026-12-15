@@ -865,7 +865,9 @@ def js_code(source):
                     previous += char
                 else:
                     before_word = previous
-                    dotted, previous = previous == ".", char
+                    # A member (`.name`) or private (`#name`) identifier is
+                    # never a keyword.
+                    dotted, previous = previous in (".", "#"), char
                 word_end = i + 1
             elif char == "(":
                 parens.append(
