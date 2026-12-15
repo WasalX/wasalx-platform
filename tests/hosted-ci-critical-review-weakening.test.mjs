@@ -529,11 +529,19 @@ test("critical review detects test weakening, skip guards, and deletions", async
         ["a string after a brace division", 'const y = {} / 2 + "/ /*"'],
         ["a division after a postfix increment", "const y = a++ / 2; /* /"],
         ["a string after an increment division", 'const y = a++ / 2 + "/ /*"'],
+        ["an export default regex", 'export default /"/; /*'],
+        ["a debugger statement regex", ["debugger", '/"/; /*']],
+        ["a regex after a division", 'const x = 1 / /"/; /*'],
+        ["a spread regex", 'const x = { .../"/ }; /*'],
+        [
+          "a regex after a line break that ends a statement",
+          ['import { execFileSync } from "node:child_process"', '/"/; /*'],
+        ],
       ].map(([kind, lead]) => [
         `a retry-like count changed on the line after ${kind}`,
         ["  retries: 3,"],
         ["  retries: 1,"],
-        [lead],
+        [lead].flat(),
         ["*/"],
       ]),
       [

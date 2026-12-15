@@ -69,7 +69,10 @@ JS_QUOTED = {
     '"': re.compile(r'"(?:[^"\\\n]+|\\[\s\S])*"?'),
     "/": re.compile(r"/(?:[^/\\\n\[]+|\\[\s\S]|\[(?:[^\]\\\n]+|\\[\s\S])*\]?)*/?"),
 }
-JS_REGEX_BEFORE = set("(,=:[!&|?{;+-*%<>~^")
+# Tokens after which a `/` opens a regular expression: operators, a division
+# `/` and a spread `...`. A regex literal itself reads as JS_REGEX_END.
+JS_REGEX_BEFORE = set("(,=:[!&|?{;+-*%<>~^/") | {"..."}
+JS_REGEX_END = "/regex"
 # Keywords after which a `/` opens a regular expression, not a division.
 JS_REGEX_KEYWORDS = frozenset(
     {
@@ -87,6 +90,10 @@ JS_REGEX_KEYWORDS = frozenset(
         "await",
         "else",
         "do",
+        "default",
+        "break",
+        "continue",
+        "debugger",
     }
 )
 # Keywords whose parenthesised header is followed by a statement, so a `/`
@@ -775,10 +782,14 @@ def js_code(source):
     substitutions included) are not code, so a value inside a multiline
     template or block comment never reads as configuration. A `)` closing an
     if, while, for or with header lets a `/` open a regex; after `}`, `++` or
-    `--` a `/` may be a division or a regex, so nothing from it on is code.
+    `--`, or after a line break following a token a `/` would divide (automatic
+    semicolon insertion), a `/` may be a division or a regex, so nothing from
+    it on is code.
     """
     code, n = bytearray(len(source)), len(source)
     templates, previous, parens, i = [], "", [], 0
+    # Whether a line break came after the token in `previous`.
+    newline = False
     # Where the name in `previous` ends, and whether a `.` came before it (a
     # member name such as `x.return` is not a keyword).
     word_end, dotted = -1, False
@@ -802,11 +813,13 @@ def js_code(source):
                     break
                 else:
                     i += 1
+            newline = False
         elif source.startswith("//", i):
             end = source.find("\n", i)
             i = n if end < 0 else end
         elif source.startswith("/*", i):
             end = source.find("*/", i + 2)
+            newline = newline or "\n" in source[i : n if end < 0 else end]
             i = n if end < 0 else end + 2
         elif char == "/" and previous in JS_AMBIGUOUS_BEFORE:
             return code
@@ -820,11 +833,19 @@ def js_code(source):
             )
         ):
             i = JS_QUOTED[char].match(source, i).end()
-            previous = char
+            previous = JS_REGEX_END if char == "/" else char
+            newline = False
+        elif char == "/" and newline:
+            return code  # a line break may end the statement before a regex
+        elif char == "." and source.startswith("...", i):
+            if not templates:
+                code[i : i + 3] = b"\x01\x01\x01"
+            previous, newline = "...", False
+            i += 3
         elif char in "+-" and source.startswith(char, i + 1):
             if not templates:
                 code[i] = code[i + 1] = 1
-            previous = char * 2
+            previous, newline = char * 2, False
             i += 2
         else:
             if templates and char in "{}":
@@ -845,6 +866,10 @@ def js_code(source):
                 previous = JS_HEADER_CLOSE if header else char
             elif not char.isspace():
                 previous = char
+            if char == "\n":
+                newline = True
+            elif not char.isspace():
+                newline = False
             i += 1
     return code
 

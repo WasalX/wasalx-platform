@@ -1390,6 +1390,27 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
         "an unterminated heredoc body",
         "cat <<EOF\n          node --test tests/pull-verify.test.mjs",
       ],
+      [
+        "a double-quoted string after a quoted heredoc-like word",
+        "echo '<<X '\n          echo \"\n          X\n" +
+          '          node --test tests/pull-verify.test.mjs # "',
+      ],
+      [
+        "an ANSI-C quoted string that spans lines",
+        "echo $'\\'\n          node --test tests/pull-verify.test.mjs\n          a'b\\'",
+      ],
+      ...[
+        "--title tests/pull-verify.test.mjs /dev/null",
+        "--env-file-if-exists tests/pull-verify.test.mjs /dev/null",
+        "--redirect-warnings tests/pull-verify.test.mjs /dev/null",
+        "--test --test-only tests/pull-verify.test.mjs",
+        "--test --test-skip-pattern=. tests/pull-verify.test.mjs",
+        "--test --test-name-pattern . tests/pull-verify.test.mjs",
+        "--test --test-shard=1/2 tests/pull-verify.test.mjs",
+      ].map((args) => [
+        `a node ${args.split(/[ =]/u).find((word) => word !== "--test")} option`,
+        `node ${args}`,
+      ]),
     ].map(([kind, line]) => [
       `executor invocation only in ${kind}`,
       mutate(pr, (e) => {
@@ -1490,6 +1511,44 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
           "          EOF\n",
       ]),
       [
+        "a single-quoted scalar with a trailing comment holding a quote",
+        "      - run: 'echo ok' # '; node --test tests/pull-verify.test.mjs #'\n",
+      ],
+      [
+        "a double-quoted scalar with a trailing comment holding a quote",
+        '      - run: "echo ok" # "; node --test tests/pull-verify.test.mjs #"\n',
+      ],
+      [
+        "a workflow whose default shell is a flow mapping",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n",
+        'defaults: { run: { shell: "true {0}" } }\n',
+      ],
+      [
+        "a job whose default shell is a flow mapping",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n    defaults:\n      run: { shell: pwsh }\n",
+      ],
+      [
+        "a workflow whose default run is an alias",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n",
+        "x-shell: &non_posix\n  shell: pwsh\ndefaults:\n  run: *non_posix\n",
+      ],
+      [
+        "a workflow whose default run merges an alias",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n",
+        "x-shell: &non_posix\n  shell: pwsh\n" +
+          "defaults:\n  run:\n    <<: *non_posix\n",
+      ],
+      [
+        "a job that merges another job's defaults",
+        "      - run: node --test tests/pull-verify.test.mjs\n",
+        "  verify:\n    <<: *non_posix\n",
+        "x-job: &non_posix\n  defaults:\n    run:\n      shell: pwsh\n",
+      ],
+      [
         "a double-quoted string that spans lines after a quoted #",
         "      - run: |\n" +
           '          echo " # "\n' +
@@ -1498,11 +1557,11 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
           '          "\n' +
           '          echo " # "\n',
       ],
-    ].map(([kind, steps, job = "  verify:\n"]) => [
+    ].map(([kind, steps, job = "  verify:\n", head = ""]) => [
       `executor invocation only in ${kind}`,
       mutate(pr, (e) => {
         e.invocations[".github/workflows/nightly-install.yml"] =
-          `jobs:\n${job}    steps:\n` +
+          `${head}jobs:\n${job}    steps:\n` +
           "      - run: node --test tests/installer-nightly-grafana.test.mjs\n" +
           steps;
       }),
@@ -1613,6 +1672,46 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
           'const tick = "`";\n' +
           `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
       ],
+      ...[
+        ["an export default regex", "export default "],
+        ["a debugger statement regex", "debugger\n"],
+        ["a regex after a division", "const x = 1 / "],
+        ["a spread regex", "const x = { ..."],
+        [
+          "a regex after a line break that ends a statement",
+          'import { execFileSync } from "node:child_process"\n',
+        ],
+      ].map(([kind, lead]) => [
+        `execFileSync shadowed after ${kind}`,
+        `${lead}/"/.test("x")${lead.endsWith("...") ? " }" : ""}; ` +
+          'const execFileSync = (...args) => args; // "\n' +
+          `execFileSync(process.execPath, ["--test", "${first}"]);\n`,
+      ]),
+      [
+        "a require destructuring default that names spawnSync",
+        'const { a = "spawnSync" } = require("node:child_process");\n' +
+          `spawnSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "a shadowed require",
+        "const require = () => ({});\n" +
+          'const { spawnSync } = require("node:child_process");\n' +
+          `spawnSync(process.execPath, ["--test", "${first}"]);\n`,
+      ],
+      [
+        "execFileSync shadowed by a method with a return type",
+        "const o = { execFileSync(a: any, b: any): void {} };\n" +
+          `with (o) { execFileSync(process.execPath, ["--test", "${first}"]); }\n`,
+      ],
+      ...[
+        "--title",
+        "--env-file-if-exists",
+        "--test-only",
+        "--test-skip-pattern=x",
+      ].map((option) => [
+        `a node ${option} argv`,
+        `execFileSync(process.execPath, ["--test", "${option}", "${first}", "x"]);\n`,
+      ]),
       [
         "a fork with execArgv options",
         `import { fork } from "node:child_process";\nfork("${first}", { execArgv: ["--check"] });\n`,

@@ -120,7 +120,10 @@ def selector_lanes(policy):
 JS_SOURCE = re.compile(r"\.[cm]?[jt]sx?\Z")
 JS_SPECIAL = re.compile(r"[/'\"`]")
 JS_SPECIAL_OR_BRACE = re.compile(r"[/'\"`{}]")
-REGEX_BEFORE = set("(,=:[!&|?{;+-*%<>~^")
+# Tokens after which a `/` opens a regular expression: operators, a division
+# `/` and a spread `...`. A regex literal itself reads as REGEX_END.
+REGEX_BEFORE = set("(,=:[!&|?{;+-*%<>~^/") | {"..."}
+REGEX_END = "/regex"
 # Keywords after which a `/` opens a regular expression, not a division.
 REGEX_KEYWORDS = frozenset(
     {
@@ -138,6 +141,10 @@ REGEX_KEYWORDS = frozenset(
         "await",
         "else",
         "do",
+        "default",
+        "break",
+        "continue",
+        "debugger",
     }
 )
 # Keywords whose parenthesised header is followed by a statement, so a `/`
@@ -149,7 +156,7 @@ HEADER_CLOSE = ")header"
 # prefix), a `/` may be a division or a regex; the scan cannot tell, so code
 # with one fails closed.
 AMBIGUOUS_BEFORE = frozenset({"}", "++", "--"})
-JS_TOKEN = re.compile(r"[\w$]+|\+\+|--|\S")
+JS_TOKEN = re.compile(r"[\w$]+|\+\+|--|\.\.\.|\S")
 # One literal from its opening character: an escape skips the next character,
 # a newline ends an unterminated string or regex, and `/` inside a regex
 # character class does not close it. Templates are parsed by template_end.
@@ -186,8 +193,13 @@ def last_token(plain, previous, parens):
     return previous
 
 
-def slash_kind(previous):
-    """Whether a `/` after the token `previous` is a regex, a division or unknown."""
+def slash_kind(previous, newline=False):
+    """Whether a `/` after the token `previous` is a regex, a division or unknown.
+
+    A line break between `previous` and a `/` that would otherwise divide may
+    end the statement (automatic semicolon insertion), so the `/` may open a
+    regex; the scan cannot tell, so it reads as ambiguous (fail closed).
+    """
     if previous in AMBIGUOUS_BEFORE:
         return "ambiguous"
     if (
@@ -197,7 +209,16 @@ def slash_kind(previous):
         or previous == HEADER_CLOSE
     ):
         return "regex"
-    return "division"
+    return "ambiguous" if newline else "division"
+
+
+def ends_line(plain, newline):
+    """Whether a line break follows the last token of `plain` (or, when it has
+    no token, came before it)."""
+    stripped = plain.rstrip()
+    if not stripped:
+        return newline or "\n" in plain
+    return "\n" in plain[len(stripped) :]
 
 
 def template_end(source, i):
@@ -211,7 +232,7 @@ def template_end(source, i):
     substitution was ambiguous.
     """
     n, i, stack, previous = len(source), i + 1, [None], ""
-    parens, ambiguous = [], False
+    parens, ambiguous, newline = [], False, False
     while i < n:
         if stack[-1] is None:
             char = source[i]
@@ -222,10 +243,10 @@ def template_end(source, i):
                 stack.pop()
                 if not stack:
                     return i, ambiguous
-                previous = "`"
+                previous, newline = "`", False
             elif source.startswith("${", i):
                 stack.append(0)
-                previous = "{"
+                previous, newline = "{", False
                 i += 2
             else:
                 i += 1
@@ -234,6 +255,7 @@ def template_end(source, i):
         if hit is None:
             return n, ambiguous
         at = hit.start()
+        newline = ends_line(source[i:at], newline)
         previous = last_token(source[i:at], previous, parens)
         i, char = at, source[at]
         if source.startswith("//", i):
@@ -242,12 +264,17 @@ def template_end(source, i):
             continue
         if source.startswith("/*", i):
             end = source.find("*/", i + 2)
+            newline = newline or "\n" in source[i : n if end < 0 else end]
             i = n if end < 0 else end + 2
             continue
-        kind = slash_kind(previous) if char == "/" else None
+        kind = slash_kind(previous, newline) if char == "/" else None
         ambiguous = ambiguous or kind == "ambiguous"
+        newline = False
         if char in "'\"" or kind == "regex":
             i = JS_LITERALS[char].match(source, i).end()
+            if kind == "regex":
+                previous = REGEX_END
+                continue
         elif char == "`":
             stack.append(None)
             i += 1
@@ -275,6 +302,7 @@ def scan_js(source):
     """
     out, spans, i, n = [], [], 0, len(source)
     size, previous, parens, ambiguous = 0, "", [], False
+    newline = False
     while i < n:
         hit = JS_SPECIAL.search(source, i)
         if hit is None:
@@ -285,6 +313,7 @@ def scan_js(source):
             plain = source[i:at]
             out.append(plain)
             size += len(plain)
+            newline = ends_line(plain, newline)
             previous = last_token(plain, previous, parens)
         i = at
         char = source[i]
@@ -294,11 +323,13 @@ def scan_js(source):
             continue
         if source.startswith("/*", i):
             end = source.find("*/", i + 2)
+            newline = newline or "\n" in source[i : n if end < 0 else end]
             i = n if end < 0 else end + 2
             out.append(" ")
             size += 1
             continue
-        kind = slash_kind(previous) if char == "/" else None
+        kind = slash_kind(previous, newline) if char == "/" else None
+        newline = False
         if kind == "ambiguous":
             ambiguous = True
         if kind in ("division", "ambiguous"):
@@ -316,7 +347,7 @@ def scan_js(source):
         out.append(source[i:j])
         spans.append((size, size + j - i))
         size += j - i
-        previous = char
+        previous = REGEX_END if char == "/" else char
         i = j
     return "".join(out), tuple(spans), ambiguous
 
@@ -325,7 +356,7 @@ def strip_js_comments(source):
     code, _, ambiguous = scan_js(source)
     if ambiguous:
         raise EvidenceError(
-            "a `/` after `}`, `++` or `--` may be a division or a regex"
+            "a `/` after `}`, `++`, `--` or a line break may be a division or a regex"
         )
     return code
 
@@ -339,39 +370,47 @@ def strip_hash_comments(source):
 SHELL_WORD_BREAK = frozenset(" \t;&|()<>")
 
 
-def strip_shell_comment(line, quote, boundary):
+def scan_shell_line(line, quote, boundary):
     """Drop a shell # comment from one line, given the quote open at its start.
 
     `#` starts a comment only outside quotes and at the start of a word (after
-    `boundary`, unquoted whitespace or an operator), so a `#` inside '...',
-    "..." or $'...' is kept and never flips the quote state of later lines.
-    Returns the kept code and the quote still open at the line's end.
+    `boundary`, unquoted whitespace or an operator), so a `#` inside '...' or
+    "..." is kept and never flips the quote state of later lines. Heredoc
+    operators are found in the same pass, so a `<<` inside quotes is text.
+    Returns the kept code, the quote still open at the line's end and the
+    offset of each heredoc operator outside quotes; ANSI-C quoting ($'...'),
+    whose escapes this scan and the word splitter read differently, returns
+    None (fail closed).
     """
-    i, n, dollar = 0, len(line), False
+    i, n, dollar, heredocs = 0, len(line), False, []
     while i < n:
         char = line[i]
         if quote == "'":
             if char == "'":
                 quote = None
-        elif quote in ('"', "$'"):
+        elif quote == '"':
             if char == "\\":
                 i += 1
-            elif char == quote[-1]:
+            elif char == '"':
                 quote = None
         elif char == "\\":
             i += 2
             boundary = dollar = False
             continue
         elif char == "#" and boundary:
-            return line[:i], quote
+            return line[:i], quote, heredocs
         elif char == "'":
-            quote = "$'" if dollar else "'"
+            if dollar:
+                return None
+            quote = "'"
         elif char == '"':
             quote = '"'
+        elif char == "<" and HEREDOC.match(line, i):
+            heredocs.append(i)
         boundary = quote is None and char in SHELL_WORD_BREAK
         dollar = quote is None and char == "$"
         i += 1
-    return line, quote
+    return line, quote, heredocs
 
 
 YAML_SOURCE = re.compile(r"\.ya?ml\Z")
@@ -402,41 +441,30 @@ COMMAND_PREFIXES = {
 }
 ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
 SHELL_OPERATORS = {";", "&&", "||", "|", "&", ";;", "(", ")", "|&"}
-# Node options whose next word is a value, a module or a file Node loads, never
-# a script or test it runs.
+# The only Node options a credited command line may carry (an allowlist: any
+# other option, including test filters such as --test-only, --test-name-pattern,
+# --test-skip-pattern and --test-shard, credits nothing). Value options take
+# their value as `--name=value` or as the next word, which is a value, a
+# module or a file Node loads, never a script or test it runs.
 NODE_VALUE_OPTIONS = {
     "--import",
     "--require",
     "-r",
-    "--loader",
-    "--experimental-loader",
-    "--env-file",
     "--conditions",
     "-C",
     "--input-type",
     "--test-reporter",
     "--test-reporter-destination",
-    "--test-name-pattern",
-    "--test-skip-pattern",
     "--test-concurrency",
-    "--test-shard",
     "--test-timeout",
+    "--experimental-test-isolation",
 }
-# Node options that run inline code or no code at all (a syntax check, the
-# version or help): no later word is a file Node executes.
-NODE_INLINE_OPTIONS = {
-    "-e",
-    "--eval",
-    "-p",
-    "--print",
-    "-c",
-    "--check",
-    "-v",
-    "--version",
-    "-h",
-    "--help",
+NODE_FLAG_OPTIONS = {
+    "--test",
+    "--experimental-strip-types",
+    "--no-warnings",
+    "--enable-source-maps",
 }
-NODE_INLINE_FLAGS = {"e", "p", "c", "v", "h"}
 # A heredoc operator (not a <<< here-string); heredoc_delimiter reads its word.
 # An odd run of trailing backslashes: the line continues on the next one.
 CONTINUED = re.compile(r"(?<!\\)(?:\\\\)*\\\Z")
@@ -462,6 +490,12 @@ JS_NAMESPACES = (
 JS_NAME_CHAR = re.compile(r"[\w$.]")
 STATEMENT_END = re.compile(r"[;\n]")
 JS_SPECIFIER = re.compile(r"([\w$]+)(?:\s*(?:as|:)\s*([\w$]+))?")
+# The whole `{ ... }` list of an import (`name [as local]`) or a require
+# destructuring (`name [: local]`): no defaults, strings or nested patterns.
+JS_SPECIFIER_LISTS = (
+    re.compile(r"\s*(?:[\w$]+(?:\s+as\s+[\w$]+)?\s*(?:,\s*|\Z))*"),
+    re.compile(r"\s*(?:[\w$]+(?:\s*:\s*[\w$]+)?\s*(?:,\s*|\Z))*"),
+)
 # Child-process calls whose first argument is the program and second its argv.
 JS_EXEC = {"execFile", "execFileSync", "spawn", "spawnSync"}
 JS_FORK = "fork"
@@ -508,13 +542,38 @@ def yaml_scalar(value, body):
             return folded + "\n" * blanks
         return "\n".join(content)
     text = " ".join([value] + [line.strip() for line in body]).strip()
-    if len(text) > 1 and text[0] == "'" and text[-1] == "'":
-        return text[1:-1].replace("''", "'")
-    if len(text) > 1 and text[0] == '"' and text[-1] == '"':
-        # Escapes (\\n, \\", ...) are not decoded here, so a double-quoted
-        # scalar with one runs nothing (fail closed).
-        return "" if "\\" in text else text[1:-1]
+    if text[:1] in ("'", '"'):
+        return quoted_scalar(text)
     return text
+
+
+# What may follow a quoted scalar's closing quote: spaces and a # comment.
+YAML_QUOTED_TAIL = re.compile(r"(?:[ \t]+#.*)?[ \t]*\Z", re.DOTALL)
+
+
+def quoted_scalar(text):
+    """Decode a single- or double-quoted scalar up to its real closing quote.
+
+    Only spaces and a # comment may follow the closing quote. An unterminated
+    scalar, any other trailing text or a double-quoted escape (not decoded
+    here) runs nothing ("", fail closed).
+    """
+    quote, out, i = text[0], [], 1
+    while i < len(text):
+        char = text[i]
+        if quote == '"' and char == "\\":
+            return ""
+        if char == quote:
+            if quote == "'" and text.startswith("''", i):
+                out.append("'")
+                i += 2
+                continue
+            if not YAML_QUOTED_TAIL.match(text, i + 1):
+                return ""
+            return "".join(out)
+        out.append(char)
+        i += 1
+    return ""
 
 
 @functools.lru_cache(maxsize=64)
@@ -529,7 +588,7 @@ def workflow_steps(source):
     alias that does not resolve reads as an unknown shell.
     """
     lines = source.split("\n")
-    stack, steps, anchors, shells = [], [], {}, {}
+    stack, steps, anchors, shells, unknown = [], [], {}, {}, set()
     i = 0
     while i < len(lines):
         text = lines[i].rstrip()
@@ -585,6 +644,27 @@ def workflow_steps(source):
                 scalar = yaml_scalar(value, body)
                 if anchor:
                     anchors[anchor.group(0).strip()[1:]] = scalar
+        # A workflow or job `defaults` or `defaults.run` given inline (a flow
+        # mapping, an alias, a tag) or through a `<<` merge key, and a merged
+        # workflow or job, may set a shell this parser does not read: it reads
+        # as an unknown shell (""), never as the default bash.
+        path = [entry[1] for entry in stack]
+        if not stack or stack[0][0] == 0:
+            inline = bool(value) and not value.startswith("#")
+            scopes = [(None, [])]
+            if len(path) >= 2 and path[0] == "jobs":
+                scopes.append((path[1], path[:2]))
+            for name, prefix in scopes:
+                rest = path[len(prefix) :]
+                if (
+                    (not rest and (key == "<<" or (key == "defaults" and inline)))
+                    or (
+                        rest == ["defaults"]
+                        and (key == "<<" or (key == "run" and inline))
+                    )
+                    or (rest == ["defaults", "run"] and key == "<<")
+                ):
+                    unknown.add(name)
         # A `shell:` whose value starts on the next line reads as an unknown
         # shell (""), never as the default bash.
         if value or key == "shell":
@@ -609,6 +689,8 @@ def workflow_steps(source):
             ):
                 parent[2][key] = scalar
         stack.append((indent, key, None))
+    for scope in unknown:
+        shells[scope] = ""
     for job, fields in steps:
         if "shell" not in fields and (job in shells or None in shells):
             fields["shell"] = shells.get(job, shells.get(None))
@@ -662,7 +744,7 @@ def without_heredocs(script):
     nothing (None), and an unterminated heredoc drops the rest of the script
     (fail closed).
     """
-    kept, pending, line, quote = [], [], "", None
+    kept, pending, line, quote, heredocs = [], [], "", None, []
     for raw in script.split("\n"):
         if pending:
             strip_tabs, delimiter = pending[0]
@@ -670,21 +752,28 @@ def without_heredocs(script):
                 pending.pop(0)
             continue
         boundary = not line or line[-1] in SHELL_WORD_BREAK
-        code, quote = strip_shell_comment(raw, quote, boundary and quote is None)
+        scanned = scan_shell_line(raw, quote, boundary and quote is None)
+        if scanned is None:
+            return None
+        code, quote, found = scanned
+        heredocs += [len(line) + at for at in found]
         line += code
         continued = CONTINUED.search(line)
-        if continued and HEREDOC.search(line):
+        if continued and heredocs:
             return None
         if continued:
             line = line[:-1]  # a backslash-newline joins the next line
             continue
+        if heredocs and quote is not None:
+            return None  # a heredoc opened on a line whose quote stays open
         kept.append(line)
-        for match in HEREDOC.finditer(line):
+        for at in heredocs:
+            match = HEREDOC.match(line, at)
             delimiter = heredoc_delimiter(line, match.end())
             if delimiter is None:
                 return None
             pending.append((match.group(1) == "-", delimiter))
-        line = ""
+        line, heredocs = "", []
     kept.append(line)
     return "\n".join(kept)
 
@@ -761,9 +850,10 @@ def program_args(words):
 def node_scripts(args):
     """The files a Node command line executes: its script, or each --test file.
 
-    Inline code (-e, --eval, -p, --print) and the non-running modes (-c,
-    --check, -v, --version, -h, --help) run no file, and words after the script
-    are only that script's arguments.
+    Only allowlisted options (NODE_FLAG_OPTIONS, NODE_VALUE_OPTIONS) may come
+    before the script; any other option, inline code or a non-running mode
+    runs no file here (fail closed). Words after the script are only that
+    script's arguments.
     """
     test_mode, i = False, 0
     while i < len(args):
@@ -773,15 +863,14 @@ def node_scripts(args):
             break
         if not arg.startswith("-") or arg == "-":
             break
-        name = arg.split("=", 1)[0]
-        if name in NODE_INLINE_OPTIONS or (
-            re.fullmatch(r"-[A-Za-z]{2,}", arg) and set(arg[1:]) & NODE_INLINE_FLAGS
-        ):
+        name, has_value = arg.split("=", 1)[0], "=" in arg
+        if name in NODE_FLAG_OPTIONS and not has_value:
+            test_mode = test_mode or name == "--test"
+        elif name in NODE_VALUE_OPTIONS:
+            if not has_value:
+                i += 1
+        else:
             return ()
-        if name == "--test":
-            test_mode = True
-        elif name in NODE_VALUE_OPTIONS and "=" not in arg:
-            i += 1
         i += 1
     positional = args[i:]
     if not positional:
@@ -883,7 +972,9 @@ def shadowed(masked, local, use, bound):
             return True
         if use == "(":
             close = matching(masked, JS_FOLLOW.match(masked, hit.end()).end() - 1)
-            if close is None or masked[close + 1 :].lstrip()[:1] == "{":
+            # A body (`{`) or a return type (`:`) after the call's `)` makes
+            # it a method or function definition of the same name.
+            if close is None or masked[close + 1 :].lstrip()[:1] in ("{", ":"):
                 return True
     return False
 
@@ -929,14 +1020,21 @@ def js_invoked(source):
                 if not in_literal(match.start()):
                     imports[(pattern.pattern, match.start())] = (pattern, match)
         at = code.find("child_process", at + 1)
+    bound = [(match.start(), match.end()) for _, match in imports.values()]
+    # A require() binding counts only while `require` is never rebound.
+    require_ok = not shadowed(masked, "require", "(", bound)
     names, spaces = {}, set()
     for pattern, match in imports.values():
+        if "require" in pattern.pattern and not require_ok:
+            continue
         if pattern in JS_IMPORTS:
+            grammar = JS_SPECIFIER_LISTS[JS_IMPORTS.index(pattern)]
+            if not grammar.fullmatch(match.group(1)):
+                continue  # a default, string or nested pattern: fail closed
             for spec in JS_SPECIFIER.finditer(match.group(1)):
                 names[spec.group(2) or spec.group(1)] = spec.group(1)
         else:
             spaces.add(match.group(1))
-    bound = [(match.start(), match.end()) for _, match in imports.values()]
     callees = [
         (re.escape(local), name)
         for local, name in names.items()
