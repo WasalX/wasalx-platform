@@ -4,6 +4,7 @@
 // removed at once, so runners that a test launches stay unguarded and cannot
 // write this shard's receipt.
 import { appendFileSync } from "node:fs";
+import dns from "node:dns";
 import net from "node:net";
 import { relative } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -14,19 +15,39 @@ if (receipt !== undefined && process.env.NODE_TEST_CONTEXT === "child-v8") {
   install(receipt);
 }
 
-// Loopback names and addresses only. Any other host, including one that a
-// custom lookup cannot prove resolves to loopback, is outside the unit layer.
-export function isLoopback(host) {
-  if (host === undefined || host === null || host === "") return true;
-  const name = String(host)
+// Loopback addresses only. A name is never trusted by itself: every address a
+// lookup answers for it, including for localhost, must pass this check.
+export function isLoopback(address) {
+  const name = String(address ?? "")
     .toLowerCase()
     .replace(/^\[(.*)\]$/u, "$1");
-  if (name === "localhost" || name.endsWith(".localhost")) return true;
   if (net.isIPv4(name)) return name.split(".")[0] === "127";
   if (!net.isIPv6(name)) return false;
   const mapped = /^(?:0{0,4}:){0,5}:?ffff:(\d+\.\d+\.\d+\.\d+)$/u.exec(name);
   if (mapped) return mapped[1].split(".")[0] === "127";
   return /^(?:0{0,4}:){7}0{0,3}1$|^::(?:0{0,4}:){0,5}0{0,3}1$/u.test(name);
+}
+
+// Names that may reach the system resolver. Any other name needs a custom
+// lookup (such as a fake DNS answer); without one it is refused before any
+// resolver runs.
+function localName(name) {
+  return name === "localhost" || name.endsWith(".localhost");
+}
+
+// Wrap a lookup so that an error passes through and any answer with an address
+// other than loopback fails closed before a socket opens.
+export function guardLookup(lookup, reject) {
+  return (host, options, callback) =>
+    lookup(host, options, (error, address, family) => {
+      if (error) return callback(error);
+      const addresses = Array.isArray(address)
+        ? address.map((entry) => entry?.address)
+        : [address];
+      if (!addresses.length || !addresses.every(isLoopback))
+        return callback(reject(host + " via " + addresses.join(",")));
+      return callback(null, address, family);
+    });
 }
 
 function blocked(target) {
@@ -66,42 +87,40 @@ export function install(path, report = (line) => appendFileSync(path, line)) {
   const connect = net.Socket.prototype.connect;
   net.Socket.prototype.connect = function guardedConnect(...args) {
     const target = destination(args);
-    if (target && !isLoopback(target.host)) {
-      const { options } = target;
-      const name = String(target.host) + ":" + String(target.port);
-      // A custom lookup (such as a fake DNS answer) may map a name to
-      // loopback. Check every address it returns before any socket opens.
-      if (
-        options &&
-        typeof options.lookup === "function" &&
-        !net.isIP(String(target.host))
-      ) {
-        const lookup = options.lookup;
-        const guarded = { ...options };
-        guarded.lookup = (host, lookupOptions, callback) =>
-          lookup(host, lookupOptions, (error, address, family) => {
-            if (error) return callback(error);
-            const addresses = Array.isArray(address)
-              ? address.map((entry) => entry.address)
-              : [address];
-            if (!addresses.length || !addresses.every(isLoopback))
-              return callback(fail(name + " via " + addresses.join(",")));
-            return callback(null, address, family);
-          });
-        const rest = Array.isArray(args[0]) ? args[0].slice(1) : args.slice(1);
-        if (Array.isArray(args[0])) {
-          const normalized = [guarded, ...rest];
-          for (const symbol of Object.getOwnPropertySymbols(args[0]))
-            normalized[symbol] = args[0][symbol];
-          return connect.call(this, normalized);
-        }
-        return connect.call(this, guarded, ...rest);
-      }
-      const error = fail(name);
+    if (!target) return connect.apply(this, args);
+    // Socket#connect defaults an absent or empty host to localhost.
+    const host =
+      String(target.host ?? "")
+        .toLowerCase()
+        .replace(/^\[(.*)\]$/u, "$1") || "localhost";
+    const name = host + ":" + String(target.port);
+    const refuse = (error) => {
       process.nextTick(() => this.destroy(error));
       return this;
+    };
+    if (net.isIP(host))
+      return isLoopback(host) ? connect.apply(this, args) : refuse(fail(name));
+    const custom =
+      typeof target.options?.lookup === "function"
+        ? target.options.lookup
+        : null;
+    if (!custom && !localName(host)) return refuse(fail(name));
+    const guarded = {
+      ...(target.options ?? { port: target.port, host: target.host }),
+      lookup: guardLookup(custom ?? dns.lookup, (via) =>
+        fail(name + " (" + via + ")"),
+      ),
+    };
+    if (Array.isArray(args[0])) {
+      const normalized = [guarded, ...args[0].slice(1)];
+      for (const symbol of Object.getOwnPropertySymbols(args[0]))
+        normalized[symbol] = args[0][symbol];
+      return connect.call(this, normalized);
     }
-    return connect.apply(this, args);
+    const listener = args.find((arg) => typeof arg === "function");
+    return listener
+      ? connect.call(this, guarded, listener)
+      : connect.call(this, guarded);
   };
   const file = relative(process.cwd(), process.argv[1] ?? "");
   const timeout = testTimeout(process.execArgv);

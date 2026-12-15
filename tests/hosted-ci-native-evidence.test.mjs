@@ -193,8 +193,10 @@ assert set(times["Lint"]["files"])=={"tests/test_images_by_digest.py","tests/pla
 read=[]
 v.read_walltime=lambda context,name,job,artifacts,download:read.append(job["name"]) or times[job["name"]]
 v.native_gate(evidence,policy)
-# Browser and integration legs carry no file wall times; every file-bearing leg is read.
-assert sorted(read)==sorted(leg for leg,rows in reports.items() if v.walltime_files(rows)[0])
+# Browser and integration legs carry no file wall times; every file-bearing leg
+# and every unit leg is read.
+assert sorted(read)==sorted(leg for leg,rows in reports.items()
+    if v.walltime_files(rows)[0] or any(r["suite"]=="unit-files" for r in rows))
 for leg,patch in [
     ("Unit 1/2",dict(files={})),
     ("Unit 2/2",dict(files={files[1]:0.5,"tests/extra.test.mjs":0.5})),
@@ -230,6 +232,46 @@ for left,right in [("PostgreSQL 1/4","PostgreSQL 2/4"),
     else:
         raise AssertionError(right)
     reports[right],times[right]=saved
+
+# A one-file affected selection runs on shard 2 and leaves shard 1 empty. The
+# empty shard still seals a provenance-bound wall-time report with no entries.
+unit_plan=[item for item in plan if item[1].startswith("Unit ")]
+assert [leg for _,leg,_ in unit_plan]==["Unit 1/2","Unit 2/2"]
+v.native_jobs=lambda policy,needs,event:iter(unit_plan)
+one=["tests/a.test.mjs"]
+pr=dict(evidence,event="pull_request",pr={"base":"b","head":"h"},
+    needs={"changes":{"outputs":{"full":"false","checks":"true"}}},
+    jobs=[{"name":leg} for _,leg,_ in unit_plan])
+reports["Unit 1/2"]=[dict(suite="unit-files",selected=[],discovered=one,results=[],filters=[],errors=[])]
+reports["Unit 2/2"]=[dict(suite="unit-files",selected=one,discovered=one,results=[[one[0],"pass"]],filters=[],errors=[]),
+    dict(suite="unit",selected=["u"],discovered=["u"],results=[["u","pass"]],filters=[],errors=[])]
+times["Unit 1/2"]=dict(files={},test_timeouts_ms={})
+times["Unit 2/2"]=dict(files={one[0]:0.5},test_timeouts_ms={one[0]:208000})
+read.clear()
+v.native_gate(pr,policy)
+assert sorted(read)==["Unit 1/2","Unit 2/2"]
+def missing(context,name,job,artifacts,download):
+    if job["name"]=="Unit 1/2":
+        raise v.EvidenceError("Unit 1/2: expected one native-walltime artifact for attempt 1")
+    return times[job["name"]]
+for patch in [dict(files={one[0]:0.5}),dict(files={"tests/extra.test.mjs":0.5}),
+              dict(test_timeouts_ms={one[0]:208000}),dict(files={one[0]:0.5},test_timeouts_ms={one[0]:208000})]:
+    saved=times["Unit 1/2"]
+    times["Unit 1/2"]=saved|patch
+    try:
+        v.native_gate(pr,policy)
+    except v.EvidenceError as error:
+        assert "Unit 1/2" in str(error),error
+    else:
+        raise AssertionError(patch)
+    times["Unit 1/2"]=saved
+v.read_walltime=missing
+try:
+    v.native_gate(pr,policy)
+except v.EvidenceError as error:
+    assert "Unit 1/2" in str(error),error
+else:
+    raise AssertionError("missing empty-shard wall-time archive")
 `,
   ]);
 });
@@ -451,6 +493,9 @@ ${body}`,
   const lookup = (host, o, cb) => cb(null, o.all ? [{ address: "192.0.2.1", family: 4 }] : "192.0.2.1", 4);
   const [faked] = await once(net.connect({ host: "api.example.test", port: 443, lookup }), "error");
   assert.equal(faked.code, "ERR_UNIT_ISOLATION");
+  // A loopback name is checked by its answer too.
+  const [local] = await once(net.connect({ host: "localhost", port: 443, lookup }), "error");
+  assert.equal(local.code, "ERR_UNIT_ISOLATION");
   await assert.rejects(fetch("https://api.example.test/"), (e) => e.cause?.code === "ERR_UNIT_ISOLATION");
 });`,
   );
@@ -485,7 +530,7 @@ ${body}`,
       .sort(),
     [
       ["loopback.test.mjs", 30000, 0],
-      ["outbound.test.mjs", 30000, 3],
+      ["outbound.test.mjs", 30000, 4],
     ],
   );
   for (const { file, seconds } of rows) {
@@ -503,7 +548,8 @@ ${body}`,
     );
   }
   // Each guarded file drops the variable (asserted above), so runners its tests
-  // start cannot write this receipt. Outside a test file process the guard is inert.
+  // start cannot write this receipt. Outside a test file process the guard is
+  // inert: it keeps the variable and leaves Socket#connect alone. No socket opens.
   const outside = {
     ...process.env,
     NATIVE_UNIT_GUARD: join(dir, "nested.jsonl"),
@@ -515,7 +561,7 @@ ${body}`,
       "--import",
       guard.href,
       "-e",
-      "require('node:net').connect(9, '192.0.2.1').on('error', () => {})",
+      "if (require('node:net').Socket.prototype.connect.name === 'guardedConnect' || !process.env.NATIVE_UNIT_GUARD) process.exit(3)",
     ],
     { env: outside, encoding: "utf8" },
   );
@@ -525,15 +571,10 @@ ${body}`,
   });
 });
 
-test("the guard accepts only loopback hosts and reads the runner test timeout", async () => {
-  const { isLoopback, testTimeout } =
+test("the guard accepts only loopback addresses and reads the runner test timeout", async () => {
+  const { guardLookup, isLoopback, testTimeout } =
     await import("../.github/ci-evidence/guard.mjs");
   for (const host of [
-    undefined,
-    "",
-    "localhost",
-    "LOCALHOST",
-    "api.localhost",
     "127.0.0.1",
     "127.9.8.7",
     "::1",
@@ -551,11 +592,73 @@ test("the guard accepts only loopback hosts and reads the runner test timeout", 
     "::2",
     "2001:db8::1",
     "::ffff:192.0.2.1",
+    undefined,
+    "",
+    "localhost",
+    "LOCALHOST",
+    "api.localhost",
     "example.test",
     "localhost.example.test",
     "127.0.0.1.example.test",
   ])
-    assert.equal(isLoopback(host), false, host);
+    assert.equal(isLoopback(host), false, String(host));
+  // Custom resolver fixtures: every answer for every name, localhost included,
+  // must be loopback. No resolver or socket runs.
+  const resolve = (answer, host = "localhost", options = {}) => {
+    const rejected = [];
+    let result;
+    guardLookup(
+      (name, opts, callback) => callback(...answer),
+      (via) => {
+        rejected.push(via);
+        return Object.assign(new Error(via), { code: "ERR_UNIT_ISOLATION" });
+      },
+    )(host, options, (...args) => (result = args));
+    return { rejected, result };
+  };
+  for (const [answer, options] of [
+    [[null, "127.0.0.1", 4], {}],
+    [[null, "::1", 6], {}],
+    [
+      [
+        null,
+        [
+          { address: "::1", family: 6 },
+          { address: "127.0.0.1", family: 4 },
+        ],
+      ],
+      { all: true },
+    ],
+  ]) {
+    const { rejected, result } = resolve(answer, "localhost", options);
+    assert.deepEqual(rejected, []);
+    assert.deepEqual(result, [null, answer[1], answer[2]]);
+  }
+  for (const host of ["localhost", "api.localhost", "api.example.test"])
+    for (const answer of [
+      [null, "192.0.2.1", 4],
+      [null, "2001:db8::1", 6],
+      [
+        null,
+        [
+          { address: "127.0.0.1", family: 4 },
+          { address: "192.0.2.1", family: 4 },
+        ],
+      ],
+      [null, []],
+      [null, undefined, 4],
+    ]) {
+      const { rejected, result } = resolve(answer, host);
+      assert.equal(rejected.length, 1, host + " " + JSON.stringify(answer));
+      assert.equal(result.length, 1);
+      assert.equal(result[0].code, "ERR_UNIT_ISOLATION");
+    }
+  const failed = Object.assign(new Error("lookup failed"), {
+    code: "ENOTFOUND",
+  });
+  const { rejected, result } = resolve([failed]);
+  assert.deepEqual(rejected, []);
+  assert.deepEqual(result, [failed]);
   assert.equal(testTimeout(["--test-timeout=208000"]), 208000);
   assert.equal(testTimeout(["--test-timeout", "5000"]), 5000);
   assert.equal(testTimeout(["--test-timeout=1", "--test-timeout=2"]), 2);

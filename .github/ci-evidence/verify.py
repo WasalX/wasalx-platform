@@ -2861,7 +2861,9 @@ def native_gate(evidence, policy):
             suites = ["unit-files"]
         if sorted(row["suite"] for row in rows) != sorted(suites):
             raise EvidenceError(f"{leg}: missing or unexpected native suite")
-        if walltime_files(rows)[0]:
+        # A unit leg always seals a wall-time report, even an empty shard's,
+        # so its archive is read and must list exactly the files it ran.
+        if walltime_files(rows)[0] or any(row["suite"] == "unit-files" for row in rows):
             check_walltime(
                 leg, rows, read_walltime(context, name, jobs[0], artifacts, download)
             )
