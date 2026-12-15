@@ -64,7 +64,7 @@ const arabicApplicationSpecs = [
 
 const tenantSpecs = [
   ...(language === "ar" ? arabicApplicationSpecs : englishApplicationSpecs),
-  ...(role === "tenant_owner" ? ["public-site.spec.ts"] : []),
+  ...(role === "tenant_owner" ? ["public-site.spec.ts", "public-site-surfaces.spec.ts"] : []),
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",
   "meta-account-transition.spec.ts",
@@ -72,6 +72,7 @@ const tenantSpecs = [
   "meta-cost.spec.ts",
   "meta-cost-statements.spec.ts",
   "meta-account-transition-execution.spec.ts",
+  "meta-account-transition-execution-followups.spec.ts",
 ];
 const operatorSpecs = [
   "meta-cost-operator.spec.ts",

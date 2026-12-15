@@ -1952,7 +1952,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.match(portal.if, /needs\.portal-browser-build\.result == 'success'/u);
   assert.deepEqual(portal.strategy, {
     "fail-fast": false,
-    "max-parallel": "${{ github.event_name == 'schedule' && 1 || 2 }}",
+    "max-parallel": 2,
     matrix: { suite: ["tenant", "platform"] },
   });
   const portalTiming = JSON.parse(await read(".github/ci-timings.json")).jobs[
@@ -1966,7 +1966,7 @@ test("CI gates integration and infrastructure and isolates the signed portal sui
   assert.equal(coverage.needs, "integration");
   assert.deepEqual(integration.strategy, {
     "fail-fast": false,
-    "max-parallel": "${{ github.event_name == 'schedule' && 1 || 4 }}",
+    "max-parallel": 4,
     matrix: { shard: [1, 2, 3, 4] },
   });
   assert.match(integration.services.postgres.options, /--tmpfs /u);
@@ -2278,7 +2278,7 @@ test("the full image matrix and main publication share pinned build tools", asyn
   );
   assert.equal(
     images.strategy["max-parallel"],
-    "${{ github.event_name == 'schedule' && 2 || 8 }}",
+    "${{ github.event_name == 'schedule' && 6 || 8 }}",
   );
   assert.equal(images.strategy["fail-fast"], false);
   const imageBuilder = images.steps.find((step) =>
@@ -3241,21 +3241,29 @@ test("Zammad compatibility gates CI and reuses the same job on the nightly sched
   } = compatibility.jobs;
   assert.deepEqual(shards.strategy, {
     "fail-fast": false,
-    "max-parallel": 2,
+    "max-parallel": 3,
     matrix: {
-      part: ["browser", "native"],
+      part: ["browser-1", "browser-2", "native"],
       exclude:
         "${{ fromJSON(inputs.browser-only && '[{\"part\":\"native\"}]' || '[]') }}",
     },
   });
   assert.deepEqual(
     matrixRows(shards.strategy.matrix, { "inputs.browser-only": true }),
-    [{ part: "browser" }],
+    [{ part: "browser-1" }, { part: "browser-2" }],
   );
   assert.deepEqual(
     matrixRows(shards.strategy.matrix, { "inputs.browser-only": false }),
-    [{ part: "browser" }, { part: "native" }],
+    [{ part: "browser-1" }, { part: "browser-2" }, { part: "native" }],
   );
+  const zammadCompatSource = await read(zammadBrowserSpec);
+  assert(
+    zammadCompatSource.includes(
+      '["all", "browser", "browser-1", "browser-2", "native", "upgrade"]',
+    ),
+  );
+  assert(zammadCompatSource.includes('compatibilityPart === "browser-1"'));
+  assert(zammadCompatSource.includes('compatibilityPart === "browser-2"'));
   assert.deepEqual(upgrade.strategy, { matrix: { part: ["upgrade"] } });
   assert.equal(upgrade.needs, "source-checks");
   assert.equal(upgrade.if, "${{ !cancelled() && !inputs.browser-only }}");
@@ -3505,7 +3513,10 @@ test("Zammad browser compatibility prepares Chromium without Ubuntu package down
     prepare,
     "The browser lane must prepare the pinned Playwright runtime",
   );
-  assert.equal(prepare.if, "matrix.part == 'browser'");
+  assert.equal(
+    prepare.if,
+    "matrix.part == 'browser-1' || matrix.part == 'browser-2'",
+  );
   assert.equal(prepare["timeout-minutes"], 7);
   assert.equal(prepare["continue-on-error"], undefined);
   const scenario = steps.find((step) =>
@@ -3518,7 +3529,7 @@ test("Zammad browser compatibility prepares Chromium without Ubuntu package down
   assert(steps.indexOf(prepare) < steps.indexOf(scenario));
   assert.equal(
     scenario.env.WASALX_ZAMMAD_PINNED_BROWSER,
-    "${{ matrix.part == 'browser' && '1' || '' }}",
+    "${{ (matrix.part == 'browser-1' || matrix.part == 'browser-2') && '1' || '' }}",
   );
 
   const directory = await mkdtemp(join(tmpdir(), "zammad-chromium-prepare-"));

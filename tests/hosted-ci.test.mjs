@@ -75,10 +75,10 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
       if (locks.has(name)) continue;
       if (name === "zammad-compatibility.yml:compatibility") {
         assert.deepEqual(job.concurrency, {
-          group: "${{ github.event_name == 'pull_request' && 'wasalx-pr-zammad-browser' || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}",
+          group: "${{ github.event_name == 'pull_request' && format('wasalx-pr-zammad-browser-{0}', strategy.job-index) || format('non-pr-zammad-compatibility-{0}-{1}', github.run_id, strategy.job-index) }}",
           queue: "max",
         });
-        slotUsers.set("zammad-browser", [{ job: name, pending: 1 }]);
+        for (const index of [0, 1]) slotUsers.set(`zammad-browser-${index}`, [{ job: name, pending: 1 }]);
         continue;
       }
       if (fullSuiteQueues.has(name)) {
@@ -122,7 +122,7 @@ test("PR runner slots bound each group's queue and isolate non-PR runs", async (
   }
   assert.deepEqual([...queues.keys()], []);
   assert.deepEqual([...fullSuiteQueues.keys()], []);
-  assert.equal(slotUsers.size, 3);
+  assert.equal(slotUsers.size, 4);
   const dependsOn = (job, upstream) => (jobDependencies.get(job) ?? [])
     .some(need => need === upstream || dependsOn(need, upstream));
   const overlap = (first, second) => !dependsOn(first.job, second.job) && !dependsOn(second.job, first.job);
@@ -827,7 +827,9 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
         assert.equal(called.analyze["timeout-minutes"], jobTimeoutCap(p95), id);
       } else if (id === "zammad-compatibility") {
         const compatibilityJobs = [called.compatibility, called["database-upgrade"]];
-        matrixP95(record, compatibilityJobs.flatMap(job => job.strategy.matrix.part), id);
+        const compatibilityParts = compatibilityJobs.flatMap(job => job.strategy.matrix.part);
+        const measuredParts = [...new Set(compatibilityParts.map(part => /^browser-\d+$/u.test(part) ? "browser" : part))];
+        matrixP95(record, measuredParts, id);
         const compatibilityLimit = jobTimeoutCap(p95);
         for (const job of compatibilityJobs) assert.equal(job["timeout-minutes"], compatibilityLimit, id);
         checkRunRange(record.source_checks, id + "/source-checks");
@@ -1146,7 +1148,7 @@ test("Tier 1 and Tier 3 fail closed on every required result", async t => {
   const privacyTests = checks.steps.find(step => runsFile(step.run ?? "", "tests/test_public_privacy.py"));
   assert.equal(privacyTests?.if, "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'");
   assert.equal(privacyTests["continue-on-error"], undefined);
-  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 2 || 5 }}");
+  assert.equal(checks.strategy["max-parallel"], "${{ github.event_name == 'schedule' && 4 || 5 }}");
   assert.deepEqual(checks.strategy.matrix.include.map(row => row.name),
     ["Lint", "Unit 1/2", "Typecheck", "Unit 2/2", "Collection"]);
   assert.equal(checks["continue-on-error"], undefined);

@@ -356,7 +356,7 @@ jobs:
     timeout-minutes: ${{ matrix.mode == 'unit' && 6 || matrix.mode == 'lint' && 3 || 3 }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 5 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 4 || 5 }}
       matrix:
         include:
           - {name: Lint, mode: lint}
@@ -663,7 +663,7 @@ jobs:
       packages: read
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 4 }}
+      max-parallel: 4
       matrix:
         shard: [1, 2, 3, 4]
     services:
@@ -778,7 +778,7 @@ jobs:
     timeout-minutes: 8
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 2 }}
+      max-parallel: 2
       matrix:
         suite: [tenant, platform]
     steps:
@@ -853,7 +853,7 @@ jobs:
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 12 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 8 || 12 }}
       matrix:
         suite:
           # Playwright assigns whole test groups using these relative shard sizes.
@@ -978,7 +978,7 @@ jobs:
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 2 }}
+      max-parallel: 2
       matrix:
         locale: [en, ar]
     steps:
@@ -1065,6 +1065,7 @@ jobs:
           KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
+            --cache-from type=registry,ref=ghcr.io/wasalx/buildcache:foundation-keycloak \
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
@@ -1136,7 +1137,7 @@ jobs:
     timeout-minutes: ${{ matrix.image == 'zammad' && 4 || 6 }}
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 8 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 6 || 8 }}
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     permissions: {contents: read, packages: read}
     steps:

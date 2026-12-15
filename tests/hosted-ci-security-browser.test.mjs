@@ -391,10 +391,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
     jobs["dependency-review"].if,
     /github\.event_name == 'pull_request'/u,
   );
-  assert.equal(
-    operator.strategy["max-parallel"],
-    "${{ github.event_name == 'schedule' && 1 || 2 }}",
-  );
+  assert.equal(operator.strategy["max-parallel"], 2);
   assert.deepEqual(
     operator.strategy.matrix.locale,
     application.strategy.matrix.locale,
@@ -419,7 +416,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
   assert.equal(application.needs, "portal-browser-build");
   assert.equal(
     application.strategy["max-parallel"],
-    "${{ github.event_name == 'schedule' && 2 || 12 }}",
+    "${{ github.event_name == 'schedule' && 8 || 12 }}",
   );
   const { locale, suite } = application.strategy.matrix;
   assert.deepEqual(locale, ["en", "ar"]);
@@ -584,6 +581,11 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
   assert.match(
     run.run,
     /^docker buildx build --load --file Dockerfile\.foundation-keycloak /u,
+  );
+  assert(
+    run.run.includes(
+      "--cache-from type=registry,ref=ghcr.io/wasalx/buildcache:foundation-keycloak",
+    ),
   );
   assert(
     !job.steps.some((step) =>
@@ -863,7 +865,7 @@ test("Browser capture jobs make only bounded artifact delivery advisory", async 
   const zammadStage = zammad.jobs.compatibility.steps.find(
     (step) => step.id === "journey-captures",
   );
-  assert.equal(zammadStage.if, "success() && matrix.part == 'browser'");
+  assert.equal(zammadStage.if, "success() && matrix.part == 'browser-2'");
   assert.equal(
     zammadStage.env.WASALX_ZAMMAD_CAPTURE_MANIFEST,
     "${{ runner.temp }}/zammad-agent-panel-paths",
