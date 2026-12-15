@@ -1,0 +1,191 @@
+{
+  "schemaVersion": 1,
+  "workflow": ".github/workflows/ci.yml",
+  "gate": "ci-gate",
+  "selection": {
+    "selector": "scripts/ci-selection.mjs",
+    "outputs": ["checks", "portal-http", "infra", "dev-install"]
+  },
+  "jobs": {
+    "changes": {
+      "pull_request": "always",
+      "tier3": "always",
+      "legs": ["changes"]
+    },
+    "workflow-lint": {
+      "pull_request": "always",
+      "tier3": "always",
+      "legs": ["workflow-lint"]
+    },
+    "privacy": {
+      "pull_request": "always",
+      "tier3": "never",
+      "legs": ["privacy / privacy-scan"]
+    },
+    "dependency-review": {
+      "pull_request": "always",
+      "tier3": "never",
+      "legs": ["dependency-review"]
+    },
+    "checks": {
+      "pull_request": "always",
+      "tier3": "always",
+      "legs": ["Lint", "Unit 1/2", "Unit 2/2", "Typecheck", "Collection"]
+    },
+    "portal-http": {
+      "pull_request": "portal-http",
+      "tier3": "never",
+      "legs": ["Portal HTTP"]
+    },
+    "infra-validate": {
+      "pull_request": "infra",
+      "tier3": "always",
+      "legs": ["infra-validate"]
+    },
+    "dev-install-dryrun": {
+      "pull_request": "dev-install",
+      "tier3": "always",
+      "legs": ["dev-install-dryrun"]
+    },
+    "storybook": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["storybook"]
+    },
+    "integration": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": [
+        "PostgreSQL 1/4",
+        "PostgreSQL 2/4",
+        "PostgreSQL 3/4",
+        "PostgreSQL 4/4"
+      ]
+    },
+    "portal-browser-build": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["portal-browser-build"]
+    },
+    "portal-integration": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["Portal integration (tenant)", "Portal integration (platform)"]
+    },
+    "application-e2e": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": [
+        "Application E2E (en, tenant_owner, shard 1/3)",
+        "Application E2E (en, tenant_owner, shard 2/3)",
+        "Application E2E (en, tenant_owner, shard 3/3)",
+        "Application E2E (en, tenant_admin,supervisor, shard 1/3)",
+        "Application E2E (en, tenant_admin,supervisor, shard 2/3)",
+        "Application E2E (en, tenant_admin,supervisor, shard 3/3)",
+        "Application E2E (en, agent,auditor)",
+        "Application E2E (ar, tenant_owner, shard 1/3)",
+        "Application E2E (ar, tenant_owner, shard 2/3)",
+        "Application E2E (ar, tenant_owner, shard 3/3)",
+        "Application E2E (ar, tenant_admin,supervisor, shard 1/3)",
+        "Application E2E (ar, tenant_admin,supervisor, shard 2/3)",
+        "Application E2E (ar, tenant_admin,supervisor, shard 3/3)",
+        "Application E2E (ar, agent,auditor)"
+      ]
+    },
+    "platform-operator-e2e": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["Platform Operator E2E (en)", "Platform Operator E2E (ar)"]
+    },
+    "keycloak-identity": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["keycloak-identity"]
+    },
+    "integration-coverage": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["integration-coverage"]
+    },
+    "images": {
+      "pull_request": "never",
+      "tier3": "always",
+      "matrixLegs": {
+        "output": "matrix",
+        "key": "image",
+        "prefix": "Build ",
+        "pendingSuffix": " (pending add-on source)"
+      }
+    },
+    "installer-portal": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["Build portal with the installer"]
+    },
+    "zammad-compatibility": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": [
+        "zammad-compatibility / source-checks",
+        "zammad-compatibility / Zammad compatibility (native)",
+        "zammad-compatibility / Zammad compatibility (browser)",
+        "zammad-compatibility / Zammad compatibility (upgrade)"
+      ]
+    },
+    "clamav-runtime": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["clamav-runtime / clamav-runtime"]
+    },
+    "codeql": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": [
+        "codeql / analyze (actions)",
+        "codeql / analyze (java-kotlin)",
+        "codeql / analyze (javascript-typescript)",
+        "codeql / analyze (python)",
+        "codeql / analyze (ruby)"
+      ]
+    },
+    "code-scanning-gate": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["code-scanning-gate"]
+    },
+    "publish": {
+      "pull_request": "never",
+      "tier3": "never",
+      "legs": []
+    }
+  },
+  "inventory": {
+    "unitList": "scripts/test-unit.mjs",
+    "config": "scripts/hosted-ci-config.json",
+    "ownedTest": "^tests/(?!zammad-sidebar-component/).*\\.test\\.(?:mjs|cjs|js|ts|mts|cts|tsx)$",
+    "runners": {
+      "integration": ["integration"],
+      "portal-integration": ["integration", "portal-http"]
+    }
+  },
+  "protectedPaths": [
+    ".github/ci-evidence/plan.json",
+    ".github/ci-evidence/verify.py",
+    ".github/ci-settings.json",
+    ".github/ci-timings.json",
+    ".github/critical-paths.json",
+    ".github/critical-review.py",
+    ".github/workflows/ci.yml",
+    ".github/workflows/main-fast.yml",
+    "scripts/affected-unit-tests.mjs",
+    "scripts/ci-selection.mjs",
+    "scripts/ci-selection.test.mjs",
+    "scripts/hosted-ci-config.json",
+    "scripts/hosted-ci-timing-reporter.mjs",
+    "scripts/hosted-ci-timings.json",
+    "scripts/hosted-ci.mjs",
+    "scripts/postgres-scenario-registry.mjs",
+    "scripts/release/browser-shard-reporter.mjs",
+    "scripts/test-unit.mjs"
+  ]
+}

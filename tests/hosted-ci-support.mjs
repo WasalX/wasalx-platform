@@ -2343,7 +2343,9 @@ async function createCriticalReviewHarness(t) {
   const step = gate.steps.find(
     (row) => row.name === "Require the critical-path review verdict",
   );
+  // actions: read lets the base-bound plan verifier read this run's job legs.
   assert.deepEqual(gate.permissions, {
+    actions: "read",
     contents: "read",
     "pull-requests": "read",
   });

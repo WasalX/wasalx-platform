@@ -47,6 +47,7 @@ jobs:
       full: ${{ steps.selection.outputs.full }}
       checks: ${{ steps.selection.outputs.checks }}
       reason: ${{ steps.selection.outputs.reason }}
+      base-plan: ${{ steps.base-selection.outputs.plan }}
       cosign: ${{ steps.cosign.outputs.needed }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
@@ -81,6 +82,23 @@ jobs:
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
         run: node scripts/ci-selection.mjs
+      - id: base-selection
+        if: *with-diff-base
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
+          CI_SELECTION_RECORD: '1'
+        run: |
+          # Run the base selector on this tree; ci-gate requires the candidate plan to cover it.
+          selector="$RUNNER_TEMP/base-ci-selection.mjs"
+          output="$RUNNER_TEMP/base-selection.out"
+          if [[ -n "$BASE" ]] && blob=$(git rev-parse --verify "$BASE:scripts/ci-selection.mjs") &&
+            git cat-file blob "$blob" > "$selector" && : > "$output" &&
+            GITHUB_OUTPUT="$output" GITHUB_STEP_SUMMARY=/dev/null timeout 60s node "$selector" &&
+            record=$(sed -n 's/^record=//p' "$output") && [[ -n "$record" ]]; then
+            jq -ce --arg blob "$blob" '. + {selector: $blob}' <<< "$record" | sed 's/^/plan=/' >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::Base selection is unavailable, so ci-gate requires the full PR plan.'
+          fi
       - id: cosign
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
@@ -1371,6 +1389,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 3
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     steps:
@@ -1446,6 +1465,36 @@ jobs:
               elif $event == "schedule" then "Scheduled Tier 3 checks passed."
               else "Manual Tier 3 checks passed." end
           ' <<< "$REQUIRED_JOBS" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the base-bound CI plan
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_BASE: ${{ github.event.pull_request.base.sha }}
+          TIER3: *tier3-full
+          REQUIRED_JOBS: ${{ toJSON(needs) }}
+        run: |
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          policy_ref=$GITHUB_SHA
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$PLAN_BASE" =~ ^[0-9a-f]{40}$ ]]
+            policy_ref=$PLAN_BASE
+          fi
+          evidence_dir() {
+            timeout --kill-after=1s 20s gh api "repos/$GITHUB_REPOSITORY/contents/.github?ref=$1" \
+              --jq '[.[] | select(.name == "ci-evidence") | .type] | join(" ")'
+          }
+          if [[ "$(evidence_dir "$policy_ref")" != dir ]]; then
+            # Only installing the verifier may run the candidate copy.
+            [[ "$GITHUB_EVENT_NAME" == pull_request ]]
+            test "$(evidence_dir "$GITHUB_SHA")" = dir
+            echo 'CI plan verifier installation requires manual workflow review.'
+            export CI_PLAN_BOOTSTRAP=true
+            policy_ref=$GITHUB_SHA
+          fi
+          verifier="$RUNNER_TEMP/ci-plan-verify.py"
+          timeout --kill-after=1s 20s gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/ci-evidence/verify.py?ref=$policy_ref" > "$verifier"
+          python3 -I -B "$verifier" gate
       - name: Require the critical-path review verdict
         if: github.event_name == 'pull_request'
         env:

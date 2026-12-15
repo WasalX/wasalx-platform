@@ -320,6 +320,26 @@ test("critical review detects test weakening, skip guards, and deletions", async
           retryConfig,
         ),
       ],
+      [
+        "changed Playwright test filter",
+        testPatch(
+          ["  testIgnore: [],"],
+          ['  testIgnore: ["**/billing.spec.ts"],'],
+          retryConfig,
+        ),
+      ],
+      [
+        "changed Playwright shard plan",
+        testPatch(
+          ["  shard: { total: 3, current: 1 },"],
+          ["  shard: { total: 2, current: 1 },"],
+          retryConfig,
+        ),
+      ],
+      [
+        "removed Playwright focus guard",
+        testPatch(["  forbidOnly: true,"], [], retryConfig),
+      ],
       ["test deleted without a replacement", deletion],
       ["test renamed to a support file", renameToSupport],
       ["test with an omitted GitHub patch", withoutPatch],

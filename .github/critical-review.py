@@ -52,6 +52,10 @@ EXPRESSION_TOKEN = re.compile(
     r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|//[^\n]*|/\*[\s\S]*?\*/|[()\[\]{},;]"""
 )
 RETRIES = re.compile(r"\bretries['\"]?\s*:")
+# Playwright keys that choose, split or focus the browser plan (r63 exclusions and filters).
+PLAYWRIGHT_PLAN = re.compile(
+    r"\b(?:testDir|testMatch|testIgnore|grep|grepInvert|projects|shard|forbidOnly)['\"]?\s*:"
+)
 TIMEOUT = re.compile(
     r"(\b(?:test|testInfo|t)\.setTimeout\s*\(|\btimeout\s*:\s*)([\d_]+)"
 )
@@ -721,6 +725,11 @@ def weakened_hunk(hunk, config, e2e, old_tests):
     partitions = set(partition_rows(new_lines, old_tests)) if e2e else set()
     current = Counter(marker for marker, row in disabled(new) if row not in partitions)
     if current - previous or retries_increased(old, new):
+        return True
+    if config and any(
+        line.startswith(("+", "-")) and PLAYWRIGHT_PLAN.search(line[1:])
+        for line in hunk
+    ):
         return True
     removed = timeouts((line[1:] for line in hunk if line.startswith("-")), config)
     added = timeouts((line[1:] for line in hunk if line.startswith("+")), config)

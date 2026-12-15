@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -15,6 +15,7 @@ import {
   createSelectionPlanner,
   planSelection,
   readPrDiff,
+  selectionRecord,
 } from "./ci-selection.mjs";
 import { planLocalChecks, runCheckChanged } from "./check-changed.mjs";
 
@@ -201,6 +202,46 @@ concurrentTest(
     }
     assert.equal(planSelection("schedule", base, cwd).full, true);
     assert.equal(planSelection("push", base, cwd).full, true);
+    // The base record binds the plan to its tree; unknown inputs run everything.
+    const merge = (await gitAsync(cwd, "rev-parse", "HEAD")).trim();
+    const record = selectionRecord("pull_request", base, cwd);
+    assert.deepEqual(
+      { schema: record.schema, base: record.base, head: record.head },
+      { schema: 1, base, head: merge },
+    );
+    assert.equal(record.full, removedDependency.full);
+    assert.equal(record.reason, removedDependency.reason);
+    for (const unknown of [undefined, "", "0".repeat(40), merge]) {
+      const failOpen = selectionRecord("pull_request", unknown, cwd);
+      assert.equal(failOpen.full, true, String(unknown));
+      assert.equal(failOpen.checks, true, String(unknown));
+      assert.equal(failOpen.head, merge);
+      assert.match(failOpen.reason, /^selection unavailable/u);
+    }
+    assert.equal(
+      selectionRecord("pull_request", base, join(cwd, "missing")).head,
+      null,
+      "an unreadable tree has no head to bind",
+    );
+    // A dependency-graph error fails open to the full plan, never a partial one.
+    write(
+      join(cwd, ".github/actions/broken/action.yml"),
+      "steps:\n  - uses: ./.github/actions/missing\n",
+    );
+    await gitAsync(cwd, "add", ".github/actions/broken/action.yml");
+    await gitAsync(cwd, "commit", "--quiet", "-m", "Broken graph base");
+    const brokenBase = (await gitAsync(cwd, "rev-parse", "HEAD")).trim();
+    write(join(cwd, pkg), fixtures[pkg] + "\n");
+    await gitAsync(cwd, "add", "--", pkg);
+    await setMergeHead(cwd, brokenBase);
+    const graphError = selectionRecord("pull_request", brokenBase, cwd);
+    assert.equal(graphError.full, true);
+    assert.equal(graphError.checks, true);
+    assert.deepEqual(graphError.lanes, {});
+    assert.match(
+      graphError.reason,
+      /^selection unavailable \(missing local action manifest/u,
+    );
   },
 );
 
@@ -861,6 +902,71 @@ concurrentTest(
       assert.deepEqual(orphans, [], "every tracked test file must be owned");
     });
     await t.test(
+      "selector agrees with the independent plan verifier on test owners",
+      () => {
+        const policy = JSON.parse(
+          readFileSync(join(cwd, ".github/ci-evidence/plan.json"), "utf8"),
+        );
+        const unitSource = readFileSync(
+          join(cwd, "scripts/test-unit.mjs"),
+          "utf8",
+        );
+        const unitFiles = [
+          .../export const unitFiles = (\[[\s\S]*?\]);/u
+            .exec(unitSource)[1]
+            .matchAll(/["']([^"']+)["']/gu),
+        ].map((match) => match[1]);
+        const config = JSON.parse(
+          readFileSync(join(cwd, "scripts/hosted-ci-config.json"), "utf8"),
+        );
+        const result = spawnSync(
+          "python3",
+          ["-I", "-B", ".github/ci-evidence/verify.py", "owners"],
+          {
+            cwd,
+            input: JSON.stringify({
+              policy,
+              tracked: [...tracked],
+              unitFiles,
+              config,
+            }),
+            encoding: "utf8",
+            maxBuffer: 16 * 1024 * 1024,
+            timeout: 20_000,
+            windowsHide: true,
+          },
+        );
+        if (result.error) throw result.error;
+        assert.equal(result.status, 0, result.stderr);
+        const owners = JSON.parse(result.stdout);
+        const disagreements = [];
+        let units = 0;
+        let runners = 0;
+        for (const [file, found] of Object.entries(owners)) {
+          const plan = planChanges([{ status: "M", file }]);
+          if (plan.full && plan.reason.startsWith("unmapped input")) {
+            if (!found.some((owner) => owner.startsWith("excluded:")))
+              disagreements.push(`${file}: owned by ${found} but unmapped`);
+            continue;
+          }
+          if (found.includes("unit")) {
+            units += 1;
+            if (!plan.full && !plan.checks)
+              disagreements.push(`${file}: unit test without checks`);
+          }
+          for (const owner of found.filter((o) => o.startsWith("runner:"))) {
+            runners += 1;
+            const lanes = policy.inventory.runners[owner.slice(7)] ?? [];
+            if (!plan.full && !lanes.some((lane) => plan.lanes[lane]))
+              disagreements.push(`${file}: ${owner} not selected`);
+          }
+        }
+        assert.deepEqual(disagreements, []);
+        assert.equal(units, unitFiles.length, "every unit file is owned once");
+        assert(runners > 0, "runner-owned tests are compared");
+      },
+    );
+    await t.test(
       "changes sparse-checkout includes every selector and test input",
       () => {
         const ciYaml = readFileSync(
@@ -1091,6 +1197,25 @@ console.log(defaultHelper, namedHelper, fromNewline, afterImport, starNamespace)
         `${file} must select integration via multiline import`,
       );
     }
+  },
+);
+
+concurrentTest(
+  "the base selector stays self-contained so ci-gate can run its base copy",
+  () => {
+    const source = readFileSync(
+      new URL("./ci-selection.mjs", import.meta.url),
+      "utf8",
+    );
+    const specifiers = [
+      ...source.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gmu),
+      ...source.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/gu),
+    ].map((match) => match[1]);
+    assert(specifiers.length > 0);
+    assert.deepEqual(
+      specifiers.filter((specifier) => !specifier.startsWith("node:")),
+      [],
+    );
   },
 );
 

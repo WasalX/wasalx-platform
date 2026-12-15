@@ -706,7 +706,47 @@ export function planSelection(event, base, cwd = process.cwd()) {
   }
 }
 
+// ci-gate compares this record, made by the base copy of this file, with the
+// candidate plan. Keep this module self-contained (Node built-ins only) so the
+// base copy runs unchanged from a temporary path.
+export function selectionRecord(event, base, cwd = process.cwd()) {
+  const plan = planSelection(event, base, cwd);
+  let head = null;
+  try {
+    head = execFileSync("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
+      cwd,
+      encoding: "utf8",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  } catch {
+    head = null;
+  }
+  return {
+    schema: 1,
+    base: base || null,
+    head,
+    full: plan.full,
+    checks: plan.checks,
+    lanes: plan.lanes,
+    reason: plan.reason.replace(/[\r\n]/gu, " "),
+  };
+}
+
 if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href &&
+  process.env.CI_SELECTION_RECORD === "1"
+) {
+  const record = selectionRecord(
+    process.env.GITHUB_EVENT_NAME,
+    process.env.BASE,
+  );
+  appendFileSync(
+    process.env.GITHUB_OUTPUT,
+    `record=${JSON.stringify(record)}\n`,
+  );
+} else if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {

@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r62.
+Follows engineering standard r63.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 
@@ -29,6 +29,17 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 ### CI/CD tiers
 
 **Tier 1, PR gate.** [CI](.github/workflows/ci.yml) always runs `ci-gate` for PRs (merge-queue-free). At `t=0`, it starts `changes` (with sparse checkout), `workflow-lint`, `privacy`, `dependency-review`, always-on whole-workspace `Lint` and `Typecheck`, and self-gating `Unit 1/2`, `Unit 2/2`, and `Collection` legs (which exit immediately after checkout when unaffected on PRs, and overlap Ruby `apt-get` installation with `ci-pnpm` restore when affected). Heavier `portal-http`, `infra-validate`, and `dev-install-dryrun` jobs gate on `changes`. A required job that fails, is cancelled, is missing, or skips unexpectedly fails admission. The [verified diff selector](scripts/ci-selection.mjs) selects affected tests and jobs. Changes under `.github/`, patches, selector code or its tests, package manifests, lockfiles, workspace settings, `.npmrc`, and shared configuration select all applicable Tier 1 checks. Structural changes, unmapped inputs, and unreadable diffs also select the full tier.
+
+**Base-bound plan verification (r63 enforcement).** `ci-gate` downloads the [plan verifier](.github/ci-evidence/verify.py) and its [plan](.github/ci-evidence/plan.json) from the PR base, never from the candidate, and evaluates the run under the base rules. When a PR changes the plan, the verifier also evaluates the candidate plan in parallel and lists each base-rule deviation for the critical-path review, which every plan path requires. Only the PR that installs the verifier runs the candidate copy, and that PR needs manual workflow review. The verifier fails closed when:
+
+- the run, attempt, workflow path, PR head, tested merge parents or any job leg belong to another run, tree or base;
+- a planned job is missing from `ci-gate` needs, or concludes other than the plan requires;
+- a planned job or matrix leg is missing, ran more than once (including a duplicate that replaces a missing leg at the same count), or did not succeed. This covers the `checks` legs on PRs and the PostgreSQL, browser, Zammad, CodeQL, ClamAV and image legs in Tier 3. Image legs come from the external image matrix;
+- the candidate selection skips a lane, the checks or the full plan that the base selector requires on the same tree. `changes` runs the base copy of the selector and records its base, tested head and blob ID, and `ci-gate` checks that record against the API. A missing, malformed or unbound record, an unknown history or diff, or a dependency-graph error requires the full plan;
+- a tracked test file has no single owner, the unit plan lists a file twice or an untracked file, a base unit test leaves the unit plan with no new owner, or a changed exclusion hides a test. A unit test may move to a named runner with a reason only under the critical-path review;
+- the base or candidate critical-path list stops protecting a plan, selector, inventory, timing, reporter or verifier path, or the candidate deletes the plan.
+
+The [sharding test](tests/hosted-ci-sharding.test.mjs) keeps a passing PR and Tier 3 control beside a deliberately failing fixture for each trigger above. The [selection test](scripts/ci-selection.test.mjs) checks that the selector and the verifier agree on every tracked test's owner. It also checks the record's fail-open cases and that the selector imports only Node built-ins, so `changes` can run its base copy. The critical-path review also requires a verdict when a hunk in a Playwright configuration changes a test directory, match or ignore filter, grep, project, shard or `forbidOnly` key. Retry reductions still need no verdict. Native test-ID discovery and per-leg result reconciliation follow in later enforcement PRs under [#511](https://github.com/WasalX/wasalx-platform/issues/511). The QA adoption receipt for r63 stays HELD until those land and their protected readback is recorded.
 
 The [fail-safe selection test](scripts/ci-selection.test.mjs) runs in under one second, reusing the checkout's dependency graph across full-tree path cases alongside synthetic two-parent Git merge fixtures to verify inert docs skip heavy suites, affected modules and transitive dependents run, unknown or unreadable inputs fail open to the full suite, and zero orphan tests with 100% shard coverage hold. Prebuilt toolchains are tracked in [#511](https://github.com/WasalX/wasalx-platform/issues/511). Hosted tests limit `AGENTS.md` size. The total always-loaded instruction byte budget and growth check are tracked in [#1564](https://github.com/WasalX/wasalx-platform/issues/1564).
 
