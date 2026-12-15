@@ -61,6 +61,53 @@ PATCH_HUNK = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 COUNT = re.compile(r"\d(?:_?\d)*")
+# One string or regex literal from its opening character: an escape skips the
+# next character (a backslash-newline continues a string), a newline ends an
+# unterminated one, and `/` inside a regex character class does not close it.
+JS_QUOTED = {
+    "'": re.compile(r"'(?:[^'\\\n]+|\\[\s\S])*'?"),
+    '"': re.compile(r'"(?:[^"\\\n]+|\\[\s\S])*"?'),
+    "/": re.compile(r"/(?:[^/\\\n\[]+|\\[\s\S]|\[(?:[^\]\\\n]+|\\[\s\S])*\]?)*/?"),
+}
+# Tokens after which a `/` opens a regular expression: operators, a division
+# `/` and a spread `...`. A regex literal itself reads as JS_REGEX_END. `!` is
+# not one: after a TypeScript non-null assertion (`x!`) a `/` divides.
+JS_REGEX_BEFORE = set("(,=:[&|?{;+-*%<>~^/") | {"..."}
+JS_REGEX_END = "/regex"
+# Keywords after which a `/` opens a regular expression, not a division.
+JS_REGEX_KEYWORDS = frozenset(
+    {
+        "return",
+        "throw",
+        "case",
+        "delete",
+        "void",
+        "typeof",
+        "in",
+        "instanceof",
+        "new",
+        "else",
+        "do",
+        "default",
+        "break",
+        "continue",
+        "debugger",
+    }
+)
+# Keywords whose parenthesised header is followed by a statement, so a `/`
+# right after the header's `)` opens a regular expression.
+JS_HEADER_KEYWORDS = frozenset({"if", "while", "for", "with"})
+JS_HEADER_CLOSE = ")header"
+# After `}` (a block or an object literal), `++`, `--`, `!` (logical not or a
+# TypeScript non-null assertion) and the contextual keywords `of`, `await` and
+# `yield` (also plain names), a `/` may be a division or a regex, so nothing
+# from it on reads as code (fail closed).
+JS_AMBIGUOUS_BEFORE = frozenset({"}", "++", "--", "!", "of", "await", "yield"})
+# Line terminators other than `\n` (a lone `\r`, U+2028, U+2029) end a `//`
+# comment or a string where js_code does not; callers read `\r\n` as `\n`.
+JS_ODD_BREAKS = re.compile("\r|\u2028|\u2029")
+# A backslash-newline continues a string onto the next line.
+CONTINUED_LINE = re.compile(r"\\\r?\n")
 PACKAGE_MANIFEST = "package.json"
 JSON_WHITESPACE = re.compile(r"[ \t\n\r]*")
 PACKAGE_STRING_DEPENDENCY_FIELDS = frozenset(
@@ -309,6 +356,10 @@ def test_review_paths(files, repo):
         if status in {"removed", "renamed"} and TEST_FILE.search(old):
             paths.update({old, path})
         config = PLAYWRIGHT_CONFIG.fullmatch(path)
+        if PLAYWRIGHT_CONFIG.fullmatch(old) and (status == "removed" or old != path):
+            # Removing or renaming a Playwright configuration drops its whole browser plan.
+            paths.update({old, path})
+            continue
         if status == "removed" or not (
             config or TEST_FILE.search(path) or path.startswith("tests/e2e/")
         ):
@@ -324,6 +375,9 @@ def test_review_paths(files, repo):
             weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)
             for _, hunk in hunks
         ):
+            paths.add(path)
+        elif config and (added or removed) and not retries_in_code(repo, file, hunks):
+            # A retry-only change binds review unless every changed line is code.
             paths.add(path)
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
@@ -702,6 +756,217 @@ def retries_increased(before, after):
     )
 
 
+def without_retry_values(line):
+    """A line with each integer retry count masked; every other character is kept.
+
+    Whitespace is compared exactly, so a change inside a Playwright regex or
+    string beside a retry count still needs a verdict. A `retries:` after a
+    quote, slash or backtick may sit inside a string, regex or comment, so it is
+    never masked and any change to it needs a verdict.
+    """
+    parts, position = [], 0
+    for match in RETRIES.finditer(line):
+        if match.start() < position or re.search(r"[\"'`/]", line[: match.start()]):
+            continue
+        value = expression(line, match.end())
+        if not COUNT.fullmatch(value):
+            continue
+        start = line.find(value, match.end())
+        parts.append(line[position:start] + "<retries>")
+        position = start + len(value)
+    parts.append(line[position:])
+    return "".join(parts)
+
+
+def js_code(source):
+    """Mark each character of JavaScript source that is plain code.
+
+    Comments, strings, regexes and whole template literals (their `${}`
+    substitutions included) are not code, so a value inside a multiline
+    template or block comment never reads as configuration. A `)` closing an
+    if, while, for or with header lets a `/` open a regex; after `}`, `++` or
+    `--`, or after a line break following a token a `/` would divide (automatic
+    semicolon insertion), a `/` may be a division or a regex, so nothing from
+    it on is code. Source with a line terminator other than `\n` returns None
+    (fail closed); callers read `\r\n` as `\n` first.
+    """
+    if JS_ODD_BREAKS.search(source):
+        return None
+    code, n = bytearray(len(source)), len(source)
+    templates, previous, parens, i = [], "", [], 0
+    # The token before the name in `previous`, so `for await (` opens a header.
+    before_word = ""
+    # Whether a line break came after the token in `previous`.
+    newline = False
+    # Where the name in `previous` ends, and whether a `.` came before it (a
+    # member name such as `x.return` is not a keyword).
+    word_end, dotted = -1, False
+    while i < n:
+        char = source[i]
+        if char == "`" or (char == "}" and templates and templates[-1] == 0):
+            if char == "}":
+                templates.pop()
+            i += 1
+            previous = "`"
+            while i < n:
+                if source[i] == "\\":
+                    i += 2
+                elif source[i] == "`":
+                    i += 1
+                    break
+                elif source.startswith("${", i):
+                    templates.append(0)
+                    i += 2
+                    previous = "{"
+                    break
+                else:
+                    i += 1
+            newline = False
+        elif source.startswith("//", i):
+            end = source.find("\n", i)
+            i = n if end < 0 else end
+        elif source.startswith("/*", i):
+            end = source.find("*/", i + 2)
+            newline = newline or "\n" in source[i : n if end < 0 else end]
+            i = n if end < 0 else end + 2
+        elif char == "/" and previous in JS_AMBIGUOUS_BEFORE:
+            return code
+        elif char in "'\"" or (
+            char == "/"
+            and (
+                not previous
+                or previous in JS_REGEX_BEFORE
+                or previous == JS_HEADER_CLOSE
+                or (previous in JS_REGEX_KEYWORDS and not dotted)
+            )
+        ):
+            i = JS_QUOTED[char].match(source, i).end()
+            previous = JS_REGEX_END if char == "/" else char
+            newline = False
+        elif char == "/" and newline:
+            return code  # a line break may end the statement before a regex
+        elif char == "." and source.startswith("...", i):
+            if not templates:
+                code[i : i + 3] = b"\x01\x01\x01"
+            previous, newline = "...", False
+            i += 3
+        elif char in "+-" and source.startswith(char, i + 1):
+            if not templates:
+                code[i] = code[i + 1] = 1
+            previous, newline = char * 2, False
+            i += 2
+        else:
+            if templates and char in "{}":
+                templates[-1] += 1 if char == "{" else -1
+            elif not templates:
+                code[i] = 1
+            if char.isalnum() or char in "_$":
+                if word_end == i:
+                    previous += char
+                else:
+                    before_word = previous
+                    # A member (`.name`) or private (`#name`) identifier is
+                    # never a keyword.
+                    dotted, previous = previous in (".", "#"), char
+                word_end = i + 1
+            elif char == "(":
+                parens.append(
+                    not dotted
+                    and (
+                        previous in JS_HEADER_KEYWORDS
+                        or (previous == "await" and before_word == "for")
+                    )
+                )
+                previous = char
+            elif char == ")":
+                header = parens.pop() if parens else False
+                previous = JS_HEADER_CLOSE if header else char
+            elif not char.isspace():
+                previous = char
+            if char == "\n":
+                newline = True
+            elif not char.isspace():
+                newline = False
+            i += 1
+    return code
+
+
+def changed_rows(hunks):
+    """The before and after row of each changed line, blank lines included."""
+    before, after, shift = [], [], 0
+    for start, hunk in hunks:
+        old, new = start + shift, start
+        for line in hunk:
+            if line.startswith(" "):
+                old, new = old + 1, new + 1
+            elif line.startswith("-"):
+                before.append(old)
+                old += 1
+            elif line.startswith("+"):
+                after.append(new)
+                new += 1
+        shift = old - new
+    return before, after
+
+
+def retries_in_code(repo, file, hunks):
+    """Whether each changed line starts in plain code with every retry count in code.
+
+    The patch alone cannot show whether a line sits inside a template literal or
+    block comment opened earlier, so both whole files are read; the retry
+    exemption fails closed when they cannot be rebuilt or when either file has
+    a backtick or a backslash-newline (a continued string) before or on a
+    changed line.
+    """
+    reconstructed = reconstruct_before_after(repo, file, hunks)
+    if reconstructed is None:
+        return False
+    for text, rows in zip(reconstructed, changed_rows(hunks)):
+        # `\r\n` reads as `\n` (a `\\\r\n` continues a string like `\\\n`);
+        # any other line terminator leaves no code (fail closed).
+        text = text.replace("\r\n", "\n")
+        code = js_code(text)
+        if code is None:
+            return False
+        lines, offsets, at = text.split("\n"), [], 0
+        for line in lines:
+            offsets.append(at)
+            at += len(line) + 1
+        for row in rows:
+            if row >= len(lines) or (row and not code[offsets[row] - 1]):
+                return False
+            # Any backtick before or on a changed line may open a template, and
+            # any backslash-newline may continue a string, that a regex or
+            # division guess misreads, so the exemption fails closed.
+            upto = text[: offsets[row] + len(lines[row]) + 1]
+            if "`" in upto or CONTINUED_LINE.search(upto):
+                return False
+            if any(
+                not code[offsets[row] + match.start()]
+                for match in RETRIES.finditer(lines[row])
+            ):
+                return False
+    return True
+
+
+def retry_only_pairs(hunk):
+    """Pair each removed line with its added line when only retry values differ.
+
+    Returns None when any changed line differs in anything but a retry value,
+    or when the removed and added lines do not pair up in order.
+    """
+    removed = [line[1:] for line in hunk if line.startswith("-") and line[1:].strip()]
+    added = [line[1:] for line in hunk if line.startswith("+") and line[1:].strip()]
+    if len(removed) != len(added):
+        return None
+    for before, after in zip(removed, added):
+        if not RETRIES.search(before) or without_retry_values(
+            before
+        ) != without_retry_values(after):
+            return None
+    return list(zip(removed, added))
+
+
 def timeouts(lines, config):
     return sorted(
         int(number.replace("_", ""))
@@ -721,6 +986,12 @@ def weakened_hunk(hunk, config, e2e, old_tests):
     partitions = set(partition_rows(new_lines, old_tests)) if e2e else set()
     current = Counter(marker for marker, row in disabled(new) if row not in partitions)
     if current - previous or retries_increased(old, new):
+        return True
+    # A Playwright configuration chooses, splits and focuses the browser plan through
+    # multiline values, referenced lists and project members, so every changed line
+    # needs a verdict unless the pair differs only in a retry count, which
+    # retries_increased has already shown did not rise.
+    if config and retry_only_pairs(hunk) is None:
         return True
     removed = timeouts((line[1:] for line in hunk if line.startswith("-")), config)
     added = timeouts((line[1:] for line in hunk if line.startswith("+")), config)

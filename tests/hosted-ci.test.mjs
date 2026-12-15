@@ -925,7 +925,8 @@ test("the queue, both schedules and full dispatch select the full image matrix",
   const { on, jobs: { changes } } = parse(await read(".github/workflows/ci.yml"));
   const baseStep = changes.steps.find(step => step.id === "selector-base");
   const matrixStep = changes.steps.find(step => step.id === "matrix");
-  assert.equal(baseStep.env.BASE, "HEAD^1");
+  assert.equal(baseStep.env, undefined);
+  assert.match(baseStep.run, /git rev-parse --verify 'HEAD\^1\^\{commit\}'/u);
   assert.equal(matrixStep.if, "github.event_name != 'pull_request'");
   assert.equal(changes.outputs.matrix, "${{ steps.matrix.outputs.matrix }}");
   const directory = await mkdtemp(join(tmpdir(), "queue-installer-selection-"));
@@ -938,9 +939,15 @@ test("the queue, both schedules and full dispatch select the full image matrix",
     assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     return await readFile(output, "utf8");
   };
-  const selector = 'git() { [[ "$*" == "merge-base --is-ancestor $BASE HEAD" ]] || exit 99; return "$ANCESTOR_STATUS"; }\n';
-  assert.equal(await check(selector + baseStep.run, { ANCESTOR_STATUS: "0" }), "sha=" + base + "\n");
-  assert.equal(await check(selector + baseStep.run, { ANCESTOR_STATUS: "1" }), "");
+  // The step records the first parent as a full commit ID, never the literal revision.
+  const selector = 'git() { case "$*" in\n'
+    + '  "rev-parse --verify HEAD^1^{commit}") [[ -n "$RESOLVED" ]] && printf "%s\\n" "$RESOLVED" ;;\n'
+    + '  "merge-base --is-ancestor $BASE HEAD") return "$ANCESTOR_STATUS" ;;\n'
+    + '  *) exit 99 ;;\nesac; }\n';
+  assert.equal(await check(selector + baseStep.run, { RESOLVED: base, ANCESTOR_STATUS: "0" }), "sha=" + base + "\n");
+  assert.equal(await check(selector + baseStep.run, { RESOLVED: base, ANCESTOR_STATUS: "1" }), "");
+  assert.equal(await check(selector + baseStep.run, { RESOLVED: "", ANCESTOR_STATUS: "0" }), "");
+  assert.equal(await check(selector + baseStep.run, { RESOLVED: "HEAD^1", ANCESTOR_STATUS: "0" }), "");
 
   const catalog = JSON.parse(await read("scripts/release/product-images.json")).map(({ image }) => image);
   const expected = [...catalog, "production-secret-sidecar"].sort();

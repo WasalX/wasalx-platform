@@ -6,6 +6,7 @@ test("critical review detects test weakening, skip guards, and deletions", async
     run,
     missing,
     stale,
+    apiError,
     testFile,
     testHunk,
     testPatch,
@@ -14,6 +15,7 @@ test("critical review detects test weakening, skip guards, and deletions", async
     withoutPatch,
     partialPatch,
     retryConfig,
+    configChange,
     blob,
     otherBlob,
     priorGo,
@@ -143,7 +145,24 @@ test("critical review detects test weakening, skip guards, and deletions", async
     [
       "retry reductions do not require a verdict",
       {
-        files: [testPatch(["  retries: 2,"], ["  retries: 1,"], retryConfig)],
+        ...configChange(["  retries: 2,"], ["  retries: 1,"], {
+          lead: ["export default defineConfig({"],
+          tail: ["});"],
+        }),
+        failure: "comments",
+      },
+    ],
+    [
+      "an inline retry reduction beside unchanged settings does not require a verdict",
+      {
+        ...configChange(
+          ["  retries: 2, workers: 1,"],
+          ["  retries: 0, workers: 1,"],
+          {
+            lead: ['const grep = "smoke"; // "', "/* retries: 9 */"],
+            tail: ["});"],
+          },
+        ),
         failure: "comments",
       },
     ],
@@ -320,6 +339,125 @@ test("critical review detects test weakening, skip guards, and deletions", async
           retryConfig,
         ),
       ],
+      [
+        "changed Playwright test filter",
+        testPatch(
+          ["  testIgnore: [],"],
+          ['  testIgnore: ["**/billing.spec.ts"],'],
+          retryConfig,
+        ),
+      ],
+      [
+        "changed Playwright shard plan",
+        testPatch(
+          ["  shard: { total: 3, current: 1 },"],
+          ["  shard: { total: 2, current: 1 },"],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright filter added beside an unchanged retry setting",
+        testPatch(
+          ["  retries: 0,"],
+          ['  retries: 0, testIgnore: ["**/billing.spec.ts"],'],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright filter added beside a retry reduction",
+        testPatch(
+          ["  retries: 2,"],
+          ['  retries: 1, testIgnore: ["**/billing.spec.ts"],'],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright filter whitespace changed beside a retry reduction",
+        testPatch(
+          ['  retries: 2, grep: /billing smoke/, testIgnore: ["a b"],'],
+          ['  retries: 1, grep: /billing  smoke/, testIgnore: ["a b"],'],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright regex holding a retries-like count changed",
+        testPatch(
+          ["  grep: /retries: 3,/, retries: 2,"],
+          ["  grep: /retries: 1,/, retries: 2,"],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright string holding a retries-like count changed",
+        testPatch(
+          ['  testIgnore: ["retries: 3,"],'],
+          ['  testIgnore: ["retries: 1,"],'],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright string whitespace changed beside a retry reduction",
+        testPatch(
+          ['  retries: 2, testIgnore: ["**/billing spec.ts"],'],
+          ['  retries: 1, testIgnore: ["**/billing\tspec.ts"],'],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright retry line replaced by a filter line",
+        testPatch(
+          ["  retries: 1,", "  workers: 2,"],
+          ["  retries: 0,", '  testIgnore: ["**/billing.spec.ts"],'],
+          retryConfig,
+        ),
+      ],
+      [
+        "removed Playwright focus guard",
+        testPatch(["  forbidOnly: true,"], [], retryConfig),
+      ],
+      [
+        "changed member of a multiline Playwright test match",
+        testHunk(
+          [
+            "   testMatch: [",
+            '-    "**/billing.spec.ts",',
+            '+    "**/billing.smoke.ts",',
+            "   ],",
+          ],
+          retryConfig,
+        ),
+      ],
+      [
+        "changed list referenced by a Playwright test match",
+        testHunk(
+          [" const journeys = [", '-  "tenant/**/*.spec.ts",', " ];"],
+          retryConfig,
+        ),
+      ],
+      [
+        "removed Playwright project member",
+        testHunk(
+          [
+            "   projects: [",
+            '     { name: "tenant_owner", use: owner },',
+            '-    { name: "auditor", use: auditor },',
+            "   ],",
+          ],
+          retryConfig,
+        ),
+      ],
+      [
+        "removed Playwright configuration",
+        { filename: retryConfig, status: "removed" },
+      ],
+      [
+        "renamed Playwright configuration",
+        {
+          filename: "playwright.application.config.old",
+          previous_filename: retryConfig,
+          status: "renamed",
+        },
+      ],
       ["test deleted without a replacement", deletion],
       ["test renamed to a support file", renameToSupport],
       ["test with an omitted GitHub patch", withoutPatch],
@@ -344,6 +482,132 @@ test("critical review detects test weakening, skip guards, and deletions", async
         { files: [diff], queue, comments: [], expected: missing },
       ]),
     ),
+    ...[
+      [
+        "a retry-like count changed inside a multiline template literal",
+        ["  retries: 3,"],
+        ["  retries: 1,"],
+        ["const grep = new RegExp(`"],
+        ["`);"],
+      ],
+      [
+        "a retry-like count changed inside a template after a substitution",
+        ["  retries: 3,"],
+        ["  retries: 1,"],
+        ["const grep = new RegExp(`${`}`}"],
+        ["`);"],
+      ],
+      [
+        "a retry-like count changed inside a template after a backtick regex",
+        ["  retries: 3,"],
+        ["  retries: 1,"],
+        ["const tick = /`/;", "const grep = new RegExp(`"],
+        ["`);"],
+      ],
+      [
+        "a retry count changed after a closed template literal",
+        ["  retries: 2, workers: 1,"],
+        ["  retries: 0, workers: 1,"],
+        ["const grep = `smoke`; // `", "/* retries: 9 */"],
+        ["});"],
+      ],
+      [
+        "a retry-like count changed inside a continued string after a return regex",
+        ["  retries: 3, \\"],
+        ["  retries: 2, \\"],
+        ["function grep() {", '  return /"/ + "\\'],
+        ['";', "}"],
+      ],
+      ...[
+        ["an if-header regex", 'if (ok) /"/; /*'],
+        ["an if-header regex test", 'if (ok) /"/.test("x"); /*'],
+        [
+          "an if-header regex beside a closed comment",
+          'if (ok) /"/.test("x"); /* retries: 3, */ /*',
+        ],
+        ["a division after a closing brace", "const y = {} / 2; /* /"],
+        ["a string after a brace division", 'const y = {} / 2 + "/ /*"'],
+        ["a division after a postfix increment", "const y = a++ / 2; /* /"],
+        ["a string after an increment division", 'const y = a++ / 2 + "/ /*"'],
+        ["an export default regex", 'export default /"/; /*'],
+        ["a debugger statement regex", ["debugger", '/"/; /*']],
+        ["a regex after a division", 'const x = 1 / /"/; /*'],
+        ["a spread regex", 'const x = { .../"/ }; /*'],
+        [
+          "a regex after a line break that ends a statement",
+          ['import { execFileSync } from "node:child_process"', '/"/; /*'],
+        ],
+        ["a TypeScript non-null division", "const y = x! / 2 /* /"],
+        ["a division by a name called of", ["const of = 4;", "of / 2 /* /"]],
+        [
+          "a regex after a for await header",
+          'for await (const x of xs) /"/; /*',
+        ],
+        ["a line comment ended by U+2028", "// c\u2028/*"],
+        ["a line comment ended by U+2029", "// c\u2029/*"],
+        ["a line comment ended by a lone carriage return", "// c\r/*"],
+        ...["return", "in", "new", "default"].map((name) => [
+          `a division by a private field named ${name}`,
+          `const y = this.#${name} / 1 /* /`,
+        ]),
+      ].map(([kind, lead]) => [
+        `a retry-like count changed on the line after ${kind}`,
+        ["  retries: 3,"],
+        ["  retries: 1,"],
+        [lead].flat(),
+        ["*/"],
+      ]),
+      [
+        "a retry-like count changed inside a CRLF-continued string",
+        ["  retries: 3, \\\r"],
+        ["  retries: 2, \\\r"],
+        ['const grep = "a\\\r'],
+        ['";'],
+      ],
+      [
+        "a retry-like count changed inside a multiline block comment",
+        ["  retries: 3,"],
+        ["  retries: 1,"],
+        ["/*"],
+        ["*/"],
+      ],
+      [
+        "a blank line added inside a multiline template literal",
+        [],
+        [""],
+        ["const grep = new RegExp(`billing"],
+        ["`);"],
+      ],
+    ].flatMap(([name, before, after, lead, tail]) =>
+      [false, true].map((queue) => [
+        name + (queue ? " in queue" : " on PR"),
+        {
+          ...configChange(before, after, { lead, tail }),
+          queue,
+          comments: [],
+          expected: missing,
+        },
+      ]),
+    ),
+    ...(() => {
+      const change = configChange(["  retries: 2,"], ["  retries: 1,"]);
+      const [[endpoint, headBlob]] = Object.entries(change.override);
+      return [
+        [
+          "a retry exemption with an undecodable head blob binds review",
+          {
+            ...change,
+            override: { [endpoint]: { ...headBlob, encoding: "utf-8" } },
+            comments: [],
+            expected: missing,
+          },
+        ],
+        [
+          "a retry exemption without a readable head blob fails closed",
+          { ...change, override: {}, comments: [], expected: apiError },
+        ],
+      ];
+    })(),
     ...[deletion, renameToSupport, withoutPatch].map((change) => [
       "GO clears " + change.status + " with no replacement or patch",
       { files: [change] },

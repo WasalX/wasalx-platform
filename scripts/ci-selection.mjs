@@ -706,7 +706,55 @@ export function planSelection(event, base, cwd = process.cwd()) {
   }
 }
 
+// ci-gate compares this record, made by the base copy of this file, with the
+// candidate plan. Keep this module self-contained (Node built-ins only) so the
+// base copy runs unchanged from a temporary path.
+export function selectionRecord(event, base, cwd = process.cwd()) {
+  const plan = planSelection(event, base, cwd);
+  // Bind full commit IDs only: a revision such as HEAD^1 cannot be checked later.
+  const commit = (revision) => {
+    if (!revision) return null;
+    try {
+      const sha = execFileSync(
+        "git",
+        ["rev-parse", "--verify", "--end-of-options", `${revision}^{commit}`],
+        {
+          cwd,
+          encoding: "utf8",
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      ).trim();
+      return /^[0-9a-f]{40}$/u.test(sha) ? sha : null;
+    } catch {
+      return null;
+    }
+  };
+  return {
+    schema: 1,
+    base: commit(base),
+    head: commit("HEAD"),
+    full: plan.full,
+    checks: plan.checks,
+    lanes: plan.lanes,
+    reason: plan.reason.replace(/[\r\n]/gu, " "),
+  };
+}
+
 if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href &&
+  process.env.CI_SELECTION_RECORD === "1"
+) {
+  const record = selectionRecord(
+    process.env.GITHUB_EVENT_NAME,
+    process.env.BASE,
+  );
+  appendFileSync(
+    process.env.GITHUB_OUTPUT,
+    `record=${JSON.stringify(record)}\n`,
+  );
+} else if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {

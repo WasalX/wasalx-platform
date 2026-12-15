@@ -47,6 +47,7 @@ jobs:
       full: ${{ steps.selection.outputs.full }}
       checks: ${{ steps.selection.outputs.checks }}
       reason: ${{ steps.selection.outputs.reason }}
+      base-plan: ${{ steps.base-selection.outputs.plan }}
       cosign: ${{ steps.cosign.outputs.needed }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
@@ -71,11 +72,29 @@ jobs:
           sparse-checkout-cone-mode: false
       - id: selector-base
         if: &with-diff-base github.event_name == 'pull_request'
-        env:
-          BASE: HEAD^1
         run: |
-          if [[ -n "$BASE" ]] && git merge-base --is-ancestor "$BASE" HEAD; then
-            printf 'sha=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
+          # Record the first parent as a full commit ID; ci-gate binds it to the PR base.
+          if base=$(git rev-parse --verify 'HEAD^1^{commit}') && [[ "$base" =~ ^[0-9a-f]{40}$ ]] &&
+            git merge-base --is-ancestor "$base" HEAD; then
+            printf 'sha=%s\n' "$base" >> "$GITHUB_OUTPUT"
+          fi
+      - id: base-selection
+        if: *with-diff-base
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          # Run the base selector on this tree before any candidate code runs, with a
+          # clean environment; ci-gate requires the candidate plan to cover its record.
+          selector="$RUNNER_TEMP/base-ci-selection.mjs"
+          output="$RUNNER_TEMP/base-selection.out"
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && blob=$(git rev-parse --verify "$BASE:scripts/ci-selection.mjs") &&
+            git cat-file blob "$blob" > "$selector" && : > "$output" &&
+            env -i PATH="$PATH" HOME="$HOME" GITHUB_EVENT_NAME=pull_request BASE="$BASE" \
+              CI_SELECTION_RECORD=1 GITHUB_OUTPUT="$output" timeout 60s node "$selector" &&
+            record=$(sed -n 's/^record=//p' "$output") && [[ -n "$record" ]]; then
+            jq -ce --arg blob "$blob" '. + {selector: $blob}' <<< "$record" | sed 's/^/plan=/' >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::Base selection is unavailable, so ci-gate requires the full PR plan.'
           fi
       - id: selection
         env:
@@ -1371,6 +1390,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 3
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     steps:
@@ -1446,6 +1466,33 @@ jobs:
               elif $event == "schedule" then "Scheduled Tier 3 checks passed."
               else "Manual Tier 3 checks passed." end
           ' <<< "$REQUIRED_JOBS" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the base-bound CI plan
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_BASE: ${{ github.event.pull_request.base.sha }}
+          PLAN_BOOTSTRAP_BASE: 4a24e11fdef46d3fe6b152e0c2a91dd132993045
+          TIER3: *tier3-full
+          REQUIRED_JOBS: ${{ toJSON(needs) }}
+        run: |
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          policy_ref=$GITHUB_SHA
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$PLAN_BASE" =~ ^[0-9a-f]{40}$ ]]
+            policy_ref=$PLAN_BASE
+            # Only the PR installing the verifier on the last base without it runs the candidate copy.
+            if [[ "$PLAN_BASE" == "$PLAN_BOOTSTRAP_BASE" ]]; then
+              echo 'CI plan verifier installation requires manual workflow review.'
+              export CI_PLAN_BOOTSTRAP=true
+              policy_ref=$GITHUB_SHA
+            fi
+          fi
+          # Any API error or missing verifier fails this step.
+          verifier="$RUNNER_TEMP/ci-plan-verify.py"
+          timeout --kill-after=1s 20s gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/ci-evidence/verify.py?ref=$policy_ref" > "$verifier"
+          test -s "$verifier"
+          python3 -I -B "$verifier" gate
       - name: Require the critical-path review verdict
         if: github.event_name == 'pull_request'
         env:
