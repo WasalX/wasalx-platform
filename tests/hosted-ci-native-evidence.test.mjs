@@ -181,3 +181,73 @@ for left,right in [("PostgreSQL 1/4","PostgreSQL 2/4"),
 `,
   ]);
 });
+
+test("unit IDs distinguish importing entries but reject duplicates in one entry", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "native-import-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const candidates = ["entry.mjs", "shared.mjs"];
+  writeFileSync(join(dir, "entry.mjs"), 'import "./shared.mjs";');
+  const shared = join(dir, "shared.mjs");
+  writeFileSync(shared, 'import test from "node:test"; test("shared",()=>{});');
+  const reporter = new URL("../.github/ci-evidence/unit.mjs", import.meta.url);
+  function run(selected) {
+    const env = { ...process.env, RUNNER_TEMP: dir };
+    delete env.NODE_TEST_CONTEXT;
+    writeFileSync(
+      join(dir, "assigned.json"),
+      JSON.stringify({ candidates, selected }),
+    );
+    const receipt = join(dir, "native.jsonl");
+    writeFileSync(receipt, "");
+    execFileSync(
+      process.execPath,
+      ["--test", `--test-reporter=${reporter.href}`, ...selected],
+      { cwd: dir, env },
+    );
+    const [files, units] = readFileSync(receipt, "utf8")
+      .trim()
+      .split("\n")
+      .map(JSON.parse);
+    assert.deepEqual(
+      files.results.sort(),
+      selected.map((file) => [file, "pass"]).sort(),
+    );
+    return units;
+  }
+  const together = run(candidates);
+  const split = candidates.map((file) => run([file]));
+  assert.equal(together.discovered.length, 2);
+  assert.deepEqual(
+    split.flatMap((row) => row.discovered).sort(),
+    [...together.discovered].sort(),
+  );
+  writeFileSync(
+    shared,
+    'import test from "node:test"; for(let i=0;i<2;i++) test("shared",()=>{});',
+  );
+  const duplicate = run(["shared.mjs"]);
+  execFileSync(
+    "python3",
+    [
+      "-I",
+      "-B",
+      "-c",
+      `
+import json,sys
+sys.path.insert(0,".github/ci-evidence")
+import verify as v
+together, left, right, duplicate = json.load(sys.stdin)
+for row in (together,left,right):
+    v.reconcile(row,set())
+assert set(left["selected"]).isdisjoint(right["selected"])
+try:
+    v.reconcile(duplicate,set())
+except v.EvidenceError as error:
+    assert "duplicate inventory" in str(error)
+else:
+    raise AssertionError("accepted duplicate registration")
+`,
+    ],
+    { input: JSON.stringify([together, ...split, duplicate]) },
+  );
+});

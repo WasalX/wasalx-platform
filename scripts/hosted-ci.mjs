@@ -155,7 +155,7 @@ async function main() {
     ];
     if (process.env.NATIVE_UNIT === "1") {
       reporters.push(
-        "--test-reporter=./.github/ci-evidence/unit.mjs",
+        `--test-reporter=${new URL("../.github/ci-evidence/unit.mjs", import.meta.url).href}`,
         "--test-reporter-destination=stdout",
       );
     }
@@ -174,11 +174,28 @@ async function main() {
     if (coverageDir && !reporters.length) {
       reporters.push("--test-reporter=spec", "--test-reporter-destination=stdout");
     }
-    const result = spawnSync(process.execPath, ["--experimental-strip-types", "--import", "./tests/helpers/operator-input-fixtures.mjs",
-      "--test", `--test-concurrency=${unitWorkers}`, ...reporters, ...coverage, ...selected], {
-      stdio: "inherit",
-      windowsHide: true,
-    });
+    // Only this invocation owns the shard's evidence. Tests can launch nested runners.
+    const env = { ...process.env };
+    delete env.NATIVE_UNIT;
+    delete env.NATIVE_LEG;
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--import",
+        "./tests/helpers/operator-input-fixtures.mjs",
+        "--test",
+        `--test-concurrency=${unitWorkers}`,
+        ...reporters,
+        ...coverage,
+        ...selected,
+      ],
+      {
+        env,
+        stdio: "inherit",
+        windowsHide: true,
+      },
+    );
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
     return;

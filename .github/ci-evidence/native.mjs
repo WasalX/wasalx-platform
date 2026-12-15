@@ -40,20 +40,12 @@ export async function* nodeReporter(events) {
     results = [],
     errors = [],
     files = [];
-  for await (const { type, data } of events) {
-    if (type === "test:diagnostic" && data.message.includes("--test-only"))
-      errors.push("focused test");
-    if (type === "test:summary" && data.file)
-      files.push([
-        relative(process.cwd(), data.file),
-        data.success ? "pass" : "fail",
-      ]);
-    if (type === "test:summary" && !data.success)
-      errors.push("collection or execution failed");
-    if (!["test:enqueue", "test:pass", "test:fail"].includes(type)) continue;
-    const file = relative(process.cwd(), data.file);
-    if (data.name === file || data.name === data.file) continue;
+  // Node 24.13 groups events by entry and ends each group with its file
+  // summary. Newer runners may interleave events and supply entryFile directly.
+  const pending = [];
+  function record(entry, type, data, file) {
     const id = JSON.stringify([
+      relative(process.cwd(), entry),
       file,
       data.line,
       data.column,
@@ -73,6 +65,26 @@ export async function* nodeReporter(events) {
               : "fail",
       ]);
   }
+  for await (const { type, data } of events) {
+    if (type === "test:diagnostic" && data.message.includes("--test-only"))
+      errors.push("focused test");
+    if (type === "test:summary" && data.file) {
+      for (const event of pending) record(data.file, ...event);
+      pending.length = 0;
+      files.push([
+        relative(process.cwd(), data.file),
+        data.success ? "pass" : "fail",
+      ]);
+    }
+    if (type === "test:summary" && !data.success)
+      errors.push("collection or execution failed");
+    if (!["test:enqueue", "test:pass", "test:fail"].includes(type)) continue;
+    const file = relative(process.cwd(), data.file);
+    if (data.name === file || data.name === data.file) continue;
+    if (data.entryFile) record(data.entryFile, type, data, file);
+    else pending.push([type, data, file]);
+  }
+  if (pending.length) errors.push("missing entry file summary");
   const { candidates, selected } = JSON.parse(
     readFileSync(join(env.RUNNER_TEMP, "assigned.json")),
   );
