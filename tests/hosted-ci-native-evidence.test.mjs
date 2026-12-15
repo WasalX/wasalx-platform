@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -80,6 +80,24 @@ for key in identity:
     reject(key,read,job,archive(identity|{key:"wrong"}))
 for patch in [dict(digest="sha256:"+"0"*64),dict(expired=True),dict(created_at="2026-01-01T00:02:00Z")]:
     reject(patch,lambda:read(job,data,**patch))
+
+times=dict(files={"tests/a.test.mjs":1.25},test_timeouts_ms={"tests/a.test.mjs":208000})
+def timing(provenance,member="walltime.json",report=None):
+    buf=io.BytesIO()
+    with zipfile.ZipFile(buf,"w") as z:
+        z.writestr(member,json.dumps(report or dict(provenance=provenance,**times)))
+    return buf.getvalue()
+def read_times(job,data,**patch):
+    item=dict(id=14,size_in_bytes=len(data),name="native-walltime-1-Unit_1_2",expired=False,workflow_run=dict(id=42,head_sha="h"),
+              created_at="2026-01-01T00:00:30Z",digest="sha256:"+hashlib.sha256(data).hexdigest())
+    return v.read_walltime(context,"checks",job,[item|patch],lambda i:{14:data}[i])
+assert read_times(job,timing(identity))==dict(provenance=identity,**times)
+reject("native evidence is not a wall-time report",read_times,job,timing(identity,"evidence.json"))
+reject("missing wall-time archive",lambda:read_times(job,timing(identity),name="native-1-Unit_1_2"))
+reject("stale wall-time attempt",read_times,job|dict(run_attempt=2),timing(identity))
+reject("extra wall-time field",read_times,job,timing(identity,report=dict(provenance=identity,extra=1,**times)))
+for key in identity:
+    reject(key,read_times,job,timing(identity|{key:"wrong"}))
 `,
   ]);
 });
@@ -166,19 +184,94 @@ for name,leg,suites in plan:
         rows.append(dict(suite=suite,selected=selected,discovered=discovered,
             results=[[key,"pass"] for key in selected],filters=[],errors=[]))
 v.read_native=lambda context,name,job,artifacts,download:reports[job["name"]]
+def walltime(rows):
+    files,unit=v.walltime_files(rows)
+    return dict(files={f:0.5 for f in files},test_timeouts_ms={f:208000 for f in unit})
+times={leg:walltime(rows) for leg,rows in reports.items()}
+assert times["Unit 1/2"]["files"]=={files[0]:0.5} and times["Lint"]["test_timeouts_ms"]=={}
+assert set(times["Lint"]["files"])=={"tests/test_images_by_digest.py","tests/playwright-network-native.test.py","tests/test_public_privacy.py"}
+read=[]
+v.read_walltime=lambda context,name,job,artifacts,download:read.append(job["name"]) or times[job["name"]]
 v.native_gate(evidence,policy)
+# Browser and integration legs carry no file wall times; every file-bearing leg
+# and every unit leg is read.
+assert sorted(read)==sorted(leg for leg,rows in reports.items()
+    if v.walltime_files(rows)[0] or any(r["suite"]=="unit-files" for r in rows))
+for leg,patch in [
+    ("Unit 1/2",dict(files={})),
+    ("Unit 2/2",dict(files={files[1]:0.5,"tests/extra.test.mjs":0.5})),
+    ("Lint",dict(files=dict(times["Lint"]["files"],**{"tests/test_images_by_digest.py":float("nan")}))),
+    ("Lint",dict(files=dict(times["Lint"]["files"],**{"tests/test_images_by_digest.py":float("inf")}))),
+    ("workflow-lint",dict(files=dict(times["workflow-lint"]["files"],**{"tests/test_verdict_rerun.py":-0.1}))),
+    ("workflow-lint",dict(files=dict(times["workflow-lint"]["files"],**{"tests/test_verdict_rerun.py":"1"}))),
+    ("workflow-lint",dict(files=dict(times["workflow-lint"]["files"],**{"tests/test_verdict_rerun.py":True}))),
+    ("Unit 1/2",dict(test_timeouts_ms={})),
+    ("Unit 1/2",dict(test_timeouts_ms={files[0]:0})),
+    ("Unit 1/2",dict(test_timeouts_ms={files[0]:v.UNIT_TEST_TIMEOUT_MAX_MS+1})),
+    ("Unit 1/2",dict(test_timeouts_ms={files[0]:1000.5})),
+    ("Unit 1/2",dict(test_timeouts_ms={files[0]:None})),
+]:
+    saved=times[leg]
+    times[leg]=saved|patch
+    try:
+        v.native_gate(evidence,policy)
+    except v.EvidenceError as error:
+        assert leg in str(error),error
+    else:
+        raise AssertionError((leg,patch))
+    times[leg]=saved
 for left,right in [("PostgreSQL 1/4","PostgreSQL 2/4"),
                    ("Application E2E (ar, tenant_owner, shard 1/3)","Application E2E (ar, tenant_owner, shard 2/3)"),
                    ("Unit 1/2","Unit 2/2")]:
-    saved=reports[right]
-    reports[right]=reports[left]
+    saved=reports[right],times[right]
+    reports[right],times[right]=reports[left],times[left]
     try:
         v.native_gate(evidence,policy)
     except v.EvidenceError as error:
         assert "duplicate" in str(error)
     else:
         raise AssertionError(right)
-    reports[right]=saved
+    reports[right],times[right]=saved
+
+# A one-file affected selection runs on shard 2 and leaves shard 1 empty. The
+# empty shard still seals a provenance-bound wall-time report with no entries.
+unit_plan=[item for item in plan if item[1].startswith("Unit ")]
+assert [leg for _,leg,_ in unit_plan]==["Unit 1/2","Unit 2/2"]
+v.native_jobs=lambda policy,needs,event:iter(unit_plan)
+one=["tests/a.test.mjs"]
+pr=dict(evidence,event="pull_request",pr={"base":"b","head":"h"},
+    needs={"changes":{"outputs":{"full":"false","checks":"true"}}},
+    jobs=[{"name":leg} for _,leg,_ in unit_plan])
+reports["Unit 1/2"]=[dict(suite="unit-files",selected=[],discovered=one,results=[],filters=[],errors=[])]
+reports["Unit 2/2"]=[dict(suite="unit-files",selected=one,discovered=one,results=[[one[0],"pass"]],filters=[],errors=[]),
+    dict(suite="unit",selected=["u"],discovered=["u"],results=[["u","pass"]],filters=[],errors=[])]
+times["Unit 1/2"]=dict(files={},test_timeouts_ms={})
+times["Unit 2/2"]=dict(files={one[0]:0.5},test_timeouts_ms={one[0]:208000})
+read.clear()
+v.native_gate(pr,policy)
+assert sorted(read)==["Unit 1/2","Unit 2/2"]
+def missing(context,name,job,artifacts,download):
+    if job["name"]=="Unit 1/2":
+        raise v.EvidenceError("Unit 1/2: expected one native-walltime artifact for attempt 1")
+    return times[job["name"]]
+for patch in [dict(files={one[0]:0.5}),dict(files={"tests/extra.test.mjs":0.5}),
+              dict(test_timeouts_ms={one[0]:208000}),dict(files={one[0]:0.5},test_timeouts_ms={one[0]:208000})]:
+    saved=times["Unit 1/2"]
+    times["Unit 1/2"]=saved|patch
+    try:
+        v.native_gate(pr,policy)
+    except v.EvidenceError as error:
+        assert "Unit 1/2" in str(error),error
+    else:
+        raise AssertionError(patch)
+    times["Unit 1/2"]=saved
+v.read_walltime=missing
+try:
+    v.native_gate(pr,policy)
+except v.EvidenceError as error:
+    assert "Unit 1/2" in str(error),error
+else:
+    raise AssertionError("missing empty-shard wall-time archive")
 `,
   ]);
 });
@@ -354,4 +447,441 @@ for (const title of ["first","second"]) test.describe(title,()=>test("ok",()=>{}
       2,
     );
   reconcileNative(row);
+});
+
+test("the unit guard blocks outbound sockets and records full-file wall time", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "native-guard-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const guard = new URL("../.github/ci-evidence/guard.mjs", import.meta.url);
+  const receipt = join(dir, "walltime.jsonl");
+  const marks = join(dir, "marks.jsonl");
+  const write = (name, body) =>
+    writeFileSync(
+      join(dir, name),
+      `import test from "node:test";
+import assert from "node:assert/strict";
+import { appendFileSync } from "node:fs";
+import net from "node:net";
+import { once } from "node:events";
+import { performance } from "node:perf_hooks";
+const mark = (at) => appendFileSync(${JSON.stringify(marks)}, JSON.stringify({ file: ${JSON.stringify(name)}, at, seconds: performance.now() / 1000 }) + "\\n");
+mark("import");
+test.after(() => mark("teardown"));
+${body}`,
+    );
+  write(
+    "loopback.test.mjs",
+    `test("loopback and faked names stay open", async () => {
+  assert.equal(process.env.NATIVE_UNIT_GUARD, undefined);
+  const server = net.createServer((socket) => socket.end("ok"));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  for (const options of [{ host: "127.0.0.1", port }, { host: "localhost", port }, { host: "api.example.test", port, lookup: (host, o, cb) => cb(null, o.all ? [{ address: "127.0.0.1", family: 4 }] : "127.0.0.1", 4) }]) {
+    const [data] = await once(net.connect(options), "data");
+    assert.equal(String(data), "ok");
+  }
+  server.close();
+});`,
+  );
+  // The test swallows the error; the guard still fails the file closed.
+  write(
+    "outbound.test.mjs",
+    `test("an external address is refused", async () => {
+  const [error] = await once(net.connect({ host: "192.0.2.1", port: 443 }), "error");
+  assert.equal(error.code, "ERR_UNIT_ISOLATION");
+  const lookup = (host, o, cb) => cb(null, o.all ? [{ address: "192.0.2.1", family: 4 }] : "192.0.2.1", 4);
+  const [faked] = await once(net.connect({ host: "api.example.test", port: 443, lookup }), "error");
+  assert.equal(faked.code, "ERR_UNIT_ISOLATION");
+  // A loopback name is checked by its answer too.
+  const [local] = await once(net.connect({ host: "localhost", port: 443, lookup }), "error");
+  assert.equal(local.code, "ERR_UNIT_ISOLATION");
+  await assert.rejects(fetch("https://api.example.test/"), (e) => e.cause?.code === "ERR_UNIT_ISOLATION");
+});`,
+  );
+  const env = { ...process.env, NATIVE_UNIT_GUARD: receipt };
+  delete env.NODE_TEST_CONTEXT;
+  const run = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      guard.href,
+      "--test",
+      "--test-timeout=30000",
+      "--test-reporter=tap",
+      "loopback.test.mjs",
+      "outbound.test.mjs",
+    ],
+    { cwd: dir, env, encoding: "utf8" },
+  );
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(run.stdout, /^ok \d+ - loopback and faked names stay open$/mu);
+  assert.match(run.stdout, /^ok \d+ - an external address is refused$/mu);
+  assert.match(run.stdout, /^not ok \d+ - outbound\.test\.mjs$/mu);
+  const rows = readFileSync(receipt, "utf8").trim().split("\n").map(JSON.parse);
+  const marked = readFileSync(marks, "utf8").trim().split("\n").map(JSON.parse);
+  assert.deepEqual(
+    rows
+      .map(({ file, test_timeout_ms, violations }) => [
+        file,
+        test_timeout_ms,
+        violations,
+      ])
+      .sort(),
+    [
+      ["loopback.test.mjs", 30000, 0],
+      ["outbound.test.mjs", 30000, 4],
+    ],
+  );
+  for (const { file, seconds } of rows) {
+    // Wall time runs from process start, before the import, to after teardown.
+    const [imported, torndown] = ["import", "teardown"].map(
+      (at) =>
+        marked.find((mark) => mark.file === file && mark.at === at).seconds,
+    );
+    assert(
+      Number.isFinite(seconds) &&
+        seconds >= torndown &&
+        torndown >= imported &&
+        imported > 0,
+      file,
+    );
+  }
+  // Each guarded file drops the variable (asserted above), so runners its tests
+  // start cannot write this receipt. Outside a test file process the guard is
+  // inert: it keeps the variable and leaves Socket#connect alone. No socket opens.
+  const outside = {
+    ...process.env,
+    NATIVE_UNIT_GUARD: join(dir, "nested.jsonl"),
+  };
+  delete outside.NODE_TEST_CONTEXT;
+  const nested = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      guard.href,
+      "-e",
+      "if (require('node:net').Socket.prototype.connect.name === 'guardedConnect' || !process.env.NATIVE_UNIT_GUARD) process.exit(3)",
+    ],
+    { env: outside, encoding: "utf8" },
+  );
+  assert.equal(nested.status, 0, nested.stderr);
+  assert.throws(() => readFileSync(join(dir, "nested.jsonl")), {
+    code: "ENOENT",
+  });
+});
+
+// P0-2 regression: the guard classifies the host and forwards it exactly as
+// Node's Socket#connect reads them, so no decorated host, falsy path or
+// non-decimal port can pass as loopback to the guard and reach an unguarded
+// lookup or address in Node. Every refused case carries a fake answer or an
+// address literal, so even a regressed guard reaches no resolver: it reaches
+// 0.0.0.0 on this host only and fails this test at once.
+test("the unit guard and Node read every connect form alike", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "native-guard-forms-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const guard = new URL("../.github/ci-evidence/guard.mjs", import.meta.url);
+  const receipt = join(dir, "walltime.jsonl");
+  writeFileSync(
+    join(dir, "forms.test.mjs"),
+    `import test from "node:test";
+import assert from "node:assert/strict";
+import net from "node:net";
+import { once } from "node:events";
+const answer = (address, family) => (host, o, cb) =>
+  cb(null, o.all ? [{ address, family }] : address, family);
+const outside = answer("0.0.0.0", 4);
+const local = answer("127.0.0.1", 4);
+const outcome = (socket) =>
+  Promise.race([
+    once(socket, "error").then(([e]) => e.code),
+    once(socket, "data").then(([d]) => String(d)),
+  ]).finally(() => socket.destroy());
+test("decorated hosts, falsy paths and non-decimal ports stay guarded", async () => {
+  const server = net.createServer((socket) => socket.end("ok"));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address();
+  const hex = "0x" + port.toString(16);
+  const blocked = {
+    "bracketed IPv4 with a fake answer": () => net.connect({ host: "[127.0.0.1]", port, lookup: outside }),
+    "bracketed IPv6 with a fake answer": () => net.connect({ host: "[::1]", port, lookup: outside }),
+    "padded IPv4 with a fake answer": () => net.connect({ host: " 127.0.0.1 ", port, lookup: outside }),
+    "trailing-dot IPv4 with a fake answer": () => net.connect({ host: "127.0.0.1.", port, lookup: outside }),
+    "uppercase localhost with a fake answer": () => net.connect({ host: "LOCALHOST", port, lookup: outside }),
+    "trailing-dot localhost without a lookup": () => net.connect({ host: "localhost.", port }),
+    "uppercase localhost without a lookup": () => net.createConnection(port, "LOCALHOST"),
+    "lookup that is not a function": () => net.connect({ host: "localhost", port, lookup: "dns" }),
+    "empty path beside an address": () => net.connect({ path: "", host: "0.0.0.0", port }),
+    "hexadecimal positional port": () => new net.Socket().connect(hex, "0.0.0.0"),
+    "pre-normalized arguments": () => new net.Socket().connect(net._normalizeArgs([{ host: "[127.0.0.1]", port, lookup: outside }])),
+  };
+  for (const [name, open] of Object.entries(blocked))
+    assert.equal(await outcome(open()), "ERR_UNIT_ISOLATION", name);
+  const open = {
+    "IPv4 literal": () => net.connect({ host: "127.0.0.1", port }),
+    "bracketed name with a loopback answer": () => net.connect({ host: "[127.0.0.1]", port, lookup: local }),
+    "positional decimal port": () => new net.Socket().connect(String(port), "127.0.0.1"),
+    "hexadecimal positional port to loopback": () => new net.Socket().connect(hex, "127.0.0.1"),
+    "pre-normalized loopback arguments": () => new net.Socket().connect(net._normalizeArgs([port, "127.0.0.1"])),
+  };
+  for (const [name, connect] of Object.entries(open))
+    assert.equal(await outcome(connect()), "ok", name);
+  server.close();
+});
+`,
+  );
+  const env = { ...process.env, NATIVE_UNIT_GUARD: receipt };
+  delete env.NODE_TEST_CONTEXT;
+  const run = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      guard.href,
+      "--test",
+      "--test-timeout=30000",
+      "--test-reporter=tap",
+      "forms.test.mjs",
+    ],
+    { cwd: dir, env, encoding: "utf8", timeout: 60000 },
+  );
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.match(
+    run.stdout,
+    /^ok \d+ - decorated hosts, falsy paths and non-decimal ports stay guarded$/mu,
+    run.stdout + run.stderr,
+  );
+  const [row] = readFileSync(receipt, "utf8").trim().split("\n").map(JSON.parse);
+  assert.equal(row.violations, 11);
+});
+
+test("the guard accepts only loopback addresses and reads the runner test timeout", async () => {
+  const { guardLookup, isLoopback, testTimeout } =
+    await import("../.github/ci-evidence/guard.mjs");
+  for (const host of [
+    "127.0.0.1",
+    "127.9.8.7",
+    "::1",
+    "0:0:0:0:0:0:0:1",
+    "::ffff:127.0.0.1",
+    "::FFFF:127.0.0.1",
+  ])
+    assert.equal(isLoopback(host), true, String(host));
+  for (const host of [
+    "0.0.0.0",
+    "198.51.100.7",
+    "192.0.2.1",
+    "128.0.0.1",
+    "::",
+    "::2",
+    "2001:db8::1",
+    "::ffff:192.0.2.1",
+    // Not IP literals to Node's net.isIP, so not loopback addresses either.
+    "[::1]",
+    "[127.0.0.1]",
+    " 127.0.0.1",
+    "127.0.0.1 ",
+    "127.0.0.1.",
+    undefined,
+    "",
+    "localhost",
+    "LOCALHOST",
+    "api.localhost",
+    "example.test",
+    "localhost.example.test",
+    "127.0.0.1.example.test",
+  ])
+    assert.equal(isLoopback(host), false, String(host));
+  // Custom resolver fixtures: every answer for every name, localhost included,
+  // must be loopback. No resolver or socket runs.
+  const resolve = (answer, host = "localhost", options = {}) => {
+    const rejected = [];
+    let result;
+    guardLookup(
+      (name, opts, callback) => callback(...answer),
+      (via) => {
+        rejected.push(via);
+        return Object.assign(new Error(via), { code: "ERR_UNIT_ISOLATION" });
+      },
+    )(host, options, (...args) => (result = args));
+    return { rejected, result };
+  };
+  for (const [answer, options] of [
+    [[null, "127.0.0.1", 4], {}],
+    [[null, "::1", 6], {}],
+    [
+      [
+        null,
+        [
+          { address: "::1", family: 6 },
+          { address: "127.0.0.1", family: 4 },
+        ],
+      ],
+      { all: true },
+    ],
+  ]) {
+    const { rejected, result } = resolve(answer, "localhost", options);
+    assert.deepEqual(rejected, []);
+    assert.deepEqual(result, [null, answer[1], answer[2]]);
+  }
+  for (const host of ["localhost", "api.localhost", "api.example.test"])
+    for (const answer of [
+      [null, "192.0.2.1", 4],
+      [null, "2001:db8::1", 6],
+      [
+        null,
+        [
+          { address: "127.0.0.1", family: 4 },
+          { address: "192.0.2.1", family: 4 },
+        ],
+      ],
+      [null, []],
+      [null, undefined, 4],
+    ]) {
+      const { rejected, result } = resolve(answer, host);
+      assert.equal(rejected.length, 1, host + " " + JSON.stringify(answer));
+      assert.equal(result.length, 1);
+      assert.equal(result[0].code, "ERR_UNIT_ISOLATION");
+    }
+  const failed = Object.assign(new Error("lookup failed"), {
+    code: "ENOTFOUND",
+  });
+  const { rejected, result } = resolve([failed]);
+  assert.deepEqual(rejected, []);
+  assert.deepEqual(result, [failed]);
+  assert.equal(testTimeout(["--test-timeout=208000"]), 208000);
+  assert.equal(testTimeout(["--test-timeout", "5000"]), 5000);
+  assert.equal(testTimeout(["--test-timeout=1", "--test-timeout=2"]), 2);
+  for (const argv of [
+    [],
+    ["--test-timeout=0"],
+    ["--test-timeout=Infinity"],
+    ["--test-timeout=-1"],
+    ["--test-timeout=1.5"],
+  ])
+    assert.equal(testTimeout(argv), null, argv.join(" "));
+});
+
+test("Python suites record full-file wall time and sealing rejects bad receipts", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "native-python-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const fixture = join(dir, "test_fixture.py");
+  writeFileSync(
+    fixture,
+    "import unittest\n\nclass Case(unittest.TestCase):\n    def test_ok(self):\n        pass\n",
+  );
+  const event = join(dir, "event.json");
+  writeFileSync(event, JSON.stringify({}));
+  const output = join(dir, "output");
+  const env = {
+    ...process.env,
+    RUNNER_TEMP: dir,
+    GITHUB_EVENT_PATH: event,
+    GITHUB_SHA: "m",
+    NATIVE_LEG: "Lint",
+    GITHUB_REPOSITORY: "org/repo",
+    GITHUB_EVENT_NAME: "schedule",
+    GITHUB_WORKFLOW_REF: "org/repo/.github/workflows/ci.yml@refs/heads/main",
+    GITHUB_RUN_ID: "42",
+    GITHUB_RUN_ATTEMPT: "1",
+    GITHUB_JOB: "checks",
+    GITHUB_OUTPUT: output,
+  };
+  const record = join(process.cwd(), ".github/ci-evidence/record.py");
+  execFileSync("python3", ["-I", "-B", record, fixture], {
+    env,
+    stdio: "pipe",
+  });
+  execFileSync("python3", ["-I", "-B", record, "seal"], { env });
+  const report = JSON.parse(readFileSync(join(dir, "walltime.json"), "utf8"));
+  assert.deepEqual(Object.keys(report).sort(), [
+    "files",
+    "provenance",
+    "test_timeouts_ms",
+  ]);
+  assert.deepEqual(Object.keys(report.files), [fixture]);
+  assert(Number.isFinite(report.files[fixture]) && report.files[fixture] >= 0);
+  assert.deepEqual(report.test_timeouts_ms, {});
+  assert.match(
+    readFileSync(output, "utf8"),
+    /^walltime=native-walltime-1-Lint$/mu,
+  );
+  const good = {
+    file: "tests/a.test.mjs",
+    seconds: 1,
+    test_timeout_ms: 5000,
+    violations: 0,
+  };
+  for (const lines of [
+    [good, good],
+    [{ ...good, seconds: -1 }],
+    [{ ...good, seconds: "1" }],
+    [{ ...good, seconds: true }],
+    [{ ...good, violations: 1 }],
+    [{ ...good, file: "" }],
+  ]) {
+    writeFileSync(
+      join(dir, "walltime.jsonl"),
+      lines.map((line) => JSON.stringify(line)).join("\n"),
+    );
+    assert.throws(
+      () =>
+        execFileSync("python3", ["-I", "-B", record, "seal"], {
+          env,
+          stdio: "pipe",
+        }),
+      JSON.stringify(lines),
+    );
+  }
+  for (const bad of ["NaN", "Infinity"]) {
+    writeFileSync(
+      join(dir, "walltime.jsonl"),
+      JSON.stringify(good).replace('"seconds":1', '"seconds":' + bad),
+    );
+    assert.throws(
+      () =>
+        execFileSync("python3", ["-I", "-B", record, "seal"], {
+          env,
+          stdio: "pipe",
+        }),
+      bad,
+    );
+  }
+});
+
+test("the plan verifier requires one literal, bounded limit on every planned job", () => {
+  execFileSync("python3", [
+    "-I",
+    "-B",
+    "-c",
+    String.raw`
+import sys,json
+sys.path.insert(0,".github/ci-evidence")
+import verify as v
+policy=json.load(open(v.POLICY_PATH))
+source=open(policy["workflow"]).read()
+assert v.check_job_limits(policy,source)==[]
+assert v.check_job_limits(policy,None)
+head="    timeout-minutes: 6\n"
+before,after=source.split("\n  checks:\n")
+assert after.split("\n  integration:")[0].count(head)==1
+def checks(value):
+    return before+"\n  checks:\n"+after.replace(head,value,1)
+for value in [
+    "    timeout-minutes: $"+"{{ matrix.mode == 'unit' && 6 || 3 }}\n",
+    "    timeout-minutes: *checks-timeout\n",
+    "    timeout-minutes: 0\n",
+    "    timeout-minutes: 61\n",
+    "    timeout-minutes: 6.5\n",
+    "    timeout-minutes:\n",
+    "",
+    head+head,
+]:
+    found=v.check_job_limits(policy,checks(value))
+    assert len(found)==1 and found[0].startswith("job checks "),(value,found)
+assert v.check_job_limits(policy,checks("    timeout-minutes: &checks-timeout 6  # slowest leg\n"))==[]
+renamed=before+"\n  checks-renamed:\n"+after
+assert v.check_job_limits(policy,renamed)==["job checks is missing from "+policy["workflow"]]
+`,
+  ]);
 });

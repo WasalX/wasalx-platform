@@ -251,6 +251,7 @@
     ".github/ci-evidence/native.mjs",
     ".github/ci-evidence/record.py",
     ".github/ci-evidence/unit.mjs",
+    ".github/ci-evidence/guard.mjs",
     "scripts/test-postgres-integration.mjs"
   ],
   "nativeSuites": {

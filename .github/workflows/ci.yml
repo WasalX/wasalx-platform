@@ -283,6 +283,14 @@ jobs:
           name: ${{ steps.native.outputs.name }}
           path: ${{ runner.temp }}/evidence.json
           if-no-files-found: error
+      # A separate archive keeps evidence.json readable by the base verifier.
+      - &upload-walltime
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.native.outcome == 'success'
+        with:
+          name: ${{ steps.native.outputs.walltime }}
+          path: ${{ runner.temp }}/walltime.json
+          if-no-files-found: error
 
   storybook:
     needs: changes
@@ -337,6 +345,7 @@ jobs:
           NATIVE_LEG: storybook
         run: python3 -I -B .github/ci-evidence/record.py seal
       - *upload-native
+      - *upload-walltime
 
   privacy:
     if: github.event_name == 'pull_request'
@@ -391,13 +400,14 @@ jobs:
           NATIVE_LEG: dev-install-dryrun
         run: python3 -I -B .github/ci-evidence/record.py seal
       - *upload-native
+      - *upload-walltime
 
   checks:
     if: >-
       ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.mode == 'unit' && 6 || matrix.mode == 'lint' && 3 || 3 }}
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 4 || 5 }}
@@ -700,6 +710,7 @@ jobs:
           NATIVE_LEG: ${{ matrix.name }}
         run: python3 -I -B .github/ci-evidence/record.py seal
       - *upload-native
+      - *upload-walltime
 
   integration:
     needs: changes
@@ -780,6 +791,7 @@ jobs:
           NATIVE_LEG: PostgreSQL ${{ matrix.shard }}/4
         run: python3 -I -B .github/ci-evidence/record.py seal
       - *upload-native
+      - *upload-walltime
 
   portal-http:
     name: Portal HTTP
@@ -907,6 +919,7 @@ jobs:
           NATIVE_LEG: Portal integration (platform)
         run: python3 -I -B .github/ci-evidence/record.py seal
       - *upload-native
+      - *upload-walltime
 
   application-e2e:
     needs: portal-browser-build
@@ -914,7 +927,7 @@ jobs:
     name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
     permissions: {actions: read, contents: read}
     runs-on: ubuntu-24.04
-    timeout-minutes: &application-e2e-timeout ${{ matrix.suite.timeout_minutes }}
+    timeout-minutes: &application-e2e-timeout 11
     env: *ci-chromium-env
     strategy:
       fail-fast: false
@@ -1036,6 +1049,7 @@ jobs:
           NATIVE_LEG: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
         run: python3 -I -B .github/ci-evidence/record.py seal
       - *upload-native
+      - *upload-walltime
 
   platform-operator-e2e:
     needs: portal-browser-build
@@ -1117,6 +1131,7 @@ jobs:
           NATIVE_LEG: Platform Operator E2E (${{ matrix.locale }})
         run: python3 -I -B .github/ci-evidence/record.py seal
       - *upload-native
+      - *upload-walltime
 
   keycloak-identity:
     needs: changes
@@ -1155,6 +1170,7 @@ jobs:
           NATIVE_LEG: keycloak-identity
         run: python3 -I -B .github/ci-evidence/record.py seal
       - *upload-native
+      - *upload-walltime
 
   integration-coverage:
     needs: integration
@@ -1220,7 +1236,7 @@ jobs:
       needs.changes.result == 'success' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.image == 'zammad' && 4 || 6 }}
+    timeout-minutes: 6
     strategy:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 6 || 8 }}
