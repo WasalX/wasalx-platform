@@ -179,6 +179,11 @@
       "pull_request": "never",
       "tier3": "never",
       "legs": []
+    },
+    "candidate-gate": {
+      "pull_request": "always",
+      "tier3": "always",
+      "legs": ["candidate-gate"]
     }
   },
   "auxiliaryLegs": ["Test coverage"],
@@ -242,6 +247,188 @@
     "scripts/hosted-ci.mjs",
     "scripts/postgres-scenario-registry.mjs",
     "scripts/release/browser-shard-reporter.mjs",
-    "scripts/test-unit.mjs"
+    "scripts/test-unit.mjs",
+    ".github/ci-evidence/native.mjs",
+    ".github/ci-evidence/record.py",
+    ".github/ci-evidence/unit.mjs",
+    "scripts/test-postgres-integration.mjs"
+  ],
+  "nativeSuites": {
+    "workflow-lint": [
+      "tests/test_pr_format_check.py",
+      "tests/test_verdict_rerun.py"
+    ],
+    "Lint": [
+      "tests/test_images_by_digest.py",
+      "tests/playwright-network-native.test.py"
+    ],
+    "Unit 1/2": ["unit-files", "unit"],
+    "Unit 2/2": ["unit-files", "unit"],
+    "dev-install-dryrun": [
+      "scripts/dev-install/test_container_install.py",
+      "scripts/dev-install/test_pull_agent.py"
+    ],
+    "Portal integration (platform)": [
+      "scripts/dev-install/test_container_install.py"
+    ]
+  },
+  "browserApplicability": [
+    {
+      "roles": ["tenant_owner"],
+      "sites": [
+        "application-bot-workflows.spec.ts:26",
+        "application-bot-workflows.spec.ts:99",
+        "application-bot-workflows.spec.ts:147",
+        "application-bot-workflows.spec.ts:989",
+        "application-bot-workflows.spec.ts:997",
+        "application-connections.spec.ts:465",
+        "application-deliveries.spec.ts:16",
+        "application-deliveries.spec.ts:98",
+        "application-deliveries.spec.ts:138",
+        "application-deliveries.spec.ts:194",
+        "application-deliveries.spec.ts:303",
+        "application-deliveries.spec.ts:357",
+        "application-governance.spec.ts:30",
+        "application-governance.spec.ts:37",
+        "application-governance.spec.ts:66",
+        "application-groups-rules.spec.ts:26",
+        "application-groups-rules.spec.ts:81",
+        "application-groups-rules.spec.ts:130",
+        "application-groups-rules.spec.ts:210",
+        "application-groups-rules.spec.ts:291",
+        "application-meta-migration.spec.ts:50",
+        "application-roles.spec.ts:17",
+        "application-routing-plugins.spec.ts:35",
+        "application-routing-plugins.spec.ts:39",
+        "application.spec.ts:227",
+        "application.spec.ts:311",
+        "application.spec.ts:338",
+        "arabic-governance.spec.ts:48",
+        "arabic-meta-migration.spec.ts:42",
+        "arabic-routing.spec.ts:34",
+        "arabic-workflows.spec.ts:145",
+        "arabic-workflows.spec.ts:153"
+      ]
+    },
+    {
+      "projects": ["desktop", "mobile-390"],
+      "sites": [
+        "application-bot-workflows.spec.ts:29",
+        "application-bot-workflows.spec.ts:992",
+        "application-bot-workflows.spec.ts:1000",
+        "application-deliveries.spec.ts:19",
+        "application-groups-rules.spec.ts:29",
+        "arabic-workflows.spec.ts:24",
+        "arabic-workflows.spec.ts:148"
+      ]
+    },
+    {
+      "projects": ["mobile-390"],
+      "sites": [
+        "application-bot-workflows.spec.ts:102",
+        "application-bot-workflows.spec.ts:150",
+        "application-connections.spec.ts:413",
+        "application-governance.spec.ts:69",
+        "arabic-workflows.spec.ts:156",
+        "slice-one.fixture.ts:39"
+      ]
+    },
+    {
+      "projects": ["desktop"],
+      "sites": [
+        "application-connections.spec.ts:235",
+        "application-connections.spec.ts:334",
+        "application-deliveries.spec.ts:101",
+        "application-deliveries.spec.ts:141",
+        "application-deliveries.spec.ts:197",
+        "application-deliveries.spec.ts:306",
+        "application-deliveries.spec.ts:360",
+        "application-governance.spec.ts:40",
+        "application-groups-rules.spec.ts:84",
+        "application-groups-rules.spec.ts:133",
+        "application-groups-rules.spec.ts:213",
+        "application-roles.spec.ts:20",
+        "application-roles.spec.ts:91",
+        "application-roles.spec.ts:121",
+        "application-roles.spec.ts:166",
+        "application-roles.spec.ts:192",
+        "application-routing-plugins.spec.ts:42",
+        "application-routing-plugins.spec.ts:93",
+        "application-routing-plugins.spec.ts:123",
+        "application-routing-plugins.spec.ts:230",
+        "application.spec.ts:35",
+        "application.spec.ts:228",
+        "application.spec.ts:312",
+        "application.spec.ts:339",
+        "arabic.spec.ts:37"
+      ]
+    },
+    {
+      "roles": ["tenant_owner", "tenant_admin"],
+      "sites": [
+        "application-connections.spec.ts:331",
+        "application-connections.spec.ts:410",
+        "application-routing-plugins.spec.ts:90",
+        "application-routing-plugins.spec.ts:120",
+        "application-routing-plugins.spec.ts:227",
+        "arabic-connections.spec.ts:120",
+        "meta-account-transition-execution.spec.ts:273",
+        "meta-account-transition-execution.spec.ts:382",
+        "meta-account-transition-execution.spec.ts:499"
+      ]
+    },
+    {
+      "roles": ["tenant_owner", "tenant_admin", "supervisor", "auditor"],
+      "sites": [
+        "application-meta-migration.spec.ts:16",
+        "application.spec.ts:23",
+        "arabic-governance.spec.ts:41",
+        "arabic.spec.ts:18"
+      ]
+    },
+    {
+      "roles": ["tenant_admin"],
+      "sites": [
+        "application-roles.spec.ts:88",
+        "arabic-routing.spec.ts:45",
+        "arabic-workflows.spec.ts:21"
+      ]
+    },
+    {
+      "roles": ["supervisor"],
+      "sites": ["application-roles.spec.ts:118"]
+    },
+    {
+      "roles": ["agent"],
+      "sites": ["application-roles.spec.ts:163"]
+    },
+    {
+      "roles": ["auditor"],
+      "sites": ["application-roles.spec.ts:189"]
+    },
+    {
+      "projects": ["mobile-390", "tablet-820"],
+      "sites": [
+        "application.spec.ts:161",
+        "arabic.spec.ts:59",
+        "slice-six.fixture.ts:144"
+      ]
+    },
+    {
+      "roles": ["tenant_owner"],
+      "projects": ["desktop"],
+      "sites": ["arabic-connections.spec.ts:159"]
+    },
+    {
+      "roles": ["tenant_owner", "tenant_admin", "supervisor", "agent"],
+      "projects": ["desktop"],
+      "sites": ["arabic-workflows.spec.ts:96"]
+    },
+    {
+      "locales": ["en"],
+      "roles": ["tenant_owner"],
+      "projects": ["desktop"],
+      "sites": ["meta-account-transition-execution-followups.spec.ts:29"]
+    }
   ]
 }

@@ -204,9 +204,9 @@ jobs:
         if: github.event_name == 'pull_request'
         run: python3 -I -B scripts/pr-format-check.py --event "$GITHUB_EVENT_PATH"
       - name: Test pull request format validation
-        run: python3 -I -B -m unittest discover -s tests -p 'test_pr_format_check.py' -v
+        run: python3 -I -B .github/ci-evidence/record.py tests/test_pr_format_check.py
       - name: Test verdict re-run matching
-        run: python3 -I -B -m unittest discover -s tests -p 'test_verdict_rerun.py' -v
+        run: python3 -I -B .github/ci-evidence/record.py tests/test_verdict_rerun.py
       - name: Restore workflow lint tools
         id: workflow-tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -271,6 +271,18 @@ jobs:
           echo 'Workflow lint passed with zero findings.'
       - name: Check pinned pnpm bootstrap
         run: bash tests/ci-pnpm-bootstrap.test.sh
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: workflow-lint
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - &upload-native
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.native.outcome == 'success'
+        with:
+          name: ${{ steps.native.outputs.name }}
+          path: ${{ runner.temp }}/evidence.json
+          if-no-files-found: error
 
   storybook:
     needs: changes
@@ -303,6 +315,7 @@ jobs:
           browsers-path: *ci-chromium-path
       - name: Audit stories and compare design system screenshots
         env:
+          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           TMPDIR: /dev/shm
           WASALX_SYNTHETIC_UI_TRACE: '1'
         run: >-
@@ -318,6 +331,12 @@ jobs:
             output/playwright/design-system
             output/playwright/inbox/synthetic
           retention-days: 7
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: storybook
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
 
   privacy:
     if: github.event_name == 'pull_request'
@@ -362,10 +381,16 @@ jobs:
           bash scripts/test-docker-stack.sh --preflight
       - name: Test container DEV install and recovery
         run: &test-container-install |
-          python3 -I -B scripts/dev-install/test_container_install.py -v
+          python3 -I -B .github/ci-evidence/record.py scripts/dev-install/test_container_install.py
           node --test scripts/dev-install/test-container-sandbox.mjs
       - name: Test the DEV pull report agent
-        run: python3 -I -B scripts/dev-install/test_pull_agent.py
+        run: python3 -I -B .github/ci-evidence/record.py scripts/dev-install/test_pull_agent.py
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: dev-install-dryrun
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
 
   checks:
     if: >-
@@ -449,12 +474,12 @@ jobs:
       - name: Check image publication contracts
         if: matrix.mode == 'lint'
         run: |
-          python3 -B -m unittest discover -s tests -p 'test_images_by_digest.py' -v
+          python3 -I -B .github/ci-evidence/record.py tests/test_images_by_digest.py
           node --test tests/fetch-zammad-addon.test.mjs
           ruby tests/zammad-database-entrypoint.test.rb
       - name: Test privacy detection and redaction in the full suite
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'
-        run: python3 -I -B tests/test_public_privacy.py
+        run: python3 -I -B .github/ci-evidence/record.py tests/test_public_privacy.py
       - name: Restore pinned infrastructure tools
         if: matrix.mode == 'lint'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -471,7 +496,7 @@ jobs:
           ruby tests/secret-adapter-readiness.test.rb "$manifest"
       - name: Check browser runner network contracts
         if: matrix.mode == 'lint'
-        run: python3 -B tests/playwright-network-native.test.py
+        run: python3 -I -B .github/ci-evidence/record.py tests/playwright-network-native.test.py
       - name: Start Ruby test prerequisites in background
         if: (matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true'
         run: |
@@ -664,9 +689,17 @@ jobs:
       - name: Run unit shard
         if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         env:
+          NATIVE_UNIT: '1'
           CI_FULL_SUITE: ${{ steps.self-gate.outputs.full }}
           SHARD: ${{ matrix.shard }}
         run: node scripts/hosted-ci.mjs unit "$SHARD" 2
+      - name: Seal native test evidence
+        id: native
+        if: matrix.mode == 'lint' || (matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true')
+        env:
+          NATIVE_LEG: ${{ matrix.name }}
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
 
   integration:
     needs: changes
@@ -741,6 +774,12 @@ jobs:
           path: postgres-shard-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 7
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: PostgreSQL ${{ matrix.shard }}/4
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
 
   portal-http:
     name: Portal HTTP
@@ -861,6 +900,13 @@ jobs:
         run: >-
           node --test --test-concurrency=1 tests/platform-invitation-e2e.test.mjs
           tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
+      - name: Seal native test evidence
+        id: native
+        if: matrix.suite == 'platform'
+        env:
+          NATIVE_LEG: Portal integration (platform)
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
 
   application-e2e:
     needs: portal-browser-build
@@ -924,6 +970,7 @@ jobs:
       - name: Test application fixtures
         id: application-fixtures
         env:
+          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           WASALX_E2E_SKIP_BUILD: '1'
           WASALX_E2E_LOCALES: ${{ matrix.locale }}
           WASALX_E2E_ROLES: ${{ matrix.suite.roles }}
@@ -983,6 +1030,12 @@ jobs:
           EVIDENCE_NAME: ${{ steps.browser-evidence.outputs.name }}
           UPLOAD_OUTCOME: ${{ steps.upload-browser-evidence.outcome }}
         run: python3 -I -B scripts/ci-browser-evidence.py report
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
 
   platform-operator-e2e:
     needs: portal-browser-build
@@ -1015,6 +1068,7 @@ jobs:
       - name: Run registered Playwright cases with a seeded signed-in operator
         id: operator-cases
         env:
+          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           E2E_LOCALE: ${{ matrix.locale }}
           WASALX_E2E_CONTROL_PORT: '14101'
           WASALX_E2E_PORTAL_PORT: '14102'
@@ -1057,6 +1111,12 @@ jobs:
           EVIDENCE_NAME: ${{ steps.browser-evidence.outputs.name }}
           UPLOAD_OUTCOME: ${{ steps.upload-browser-evidence.outcome }}
         run: python3 -I -B scripts/ci-browser-evidence.py report
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: Platform Operator E2E (${{ matrix.locale }})
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
 
   keycloak-identity:
     needs: changes
@@ -1081,6 +1141,7 @@ jobs:
           cleanup: false
       - name: Build the pinned Keycloak image and run the isolated identity cases
         env:
+          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
@@ -1088,6 +1149,12 @@ jobs:
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: keycloak-identity
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
 
   integration-coverage:
     needs: integration
@@ -1361,6 +1428,25 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  candidate-gate:
+    if: always() && github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
+    needs: [changes, workflow-lint, checks, dev-install-dryrun, integration, portal-integration, application-e2e, platform-operator-e2e, storybook, keycloak-identity]
+    permissions: {contents: read, actions: read}
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    steps:
+      - name: Verify native evidence under the candidate plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRED_JOBS: ${{ toJSON(needs) }}
+          TIER3: *tier3-full
+        run: |
+          verifier="$RUNNER_TEMP/candidate-verify.py"
+          timeout 20s gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/ci-evidence/verify.py?ref=$GITHUB_SHA" > "$verifier"
+          test -s "$verifier"
+          python3 -I -B "$verifier" shadow
+
   ci-gate:
     if: always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
     needs:
@@ -1386,6 +1472,7 @@ jobs:
       - clamav-runtime
       - codeql
       - code-scanning-gate
+      - candidate-gate
       - publish
     runs-on: ubuntu-slim
     timeout-minutes: 3
@@ -1428,7 +1515,7 @@ jobs:
           fi
 
           jq -er --arg event "$EVENT" --arg tier3 "$TIER3" '
-            ["changes", "workflow-lint", "privacy", "dependency-review", "checks"] as $pr
+            ["changes", "workflow-lint", "candidate-gate", "privacy", "dependency-review", "checks"] as $pr
             | ["infra-validate", "dev-install-dryrun"] as $selected
             | ["portal-http"] as $prSelected
             | ["storybook", "integration", "portal-browser-build", "portal-integration",
@@ -1451,7 +1538,7 @@ jobs:
                      + (["infra-validate"] | map(select($outputs.infra == "true")))
                      + (["dev-install-dryrun"] | map(select($outputs["dev-install"] == "true")))
              elif $tier3 == "true" and ($event == "schedule" or $event == "workflow_dispatch") then
-               ["changes", "workflow-lint", "checks"] + $selected + $suites + $qualification
+               ["changes", "workflow-lint", "candidate-gate", "checks"] + $selected + $suites + $qualification
              else error("Unexpected CI event: " + $event)
              end) as $required
             | ($known + keys_unsorted | unique)

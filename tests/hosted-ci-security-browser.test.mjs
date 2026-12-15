@@ -452,6 +452,7 @@ test("Application browser CI shards roles and locales and reuses the portal buil
     runsFile(step.run ?? "", "scripts/run-application-e2e.mjs"),
   );
   assert.deepEqual(run.env, {
+    PW_TEST_REPORTER: "${{ github.workspace }}/.github/ci-evidence/native.mjs",
     WASALX_E2E_SKIP_BUILD: "1",
     WASALX_E2E_LOCALES: "${{ matrix.locale }}",
     WASALX_E2E_ROLES: "${{ matrix.suite.roles }}",
@@ -570,6 +571,17 @@ test("Hosted operator diagnostics retain only allowed step labels and bounded ob
   );
 });
 
+function requireNativeUpload(step) {
+  assert.match(step.uses, /^actions\/upload-artifact@[a-f0-9]{40}$/u);
+  assert.equal(step.if, "steps.native.outcome == 'success'");
+  assert.equal(step["continue-on-error"], undefined);
+  assert.deepEqual(step.with, {
+    name: "${{ steps.native.outputs.name }}",
+    path: "${{ runner.temp }}/evidence.json",
+    "if-no-files-found": "error",
+  });
+}
+
 test("Hosted Keycloak identity job builds the project image and requires the isolated cases", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const job = jobs["keycloak-identity"];
@@ -587,11 +599,11 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
       "--cache-from type=registry,ref=ghcr.io/wasalx/buildcache:foundation-keycloak",
     ),
   );
-  assert(
-    !job.steps.some((step) =>
-      step.uses?.startsWith("actions/upload-artifact@"),
-    ),
+  const uploads = job.steps.filter((step) =>
+    step.uses?.startsWith("actions/upload-artifact@"),
   );
+  assert.equal(uploads.length, 1);
+  requireNativeUpload(uploads[0]);
   const gate = jobs["ci-gate"];
   assert(gate.needs.includes("keycloak-identity"));
 });
@@ -743,7 +755,12 @@ test("Browser capture jobs make only bounded artifact delivery advisory", async 
     const uploads = steps.filter((step) =>
       step.uses?.startsWith("actions/upload-artifact@"),
     );
-    assert.equal(uploads.length, 1, "each producer gets one delivery attempt");
+    assert.equal(
+      uploads.length,
+      testId === "compatibility-tests" ? 1 : 2,
+      "each producer gets one delivery attempt per artifact",
+    );
+    if (testId !== "compatibility-tests") requireNativeUpload(uploads[1]);
     const [upload] = uploads;
     const clock = steps.find((step) => step.id === "evidence-clock");
     const testStep = steps.find((step) => step.id === testId);
@@ -1037,12 +1054,13 @@ with patch("builtins.open", side_effect=denied_open):
   );
 });
 
-test("Storybook uploads only failure evidence", async () => {
+test("Storybook uploads native IDs and limits diagnostics to failures", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const uploads = jobs.storybook.steps.filter((step) =>
     step.uses?.startsWith("actions/upload-artifact@"),
   );
-  assert.equal(uploads.length, 1);
+  assert.equal(uploads.length, 2);
+  requireNativeUpload(uploads[1]);
   const [upload] = uploads;
   assert.equal(upload.if, "failure()");
   assert.equal(upload.with.name, "storybook-audit");

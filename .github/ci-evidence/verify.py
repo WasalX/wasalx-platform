@@ -8,6 +8,7 @@ for the critical-path review, which every plan path requires. Only the PR that
 installs the verifier on BOOTSTRAP_BASE runs the candidate copy.
 
 Commands:
+  shadow               verify native evidence in the read-only candidate job
   gate                 gather evidence from the GitHub API and evaluate it
   evaluate             read one evidence object on stdin, print a JSON report
   evaluate-batch       read {"bases": {name: evidence}, "cases": [{"base",
@@ -22,7 +23,11 @@ Commands:
 Exit status: 0 pass, 1 plan failure, 2 invalid or unreadable evidence.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import functools
+import hashlib
+import io
+import zipfile
 import json
 import os
 import re
@@ -300,6 +305,12 @@ def template_end(source, i):
     return n, ambiguous
 
 
+# Batch fixtures append different invocations to the same large runner.
+# Resume only at an identical opening quote, before scanning that literal.
+# Keep one checkpoint, and never reuse a conclusion about the rest of the file.
+JS_PREFIX = {}
+
+
 @functools.lru_cache(maxsize=64)
 def scan_js(source):
     """Drop // and /* */ comments, keeping string, template and regex literals.
@@ -314,6 +325,12 @@ def scan_js(source):
     out, spans, i, n = [], [], 0, len(source)
     size, previous, parens, ambiguous = 0, "", [], False
     newline = False
+    checkpoint = len(source) > 128_000
+    for prefix, state in JS_PREFIX.items():
+        if source.startswith(prefix):
+            code, saved_spans, previous, stack, ambiguous, newline = state
+            out, spans, parens = [code], list(saved_spans), list(stack)
+            size, i, checkpoint = len(code), len(prefix) - 1, False
     while i < n:
         hit = JS_SPECIAL.search(source, i)
         if hit is None:
@@ -328,6 +345,17 @@ def scan_js(source):
             previous = last_token(plain, previous, parens)
         i = at
         char = source[i]
+        if checkpoint and i > n - 8192 and char in "'\"":
+            JS_PREFIX.clear()
+            JS_PREFIX[source[: i + 1]] = (
+                "".join(out),
+                tuple(spans),
+                previous,
+                tuple(parens),
+                ambiguous,
+                newline,
+            )
+            checkpoint = False
         if source.startswith("//", i):
             end = source.find("\n", i)
             i = n if end < 0 else end
@@ -1344,7 +1372,10 @@ def shadowed(masked, local, use, bound):
     (a call or member access) and a member of another object leave the import
     in force. A declaration keyword shadows even with a type (`const name: T`).
     """
-    for hit in re.finditer(r"(?<![\w$.])" + re.escape(local) + r"(?![\w$])", masked):
+    # Start with the literal so the regex engine can skip unrelated text.
+    for hit in re.finditer(re.escape(local) + r"(?![\w$])", masked):
+        if hit.start() and JS_NAME_CHAR.match(masked, hit.start() - 1):
+            continue
         if any(start <= hit.start() < end for start, end in bound):
             continue
         before = masked[max(0, hit.start() - 64) : hit.start()]
@@ -1481,7 +1512,10 @@ def js_invoked(source):
         shadowed(masked, "process", ".", [])
         or GLOBAL_PROCESS.search(masked)
         or JS_WITH.search(masked)
-        or PROCESS_WRITE.search(masked)
+        or any(
+            PROCESS_WRITE.match(masked, hit.start())
+            for hit in re.finditer("process|delete", masked)
+        )
         or JS_RUNTIME_NAME.search(masked)
         or any(RUNTIME_VARIABLE.match(code[a + 1 : b - 1]) for a, b in spans)
     ):
@@ -2543,7 +2577,240 @@ def batch_evidence(batch):
 # ---------------------------------------------------------------- live gathering
 
 
-def github(*args, raw=False):
+def unique_fields(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise EvidenceError("duplicate evidence field")
+    return dict(pairs)
+
+
+def read_native(context, name, job, artifacts, download):
+    """Bind the archive to the actual producer, including inherited successes."""
+    leg = job["name"]
+    attempt = str(job["run_attempt"])
+    slug = re.sub("[^a-zA-Z0-9-]", "_", leg)
+    matches = [a for a in artifacts if a["name"] == f"native-{attempt}-{slug}"]
+    if len(matches) != 1:
+        raise EvidenceError(
+            f"{leg}: expected one native artifact for attempt {attempt}"
+        )
+    artifact = matches[0]
+    run = artifact["workflow_run"]
+    key = artifact["id"]
+    if not (
+        type(key) is int
+        and key > 0
+        and 0 < artifact["size_in_bytes"] <= 16 * 1024 * 1024
+        and artifact["expired"] is False
+        and run["id"] == job["run_id"] == int(context["run_id"])
+        and run["head_sha"] == job["head_sha"] == context["head_sha"]
+        and job["conclusion"] == "success"
+        and job["started_at"] <= artifact["created_at"] <= job["completed_at"]
+        and re.fullmatch("sha256:[0-9a-f]{64}", artifact["digest"])
+    ):
+        raise EvidenceError(f"{leg}: invalid artifact binding")
+    data = download(key)
+    if (
+        len(data) != artifact["size_in_bytes"]
+        or "sha256:" + hashlib.sha256(data).hexdigest() != artifact["digest"]
+    ):
+        raise EvidenceError(f"{leg}: artifact digest mismatch")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        if (
+            archive.namelist() != ["evidence.json"]
+            or archive.infolist()[0].file_size > 16 * 1024 * 1024
+        ):
+            raise EvidenceError(f"{leg}: unexpected archive contents")
+        report = json.loads(
+            archive.read("evidence.json"), object_pairs_hook=unique_fields
+        )
+    if set(report) != {"provenance", "suites"} or report["provenance"] != dict(
+        context, job=name, leg=leg, run_attempt=attempt
+    ):
+        raise EvidenceError(f"{leg}: native provenance mismatch")
+    return report["suites"]
+
+
+def reconcile(row, allowed, partition=False):
+    suite = row["suite"]
+    if (
+        set(row) != {"suite", "discovered", "selected", "results", "errors", "filters"}
+        or row["errors"] != []
+        or row["filters"] != []
+    ):
+        raise EvidenceError(f"{suite}: collection error or filter")
+    discovered, selected = row["discovered"], row["selected"]
+    if not discovered or not isinstance(row["results"], list):
+        raise EvidenceError(f"{suite}: empty discovery")
+    for ids in (discovered, selected):
+        if (
+            not strings(ids)
+            or (not ids and suite != "unit-files")
+            or len(set(ids)) != len(ids)
+        ):
+            raise EvidenceError(f"{suite}: invalid, empty or duplicate inventory")
+    if not set(selected) <= set(discovered) or (
+        not partition and len(selected) != len(discovered)
+    ):
+        raise EvidenceError(f"{suite}: selection mismatch")
+    remaining = set(selected)
+    for result in row["results"]:
+        if not strings(result) or len(result) != 2:
+            raise EvidenceError(f"{suite}: invalid terminal result")
+        key, status = result
+        if key not in remaining or (status != "pass" and (key, status) not in allowed):
+            raise EvidenceError(
+                f"{suite}: unexpected, duplicate or non-passing terminal result"
+            )
+        remaining.remove(key)
+    if remaining:
+        raise EvidenceError(f"{suite}: incomplete execution")
+
+
+def native_jobs(policy, needs, event):
+    pull = event == "pull_request"
+    selection = needs["changes"]["outputs"]
+    for name, spec in policy["jobs"].items():
+        if not job_required(spec, event, selection):
+            continue
+        for leg in spec.get("legs", []):
+            suites = list(policy["nativeSuites"].get(leg, []))
+            if leg == "Lint" and not pull:
+                suites.append("tests/test_public_privacy.py")
+            if leg.startswith("Unit ") and pull and selection["checks"] == "false":
+                continue
+            if name == "application-e2e":
+                locale, roles = leg.split("(")[1].rstrip(")").split(", ")[:2]
+                suites = [locale + "/" + role for role in roles.split(",")]
+            if name == "platform-operator-e2e":
+                suites = [name + "-" + leg.split("(")[1].rstrip(")")]
+            if name in ("storybook", "keycloak-identity"):
+                suites = [name]
+            if name == "integration":
+                suites = ["postgres"]
+            if suites:
+                yield name, leg, suites
+
+
+def allowed_skips(policy, suite, ids):
+    if "/" not in suite or suite.endswith(".py"):
+        return set()
+    locale, role = suite.split("/")
+    allowed = set()
+    for key in ids:
+        project, file, _ = key.split("/", 2)
+        for rule in policy["browserApplicability"]:
+            if all(
+                value in rule.get(field, [value])
+                for field, value in (
+                    ("roles", role),
+                    ("projects", project),
+                    ("locales", locale),
+                )
+            ):
+                continue
+            for site in rule["sites"]:
+                if site.split(":")[0] == file:
+                    allowed.add((key, "skip:tests/e2e/" + site))
+    return allowed
+
+
+def native_gate(evidence, policy):
+    repo = evidence["repository"]
+    run_id = evidence["run"]["id"]
+    tested = evidence["tested"]["sha"]
+    pr = evidence["pr"] or {"base": tested, "head": tested}
+    context = dict(
+        repository=repo,
+        event_name=evidence["event"],
+        base_sha=pr["base"],
+        head_sha=pr["head"],
+        tested_sha=tested,
+        workflow=policy["workflow"],
+        run_id=str(run_id),
+    )
+    artifacts = []
+    page = 1
+    while True:
+        listing = github(
+            f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100&page={page}"
+        )
+        artifacts.extend(listing["artifacts"])
+        if len(artifacts) == listing["total_count"]:
+            break
+        if not listing["artifacts"] or len(artifacts) > listing["total_count"]:
+            raise EvidenceError("incomplete artifact listing")
+        page += 1
+
+    def fetch(item):
+        name, leg, suites = item
+        jobs = [job for job in evidence["jobs"] if job["name"] == leg]
+        if len(jobs) != 1:
+            raise EvidenceError(f"{leg}: missing or duplicate producer")
+
+        def download(key):
+            return github(f"repos/{repo}/actions/artifacts/{key}/zip", binary=True)
+
+        rows = read_native(context, name, jobs[0], artifacts, download)
+        # A small affected selection can fit entirely on shard 2 because
+        # shard 1 pays the serial setup cost. Both file reports are required.
+        if (
+            leg == "Unit 1/2"
+            and evidence["event"] == "pull_request"
+            and evidence["needs"]["changes"]["outputs"]["full"] == "false"
+            and len(rows) == 1
+            and rows[0]["suite"] == "unit-files"
+            and rows[0]["selected"] == []
+        ):
+            suites = ["unit-files"]
+        if sorted(row["suite"] for row in rows) != sorted(suites):
+            raise EvidenceError(f"{leg}: missing or unexpected native suite")
+        return name, leg, rows
+
+    partitions = {}
+    unit_ids = set()
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        for name, leg, rows in pool.map(
+            fetch, native_jobs(policy, evidence["needs"], evidence["event"])
+        ):
+            for row in rows:
+                suite = row["suite"]
+                partition = (
+                    name in ("application-e2e", "integration") or suite == "unit-files"
+                )
+                reconcile(row, allowed_skips(policy, suite, row["selected"]), partition)
+                if suite == "unit-files" and not row["selected"] and len(rows) != 1:
+                    raise EvidenceError(f"{leg}: tests without assigned files")
+                if suite == "unit":
+                    if unit_ids.intersection(row["selected"]):
+                        raise EvidenceError("duplicate unit test across shards")
+                    unit_ids.update(row["selected"])
+                if partition:
+                    inventory, seen = partitions.setdefault(
+                        suite, (set(row["discovered"]), set())
+                    )
+                    if inventory != set(row["discovered"]) or seen.intersection(
+                        row["selected"]
+                    ):
+                        raise EvidenceError(
+                            f"{leg}: inconsistent inventory or duplicate shard coverage"
+                        )
+                    seen.update(row["selected"])
+    for suite, (inventory, seen) in partitions.items():
+        if inventory != seen:
+            raise EvidenceError(f"{suite}: missing shard coverage")
+        if suite == "unit-files":
+            files = set(
+                parse_unit_files(evidence["inventory"]["candidate"]["unitList"])
+            )
+            full = (
+                evidence["event"] != "pull_request"
+                or evidence["needs"]["changes"]["outputs"]["full"] == "true"
+            )
+            if not inventory <= files or (full and inventory != files):
+                raise EvidenceError("unit inventory differs from the plan")
+
+
+def github(*args, raw=False, binary=False):
     """Read one GitHub API resource with a bounded timeout and one backoff retry."""
     command = ["gh", "api"]
     if raw:
@@ -2555,6 +2822,8 @@ def github(*args, raw=False):
             result = subprocess.run(
                 command, check=True, stdout=subprocess.PIPE, timeout=limit
             )
+            if binary:
+                return result.stdout
             return result.stdout.decode("utf-8") if raw else json.loads(result.stdout)
         except (subprocess.SubprocessError, ValueError) as error:
             last = error
@@ -2612,17 +2881,45 @@ def attempt_jobs(repo, run_id, attempt):
     jobs = attempt_listing(repo, run_id, attempt)
     seen = {job["name"] for job in jobs}
     for earlier in range(attempt - 1, 0, -1):
-        carried = [
-            job
-            for job in attempt_listing(repo, run_id, earlier)
-            if job["name"] not in seen
-        ]
+        previous = attempt_listing(repo, run_id, earlier)
+
+        # A copied success gets a fresh API job ID and run_attempt, but keeps
+        # both execution timestamps. Never fall back by name or digest alone.
+        def execution(job):
+            return tuple(
+                job.get(k)
+                for k in (
+                    "name",
+                    "run_id",
+                    "head_sha",
+                    "started_at",
+                    "completed_at",
+                    "conclusion",
+                )
+            )
+
+        originals = {}
+        for old in previous:
+            if (
+                old.get("started_at")
+                and old.get("completed_at")
+                and old.get("conclusion") == "success"
+                and old.get("run_attempt") == earlier
+            ):
+                originals.setdefault(execution(old), []).append(old)
+        for current in jobs:
+            matched = originals.get(execution(current), [])
+            if len(matched) > 1:
+                raise EvidenceError("ambiguous copied execution")
+            if matched:
+                current["run_attempt"] = earlier
+        carried = [job for job in previous if job["name"] not in seen]
         seen |= {job["name"] for job in carried}
         jobs += carried
     return jobs
 
 
-def gather():
+def gather(shadow=False):
     env = os.environ
     repo = env["GITHUB_REPOSITORY"]
     event = env["GITHUB_EVENT_NAME"]
@@ -2657,6 +2954,8 @@ def gather():
     gate = env.get("CI_PLAN_GATE_JOB", authority.get("gate", "ci-gate"))
     jobs = [
         {
+            "started_at": job.get("started_at"),
+            "completed_at": job.get("completed_at"),
             "name": job["name"],
             "conclusion": job["conclusion"],
             "run_id": job["run_id"],
@@ -2712,9 +3011,25 @@ def gather():
             "invocations": invocations,
         }
 
-    authority_inputs = inputs_for(authority)
+    if shadow:
+        # Native shadow verification needs only the candidate unit inventory.
+        unit_path = candidate_policy["inventory"]["unitList"]
+        authority_inputs = {
+            "inventory": {
+                "candidate": {
+                    "unitList": file_at(repo, tested_blobs, unit_path, tested)
+                }
+            },
+            "invocations": {},
+        }
+    else:
+        authority_inputs = inputs_for(authority)
     candidate_inputs = None
-    if isinstance(candidate_policy, dict) and candidate_policy != authority:
+    if (
+        not shadow
+        and isinstance(candidate_policy, dict)
+        and candidate_policy != authority
+    ):
         try:
             candidate_inputs = inputs_for(candidate_policy)
         except (AttributeError, KeyError, TypeError) as error:
@@ -2808,10 +3123,38 @@ def main(argv):
         )
         print(json.dumps({"errors": errors, "checksRequired": checks}, sort_keys=True))
         return 1 if errors else 0
-    if command == "gate":
+    if command in ("gate", "shadow"):
         try:
-            report = evaluate(gather())
-        except (EvidenceError, KeyError, TypeError, ValueError, OSError) as error:
+            shadow = command == "shadow"
+            evidence = gather(shadow)
+            policy = (
+                evidence["candidatePolicy"]
+                if shadow
+                else evidence["basePolicy"] or evidence["candidatePolicy"]
+            )
+            report = (
+                {
+                    "status": "pass",
+                    "notes": [],
+                    "deviations": [],
+                    "errors": check_provenance(policy, evidence),
+                }
+                if shadow
+                else evaluate(evidence)
+            )
+            if shadow and report["errors"]:
+                report["status"] = "fail"
+            elif report["status"] == "pass":
+                native_gate(evidence, policy)
+                report["notes"].append("Native discovery and execution reconciled")
+        except (
+            EvidenceError,
+            KeyError,
+            TypeError,
+            ValueError,
+            OSError,
+            zipfile.BadZipFile,
+        ) as error:
             report = {
                 "status": "invalid",
                 "errors": [f"invalid evidence: {error}"],
