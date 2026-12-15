@@ -15,17 +15,32 @@ test("filesystem admission denies unsafe phase starts", () => {
 });
 
 test("split PostgreSQL runtime suites cover every PostgresLifecycle test method", async () => {
-  const [pySource, lifecycleSource, cancelSource] = await Promise.all([
-    readFile(new URL("./ci-postgres-runtime.py", import.meta.url), "utf8"),
-    readFile(new URL("./ci-postgres-runtime.test.mjs", import.meta.url), "utf8"),
-    readFile(new URL("./ci-postgres-runtime-cancel.test.mjs", import.meta.url), "utf8"),
-  ]);
+  const [pySource, lifecycleSource, bindingSource, cancelSource] =
+    await Promise.all([
+      readFile(new URL("./ci-postgres-runtime.py", import.meta.url), "utf8"),
+      readFile(
+        new URL("./ci-postgres-runtime.test.mjs", import.meta.url),
+        "utf8",
+      ),
+      readFile(
+        new URL("./ci-postgres-runtime-bindings.test.mjs", import.meta.url),
+        "utf8",
+      ),
+      readFile(
+        new URL("./ci-postgres-runtime-cancel.test.mjs", import.meta.url),
+        "utf8",
+      ),
+    ]);
   const expected = [...pySource.matchAll(/^\s{4}def (test_\w+)\(/gmu)]
     .map(([, name]) => `PostgresLifecycle.${name}`)
     .sort();
-  assert(expected.length > 0, "tests/ci-postgres-runtime.py must define PostgresLifecycle tests");
+  assert(
+    expected.length > 0,
+    "tests/ci-postgres-runtime.py must define PostgresLifecycle tests",
+  );
   const covered = [
     ...lifecycleSource.matchAll(/"(PostgresLifecycle\.test_\w+)"/gu),
+    ...bindingSource.matchAll(/"(PostgresLifecycle\.test_\w+)"/gu),
     ...cancelSource.matchAll(/"(PostgresLifecycle\.test_\w+)"/gu),
   ]
     .map(([, name]) => name)

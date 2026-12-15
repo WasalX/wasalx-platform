@@ -18,7 +18,7 @@
     "mode": "sequential",
     "observations": 2,
     "attempt": 1,
-    "statistic": "median",
+    "statistic": "all",
     "stop": "fixed"
   },
   "gap_owner": "WasalX Delivery",

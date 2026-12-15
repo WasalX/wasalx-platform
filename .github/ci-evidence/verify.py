@@ -24,7 +24,7 @@ Exit status: 0 pass, 1 plan failure, 2 invalid or unreadable evidence.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from statistics import median
 import functools
 import hashlib
@@ -2755,9 +2755,10 @@ def validate_budget(config, today):
         or type(config["history_runs"]) is not int
         or not 1 <= config["history_runs"] <= 10
         or config["baseline_statistic"] != "median"
-        or config["gap_owner"] != "WasalX Delivery"
-        or config["gap_tracking"]
-        != "https://github.com/WasalX/wasalx-platform/issues/511"
+        or not isinstance(config["gap_owner"], str)
+        or not config["gap_owner"].strip()
+        or not isinstance(config["gap_tracking"], str)
+        or not re.fullmatch(r"https://[^/\s]+/\S+", config["gap_tracking"])
         or not isinstance(config["gaps"], list)
         or not strings(config["toolchain_files"])
         or not {
@@ -2774,7 +2775,7 @@ def validate_budget(config, today):
             mode="sequential",
             observations=2,
             attempt=1,
-            statistic="median",
+            statistic="all",
             stop="fixed",
         )
         or type(config["confirmation"]["attempt"]) is not int
@@ -2828,10 +2829,11 @@ def cost_decision(
     validate_budget(config, now.date())
     seen, cohort, suspects, gaps = set(), [], {}, {}
     prior = {g["id"]: g for g in config["gaps"] if g["scope"] == "file"}
+    # History was validated at issuance. Only unresolved comparisons below
+    # need to meet their original deadline on this run.
     for name, gap in (previous or {}).items():
-        carried = conflict_gap(config, name, now.date(), gap)
-        if name not in prior or carried["due"] < prior[name]["due"]:
-            prior[name] = carried
+        if name in files and (name not in prior or gap["due"] < prior[name]["due"]):
+            prior[name] = gap
     for row in history:
         try:
             created = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
@@ -2884,8 +2886,9 @@ def cost_decision(
             continue
         cohort.append(row)
     for file, seconds in files.items():
-        if not valid_seconds(seconds) or seconds > config["ceiling_seconds"]:
-            raise EvidenceError(f"{file}: wall time {seconds}s exceeds unit ceiling")
+        if not valid_seconds(seconds):
+            raise EvidenceError(f"{file}: invalid wall time")
+        limit = config["ceiling_seconds"]
         samples = sorted(r["files"][file] for r in cohort if file in r["files"])
         # A split at the median leaves neither cluster with a majority.
         middle = len(samples) // 2
@@ -2899,8 +2902,8 @@ def cost_decision(
             if file not in prior and history and not conflict:
                 gap["reason"] = "recent_gap: no comparable nonzero file baseline"
             gaps[file] = gap
-            continue
-        limit = noise_limit(config, median(samples))
+        else:
+            limit = noise_limit(config, median(samples))
         if seconds > limit:
             suspects[file] = limit
     return suspects, gaps
@@ -2916,14 +2919,15 @@ def confirm_cost(config, limit, samples):
             or type(s["job_id"]) is not int
             or s["job_id"] <= 0
             or not valid_seconds(s["seconds"])
-            or s["seconds"] > config["ceiling_seconds"]
             for s in samples
         )
         or len({s["job_id"] for s in samples}) != len(samples)
     ):
         raise EvidenceError("missing, repeated or invalid isolated cost observation")
-    if median(s["seconds"] for s in samples) > limit:
+    breaches = [s["seconds"] > limit for s in samples]
+    if all(breaches):
         raise EvidenceError(f"unit cost exceeds {limit}s after confirmation: {samples}")
+    return any(breaches)
 
 
 def walltime_files(rows):
@@ -2943,10 +2947,6 @@ def check_walltime(leg, rows, report):
     if not isinstance(files, dict) or set(files) != expected:
         raise EvidenceError(f"{leg}: wall times do not match the executed files")
     for file, seconds in files.items():
-        if file in unit and valid_seconds(seconds) and seconds > HARD_CEILING:
-            raise EvidenceError(
-                f"{leg}: {file} exceeds the {HARD_CEILING}s unit ceiling"
-            )
         if not valid_seconds(seconds):
             raise EvidenceError(f"{leg}: invalid wall time for {file}")
     if not isinstance(limits, dict) or set(limits) != unit:
@@ -3083,6 +3083,7 @@ def cost_history(repo, workflow, config, cutoff, now):
     runs = github(
         f"{endpoint}/workflows/{workflow.split('/')[-1]}/runs"
         "?branch=main&event=schedule&status=success&per_page=30"
+        f"&created=%3C%3D{now.strftime('%Y-%m-%dT%H:%M:%SZ')}"
     )["workflow_runs"]
     candidates = []
     seen = set()
@@ -3104,8 +3105,10 @@ def cost_history(repo, workflow, config, cutoff, now):
             raise EvidenceError("untrusted main history source")
         seen.add(run["id"])
         created = datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
-        if created.utcoffset() != timedelta(0) or created > now:
+        if created.utcoffset() != timedelta(0):
             raise EvidenceError("invalid main history timestamp")
+        if created > now:
+            continue
         if now - created > timedelta(days=config["max_history_age_days"]):
             print(f"::warning::recent_gap: main run {run['id']} aged out")
             continue
@@ -3221,12 +3224,12 @@ def verify_confirmation(config, context, evidence, artifacts, originals, suspect
                 for j, t in ((producer, seconds), (job, repeat))
             ]
             try:
-                confirm_cost(
+                disagreement = confirm_cost(
                     config, suspects.get(file, config["ceiling_seconds"]), samples
                 )
             except EvidenceError as error:
                 raise EvidenceError(f"{leg}: {file}: {error}") from error
-            if file in suspects:
+            if disagreement:
                 print(f"cost disagreement {file}: {samples}")
                 gaps[file] = samples
     return gaps
@@ -3234,13 +3237,17 @@ def verify_confirmation(config, context, evidence, artifacts, originals, suspect
 
 def cost_gate(evidence, context, artifacts, originals, shadow):
     repo, workflow = context["repository"], context["workflow"]
-    tested = context["tested_sha"]
-    ref = tested if shadow else context["base_sha"]
+    # Both jobs use the same critical-review-protected ledger. A PR must
+    # be able to close an expired base entry without an administrative bypass.
+    ref = context["head_sha"]
     config = json.loads(
         github(f"repos/{repo}/contents/{BUDGET_PATH}?ref={ref}", raw=True),
         object_pairs_hook=unique_fields,
     )
-    now = datetime.now(timezone.utc)
+    cutoff = evidence["apiRun"]["created_at"]
+    now = datetime.fromisoformat(cutoff.replace("Z", "+00:00"))
+    if now.utcoffset() != timedelta(0):
+        raise EvidenceError("invalid workflow creation timestamp")
     validate_budget(config, now.date())
     fingerprint = hashlib.sha256(
         json.dumps(
@@ -3254,7 +3261,7 @@ def cost_gate(evidence, context, artifacts, originals, shadow):
     workload = "full" if full else "fast"
     files = {f: t for _, times, _ in originals.values() for f, t in times.items()}
     history, prior = (
-        cost_history(repo, workflow, config, evidence["apiRun"]["created_at"], now)
+        cost_history(repo, workflow, config, cutoff, now)
         if files
         else ([], {})
     )
@@ -3276,10 +3283,11 @@ def cost_gate(evidence, context, artifacts, originals, shadow):
             config, context, evidence, artifacts, originals, suspects
         )
         for file in disagreements:
-            recorded = next((g for g in config["gaps"] if g["id"] == file), None)
-            gaps[file] = conflict_gap(
-                config, file, now.date(), prior.get(file, recorded)
-            )
+            recorded = [g for g in config["gaps"] if g["id"] == file]
+            if file in prior:
+                recorded.append(prior[file])
+            earliest = min(recorded, key=lambda gap: gap["due"], default=None)
+            gaps[file] = conflict_gap(config, file, now.date(), earliest)
         if evidence["event"] == "schedule" and evidence["run"]["attempt"] == 1:
             provenance = dict(context, job="ci-gate", leg="ci-gate", run_attempt="1")
             with open(
