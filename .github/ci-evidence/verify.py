@@ -1,17 +1,20 @@
 """Verify a CI run against the protected plan (engineering standard r63).
 
-ci-gate downloads this file and .github/ci-evidence/plan.json from the PR base,
-never from the candidate, and evaluates the run under the base policy. A PR that
-changes the plan is also evaluated under its own plan in parallel (shadow); base
-deviations it introduces are listed for the critical-path review, which every
-plan path requires.
+ci-gate downloads this file from the PR base, never from the candidate, and
+evaluates the run under the base plan (.github/ci-evidence/plan.json). Every
+base-plan failure blocks. A PR that changes the plan is also evaluated under
+its own plan; those failures block too, and the plan differences are listed
+for the critical-path review, which every plan path requires. Only the PR that
+installs the verifier on BOOTSTRAP_BASE runs the candidate copy.
 
 Commands:
   gate                 gather evidence from the GitHub API and evaluate it
   evaluate             read one evidence object on stdin, print a JSON report
   evaluate-batch       read a JSON array of evidence objects, print reports
   owners               read {"policy", "tracked", "unitFiles", "config"} on
-                       stdin and print each tracked test file's owner
+                       stdin and print each owned test file's owners
+  selection            read {"policy", "needs", "tested", "base",
+                       "baseSelectorBlob"} on stdin and print selection errors
 
 Exit status: 0 pass, 1 plan failure, 2 invalid or unreadable evidence.
 """
@@ -27,11 +30,24 @@ import time
 
 POLICY_PATH = ".github/ci-evidence/plan.json"
 CRITICAL_PATHS = ".github/critical-paths.json"
+# The only base without a verifier that may install one (live main before this PR).
+BOOTSTRAP_BASE = "4a24e11fdef46d3fe6b152e0c2a91dd132993045"
+MAIN_REF = "refs/heads/main"
 SHA = re.compile(r"[0-9a-f]{40}")
 UNIT_FILES = re.compile(r"export const unitFiles = (\[[\s\S]*?\]);")
 QUOTED = re.compile(r"""["']([^"']+)["']""")
 JOB_MODES = {"always", "never"}
-RESULTS = {"success", "skipped", "failure", "cancelled"}
+RECORD_KEYS = {
+    "schema",
+    "base",
+    "head",
+    "full",
+    "checks",
+    "lanes",
+    "reason",
+    "selector",
+}
+INHERITED = {"success", "skipped"}
 
 
 class EvidenceError(Exception):
@@ -68,6 +84,20 @@ def matches(path, patterns):
     return [pattern for pattern in patterns if glob_regex(pattern).match(path)]
 
 
+def is_sha(value):
+    return isinstance(value, str) and SHA.fullmatch(value) is not None
+
+
+def strings(value):
+    return isinstance(value, list) and all(
+        isinstance(item, str) and item for item in value
+    )
+
+
+def lanes_of(policy):
+    return [name for name in policy["selection"]["outputs"] if name != "checks"]
+
+
 def validate_policy(policy):
     """Return a list of schema errors for a plan.json object."""
     errors = []
@@ -80,10 +110,10 @@ def validate_policy(policy):
     if (
         not isinstance(selection, dict)
         or not isinstance(selection.get("selector"), str)
-        or not isinstance(selection.get("outputs"), list)
-        or not all(isinstance(name, str) for name in selection["outputs"])
+        or not strings(selection.get("outputs"))
+        or "checks" not in selection["outputs"]
     ):
-        errors.append("plan selection must name a selector and outputs")
+        errors.append("plan selection must name a selector and outputs with checks")
     jobs = policy.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
         errors.append("plan jobs must be a non-empty object")
@@ -118,13 +148,37 @@ def validate_policy(policy):
                 if leg in legs_seen:
                     errors.append(f"plan leg {leg} is declared twice")
                 legs_seen.add(leg)
+            steps = spec.get("executionSteps", {})
+            if not isinstance(steps, dict) or not all(
+                leg in legs and isinstance(step, str) and step
+                for leg, step in steps.items()
+            ):
+                errors.append(f"plan job {job} executionSteps must name its legs")
         else:
             matrix = spec["matrixLegs"]
-            if not isinstance(matrix, dict) or not all(
-                isinstance(matrix.get(key), str)
-                for key in ("output", "key", "prefix", "pendingSuffix")
+            inventory = matrix.get("inventory") if isinstance(matrix, dict) else None
+            if (
+                not isinstance(matrix, dict)
+                or not all(
+                    isinstance(matrix.get(key), str)
+                    for key in ("output", "key", "prefix", "pendingSuffix")
+                )
+                or not isinstance(inventory, dict)
+                or not all(
+                    isinstance(inventory.get(key), str) and inventory[key]
+                    for key in ("path", "key", "pendingWhen")
+                )
+                or not isinstance(inventory.get("additional"), list)
+                or not all(isinstance(item, str) for item in inventory["additional"])
             ):
                 errors.append(f"plan job {job} matrixLegs is malformed")
+    auxiliary = policy.get("auxiliaryLegs")
+    if not isinstance(auxiliary, list) or not all(
+        isinstance(leg, str) and leg for leg in auxiliary
+    ):
+        errors.append("plan auxiliaryLegs must be a list of job names")
+    elif set(auxiliary) & legs_seen or len(set(auxiliary)) != len(auxiliary):
+        errors.append("plan auxiliaryLegs must not repeat a planned leg")
     inventory = policy.get("inventory")
     if not isinstance(inventory, dict):
         errors.append("plan inventory must be an object")
@@ -139,6 +193,16 @@ def validate_policy(policy):
         runners = inventory.get("runners")
         if not isinstance(runners, dict) or not runners:
             errors.append("plan inventory runners must be a non-empty object")
+        executors = inventory.get("executors")
+        if not isinstance(executors, dict) or not all(
+            isinstance(entry, dict)
+            and isinstance(entry.get("invokedBy"), str)
+            and entry["invokedBy"]
+            and isinstance(entry.get("reason"), str)
+            and entry["reason"].strip()
+            for entry in executors.values()
+        ):
+            errors.append("plan inventory executors need invokedBy and a reason")
     protected = policy.get("protectedPaths")
     if not isinstance(protected, list) or not protected:
         errors.append("plan protectedPaths must be a non-empty list")
@@ -156,12 +220,32 @@ def parse_unit_files(source):
     return QUOTED.findall(match.group(1))
 
 
+def read_inventory(raw, label):
+    if not isinstance(raw, dict):
+        raise EvidenceError(f"{label} test inventory is missing")
+    config = raw.get("config")
+    if (
+        not isinstance(config, dict)
+        or not isinstance(config.get("unitAllowlist"), dict)
+        or not strings(config.get("excludedPatterns"))
+    ):
+        raise EvidenceError(
+            f"{label} inventory config needs unitAllowlist and excludedPatterns"
+        )
+    return {"unitFiles": parse_unit_files(raw.get("unitList")), "config": config}
+
+
 def owners(policy, tracked, unit_files, config):
-    """Map every tracked owned test file to its owners (independent of the selector)."""
+    """Map every tracked owned test file to its execution owners and exclusions.
+
+    Collection only imports a file, so it never owns one. A test needs exactly one
+    execution owner: the unit plan, a named runner, or a protected executor.
+    """
     inventory = policy["inventory"]
     owned_test = re.compile(inventory["ownedTest"])
     allowlist = config.get("unitAllowlist", {})
     excluded = config.get("excludedPatterns", [])
+    executors = inventory.get("executors", {})
     unit = set(unit_files)
     result = {}
     for file in sorted(tracked):
@@ -171,26 +255,25 @@ def owners(policy, tracked, unit_files, config):
         if file in unit:
             found.append("unit")
         if file in allowlist:
-            found.append("runner:" + str(allowlist[file].get("runner")))
-        for pattern in matches(file, excluded):
-            found.append("excluded:" + pattern)
-        if not found:
-            found.append("collection")
+            found.append("runner:" + str((allowlist[file] or {}).get("runner")))
+        if file in executors:
+            found.append("executor:" + executors[file]["invokedBy"])
+        found += ["excluded:" + pattern for pattern in matches(file, excluded)]
         result[file] = found
     return result
 
 
-def check_inventory(policy, tracked, candidate, base):
-    """Check the tracked-file plan: exact ownership and no unexplained removals."""
+def execution(found):
+    return [owner for owner in found if not owner.startswith("excluded:")]
+
+
+def check_inventory(policy, tree, base_tree, candidate, base, invocations):
+    """Check exact test ownership on the candidate tree against the base tree."""
     errors, deviations = [], []
+    tracked = set(tree)
+    owned_test = re.compile(policy["inventory"]["ownedTest"])
     unit_files = candidate["unitFiles"]
     config = candidate["config"]
-    if not isinstance(config, dict):
-        return ["inventory config is not an object"], []
-    allowlist = config.get("unitAllowlist")
-    excluded = config.get("excludedPatterns")
-    if not isinstance(allowlist, dict) or not isinstance(excluded, list):
-        return ["inventory config needs unitAllowlist and excludedPatterns"], []
     if not unit_files:
         errors.append("unit plan is empty")
     seen = set()
@@ -200,8 +283,10 @@ def check_inventory(policy, tracked, candidate, base):
         seen.add(file)
         if file not in tracked:
             errors.append(f"unit plan lists untracked {file}")
+        elif not owned_test.search(file):
+            errors.append(f"unit plan lists {file}, which is not an owned test file")
     runners = policy["inventory"]["runners"]
-    for file, entry in sorted(allowlist.items()):
+    for file, entry in sorted(config["unitAllowlist"].items()):
         if file not in tracked:
             errors.append(f"runner allowlist names untracked {file}")
         if (
@@ -215,18 +300,39 @@ def check_inventory(policy, tracked, candidate, base):
             )
     current = owners(policy, tracked, unit_files, config)
     for file, found in current.items():
-        planned = [owner for owner in found if not owner.startswith("excluded:")]
-        if len(planned) > 1:
+        planned = execution(found)
+        if not planned:
+            errors.append(f"{file} has no execution owner (collection only imports it)")
+        elif len(planned) > 1:
             errors.append(f"{file} has more than one owner ({', '.join(planned)})")
-    if base is None:
+        for owner in planned:
+            if owner.startswith("executor:"):
+                source = invocations.get(owner[len("executor:") :])
+                if not isinstance(source, str) or file not in source:
+                    errors.append(f"{file} executor {owner[9:]} does not run it")
+    if base is None or base_tree is None:
         return errors, deviations
-    previous = owners(policy, tracked, base["unitFiles"], base["config"])
+    previous = owners(policy, set(base_tree), base["unitFiles"], base["config"])
+    added = {
+        tree[file]: file
+        for file in current
+        if file not in base_tree and len(execution(current[file])) == 1
+    }
     for file, before in previous.items():
+        if file not in tree:
+            renamed = added.get(base_tree[file])
+            if renamed:
+                deviations.append(f"base test {file} moved to {renamed}")
+            else:
+                errors.append(f"base test {file} was deleted")
+            continue
         after = current.get(file, [])
         was_excluded = any(owner.startswith("excluded:") for owner in before)
         now_excluded = any(owner.startswith("excluded:") for owner in after)
         if now_excluded and not was_excluded:
-            errors.append(f"changed exclusion hides {file} (was {', '.join(before)})")
+            errors.append(
+                f"changed exclusion hides {file} (was {', '.join(before) or 'collection'})"
+            )
             continue
         if "unit" in before and "unit" not in after:
             moved = [owner for owner in after if owner.startswith("runner:")]
@@ -237,126 +343,247 @@ def check_inventory(policy, tracked, candidate, base):
     return errors, deviations
 
 
-def expected_legs(spec, needs):
-    if "legs" in spec:
-        return list(spec["legs"])
-    matrix_spec = spec["matrixLegs"]
-    raw = ((needs.get("changes") or {}).get("outputs") or {}).get(matrix_spec["output"])
+def image_matrix(spec, needs, protected):
+    """Expected image legs: the matrix output must match the protected inventory."""
+    raw = ((needs.get("changes") or {}).get("outputs") or {}).get(spec["output"])
+    inventory = spec["inventory"]
     try:
-        matrix = json.loads(raw) if isinstance(raw, str) else None
-        include = matrix["include"]
-        legs = []
-        for row in include:
-            name = matrix_spec["prefix"] + str(row[matrix_spec["key"]])
-            if row.get("pending") is True:
-                name += matrix_spec["pendingSuffix"]
-            legs.append(name)
+        rows = json.loads(raw)["include"] if isinstance(raw, str) else None
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("empty")
+        images = [row[spec["key"]] for row in rows]
+        pending = {row[spec["key"]]: row.get("pending") for row in rows}
     except (KeyError, TypeError, ValueError):
-        raise EvidenceError("external matrix plan is missing or malformed")
-    if not legs or len(set(legs)) != len(legs):
-        raise EvidenceError("external matrix plan is empty or has duplicate legs")
+        raise EvidenceError("external matrix plan is missing, empty or malformed")
+    if not all(isinstance(image, str) and image for image in images):
+        raise EvidenceError("external matrix plan has an unnamed leg")
+    if not isinstance(protected, list) or not all(
+        isinstance(row, dict) and isinstance(row.get(inventory["key"]), str)
+        for row in protected
+    ):
+        raise EvidenceError(
+            f"protected image inventory {inventory['path']} is unreadable"
+        )
+    allowed = [row[inventory["key"]] for row in protected] + inventory["additional"]
+    pendable = {
+        row[inventory["key"]]
+        for row in protected
+        if row.get(inventory["pendingWhen"]) is True
+    }
+    if len(set(images)) != len(images):
+        raise EvidenceError("external matrix plan has duplicate legs")
+    if sorted(images) != sorted(allowed):
+        missing = sorted(set(allowed) - set(images))
+        extra = sorted(set(images) - set(allowed))
+        raise EvidenceError(
+            f"external matrix plan differs from {inventory['path']} (missing {missing}, extra {extra})"
+        )
+    legs = []
+    for image in images:
+        if pending[image] not in (True, False) or (
+            pending[image] and image not in pendable
+        ):
+            raise EvidenceError(
+                f"external matrix plan marks {image} pending without an add-on stage"
+            )
+        legs.append(
+            spec["prefix"] + image + (spec["pendingSuffix"] if pending[image] else "")
+        )
     return legs
 
 
+def expected_legs(spec, needs, protected):
+    if "legs" in spec:
+        return list(spec["legs"])
+    return image_matrix(spec["matrixLegs"], needs, protected)
+
+
+def read_record(raw, policy):
+    """Parse and strictly validate the base selector record. None when absent."""
+    if raw is None or raw == "":
+        return None
+    try:
+        record = json.loads(raw)
+    except ValueError:
+        raise EvidenceError("base selection record is not JSON")
+    if not isinstance(record, dict) or set(record) != RECORD_KEYS:
+        raise EvidenceError("base selection record has the wrong fields")
+    if record["schema"] != 1:
+        raise EvidenceError("base selection record has an unknown schema")
+    for key in ("base", "head", "selector"):
+        if not is_sha(record[key]):
+            raise EvidenceError(
+                f"base selection record {key} is not a full commit or blob ID"
+            )
+    if not isinstance(record["full"], bool) or not isinstance(record["checks"], bool):
+        raise EvidenceError("base selection record full and checks must be booleans")
+    if not isinstance(record["reason"], str) or not record["reason"].strip():
+        raise EvidenceError("base selection record has no reason")
+    lanes = record["lanes"]
+    if not isinstance(lanes, dict) or not all(
+        isinstance(name, str) and isinstance(value, bool)
+        for name, value in lanes.items()
+    ):
+        raise EvidenceError("base selection record lane map is malformed")
+    if record["full"]:
+        if not record["checks"]:
+            raise EvidenceError("base selection record is full without checks")
+    elif any(lane not in lanes for lane in lanes_of(policy)):
+        raise EvidenceError("base selection record lane map is incomplete")
+    return record
+
+
 def check_selection(policy, needs, tested, base_sha, base_selector_blob):
-    """The candidate selection must cover the base selector's plan on this tree."""
+    """The candidate selection must cover the base selector's plan on this tree.
+
+    Returns (errors, values, checks_required).
+    """
     errors = []
     outputs = (needs.get("changes") or {}).get("outputs") or {}
     names = ["full", *policy["selection"]["outputs"]]
     values = {name: outputs.get(name) for name in names}
     if any(value not in ("true", "false") for value in values.values()):
-        return [f"candidate selection is missing or invalid ({values})"], values
+        return [f"candidate selection is missing or invalid ({values})"], values, True
     if not (outputs.get("reason") or "").strip():
         errors.append("candidate selection has no reason")
     if values["full"] == "true" and any(values[name] != "true" for name in names):
         errors.append("full candidate selection must select every PR lane")
-    raw = outputs.get("base-plan")
     try:
-        record = json.loads(raw) if raw else None
-    except ValueError:
-        record = None
-    problem = None
-    if not isinstance(record, dict) or record.get("schema") != 1:
-        problem = "base selection record is missing or malformed"
-    elif record.get("head") != tested:
-        problem = "base selection record was computed for another tree"
-    elif record.get("base") != base_sha:
-        problem = "base selection record was computed against another base"
-    elif record.get("selector") != base_selector_blob or not base_selector_blob:
-        problem = "base selection record did not run the protected base selector"
-    elif not isinstance(record.get("full"), bool) or not isinstance(
-        record.get("checks"), bool
-    ):
-        problem = "base selection record is incomplete"
-    if problem:
+        record = read_record(outputs.get("base-plan"), policy)
+    except EvidenceError as error:
+        return errors + [str(error)], values, True
+    if record is None:
         # Unknown base plan: only a full run satisfies it.
         if values["full"] != "true":
-            errors.append(f"{problem}; the unknown plan requires run_all")
-        return errors, values
-    lanes = record.get("lanes") if isinstance(record.get("lanes"), dict) else {}
+            errors.append(
+                "base selection record is missing; the unknown plan requires run_all"
+            )
+        return errors, values, True
+    for ok, problem in (
+        (record["head"] == tested, "was computed for another tree"),
+        (record["base"] == base_sha, "was computed against another base"),
+        (
+            is_sha(base_selector_blob) and record["selector"] == base_selector_blob,
+            "did not run the protected base selector",
+        ),
+    ):
+        if not ok:
+            return errors + [f"base selection record {problem}"], values, True
     if record["full"] and values["full"] != "true":
         errors.append(
-            f"candidate selection skips work the base selector requires (base: {record.get('reason')})"
+            f"candidate selection skips work the base selector requires (base: {record['reason']})"
         )
-    if record["checks"] and values["checks"] != "true":
+    if (record["full"] or record["checks"]) and values["checks"] != "true":
         errors.append("candidate selection skips checks the base selector requires")
-    for name in policy["selection"]["outputs"]:
-        if name != "checks" and lanes.get(name) is True and values[name] != "true":
+    for name in lanes_of(policy):
+        if (record["full"] or record["lanes"][name]) and values[name] != "true":
             errors.append(
                 f"candidate selection skips {name}, which the base selector requires"
             )
-    return errors, values
+    checks_required = record["full"] or record["checks"] or values["checks"] == "true"
+    return errors, values, checks_required
 
 
-def check_jobs(policy, evidence, selection):
-    """Every planned job and leg ran (or skipped) exactly as the plan requires."""
+def job_required(spec, event, selection):
+    mode = spec["pull_request" if event == "pull_request" else "tier3"]
+    if mode in JOB_MODES:
+        return mode == "always"
+    return selection.get(mode) == "true"
+
+
+def check_jobs(policy, other, evidence, selection, checks_required):
+    """Every planned job and leg ran (or skipped) exactly as the plan requires.
+
+    `other` is the second plan when a PR changes the plan: what it adds may also
+    run, but nothing this plan requires is relaxed by it.
+    """
     errors = []
     event = evidence["event"]
     needs = evidence["needs"]
-    mode_key = "pull_request" if event == "pull_request" else "tier3"
-    jobs = evidence["jobs"]
+    protected = evidence.get("imageInventory")
     by_name = {}
-    for job in jobs:
+    for job in evidence["jobs"]:
         by_name.setdefault(job.get("name"), []).append(job)
+    allowed = {}
+    plans = [policy] + ([other] if other else [])
+    for plan in plans:
+        for name, spec in plan["jobs"].items():
+            if (needs.get(name) or {}).get("result") != "success":
+                continue
+            try:
+                for leg in expected_legs(spec, needs, protected):
+                    allowed.setdefault(leg, name)
+            except EvidenceError:
+                pass
     for name, spec in policy["jobs"].items():
-        mode = spec[mode_key]
-        if mode == "always":
-            required = True
-        elif mode == "never":
-            required = False
-        else:
-            required = selection.get(mode) == "true"
-        expected = "success" if required else "skipped"
+        required = job_required(spec, event, selection)
+        also = bool(
+            other
+            and name in other["jobs"]
+            and job_required(other["jobs"][name], event, selection)
+        )
         if name not in needs:
             errors.append(f"{name}: missing from ci-gate needs")
             continue
         actual = (needs.get(name) or {}).get("result", "missing")
-        if actual != expected:
-            errors.append(f"{name}: expected {expected}, got {actual}")
+        if required and actual != "success":
+            errors.append(f"{name}: expected success, got {actual}")
+            continue
+        if not required and actual != "skipped" and not (also and actual == "success"):
+            errors.append(f"{name}: expected skipped, got {actual}")
             continue
         if not required:
             continue
         try:
-            legs = expected_legs(spec, needs)
+            legs = expected_legs(spec, needs, protected)
         except EvidenceError as error:
             errors.append(f"{name}: {error}")
             continue
+        steps = spec.get("executionSteps", {})
         for leg in legs:
             entries = by_name.get(leg, [])
             if not entries:
                 errors.append(f"{name}: missing leg {leg}")
-            elif len(entries) > 1:
-                errors.append(f"{name}: leg {leg} ran {len(entries)} times")
-            elif entries[0].get("conclusion") != "success":
+                continue
+            if entries[0].get("conclusion") != "success":
                 errors.append(
                     f"{name}: leg {leg} concluded {entries[0].get('conclusion')}"
                 )
-    planned = set(policy["jobs"])
+            if leg in steps and (event != "pull_request" or checks_required):
+                ran = [
+                    step
+                    for step in entries[0].get("steps") or []
+                    if isinstance(step, dict) and step.get("name") == steps[leg]
+                ]
+                if len(ran) != 1 or ran[0].get("conclusion") != "success":
+                    found = (
+                        ran[0].get("conclusion")
+                        if len(ran) == 1
+                        else f"{len(ran)} steps"
+                    )
+                    errors.append(
+                        f"{name}: leg {leg} self-gated its required step {steps[leg]} ({found})"
+                    )
+    auxiliary = set(policy["auxiliaryLegs"]) | set(
+        other["auxiliaryLegs"] if other else []
+    )
+    for leg, entries in sorted(by_name.items(), key=lambda item: str(item[0])):
+        if leg in allowed or leg in auxiliary:
+            if len(entries) > 1:
+                errors.append(
+                    f"{allowed.get(leg, 'auxiliary')}: leg {leg} ran {len(entries)} times"
+                )
+            continue
+        extra = [
+            entry.get("conclusion")
+            for entry in entries
+            if entry.get("conclusion") != "skipped"
+        ]
+        if extra:
+            errors.append(f"unplanned leg {leg} concluded {', '.join(map(str, extra))}")
+    planned = set(policy["jobs"]) | set(other["jobs"] if other else [])
     for name, need in needs.items():
-        if name not in planned and (need or {}).get("result") not in (
-            "success",
-            "skipped",
-        ):
+        if name not in planned and (need or {}).get("result") != "skipped":
             errors.append(
                 f"{name}: unplanned job concluded {(need or {}).get('result')}"
             )
@@ -369,11 +596,14 @@ def check_provenance(policy, evidence):
     run = evidence.get("run") or {}
     api = evidence.get("apiRun") or {}
     tested = evidence.get("tested") or {}
-    if not SHA.fullmatch(str(tested.get("sha"))):
+    if not is_sha(tested.get("sha")):
         return ["tested tree SHA is missing"]
+    attempt = run.get("attempt")
+    if type(attempt) is not int or attempt < 1 or type(run.get("id")) is not int:
+        return ["provenance mismatch: run identity is not a positive run and attempt"]
     checks = [
         (api.get("id") == run.get("id"), "run id"),
-        (api.get("run_attempt") == run.get("attempt"), "run attempt"),
+        (api.get("run_attempt") == attempt, "run attempt"),
         (api.get("repository") == evidence.get("repository"), "repository"),
         (api.get("event") == evidence.get("event"), "event"),
         (api.get("path") == policy["workflow"], "workflow path"),
@@ -381,7 +611,11 @@ def check_provenance(policy, evidence):
     pr = evidence.get("pr")
     if evidence.get("event") == "pull_request":
         parents = tested.get("parents")
-        if not isinstance(pr, dict):
+        if (
+            not isinstance(pr, dict)
+            or not is_sha(pr.get("base"))
+            or not is_sha(pr.get("head"))
+        ):
             return ["pull request identity is missing"]
         checks += [
             (api.get("head_sha") == pr.get("head"), "PR head"),
@@ -396,32 +630,36 @@ def check_provenance(policy, evidence):
             ),
         ]
     else:
-        checks.append((api.get("head_sha") == tested.get("sha"), "run commit"))
+        checks += [
+            (api.get("head_sha") == tested.get("sha"), "run commit"),
+            (evidence.get("ref") == MAIN_REF, "Tier 3 ref"),
+        ]
     for ok, label in checks:
         if not ok:
             errors.append(f"provenance mismatch: {label}")
     for job in evidence.get("jobs", []):
+        name = job.get("name")
+        job_attempt = job.get("run_attempt")
         if job.get("run_id") != run.get("id") or job.get("head_sha") != api.get(
             "head_sha"
         ):
+            errors.append(f"provenance mismatch: job {name} belongs to another run")
+        elif type(job_attempt) is not int or not 1 <= job_attempt <= attempt:
+            errors.append(f"provenance mismatch: job {name} has an invalid attempt")
+        elif job_attempt < attempt and job.get("conclusion") not in INHERITED:
+            # A verdict-only rerun inherits finished green jobs; anything else is stale.
             errors.append(
-                f"provenance mismatch: job {job.get('name')} belongs to another run"
-            )
-        elif not isinstance(job.get("run_attempt"), int) or job["run_attempt"] > (
-            run.get("attempt") or 0
-        ):
-            errors.append(
-                f"provenance mismatch: job {job.get('name')} has an invalid attempt"
+                f"provenance mismatch: job {name} is stale evidence from attempt {job_attempt}"
             )
     return errors
 
 
 def check_protection(policy, globs, label):
-    errors = []
-    for path in policy["protectedPaths"]:
-        if not matches(path, globs):
-            errors.append(f"{label} critical paths do not protect {path}")
-    return errors
+    return [
+        f"{label} critical paths do not protect {path}"
+        for path in policy["protectedPaths"]
+        if not matches(path, globs)
+    ]
 
 
 def critical_globs(config):
@@ -430,11 +668,11 @@ def critical_globs(config):
     return [glob for paths in config["classes"].values() for glob in paths]
 
 
-def evaluate_policy(policy, evidence, inventory_base):
-    selection = {}
+def evaluate_policy(policy, other, evidence, inventories):
+    selection, checks_required = {}, True
     errors = check_provenance(policy, evidence)
     if evidence["event"] == "pull_request":
-        found, selection = check_selection(
+        found, selection, checks_required = check_selection(
             policy,
             evidence["needs"],
             evidence["tested"]["sha"],
@@ -442,16 +680,41 @@ def evaluate_policy(policy, evidence, inventory_base):
             evidence.get("baseSelectorBlob"),
         )
         errors += found
-    errors += check_jobs(policy, evidence, selection)
-    inventory = evidence["inventory"]
-    tracked = set(evidence["tracked"])
-    candidate = {
-        "unitFiles": parse_unit_files(inventory["candidate"]["unitList"]),
-        "config": inventory["candidate"]["config"],
-    }
-    found, deviations = check_inventory(policy, tracked, candidate, inventory_base)
-    errors += found
-    return errors, deviations
+    errors += check_jobs(policy, other, evidence, selection, checks_required)
+    found, deviations = check_inventory(
+        policy,
+        evidence["tree"],
+        evidence.get("baseTree"),
+        inventories["candidate"],
+        inventories["base"],
+        evidence.get("invocations") or {},
+    )
+    return errors + found, deviations
+
+
+def plan_changes(base, candidate):
+    changes = []
+    for key in sorted(set(base) | set(candidate)):
+        if key == "jobs":
+            for job in sorted(set(base["jobs"]) | set(candidate["jobs"])):
+                if base["jobs"].get(job) != candidate["jobs"].get(job):
+                    changes.append(f"candidate plan changes job {job}")
+        elif base.get(key) != candidate.get(key):
+            changes.append(f"candidate plan changes {key}")
+    return changes
+
+
+def tree_of(evidence, key):
+    tree = evidence.get(key)
+    if (
+        not isinstance(tree, dict)
+        or not tree
+        or not all(
+            isinstance(path, str) and is_sha(blob) for path, blob in tree.items()
+        )
+    ):
+        raise EvidenceError(f"{key} must map every tracked path to its blob")
+    return tree
 
 
 def evaluate(evidence):
@@ -461,78 +724,96 @@ def evaluate(evidence):
         if not isinstance(evidence, dict):
             raise EvidenceError("evidence must be an object")
         event = evidence.get("event")
-        if event == "pull_request":
-            pass
-        elif (
+        pull = event == "pull_request"
+        if not pull and not (
             event in ("schedule", "workflow_dispatch") and evidence.get("tier3") is True
         ):
-            pass
-        else:
             raise EvidenceError(f"unexpected CI event {event}")
         if evidence.get("truncatedTree") is not False:
             raise EvidenceError("tracked file list is missing or truncated")
-        if not isinstance(evidence.get("tracked"), list) or not evidence["tracked"]:
-            raise EvidenceError("tracked file list is empty")
+        tree_of(evidence, "tree")
+        if pull:
+            tree_of(evidence, "baseTree")
+            if not isinstance(evidence.get("pr"), dict):
+                raise EvidenceError("pull request identity is missing")
         base_policy = evidence.get("basePolicy")
         candidate_policy = evidence.get("candidatePolicy")
-        bootstrap = base_policy is None
-        if bootstrap:
-            if event == "pull_request" and not evidence.get("bootstrap"):
+        if not pull:
+            # Tier 3 runs on main, whose plan is the protected one.
+            if base_policy is not None:
+                raise EvidenceError("Tier 3 evidence has no base plan")
+            base_policy = candidate_policy
+        elif base_policy is None:
+            if not (
+                evidence.get("bootstrap") is True
+                and evidence["pr"].get("base") == BOOTSTRAP_BASE
+            ):
                 raise EvidenceError("base plan is missing")
             base_policy = candidate_policy
             report["notes"].append(
-                "no base plan: the run commit's plan is the authority"
+                "verifier installation: the candidate plan is the authority on the pre-installation base"
+            )
+        elif evidence.get("bootstrap"):
+            raise EvidenceError(
+                "bootstrap evidence names a base that already has a plan"
             )
         schema = validate_policy(base_policy)
         if schema:
             raise EvidenceError("authority plan is invalid: " + "; ".join(schema))
         inventory = evidence.get("inventory") or {}
-        base_inventory = None
-        if inventory.get("base") is not None:
-            base_inventory = {
-                "unitFiles": parse_unit_files(inventory["base"]["unitList"]),
-                "config": inventory["base"]["config"],
-            }
+        inventories = {
+            "candidate": read_inventory(inventory.get("candidate"), "candidate"),
+            "base": read_inventory(inventory.get("base"), "base") if pull else None,
+        }
         errors = check_protection(
             base_policy, critical_globs(evidence.get("baseCritical")), "base"
         )
         errors += check_protection(
             base_policy, critical_globs(evidence.get("candidateCritical")), "candidate"
         )
-        base_errors, deviations = evaluate_policy(base_policy, evidence, base_inventory)
-        if candidate_policy is not None and candidate_policy != base_policy:
+        changed = candidate_policy is not None and candidate_policy != base_policy
+        other = None
+        deviations = []
+        if changed:
             schema = validate_policy(candidate_policy)
             if schema:
-                errors += ["candidate plan is invalid: " + "; ".join(schema)]
+                errors.append("candidate plan is invalid: " + "; ".join(schema))
             else:
-                errors += check_protection(
-                    candidate_policy,
-                    critical_globs(evidence.get("candidateCritical")),
-                    "candidate",
-                )
-                shadow_errors, shadow_deviations = evaluate_policy(
-                    candidate_policy, evidence, base_inventory
-                )
-                errors += shadow_errors
-                deviations += shadow_deviations
-                # The plan change itself needs the critical-path review verdict.
-                deviations += [
-                    f"base plan: {error}"
-                    for error in base_errors
-                    if error not in shadow_errors
-                ]
-                report["notes"].append(
-                    "candidate plan differs from base; evaluated both"
-                )
-        else:
-            if candidate_policy is None and not bootstrap:
-                errors.append(f"candidate removes {POLICY_PATH}")
-            errors += base_errors
+                other = candidate_policy
+        found, base_deviations = evaluate_policy(
+            base_policy, other, evidence, inventories
+        )
+        # Every protected-plan failure blocks, whatever the candidate plan says.
+        errors += found
+        deviations += base_deviations
+        if other is not None:
+            errors += check_protection(
+                other, critical_globs(evidence.get("candidateCritical")), "candidate"
+            )
+            shadow_errors, shadow_deviations = evaluate_policy(
+                other, base_policy, evidence, inventories
+            )
+            errors += [
+                f"candidate plan: {error}"
+                for error in shadow_errors
+                if error not in found
+            ]
+            deviations += shadow_deviations + plan_changes(base_policy, other)
+            report["notes"].append("candidate plan differs from base; both must pass")
+        elif candidate_policy is None:
+            errors.append(f"candidate removes {POLICY_PATH}")
         report["errors"] = sorted(set(errors))
         report["deviations"] = sorted(set(deviations))
         if report["errors"]:
             report["status"] = "fail"
-    except (EvidenceError, KeyError, TypeError, ValueError, re.error) as error:
+    except (
+        EvidenceError,
+        KeyError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        re.error,
+    ) as error:
         report["status"] = "invalid"
         report["errors"] = [f"invalid evidence: {error}"]
     return report
@@ -578,6 +859,7 @@ def tree_blobs(repo, ref):
 
 
 def file_at(repo, blobs, path, ref, parse=False):
+    """A file's content, or None only when the complete tree does not hold it."""
     if path not in blobs:
         return None
     text = github(f"repos/{repo}/contents/{path}?ref={ref}", raw=True)
@@ -619,6 +901,10 @@ def gather():
             "run_id": job["run_id"],
             "run_attempt": job.get("run_attempt"),
             "head_sha": job["head_sha"],
+            "steps": [
+                {"name": step.get("name"), "conclusion": step.get("conclusion")}
+                for step in job.get("steps") or []
+            ],
         }
         for job in jobs
         if job["name"] != gate
@@ -634,23 +920,39 @@ def gather():
     authority = base_policy or candidate_policy
     if not isinstance(authority, dict):
         raise EvidenceError("no readable plan")
-    inventory_paths = authority.get("inventory", {})
+    authority_blobs, authority_ref = (
+        (base_blobs, base_ref) if base_policy else (tested_blobs, tested)
+    )
+    paths = authority.get("inventory", {})
 
     def inventory_at(blobs, ref):
-        unit = file_at(repo, blobs, inventory_paths["unitList"], ref)
-        config = file_at(repo, blobs, inventory_paths["config"], ref, True)
+        unit = file_at(repo, blobs, paths["unitList"], ref)
+        config = file_at(repo, blobs, paths["config"], ref, True)
         if unit is None or config is None:
             return None
         return {"unitList": unit, "config": config}
 
+    invocations = {}
+    for entry in paths.get("executors", {}).values():
+        path = entry.get("invokedBy")
+        if path not in invocations:
+            invocations[path] = file_at(repo, tested_blobs, path, tested)
+    image_inventory = None
+    for spec in authority.get("jobs", {}).values():
+        source = (spec.get("matrixLegs") or {}).get("inventory")
+        if source and event != "pull_request":
+            image_inventory = file_at(
+                repo, authority_blobs, source["path"], authority_ref, True
+            )
     base_selector_blob = None
     if base_ref:
-        selector = authority.get("selection", {}).get("selector", "")
-        base_selector_blob = base_blobs.get(selector)
-    needs = json.loads(env["REQUIRED_JOBS"])
+        base_selector_blob = base_blobs.get(
+            authority.get("selection", {}).get("selector", "")
+        )
     return {
         "event": event,
         "tier3": env.get("TIER3") == "true",
+        "ref": env.get("GITHUB_REF"),
         "repository": repo,
         "run": {"id": run_id, "attempt": attempt},
         "apiRun": {
@@ -662,14 +964,15 @@ def gather():
             "head_sha": api_run.get("head_sha"),
         },
         "pr": pr,
-        "bootstrap": base_policy is None and env.get("CI_PLAN_BOOTSTRAP") == "true",
+        "bootstrap": env.get("CI_PLAN_BOOTSTRAP") == "true",
         "tested": {
             "sha": tested,
             "parents": [parent["sha"] for parent in commit["parents"]],
         },
         "truncatedTree": False,
-        "tracked": sorted(tested_blobs),
-        "needs": needs,
+        "tree": tested_blobs,
+        "baseTree": base_blobs,
+        "needs": json.loads(env["REQUIRED_JOBS"]),
         "jobs": jobs,
         "basePolicy": base_policy,
         "candidatePolicy": candidate_policy,
@@ -678,6 +981,8 @@ def gather():
         ),
         "candidateCritical": file_at(repo, tested_blobs, CRITICAL_PATHS, tested, True),
         "baseSelectorBlob": base_selector_blob,
+        "imageInventory": image_inventory,
+        "invocations": invocations,
         "inventory": {
             "candidate": inventory_at(tested_blobs, tested),
             "base": inventory_at(base_blobs, base_ref) if base_ref else None,
@@ -708,18 +1013,22 @@ def main(argv):
         return 0
     if command == "owners":
         data = json.load(sys.stdin)
-        print(
-            json.dumps(
-                owners(
-                    data["policy"],
-                    set(data["tracked"]),
-                    data["unitFiles"],
-                    data["config"],
-                ),
-                sort_keys=True,
-            )
+        result = owners(
+            data["policy"], set(data["tracked"]), data["unitFiles"], data["config"]
         )
+        print(json.dumps(result, sort_keys=True))
         return 0
+    if command == "selection":
+        data = json.load(sys.stdin)
+        errors, _, checks = check_selection(
+            data["policy"],
+            data["needs"],
+            data["tested"],
+            data["base"],
+            data["baseSelectorBlob"],
+        )
+        print(json.dumps({"errors": errors, "checksRequired": checks}, sort_keys=True))
+        return 1 if errors else 0
     if command == "gate":
         try:
             report = evaluate(gather())

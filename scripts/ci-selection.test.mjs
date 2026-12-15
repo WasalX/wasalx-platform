@@ -942,7 +942,13 @@ concurrentTest(
         const disagreements = [];
         let units = 0;
         let runners = 0;
+        let executors = 0;
         for (const [file, found] of Object.entries(owners)) {
+          // Collection only imports a file; each test needs one execution owner.
+          const execution = found.filter((o) => !o.startsWith("excluded:"));
+          if (execution.length !== 1)
+            disagreements.push(`${file}: execution owners ${execution}`);
+          if (execution.some((o) => o.startsWith("executor:"))) executors += 1;
           const plan = planChanges([{ status: "M", file }]);
           if (plan.full && plan.reason.startsWith("unmapped input")) {
             if (!found.some((owner) => owner.startsWith("excluded:")))
@@ -964,6 +970,11 @@ concurrentTest(
         assert.deepEqual(disagreements, []);
         assert.equal(units, unitFiles.length, "every unit file is owned once");
         assert(runners > 0, "runner-owned tests are compared");
+        assert.equal(
+          executors,
+          Object.keys(policy.inventory.executors).length,
+          "every protected executor owns a tracked test",
+        );
       },
     );
     await t.test(

@@ -52,10 +52,6 @@ EXPRESSION_TOKEN = re.compile(
     r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|//[^\n]*|/\*[\s\S]*?\*/|[()\[\]{},;]"""
 )
 RETRIES = re.compile(r"\bretries['\"]?\s*:")
-# Playwright keys that choose, split or focus the browser plan (r63 exclusions and filters).
-PLAYWRIGHT_PLAN = re.compile(
-    r"\b(?:testDir|testMatch|testIgnore|grep|grepInvert|projects|shard|forbidOnly)['\"]?\s*:"
-)
 TIMEOUT = re.compile(
     r"(\b(?:test|testInfo|t)\.setTimeout\s*\(|\btimeout\s*:\s*)([\d_]+)"
 )
@@ -313,6 +309,10 @@ def test_review_paths(files, repo):
         if status in {"removed", "renamed"} and TEST_FILE.search(old):
             paths.update({old, path})
         config = PLAYWRIGHT_CONFIG.fullmatch(path)
+        if PLAYWRIGHT_CONFIG.fullmatch(old) and (status == "removed" or old != path):
+            # Removing or renaming a Playwright configuration drops its whole browser plan.
+            paths.update({old, path})
+            continue
         if status == "removed" or not (
             config or TEST_FILE.search(path) or path.startswith("tests/e2e/")
         ):
@@ -726,8 +726,13 @@ def weakened_hunk(hunk, config, e2e, old_tests):
     current = Counter(marker for marker, row in disabled(new) if row not in partitions)
     if current - previous or retries_increased(old, new):
         return True
+    # A Playwright configuration chooses, splits and focuses the browser plan through
+    # multiline values, referenced lists and project members, so every changed line
+    # other than a retry setting needs a verdict. Retry reductions stay exempt.
     if config and any(
-        line.startswith(("+", "-")) and PLAYWRIGHT_PLAN.search(line[1:])
+        line.startswith(("+", "-"))
+        and line[1:].strip()
+        and not RETRIES.search(line[1:])
         for line in hunk
     ):
         return True

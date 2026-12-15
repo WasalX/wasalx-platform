@@ -340,6 +340,49 @@ test("critical review detects test weakening, skip guards, and deletions", async
         "removed Playwright focus guard",
         testPatch(["  forbidOnly: true,"], [], retryConfig),
       ],
+      [
+        "changed member of a multiline Playwright test match",
+        testHunk(
+          [
+            "   testMatch: [",
+            '-    "**/billing.spec.ts",',
+            '+    "**/billing.smoke.ts",',
+            "   ],",
+          ],
+          retryConfig,
+        ),
+      ],
+      [
+        "changed list referenced by a Playwright test match",
+        testHunk(
+          [" const journeys = [", '-  "tenant/**/*.spec.ts",', " ];"],
+          retryConfig,
+        ),
+      ],
+      [
+        "removed Playwright project member",
+        testHunk(
+          [
+            "   projects: [",
+            '     { name: "tenant_owner", use: owner },',
+            '-    { name: "auditor", use: auditor },',
+            "   ],",
+          ],
+          retryConfig,
+        ),
+      ],
+      [
+        "removed Playwright configuration",
+        { filename: retryConfig, status: "removed" },
+      ],
+      [
+        "renamed Playwright configuration",
+        {
+          filename: "playwright.application.config.old",
+          previous_filename: retryConfig,
+          status: "renamed",
+        },
+      ],
       ["test deleted without a replacement", deletion],
       ["test renamed to a support file", renameToSupport],
       ["test with an omitted GitHub patch", withoutPatch],

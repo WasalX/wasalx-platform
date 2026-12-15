@@ -711,21 +711,29 @@ export function planSelection(event, base, cwd = process.cwd()) {
 // base copy runs unchanged from a temporary path.
 export function selectionRecord(event, base, cwd = process.cwd()) {
   const plan = planSelection(event, base, cwd);
-  let head = null;
-  try {
-    head = execFileSync("git", ["rev-parse", "--verify", "HEAD^{commit}"], {
-      cwd,
-      encoding: "utf8",
-      windowsHide: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    }).trim();
-  } catch {
-    head = null;
-  }
+  // Bind full commit IDs only: a revision such as HEAD^1 cannot be checked later.
+  const commit = (revision) => {
+    if (!revision) return null;
+    try {
+      const sha = execFileSync(
+        "git",
+        ["rev-parse", "--verify", "--end-of-options", `${revision}^{commit}`],
+        {
+          cwd,
+          encoding: "utf8",
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      ).trim();
+      return /^[0-9a-f]{40}$/u.test(sha) ? sha : null;
+    } catch {
+      return null;
+    }
+  };
   return {
     schema: 1,
-    base: base || null,
-    head,
+    base: commit(base),
+    head: commit("HEAD"),
     full: plan.full,
     checks: plan.checks,
     lanes: plan.lanes,

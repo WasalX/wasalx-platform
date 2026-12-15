@@ -30,7 +30,12 @@
     "checks": {
       "pull_request": "always",
       "tier3": "always",
-      "legs": ["Lint", "Unit 1/2", "Unit 2/2", "Typecheck", "Collection"]
+      "legs": ["Lint", "Unit 1/2", "Unit 2/2", "Typecheck", "Collection"],
+      "executionSteps": {
+        "Unit 1/2": "Run unit shard",
+        "Unit 2/2": "Run unit shard",
+        "Collection": "Collect tests"
+      }
     },
     "portal-http": {
       "pull_request": "portal-http",
@@ -114,7 +119,13 @@
         "output": "matrix",
         "key": "image",
         "prefix": "Build ",
-        "pendingSuffix": " (pending add-on source)"
+        "pendingSuffix": " (pending add-on source)",
+        "inventory": {
+          "path": "scripts/release/product-images.json",
+          "key": "image",
+          "pendingWhen": "stagesAddon",
+          "additional": ["production-secret-sidecar"]
+        }
       }
     },
     "installer-portal": {
@@ -127,8 +138,9 @@
       "tier3": "always",
       "legs": [
         "zammad-compatibility / source-checks",
+        "zammad-compatibility / Zammad compatibility (browser-1)",
+        "zammad-compatibility / Zammad compatibility (browser-2)",
         "zammad-compatibility / Zammad compatibility (native)",
-        "zammad-compatibility / Zammad compatibility (browser)",
         "zammad-compatibility / Zammad compatibility (upgrade)"
       ]
     },
@@ -159,6 +171,7 @@
       "legs": []
     }
   },
+  "auxiliaryLegs": ["Test coverage"],
   "inventory": {
     "unitList": "scripts/test-unit.mjs",
     "config": "scripts/hosted-ci-config.json",
@@ -166,6 +179,32 @@
     "runners": {
       "integration": ["integration"],
       "portal-integration": ["integration", "portal-http"]
+    },
+    "executors": {
+      "tests/installer-dev-recreatability.test.mjs": {
+        "invokedBy": "scripts/test-docker-stack.sh",
+        "reason": "Needs the DEV Docker stack and smoke images."
+      },
+      "tests/installer-nightly-grafana.test.mjs": {
+        "invokedBy": ".github/workflows/nightly-install.yml",
+        "reason": "Checks the installed nightly Grafana stack."
+      },
+      "tests/pull-verify.test.mjs": {
+        "invokedBy": ".github/workflows/nightly-install.yml",
+        "reason": "Verifies pulled release images on the nightly install."
+      },
+      "tests/storybook-static-contract.test.mjs": {
+        "invokedBy": ".github/workflows/ci.yml",
+        "reason": "Needs the built Storybook from the storybook job."
+      },
+      "tests/zammad-image-browser-compat.test.mjs": {
+        "invokedBy": ".github/workflows/zammad-compatibility.yml",
+        "reason": "Needs the pinned Zammad image and Chromium."
+      },
+      "tests/zammad-sidebar-component-harness.test.mjs": {
+        "invokedBy": ".github/workflows/zammad-compatibility.yml",
+        "reason": "Needs the fetched add-on sidebar harness."
+      }
     }
   },
   "protectedPaths": [

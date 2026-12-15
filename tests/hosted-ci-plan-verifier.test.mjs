@@ -1,0 +1,1372 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { parse } from "yaml";
+import { read, repository } from "./hosted-ci-support.mjs";
+
+const planVerifier = ".github/ci-evidence/verify.py";
+const bootstrapBase = "4a24e11fdef46d3fe6b152e0c2a91dd132993045";
+
+function verifier(command, input) {
+  const result = spawnSync("python3", ["-I", "-B", planVerifier, command], {
+    cwd: repository,
+    input: JSON.stringify(input),
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 20_000,
+    windowsHide: true,
+  });
+  if (result.error) throw result.error;
+  return result;
+}
+
+function verifyPlans(evidence) {
+  const result = verifier("evaluate-batch", evidence);
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+function trackedTree() {
+  const tree = {};
+  for (const line of execFileSync("git", ["ls-files", "-s", "-z"], {
+    cwd: repository,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  }).split("\0")) {
+    const match = /^\d+ ([0-9a-f]{40}) \d\t(.+)$/su.exec(line);
+    if (match) tree[match[2]] = match[1];
+  }
+  return tree;
+}
+
+async function planEvidence() {
+  const policy = JSON.parse(await read(".github/ci-evidence/plan.json"));
+  const critical = JSON.parse(await read(".github/critical-paths.json"));
+  const unitList = await read("scripts/test-unit.mjs");
+  const config = JSON.parse(await read("scripts/hosted-ci-config.json"));
+  const products = JSON.parse(
+    await read("scripts/release/product-images.json"),
+  );
+  const tree = trackedTree();
+  const invocations = {};
+  for (const { invokedBy } of Object.values(policy.inventory.executors))
+    invocations[invokedBy] = await read(invokedBy);
+  const base = "b".repeat(40);
+  const head = "c".repeat(40);
+  const tested = "d".repeat(40);
+  const selectorBlob = "e".repeat(40);
+  const runId = 4242;
+  const executionSteps = policy.jobs.checks.executionSteps;
+  const job = (name, conclusion = "success", sha = head) => ({
+    name,
+    conclusion,
+    run_id: runId,
+    run_attempt: 1,
+    head_sha: sha,
+    steps: executionSteps[name]
+      ? [{ name: executionSteps[name], conclusion: "success" }]
+      : [],
+  });
+  const selection = {
+    full: "false",
+    checks: "true",
+    "portal-http": "false",
+    infra: "false",
+    "dev-install": "false",
+  };
+  const needs = {};
+  const jobs = [];
+  for (const [name, spec] of Object.entries(policy.jobs)) {
+    const mode = spec.pull_request;
+    const required = mode === "always" || selection[mode] === "true";
+    needs[name] = { result: required ? "success" : "skipped", outputs: {} };
+    for (const leg of required ? spec.legs : []) jobs.push(job(leg));
+  }
+  // Skipped jobs keep their unexpanded names; they ran nothing.
+  for (const name of [
+    "PostgreSQL ${{ matrix.shard }}/4",
+    "zammad-compatibility",
+    "Test coverage",
+  ])
+    jobs.push(job(name, "skipped"));
+  needs.changes.outputs = {
+    ...selection,
+    reason: "verified diff and dependency graph",
+    "base-plan": JSON.stringify({
+      schema: 1,
+      base,
+      head: tested,
+      full: false,
+      checks: true,
+      lanes: {
+        integration: false,
+        "portal-http": false,
+        "application-e2e": false,
+        "keycloak-identity": false,
+        storybook: false,
+        zammad: false,
+        infra: false,
+        "dev-install": false,
+      },
+      reason: "verified diff and dependency graph",
+      selector: selectorBlob,
+    }),
+  };
+  const pr = {
+    event: "pull_request",
+    tier3: false,
+    ref: "refs/pull/7/merge",
+    repository: "WasalX/wasalx-platform",
+    run: { id: runId, attempt: 1 },
+    apiRun: {
+      id: runId,
+      run_attempt: 1,
+      repository: "WasalX/wasalx-platform",
+      event: "pull_request",
+      path: ".github/workflows/ci.yml",
+      head_sha: head,
+    },
+    pr: { number: 7, head, base },
+    bootstrap: false,
+    tested: { sha: tested, parents: [base, head] },
+    truncatedTree: false,
+    tree,
+    baseTree: { ...tree },
+    needs,
+    jobs,
+    basePolicy: policy,
+    candidatePolicy: policy,
+    baseCritical: critical,
+    candidateCritical: critical,
+    baseSelectorBlob: selectorBlob,
+    imageInventory: null,
+    invocations,
+    inventory: {
+      candidate: { unitList, config },
+      base: { unitList, config },
+    },
+  };
+  const {
+    inventory: images,
+    prefix,
+    pendingSuffix,
+  } = {
+    ...policy.jobs.images.matrixLegs,
+  };
+  const matrix = [
+    ...products.map((row) => ({
+      image: row.image,
+      pending: row.stagesAddon === true && row.image === "zammad",
+    })),
+    ...images.additional.map((image) => ({ image, pending: false })),
+  ];
+  const tier3Needs = {};
+  const tier3Jobs = [];
+  for (const [name, spec] of Object.entries(policy.jobs)) {
+    const required = spec.tier3 === "always";
+    tier3Needs[name] = {
+      result: required ? "success" : "skipped",
+      outputs: {},
+    };
+    if (!required) continue;
+    const legs =
+      spec.legs ??
+      matrix.map(
+        ({ image, pending }) => prefix + image + (pending ? pendingSuffix : ""),
+      );
+    for (const leg of legs) tier3Jobs.push(job(leg, "success", tested));
+  }
+  for (const name of ["privacy", "dependency-review", "Portal HTTP"])
+    tier3Jobs.push(job(name, "skipped", tested));
+  tier3Jobs.push(job("Test coverage", "success", tested));
+  tier3Needs.changes.outputs = { matrix: JSON.stringify({ include: matrix }) };
+  const tier3 = {
+    ...pr,
+    event: "schedule",
+    tier3: true,
+    ref: "refs/heads/main",
+    apiRun: { ...pr.apiRun, event: "schedule", head_sha: tested },
+    pr: null,
+    tested: { sha: tested, parents: [base] },
+    baseTree: null,
+    needs: tier3Needs,
+    jobs: tier3Jobs,
+    basePolicy: null,
+    candidatePolicy: policy,
+    baseSelectorBlob: null,
+    imageInventory: products,
+    inventory: { candidate: { unitList, config }, base: null },
+  };
+  return { pr, tier3, unitList, config, policy, critical, tree, products };
+}
+
+test("base-bound plan verifier passes controls and blocks each negative-proof fixture", async () => {
+  const { pr, tier3, unitList, config, policy, critical, tree, products } =
+    await planEvidence();
+  const clone = (value) => structuredClone(value);
+  const unitFiles = [...unitList.matchAll(/["'](tests\/[^"']+)["']/gu)].map(
+    (match) => match[1],
+  );
+  const [first, second] = unitFiles;
+  const mutate = (source, change) => {
+    const evidence = clone(source);
+    change(evidence);
+    return evidence;
+  };
+  const basePlan = (evidence, change) => {
+    const record = JSON.parse(evidence.needs.changes.outputs["base-plan"]);
+    change(record);
+    evidence.needs.changes.outputs["base-plan"] = JSON.stringify(record);
+  };
+  const fullCandidate = (evidence) => {
+    Object.assign(evidence.needs.changes.outputs, {
+      full: "true",
+      checks: "true",
+      "portal-http": "true",
+      infra: "true",
+      "dev-install": "true",
+    });
+    for (const [name, leg] of [
+      ["portal-http", "Portal HTTP"],
+      ["infra-validate", "infra-validate"],
+      ["dev-install-dryrun", "dev-install-dryrun"],
+    ]) {
+      evidence.needs[name].result = "success";
+      evidence.jobs.push({ ...evidence.jobs[0], name: leg, steps: [] });
+    }
+  };
+  const selfGate = (evidence, leg) => {
+    evidence.jobs.find((job) => job.name === leg).steps[0].conclusion =
+      "skipped";
+  };
+  const unaffected = (evidence) => {
+    evidence.needs.changes.outputs.checks = "false";
+    basePlan(evidence, (record) => {
+      record.checks = false;
+    });
+  };
+  const imageMatrix = (evidence, change) => {
+    const matrix = JSON.parse(evidence.needs.changes.outputs.matrix);
+    change(matrix.include);
+    evidence.needs.changes.outputs.matrix = JSON.stringify(matrix);
+  };
+  const bootstrap = (evidence) => {
+    evidence.basePolicy = null;
+    evidence.bootstrap = true;
+    evidence.pr.base = bootstrapBase;
+    evidence.tested.parents = [bootstrapBase, evidence.pr.head];
+    basePlan(evidence, (record) => {
+      record.base = bootstrapBase;
+    });
+  };
+  const zammadLegs = policy.jobs["zammad-compatibility"].legs;
+  const cases = [
+    ["PR control", pr, "pass"],
+    ["Tier 3 control", tier3, "pass"],
+    [
+      "missing matrix leg",
+      mutate(pr, (e) => {
+        e.jobs = e.jobs.filter((job) => job.name !== "Unit 2/2");
+      }),
+      "fail",
+      /checks: missing leg Unit 2\/2/u,
+    ],
+    [
+      "duplicate leg substituted for a missing leg at constant count",
+      mutate(pr, (e) => {
+        e.jobs = e.jobs.map((job) =>
+          job.name === "Unit 2/2" ? { ...job, name: "Unit 1/2" } : job,
+        );
+      }),
+      "fail",
+      /leg Unit 1\/2 ran 2 times/u,
+    ],
+    [
+      "extra successful leg",
+      mutate(pr, (e) => {
+        e.jobs.push({ ...e.jobs[0], name: "Unit 3/2" });
+      }),
+      "fail",
+      /unplanned leg Unit 3\/2 concluded success/u,
+    ],
+    [
+      "extra successful leg of a skipped job",
+      mutate(pr, (e) => {
+        e.jobs.push({ ...e.jobs[0], name: "PostgreSQL 1/4" });
+      }),
+      "fail",
+      /unplanned leg PostgreSQL 1\/4 concluded success/u,
+    ],
+    [
+      "missing job in the gate's needs",
+      mutate(pr, (e) => {
+        delete e.needs.checks;
+      }),
+      "fail",
+      /checks: missing from ci-gate needs/u,
+    ],
+    [
+      "failed leg under a green job result",
+      mutate(pr, (e) => {
+        e.jobs.find((job) => job.name === "Collection").conclusion =
+          "cancelled";
+      }),
+      "fail",
+      /leg Collection concluded cancelled/u,
+    ],
+    [
+      "unit leg self-gates while the base selector requires checks",
+      mutate(pr, (e) => selfGate(e, "Unit 2/2")),
+      "fail",
+      /leg Unit 2\/2 self-gated its required step Run unit shard \(skipped\)/u,
+    ],
+    [
+      "collection leg self-gates while checks are selected",
+      mutate(pr, (e) => {
+        basePlan(e, (record) => {
+          record.checks = false;
+        });
+        selfGate(e, "Collection");
+      }),
+      "fail",
+      /leg Collection self-gated its required step Collect tests/u,
+    ],
+    [
+      "unit leg drops its execution step",
+      mutate(pr, (e) => {
+        e.jobs.find((job) => job.name === "Unit 1/2").steps = [];
+      }),
+      "fail",
+      /leg Unit 1\/2 self-gated its required step Run unit shard \(0 steps\)/u,
+    ],
+    [
+      "unaffected PR self-gates its unit and collection legs",
+      mutate(pr, (e) => {
+        unaffected(e);
+        for (const leg of ["Unit 1/2", "Unit 2/2", "Collection"])
+          selfGate(e, leg);
+      }),
+      "pass",
+    ],
+    [
+      "unit leg self-gates in Tier 3",
+      mutate(tier3, (e) => selfGate(e, "Unit 1/2")),
+      "fail",
+      /leg Unit 1\/2 self-gated its required step/u,
+    ],
+    [
+      "missing PostgreSQL leg in Tier 3",
+      mutate(tier3, (e) => {
+        e.jobs = e.jobs.filter((job) => job.name !== "PostgreSQL 3/4");
+      }),
+      "fail",
+      /integration: missing leg PostgreSQL 3\/4/u,
+    ],
+    [
+      "missing browser leg in Tier 3",
+      mutate(tier3, (e) => {
+        e.jobs = e.jobs.filter(
+          (job) => job.name !== "Application E2E (ar, agent,auditor)",
+        );
+      }),
+      "fail",
+      /application-e2e: missing leg Application E2E \(ar, agent,auditor\)/u,
+    ],
+    ...zammadLegs.map((leg) => [
+      `missing Zammad leg ${leg} in Tier 3`,
+      mutate(tier3, (e) => {
+        e.jobs = e.jobs.filter((job) => job.name !== leg);
+      }),
+      "fail",
+      new RegExp(
+        `zammad-compatibility: missing leg ${leg.replace(/[()]/gu, "\\$&")}`,
+        "u",
+      ),
+    ]),
+    [
+      "retired single Zammad browser leg in Tier 3",
+      mutate(tier3, (e) => {
+        e.jobs = e.jobs.filter((job) => !/\(browser-[12]\)$/u.test(job.name));
+        e.jobs.push({
+          ...e.jobs[0],
+          name: "zammad-compatibility / Zammad compatibility (browser)",
+        });
+      }),
+      "fail",
+      /unplanned leg zammad-compatibility \/ Zammad compatibility \(browser\)/u,
+    ],
+    [
+      "inherited green job from an earlier attempt on a verdict-only rerun",
+      mutate(tier3, (e) => {
+        e.run.attempt = 2;
+        e.apiRun.run_attempt = 2;
+      }),
+      "pass",
+    ],
+    [
+      "stale failed job from an earlier attempt",
+      mutate(tier3, (e) => {
+        e.run.attempt = 2;
+        e.apiRun.run_attempt = 2;
+        e.jobs.find((job) => job.name === "Test coverage").conclusion =
+          "failure";
+      }),
+      "fail",
+      /job Test coverage is stale evidence from attempt 1/u,
+    ],
+    [
+      "job attempt zero",
+      mutate(pr, (e) => {
+        e.jobs[0].run_attempt = 0;
+      }),
+      "fail",
+      /invalid attempt/u,
+    ],
+    [
+      "run attempt zero",
+      mutate(pr, (e) => {
+        e.run.attempt = 0;
+        e.apiRun.run_attempt = 0;
+      }),
+      "fail",
+      /run identity is not a positive run and attempt/u,
+    ],
+    [
+      "missing external image leg in Tier 3",
+      mutate(tier3, (e) => {
+        e.jobs = e.jobs.filter((job) => job.name !== "Build portal");
+      }),
+      "fail",
+      /images: missing leg Build portal/u,
+    ],
+    [
+      "malformed external image plan in Tier 3",
+      mutate(tier3, (e) => {
+        e.needs.changes.outputs.matrix = '{"include":[]}';
+      }),
+      "fail",
+      /images: external matrix plan is missing, empty or malformed/u,
+    ],
+    [
+      "external image plan drops a protected image together with its leg",
+      mutate(tier3, (e) => {
+        imageMatrix(e, (rows) =>
+          rows.splice(
+            rows.findIndex((row) => row.image === "portal"),
+            1,
+          ),
+        );
+        e.jobs = e.jobs.filter((job) => job.name !== "Build portal");
+      }),
+      "fail",
+      /external matrix plan differs from scripts\/release\/product-images\.json \(missing \['portal'\]/u,
+    ],
+    [
+      "external image plan marks an image pending without an add-on stage",
+      mutate(tier3, (e) => {
+        imageMatrix(e, (rows) => {
+          rows.find((row) => row.image === "portal").pending = true;
+        });
+        e.jobs.find((job) => job.name === "Build portal").name =
+          "Build portal (pending add-on source)";
+      }),
+      "fail",
+      /marks portal pending without an add-on stage/u,
+    ],
+    [
+      "unreadable protected image inventory",
+      mutate(tier3, (e) => {
+        e.imageInventory = null;
+      }),
+      "fail",
+      /protected image inventory .* is unreadable/u,
+    ],
+    [
+      "Tier 3 run from another ref",
+      mutate(tier3, (e) => {
+        e.ref = "refs/heads/feature";
+      }),
+      "fail",
+      /provenance mismatch: Tier 3 ref/u,
+    ],
+    [
+      "duplicate unit file substituted for a missing one at constant count",
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(
+          `"${second}"`,
+          `"${first}"`,
+        );
+      }),
+      "fail",
+      new RegExp(`unexplained removal of ${second}`, "u"),
+    ],
+    [
+      "unit plan names an untracked file",
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(
+          `"${first}"`,
+          `"${first}","tests/missing-file.test.mjs"`,
+        );
+      }),
+      "fail",
+      /unit plan lists untracked tests\/missing-file\.test\.mjs/u,
+    ],
+    [
+      "changed exclusion hides a base unit test",
+      mutate(pr, (e) => {
+        e.inventory.candidate.config = {
+          ...clone(config),
+          excludedPatterns: [...config.excludedPatterns, first],
+        };
+      }),
+      "fail",
+      new RegExp(`changed exclusion hides ${first}`, "u"),
+    ],
+    [
+      "unit test moved to a reviewed runner",
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(`"${first}",`, "");
+        e.inventory.candidate.config = clone(config);
+        e.inventory.candidate.config.unitAllowlist[first] = {
+          runner: "integration",
+          reason: "Needs PostgreSQL.",
+        };
+      }),
+      "pass",
+      null,
+      new RegExp(
+        `${first} moved from the unit plan to runner:integration`,
+        "u",
+      ),
+    ],
+    [
+      "unit test with two owners",
+      mutate(pr, (e) => {
+        e.inventory.candidate.config = clone(config);
+        e.inventory.candidate.config.unitAllowlist[first] = {
+          runner: "integration",
+          reason: "Duplicate owner.",
+        };
+      }),
+      "fail",
+      new RegExp(`${first} has more than one owner`, "u"),
+    ],
+    [
+      "new test that only collection imports",
+      mutate(pr, (e) => {
+        e.tree["tests/import-only.test.mjs"] = "a".repeat(40);
+      }),
+      "fail",
+      /tests\/import-only\.test\.mjs has no execution owner \(collection only imports it\)/u,
+    ],
+    [
+      "base test deleted and dropped from the unit plan",
+      mutate(pr, (e) => {
+        delete e.tree[first];
+        e.inventory.candidate.unitList = unitList.replace(`"${first}",`, "");
+      }),
+      "fail",
+      new RegExp(`base test ${first} was deleted`, "u"),
+    ],
+    [
+      "base test renamed with the same content and owner",
+      mutate(pr, (e) => {
+        const renamed = first.replace(/\.test\.mjs$/u, "-renamed.test.mjs");
+        e.tree[renamed] = e.tree[first];
+        delete e.tree[first];
+        e.inventory.candidate.unitList = unitList.replace(
+          `"${first}"`,
+          `"${renamed}"`,
+        );
+      }),
+      "pass",
+      null,
+      new RegExp(`base test ${first} moved to`, "u"),
+    ],
+    [
+      "executor that does not run its test",
+      mutate(pr, (e) => {
+        e.invocations[".github/workflows/nightly-install.yml"] = "jobs: {}";
+      }),
+      "fail",
+      /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
+    ],
+    [
+      "unknown base plan without run_all",
+      mutate(pr, (e) => {
+        delete e.needs.changes.outputs["base-plan"];
+      }),
+      "fail",
+      /record is missing; the unknown plan requires run_all/u,
+    ],
+    [
+      "unknown base plan with run_all",
+      mutate(pr, (e) => {
+        delete e.needs.changes.outputs["base-plan"];
+        fullCandidate(e);
+      }),
+      "pass",
+    ],
+    [
+      "base selector requires the full plan",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          record.full = true;
+          record.lanes = {};
+          record.reason = "selection unavailable (graph error)";
+        }),
+      ),
+      "fail",
+      /skips work the base selector requires/u,
+    ],
+    [
+      "candidate drops a base-selected lane",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          record.lanes["portal-http"] = true;
+        }),
+      ),
+      "fail",
+      /skips portal-http/u,
+    ],
+    [
+      "base record names its base as HEAD^1",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          record.base = "HEAD^1";
+        }),
+      ),
+      "fail",
+      /record base is not a full commit or blob ID/u,
+    ],
+    [
+      "malformed base record cannot be bypassed by a full candidate",
+      mutate(pr, (e) => {
+        basePlan(e, (record) => {
+          record.base = "HEAD^1";
+        });
+        fullCandidate(e);
+      }),
+      "fail",
+      /record base is not a full commit or blob ID/u,
+    ],
+    [
+      "partial base record without a lane map",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          delete record.lanes;
+        }),
+      ),
+      "fail",
+      /record has the wrong fields/u,
+    ],
+    [
+      "partial base record with an incomplete lane map",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          delete record.lanes.infra;
+        }),
+      ),
+      "fail",
+      /record lane map is incomplete/u,
+    ],
+    [
+      "base record with a non-boolean lane",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          record.lanes.infra = "true";
+        }),
+      ),
+      "fail",
+      /record lane map is malformed/u,
+    ],
+    [
+      "base record with an extra field",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          record.override = true;
+        }),
+      ),
+      "fail",
+      /record has the wrong fields/u,
+    ],
+    [
+      "base record that is not JSON",
+      mutate(pr, (e) => {
+        e.needs.changes.outputs["base-plan"] = "{";
+      }),
+      "fail",
+      /record is not JSON/u,
+    ],
+    [
+      "spoofed base plan tree",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          record.head = "f".repeat(40);
+        }),
+      ),
+      "fail",
+      /computed for another tree/u,
+    ],
+    [
+      "spoofed base selector",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          record.selector = "0".repeat(40);
+        }),
+      ),
+      "fail",
+      /did not run the protected base selector/u,
+    ],
+    [
+      "job from another run",
+      mutate(pr, (e) => {
+        e.jobs[0].run_id = 1;
+      }),
+      "fail",
+      /belongs to another run/u,
+    ],
+    [
+      "job from a later attempt",
+      mutate(pr, (e) => {
+        e.jobs[0].run_attempt = 2;
+      }),
+      "fail",
+      /invalid attempt/u,
+    ],
+    [
+      "other workflow",
+      mutate(pr, (e) => {
+        e.apiRun.path = ".github/workflows/other.yml";
+      }),
+      "fail",
+      /provenance mismatch: workflow path/u,
+    ],
+    [
+      "other PR head",
+      mutate(pr, (e) => {
+        e.apiRun.head_sha = "f".repeat(40);
+      }),
+      "fail",
+      /provenance mismatch: PR head/u,
+    ],
+    [
+      "tested tree from another base",
+      mutate(pr, (e) => {
+        e.tested.parents = ["f".repeat(40), e.pr.head];
+      }),
+      "fail",
+      /provenance mismatch: tested base/u,
+    ],
+    [
+      "candidate deletes the plan",
+      mutate(pr, (e) => {
+        e.candidatePolicy = null;
+      }),
+      "fail",
+      /candidate removes \.github\/ci-evidence\/plan\.json/u,
+    ],
+    [
+      "candidate unprotects the plan",
+      mutate(pr, (e) => {
+        e.candidateCritical = clone(critical);
+        for (const paths of Object.values(e.candidateCritical.classes))
+          paths.splice(
+            0,
+            paths.length,
+            ...paths.filter((p) => p !== ".github/**"),
+          );
+      }),
+      "fail",
+      /candidate critical paths do not protect \.github\/ci-evidence\/verify\.py/u,
+    ],
+    [
+      "candidate plan cannot excuse a missing base-plan leg",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.jobs.checks.legs = [
+          "Lint",
+          "Unit 1/2",
+          "Typecheck",
+          "Collection",
+        ];
+        delete e.candidatePolicy.jobs.checks.executionSteps["Unit 2/2"];
+        e.jobs = e.jobs.filter((job) => job.name !== "Unit 2/2");
+      }),
+      "fail",
+      /^checks: missing leg Unit 2\/2$/u,
+    ],
+    [
+      "candidate plan drops a leg that still runs",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.jobs.checks.legs = [
+          "Lint",
+          "Unit 1/2",
+          "Typecheck",
+          "Collection",
+        ];
+        delete e.candidatePolicy.jobs.checks.executionSteps["Unit 2/2"];
+      }),
+      "pass",
+      null,
+      /candidate plan changes job checks/u,
+    ],
+    [
+      "candidate plan adds a leg that runs",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.jobs.checks.legs.push("Unit 3/3");
+        e.jobs.push({ ...e.jobs[0], name: "Unit 3/3", steps: [] });
+      }),
+      "pass",
+      null,
+      /candidate plan changes job checks/u,
+    ],
+    [
+      "candidate plan adds a leg that does not run",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.jobs.checks.legs.push("Unit 3/3");
+      }),
+      "fail",
+      /candidate plan: checks: missing leg Unit 3\/3/u,
+    ],
+    [
+      "invalid candidate plan",
+      mutate(pr, (e) => {
+        e.candidatePolicy = { ...clone(policy), schemaVersion: 2 };
+      }),
+      "fail",
+      /candidate plan is invalid/u,
+    ],
+    [
+      "unplanned job failure",
+      mutate(pr, (e) => {
+        e.needs.extra = { result: "failure", outputs: {} };
+      }),
+      "fail",
+      /extra: unplanned job concluded failure/u,
+    ],
+    [
+      "unplanned job success",
+      mutate(pr, (e) => {
+        e.needs.extra = { result: "success", outputs: {} };
+      }),
+      "fail",
+      /extra: unplanned job concluded success/u,
+    ],
+    [
+      "missing base plan file",
+      mutate(pr, (e) => {
+        e.basePolicy = null;
+      }),
+      "invalid",
+      /base plan is missing/u,
+    ],
+    [
+      "missing base inventory file",
+      mutate(pr, (e) => {
+        e.inventory.base = null;
+      }),
+      "invalid",
+      /base test inventory is missing/u,
+    ],
+    [
+      "verifier installation on the pre-installation base",
+      mutate(pr, bootstrap),
+      "pass",
+    ],
+    [
+      "verifier installation claimed on another base",
+      mutate(pr, (e) => {
+        e.basePolicy = null;
+        e.bootstrap = true;
+      }),
+      "invalid",
+      /base plan is missing/u,
+    ],
+    [
+      "verifier installation claimed on a base that has a plan",
+      mutate(pr, (e) => {
+        bootstrap(e);
+        e.basePolicy = clone(policy);
+      }),
+      "invalid",
+      /bootstrap evidence names a base that already has a plan/u,
+    ],
+    [
+      "verifier installation without a candidate plan",
+      mutate(pr, (e) => {
+        bootstrap(e);
+        e.candidatePolicy = null;
+      }),
+      "invalid",
+      /authority plan is invalid/u,
+    ],
+    [
+      "truncated tree",
+      mutate(pr, (e) => {
+        e.truncatedTree = true;
+      }),
+      "invalid",
+      /truncated/u,
+    ],
+    [
+      "missing base tree",
+      mutate(pr, (e) => {
+        e.baseTree = null;
+      }),
+      "invalid",
+      /baseTree must map every tracked path/u,
+    ],
+    [
+      "unexpected event",
+      mutate(pr, (e) => {
+        e.event = "push";
+      }),
+      "invalid",
+      /unexpected CI event push/u,
+    ],
+  ];
+  assert(Object.keys(tree).length > 100 && products.length > 0);
+  const reports = verifyPlans(cases.map(([, evidence]) => evidence));
+  for (const [index, [name, , status, error, deviation]] of cases.entries()) {
+    const report = reports[index];
+    assert.equal(report.status, status, `${name}: ${JSON.stringify(report)}`);
+    if (status === "pass") assert.deepEqual(report.errors, [], name);
+    if (error)
+      assert(
+        report.errors.some((line) => error.test(line)),
+        `${name}: ${JSON.stringify(report.errors)}`,
+      );
+    if (deviation)
+      assert(
+        report.deviations.some((line) => deviation.test(line)),
+        `${name}: ${JSON.stringify(report.deviations)}`,
+      );
+  }
+});
+
+// ------------------------------------------------- independent leg inventory
+
+function evaluateExpression(source, scope) {
+  const tokens = source.match(
+    /'(?:[^']|'')*'|&&|\|\||[()!,]|[A-Za-z_][\w.-]*|\d+/gu,
+  );
+  let at = 0;
+  const peek = () => tokens[at];
+  const take = (expected) => {
+    const token = tokens[at++];
+    if (expected && token !== expected)
+      throw new Error(`expected ${expected} in ${source}`);
+    return token;
+  };
+  const truthy = (value) =>
+    value !== null &&
+    value !== undefined &&
+    value !== false &&
+    value !== "" &&
+    value !== 0;
+  const lookup = (path) =>
+    path
+      .split(".")
+      .reduce((value, key) => (value == null ? undefined : value[key]), scope);
+  const primary = () => {
+    const token = take();
+    if (token === "(") {
+      const value = or();
+      take(")");
+      return value;
+    }
+    if (token === "!") return !truthy(primary());
+    if (token.startsWith("'")) return token.slice(1, -1).replaceAll("''", "'");
+    if (/^\d+$/u.test(token)) return Number(token);
+    if (token === "true" || token === "false") return token === "true";
+    if (peek() === "(") {
+      take("(");
+      const args = [];
+      while (peek() !== ")") {
+        args.push(or());
+        if (peek() === ",") take(",");
+      }
+      take(")");
+      if (token === "format")
+        return args[0].replace(/\{(\d+)\}/gu, (_, n) =>
+          String(args[Number(n) + 1]),
+        );
+      if (token === "fromJSON") return JSON.parse(args[0]);
+      if (token === "cancelled") return false;
+      throw new Error(`unsupported function ${token}`);
+    }
+    return lookup(token);
+  };
+  const and = () => {
+    let value = primary();
+    while (peek() === "&&") {
+      take();
+      const right = primary();
+      value = truthy(value) ? right : value;
+    }
+    return value;
+  };
+  const or = () => {
+    let value = and();
+    while (peek() === "||") {
+      take();
+      const right = and();
+      value = truthy(value) ? value : right;
+    }
+    return value;
+  };
+  const value = or();
+  assert.equal(at, tokens.length, `unparsed expression ${source}`);
+  return value;
+}
+
+function expand(template, scope) {
+  return String(template).replace(
+    /\$\{\{\s*([\s\S]*?)\s*\}\}/gu,
+    (_, expression) => {
+      const value = evaluateExpression(expression, scope);
+      return value === null || value === undefined || value === false
+        ? ""
+        : String(value);
+    },
+  );
+}
+
+function matrixRows(matrix, scope) {
+  if (matrix === undefined) return [null];
+  if (typeof matrix === "string") return "external";
+  const axes = Object.entries(matrix).filter(
+    ([key]) => key !== "include" && key !== "exclude",
+  );
+  let rows = [{}];
+  for (const [key, values] of axes)
+    rows = rows.flatMap((row) =>
+      values.map((value) => ({ ...row, [key]: value })),
+    );
+  if (!axes.length) rows = [];
+  let exclude = matrix.exclude ?? [];
+  if (typeof exclude === "string")
+    exclude = evaluateExpression(exclude.replace(/^\$\{\{|\}\}$/gu, ""), scope);
+  rows = rows.filter(
+    (row) =>
+      !exclude.some((rule) =>
+        Object.entries(rule).every(([key, value]) => row[key] === value),
+      ),
+  );
+  assert(
+    !axes.length || !matrix.include,
+    "mixed include matrices are not derived",
+  );
+  return [...rows, ...(matrix.include ?? [])];
+}
+
+function jobLegs(id, job, scope) {
+  const rows = matrixRows(job.strategy?.matrix, scope);
+  if (rows === "external") return "external";
+  return rows.map((row) => {
+    if (job.name) return expand(job.name, { ...scope, matrix: row ?? {} });
+    return row ? `${id} (${Object.values(row).join(", ")})` : id;
+  });
+}
+
+test("plan legs match a leg inventory derived independently from the workflows", async () => {
+  const policy = JSON.parse(await read(".github/ci-evidence/plan.json"));
+  const workflow = parse(await read(".github/workflows/ci.yml"));
+  const gateNeeds = workflow.jobs["ci-gate"].needs;
+  const derived = {};
+  for (const id of gateNeeds) {
+    const job = workflow.jobs[id];
+    if (!job.uses) {
+      derived[id] = jobLegs(id, job, {});
+      continue;
+    }
+    const called = parse(await read(job.uses.replace(/^\.\//u, "")));
+    const inputs = Object.fromEntries(
+      Object.entries(called.on?.workflow_call?.inputs ?? {}).map(
+        ([name, input]) => [name, job.with?.[name] ?? input.default],
+      ),
+    );
+    derived[id] = Object.entries(called.jobs).flatMap(([inner, innerJob]) =>
+      jobLegs(inner, innerJob, { inputs }).map((leg) => `${id} / ${leg}`),
+    );
+  }
+  assert.deepEqual(Object.keys(policy.jobs).sort(), [...gateNeeds].sort());
+  for (const [id, spec] of Object.entries(policy.jobs)) {
+    if (spec.matrixLegs) {
+      assert.equal(derived[id], "external", id);
+      continue;
+    }
+    // publish never runs under ci-gate's PR or Tier 3 plan and declares no legs.
+    if (spec.pull_request === "never" && spec.tier3 === "never") continue;
+    assert.deepEqual([...spec.legs].sort(), [...derived[id]].sort(), id);
+  }
+  assert.deepEqual(
+    policy.jobs["zammad-compatibility"].legs.filter((leg) =>
+      /browser/u.test(leg),
+    ),
+    [
+      "zammad-compatibility / Zammad compatibility (browser-1)",
+      "zammad-compatibility / Zammad compatibility (browser-2)",
+    ],
+  );
+  const auxiliary = Object.entries(workflow.jobs)
+    .filter(([id]) => id !== "ci-gate" && !gateNeeds.includes(id))
+    .flatMap(([id, job]) => jobLegs(id, job, {}));
+  assert.deepEqual([...policy.auxiliaryLegs].sort(), auxiliary.sort());
+});
+
+// ------------------------------------------------------ gate step bootstrap
+
+test("ci-gate runs the base verifier and allows bootstrap only on the pinned base", async (t) => {
+  const workflow = parse(await read(".github/workflows/ci.yml"));
+  const step = workflow.jobs["ci-gate"].steps.find(
+    (row) => row.name === "Verify the base-bound CI plan",
+  );
+  assert.equal(step.env.PLAN_BOOTSTRAP_BASE, bootstrapBase);
+  const verifySource = await read(planVerifier);
+  assert.match(
+    verifySource,
+    new RegExp(`BOOTSTRAP_BASE = "${bootstrapBase}"`, "u"),
+  );
+  const dir = mkdtempSync(join(tmpdir(), "plan-gate-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  // Fake gh: serves verify.py per ref from $FAKE_REFS ("ref=state" pairs).
+  writeFileSync(
+    join(bin, "gh"),
+    `#!/usr/bin/env bash
+url="\${@: -1}"
+ref="\${url##*ref=}"
+state=$(tr ' ' '\\n' <<< "$FAKE_REFS" | sed -n "s/^$ref=//p")
+case "$state" in
+  present) printf 'import os\\nprint("ran", "%s", os.environ.get("CI_PLAN_BOOTSTRAP", "false"))\\n' "$ref" ;;
+  empty) ;;
+  missing) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+  *) echo 'gh: Server Error (HTTP 502)' >&2; exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(bin, "gh"), 0o755);
+  const head = "c".repeat(40);
+  const otherBase = "b".repeat(40);
+  const run = (base, refs, event = "pull_request") =>
+    spawnSync(
+      "bash",
+      ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run],
+      {
+        cwd: dir,
+        encoding: "utf8",
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          RUNNER_TEMP: dir,
+          GITHUB_SHA: head,
+          GITHUB_EVENT_NAME: event,
+          GITHUB_REPOSITORY: "WasalX/wasalx-platform",
+          PLAN_BASE: base,
+          PLAN_BOOTSTRAP_BASE: step.env.PLAN_BOOTSTRAP_BASE,
+          FAKE_REFS: refs,
+        },
+        timeout: 20_000,
+      },
+    );
+  const cases = [
+    [
+      "base verifier",
+      otherBase,
+      `${otherBase}=present ${head}=present`,
+      0,
+      `ran ${otherBase} false`,
+    ],
+    [
+      "base verifier missing",
+      otherBase,
+      `${otherBase}=missing ${head}=present`,
+      1,
+    ],
+    [
+      "base verifier read error",
+      otherBase,
+      `${otherBase}=error ${head}=present`,
+      1,
+    ],
+    ["empty base verifier", otherBase, `${otherBase}=empty ${head}=present`, 1],
+    ["malformed base", "HEAD^1", `${head}=present`, 1],
+    [
+      "pinned bootstrap base",
+      bootstrapBase,
+      `${head}=present`,
+      0,
+      `ran ${head} true`,
+    ],
+    [
+      "pinned bootstrap without a candidate verifier",
+      bootstrapBase,
+      `${head}=missing`,
+      1,
+    ],
+    ["pinned bootstrap read error", bootstrapBase, `${head}=error`, 1],
+  ];
+  for (const [name, base, refs, status, output] of cases) {
+    const result = run(base, refs);
+    assert.equal(result.status, status, `${name}: ${result.stderr}`);
+    if (output)
+      assert.equal(result.stdout.trim().split("\n").at(-1), output, name);
+  }
+  const tier3 = run("", `${head}=present`, "schedule");
+  assert.equal(tier3.status, 0, tier3.stderr);
+  assert.equal(tier3.stdout.trim().split("\n").at(-1), `ran ${head} false`);
+});
+
+// ------------------------------------------- workflow-to-verifier handoff
+
+test("changes hands a full-SHA base record to the verifier on a partial PR selection", async (t) => {
+  const workflow = parse(await read(".github/workflows/ci.yml"));
+  const policy = JSON.parse(await read(".github/ci-evidence/plan.json"));
+  const steps = workflow.jobs.changes.steps;
+  const ids = steps.map((row) => row.id).filter(Boolean);
+  // The base selector runs before any candidate selection code.
+  assert(ids.indexOf("base-selection") < ids.indexOf("selection"), ids.join());
+  const step = (id) => steps.find((row) => row.id === id);
+  const cwd = mkdtempSync(join(tmpdir(), "plan-handoff-"));
+  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=fixture@example.invalid",
+        ...args,
+      ],
+      { cwd, encoding: "utf8" },
+    ).trim();
+  const write = (path, contents) => {
+    mkdirSync(dirname(join(cwd, path)), { recursive: true });
+    writeFileSync(join(cwd, path), contents);
+  };
+  git("init", "--quiet");
+  write(
+    "scripts/ci-selection.mjs",
+    readFileSync(join(repository, "scripts/ci-selection.mjs"), "utf8"),
+  );
+  write("docs/guide.md", "# Guide\n");
+  write("services/example/src/query.ts", "export const query = 1;\n");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "Base");
+  const base = git("rev-parse", "HEAD");
+  write("docs/guide.md", "# Guide, revised\n");
+  git("add", ".");
+  const tree = git("write-tree");
+  const feature = git("commit-tree", tree, "-p", base, "-m", "Feature");
+  const merge = git(
+    "commit-tree",
+    tree,
+    "-p",
+    base,
+    "-p",
+    feature,
+    "-m",
+    "Merge",
+  );
+  git("update-ref", "HEAD", merge);
+  git("reset", "--quiet", "--hard", "HEAD");
+  const runStep = (id, env) => {
+    const output = join(cwd, `.out-${id}`);
+    writeFileSync(output, "");
+    const result = spawnSync(
+      "bash",
+      ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step(id).run],
+      {
+        cwd,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          RUNNER_TEMP: cwd,
+          GITHUB_OUTPUT: output,
+          GITHUB_STEP_SUMMARY: "/dev/null",
+          GITHUB_EVENT_NAME: "pull_request",
+          ...env,
+        },
+        timeout: 60_000,
+      },
+    );
+    assert.equal(result.status, 0, `${id}: ${result.stderr}`);
+    return Object.fromEntries(
+      readFileSync(output, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => [
+          line.slice(0, line.indexOf("=")),
+          line.slice(line.indexOf("=") + 1),
+        ]),
+    );
+  };
+  const { sha } = runStep("selector-base", {});
+  assert.equal(sha, base, "the selector base is the full first-parent commit");
+  const { plan } = runStep("base-selection", { BASE: sha });
+  const record = JSON.parse(plan);
+  assert.equal(record.base, base);
+  assert.equal(record.head, merge);
+  assert.equal(record.full, false, record.reason);
+  assert.equal(record.checks, false);
+  const selection = runStep("selection", { BASE: sha });
+  const needs = {
+    changes: {
+      result: "success",
+      outputs: {
+        full: selection.full,
+        checks: selection.checks,
+        reason: selection.reason,
+        "portal-http": selection["portal-http"],
+        infra: selection.infra,
+        "dev-install": selection["dev-install"],
+        "base-plan": plan,
+      },
+    },
+  };
+  const input = {
+    policy,
+    needs,
+    tested: merge,
+    base,
+    baseSelectorBlob: git("rev-parse", `${base}:scripts/ci-selection.mjs`),
+  };
+  const accepted = verifier("selection", input);
+  assert.equal(accepted.status, 0, accepted.stdout + accepted.stderr);
+  assert.deepEqual(JSON.parse(accepted.stdout), {
+    errors: [],
+    checksRequired: false,
+  });
+  // The literal revision the workflow used to emit is rejected.
+  const literal = verifier("selection", {
+    ...input,
+    needs: {
+      changes: {
+        ...needs.changes,
+        outputs: {
+          ...needs.changes.outputs,
+          "base-plan": JSON.stringify({ ...record, base: "HEAD^1" }),
+        },
+      },
+    },
+  });
+  assert.equal(literal.status, 1);
+  assert.match(literal.stdout, /record base is not a full commit or blob ID/u);
+});
