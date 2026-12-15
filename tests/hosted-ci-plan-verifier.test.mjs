@@ -61,6 +61,8 @@ async function planEvidence() {
   const invocations = {};
   for (const { invokedBy } of Object.values(policy.inventory.executors))
     invocations[invokedBy] = await read(invokedBy);
+  for (const { invokedBy } of Object.values(policy.inventory.runners))
+    for (const path of invokedBy) invocations[path] = await read(path);
   const base = "b".repeat(40);
   const head = "c".repeat(40);
   const tested = "d".repeat(40);
@@ -155,6 +157,14 @@ async function planEvidence() {
       candidate: { unitList, config },
       base: { unitList, config },
     },
+    // The candidate plan's own inputs, gathered from the paths it names.
+    candidateInputs: {
+      inventory: {
+        candidate: { unitList, config },
+        base: { unitList, config },
+      },
+      invocations,
+    },
   };
   const {
     inventory: images,
@@ -206,6 +216,7 @@ async function planEvidence() {
     baseSelectorBlob: null,
     imageInventory: products,
     inventory: { candidate: { unitList, config }, base: null },
+    candidateInputs: null,
   };
   return { pr, tier3, unitList, config, policy, critical, tree, products };
 }
@@ -541,6 +552,8 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
           runner: "integration",
           reason: "Needs PostgreSQL.",
         };
+        e.invocations["scripts/test-postgres-integration.mjs"] +=
+          `\nrun(["--test", "${first}"]);\n`;
       }),
       "pass",
       null,
@@ -866,6 +879,241 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       "fail",
       /extra: unplanned job concluded success/u,
     ],
+    // Each plan is judged on its own inputs, and the candidate keeps the verifier.
+    [
+      "candidate removes the verifier",
+      mutate(pr, (e) => {
+        delete e.tree[".github/ci-evidence/verify.py"];
+      }),
+      "fail",
+      /candidate removes \.github\/ci-evidence\/verify\.py/u,
+    ],
+    [
+      "candidate plan names a nonexistent unit list",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.inventory.unitList = "scripts/missing-unit.mjs";
+        e.candidateInputs.inventory = {
+          candidate: null,
+          base: null,
+        };
+      }),
+      "invalid",
+      /candidate plan candidate test inventory is missing/u,
+    ],
+    [
+      "candidate plan names a nonexistent inventory config",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.inventory.config = "scripts/missing-config.json";
+        e.candidateInputs.inventory = {
+          candidate: { unitList, config: null },
+          base: null,
+        };
+      }),
+      "invalid",
+      /candidate plan candidate inventory config needs/u,
+    ],
+    [
+      "candidate plan names a nonexistent selector",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.selection.selector = "scripts/missing-selector.mjs";
+      }),
+      "fail",
+      /candidate plan: plan selector scripts\/missing-selector\.mjs is not tracked/u,
+    ],
+    [
+      "candidate plan names a nonexistent executor script",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.inventory.executors[
+          "tests/pull-verify.test.mjs"
+        ].invokedBy = "scripts/missing-executor.sh";
+      }),
+      "fail",
+      /candidate plan: plan executor scripts\/missing-executor\.sh is not tracked/u,
+    ],
+    [
+      "candidate plan is checked against its own inventory",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.jobs.checks.legs.push("Unit 3/3");
+        e.jobs.push({ ...e.jobs[0], name: "Unit 3/3", steps: [] });
+        e.candidateInputs.inventory.candidate = {
+          unitList: unitList.replace(`"${first}",`, ""),
+          config,
+        };
+      }),
+      "fail",
+      new RegExp(`candidate plan: unexplained removal of ${first}`, "u"),
+    ],
+    [
+      "changed candidate plan without its own inputs",
+      mutate(pr, (e) => {
+        e.candidatePolicy = clone(policy);
+        e.candidatePolicy.jobs.checks.legs.push("Unit 3/3");
+        e.jobs.push({ ...e.jobs[0], name: "Unit 3/3", steps: [] });
+        e.candidateInputs = null;
+      }),
+      "invalid",
+      /candidate plan inputs are missing/u,
+    ],
+    // The selection record has an exact schema and lane map.
+    [
+      "base record with a boolean schema",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          record.schema = true;
+        }),
+      ),
+      "fail",
+      /record has an unknown schema/u,
+    ],
+    [
+      "base record with an unexpected lane",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          record.lanes.override = false;
+        }),
+      ),
+      "fail",
+      /record names unexpected lanes \['override'\]/u,
+    ],
+    [
+      "partial base record with only the output lanes",
+      mutate(pr, (e) =>
+        basePlan(e, (record) => {
+          record.lanes = {
+            "portal-http": false,
+            infra: false,
+            "dev-install": false,
+          };
+        }),
+      ),
+      "fail",
+      /record lane map is incomplete/u,
+    ],
+    [
+      "full base record with a partial lane map",
+      mutate(pr, (e) => {
+        basePlan(e, (record) => {
+          record.full = true;
+          record.lanes = { infra: true };
+        });
+        fullCandidate(e);
+      }),
+      "fail",
+      /record lane map is incomplete/u,
+    ],
+    [
+      "full base record with no lanes and a full candidate",
+      mutate(pr, (e) => {
+        basePlan(e, (record) => {
+          record.full = true;
+          record.lanes = {};
+        });
+        fullCandidate(e);
+      }),
+      "pass",
+    ],
+    // Only code that runs a test owns it; comments run nothing.
+    [
+      "runner assignment without an invocation",
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(`"${first}",`, "");
+        e.inventory.candidate.config = clone(config);
+        e.inventory.candidate.config.unitAllowlist[first] = {
+          runner: "integration",
+          reason: "Needs PostgreSQL.",
+        };
+      }),
+      "fail",
+      new RegExp(`${first} runner integration does not run it`, "u"),
+    ],
+    [
+      "runner invocation only in a comment",
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(`"${first}",`, "");
+        e.inventory.candidate.config = clone(config);
+        e.inventory.candidate.config.unitAllowlist[first] = {
+          runner: "integration",
+          reason: "Needs PostgreSQL.",
+        };
+        e.invocations["scripts/test-postgres-integration.mjs"] +=
+          `\n// run(["--test", "${first}"]);\n/* ${first} */\n`;
+      }),
+      "fail",
+      new RegExp(`${first} runner integration does not run it`, "u"),
+    ],
+    [
+      "comment-only executor",
+      mutate(pr, (e) => {
+        e.invocations[".github/workflows/nightly-install.yml"] =
+          "# node --test tests/pull-verify.test.mjs\njobs: {} # tests/installer-nightly-grafana.test.mjs\n";
+      }),
+      "fail",
+      /tests\/pull-verify\.test\.mjs executor \.github\/workflows\/nightly-install\.yml does not run it/u,
+    ],
+    [
+      "commented-out unit entry",
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(
+          `"${first}",`,
+          `/* "${first}", */`,
+        );
+      }),
+      "fail",
+      new RegExp(`unexplained removal of ${first} from the unit plan`, "u"),
+    ],
+    [
+      "line-commented unit entry",
+      mutate(pr, (e) => {
+        e.inventory.candidate.unitList = unitList.replace(
+          '  "tests/hosted-ci-plan-verifier.test.mjs",',
+          '  // "tests/hosted-ci-plan-verifier.test.mjs",',
+        );
+      }),
+      "fail",
+      /unexplained removal of tests\/hosted-ci-plan-verifier\.test\.mjs/u,
+    ],
+    ...[
+      // Each kind keeps its test naming when renamed.
+      ["browser spec", /^tests\/e2e\/[^/]+\.spec\.ts$/u, /\/(?=[^/]+$)/u],
+      ["PostgreSQL check", /^tests\/[^/]+-postgres\.mjs$/u, /\/(?=[^/]+$)/u],
+      ["Python test", /^tests\/ci-[^/]+\.py$/u, /(?=\.py$)/u],
+      ["Ruby test", /^tests\/[^/]+-native\.rb$/u, /\/(?=[^/]+$)/u],
+      ["visual spec", /^tests\/visual\/[^/]+\.spec\.ts$/u, /\/(?=[^/]+$)/u],
+    ].flatMap(([kind, pattern, insertAt]) => {
+      const spec = Object.keys(tree).find((file) => pattern.test(file));
+      assert(spec, `no tracked ${kind}`);
+      return [
+        [
+          `base ${kind} deleted`,
+          mutate(pr, (e) => {
+            delete e.tree[spec];
+          }),
+          "fail",
+          new RegExp(
+            `base test ${spec.replaceAll(".", "\\.")} was deleted`,
+            "u",
+          ),
+        ],
+        [
+          `base ${kind} renamed with the same content`,
+          mutate(pr, (e) => {
+            const renamed = spec.replace(insertAt, (at) =>
+              at === "/" ? "/renamed-" : "-renamed",
+            );
+            e.tree[renamed] = e.tree[spec];
+            delete e.tree[spec];
+          }),
+          "pass",
+          null,
+          new RegExp(`base test ${spec.replaceAll(".", "\\.")} moved to`, "u"),
+        ],
+      ];
+    }),
     [
       "missing base plan file",
       mutate(pr, (e) => {

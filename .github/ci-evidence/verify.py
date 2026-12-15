@@ -29,6 +29,7 @@ import time
 
 
 POLICY_PATH = ".github/ci-evidence/plan.json"
+VERIFIER_PATH = ".github/ci-evidence/verify.py"
 CRITICAL_PATHS = ".github/critical-paths.json"
 # The only base without a verifier that may install one (live main before this PR).
 BOOTSTRAP_BASE = "4a24e11fdef46d3fe6b152e0c2a91dd132993045"
@@ -98,6 +99,109 @@ def lanes_of(policy):
     return [name for name in policy["selection"]["outputs"] if name != "checks"]
 
 
+def selector_lanes(policy):
+    """Every lane the selector records, including lanes no job output consumes."""
+    return policy["selection"]["lanes"]
+
+
+PATH_CHAR = re.compile(r"[\w./-]")
+JS_SOURCE = re.compile(r"\.[cm]?[jt]sx?\Z")
+JS_SPECIAL = re.compile(r"[/'\"`]")
+REGEX_BEFORE = set("(,=:[!&|?{};+-*%<>~^")
+
+
+@functools.lru_cache(maxsize=64)
+def strip_js_comments(source):
+    """Drop // and /* */ comments, keeping string, template and regex literals."""
+    out, i, n = [], 0, len(source)
+    previous = ""
+    while i < n:
+        hit = JS_SPECIAL.search(source, i)
+        if hit is None:
+            out.append(source[i:])
+            break
+        at = hit.start()
+        if at > i:
+            plain = source[i:at]
+            out.append(plain)
+            stripped = plain.rstrip()
+            if stripped:
+                previous = stripped[-1]
+        i = at
+        char = source[i]
+        if source.startswith("//", i):
+            end = source.find("\n", i)
+            i = n if end < 0 else end
+            continue
+        if source.startswith("/*", i):
+            end = source.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            out.append(" ")
+            continue
+        if char == "/" and previous and previous not in REGEX_BEFORE:
+            # Division, not a regular expression literal.
+            out.append(char)
+            previous = char
+            i += 1
+            continue
+        close, j, in_class = char, i + 1, False
+        while j < n:
+            current = source[j]
+            if current == "\\":
+                j += 2
+                continue
+            if current == "\n" and close != "`":
+                break
+            if close == "/" and current == "[":
+                in_class = True
+            elif close == "/" and current == "]":
+                in_class = False
+            elif current == close and not in_class:
+                j += 1
+                break
+            j += 1
+        out.append(source[i:j])
+        previous = close
+        i = j
+    return "".join(out)
+
+
+def strip_hash_comments(source):
+    """Drop # comments (line start or after whitespace) from YAML or shell.
+
+    Quotes are ignored on purpose: a lost quoted ' #' can only hide an
+    invocation, which fails closed.
+    """
+    return re.sub(r"(?m)(?:^|(?<=\s))#.*$", "", source)
+
+
+@functools.lru_cache(maxsize=64)
+def code_of(path, source):
+    if not isinstance(source, str):
+        return None
+    if JS_SOURCE.search(path or ""):
+        return strip_js_comments(source)
+    return strip_hash_comments(source)
+
+
+def invokes(path, source, file):
+    """True when the non-comment code of `path` names `file` as a whole token."""
+    code = code_of(path, source)
+    if code is None:
+        return False
+    at = code.find(file)
+    while at >= 0:
+        before = code[at - 2 : at] if code[at - 2 : at] == "./" else ""
+        start = at - len(before)
+        end = at + len(file)
+        if not (start and PATH_CHAR.match(code[start - 1])) and not (
+            end < len(code) and PATH_CHAR.match(code[end])
+        ):
+            return True
+        at = code.find(file, at + 1)
+    return False
+
+
 def validate_policy(policy):
     """Return a list of schema errors for a plan.json object."""
     errors = []
@@ -114,6 +218,15 @@ def validate_policy(policy):
         or "checks" not in selection["outputs"]
     ):
         errors.append("plan selection must name a selector and outputs with checks")
+    elif (
+        not strings(selection.get("lanes"))
+        or len(set(selection["lanes"])) != len(selection["lanes"])
+        or not set(lanes_of(policy)) <= set(selection["lanes"])
+    ):
+        errors.append(
+            "plan selection lanes must list each selector lane once, "
+            "including every output lane"
+        )
     jobs = policy.get("jobs")
     if not isinstance(jobs, dict) or not jobs:
         errors.append("plan jobs must be a non-empty object")
@@ -179,20 +292,38 @@ def validate_policy(policy):
         errors.append("plan auxiliaryLegs must be a list of job names")
     elif set(auxiliary) & legs_seen or len(set(auxiliary)) != len(auxiliary):
         errors.append("plan auxiliaryLegs must not repeat a planned leg")
+    selection_lanes = (
+        selection.get("lanes")
+        if isinstance(selection, dict) and strings(selection.get("lanes"))
+        else []
+    )
     inventory = policy.get("inventory")
     if not isinstance(inventory, dict):
         errors.append("plan inventory must be an object")
     else:
-        for key in ("unitList", "config", "ownedTest"):
+        for key in ("unitList", "config", "ownedTest", "trackedTest"):
             if not isinstance(inventory.get(key), str) or not inventory[key]:
                 errors.append(f"plan inventory {key} must be a non-empty string")
-        try:
-            re.compile(inventory.get("ownedTest") or "")
-        except re.error:
-            errors.append("plan inventory ownedTest is not a valid pattern")
+        for key in ("ownedTest", "trackedTest"):
+            try:
+                re.compile(inventory.get(key) or "")
+            except (re.error, TypeError):
+                errors.append(f"plan inventory {key} is not a valid pattern")
         runners = inventory.get("runners")
         if not isinstance(runners, dict) or not runners:
             errors.append("plan inventory runners must be a non-empty object")
+        elif not all(
+            isinstance(entry, dict)
+            and strings(entry.get("lanes"))
+            and entry["lanes"]
+            and set(entry["lanes"]) <= set(selection_lanes)
+            and strings(entry.get("invokedBy"))
+            and entry["invokedBy"]
+            for entry in runners.values()
+        ):
+            errors.append(
+                "plan inventory runners need selector lanes and invokedBy files"
+            )
         executors = inventory.get("executors")
         if not isinstance(executors, dict) or not all(
             isinstance(entry, dict)
@@ -214,7 +345,8 @@ def validate_policy(policy):
 def parse_unit_files(source):
     if not isinstance(source, str):
         raise EvidenceError("unit test list is unreadable")
-    match = UNIT_FILES.search(source)
+    # A commented-out entry runs nothing, so it never counts as a unit test.
+    match = UNIT_FILES.search(strip_js_comments(source))
     if not match:
         raise EvidenceError("unit test list must export unitFiles")
     return QUOTED.findall(match.group(1))
@@ -298,6 +430,13 @@ def check_inventory(policy, tree, base_tree, candidate, base, invocations):
             errors.append(
                 f"runner allowlist entry for {file} needs a known runner and reason"
             )
+            continue
+        sources = runners[entry["runner"]]["invokedBy"]
+        if not any(invokes(path, invocations.get(path), file) for path in sources):
+            errors.append(
+                f"{file} runner {entry['runner']} does not run it "
+                f"(no invocation outside comments in {', '.join(sources)})"
+            )
     current = owners(policy, tracked, unit_files, config)
     for file, found in current.items():
         planned = execution(found)
@@ -307,9 +446,9 @@ def check_inventory(policy, tree, base_tree, candidate, base, invocations):
             errors.append(f"{file} has more than one owner ({', '.join(planned)})")
         for owner in planned:
             if owner.startswith("executor:"):
-                source = invocations.get(owner[len("executor:") :])
-                if not isinstance(source, str) or file not in source:
-                    errors.append(f"{file} executor {owner[9:]} does not run it")
+                path = owner[len("executor:") :]
+                if not invokes(path, invocations.get(path), file):
+                    errors.append(f"{file} executor {path} does not run it")
     if base is None or base_tree is None:
         return errors, deviations
     previous = owners(policy, set(base_tree), base["unitFiles"], base["config"])
@@ -318,6 +457,23 @@ def check_inventory(policy, tree, base_tree, candidate, base, invocations):
         for file in current
         if file not in base_tree and len(execution(current[file])) == 1
     }
+    # Every tracked test, not only owned Node tests: browser specs, PostgreSQL
+    # checks, Python, Ruby and shell suites must not disappear either.
+    tracked_test = re.compile(policy["inventory"]["trackedTest"])
+    is_test = lambda file: tracked_test.search(file) or owned_test.search(file)
+    moved = {
+        blob: file
+        for file, blob in tree.items()
+        if file not in base_tree and file not in current and is_test(file)
+    }
+    for file in sorted(base_tree):
+        if file in previous or file in tree or not is_test(file):
+            continue
+        renamed = moved.get(base_tree[file])
+        if renamed:
+            deviations.append(f"base test {file} moved to {renamed}")
+        else:
+            errors.append(f"base test {file} was deleted")
     for file, before in previous.items():
         if file not in tree:
             renamed = added.get(base_tree[file])
@@ -408,7 +564,7 @@ def read_record(raw, policy):
         raise EvidenceError("base selection record is not JSON")
     if not isinstance(record, dict) or set(record) != RECORD_KEYS:
         raise EvidenceError("base selection record has the wrong fields")
-    if record["schema"] != 1:
+    if type(record["schema"]) is not int or record["schema"] != 1:
         raise EvidenceError("base selection record has an unknown schema")
     for key in ("base", "head", "selector"):
         if not is_sha(record[key]):
@@ -425,18 +581,31 @@ def read_record(raw, policy):
         for name, value in lanes.items()
     ):
         raise EvidenceError("base selection record lane map is malformed")
+    expected = set(selector_lanes(policy))
+    unexpected = sorted(set(lanes) - expected)
+    if unexpected:
+        raise EvidenceError(
+            f"base selection record names unexpected lanes {unexpected}"
+        )
     if record["full"]:
         if not record["checks"]:
             raise EvidenceError("base selection record is full without checks")
-    elif any(lane not in lanes for lane in lanes_of(policy)):
-        raise EvidenceError("base selection record lane map is incomplete")
+        # The selector records no lanes for a full plan; any partial map is malformed.
+        if lanes and set(lanes) != expected:
+            raise EvidenceError("base selection record lane map is incomplete")
+    elif set(lanes) != expected:
+        missing = sorted(expected - set(lanes))
+        raise EvidenceError(f"base selection record lane map is incomplete {missing}")
     return record
 
 
-def check_selection(policy, needs, tested, base_sha, base_selector_blob):
+def check_selection(
+    policy, needs, tested, base_sha, base_selector_blob, record_policy=None
+):
     """The candidate selection must cover the base selector's plan on this tree.
 
-    Returns (errors, values, checks_required).
+    The record comes from the base selector, so `record_policy` (the protected
+    plan) defines its lanes. Returns (errors, values, checks_required).
     """
     errors = []
     outputs = (needs.get("changes") or {}).get("outputs") or {}
@@ -449,7 +618,7 @@ def check_selection(policy, needs, tested, base_sha, base_selector_blob):
     if values["full"] == "true" and any(values[name] != "true" for name in names):
         errors.append("full candidate selection must select every PR lane")
     try:
-        record = read_record(outputs.get("base-plan"), policy)
+        record = read_record(outputs.get("base-plan"), record_policy or policy)
     except EvidenceError as error:
         return errors + [str(error)], values, True
     if record is None:
@@ -476,7 +645,10 @@ def check_selection(policy, needs, tested, base_sha, base_selector_blob):
     if (record["full"] or record["checks"]) and values["checks"] != "true":
         errors.append("candidate selection skips checks the base selector requires")
     for name in lanes_of(policy):
-        if (record["full"] or record["lanes"][name]) and values[name] != "true":
+        # A lane the base selector does not know is required.
+        if (record["full"] or record["lanes"].get(name, True)) and values[
+            name
+        ] != "true":
             errors.append(
                 f"candidate selection skips {name}, which the base selector requires"
             )
@@ -668,9 +840,11 @@ def critical_globs(config):
     return [glob for paths in config["classes"].values() for glob in paths]
 
 
-def evaluate_policy(policy, other, evidence, inventories):
+def evaluate_policy(policy, other, evidence, inputs, authority):
+    """Evaluate one plan with its own inventory and invocation inputs."""
     selection, checks_required = {}, True
     errors = check_provenance(policy, evidence)
+    errors += plan_paths(policy, evidence["tree"])
     if evidence["event"] == "pull_request":
         found, selection, checks_required = check_selection(
             policy,
@@ -678,6 +852,7 @@ def evaluate_policy(policy, other, evidence, inventories):
             evidence["tested"]["sha"],
             evidence["pr"]["base"],
             evidence.get("baseSelectorBlob"),
+            authority,
         )
         errors += found
     errors += check_jobs(policy, other, evidence, selection, checks_required)
@@ -685,11 +860,56 @@ def evaluate_policy(policy, other, evidence, inventories):
         policy,
         evidence["tree"],
         evidence.get("baseTree"),
-        inventories["candidate"],
-        inventories["base"],
-        evidence.get("invocations") or {},
+        inputs["candidate"],
+        inputs["base"],
+        inputs["invocations"],
     )
     return errors + found, deviations
+
+
+def plan_paths(policy, tree):
+    """A plan's selector, inventory and invocation files must exist on the tested tree."""
+    inventory = policy["inventory"]
+    named = [
+        ("selector", policy["selection"]["selector"]),
+        ("unit list", inventory["unitList"]),
+        ("inventory config", inventory["config"]),
+    ]
+    named += [
+        ("executor", entry["invokedBy"]) for entry in inventory["executors"].values()
+    ]
+    named += [
+        ("runner", path)
+        for entry in inventory["runners"].values()
+        for path in entry["invokedBy"]
+    ]
+    return [
+        f"plan {label} {path} is not tracked on the tested tree"
+        for label, path in named
+        if path not in tree
+    ]
+
+
+def plan_inputs(raw, label, pull, fallback_base=None):
+    """Read one plan's gathered inventory and invocation sources."""
+    if not isinstance(raw, dict):
+        raise EvidenceError(f"{label} inputs are missing")
+    inventory = raw.get("inventory") or {}
+    invocations = raw.get("invocations")
+    if not isinstance(invocations, dict):
+        raise EvidenceError(f"{label} invocation sources are missing")
+    base = None
+    if pull:
+        if inventory.get("base") is None and fallback_base is not None:
+            # The plan names inventory files the base does not hold yet.
+            base = fallback_base
+        else:
+            base = read_inventory(inventory.get("base"), f"{label} base")
+    return {
+        "candidate": read_inventory(inventory.get("candidate"), f"{label} candidate"),
+        "base": base,
+        "invocations": invocations,
+    }
 
 
 def plan_changes(base, candidate):
@@ -761,11 +981,15 @@ def evaluate(evidence):
         if schema:
             raise EvidenceError("authority plan is invalid: " + "; ".join(schema))
         inventory = evidence.get("inventory") or {}
-        inventories = {
+        inputs = {
             "candidate": read_inventory(inventory.get("candidate"), "candidate"),
             "base": read_inventory(inventory.get("base"), "base") if pull else None,
+            "invocations": evidence.get("invocations") or {},
         }
-        errors = check_protection(
+        errors = []
+        if VERIFIER_PATH not in evidence["tree"]:
+            errors.append(f"candidate removes {VERIFIER_PATH}")
+        errors += check_protection(
             base_policy, critical_globs(evidence.get("baseCritical")), "base"
         )
         errors += check_protection(
@@ -781,7 +1005,7 @@ def evaluate(evidence):
             else:
                 other = candidate_policy
         found, base_deviations = evaluate_policy(
-            base_policy, other, evidence, inventories
+            base_policy, other, evidence, inputs, base_policy
         )
         # Every protected-plan failure blocks, whatever the candidate plan says.
         errors += found
@@ -790,8 +1014,16 @@ def evaluate(evidence):
             errors += check_protection(
                 other, critical_globs(evidence.get("candidateCritical")), "candidate"
             )
+            # The candidate plan is judged on its own inventory and invocation
+            # files, gathered from the paths it names, never the base plan's.
+            other_inputs = plan_inputs(
+                evidence.get("candidateInputs"),
+                "candidate plan",
+                pull,
+                inputs["base"],
+            )
             shadow_errors, shadow_deviations = evaluate_policy(
-                other, base_policy, evidence, inventories
+                other, base_policy, evidence, other_inputs, base_policy
             )
             errors += [
                 f"candidate plan: {error}"
@@ -923,20 +1155,44 @@ def gather():
     authority_blobs, authority_ref = (
         (base_blobs, base_ref) if base_policy else (tested_blobs, tested)
     )
-    paths = authority.get("inventory", {})
 
-    def inventory_at(blobs, ref):
-        unit = file_at(repo, blobs, paths["unitList"], ref)
-        config = file_at(repo, blobs, paths["config"], ref, True)
-        if unit is None or config is None:
-            return None
-        return {"unitList": unit, "config": config}
+    def inputs_for(plan):
+        """Gather a plan's own inventory and invocation files from the paths it names."""
+        paths = plan.get("inventory", {})
 
-    invocations = {}
-    for entry in paths.get("executors", {}).values():
-        path = entry.get("invokedBy")
-        if path not in invocations:
-            invocations[path] = file_at(repo, tested_blobs, path, tested)
+        def inventory_at(blobs, ref):
+            unit = file_at(repo, blobs, paths["unitList"], ref)
+            config = file_at(repo, blobs, paths["config"], ref, True)
+            if unit is None or config is None:
+                return None
+            return {"unitList": unit, "config": config}
+
+        sources = [entry.get("invokedBy") for entry in paths.get("executors", {}).values()]
+        sources += [
+            path
+            for entry in paths.get("runners", {}).values()
+            for path in entry.get("invokedBy", [])
+        ]
+        invocations = {}
+        for path in sources:
+            if isinstance(path, str) and path not in invocations:
+                invocations[path] = file_at(repo, tested_blobs, path, tested)
+        return {
+            "inventory": {
+                "candidate": inventory_at(tested_blobs, tested),
+                "base": inventory_at(base_blobs, base_ref) if base_ref else None,
+            },
+            "invocations": invocations,
+        }
+
+    authority_inputs = inputs_for(authority)
+    candidate_inputs = None
+    if isinstance(candidate_policy, dict) and candidate_policy != authority:
+        try:
+            candidate_inputs = inputs_for(candidate_policy)
+        except (AttributeError, KeyError, TypeError) as error:
+            # A malformed candidate plan is reported by evaluate; its inputs stay unread.
+            print(f"candidate plan inputs are unreadable: {error}", file=sys.stderr)
     image_inventory = None
     for spec in authority.get("jobs", {}).values():
         source = (spec.get("matrixLegs") or {}).get("inventory")
@@ -982,11 +1238,9 @@ def gather():
         "candidateCritical": file_at(repo, tested_blobs, CRITICAL_PATHS, tested, True),
         "baseSelectorBlob": base_selector_blob,
         "imageInventory": image_inventory,
-        "invocations": invocations,
-        "inventory": {
-            "candidate": inventory_at(tested_blobs, tested),
-            "base": inventory_at(base_blobs, base_ref) if base_ref else None,
-        },
+        "invocations": authority_inputs["invocations"],
+        "inventory": authority_inputs["inventory"],
+        "candidateInputs": candidate_inputs,
     }
 
 

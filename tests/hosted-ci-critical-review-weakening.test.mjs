@@ -148,6 +148,19 @@ test("critical review detects test weakening, skip guards, and deletions", async
       },
     ],
     [
+      "an inline retry reduction beside unchanged settings does not require a verdict",
+      {
+        files: [
+          testPatch(
+            ["  retries: 2, workers: 1,"],
+            ["  retries: 0, workers: 1,"],
+            retryConfig,
+          ),
+        ],
+        failure: "comments",
+      },
+    ],
+    [
       "removing a timeout after an existing skip preserves the skip marker",
       {
         files: [
@@ -333,6 +346,30 @@ test("critical review detects test weakening, skip guards, and deletions", async
         testPatch(
           ["  shard: { total: 3, current: 1 },"],
           ["  shard: { total: 2, current: 1 },"],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright filter added beside an unchanged retry setting",
+        testPatch(
+          ["  retries: 0,"],
+          ['  retries: 0, testIgnore: ["**/billing.spec.ts"],'],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright filter added beside a retry reduction",
+        testPatch(
+          ["  retries: 2,"],
+          ['  retries: 1, testIgnore: ["**/billing.spec.ts"],'],
+          retryConfig,
+        ),
+      ],
+      [
+        "Playwright retry line replaced by a filter line",
+        testPatch(
+          ["  retries: 1,", "  workers: 2,"],
+          ["  retries: 0,", '  testIgnore: ["**/billing.spec.ts"],'],
           retryConfig,
         ),
       ],

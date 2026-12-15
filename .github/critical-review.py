@@ -706,6 +706,38 @@ def retries_increased(before, after):
     )
 
 
+def without_retry_values(line):
+    """A line with each retry value masked, so only the retry count can differ."""
+    parts, position = [], 0
+    for match in RETRIES.finditer(line):
+        if match.start() < position:
+            continue
+        value = expression(line, match.end())
+        end = line.find(value, match.end()) + len(value) if value else match.end()
+        parts.append(line[position : match.end()] + " <retries>")
+        position = end
+    parts.append(line[position:])
+    return re.sub(r"\s+", " ", "".join(parts)).strip()
+
+
+def retry_only_pairs(hunk):
+    """Pair each removed line with its added line when only retry values differ.
+
+    Returns None when any changed line differs in anything but a retry value,
+    or when the removed and added lines do not pair up in order.
+    """
+    removed = [line[1:] for line in hunk if line.startswith("-") and line[1:].strip()]
+    added = [line[1:] for line in hunk if line.startswith("+") and line[1:].strip()]
+    if len(removed) != len(added):
+        return None
+    for before, after in zip(removed, added):
+        if not RETRIES.search(before) or without_retry_values(
+            before
+        ) != without_retry_values(after):
+            return None
+    return list(zip(removed, added))
+
+
 def timeouts(lines, config):
     return sorted(
         int(number.replace("_", ""))
@@ -728,13 +760,9 @@ def weakened_hunk(hunk, config, e2e, old_tests):
         return True
     # A Playwright configuration chooses, splits and focuses the browser plan through
     # multiline values, referenced lists and project members, so every changed line
-    # other than a retry setting needs a verdict. Retry reductions stay exempt.
-    if config and any(
-        line.startswith(("+", "-"))
-        and line[1:].strip()
-        and not RETRIES.search(line[1:])
-        for line in hunk
-    ):
+    # needs a verdict unless the pair differs only in a retry count, which
+    # retries_increased has already shown did not rise.
+    if config and retry_only_pairs(hunk) is None:
         return True
     removed = timeouts((line[1:] for line in hunk if line.startswith("-")), config)
     added = timeouts((line[1:] for line in hunk if line.startswith("+")), config)

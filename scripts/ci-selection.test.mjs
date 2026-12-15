@@ -962,7 +962,7 @@ concurrentTest(
           }
           for (const owner of found.filter((o) => o.startsWith("runner:"))) {
             runners += 1;
-            const lanes = policy.inventory.runners[owner.slice(7)] ?? [];
+            const lanes = policy.inventory.runners[owner.slice(7)]?.lanes ?? [];
             if (!plan.full && !lanes.some((lane) => plan.lanes[lane]))
               disagreements.push(`${file}: ${owner} not selected`);
           }

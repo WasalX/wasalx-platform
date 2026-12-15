@@ -4,7 +4,17 @@
   "gate": "ci-gate",
   "selection": {
     "selector": "scripts/ci-selection.mjs",
-    "outputs": ["checks", "portal-http", "infra", "dev-install"]
+    "outputs": ["checks", "portal-http", "infra", "dev-install"],
+    "lanes": [
+      "integration",
+      "portal-http",
+      "application-e2e",
+      "keycloak-identity",
+      "storybook",
+      "zammad",
+      "infra",
+      "dev-install"
+    ]
   },
   "jobs": {
     "changes": {
@@ -176,9 +186,16 @@
     "unitList": "scripts/test-unit.mjs",
     "config": "scripts/hosted-ci-config.json",
     "ownedTest": "^tests/(?!zammad-sidebar-component/).*\\.test\\.(?:mjs|cjs|js|ts|mts|cts|tsx)$",
+    "trackedTest": "(?:^|/)(?:[^/]+\\.(?:test|spec|tftest)\\.[^/]+|[^/]+\\.bats|(?:test[-_][^/]+|[^/]+[-_](?:test|spec))\\.(?:py|rb|sh))$|^tests/(?:.*(?:-(?:browser|postgres(?:-check)?|real-schema-check)\\.mjs|(?:-native|-integration|-scenario|_spec)\\.rb)|ci-[\\w-]+\\.py|hosted-[\\w-]+\\.mjs|fixtures/native-session-state-contract\\.rb)$|^scripts/test-(?:[^/]+\\.sh|postgres-integration\\.mjs)$",
     "runners": {
-      "integration": ["integration"],
-      "portal-integration": ["integration", "portal-http"]
+      "integration": {
+        "lanes": ["integration"],
+        "invokedBy": ["scripts/test-postgres-integration.mjs"]
+      },
+      "portal-integration": {
+        "lanes": ["integration", "portal-http"],
+        "invokedBy": [".github/workflows/ci.yml"]
+      }
     },
     "executors": {
       "tests/installer-dev-recreatability.test.mjs": {
