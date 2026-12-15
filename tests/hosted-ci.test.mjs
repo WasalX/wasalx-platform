@@ -547,11 +547,14 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
           group: "wasalx-run-pr-hygiene-report-pr-${{ github.event.pull_request.number }}",
           "cancel-in-progress": true,
         }, file);
+      } else if (file === "promote.yml") {
+        assert.deepEqual(concurrency, {
+          group: "wasalx-run-promote-run-${{ github.run_id }}",
+          "cancel-in-progress": false,
+        }, file);
+        assert.deepEqual(on.pull_request.types, ["closed", "converted_to_draft"]);
       } else {
         assert.equal(concurrency, undefined, file + " delegates concurrency to the pinned reusable workflow");
-      }
-      if (file === "promote.yml") {
-        assert.deepEqual(on.pull_request.types, ["closed", "converted_to_draft"]);
       }
       continue;
     }
