@@ -1929,7 +1929,7 @@ test("source gate settings are critical and pending RuboCop cops are enabled", a
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
 });
 
-test("release gates require critical-path review while test helpers and budgets do not", async () => {
+test("the static policy lists release gates and leaves test support classification to the verifier", async () => {
   const { classes } = JSON.parse(await read(".github/critical-paths.json"));
   const releaseGates =
     classes["repo-settings-branch-protection-and-release-gates"];

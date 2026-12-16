@@ -8,11 +8,24 @@ test("critical review checks assertions and preserved coverage", async (t) => {
     testHunk,
     testPatch,
     configChange,
+    sourceChange,
     blob,
     otherBlob,
     priorGo,
     file,
   } = await createCriticalReviewHarness(t);
+
+  const moveToFixture = (before, after) => {
+    const change = sourceChange([], [after], {
+      filename: "tests/e2e/example.fixture.ts",
+      tail: ['test("existing case", run);'],
+    });
+    return {
+      ...change,
+      files: [testPatch([before], []), ...change.files],
+      failure: "comments",
+    };
+  };
 
   const cases = [
     [
@@ -72,17 +85,10 @@ test("critical review checks assertions and preserved coverage", async (t) => {
     ],
     [
       "an unchanged assertion can move to a covered browser fixture",
-      {
-        files: [
-          testPatch(["  await expect(locator).toBeVisible();"], []),
-          testPatch(
-            [],
-            ["await expect(locator).toBeVisible();"],
-            "tests/e2e/example.fixture.ts",
-          ),
-        ],
-        failure: "comments",
-      },
+      moveToFixture(
+        "  await expect(locator).toBeVisible();",
+        "await expect(locator).toBeVisible();",
+      ),
     ],
     [
       "a new test partitioned by browser project stays runnable",
@@ -122,17 +128,7 @@ test("critical review checks assertions and preserved coverage", async (t) => {
     ],
     [
       "a test declaration can move with its coverage",
-      {
-        files: [
-          testPatch(["test('moved case', run);"], []),
-          testPatch(
-            [],
-            ['test("moved case", run);'],
-            "tests/e2e/example.fixture.ts",
-          ),
-        ],
-        failure: "comments",
-      },
+      moveToFixture("test('moved case', run);", 'test("moved case", run);'),
     ],
     [
       "retry reductions do not require a verdict",
