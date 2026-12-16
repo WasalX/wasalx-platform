@@ -5,6 +5,7 @@ import { manifestFixture } from "./hosted-ci-critical-review-manifest-fixture.mj
 test("critical review checks package.json admission and first installation", async (t) => {
   const {
     run,
+    baseSnapshot,
     stale,
     installed,
     baseDirectory,
@@ -168,6 +169,7 @@ test("critical review checks package.json admission and first installation", asy
     "tsconfig.package.json is not treated as a package.json manifest",
     () =>
       run({
+        override: baseSnapshot,
         files: [
           {
             filename: "packages/core/tsconfig.package.json",

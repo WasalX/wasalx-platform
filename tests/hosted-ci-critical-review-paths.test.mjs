@@ -1,4 +1,6 @@
 import test from "node:test";
+import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
 import { createCriticalReviewHarness } from "./hosted-ci-support.mjs";
 
 test("critical review checks protected paths", async (t) => {
@@ -253,6 +255,8 @@ test("browser imports determine which application helpers need review", async (t
       "workspace",
       {
         [root]: "import '@wasalx/core'",
+        "packages/core/package.json":
+          '{"name":"@wasalx/core","main":"./src/index.js"}',
         "packages/core/src/index.ts": "export * from '@/lib/tool'",
       },
     ],
@@ -273,10 +277,145 @@ test("browser imports determine which application helpers need review", async (t
         "lib/b.cts": "require('./tool')",
       },
     ],
+    [
+      "nearest package import",
+      {
+        [root]: "import '#use/tool'",
+        "package.json": '{"imports":{"#use/*":"./other/*"}}',
+        "tests/package.json":
+          '{"imports":{"#use/*":{"node":{"default":"../lib/*.ts"}}}}',
+      },
+    ],
+    [
+      "workspace subpath",
+      {
+        [root]: "import '@example/ui/tool'",
+        "lib/package.json":
+          '{"name":"@example/ui","exports":{"./*":{"types":"./*.ts","import":"./*.js"}}}',
+      },
+    ],
+    [
+      "import meta resolution",
+      { [root]: "import.meta.resolve('../../lib/tool')" },
+    ],
+    ["resolve backtick", { [root]: "require.resolve(`../../lib/tool`)" }],
+    [
+      "parent directory",
+      {
+        [root]: "import '@/lib/sub/a'",
+        "lib/sub/a.ts": "import '..'",
+        "lib/index.ts": "export * from './tool'",
+      },
+    ],
+    [
+      "JSON leaf",
+      { [root]: "import '@/lib/data.json'" },
+      { target: "lib/data.json" },
+    ],
+    [
+      "unreachable JSON",
+      { [root]: "import 'node:fs'" },
+      { target: "lib/data.json", clean: true },
+    ],
+    [
+      "global setup",
+      {
+        "config/playwright.config.ts":
+          "export default { globalSetup: '../lib/tool.ts' }",
+      },
+    ],
+    [
+      "global teardown",
+      {
+        "playwright.config.ts":
+          "export default { globalTeardown: './lib/tool.ts' }",
+      },
+    ],
+    [
+      "server command",
+      {
+        "config/playwright.config.ts":
+          "export default { webServer: {command:'node lib/start.mjs'} }",
+        "lib/start.mjs": "import './tool'",
+      },
+    ],
+    [
+      "storage state",
+      {
+        "playwright.config.ts":
+          "export default {use:{storageState:'lib/state.json'}}",
+      },
+      { target: "lib/state.json" },
+    ],
+    [
+      "custom project directory",
+      {
+        "playwright.config.ts": "export default {projects:[{testDir:'./lib'}]}",
+      },
+    ],
+    [
+      "chained symlinks",
+      {
+        [root]: "import '@/link.ts'",
+        "link.ts": "./lib/next.ts",
+        "lib/next.ts": "./bridge.ts",
+        "lib/bridge.ts": "import './tool'",
+      },
+      { links: ["link.ts", "lib/next.ts"] },
+    ],
+    [
+      "symlink cycle",
+      { [root]: "import '@/link.ts'", "link.ts": "./link.ts" },
+      { links: ["link.ts"], unresolved: true },
+    ],
+    [
+      "escaping link",
+      { [root]: "import '@/link.ts'", "link.ts": "../outside.ts" },
+      { links: ["link.ts"], unresolved: true },
+    ],
+    [
+      "unknown relative",
+      { [root]: "import './missing'" },
+      { unresolved: true },
+    ],
+    [
+      "unknown package",
+      {
+        [root]: "import 'unknown'",
+        "package.json": '{"dependencies":{"known":"1"}}',
+      },
+      { unresolved: true },
+    ],
+    ["dynamic import", { [root]: "import(moduleName)" }, { unresolved: true }],
+    [
+      "dynamic directory",
+      { "playwright.config.ts": "export default {testDir: env.dir}" },
+      { unresolved: true },
+    ],
+    [
+      "generated output",
+      {
+        [root]: "import '@/dist/tool.js'",
+        "tsconfig.json":
+          '{"compilerOptions":{"rootDir":"lib","outDir":"dist"}}',
+      },
+    ],
+    [
+      "known externals",
+      {
+        [root]:
+          "import 'fs/promises'; import 'next/headers'; import 'known/sub';",
+        "package.json": '{"dependencies":{"known":"1","vinext":"1"}}',
+      },
+      { clean: true },
+    ],
     ["unit only", { "unit.test.ts": "import './lib/tool'" }, { clean: true }],
     [
       "unrelated UI",
-      { [root]: "// import '@/lib/tool'\nimport './unused'" },
+      {
+        [root]: "// import '@/lib/tool'\nimport './unused'",
+        "tests/e2e/unused.ts": "export const n = 1;",
+      },
       { clean: true },
     ],
     [
@@ -295,18 +434,31 @@ test("browser imports determine which application helpers need review", async (t
   for (const [
     name,
     sources,
-    { baseOnly, status = "modified", clean, truncated, invalid } = {},
+    {
+      baseOnly,
+      status = "modified",
+      clean,
+      truncated,
+      invalid,
+      target = helper,
+      links = [],
+      unresolved,
+    } = {},
   ] of cases) {
     await t.test(name, async () => {
       const override = { [baseCommit]: queuedCommit(base, reviewedTree) };
       const entries = Object.entries({
         ...sources,
-        [helper]: "export const n = 1;",
+        [target]: target.endsWith(".json") ? "{}" : "export const n = 1;",
+        "other/ui.ts": "export const n = 2;",
       }).map(([path, code]) => {
         const blob = gitBlob(code);
         override[blobEndpoint(blob.sha)] =
           invalid && path === root ? { ...blob, content: "!" } : blob;
-        return { ...file(blob.sha), path };
+        return {
+          ...file(blob.sha, links.includes(path) ? "120000" : "100644"),
+          path,
+        };
       });
       if (truncated)
         override[baseTree] = { ...tree(reviewedTree, []), truncated: true };
@@ -314,14 +466,26 @@ test("browser imports determine which application helpers need review", async (t
         status === "renamed"
           ? { previous_filename: helper, filename: "lib/moved.ts" }
           : {};
-      await run({
-        files: [{ filename: helper, status, ...rename }],
+      const output = await run({
+        files: [
+          { filename: target, status, ...rename },
+          { filename: "other/ui.ts", status: "modified" },
+        ],
         override,
         current: baseOnly ? [] : entries,
         earlier: baseOnly ? entries : [],
         comments: [],
         expected: invalid || truncated ? apiError : clean ? undefined : missing,
       });
+      if (!invalid && !truncated) {
+        const reviewed = output.match(
+          /Test changes requiring independent review: (.+)/u,
+        );
+        assert.deepEqual(
+          reviewed?.[1].split(", ") ?? [],
+          clean ? [] : unresolved ? [target, "other/ui.ts"].sort() : [target],
+        );
+      }
     });
   }
   await t.test("no graph reads for tests, docs, CSS or protected paths", () =>
@@ -335,4 +499,32 @@ test("browser imports determine which application helpers need review", async (t
       override: { [baseCommit]: null },
     }),
   );
+});
+
+test("immutable Git reads are shared only within one API reader and repository", () => {
+  execFileSync("python3", [
+    "-IB",
+    "-c",
+    `
+import runpy
+gate = runpy.run_path(".github/critical-review.py")["commit_tree"].__globals__
+def reader(label):
+    calls = set()
+    def github(endpoint):
+        assert endpoint not in calls
+        calls.add(endpoint)
+        if "/commits/" in endpoint:
+            return {"sha": endpoint[-40:], "tree": {"sha":"a"*40}}
+        if "/trees/" in endpoint:
+            return {"sha":"a"*40,"truncated":False,"tree":[label]}
+        return {"sha":"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391","encoding":"base64","content":""}
+    return github
+for label in ("first","second"):
+    gate["github"] = reader(label)
+    for repo in ("one","two"):
+        for commit in ("b","b","c"):
+            assert gate["commit_tree"](repo, commit*40) == [label]
+            assert gate["blob_text"](repo,"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391") == ""
+`,
+  ]);
 });

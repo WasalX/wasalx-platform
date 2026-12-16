@@ -4,6 +4,7 @@ import ast
 import base64
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from functools import wraps
 import hashlib
 import json
 import os
@@ -12,6 +13,7 @@ import posixpath
 import re
 import subprocess
 import sys
+from threading import Lock
 
 
 POLICY_PATH = ".github/critical-paths.json"
@@ -25,7 +27,7 @@ TEST_FILE = re.compile(
     r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py|hosted-[\w-]+\.mjs|"
     r"fixtures/native-session-state-contract\.rb)$"
 )
-PLAYWRIGHT_CONFIG = re.compile(r"(?:.*/)?playwright(?:\.[\w-]+)?\.config\.[^/]+")
+PLAYWRIGHT_CONFIG = re.compile(r"(?:.*/)?playwright[^/]*\.config\.[^/]+")
 ASSERTION = re.compile(
     r"\b(?:assert(?:[._]\w+|[A-Z]\w+)?|expect(?:\.(?:soft|poll))?|refute(?:_\w+)?)\s*\("
     r"|^\s*(?:assert|refute)(?:_\w+)?[ \t]+"
@@ -1002,16 +1004,40 @@ def test_path(path):
     )
 
 
-MODULE_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+MODULE_EXTENSIONS = (
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".json",
+)
 ESM_SOURCES = {
     ".js": (".ts", ".tsx"),
     ".jsx": (".tsx",),
     ".mjs": (".mts",),
     ".cjs": (".cts",),
 }
+STRING_LITERAL = r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`"""
 MODULE_REFERENCE = re.compile(
-    r"""\b(?:(?:from|import)\s*|(?:import|require)\s*\(\s*)(['"`])([^'"\x60\n]+)\1"""
+    r"\b(?P<call>(?:import(?:\s*\.\s*meta\s*\.\s*resolve)?|require(?:\s*\.\s*resolve)?)\s*\(\s*)"
+    r"|\b(?:from|import)\s*(?=['\"`])"
+    r"|(?P<string>" + STRING_LITERAL + ")"
 )
+STRING_VALUE = re.compile(STRING_LITERAL)
+NODE_MODULES = frozenset(
+    "assert async_hooks buffer child_process cluster console constants crypto dgram "
+    "diagnostics_channel dns domain events fs http http2 https inspector module net "
+    "os path perf_hooks process punycode querystring readline repl stream string_decoder "
+    "sys timers tls trace_events tty url util v8 vm wasi worker_threads zlib".split()
+)
+
+
+class UnresolvedDependency(ValueError):
+    pass
 
 
 def browser_root(path):
@@ -1023,92 +1049,272 @@ def browser_root(path):
     )
 
 
-def module_paths(source, name, options):
-    if name.startswith(("./", "../")):
-        yield posixpath.join(posixpath.dirname(source), name)
-        return
-    if name.startswith("@/"):
-        yield name[2:]
-    if name.startswith("@wasalx/"):
-        package, _, subpath = name[8:].partition("/")
-        yield f"packages/{package}/src/{subpath or 'index'}"
-    for pattern, targets in options.get("paths", {}).items():
+def module_names(text):
+    for match in MODULE_REFERENCE.finditer(text):
+        if match["string"]:
+            if (
+                match[0].startswith("`")
+                and "${" in match[0]
+                and re.search(
+                    r"\b(?:import|require)\s*(?:\(|\.\s*(?:resolve|meta)\b)", match[0]
+                )
+            ):
+                raise UnresolvedDependency("module reference in interpolated template")
+            continue
+        value = STRING_VALUE.match(text, match.end())
+        if not value or (
+            match["call"] and not text[value.end() :].lstrip().startswith((")", ","))
+        ):
+            raise UnresolvedDependency("dynamic module name")
+        name = value[0][1:-1]
+        if not name or "\\" in name or "${" in name:
+            raise UnresolvedDependency("nonliteral module name")
+        yield name
+
+
+def targets(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for child in value.values() if isinstance(value, dict) else value:
+            yield from targets(child)
+
+
+def mapped_paths(rules, name):
+    for pattern, value in rules.items():
         prefix, star, suffix = pattern.partition("*")
         if name == pattern or (
             star and name.startswith(prefix) and name.endswith(suffix)
         ):
             middle = name[len(prefix) : len(name) - len(suffix)]
-            for target in targets:
-                yield posixpath.join(
-                    options.get("baseUrl", ""), target.replace("*", middle)
+            for target in targets(value):
+                yield target.replace("*", middle)
+
+
+class BrowserGraph:
+    def __init__(self, repo, commit, pool):
+        self.repo = repo
+        self.pool = pool
+        self.files = {
+            item["path"]: (item["mode"], commit_sha(item["sha"]))
+            for item in commit_tree(repo, commit)
+            if item["type"] == "blob"
+        }
+        self.packages = None
+        self.options = self.compiler_options("tsconfig.json")
+        self.build_configs = [
+            p
+            for p in self.files
+            if re.fullmatch(r"(?:.*/)?tsconfig(?:\.[^/]+)?\.json", p)
+        ]
+
+    def read(self, path):
+        text = blob_text(self.repo, self.files[path][1])
+        if text is None:
+            raise ValueError(f"Unreadable browser dependency {path}")
+        return normalize_lines(text)
+
+    def compiler_options(self, path):
+        if path not in self.files:
+            return {}
+        return parse_unique_json_object(without_comments(self.read(path))).get(
+            "compilerOptions", {}
+        )
+
+    def paths(self, raw):
+        path = posixpath.normpath(raw)
+        if path in self.files:
+            yield path
+        stem, ext = posixpath.splitext(path)
+        for suffix in ESM_SOURCES.get(ext, ()):
+            if stem + suffix in self.files:
+                yield stem + suffix
+        for base in (path, posixpath.normpath(posixpath.join(path, "index"))):
+            for suffix in MODULE_EXTENSIONS:
+                if base + suffix in self.files:
+                    yield base + suffix
+
+    def manifests(self):
+        # Relative-only graphs need no package metadata.
+        if self.packages is None:
+            names = sorted(p for p in self.files if is_package_manifest(p))
+            self.packages = {
+                posixpath.dirname(p): parse_unique_json_object(text)
+                for p, text in zip(names, self.pool.map(self.read, names), strict=True)
+            }
+        return self.packages
+
+    def workspace(self, directory, manifest, subpath):
+        exports = manifest.get("exports")
+        if isinstance(exports, dict) and any(k.startswith(".") for k in exports):
+            entries = list(mapped_paths(exports, "./" + subpath if subpath else "."))
+        else:
+            entries = [] if subpath else list(targets(exports))
+        if not entries:
+            entries = (
+                [subpath]
+                if subpath
+                else [manifest.get(k) for k in ("main", "module")] + ["index"]
+            )
+        for entry in filter(None, entries):
+            yield posixpath.join(directory, entry)
+
+    def built_sources(self, target):
+        # Published output may exist only after a build. Map it back to
+        # tracked sources using the owning project's compiler settings.
+        target = posixpath.normpath(target)
+        for config in self.build_configs:
+            directory = posixpath.dirname(config)
+            if directory and not target.startswith(directory + "/"):
+                continue
+            options = self.compiler_options(config)
+            if "outDir" in options:
+                output = (
+                    posixpath.normpath(posixpath.join(directory, options["outDir"]))
+                    + "/"
                 )
+                if target.startswith(output):
+                    relative = target[len(output) :].replace(".d.ts", ".ts")
+                    yield from self.paths(
+                        posixpath.join(directory, options.get("rootDir", "."), relative)
+                    )
 
+    def resolve(self, source, name):
+        directory = posixpath.dirname(source)
+        raw = []
+        if name in {".", ".."} or name.startswith(("./", "../")):
+            raw.append(posixpath.join(directory, name))
+        elif name.startswith("#"):
+            packages = self.manifests()
+            while directory and directory not in packages:
+                directory = posixpath.dirname(directory)
+            rules = packages.get(directory, {}).get("imports", {})
+            raw.extend(
+                posixpath.join(directory, target)
+                for target in mapped_paths(rules, name)
+            )
+        else:
+            raw.extend(
+                posixpath.join(self.options.get("baseUrl", ""), target)
+                for target in mapped_paths(self.options.get("paths", {}), name)
+            )
+            if name.startswith("@/"):
+                raw.append(name[2:])
+            if not raw and re.fullmatch(r"(?:@[\w.-]+/)?[\w-][\w.-]*(?:/[^/]+)*", name):
+                parts = name.split("/")
+                package = "/".join(parts[:2] if name.startswith("@") else parts[:1])
+                if package in NODE_MODULES:
+                    return set()
+                packages = self.manifests()
+                for root, manifest in packages.items():
+                    if manifest.get("name") == package:
+                        raw.extend(
+                            self.workspace(root, manifest, name[len(package) + 1 :])
+                        )
+                if not raw:
+                    deps = {
+                        dep
+                        for m in packages.values()
+                        for field in PACKAGE_STRING_DEPENDENCY_FIELDS
+                        for dep in m.get(field, {})
+                    }
+                    # Vinext supplies the Next.js compatibility modules.
+                    if "vinext" in deps and name == "next/headers":
+                        return set()
+                    if not deps or package in deps:
+                        return set()
+            elif name.startswith("node:"):
+                return set()
+        resolved = set()
+        for target in raw:
+            resolved.update(list(self.paths(target)) or self.built_sources(target))
+        if not resolved:
+            raise UnresolvedDependency(f"{source} imports {name}")
+        return resolved
 
-def dependencies(path, source, scripts, options):
-    for match in MODULE_REFERENCE.finditer(without_comments(source)):
-        for raw in module_paths(path, match[2], options):
-            path_base = posixpath.normpath(raw)
-            if path_base in scripts:
-                yield path_base
-            stem, ext = posixpath.splitext(path_base)
-            if ext in ESM_SOURCES:
-                for suffix in ESM_SOURCES[ext]:
-                    if stem + suffix in scripts:
-                        yield stem + suffix
-            else:
-                for base in (path_base, posixpath.join(path_base, "index")):
-                    for suffix in MODULE_EXTENSIONS:
-                        if base + suffix in scripts:
-                            yield base + suffix
+    def config_paths(self, path, text):
+        directory = posixpath.dirname(path)
+        for match in STRING_VALUE.finditer(text):
+            value = match[0][1:-1]
+            for token in {value, *value.split()}:
+                token = token.strip("'\"")
+                if "/" in token or token.endswith(MODULE_EXTENSIONS):
+                    for base in ("", directory):
+                        yield from self.paths(posixpath.join(base, token))
+        if re.search(r"(?:\{|,)\s*testDir\s*[,}]", STRING_VALUE.sub(" ", text)):
+            raise UnresolvedDependency(f"{path} has a shorthand testDir")
+        for match in re.finditer(r"""(?:\btestDir\b|['"]testDir['"])\s*:\s*""", text):
+            value = STRING_VALUE.match(text, match.end())
+            if (
+                not value
+                or not text[value.end() :].lstrip().startswith((",", "}"))
+                or "${" in value[0]
+                or "\\" in value[0]
+            ):
+                raise UnresolvedDependency(f"{path} has a dynamic testDir")
+            target = posixpath.normpath(posixpath.join(directory, value[0][1:-1]))
+            prefix = "" if target == "." else target + "/"
+            roots = {
+                p
+                for p in self.files
+                if p.startswith(prefix) and p.endswith(MODULE_EXTENSIONS)
+            }
+            if not roots:
+                raise UnresolvedDependency(f"{path} has an unknown testDir")
+            yield from roots
+
+    def dependencies(self, path, source):
+        if self.files[path][0] == "120000":
+            seen = set()
+            while self.files[path][0] == "120000":
+                seen.add(path)
+                path = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(path), self.read(path))
+                )
+                if path in seen or path not in self.files:
+                    raise UnresolvedDependency("invalid browser symlink")
+                yield path
+            return
+        text = without_comments(source)
+        for name in module_names(text):
+            yield from self.resolve(path, name)
+        if PLAYWRIGHT_CONFIG.fullmatch(path):
+            yield from self.config_paths(path, text)
+
+    def reachable(self, candidates):
+        frontier = {path for path in self.files if browser_root(path)}
+        seen = set()
+        while frontier:
+            seen.update(frontier)
+            if candidates <= seen:
+                break
+            sources = sorted(
+                p for p in frontier if SCRIPT.search(p) or self.files[p][0] == "120000"
+            )
+            frontier = {
+                dep
+                for path, text in zip(
+                    sources, self.pool.map(self.read, sources), strict=True
+                )
+                for dep in self.dependencies(path, text)
+                if dep not in seen
+            }
+        return seen & candidates
 
 
 def browser_dependencies(repo, commits, candidates):
-    # A removed edge is as significant as a new one. Resolve each snapshot
-    # separately, sharing only immutable blob contents between revisions.
-    cache = {}
     found = set()
-
-    def read(sha):
-        text = blob_text(repo, sha)
-        if text is None:
-            raise ValueError(f"Unreadable browser dependency {sha}")
-        return normalize_lines(text)
-
     with ThreadPoolExecutor(max_workers=12) as pool:
         for commit in commits:
             if found == candidates:
                 break
-            scripts = {
-                item["path"]: commit_sha(item["sha"])
-                for item in commit_tree(repo, commit)
-                if item["type"] == "blob"
-                and (SCRIPT.search(item["path"]) or item["path"] == "tsconfig.json")
-            }
-            frontier = {path for path in scripts if browser_root(path)}
-            seen = set()
-            options = {}
-            config = scripts.pop("tsconfig.json", None)
-            if config and frontier:
-                if config not in cache:
-                    cache[config] = read(config)
-                options = json.loads(without_comments(cache[config])).get(
-                    "compilerOptions", {}
+            try:
+                found.update(
+                    BrowserGraph(repo, commit, pool).reachable(candidates - found)
                 )
-            while frontier:
-                found.update(frontier & candidates)
-                if found == candidates:
-                    return found
-                missing = sorted({scripts[path] for path in frontier} - cache.keys())
-                cache.update(zip(missing, pool.map(read, missing), strict=True))
-                seen.update(frontier)
-                frontier = {
-                    dep
-                    for path in frontier
-                    for dep in dependencies(
-                        path, cache[scripts[path]], scripts, options
-                    )
-                    if dep not in seen
-                }
+            except UnresolvedDependency as exc:
+                print(f"Browser dependencies require review: {exc}", file=sys.stderr)
+                return candidates
     return found
 
 
@@ -1151,7 +1357,8 @@ def test_review_paths(files, repo, base=None, head=None, already_critical=()):
             for file in files
             for path in (file["filename"], file.get("previous_filename"))
             if path
-            and SCRIPT.search(path)
+            and path.endswith(MODULE_EXTENSIONS)
+            and not is_package_manifest(path)
             and not test_path(path)
             and path not in paths
             and path not in already_critical
@@ -1245,8 +1452,35 @@ def python_skip_markers(source):
     return markers
 
 
-def blob_text(repo, sha):
-    blob = github(f"{repo}/git/blobs/{sha}")
+def git_cache(limit):
+    """Cache immutable reads only. Keep the reader alive to prevent id reuse."""
+
+    def decorate(read):
+        lock = Lock()
+        cache = {}
+
+        @wraps(read)
+        def cached(repo, sha):
+            reader = github
+            key = (id(reader), repo, sha)
+            with lock:
+                if key in cache:
+                    return cache[key][1]
+            result = read(reader, repo, sha)
+            with lock:
+                if len(cache) >= limit:
+                    cache.pop(next(iter(cache)))
+                cache[key] = reader, result
+            return result
+
+        return cached
+
+    return decorate
+
+
+@git_cache(512)
+def blob_text(reader, repo, sha):
+    blob = reader(f"{repo}/git/blobs/{sha}")
     if blob["sha"] != sha:
         raise ValueError(f"Git blob response did not match {sha}")
     if blob["encoding"] != "base64":
@@ -1743,16 +1977,25 @@ def reviewed_commit(repo, number, reviewer_ids):
     raise ValueError(f"PR #{number} needs a VERDICT: GO from a configured reviewer")
 
 
-def commit_tree(repo, commit):
+@git_cache(32)
+def commit_root(reader, repo, commit):
     commit_sha(commit)
-    revision = github(f"{repo}/git/commits/{commit}")
+    revision = reader(f"{repo}/git/commits/{commit}")
     if revision["sha"] != commit:
         raise ValueError(f"Could not identify commit {commit}")
-    tree = commit_sha(revision["tree"]["sha"])
-    response = github(f"{repo}/git/trees/{tree}?recursive=1")
+    return commit_sha(revision["tree"]["sha"])
+
+
+@git_cache(8)
+def tree_entries(reader, repo, tree):
+    response = reader(f"{repo}/git/trees/{tree}?recursive=1")
     if response["sha"] != tree or response["truncated"] is not False:
-        raise ValueError(f"Could not read the complete tree at {commit}")
+        raise ValueError(f"Could not read the complete tree at {tree}")
     return response["tree"]
+
+
+def commit_tree(repo, commit):
+    return tree_entries(repo, commit_root(repo, commit))
 
 
 def critical_entries(repo, commit, paths):
@@ -1775,6 +2018,14 @@ def check(event_name, event, repository, ref, candidate, base):
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
     }
+    manifest_paths = package_manifest_review_paths(files, repo, live_base, head)
+    if manifest_paths:
+        print(
+            "Package manifest changes requiring independent review:",
+            ", ".join(sorted(manifest_paths)),
+            flush=True,
+        )
+        critical.update(manifest_paths)
     test_paths = test_review_paths(
         files, repo, base=live_base, head=head, already_critical=critical
     )
@@ -1785,14 +2036,6 @@ def check(event_name, event, repository, ref, candidate, base):
             flush=True,
         )
         critical.update(test_paths)
-    manifest_paths = package_manifest_review_paths(files, repo, live_base, head)
-    if manifest_paths:
-        print(
-            "Package manifest changes requiring independent review:",
-            ", ".join(sorted(manifest_paths)),
-            flush=True,
-        )
-        critical.update(manifest_paths)
     if not critical:
         print(f"PR #{number} changes no listed critical paths.")
         return
