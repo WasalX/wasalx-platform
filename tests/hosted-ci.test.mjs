@@ -1842,7 +1842,7 @@ test("the delivery tiers table accounts for every job in its workflows", async (
     .slice(2);
   for (const row of rows) {
     const entry = row.match(
-      /^\| (.+?) \| `([\w-]+)` \| [1-3](?:, [1-3])* \| .+ \|$/u,
+      /^\| ([^|]+?) +\| `([\w-]+)` +\| [1-3](?:, [1-3])* +\| \S[^|]* \|$/u,
     );
     assert(entry, `Invalid CI/CD tiers row: ${row}`);
     const [, workflow, job] = entry;
