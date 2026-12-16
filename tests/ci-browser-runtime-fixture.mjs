@@ -5,18 +5,32 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { spawn } from "node:child_process";
-import { containerName, playwrightFixtureImage } from "../scripts/release/ci-browser-runtime.mjs";
+import {
+  containerName,
+  playwrightFixtureImage,
+} from "../scripts/release/ci-browser-runtime.mjs";
 import "./helpers/quality-workflow-fixture.mjs";
 import { fixtureStderr } from "./support/bounded-command.mjs";
 
-const { source: PLAYWRIGHT_IMAGE, mirror: PLAYWRIGHT_MIRROR } = playwrightFixtureImage();
+const { source: PLAYWRIGHT_IMAGE, mirror: PLAYWRIGHT_MIRROR } =
+  playwrightFixtureImage();
 
 export const sha = "a".repeat(40);
 export const env = {
-  CI: "true", GITHUB_ACTIONS: "true", GITHUB_SHA: sha, GITHUB_JOB: "browser",
-  GITHUB_WORKFLOW_REF: ("WasalX/WasalX/" + process.env.WASALX_QUALITY_WORKFLOW_PATH + "@refs/pull/90/merge"),
-  GITHUB_RUN_ID: "35440262112", GITHUB_RUN_ATTEMPT: "3", GITHUB_WORKSPACE: "/work/WasalX",
-  RUNNER_OS: "Linux", WASALX_CANDIDATE_TREE: "b".repeat(40), GH_TOKEN: "must-not-cross",
+  CI: "true",
+  GITHUB_ACTIONS: "true",
+  GITHUB_SHA: sha,
+  GITHUB_JOB: "browser",
+  GITHUB_WORKFLOW_REF:
+    "WasalX/WasalX/" +
+    process.env.WASALX_QUALITY_WORKFLOW_PATH +
+    "@refs/pull/90/merge",
+  GITHUB_RUN_ID: "35440262112",
+  GITHUB_RUN_ATTEMPT: "3",
+  GITHUB_WORKSPACE: "/work/WasalX",
+  RUNNER_OS: "Linux",
+  WASALX_CANDIDATE_TREE: "b".repeat(40),
+  GH_TOKEN: "must-not-cross",
 };
 
 // Real Bash/Node signals, with an isolated fake daemon: no Docker socket is used.
@@ -27,12 +41,15 @@ export async function lifecycle(t, mode, signal, census = "") {
   const name = containerName(env);
   const zammad = mode.startsWith("zammad-");
   const starting = mode.endsWith("-start-in-flight");
-  const creating = mode === "create-pending" || mode.startsWith("zammad-create-");
+  const creating =
+    mode === "create-pending" || mode.startsWith("zammad-create-");
   const id = "c".repeat(64);
   const foreign = { id: "d".repeat(64), running: true };
   writeFileSync(statePath, JSON.stringify({ own: null, foreign }));
   writeFileSync(actionsPath, "");
-  writeFileSync(join(root, "docker"), `#!${process.execPath}
+  writeFileSync(
+    join(root, "docker"),
+    `#!${process.execPath}
 import assert from "node:assert/strict";
 import { appendFileSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -107,10 +124,15 @@ if (args[0] === "create") {
     save(state);
   } else assert.deepEqual(args, ["rm", "--force", "e".repeat(64)]);
 } else assert.fail("unexpected Docker command");
-`, { mode: 0o700 });
+`,
+    { mode: 0o700 },
+  );
   const warnings = join(root, "warnings.log");
   const entry = join(root, "entry.mjs");
-  writeFileSync(entry, zammad ? `import assert from "node:assert/strict";
+  writeFileSync(
+    entry,
+    zammad
+      ? `import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { launchPinnedZammadChromium } from ${JSON.stringify(new URL("../scripts/release/zammad-browser-runtime.mjs", import.meta.url).href)};
@@ -130,7 +152,8 @@ try {
 }
 process.exitCode = await cancelled === "SIGINT" ? 130 : 143;
 await runtime?.close();
-` : `import assert from "node:assert/strict";
+`
+      : `import assert from "node:assert/strict";
 import fs from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { runOwnedContainer } from ${JSON.stringify(new URL("../scripts/release/ci-browser-runtime.mjs", import.meta.url).href)};
@@ -153,45 +176,97 @@ if (process.env.BROWSER_CASE.startsWith("inventory-")) {
 try { process.exitCode = await runOwnedContainer(${JSON.stringify(["run", "--rm", "--name", name, "--pull", "never", PLAYWRIGHT_IMAGE])}, ${JSON.stringify(name)}, ${JSON.stringify(PLAYWRIGHT_IMAGE)}, 8); }
 catch (error) { process.stderr.write(error.message + "\\n"); process.exitCode = 1; }
 assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
-`);
-  const child = spawn("bash", ["--noprofile", "--norc", "-c", 'exec "$1" "$2"', "wasalx-browser-test", process.execPath, entry], {
-    env: { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --redirect-warnings=${JSON.stringify(warnings)}`, PATH: `${root}${delimiter}${process.env.PATH}`, BROWSER_CASE: mode, BROWSER_STATE: statePath, BROWSER_ACTIONS: actionsPath },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+`,
+  );
+  const child = spawn(
+    "bash",
+    [
+      "--noprofile",
+      "--norc",
+      "-c",
+      'exec "$1" "$2"',
+      "wasalx-browser-test",
+      process.execPath,
+      entry,
+    ],
+    {
+      env: {
+        ...process.env,
+        NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --redirect-warnings=${JSON.stringify(warnings)}`,
+        PATH: `${root}${delimiter}${process.env.PATH}`,
+        BROWSER_CASE: mode,
+        BROWSER_STATE: statePath,
+        BROWSER_ACTIONS: actionsPath,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   t.after(() => {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    if (child.exitCode === null && child.signalCode === null)
+      child.kill("SIGKILL");
     rmSync(root, { recursive: true, force: true });
   });
   let stdout = "";
   let stderr = "";
   let ready;
-  const started = new Promise(done => { ready = done; });
-  child.stdout.on("data", chunk => {
+  const started = new Promise((done) => {
+    ready = done;
+  });
+  child.stdout.on("data", (chunk) => {
     stdout += chunk;
     if (stdout.includes(zammad ? "CONNECTED\n" : "RUNNING\n")) ready();
   });
-  child.stderr.on("data", chunk => {
+  child.stderr.on("data", (chunk) => {
     stderr += chunk;
-    if ((creating && stderr.includes("CREATING\n"))
-      || (mode === "slow-cpu-inspect" && stderr.includes("CPU_INSPECTING\n"))
-      || (mode === "zammad-startup" && stderr.includes("WAITING FOR ENDPOINT\n"))
-      || (starting && stderr.includes("START IN FLIGHT\n"))) ready();
+    if (
+      (creating && stderr.includes("CREATING\n")) ||
+      (mode === "slow-cpu-inspect" && stderr.includes("CPU_INSPECTING\n")) ||
+      (mode === "zammad-startup" &&
+        stderr.includes("WAITING FOR ENDPOINT\n")) ||
+      (starting && stderr.includes("START IN FLIGHT\n"))
+    )
+      ready();
   });
-  const exited = new Promise((done, reject) => { child.once("error", reject); child.once("close", (code, endedBy) => done({ code, signal: endedBy })); });
+  const exited = new Promise((done, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, endedBy) => done({ code, signal: endedBy }));
+  });
   let duration;
   if (signal) {
-    await Promise.race([started, exited.then(result => assert.fail(`lifecycle exited before ready: ${JSON.stringify(result)} ${stderr}`))]);
+    await Promise.race([
+      started,
+      exited.then((result) =>
+        assert.fail(
+          `lifecycle exited before ready: ${JSON.stringify(result)} ${stderr}`,
+        ),
+      ),
+    ]);
     const start = performance.now();
     assert(child.kill(signal));
     await exited;
     duration = performance.now() - start;
   }
   const result = await exited;
-  try { assert.equal(fixtureStderr(readFileSync(warnings, "utf8")), "", "unknown Node warning from fake Docker"); }
-  catch (error) { if (error.code !== "ENOENT") throw error; }
+  try {
+    assert.equal(
+      fixtureStderr(readFileSync(warnings, "utf8")),
+      "",
+      "unknown Node warning from fake Docker",
+    );
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
   const state = JSON.parse(readFileSync(statePath, "utf8"));
-  const actions = readFileSync(actionsPath, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
-  assert.deepEqual(state.foreign, foreign, "another job's container must remain untouched");
+  const actions = readFileSync(actionsPath, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    state.foreign,
+    foreign,
+    "another job's container must remain untouched",
+  );
   return { ...result, state, actions, stderr, duration, id };
 }
 
