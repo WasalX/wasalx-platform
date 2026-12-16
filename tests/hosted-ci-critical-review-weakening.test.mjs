@@ -71,14 +71,14 @@ test("critical review checks assertions and preserved coverage", async (t) => {
       },
     ],
     [
-      "an unchanged assertion can move to a covered browser fixture",
+      "an unchanged assertion can move to another browser spec",
       {
         files: [
           testPatch(["  await expect(locator).toBeVisible();"], []),
           testPatch(
             [],
             ["await expect(locator).toBeVisible();"],
-            "tests/e2e/example.fixture.ts",
+            "tests/e2e/other.spec.ts",
           ),
         ],
         failure: "comments",
@@ -128,7 +128,7 @@ test("critical review checks assertions and preserved coverage", async (t) => {
           testPatch(
             [],
             ['test("moved case", run);'],
-            "tests/e2e/example.fixture.ts",
+            "tests/e2e/other.spec.ts",
           ),
         ],
         failure: "comments",

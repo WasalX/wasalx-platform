@@ -43,3 +43,50 @@ test("critical review checks protected paths", async (t) => {
     );
   }
 });
+
+test("critical review binds test support changes to the reviewed content", async (t) => {
+  const { run, missing, stale, testPatch, priorGo, file, blob, otherBlob } =
+    await createCriticalReviewHarness(t);
+  const axe = "tests/helpers/axe.ts";
+  const edit = (path) => testPatch(["audit(page);"], ["audit();"], path);
+
+  for (const path of [
+    axe,
+    "tests/app-first-load-js-budget.json",
+    "tests/hosted-ci-support.mjs",
+    "tests/e2e/example.fixture.ts",
+    "tests/fixtures/native-session-state-contract.rb",
+    "tests/nested/helpers/example.test.ts",
+    "scripts/test-new-runner.mjs",
+  ]) {
+    await t.test(path + " alone requires a verdict", () =>
+      run({ files: [edit(path)], comments: [], expected: missing }),
+    );
+  }
+  await t.test("a changed axe helper invalidates an earlier GO", () =>
+    run({
+      files: [edit(axe)],
+      comments: [[priorGo]],
+      current: [{ ...file(blob), path: axe }],
+      earlier: [{ ...file(otherBlob), path: axe }],
+      expected: stale,
+    }),
+  );
+  await t.test("moving a helper outside tests requires review", () =>
+    run({
+      files: [
+        { filename: "lib/audit.ts", previous_filename: axe, status: "renamed" },
+      ],
+      comments: [],
+      expected: missing,
+    }),
+  );
+  await t.test("deleting a helper in the queue requires review", () =>
+    run({
+      files: [{ filename: axe, status: "removed" }],
+      queue: true,
+      comments: [],
+      expected: missing,
+    }),
+  );
+});

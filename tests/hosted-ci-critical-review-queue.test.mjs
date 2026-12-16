@@ -4,6 +4,7 @@ import { createCriticalReviewHarness } from "./hosted-ci-support.mjs";
 test("critical review checks queue verdicts and unchanged guards", async (t) => {
   const {
     run,
+    missing,
     testHunk,
     testPatch,
     pythonChange,
@@ -161,7 +162,6 @@ test("critical review checks queue verdicts and unchanged guards", async (t) => 
     "app/api/dashboard/route.ts",
     "packages/core/src/meta-account-policy.ts",
     "packages/core/src/meta-routing.ts",
-    "tests/app-first-load-js-budget.json",
     "scripts/ci-browser-evidence.py",
     "DESIGN.md",
   ]) {
@@ -173,7 +173,7 @@ test("critical review checks queue verdicts and unchanged guards", async (t) => 
     );
   }
   await t.test(
-    "tests/e2e/journey-captures.mjs non-weakening edit passes without a verdict",
+    "tests/e2e/journey-captures.mjs helper edit requires a verdict",
     () =>
       run({
         files: [
@@ -183,7 +183,8 @@ test("critical review checks queue verdicts and unchanged guards", async (t) => 
             "tests/e2e/journey-captures.mjs",
           ),
         ],
-        failure: "comments",
+        comments: [],
+        expected: missing,
       }),
   );
 });
