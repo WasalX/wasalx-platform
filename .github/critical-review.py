@@ -18,6 +18,9 @@ VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
+    r"|^tests/(?:.*(?:-(?:browser|postgres(?:-check)?|real-schema-check)\.mjs|"
+    r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py|hosted-[\w-]+\.mjs|"
+    r"fixtures/native-session-state-contract\.rb)$"
 )
 PLAYWRIGHT_CONFIG = re.compile(r"playwright(?:\.[\w-]+)?\.config\.[cm]?[jt]s")
 TEST_DECLARATION = re.compile(
@@ -114,9 +117,7 @@ PACKAGE_STRING_DEPENDENCY_FIELDS = frozenset(
         "peerDependencies",
     }
 )
-PACKAGE_DEPENDENCY_FIELDS = PACKAGE_STRING_DEPENDENCY_FIELDS | {
-    "peerDependenciesMeta"
-}
+PACKAGE_DEPENDENCY_FIELDS = PACKAGE_STRING_DEPENDENCY_FIELDS | {"peerDependenciesMeta"}
 QUEUE_ENTRY = """
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
@@ -344,14 +345,20 @@ def patch_lines(file):
 
 def is_test_support(path):
     # Helpers can change what runs without changing any assertion or declaration.
-    return path.startswith("scripts/test-") or (
-        path.startswith("tests/")
-        and (
-            not TEST_FILE.search(path)
-            or any(
-                part in {"helpers", "fixtures", "support"} for part in path.split("/")
-            )
-        )
+    if path.startswith("scripts/test-"):
+        return True
+    if not path.startswith("tests/"):
+        return False
+    if not TEST_FILE.search(path):
+        return True
+    # This Minitest suite exercises the session contract inside the fixture tree.
+    if path == "tests/fixtures/native-session-state-contract.rb":
+        return False
+    return (
+        any(part in {"helpers", "fixtures", "support"} for part in path.split("/"))
+        or path.endswith(("-support.mjs", "-fixture.mjs", "-fixture-postgres.mjs"))
+        # This module only exports a fixture factory for the funding suites.
+        or path == "tests/meta-managed-funding-postgres.mjs"
     )
 
 
@@ -544,9 +551,7 @@ def reconstruct_before_after(repo, file, hunks):
     # The PR patch uses the merge base, which can differ from the event's base commit.
     for start, hunk in hunks:
         new = [
-            line[1:].removesuffix("\r")
-            for line in hunk
-            if line.startswith((" ", "+"))
+            line[1:].removesuffix("\r") for line in hunk if line.startswith((" ", "+"))
         ]
         if start < end or start > len(after) or after[start : start + len(new)] != new:
             return None
@@ -1055,7 +1060,9 @@ def check(event_name, event, repository, ref, candidate, base):
         event_name, event, repository, ref, commit_sha(candidate), commit_sha(base)
     )
     reviewer_ids, patterns = load_policy(repo, base)
-    paths, files, live_base = changed_files(f"{repo}/pulls/{number}", number, head, branch)
+    paths, files, live_base = changed_files(
+        f"{repo}/pulls/{number}", number, head, branch
+    )
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
     }
