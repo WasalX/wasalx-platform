@@ -2341,7 +2341,7 @@ function sampleRunKeys(samples, id) {
   });
 }
 
-async function createCriticalReviewHarness(t) {
+async function createCriticalReviewHarness(t, runStep = runWorkflowScript) {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
   const step = gate.steps.find(
@@ -2554,7 +2554,7 @@ async function createCriticalReviewHarness(t) {
       eventPath,
       JSON.stringify(queue ? { merge_group: group } : { pull_request: pr }),
     );
-    const result = runWorkflowScript(
+    const result = await runStep(
       step.run,
       {
         PATH: directory + ":" + process.env.PATH,
