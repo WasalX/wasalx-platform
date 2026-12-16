@@ -363,21 +363,95 @@ def is_test_support(path):
     )
 
 
+FIXTURE_RESERVED = frozenset(
+    "test it t testInfo skip skipIf skipUnless todo fixme fail only describe step use "
+    "setTimeout slow beforeEach afterEach beforeAll afterAll info extend expect "
+    "serial parallel configure".split()
+)
+
+
 def browser_cases(source):
-    # Ignore hook setup, RegExp.test(), comments and strings. Playwright also
-    # registers cases through local test.extend() bindings.
+    # Keep offsets and line breaks so property access across comments or newlines
+    # is visible even when the dot is outside the patch.
     code = js_code(source)
     if code is None:
-        return set()
-    names = {"test"}
-    for match in re.finditer(r"(?m)^[ \t]*const\s+(\w+)\s*=\s*test\.extend\b", source):
-        if code[match.start(1)]:
-            names.add(match[1])
-    return {
-        match[1]
-        for match in re.finditer(r"(?m)^[ \t]*(\w+)\s*\(", source)
-        if match[1] in names and code[match.start(1)]
+        return None
+    masked = "".join(
+        char if plain or char == "\n" else " " for char, plain in zip(source, code)
+    )
+    aliases = {
+        match[1].strip()
+        for match in re.finditer(
+            r"\bconst\s+([^=;]+?)\s*=\s*test\s*\.\s*extend\b", masked
+        )
     }
+    if aliases & FIXTURE_RESERVED or any(
+        not re.fullmatch(r"[A-Za-z_]\w*", name, re.ASCII)
+        or ASSERTION.match(name + "(")
+        for name in aliases
+    ):
+        return None
+    members = {match.end() for match in re.finditer(r"[.#]\s*", masked)}
+    # A method declaration can also start a line with the binding and '('.
+    members.update(
+        match.start(1)
+        for match in re.finditer(r"\b(\w+)\s*\([^(){};]*\)\s*\{", masked)
+    )
+    cases = {
+        match[1]
+        for match in re.finditer(r"(?m)^[ \t]*(\w+)\s*\(", masked)
+        if (match[1] == "test" or match[1] in aliases)
+        and match.start(1) not in members
+    }
+    if not cases:
+        return None
+    if aliases:
+        binding = re.compile(
+            r"(?<![\w$])(?:"
+            + "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
+            + r")(?=\s*[.(\[])"
+        )
+        parts = []
+        start = 0
+        for match in binding.finditer(masked):
+            if match.start() in members:
+                continue
+            parts.extend((source[start : match.start()], "test"))
+            start = match.end()
+        source = "".join([*parts, source[start:]])
+    return (cases, aliases), source.split("\n")
+
+
+def fixture_patch(sources, hunks, status):
+    after = browser_cases(sources[1])
+    before = browser_cases(sources[0]) if status != "added" else after
+    # Adding a first case to an existing helper still changes support.
+    if not after or not before or before[0] != after[0]:
+        return None
+    old_lines, new_lines = before[1], after[1]
+    added, removed, normalized = [], [], []
+    shift = 0
+    for start, hunk in hunks:
+        old, new = start + shift, start
+        lines = []
+        for line in hunk:
+            if line.startswith("-"):
+                removed.append(old_lines[old])
+                line = "-" + old_lines[old]
+                old += 1
+            elif line.startswith("+"):
+                added.append(new_lines[new])
+                line = "+" + new_lines[new]
+                new += 1
+            elif line.startswith(" "):
+                if old_lines[old] != new_lines[new]:
+                    return None
+                line = " " + new_lines[new]
+                old, new = old + 1, new + 1
+            lines.append(line)
+        normalized.append((start, lines))
+        shift = old - new
+    return added, removed, normalized
 
 
 def test_review_paths(files, repo):
@@ -408,30 +482,18 @@ def test_review_paths(files, repo):
             paths.add(path)
             continue
         added, removed, hunks = patch
+        # Alias normalization is for registrations and modifiers only. Keep
+        # assertion arguments byte-for-byte distinct from their normalized form.
+        assertion_additions, assertion_removals = added, removed
         if fixture:
             sources = (
                 reconstruct_before_after(repo, file, hunks) if file.get("sha") else None
             )
-            if not sources:
+            patch = fixture_patch(sources, hunks, status) if sources else None
+            if patch is None:
                 paths.add(path)
                 continue
-            before, after = sources
-            cases = browser_cases(after)
-            # Adding a first case to an existing helper still changes support.
-            if not cases or (status != "added" and browser_cases(before) != cases):
-                paths.add(path)
-                continue
-            aliases = cases - {"test"}
-            if aliases:
-                binding = re.compile(
-                    r"\b(?:" + "|".join(sorted(aliases)) + r")(?=\s*[.(])"
-                )
-                hunks = [
-                    (start, [binding.sub("test", line) for line in hunk])
-                    for start, hunk in hunks
-                ]
-                removed = [binding.sub("test", line) for line in removed]
-                added = [binding.sub("test", line) for line in added]
+            added, removed, hunks = patch
         old_tests = declarations(removed)
         if any(
             weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)
@@ -443,8 +505,8 @@ def test_review_paths(files, repo):
             paths.add(path)
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
-        removed_checks[path] = old_tests + assertions(removed)
-        new_checks.update(declarations(added) + assertions(added))
+        removed_checks[path] = old_tests + assertions(assertion_removals)
+        new_checks.update(declarations(added) + assertions(assertion_additions))
 
     for path, removed in removed_checks.items():
         if removed - new_checks:

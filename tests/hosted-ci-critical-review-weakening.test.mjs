@@ -210,3 +210,124 @@ test("critical review checks assertions and preserved coverage", async (t) => {
   ];
   for (const [name, input] of cases) await t.test(name, () => run(input));
 });
+
+test("fixture aliases cannot hide weakening or replace deleted cases", async (t) => {
+  const { run, missing, sourceChange } = await createCriticalReviewHarness(t);
+  const fixture = (name, ...lead) => ({
+    filename: "tests/e2e/example.fixture.ts",
+    lead: [`const ${name} = test.extend({});`, 'test("base", run);', ...lead],
+  });
+  const review = (before, after, context) =>
+    run({
+      ...sourceChange(before, after, context),
+      comments: [],
+      expected: missing,
+    });
+  for (const name of [
+    "skip",
+    "fixme",
+    "fail",
+    "only",
+    "describe",
+    "step",
+    "use",
+    "setTimeout",
+    "slow",
+    "beforeEach",
+    "afterEach",
+    "beforeAll",
+    "afterAll",
+    "info",
+    "extend",
+    "expect",
+    "todo",
+    "assert",
+    "refute",
+    "unsafe.name",
+  ]) {
+    await t.test("rejects binding " + name, () =>
+      review(
+        [],
+        [`test.${name}(run);`],
+        fixture(name, `${name}("existing", run);`),
+      ),
+    );
+  }
+  await t.test("rejects describe collision on nested skip", () =>
+    review([], ['test.describe.skip("suite", run);'], fixture("describe")),
+  );
+  const context = fixture("customTest", 'customTest("existing", run);');
+  for (const prefix of [
+    "helper.",
+    "helper?.",
+    "helper . ",
+    "helper ?. ",
+    "helper./* member */ ",
+    "other$",
+  ]) {
+    await t.test("preserves " + prefix + "customTest", () =>
+      review(
+        ['customTest("removed", run);'],
+        [prefix + 'customTest("removed", run);'],
+        context,
+      ),
+    );
+  }
+  await t.test("preserves member calls split across lines", () =>
+    review(
+      ['customTest("removed", run);'],
+      ["helper.", '  customTest("removed", run);'],
+      context,
+    ),
+  );
+  await t.test("preserves assertion arguments", () =>
+    review(
+      ["expect(helper.customTest()).toBe(true);"],
+      ["expect(helper.test()).toBe(true);"],
+      context,
+    ),
+  );
+  await t.test("preserves object keys", () =>
+    review(
+      ["expect({customTest: true}).toBeTruthy();"],
+      ["expect({test: true}).toBeTruthy();"],
+      context,
+    ),
+  );
+  await t.test("preserves method names in assertions", () =>
+    review(
+      ["expect({ customTest() {} }).toBeTruthy();"],
+      ["expect({ test() {} }).toBeTruthy();"],
+      context,
+    ),
+  );
+  await t.test("preserves alias text in assertion strings", () =>
+    review(
+      ['expect("customTest()").toBe(value);'],
+      ['expect("test()").toBe(value);'],
+      context,
+    ),
+  );
+  const workspace = fixture("workspaceTest", 'workspaceTest("existing", run);');
+  await t.test("allows another case with an assertion", () =>
+    run({
+      ...sourceChange(
+        [],
+        ['workspaceTest("new", () => expect(value).toBe(true));'],
+        workspace,
+      ),
+      failure: "comments",
+    }),
+  );
+  for (const call of [
+    "workspaceTest.skip()",
+    "workspaceTest.describe.skip('suite', run)",
+    "return workspaceTest.only('focus', run)",
+    "workspaceTest['skip']()",
+  ]) {
+    await t.test(call, () => review([], [call + ";"], workspace));
+  }
+  await t.test("recognizes an alias used only for a modifier", () =>
+    review([], ["workspaceTest.skip();"], fixture("workspaceTest")),
+  );
+});
