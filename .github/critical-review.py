@@ -3,10 +3,12 @@
 import ast
 import base64
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
@@ -635,6 +637,15 @@ class TestStatements:
                 dot != "."
                 or not (method in READS or final_action)
                 or not self.arguments(args)
+                or (method in {"first", "last"} and args[1])
+                or (
+                    method == "nth"
+                    and (
+                        len(args[1]) != 1
+                        or not isinstance(args[1][0], str)
+                        or not re.fullmatch(r"0|[1-9][0-9]*", args[1][0])
+                    )
+                )
             ):
                 return False
         return True
@@ -739,8 +750,9 @@ class TestStatements:
             self.declared.add(name)
             if (
                 tokens[0] == "const"
-                and len(value) == 4
+                and len(value) >= 4
                 and value[2] in LOCATORS
+                and all(method in {"first", "last", "nth"} for method in value[5::3])
                 and self.page_call(value)
             ):
                 locators.add(name)
@@ -925,19 +937,24 @@ TEST_HELPER = re.compile(
 )
 
 
-def test_helper_changes(files, repo):
+LOADER_REFERENCE = re.compile(
+    r"\bimport\s*\.\s*meta\s*\.\s*resolve\b|\bcreateRequire\b|(?<!--)\brequire\b(?!\s*\()"
+)
+
+
+def without_comments(source):
+    return EXPRESSION_TOKEN.sub(
+        lambda m: " " if m[0].startswith(("//", "/*")) else m[0], source
+    )
+
+
+def test_helper_changes(files, repo, already_critical):
     # A helper's import can be far outside the patch. Check both sides so
     # removing an import or splitting an extension over several lines is safe.
     helpers, barrels = set(), set()
     for file in files:
         path = file["filename"]
-        if (
-            not SCRIPT.search(path)
-            or TEST_FILE.search(path)
-            or BROWSER_FIXTURE.fullmatch(path)
-            or PLAYWRIGHT_CONFIG.fullmatch(path)
-            or is_test_support(path)
-        ):
+        if path in already_critical or not SCRIPT.search(path) or test_path(path):
             continue
         patch = normalize_lines(file.get("patch") or "")
         if file["status"] == "removed":
@@ -962,10 +979,14 @@ def test_helper_changes(files, repo):
         else:
             continue
         for source in sources:
-            text = EXPRESSION_TOKEN.sub(
-                lambda m: " " if m[0].startswith(("//", "/*")) else m[0], source
-            )
-            if RUNNER_TEXT.search(source) or TEST_HELPER.search(text):
+            text = without_comments(source)
+            # A bare loader is executable code, unlike UI copy or the --require CLI flag.
+            code = EXPRESSION_TOKEN.sub(lambda m: " " if quoted(m[0]) else m[0], text)
+            if (
+                RUNNER_TEXT.search(source)
+                or TEST_HELPER.search(text)
+                or LOADER_REFERENCE.search(code)
+            ):
                 helpers.add(path)
             if re.search(r"\bexport\s*\*\s*from\b", text):
                 barrels.add(path)
@@ -981,8 +1002,118 @@ def test_path(path):
     )
 
 
-def test_review_paths(files, repo):
-    paths = test_helper_changes(files, repo)
+MODULE_EXTENSIONS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
+ESM_SOURCES = {
+    ".js": (".ts", ".tsx"),
+    ".jsx": (".tsx",),
+    ".mjs": (".mts",),
+    ".cjs": (".cts",),
+}
+MODULE_REFERENCE = re.compile(
+    r"""\b(?:(?:from|import)\s*|(?:import|require)\s*\(\s*)(['"`])([^'"\x60\n]+)\1"""
+)
+
+
+def browser_root(path):
+    return SCRIPT.search(path) and (
+        path.startswith("tests/e2e/")
+        or ".spec." in posixpath.basename(path)
+        or BROWSER_FIXTURE.fullmatch(path)
+        or PLAYWRIGHT_CONFIG.fullmatch(path)
+    )
+
+
+def module_paths(source, name, options):
+    if name.startswith(("./", "../")):
+        yield posixpath.join(posixpath.dirname(source), name)
+        return
+    if name.startswith("@/"):
+        yield name[2:]
+    if name.startswith("@wasalx/"):
+        package, _, subpath = name[8:].partition("/")
+        yield f"packages/{package}/src/{subpath or 'index'}"
+    for pattern, targets in options.get("paths", {}).items():
+        prefix, star, suffix = pattern.partition("*")
+        if name == pattern or (
+            star and name.startswith(prefix) and name.endswith(suffix)
+        ):
+            middle = name[len(prefix) : len(name) - len(suffix)]
+            for target in targets:
+                yield posixpath.join(
+                    options.get("baseUrl", ""), target.replace("*", middle)
+                )
+
+
+def dependencies(path, source, scripts, options):
+    for match in MODULE_REFERENCE.finditer(without_comments(source)):
+        for raw in module_paths(path, match[2], options):
+            path_base = posixpath.normpath(raw)
+            if path_base in scripts:
+                yield path_base
+            stem, ext = posixpath.splitext(path_base)
+            if ext in ESM_SOURCES:
+                for suffix in ESM_SOURCES[ext]:
+                    if stem + suffix in scripts:
+                        yield stem + suffix
+            else:
+                for base in (path_base, posixpath.join(path_base, "index")):
+                    for suffix in MODULE_EXTENSIONS:
+                        if base + suffix in scripts:
+                            yield base + suffix
+
+
+def browser_dependencies(repo, commits, candidates):
+    # A removed edge is as significant as a new one. Resolve each snapshot
+    # separately, sharing only immutable blob contents between revisions.
+    cache = {}
+    found = set()
+
+    def read(sha):
+        text = blob_text(repo, sha)
+        if text is None:
+            raise ValueError(f"Unreadable browser dependency {sha}")
+        return normalize_lines(text)
+
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        for commit in commits:
+            if found == candidates:
+                break
+            scripts = {
+                item["path"]: commit_sha(item["sha"])
+                for item in commit_tree(repo, commit)
+                if item["type"] == "blob"
+                and (SCRIPT.search(item["path"]) or item["path"] == "tsconfig.json")
+            }
+            frontier = {path for path in scripts if browser_root(path)}
+            seen = set()
+            options = {}
+            config = scripts.pop("tsconfig.json", None)
+            if config and frontier:
+                if config not in cache:
+                    cache[config] = read(config)
+                options = json.loads(without_comments(cache[config])).get(
+                    "compilerOptions", {}
+                )
+            while frontier:
+                found.update(frontier & candidates)
+                if found == candidates:
+                    return found
+                missing = sorted({scripts[path] for path in frontier} - cache.keys())
+                cache.update(zip(missing, pool.map(read, missing), strict=True))
+                seen.update(frontier)
+                frontier = {
+                    dep
+                    for path in frontier
+                    for dep in dependencies(
+                        path, cache[scripts[path]], scripts, options
+                    )
+                    if dep not in seen
+                }
+    return found
+
+
+def test_review_paths(files, repo, base=None, head=None, already_critical=()):
+    paths = test_helper_changes(files, repo, already_critical)
     for file in files:
         path, status = file["filename"], file["status"]
         old = file.get("previous_filename", path)
@@ -1014,6 +1145,19 @@ def test_review_paths(files, repo):
             paths.add(path)
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
+    if base is not None or head is not None:
+        candidates = {
+            path
+            for file in files
+            for path in (file["filename"], file.get("previous_filename"))
+            if path
+            and SCRIPT.search(path)
+            and not test_path(path)
+            and path not in paths
+            and path not in already_critical
+        }
+        if candidates:
+            paths.update(browser_dependencies(repo, (base, head), candidates))
     return paths
 
 
@@ -1599,7 +1743,8 @@ def reviewed_commit(repo, number, reviewer_ids):
     raise ValueError(f"PR #{number} needs a VERDICT: GO from a configured reviewer")
 
 
-def critical_entries(repo, commit, paths):
+def commit_tree(repo, commit):
+    commit_sha(commit)
     revision = github(f"{repo}/git/commits/{commit}")
     if revision["sha"] != commit:
         raise ValueError(f"Could not identify commit {commit}")
@@ -1607,9 +1752,13 @@ def critical_entries(repo, commit, paths):
     response = github(f"{repo}/git/trees/{tree}?recursive=1")
     if response["sha"] != tree or response["truncated"] is not False:
         raise ValueError(f"Could not read the complete tree at {commit}")
+    return response["tree"]
+
+
+def critical_entries(repo, commit, paths):
     return {
         item["path"]: (item["mode"], commit_sha(item["sha"]))
-        for item in response["tree"]
+        for item in commit_tree(repo, commit)
         if item["type"] != "tree" and item["path"] in paths
     }
 
@@ -1626,7 +1775,9 @@ def check(event_name, event, repository, ref, candidate, base):
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
     }
-    test_paths = test_review_paths(files, repo)
+    test_paths = test_review_paths(
+        files, repo, base=live_base, head=head, already_critical=critical
+    )
     if test_paths:
         print(
             "Test changes requiring independent review:",

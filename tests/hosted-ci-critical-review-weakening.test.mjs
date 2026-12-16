@@ -338,9 +338,12 @@ test("fixture aliases cannot hide weakening or replace deleted cases", async (t)
 });
 
 test("browser review checks changed code independently of alias parsing", async (t) => {
-  const { run, sourceChange } = await createCriticalReviewHarness(t);
+  const { run, sourceChange, origin, base, reviewedTree, queuedCommit } =
+    await createCriticalReviewHarness(t);
   const files = [];
-  const override = {};
+  const override = {
+    [origin + "/git/commits/" + base]: queuedCommit(base, reviewedTree),
+  };
   const required = [];
   const alias = "const authTest = test.extend({});";
   const existing = 'authTest("existing", run);';
@@ -652,6 +655,11 @@ test("browser review checks changed code independently of alias parsing", async 
     evaluate:
       "const btn = page.locator('button'); await btn.evaluate(handler);",
     arbitrary: "const btn = 'button'; await btn.click();",
+    badIndex: "const btn = page.locator('tr').nth(i); await btn.click();",
+    badAction:
+      "const btn = page.locator('tr').first(); await btn.evaluate(handler);",
+    dispatch:
+      "const btn = page.locator('tr').last(); await btn.dispatchEvent('click');",
     mutable: "let btn = page.locator('button'); await btn.click();",
     actionArgs:
       "const btn = page.locator('button'); await btn.fill(getValue());",
@@ -665,6 +673,9 @@ test("browser review checks changed code independently of alias parsing", async 
     script("unsafe/" + name + ".spec.ts", code);
   for (const [name, code] of Object.entries({
     locator: "const btn = page.getByRole('button'); await btn.click();",
+    firstRow: "const row = page.locator('tr').first(); await row.click();",
+    lastRow: "const row = page.locator('tr').last(); await row.click();",
+    nthRow: "const row = page.locator('tr').nth(0); await row.click();",
     hover: "const row = page.locator('tr'); await row.hover({timeout: 300});",
     asi: "const label = 'Home'\nexpect(label).toBe('Home')",
     nestedAsi:
@@ -672,6 +683,9 @@ test("browser review checks changed code independently of alias parsing", async 
   }))
     script("accepted/" + name + ".spec.ts", code, false);
   for (const [name, code] of Object.entries({
+    resolveModule: "import.meta.resolve('@play' + 'wright/test');",
+    createLoader: "import { createRequire } from 'node:module';",
+    indirectLoader: "const r = require; r(name);",
     backtickRequire: "require(`@playwright/test`);",
     backtickImport: "import(`@playwright/test`);",
     runnerText: "const runner = 'node:test';",
@@ -694,7 +708,7 @@ test("browser review checks changed code independently of alias parsing", async 
   });
   script(
     "src/static.ts",
-    "const path = require('node:path'); import(`./plain`);",
+    "const path = require('node:path'); import(`./plain`); const msg = 'We require a login'; const flags = /--require/;",
     false,
   );
 

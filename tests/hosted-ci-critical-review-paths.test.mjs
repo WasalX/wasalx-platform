@@ -209,3 +209,130 @@ test("browser fixtures require real Playwright cases for weakening checks", asyn
     }),
   );
 });
+
+test("browser imports determine which application helpers need review", async (t) => {
+  const {
+    run,
+    missing,
+    base,
+    origin,
+    reviewedTree,
+    queuedCommit,
+    gitBlob,
+    blobEndpoint,
+    file,
+    tree,
+    apiError,
+  } = await createCriticalReviewHarness(t);
+  const helper = "lib/tool.ts";
+  const root = "tests/e2e/browser.ts";
+  const baseCommit = origin + "/git/commits/" + base;
+  const baseTree = origin + "/git/trees/" + reviewedTree + "?recursive=1";
+  const cases = [
+    [
+      "base-only side effect",
+      { [root]: "import '../../lib/tool'" },
+      { baseOnly: true },
+    ],
+    [
+      "head-only spec",
+      { "client.spec.tsx": "import {\n run\n} from './lib/tool.js'" },
+    ],
+    ["fixture", { "login.fixture.ts": "require(`@/lib/tool`)" }],
+    ["config", { "playwright.dev.config.ts": "import('./lib/tool')" }],
+    [
+      "cyclic barrels",
+      {
+        [root]: "import '@/src'",
+        "src/index.ts": "export * from './next'",
+        "src/next.ts":
+          "export * from './index'; export type { X } from '../lib/tool'",
+      },
+    ],
+    [
+      "workspace",
+      {
+        [root]: "import '@wasalx/core'",
+        "packages/core/src/index.ts": "export * from '@/lib/tool'",
+      },
+    ],
+    [
+      "configured paths",
+      {
+        "tsconfig.json": JSON.stringify({
+          compilerOptions: { paths: { "~/*": ["lib/*"] } },
+        }),
+        [root]: "import '~/tool'",
+      },
+    ],
+    [
+      "module suffixes",
+      {
+        [root]: "import './a.mjs'",
+        "tests/e2e/a.mts": "export * from '@/lib/b.cjs'",
+        "lib/b.cts": "require('./tool')",
+      },
+    ],
+    ["unit only", { "unit.test.ts": "import './lib/tool'" }, { clean: true }],
+    [
+      "unrelated UI",
+      { [root]: "// import '@/lib/tool'\nimport './unused'" },
+      { clean: true },
+    ],
+    [
+      "removed dependency",
+      { [root]: "import '@/lib/tool'" },
+      { baseOnly: true, status: "removed" },
+    ],
+    [
+      "renamed dependency",
+      { [root]: "import '@/lib/tool'" },
+      { baseOnly: true, status: "renamed" },
+    ],
+    ["truncated tree", {}, { truncated: true }],
+    ["invalid root blob", { [root]: "import '@/lib/tool'" }, { invalid: true }],
+  ];
+  for (const [
+    name,
+    sources,
+    { baseOnly, status = "modified", clean, truncated, invalid } = {},
+  ] of cases) {
+    await t.test(name, async () => {
+      const override = { [baseCommit]: queuedCommit(base, reviewedTree) };
+      const entries = Object.entries({
+        ...sources,
+        [helper]: "export const n = 1;",
+      }).map(([path, code]) => {
+        const blob = gitBlob(code);
+        override[blobEndpoint(blob.sha)] =
+          invalid && path === root ? { ...blob, content: "!" } : blob;
+        return { ...file(blob.sha), path };
+      });
+      if (truncated)
+        override[baseTree] = { ...tree(reviewedTree, []), truncated: true };
+      const rename =
+        status === "renamed"
+          ? { previous_filename: helper, filename: "lib/moved.ts" }
+          : {};
+      await run({
+        files: [{ filename: helper, status, ...rename }],
+        override,
+        current: baseOnly ? [] : entries,
+        earlier: baseOnly ? entries : [],
+        comments: [],
+        expected: invalid || truncated ? apiError : clean ? undefined : missing,
+      });
+    });
+  }
+  await t.test("no graph reads for tests, docs, CSS or protected paths", () =>
+    run({
+      files: [
+        "README.md",
+        "app/a.css",
+        "tests/support.ts",
+        "packages/core/src/security.ts",
+      ].map((filename) => ({ filename, status: "modified" })),
+      override: { [baseCommit]: null },
+    }),
+  );
+});
