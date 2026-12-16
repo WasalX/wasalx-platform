@@ -143,6 +143,7 @@ jobs:
       - name: Prepare pinned workflow lint tools
         env:
           DOWNLOAD_BUDGET: 30s
+          CLEAN_CORRUPT_RESTORE: "1"
         run: |
           prepare_workflow_tools() {
             local tools="$RUNNER_TEMP/workflow-tools"

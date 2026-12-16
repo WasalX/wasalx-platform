@@ -452,7 +452,7 @@ test("base-bound plan verifier passes controls and blocks each negative-proof fi
       }),
       "fail",
       new RegExp(
-        `zammad-compatibility: missing leg ${leg.replace(/[()]/gu, "\\$&")}`,
+        `zammad-compatibility: missing leg ${leg.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}`,
         "u",
       ),
     ]),

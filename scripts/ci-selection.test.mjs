@@ -156,6 +156,8 @@ concurrentTest(
     });
     for (const file of [
       ".github/settings.yml",
+      ".github/actions/ci-pnpm/cache.py",
+      ".github/ci-evidence/routes.json",
       ".github/actions/ci-pnpm/bootstrap.sh",
       "package.json",
       "pnpm-lock.yaml",

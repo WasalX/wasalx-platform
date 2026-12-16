@@ -12,6 +12,8 @@
     ".github/actions/ci-pnpm/action.yml",
     ".github/actions/ci-pnpm/bootstrap.sh",
     ".github/workflows/ci.yml",
+    ".github/actions/ci-pnpm/cache.py",
+    "scripts/hosted-ci-timings.json",
     "scripts/hosted-ci.mjs"
   ],
   "confirmation": {
@@ -27,7 +29,7 @@
     {
       "scope": "unit",
       "id": "baseline-comparison",
-      "reason": "Awaiting successful first-attempt main wall-time history after native collection began.",
+      "reason": "Awaiting successful first-attempt main wall-time history and a reviewed fixed drift reference with unchanged controls.",
       "owner": "WasalX Delivery",
       "due": "2026-12-21",
       "tracking": "https://github.com/WasalX/wasalx-platform/issues/511"

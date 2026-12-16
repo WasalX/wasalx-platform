@@ -18,6 +18,7 @@ import {
   collectionFiles,
   inventory,
   shardFiles,
+  checkShardBalance,
   unitTestTimeout,
   unitTestTimeoutMs,
   validateTimings,
@@ -397,6 +398,7 @@ const invalidSetupTimings = [
 test("timing profiles validate every required field and duration row", () => {
   const profile = {
     source: "Fixture",
+    maxSkew: 1.5,
     defaultMs: 10,
     firstShardSetupMs: 0,
     filesMs: { "tests/fixture.test.mjs": 20 },
@@ -470,7 +472,7 @@ test("hosted CI rejects a malformed timing profile on import", () => {
     import { syncBuiltinESMExports } from "node:module";
     const readFileSync = fs.readFileSync;
     fs.readFileSync = (file, ...args) => String(file) === process.argv[1]
-      ? '{"source":"Fixture","defaultMs":10,"firstShardSetupMs":-1,"filesMs":{}}'
+      ? '{"source":"Fixture","maxSkew":1.5,"defaultMs":10,"firstShardSetupMs":-1,"filesMs":{}}'
       : readFileSync(file, ...args);
     syncBuiltinESMExports();
     await import(process.argv[2]);
@@ -906,4 +908,9 @@ test("unit tests run under a measured, bounded per-test hang timeout", async () 
     unitTestTimeout({ defaultMs: 100, filesMs: { "tests/a.test.mjs": 1001 } }),
     3000,
   );
+});
+
+test("short shards include the exact 1.5 boundary", () => {
+  checkShardBalance([1500n, 500n]);
+  assert.throws(() => checkShardBalance([1501n, 499n]), /shard skew/u);
 });
