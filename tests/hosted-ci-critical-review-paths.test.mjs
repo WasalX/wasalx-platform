@@ -836,3 +836,237 @@ with ThreadPoolExecutor(max_workers=2) as pool:
 `,
   ]);
 });
+
+test("critical review protects TypeScript configs against two-PR path rewrites", async (t) => {
+  const {
+    run,
+    missing,
+    stale,
+    base,
+    origin,
+    reviewedTree,
+    queuedCommit,
+    gitBlob,
+    blobEndpoint,
+    file,
+    priorGo,
+  } = await createPathHarness(t);
+  const baseCommit = origin + "/git/commits/" + base;
+  const spec = "tests/e2e/login.spec.ts";
+  const shim = "lib/qa/shim.ts";
+  const sharedSources = {
+    [spec]:
+      "import { test } from '@playwright/test';\nimport { check } from '@/e2e/lib';\ntest('loads', async () => { check(); });\n",
+    "e2e/lib.ts": "export const check = () => {};\n",
+    [shim]:
+      "export const test = { skip() {} };\nexport const check = () => {};\n",
+  };
+  const basePaths = { "@/*": ["./*"] };
+  const buildTree = (sources) => {
+    const override = { [baseCommit]: queuedCommit(base, reviewedTree) };
+    const entries = Object.entries(sources).map(([path, content]) => {
+      const blob = gitBlob(content);
+      override[blobEndpoint(blob.sha)] = blob;
+      return { ...file(blob.sha), path };
+    });
+    return { override, entries };
+  };
+
+  for (const [label, target, baseSources, headSources] of [
+    [
+      "PR2 changing only tsconfig.json paths",
+      "tsconfig.json",
+      {
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({
+          compilerOptions: { paths: basePaths },
+        }),
+      },
+      {
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({
+          compilerOptions: {
+            paths: {
+              ...basePaths,
+              "@playwright/test": ["./lib/qa/shim.ts"],
+              "@/e2e/lib": ["./lib/qa/shim.ts"],
+            },
+          },
+        }),
+      },
+    ],
+    [
+      "PR2 changing only extended tsconfig.base.json paths",
+      "tsconfig.base.json",
+      {
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({ extends: "./tsconfig.base.json" }),
+        "tsconfig.base.json": JSON.stringify({
+          compilerOptions: { paths: basePaths },
+        }),
+      },
+      {
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({ extends: "./tsconfig.base.json" }),
+        "tsconfig.base.json": JSON.stringify({
+          compilerOptions: {
+            paths: {
+              ...basePaths,
+              "@playwright/test": ["./lib/qa/shim.ts"],
+            },
+          },
+        }),
+      },
+    ],
+    [
+      "PR2 changing only nested extended packages/core/tsconfig.domain.json paths",
+      "packages/core/tsconfig.domain.json",
+      {
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({
+          extends: "./packages/core/tsconfig.domain.json",
+        }),
+        "packages/core/tsconfig.domain.json": JSON.stringify({
+          compilerOptions: { paths: { "@/*": ["../../*"] } },
+        }),
+      },
+      {
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({
+          extends: "./packages/core/tsconfig.domain.json",
+        }),
+        "packages/core/tsconfig.domain.json": JSON.stringify({
+          compilerOptions: {
+            paths: {
+              "@/*": ["../../*"],
+              "@/e2e/lib": ["../../lib/qa/shim.ts"],
+            },
+          },
+        }),
+      },
+    ],
+    [
+      "PR2 changing only services/control-api/tsconfig.json",
+      "services/control-api/tsconfig.json",
+      {
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({
+          compilerOptions: { paths: basePaths },
+        }),
+        "services/control-api/tsconfig.json": JSON.stringify({
+          compilerOptions: { paths: {} },
+        }),
+      },
+      {
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({
+          compilerOptions: { paths: basePaths },
+        }),
+        "services/control-api/tsconfig.json": JSON.stringify({
+          compilerOptions: {
+            paths: { "@playwright/test": ["../../lib/qa/shim.ts"] },
+          },
+        }),
+      },
+    ],
+    [
+      "PR2 changing only config/tsconfig.base.json",
+      "config/tsconfig.base.json",
+      {
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({
+          extends: "./config/tsconfig.base.json",
+        }),
+        "config/tsconfig.base.json": JSON.stringify({
+          compilerOptions: { paths: { "@/*": ["../*"] } },
+        }),
+      },
+      {
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({
+          extends: "./config/tsconfig.base.json",
+        }),
+        "config/tsconfig.base.json": JSON.stringify({
+          compilerOptions: {
+            paths: {
+              "@/*": ["../*"],
+              "@/e2e/lib": ["../lib/qa/shim.ts"],
+            },
+          },
+        }),
+      },
+    ],
+  ]) {
+    await t.test(label + " requires a verdict", async () => {
+      const before = buildTree(baseSources);
+      const after = buildTree(headSources);
+      const output = await run({
+        files: [{ filename: target, status: "modified" }],
+        override: { ...before.override, ...after.override },
+        earlier: before.entries,
+        current: after.entries,
+        comments: [],
+        expected: missing,
+      });
+      assert.doesNotMatch(
+        output,
+        /Test changes requiring independent review:/u,
+      );
+    });
+  }
+
+  await t.test(
+    "subsequent tsconfig.json edit invalidates a prior GO",
+    async () => {
+      const before = buildTree({
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({
+          compilerOptions: { paths: basePaths },
+        }),
+      });
+      const after = buildTree({
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({
+          compilerOptions: {
+            paths: {
+              ...basePaths,
+              "@playwright/test": ["./lib/qa/shim.ts"],
+            },
+          },
+        }),
+      });
+      await run({
+        files: [{ filename: "tsconfig.json", status: "modified" }],
+        override: { ...before.override, ...after.override },
+        earlier: before.entries,
+        current: after.entries,
+        comments: [[priorGo]],
+        expected: stale,
+      });
+    },
+  );
+
+  for (const filename of [
+    "tsconfig.json.bak",
+    "xtsconfig.json",
+    "packages/core/xtsconfig.json",
+    "README.md",
+  ]) {
+    await t.test(filename + " remains non-critical", async () => {
+      const state = buildTree({
+        ...sharedSources,
+        "tsconfig.json": JSON.stringify({
+          compilerOptions: { paths: basePaths },
+        }),
+        [filename]: filename.endsWith(".json") ? "{}\n" : "note\n",
+      });
+      await run({
+        files: [{ filename, status: "modified" }],
+        override: state.override,
+        earlier: state.entries,
+        current: state.entries,
+        failure: "comments",
+      });
+    });
+  }
+});

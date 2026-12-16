@@ -5,6 +5,7 @@ import { manifestFixture } from "./hosted-ci-critical-review-manifest-fixture.mj
 test("critical review checks package.json admission and first installation", async (t) => {
   const {
     run,
+    missing,
     baseSnapshot,
     stale,
     installed,
@@ -166,9 +167,9 @@ test("critical review checks package.json admission and first installation", asy
     }),
   );
   await t.test(
-    "tsconfig.package.json is not treated as a package.json manifest",
-    () =>
-      run({
+    "tsconfig.package.json and suffixed package.json files are not treated as package.json manifests",
+    async () => {
+      const output = await run({
         override: baseSnapshot,
         files: [
           {
@@ -176,8 +177,24 @@ test("critical review checks package.json admission and first installation", asy
             status: "modified",
           },
         ],
+        comments: [],
+        expected: missing,
+      });
+      assert.doesNotMatch(
+        output,
+        /Package manifest changes requiring independent review:/u,
+      );
+      await run({
+        override: baseSnapshot,
+        files: [
+          {
+            filename: "packages/core/custom.package.json",
+            status: "modified",
+          },
+        ],
         failure: "comments",
-      }),
+      });
+    },
   );
 
   await t.test(

@@ -1,7 +1,5 @@
 {
-  "reviewerAccountIds": [
-    357558349
-  ],
+  "reviewerAccountIds": [357558349],
   "classes": {
     "production": [
       "Dockerfile.*",
@@ -139,6 +137,7 @@
       "services/workspace-provider/src/kubernetes.ts"
     ],
     "repo-settings-branch-protection-and-release-gates": [
+      "**/tsconfig*.json",
       ".gitattributes",
       ".github/**",
       ".gitignore",
@@ -171,7 +170,8 @@
       "scripts/verify-braces-patch.mjs",
       "security/**",
       "stylelint.config.*",
-      "tests/source-endpoint-allowlist.json"
+      "tests/source-endpoint-allowlist.json",
+      "tsconfig*.json"
     ]
   }
 }
