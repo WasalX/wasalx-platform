@@ -8,6 +8,7 @@ for the critical-path review, which every plan path requires. Only the PR that
 installs the verifier on BOOTSTRAP_BASE runs the candidate copy.
 
 Commands:
+  report REPO EXIT     validate one compliance report on stdin and preserve its exit
   shadow               verify native evidence in the read-only candidate job
   gate                 gather evidence from the GitHub API and evaluate it
   evaluate             read one evidence object on stdin, print a JSON report
@@ -24,7 +25,7 @@ Exit status: 0 pass, 1 plan failure, 2 invalid or unreadable evidence.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from statistics import median
 import functools
 import hashlib
@@ -3235,6 +3236,451 @@ def verify_confirmation(config, context, evidence, artifacts, originals, suspect
     return gaps
 
 
+REQUIRED_RULES = {
+    "ci.pr_feedback",
+    "ci.job_wait",
+    "ci.job_setup",
+    "ci.tier3_wall_clock",
+    "ci.job_limits",
+    "ci.shard_skew",
+    "ci.low_reduction_ratio",
+}
+
+
+def read_routes(raw, repo):
+    routes = json.loads(raw, object_pairs_hook=unique_fields)
+    if (
+        routes["repo"] != repo
+        or type(routes["schema_version"]) is not int
+        or routes["schema_version"] != 1
+        or not strings(routes["required"])
+        or set(routes["required"]) != REQUIRED_RULES
+        or len(routes["required"]) != len(REQUIRED_RULES)
+        or not strings(routes["monitor"])
+        or not {"ci.cache_mismatch", "ci.cost_drift", "ci.runner_slowdown"}
+        <= set(routes["monitor"])
+        or routes["primary"] != "synthetic:delivery"
+        or routes["alternate"] != "synthetic:independent"
+        or routes["max_age_hours"] != 24
+        or routes["review_days"] != 30
+        or set(routes["review_metrics"])
+        != {
+            "confirmed_defects",
+            "escapes",
+            "false_positives",
+            "runner_minutes",
+            "feedback_seconds",
+        }
+    ):
+        raise EvidenceError("invalid monitor routes")
+    reference = routes["reference"]
+    if reference is not None and (
+        not isinstance(reference, dict)
+        or type(reference["run_id"]) is not int
+        or reference["run_id"] <= 0
+        or not re.fullmatch("[0-9a-f]{64}", reference["toolchain"])
+        or not valid_seconds(reference["critical_seconds"])
+        or not reference["critical_seconds"]
+        or not isinstance(reference["files"], dict)
+        or not isinstance(reference["controls"], dict)
+        or not reference["controls"]
+        or not reference["controls"].keys() < reference["files"].keys()
+        or not all(
+            valid_file(k) and valid_seconds(t) for k, t in reference["files"].items()
+        )
+        or not all(
+            is_sha(blob) and reference["files"][k] > 0
+            for k, blob in reference["controls"].items()
+        )
+    ):
+        raise EvidenceError("invalid fixed drift reference")
+    return routes
+
+
+def fresh(timestamp, now, routes):
+    if not isinstance(timestamp, str) or not re.fullmatch(
+        r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?Z",
+        timestamp,
+    ):
+        return False
+    try:
+        age = now - datetime.fromisoformat(timestamp[:-1] + "+00:00")
+    except ValueError:
+        return False
+    return timedelta() <= age <= timedelta(hours=routes["max_age_hours"])
+
+
+def feedback_condition(row):
+    metrics = row["metrics"]
+    count, expected = metrics["sample_count"], metrics["expected_count"]
+    if (
+        type(count) is not int
+        or count < 0
+        or (
+            expected is not None
+            and (type(expected) is not int or not count <= expected <= 150)
+        )
+    ):
+        raise EvidenceError("invalid feedback sample")
+    available = count == expected and count >= 30
+    breaches = []
+    for key in ("p50", "p95"):
+        value = metrics[key + "_seconds"]
+        if value is not None and not valid_seconds(value):
+            raise EvidenceError("invalid feedback duration")
+        breach = (
+            None if value is None else (value >= 60 if key == "p50" else value > 120)
+        )
+        if metrics[key + "_breach"] is not breach:
+            raise EvidenceError("incorrect feedback breach")
+        if breach:
+            breaches.append(key)
+        available &= value is not None
+    if row["complete"] and not available:
+        raise EvidenceError("insufficient feedback evidence")
+    if breaches and row["status"] == "PASS":
+        raise EvidenceError("hidden feedback breach")
+    return breaches
+
+
+def machine_report(raw, code, routes, now):
+    """Consume the compliance producer's single UTF-8 stdout object verbatim."""
+    try:
+        report = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
+        json.dumps(report, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        if (
+            type(report["schema_version"]) is not int
+            or report["schema_version"] != 1
+            or report["repo"] != routes["repo"]
+            or not fresh(report["generated_at"], now, routes)
+            or type(report["complete"]) is not bool
+            or not isinstance(report["findings"], list)
+        ):
+            raise EvidenceError("invalid or stale machine report")
+        seen = {}
+        for row in report["findings"]:
+            rule = row["id"]
+            if (
+                not re.fullmatch(r"[a-zA-Z0-9_.-]+", rule)
+                or rule in seen
+                or row["status"] not in ("PASS", "WARN", "FAIL", "DECLARED", "UNREAD")
+                or type(row["complete"]) is not bool
+                or row["status"] == "UNREAD"
+                and row["complete"]
+                or not isinstance(row["evidence"], str)
+                or not isinstance(row["metrics"], dict)
+            ):
+                raise EvidenceError("invalid or duplicate finding")
+            seen[rule] = row
+        if not REQUIRED_RULES <= seen.keys():
+            raise EvidenceError("missing required finding")
+        feedback_condition(seen["ci.pr_feedback"])
+        if report["complete"] and not all(seen[k]["complete"] for k in REQUIRED_RULES):
+            raise EvidenceError("partial required evidence")
+        expected = (
+            2
+            if not report["complete"]
+            else int(any(r["status"] == "FAIL" for r in seen.values()))
+        )
+        if type(code) is not int or code != expected:
+            raise EvidenceError("inconsistent machine exit")
+        return report
+    except (
+        AttributeError,
+        KeyError,
+        TypeError,
+        ValueError,
+        OverflowError,
+        RecursionError,
+    ) as error:
+        raise EvidenceError("malformed machine report") from error
+
+
+def notify(routes, state, rule, condition, sink):
+    key = json.dumps([routes["repo"], rule, condition], sort_keys=True)
+    if key not in state["active"]:
+        state["pending"][key] = sink
+        state["active"][key] = rule
+    return key
+
+
+def deliver(state, sink, send):
+    for key, destination in list(state["pending"].items()):
+        if destination == sink:
+            try:
+                sent = send(sink, json.loads(key))
+            except OSError:
+                sent = False
+            if sent is True:
+                del state["pending"][key]
+
+
+def watchdog(routes, state, now, send):
+    """Independent of the producer. A missed run cannot check itself."""
+    state.setdefault("pending", {})
+    state.setdefault("active", {})
+    faults = []
+    if not fresh(state.get("heartbeat"), now, routes):
+        faults.append("heartbeat")
+    if routes["primary"] in state["pending"].values():
+        faults.append("delivery")
+    for fault in faults:
+        notify(routes, state, "monitor." + fault, fault, routes["alternate"])
+    deliver(state, routes["alternate"], send)
+    if (
+        not faults
+        and state.get("complete")
+        and fresh(state.get("generated"), now, routes)
+    ):
+        for key, rule in list(state["active"].items()):
+            if (
+                rule in ("monitor.heartbeat", "monitor.delivery")
+                and key not in state["pending"]
+            ):
+                del state["active"][key]
+
+
+def monitor(raw, code, routes, state, now, send):
+    """State is caller-persisted JSON. Sinks acknowledge individual alerts."""
+    state.setdefault("pending", {})
+    state.setdefault("active", {})
+    state["heartbeat"] = now.isoformat().replace("+00:00", "Z")
+    state["complete"] = False
+    current = set()
+    recovered = {"monitor.report"}
+    try:
+        report = machine_report(raw, code, routes, now)
+    except EvidenceError as error:
+        notify(routes, state, "monitor.report", str(error), routes["primary"])
+        report = None
+    if report:
+        state["generated"] = report["generated_at"]
+        state["complete"] = report["complete"]
+        for row in report["findings"]:
+            rule, status = row["id"], row["status"]
+            breaches = feedback_condition(row) if rule == "ci.pr_feedback" else []
+            if row["complete"] and (
+                status == "PASS"
+                or status in ("WARN", "FAIL")
+                and rule in routes["required"] + routes["monitor"]
+            ):
+                recovered.add(rule)
+            if (
+                status == "FAIL"
+                or breaches
+                or (status == "WARN" and rule in routes["required"] + routes["monitor"])
+            ):
+                condition = [
+                    status,
+                    breaches or row["metrics"].get("condition", row["metrics"]),
+                ]
+                current.add(notify(routes, state, rule, condition, routes["primary"]))
+        if not report["complete"]:
+            notify(routes, state, "monitor.report", "incomplete", routes["primary"])
+    deliver(state, routes["primary"], send)
+    if state["complete"]:
+        for key, rule in list(state["active"].items()):
+            if rule in recovered and key not in current and key not in state["pending"]:
+                del state["active"][key]
+    watchdog(routes, state, now, send)
+    return report
+
+
+def rule_review(routes, observations, now):
+    start = now - timedelta(days=routes["review_days"])
+    totals = {}
+    for row in observations:
+        if row["repo"] != routes["repo"] or not start < row["at"] <= now:
+            continue
+        values = totals.setdefault(
+            row["id"],
+            {
+                k: set()
+                if k in ("confirmed_defects", "escapes", "false_positives")
+                else 0
+                for k in routes["review_metrics"]
+            },
+        )
+        for key, value in values.items():
+            if isinstance(value, set):
+                value.update(row[key])
+            elif valid_seconds(row[key]):
+                values[key] += row[key]
+            else:
+                raise EvidenceError("invalid rule cost")
+    return {
+        rule: {k: len(v) if isinstance(v, set) else v for k, v in values.items()}
+        for rule, values in totals.items()
+    }
+
+
+def shard_skew(seconds):
+    if (
+        len(seconds) < 2
+        or not all(valid_seconds(x) for x in seconds)
+        or not sum(seconds)
+    ):
+        raise EvidenceError("missing shard times")
+    ratio = max(seconds) * len(seconds) / sum(seconds)
+    return dict(ratio=ratio, breach=ratio > 1.5)
+
+
+def shard_costs(jobs):
+    groups = {}
+    for job in jobs:
+        if job["conclusion"] != "success":
+            continue
+        name = job["name"]
+        match = re.fullmatch(r"(.+ )([0-9]+)/([0-9]+)\)?", name)
+        if match:
+            label, index, count = match.groups()
+        else:
+            match = re.fullmatch(r"(.+\(browser-)([12])\)", name)
+            if not match:
+                continue
+            label, index = match.groups()
+            count = "2"
+        group = groups.setdefault((label.strip(), int(count)), {})
+        start, end = (
+            datetime.fromisoformat(job[k].replace("Z", "+00:00"))
+            for k in ("started_at", "completed_at")
+        )
+        if int(index) in group:
+            raise EvidenceError("duplicate shard runtime")
+        group[int(index)] = (end - start).total_seconds()
+    results = {}
+    for (label, count), group in groups.items():
+        if set(group) != set(range(1, count + 1)):
+            raise EvidenceError("missing shard runtime")
+        results[label] = dict(
+            seconds=list(group.values()), **shard_skew(list(group.values()))
+        )
+    return results
+
+
+def drift(config, reference, files, previous, tree, critical):
+    """Compare file work separately from elapsed critical path. Never train on the head."""
+    base, controls = reference["files"], reference["controls"]
+    if not controls or any(
+        not is_sha(blob)
+        or tree.get(name) != blob
+        or not base.get(name)
+        or not files.get(name)
+        for name, blob in controls.items()
+    ):
+        raise EvidenceError("missing or changed drift controls")
+    scale = median(files[k] / base[k] for k in controls)
+    previous_scale = (
+        median(previous[k] / base[k] for k in controls)
+        if previous and all(previous.get(k) for k in controls)
+        else None
+    )
+
+    def change(old, new):
+        delta = new / scale - old
+        ratio = delta / old if old else None
+        return dict(
+            seconds=delta,
+            ratio=ratio,
+            breach=(
+                ratio is not None
+                and delta > config["noise_margin_seconds"]
+                and ratio > config["noise_margin_ratio"]
+            ),
+        )
+
+    def work(sample):
+        return sum(value for name, value in sample.items() if name not in controls)
+
+    # Compare the entire residual cohort. Removed paths still cost their
+    # reference amount, and every new split contributes even without an alias.
+    fixed = change(work(base), work(files))
+    individual = {
+        name: change(base[name], files[name])
+        for name in files.keys() & base.keys() - controls.keys()
+    }
+    changed = change(
+        sum(base[k] for k in base.keys() - files.keys()),
+        sum(files[k] for k in files.keys() - base.keys()),
+    )
+    path = change(reference["critical_seconds"], critical)
+    return dict(
+        reference_run=reference["run_id"],
+        runner_factor=scale,
+        runner_slowdown=scale > 1 + config["noise_margin_ratio"],
+        cohort=fixed,
+        layout=changed,
+        critical=path,
+        files=individual,
+        previous=change(work(previous) / previous_scale, work(files))
+        if previous_scale
+        else None,
+        breach=any(r["breach"] for r in [fixed, changed, path, *individual.values()]),
+    )
+
+
+def cost_warning(rule, condition, **metrics):
+    event = dict(
+        id=rule,
+        status="WARN",
+        complete=True,
+        evidence=condition,
+        metrics=dict(condition=condition, **metrics),
+    )
+    print("::warning::" + json.dumps(event))
+
+
+def audit_costs(evidence, context, config, files, history, fingerprint, workload):
+    jobs = evidence["jobs"]
+    shards = shard_costs(jobs)
+    for name, result in shards.items():
+        if result["breach"]:
+            cost_warning("ci.shard_skew", name, **result)
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
+        print("Shard wall time and slowest/mean", json.dumps(shards), file=stream)
+    if workload != "full" or not files or evidence["run"]["attempt"] != 1:
+        return
+    repo = context["repository"]
+    raw = github(
+        f"repos/{repo}/contents/.github/ci-evidence/routes.json?ref={context['base_sha']}",
+        raw=True,
+    )
+    reference = read_routes(raw, repo)["reference"]
+    if not reference or reference["toolchain"] != fingerprint:
+        cost_warning("ci.cost_drift", "no comparable reviewed reference")
+        return
+    if not all(
+        evidence["tree"].get(k) == blob and files.get(k)
+        for k, blob in reference["controls"].items()
+    ):
+        cost_warning("ci.cost_drift", "changed or unavailable control cohort")
+        return
+    previous = next(
+        (
+            r["files"]
+            for r in history
+            if r["workload"] == workload and r["toolchain"] == fingerprint
+        ),
+        None,
+    )
+    result = drift(
+        config,
+        reference,
+        files,
+        previous,
+        evidence["tree"],
+        max(shards["Unit"]["seconds"]),
+    )
+    for key, rule in (
+        ("breach", "ci.cost_drift"),
+        ("runner_slowdown", "ci.runner_slowdown"),
+    ):
+        if result[key]:
+            cost_warning(rule, key, reference_run=reference["run_id"])
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
+        print("Unit work and critical path", json.dumps(result), file=stream)
+
+
 def cost_gate(evidence, context, artifacts, originals, shadow):
     repo, workflow = context["repository"], context["workflow"]
     # Both jobs use the same critical-review-protected ledger. A PR must
@@ -3261,9 +3707,7 @@ def cost_gate(evidence, context, artifacts, originals, shadow):
     workload = "full" if full else "fast"
     files = {f: t for _, times, _ in originals.values() for f, t in times.items()}
     history, prior = (
-        cost_history(repo, workflow, config, cutoff, now)
-        if files
-        else ([], {})
+        cost_history(repo, workflow, config, cutoff, now) if files else ([], {})
     )
     suspects, gaps = cost_decision(
         config, files, history, repo, workflow, fingerprint, now, workload, prior
@@ -3279,6 +3723,10 @@ def cost_gate(evidence, context, artifacts, originals, shadow):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             print(f"needs_confirmation={str(bool(suspects)).lower()}", file=output)
     else:
+        if originals:
+            audit_costs(
+                evidence, context, config, files, history, fingerprint, workload
+            )
         disagreements = verify_confirmation(
             config, context, evidence, artifacts, originals, suspects
         )
@@ -3723,6 +4171,21 @@ def summary(report):
 
 def main(argv):
     command = argv[1] if len(argv) > 1 else ""
+    if command == "report":
+        try:
+            _, _, repo, code = argv
+            with open(".github/ci-evidence/routes.json", "rb") as stream:
+                routes = read_routes(stream.read(), repo)
+            report = machine_report(
+                sys.stdin.buffer.read(), int(code), routes, datetime.now(timezone.utc)
+            )
+            sys.stdout.buffer.write(
+                (json.dumps(report, ensure_ascii=False) + "\n").encode("utf-8")
+            )
+            return int(code)
+        except (EvidenceError, KeyError, TypeError, ValueError, OSError) as error:
+            print(f"invalid compliance report: {error}", file=sys.stderr)
+            return 2
     if command == "evaluate":
         report = evaluate(json.load(sys.stdin))
         print(json.dumps(report, sort_keys=True))

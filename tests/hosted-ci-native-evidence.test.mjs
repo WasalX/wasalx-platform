@@ -1120,3 +1120,196 @@ unittest.main()
 `,
   ]);
 });
+
+test("fixed cost, cache, shard and monitor evidence survives changes and faults", () => {
+  execFileSync("python3", [
+    "-I", "-B", "-c", String.raw`
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+import io, json, os, sys, tempfile, unittest
+sys.path.insert(0, ".github/ci-evidence")
+sys.path.insert(0, ".github/actions/ci-pnpm")
+import verify as v
+import cache
+
+raw = Path(".github/ci-evidence/routes.json").read_bytes()
+repo = json.loads(raw)["repo"]
+routes = v.read_routes(raw, repo)
+now = datetime(2026, 12, 16, tzinfo=timezone.utc)
+stamp = "2026-12-16T00:00:00Z"
+budget = json.loads(Path(v.BUDGET_PATH).read_text())
+
+class Monitoring(unittest.TestCase):
+    def setUp(self):
+        self.state, self.sent = {}, []
+        self.rows = [dict(id=k,status="PASS",complete=True,evidence="checked ✓",metrics={}) for k in routes["required"]]
+        self.feedback = next(row for row in self.rows if row["id"]=="ci.pr_feedback")
+        self.report = dict(schema_version=1,repo=repo,generated_at=stamp,complete=True,findings=self.rows)
+        self.metrics(59.999,120)
+
+    def metrics(self,p50,p95):
+        self.feedback["metrics"]=dict(p50_seconds=p50,p95_seconds=p95,sample_count=30,expected_count=30,
+            p50_breach=None if p50 is None else p50>=60,p95_breach=None if p95 is None else p95>120)
+
+    def send(self,sink,item):
+        self.sent.append((sink,item))
+        return True
+
+    def check(self,code=0,send=None):
+        return v.monitor(json.dumps(self.report,ensure_ascii=False).encode(),code,routes,self.state,now,send or self.send)
+
+    def test_silence_change_recovery(self):
+        self.rows[-1]["status"]="DECLARED"
+        self.assertEqual(self.check(),self.report)
+        self.assertFalse(self.sent)
+        self.metrics(60,120)
+        self.feedback["status"]="WARN"
+        self.check()
+        self.state=json.loads(json.dumps(self.state))
+        self.check()
+        self.assertEqual(len(self.sent),1)
+        self.assertEqual(self.sent[0],(routes["primary"],[repo,"ci.pr_feedback",["WARN",["p50"]]]))
+        self.metrics(59.999,120.001)
+        self.check()
+        self.assertEqual(len(self.sent),2)
+        self.metrics(59.999,120)
+        self.feedback["status"]="PASS"
+        self.check()
+        self.assertFalse(self.state["active"])
+        self.metrics(60,120)
+        self.feedback["status"]="WARN"
+        self.check()
+        self.assertEqual(len(self.sent),3)
+        self.rows.append(dict(self.rows[-1],id="other.rule",status="FAIL"))
+        self.assertEqual(self.check(1),self.report)
+        self.assertEqual(self.sent[-1][1][1],"other.rule")
+
+    def test_faults(self):
+        for patch in (dict(repo="other"),dict(complete=1),dict(schema_version=True),
+                      dict(generated_at="2026-12-14T23:59:59Z"),dict(generated_at="2026-12-16"),
+                      dict(findings=self.rows[:-1]),dict(findings=self.rows+[self.rows[-1]]),
+                      dict(findings=[dict(self.rows[0],metrics=[]),*self.rows[1:]])):
+            with self.subTest(patch=patch),self.assertRaises(v.EvidenceError):
+                v.machine_report(json.dumps(self.report|patch).encode(),0,routes,now)
+        for raw in (b"",b"\xff",b'{} {}',b'{"repo":1,"repo":2}'):
+            self.assertIsNone(v.monitor(raw,2,routes,self.state,now,self.send))
+        self.assertEqual(self.sent[-1][1][1],"monitor.report")
+        for code in (1,2,False):
+            self.assertIsNone(self.check(code))
+        self.report["generated_at"]="2026-12-15T00:00:00Z"
+        self.assertEqual(self.check(),self.report)
+        self.feedback["metrics"]["sample_count"]=29
+        self.assertIsNone(self.check())
+        self.metrics(60,120)
+        self.feedback["metrics"]["p50_breach"]=False
+        self.assertIsNone(self.check())
+
+    def test_partial_and_independent_delivery(self):
+        self.metrics(60,None)
+        self.feedback.update(complete=False,status="WARN")
+        self.report["complete"]=False
+        self.assertEqual(self.check(2),self.report)
+        self.assertEqual({x[1][1] for x in self.sent},{"ci.pr_feedback","monitor.report"})
+        self.feedback.update(status="UNREAD")
+        self.metrics(None,None)
+        self.check(2)
+        self.assertIn("ci.pr_feedback",self.state["active"].values())
+        self.sent.clear()
+        v.watchdog(routes,self.state,now+timedelta(hours=25),self.send)
+        self.assertEqual(self.sent[0][0],routes["alternate"])
+        self.assertEqual(self.sent[0][1][1],"monitor.heartbeat")
+        self.rows[-1]["status"]="FAIL"
+        self.check(2,lambda sink,item: False)
+        self.assertEqual(set(self.state["pending"].values()),{routes["primary"],routes["alternate"]})
+        v.watchdog(routes,self.state,now,self.send)
+        self.assertEqual(self.sent[-1][1][1],"monitor.delivery")
+        self.assertEqual(set(self.state["pending"].values()),{routes["primary"]})
+        self.check(2)
+        self.assertFalse(self.state["pending"])
+
+    def test_review(self):
+        row=dict(repo=repo,id="ci.job_limits",at=now,confirmed_defects=["a"],escapes=["a"],
+                 false_positives=[],runner_minutes=3,feedback_seconds=6)
+        summary=v.rule_review(routes,[row,row,dict(row,at=now-timedelta(days=30))],now)
+        self.assertEqual(summary[row["id"]],dict(confirmed_defects=1,escapes=1,false_positives=0,
+                                               runner_minutes=6,feedback_seconds=12))
+
+    def test_protected_audit(self):
+        from contextlib import redirect_stdout
+        jobs=[dict(name="Unit "+str(i)+"/2",started_at=stamp,completed_at="2026-12-16T00:00:"+s+"Z",
+                   conclusion="success") for i,s in [(1,"16"),(2,"04")]]
+        tree={"tests/control":"a"*40}
+        ref=dict(toolchain="a"*64,run_id=1,files={"tests/control":2,"tests/old":10},
+                 controls=tree,critical_seconds=10)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,GITHUB_STEP_SUMMARY=tmp+"/summary"), patch.object(
+            v,"github",return_value=json.dumps(routes|dict(reference=ref))) as api, redirect_stdout(io.StringIO()) as out:
+            v.audit_costs(dict(jobs=jobs,tree=tree,run=dict(attempt=1)),dict(repository=repo,base_sha="base"),
+                          budget,{"tests/control":2,"tests/new":14},[],ref["toolchain"],"full")
+            self.assertTrue(api.call_args.args[0].endswith("?ref=base"))
+            alerts=[json.loads(line.removeprefix("::warning::")) for line in out.getvalue().splitlines()]
+            self.assertEqual([row["id"] for row in alerts],["ci.shard_skew","ci.cost_drift"])
+            self.rows[:]=[r for r in self.rows if r["id"]!="ci.shard_skew"]+alerts
+            self.check()
+            self.assertEqual(len(self.sent),2)
+
+    def test_drift(self):
+        tree={"tests/control":"a"*40}
+        base={"tests/control":2,"tests/original":10}
+        ref=dict(files=base,controls=tree,run_id=1,critical_seconds=10)
+        previous=base
+        for i in range(1,5):
+            files={"tests/control":2,"tests/rename"+str(i):6,"tests/split":4+i}
+            result=v.drift(budget,ref,files,previous,tree,10+i)
+            self.assertFalse(result["previous"]["breach"])
+            self.assertEqual(result["layout"]["breach"],i>=3)
+            self.assertEqual(result["cohort"]["seconds"],i)
+            self.assertEqual(result["critical"]["breach"],i>=3)
+            previous=files
+        common=v.drift(budget,ref,{"tests/control":4,"tests/rename":20},base,tree,20)
+        self.assertTrue(common["runner_slowdown"])
+        self.assertFalse(common["breach"])
+        with self.assertRaises(v.EvidenceError):
+            v.drift(budget,ref,files,previous,{},10)
+        self.assertEqual(ref["files"],base)
+
+    def test_shards(self):
+        self.assertFalse(v.shard_skew([15,5])["breach"])
+        self.assertTrue(v.shard_skew([15.01,4.99])["breach"])
+        jobs=[dict(name="Unit "+str(i)+"/2",started_at=stamp,completed_at="2026-12-16T00:00:"+s+"Z",
+                   conclusion="success") for i,s in [(1,"16"),(2,"04")]]
+        self.assertTrue(v.shard_costs(jobs)["Unit"]["breach"])
+        with self.assertRaises(v.EvidenceError):
+            v.shard_costs(jobs[:1])
+
+    def test_cache(self):
+        from contextlib import chdir, redirect_stdout
+        for kind,path in [("modules","node_modules/tool"),("services","services/api/dist/a.js")]:
+            with tempfile.TemporaryDirectory() as tmp,chdir(tmp),patch.dict(os.environ,
+                    RUNNER_TEMP=tmp,CACHE_KEY="first",EXPECTED_KEY="first",GITHUB_OUTPUT="output"):
+                target=Path(path)
+                target.parent.mkdir(parents=True)
+                target.write_text("clean")
+                cache.main("seal",kind)
+                cache.main("restore",kind)
+                self.assertEqual(Path("output").read_text(),"verified=true\n")
+                self.assertEqual(target.read_text(),"clean")
+                if kind=="modules":
+                    os.environ["CACHE_KEY"]="other"
+                else:
+                    target.write_text("corrupt")
+                with redirect_stdout(io.StringIO()) as stream:
+                    cache.main("restore",kind)
+                self.assertFalse(target.exists())
+                self.assertTrue(Path("output").read_text().endswith("verified=false\n"))
+                event=json.loads(stream.getvalue().removeprefix("::warning::"))
+                self.assertEqual(event["metrics"]["fallback"],"uncached")
+                self.rows.append(event)
+                self.check()
+                self.assertEqual(self.sent[-1][1][1],"ci.cache_mismatch")
+                self.rows.pop()
+
+unittest.main()
+`,
+  ]);
+});

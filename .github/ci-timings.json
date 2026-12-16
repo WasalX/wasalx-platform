@@ -871,6 +871,22 @@
         }
       ]
     },
+    "candidate-gate": {
+      "window_start": "2026-12-15T22:56:04Z",
+      "window_end": "2026-12-16T09:51:57Z",
+      "samples": [
+        { "run": 49667833668, "job": 152985792134, "seconds": 9 },
+        { "run": 49674440488, "job": 153008939087, "seconds": 28 },
+        { "run": 49675550126, "job": 153015580466, "seconds": 17 },
+        { "run": 49732066686, "job": 153204610397, "seconds": 14 },
+        { "run": 49757238350, "job": 153290981945, "seconds": 16 },
+        { "run": 49767836947, "job": 153320774634, "seconds": 12 }
+      ],
+      "runs": 6,
+      "first_run": 49667833668,
+      "last_run": 49767836947,
+      "p95_minutes": 0.4667
+    },
     "unit-confirmation": {
       "basis": "Sequential budget from the sum of both measured checks unit shard p95s, including setup twice. Re-measure on independent confirmations.",
       "runs": 28,

@@ -610,12 +610,12 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   const { jobs: nightly } = parse(await read(nightlyWorkflow));
   assert.deepEqual(Object.keys(seeds).filter(id => Object.hasOwn(jobs, id)), [], "Seed job IDs must stay distinct from ci.yml jobs");
   // The shadow uses the same verifier, runner and measured timeout as ci-gate.
-  const { "candidate-gate": shadow, ...timedJobs } = jobs;
+  const shadow = jobs["candidate-gate"];
   assert.equal(shadow["timeout-minutes"], jobs["ci-gate"]["timeout-minutes"]);
   assert.equal(shadow["runs-on"], jobs["ci-gate"]["runs-on"]);
   assert.deepEqual(shadow.permissions, { contents: "read", actions: "read" });
   const measuredJobs = {
-    ...timedJobs,
+    ...jobs,
     ...seeds,
     "typescript-comparison": comparison["typescript-comparison"],
     "main-fast-typecheck": mainFast.typecheck,

@@ -80,8 +80,14 @@ fetch_cached_verified_asset() {
   local url="$1" output="$2" expected="$3"
   if [[ ! -e "$output" && ! -L "$output" ]]; then
     fetch_verified_asset "$url" "$output" "$expected"
+  elif verify_cached_asset "$output" "$expected"; then
+    return 0
+  elif [[ "${CLEAN_CORRUPT_RESTORE:-}" == 1 ]]; then
+    rm -f -- "$output"
+    echo '::warning::{"id":"ci.cache_mismatch","status":"WARN","complete":true,"evidence":"discarded restore","metrics":{"cache":"workflow-tools","fallback":"uncached"}}'
+    fetch_verified_asset "$url" "$output" "$expected"
   else
-    verify_cached_asset "$output" "$expected"
+    return 2
   fi
 }
 

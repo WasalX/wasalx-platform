@@ -238,6 +238,8 @@
   "protectedPaths": [
     ".github/ci-evidence/plan.json",
     ".github/ci-evidence/budgets.json",
+    ".github/ci-evidence/routes.json",
+    ".github/actions/ci-pnpm/cache.py",
     ".github/ci-evidence/verify.py",
     ".github/ci-settings.json",
     ".github/ci-timings.json",

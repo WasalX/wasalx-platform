@@ -50,7 +50,7 @@ function setupWeight(firstShardSetupMs, field) {
 
 export function validateTimings(profile) {
   assertPlainObject(profile, timingProfileFile);
-  const fields = ["source", "defaultMs", "firstShardSetupMs", "filesMs"];
+  const fields = ["source", "defaultMs", "firstShardSetupMs", "filesMs", "maxSkew"];
   for (const field of Reflect.ownKeys(profile)) {
     assert(fields.includes(field), `${timingProfileFile} has unknown field ${String(field)}`);
   }
@@ -61,12 +61,20 @@ export function validateTimings(profile) {
   assertPositiveSafeInteger(profile.defaultMs, `${timingProfileFile}.defaultMs`);
   setupWeight(profile.firstShardSetupMs, `${timingProfileFile}.firstShardSetupMs`);
   validateDurations(profile.filesMs, `${timingProfileFile}.filesMs`);
+  assert.equal(profile.maxSkew, 1.5, "Invalid maximum shard skew");
   return profile;
 }
 
 export function unitTestTimeout(profile) {
   const slowest = Math.max(profile.defaultMs, ...Object.values(profile.filesMs));
   return Math.ceil((slowest * 2) / 1000) * 1000;
+}
+
+export function checkShardBalance(loads) {
+  const sum = loads.reduce((a, b) => a + b, 0n);
+  const slowest = loads.reduce((a, b) => a > b ? a : b, 0n);
+  assert(sum > 0n && slowest * BigInt(loads.length) * 2n <= sum * BigInt(2 * timings.maxSkew),
+    "Rebalance unit plan: shard skew exceeds the maximum");
 }
 
 export function shardFiles(
@@ -100,6 +108,7 @@ export function shardFiles(
     next.files.push(file);
     next.duration += BigInt(weight(file));
   }
+  if (total === 2 && uniqueFiles.size === unitFiles.length && unitFiles.every(file => uniqueFiles.has(file))) checkShardBalance(shards.map(row => row.duration));
   return shards[shard - 1]?.files ?? [];
 }
 
