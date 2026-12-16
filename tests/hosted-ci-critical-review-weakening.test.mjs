@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import test from "node:test";
 import { createCriticalReviewHarness } from "./hosted-ci-support.mjs";
 
@@ -330,4 +331,112 @@ test("fixture aliases cannot hide weakening or replace deleted cases", async (t)
   await t.test("recognizes an alias used only for a modifier", () =>
     review([], ["workspaceTest.skip();"], fixture("workspaceTest")),
   );
+});
+
+test("browser review checks changed code independently of alias parsing", async (t) => {
+  const { run, sourceChange } = await createCriticalReviewHarness(t);
+  const files = [];
+  const override = {};
+  const required = [];
+  const alias = "const authTest = test.extend({});";
+  const existing = 'authTest("existing", run);';
+  function change(
+    name,
+    lines,
+    {
+      spec = false,
+      review = true,
+      before = [],
+      lead = [alias, existing],
+      tail = [],
+      status = "modified",
+      previous_filename,
+    } = {},
+  ) {
+    const filename = `tests/e2e/${name}.${spec ? "spec" : "fixture"}.ts`;
+    const result = sourceChange(before, lines.split("\n"), {
+      filename,
+      lead,
+      tail,
+    });
+    files.push({ ...result.files[0], status, previous_filename });
+    Object.assign(override, result.override);
+    if (review) required.push(filename);
+    if (previous_filename) required.push(previous_filename);
+  }
+
+  for (const method of ["skip", "fixme", "fail", "only"]) {
+    change("alias-" + method, `authTest.${method}();`);
+    change("variable-" + method, `const other = test; other.${method}();`);
+    change("division-" + method, `const n = i++ / 2;\nauthTest.${method}();`);
+  }
+  for (const [name, code] of Object.entries({
+    division: "const n = (await count())\n/ 2;\nauthTest.skip();",
+    template: "const label = ` ${authTest.skip()}`;",
+    number: "const n = 1.\nauthTest.skip();",
+    letAlias: "let alt = test.extend({}); alt.skip();",
+    chained: "const sub = authTest.extend({}); sub.skip();",
+    multiple: "const a = 1, alt = test.extend({}); alt.skip();",
+    destructure: "const { skip } = test; skip();",
+    destructureAlias: "const { skip } = authTest; skip();",
+    rename: "const { skip: s } = test.extend({}); s();",
+    assignment: "const other = authTest;",
+    argument: "wrap(authTest);",
+    bracket: "test['skip']();",
+    aliasBracket: "authTest['skip']();",
+    computed: "test['sk' + 'ip']();",
+    interpolation: "test[`${'skip'}`]();",
+    key: "const key = getKey(); test[key]();",
+    aliasKey: "authTest[key]();",
+    optional: "authTest?.skip();",
+    serial: "test.describe.serial.skip('s', run);",
+    parallel: "test.describe.parallel.fixme('s', run);",
+    focus: "authTest.describe.serial.only('s', run);",
+    step: "test.step.skip('s', run);",
+    comment: "test/* comment */.skip();",
+    commentText: 'const left = "/*"; authTest.skip(); const right = "*/";',
+    afterComment: "authTest./* comment */skip();",
+    hiddenArgument: "off(/* delegate */ authTest);",
+    dollar: "const $auth = test.extend({}); $auth.skip();",
+    exported: "export const off = (x) => x.skip();",
+    exportOnly: "export { authTest };",
+  }))
+    change(name, code);
+  for (const [name, code] of Object.entries({
+    local: "const alt = test.extend({}); alt.skip();",
+    imported: "import { test as myTest } from '@playwright/test';",
+    splitImport: "import {\n  test as myTest,\n} from '@playwright/test';",
+    fixtureImport: "import { off } from './sneaky.fixture';",
+    passTest: "off(test);",
+    plainAlias: "let other = test;",
+  }))
+    change(name, code, { spec: true, lead: ['test("existing", run);'] });
+  change("renamed", "// moved", {
+    status: "renamed",
+    previous_filename: "tests/e2e/original.fixture.ts",
+  });
+  change("helper", "export const off = (x) => x.skip();\ntest('smoke', run);", {
+    status: "added",
+    lead: [],
+  });
+  change("setup", "  role: 'guest',", {
+    lead: ["const authTest = test.extend({"],
+    before: ["  role: 'admin',"],
+    tail: ["});", existing],
+  });
+  change("assertion", "expect(page).toBeTruthy();", { review: false });
+  change("another", 'authTest("second", run);', { review: false });
+  change("commentOnly", "// authTest.skip() is forbidden", { review: false });
+  change("plain", 'test("second", run);', {
+    review: false,
+    spec: true,
+    lead: [],
+  });
+
+  // Batch the independent patches in one workflow run and check every path.
+  const output = await run({ files, override });
+  const reviewed = output.match(
+    /Test changes requiring independent review: (.+)/u,
+  );
+  assert.deepEqual(reviewed?.[1].split(", "), required.sort());
 });

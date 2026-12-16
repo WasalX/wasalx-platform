@@ -368,90 +368,124 @@ FIXTURE_RESERVED = frozenset(
     "setTimeout slow beforeEach afterEach beforeAll afterAll info extend expect "
     "serial parallel configure".split()
 )
+BROWSER_CONTROL = re.compile(
+    r"\b(?:skip|fixme|fail|only|extend)\b"
+    r"|\b(?:import\b.*\bas|as\s+[\w$]+)\b|\.fixture\b"
+    r"|[\w$)\]]\s*(?:\?\.)?\s*\["
+)
+FIXTURE_BINDING = re.compile(
+    r"\b(?:const|let|var)\s+([^=;]+?)\s*=\s*[\w$]+\s*\.\s*extend\b"
+)
+INLINE_COMMENT = re.compile(r"/\*.*?\*/")
 
 
-def browser_cases(source):
-    # Keep offsets and line breaks so property access across comments or newlines
-    # is visible even when the dot is outside the patch.
+def browser_cases(source, aliases):
+    # This mask can prove a case exists. Never use it to rule out a modifier:
+    # template substitutions and code after an ambiguous slash may be masked.
     code = js_code(source)
     if code is None:
-        return None
+        return set()
     masked = "".join(
         char if plain or char == "\n" else " " for char, plain in zip(source, code)
     )
-    aliases = {
-        match[1].strip()
-        for match in re.finditer(
-            r"\bconst\s+([^=;]+?)\s*=\s*test\s*\.\s*extend\b", masked
-        )
-    }
-    if aliases & FIXTURE_RESERVED or any(
-        not re.fullmatch(r"[A-Za-z_]\w*", name, re.ASCII)
-        or ASSERTION.match(name + "(")
-        for name in aliases
-    ):
-        return None
     members = {match.end() for match in re.finditer(r"[.#]\s*", masked)}
     # A method declaration can also start a line with the binding and '('.
     members.update(
         match.start(1)
         for match in re.finditer(r"\b(\w+)\s*\([^(){};]*\)\s*\{", masked)
     )
-    cases = {
+    return {
         match[1]
         for match in re.finditer(r"(?m)^[ \t]*(\w+)\s*\(", masked)
         if (match[1] == "test" or match[1] in aliases)
         and match.start(1) not in members
     }
-    if not cases:
-        return None
-    if aliases:
-        binding = re.compile(
-            r"(?<![\w$])(?:"
-            + "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
-            + r")(?=\s*[.(\[])"
-        )
-        parts = []
-        start = 0
-        for match in binding.finditer(masked):
-            if match.start() in members:
+
+
+def browser_setup(source):
+    # Compare the complete argument, including setup edits outside a hunk
+    # containing the call itself. Keep generic test.extend<T>(...) calls.
+    return [
+        expression(source, match.end())
+        for match in re.finditer(r"\.\s*extend\b[^(]*\(", source)
+    ]
+
+
+def browser_line(line):
+    # A delimiter in a string or regex need not open a comment. In ambiguous
+    # lines keep the original too, so stripping cannot erase executable code.
+    stripped = INLINE_COMMENT.sub(" ", line)
+    if stripped != line and re.search(r"""['"`/]""", line.partition("/*")[0]):
+        return line + "\n" + stripped
+    return stripped
+
+
+def browser_requires_review(file, repo, hunks, fixture, old_tests):
+    aliases = set()
+    if file.get("sha"):
+        sources = reconstruct_before_after(repo, file, hunks)
+        if not sources:
+            return True
+        before, after = sources
+        if browser_setup(before) != browser_setup(after):
+            return True
+        aliases = {
+            match[1].strip()
+            for source in sources
+            for match in FIXTURE_BINDING.finditer(INLINE_COMMENT.sub(" ", source))
+        }
+        if aliases & FIXTURE_RESERVED or any(
+            not re.fullmatch(r"[A-Za-z_]\w*", name, re.ASCII)
+            or ASSERTION.match(name + "(")
+            for name in aliases
+        ):
+            return True
+        if fixture:
+            cases = browser_cases(after, aliases)
+            if not cases or (
+                file["status"] != "added" and browser_cases(before, aliases) != cases
+            ):
+                return True
+    elif fixture:
+        return True
+
+    # Never rewrite a token in a declaration, assertion or member access.
+    # Passing a binding as data can delegate disabling to an arbitrary helper.
+    names = "|".join(sorted(aliases | {"test"}))
+    value = re.compile(rf"(?:^|[=(,:]|\breturn)\s*(?:{names})(?![\w$]|\s*\()")
+    for _, hunk in hunks:
+        new_lines = [line for line in hunk if line.startswith((" ", "+"))]
+        partitions = set(partition_rows(new_lines, old_tests))
+        for row, line in enumerate(new_lines):
+            if not line.startswith("+"):
                 continue
-            parts.extend((source[start : match.start()], "test"))
-            start = match.end()
-        source = "".join([*parts, source[start:]])
-    return (cases, aliases), source.split("\n")
-
-
-def fixture_patch(sources, hunks, status):
-    after = browser_cases(sources[1])
-    before = browser_cases(sources[0]) if status != "added" else after
-    # Adding a first case to an existing helper still changes support.
-    if not after or not before or before[0] != after[0]:
-        return None
-    old_lines, new_lines = before[1], after[1]
-    added, removed, normalized = [], [], []
-    shift = 0
-    for start, hunk in hunks:
-        old, new = start + shift, start
-        lines = []
+            if line[1:].lstrip().startswith("//") and "${" not in line:
+                continue
+            if row in partitions and re.fullmatch(
+                r"""\s*test\.skip\(testInfo\.project\.name\s*[!=]==\s*['"][\w-]+['"]\);?\s*""",
+                line[1:],
+            ):
+                continue
+            text = browser_line(line[1:])
+            if (
+                BROWSER_CONTROL.search(text)
+                or value.search(text)
+                or (fixture and re.search(r"\bexport\b", text))
+            ):
+                return True
+        # Removing an alias call can remove a case without changing the set
+        # of bindings. Ordinary test() declarations are counted separately.
         for line in hunk:
-            if line.startswith("-"):
-                removed.append(old_lines[old])
-                line = "-" + old_lines[old]
-                old += 1
-            elif line.startswith("+"):
-                added.append(new_lines[new])
-                line = "+" + new_lines[new]
-                new += 1
-            elif line.startswith(" "):
-                if old_lines[old] != new_lines[new]:
-                    return None
-                line = " " + new_lines[new]
-                old, new = old + 1, new + 1
-            lines.append(line)
-        normalized.append((start, lines))
-        shift = old - new
-    return added, removed, normalized
+            if not line.startswith("-"):
+                continue
+            text = browser_line(line[1:])
+            if (
+                re.search(r"\.\s*extend\b", text)
+                or (fixture and re.search(r"\bexport\b", text))
+                or any(re.search(rf"\b{name}\s*[.(]", text) for name in aliases)
+            ):
+                return True
+    return False
 
 
 def test_review_paths(files, repo):
@@ -482,20 +516,11 @@ def test_review_paths(files, repo):
             paths.add(path)
             continue
         added, removed, hunks = patch
-        # Alias normalization is for registrations and modifiers only. Keep
-        # assertion arguments byte-for-byte distinct from their normalized form.
-        assertion_additions, assertion_removals = added, removed
-        if fixture:
-            sources = (
-                reconstruct_before_after(repo, file, hunks) if file.get("sha") else None
-            )
-            patch = fixture_patch(sources, hunks, status) if sources else None
-            if patch is None:
-                paths.add(path)
-                continue
-            added, removed, hunks = patch
         old_tests = declarations(removed)
-        if any(
+        browser = path.startswith("tests/e2e/") or path.endswith(".spec.ts")
+        if browser and browser_requires_review(file, repo, hunks, fixture, old_tests):
+            paths.add(path)
+        elif any(
             weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)
             for _, hunk in hunks
         ):
@@ -505,8 +530,8 @@ def test_review_paths(files, repo):
             paths.add(path)
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
-        removed_checks[path] = old_tests + assertions(assertion_removals)
-        new_checks.update(declarations(added) + assertions(assertion_additions))
+        removed_checks[path] = old_tests + assertions(removed)
+        new_checks.update(declarations(added) + assertions(added))
 
     for path, removed in removed_checks.items():
         if removed - new_checks:
