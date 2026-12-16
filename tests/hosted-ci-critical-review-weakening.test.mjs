@@ -24,7 +24,8 @@ test("critical review checks assertions and preserved coverage", async (t) => {
     return {
       ...change,
       files: [testPatch([before], []), ...change.files],
-      failure: "comments",
+      comments: [],
+      expected: missing,
     };
   };
 
@@ -69,7 +70,7 @@ test("critical review checks assertions and preserved coverage", async (t) => {
           ),
           testPatch(
             [],
-            ["test('new case', helper);"],
+            ["test('new case', () => { expect(ok).toBeTruthy(); });"],
             "tests/b-adds-decl.test.mjs",
           ),
         ],
@@ -85,14 +86,14 @@ test("critical review checks assertions and preserved coverage", async (t) => {
       },
     ],
     [
-      "an unchanged assertion can move to a covered browser fixture",
+      "removing an assertion requires review even when moved to a fixture",
       moveToFixture(
         "  await expect(locator).toBeVisible();",
         "await expect(locator).toBeVisible();",
       ),
     ],
     [
-      "a new test partitioned by browser project stays runnable",
+      "a new project-specific skip needs review",
       {
         files: [
           testPatch(
@@ -105,11 +106,12 @@ test("critical review checks assertions and preserved coverage", async (t) => {
             "tests/e2e/example.spec.ts",
           ),
         ],
-        failure: "comments",
+        comments: [],
+        expected: missing,
       },
     ],
     [
-      "a new partition does not consume the existing block's unchanged skip",
+      "a new partition requires review beside an unchanged skip",
       {
         files: [
           testHunk(
@@ -124,11 +126,12 @@ test("critical review checks assertions and preserved coverage", async (t) => {
             "tests/e2e/example.spec.ts",
           ),
         ],
-        failure: "comments",
+        comments: [],
+        expected: missing,
       },
     ],
     [
-      "a test declaration can move with its coverage",
+      "moving a test declaration requires review",
       moveToFixture("test('moved case', run);", 'test("moved case", run);'),
     ],
     [
@@ -156,7 +159,7 @@ test("critical review checks assertions and preserved coverage", async (t) => {
       },
     ],
     [
-      "removing a timeout after an existing skip preserves the skip marker",
+      "removing code after an existing skip requires review",
       {
         files: [
           testPatch(
@@ -164,7 +167,8 @@ test("critical review checks assertions and preserved coverage", async (t) => {
             ["test.skip(!ready, 'Fixture required');"],
           ),
         ],
-        failure: "comments",
+        comments: [],
+        expected: missing,
       },
     ],
     ...[
@@ -426,10 +430,22 @@ test("browser review checks changed code independently of alias parsing", async 
     before: ["  role: 'admin',"],
     tail: ["});", existing],
   });
-  change("assertion", "expect(page).toBeTruthy();", { review: false });
-  change("another", 'authTest("second", run);', { review: false });
+  change("outsideAssertion", "expect(page).toBeTruthy();");
+  change("assertion", "expect(page).toBeTruthy();", {
+    lead: [alias, 'authTest("inside", async ({ page }) => {'],
+    tail: ["});"],
+    review: false,
+  });
+  change("aliasInComment", "runner('case', () => {});", {
+    lead: [
+      "// const runner = test.extend({});",
+      'test("ok", run);',
+      'runner("existing", run);',
+    ],
+  });
+  change("another", 'authTest("second", () => {});', { review: false });
   change("commentOnly", "// authTest.skip() is forbidden", { review: false });
-  change("plain", 'test("second", run);', {
+  change("plain", 'test("second", () => {});', {
     review: false,
     spec: true,
     lead: [],
@@ -500,12 +516,12 @@ test("browser review checks changed code independently of alias parsing", async 
   });
   for (const [name, code] of Object.entries({
     assertion: "expect(page).toBeTruthy();",
-    block: 'test("loads", run);',
-    suite: 'test.describe("group", () => { test("opens", run); });',
-    step: 'await test.step("nav", run);',
+    block: 'test("loads", () => {});',
+    suite: 'test.describe("group", () => { test("opens", () => {}); });',
+    step: 'await test.step("nav", async () => {});',
     array: "expect(items[0]).toBe(1);",
     cast: "const title = (await page.title()) as string;",
-    hook: "test.beforeEach(setup);",
+    hook: "test.beforeEach(async ({ page }) => {});",
     camel: "const skipButton = page.locator(onlyChild);",
   }))
     script("app/" + name + ".spec.ts", code, false);
@@ -514,6 +530,93 @@ test("browser review checks changed code independently of alias parsing", async 
     'test("renders", () => expect(<span />).toBeTruthy());',
     false,
   );
+
+  for (const [name, code] of Object.entries({
+    indirect: "(0, eval)(source);",
+    reflect: "Reflect\n.get(obj, key)();",
+    construct: "new\nFunction(source);",
+    assign: "Object\n.assign({}, context);",
+    module: "const h = await import\n('./helper');",
+    computed: "test?.['skip']();",
+    info: "expect(test.info()['sk' + 'ip']()).toBeUndefined();",
+    options: "test.use({ viewport: { width: fn() } });",
+    testKey: "test.use({ nested: { test: true } });",
+    fakeBinding: "const x = (other);",
+    callArgument: "expect(unknown).toBe(foo());",
+    tagged: "expect(tag`safe`).toBeTruthy();",
+    interpolated: "expect(`${run()}`).toBeTruthy();",
+    global: "expect(globalThis).toBeTruthy();",
+    browser: "expect(window).toBeTruthy();",
+    worker: "expect(self).toBeTruthy();",
+    proxy: "const wrapper = new Proxy(target, {});",
+    values: "Object.values(obj);",
+    item: "expect(items[lookup()]).toBeTruthy();",
+    hidden: "expect(1).toBe(1); doSomething();",
+    nested: "test.describe('group', () => { test('a', () => { run(); }); });",
+    hookBody: "test.beforeEach(async () => { await page.evaluate(source); });",
+    hookParameter: "test.afterEach(async ({}, testInfo) => {});",
+    hookReference: "test.beforeEach(setup);",
+    callbackReference: "test('a', helper);",
+    argument: "expect(unknown()).toBeTruthy();",
+    directive: "// @ts-expect-error\nexpect(ok).toBeTruthy();",
+    lint: "/* eslint-disable */",
+    partial: "expect(msg).toContain('valid'); /*",
+    unbalanced: "test('oops', () => {",
+    wrongModule: "import { expect } from 'other';",
+    unknown: "customRunner('title', run);",
+  }))
+    script("new/" + name + ".spec.ts", code);
+  change("existingHelper", "register();", {
+    path: "src/hidden.ts",
+    lead: ["import { test } from '@playwright/test';", "", "", "", ""],
+  });
+  change("removedHelper", "register();", {
+    path: "src/removed.ts",
+    lead: [],
+    before: ["const test = require('node:test');"],
+  });
+  change("oldImport", "  'node:path';", {
+    path: "src/old-import.ts",
+    lead: ["import { test } from"],
+    before: ["  'node:test';"],
+  });
+  script("src/split.ts", "const runner = base\n  .extend({});");
+  script(
+    "src/ordinary.ts",
+    "// import { test } from 'vitest';\nconst n = 1;",
+    false,
+  );
+  change(
+    "newSpec",
+    "import { test, expect } from '@playwright/test';\ntest('new', async ({page}) => { await page.goto('/'); expect(page.url()).toContain('/'); });",
+    {
+      spec: true,
+      status: "added",
+      lead: [],
+      review: false,
+    },
+  );
+  change("unsafeSpec", "import { test } from 'vitest';\nrun();", {
+    spec: true,
+    status: "added",
+    lead: [],
+  });
+  change("removedCode", "", {
+    spec: true,
+    lead: [],
+    before: ["await page.goto('/');"],
+  });
+  for (const [name, code] of Object.entries({
+    message: "expect('configure').toContain('configure');",
+    element: 'const label = <span title="label" />;',
+    literal: "test.use({viewport: {width: 1280, height: 720}});",
+    batch:
+      "test.describe('g', () => { test('ok', () => { const a = ['x']; expect(a[0] as string).toBe('x'); }); });",
+    comment: "// configure the server",
+    multiline: "test.afterEach(async ({page}) => {\n  await page.close();\n});",
+    commonjs: "const {test, expect} = require('@playwright/test');",
+  }))
+    script("safe/" + name + ".spec.js", code, false);
 
   // Batch the independent patches in one workflow run and check every path.
   const output = await run({ files, override });

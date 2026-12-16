@@ -24,12 +24,6 @@ TEST_FILE = re.compile(
     r"fixtures/native-session-state-contract\.rb)$"
 )
 PLAYWRIGHT_CONFIG = re.compile(r"(?:.*/)?playwright(?:\.[\w-]+)?\.config\.[^/]+")
-TEST_DECLARATION = re.compile(
-    r"\b(?:test|it)(?:\s*\.\s*(?:skip\)|skip|only|todo))?\(\s*"
-    r"(?P<quote>['\"`])(?P<title>(?:\\.|(?!(?P=quote)).)*)(?P=quote)"
-    r"|^\s*(?:def\s+test_(?P<method>\w+)|@test\s+\"(?P<bats>[^\"]+)\"|"
-    r"run\s+\"(?P<tofu>[^\"]+)\")"
-)
 ASSERTION = re.compile(
     r"\b(?:assert(?:[._]\w+|[A-Z]\w+)?|expect(?:\.(?:soft|poll))?|refute(?:_\w+)?)\s*\("
     r"|^\s*(?:assert|refute)(?:_\w+)?[ \t]+"
@@ -42,11 +36,6 @@ DISABLE_TEST = re.compile(
     r"|\b(?:testInfo|test\s*\.\s*info\s*\(\s*\))\s*"
     r"(?:\.\s*(?:skip|fixme|fail)\b|\[\s*['\"`](?:skip|fixme|fail)['\"`]\s*\])(?:\s*\.\s*only\b)?)"
     r"|\b(?:skip|only|todo)['\"]?\s*:"
-)
-PARTITION = re.compile(
-    r"^\s*\((?:role |[^\n]*\.includes\(role\))[^\n]*\?\s*test\s*:\s*test\.skip\)\("
-    r"|^\s*test\.skip\((?:!?[^\n]*\.includes\(testInfo\.project\.name\)|"
-    r"testInfo\.project\.name\s*[!=]==|!ready,\s*['\"]Requires the hosted signed-in platform fixture)"
 )
 EXPRESSION_TOKEN = re.compile(
     r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|//[^\n]*|/\*[\s\S]*?\*/|[()\[\]{},;]"""
@@ -378,18 +367,359 @@ FIXTURE_RESERVED = frozenset(
     "setTimeout slow beforeEach afterEach beforeAll afterAll info extend expect "
     "serial parallel configure".split()
 )
-BROWSER_CONTROL = re.compile(
-    r"\b(?:skip|fixme|fail|only|extend|configure)\b"
-    r"|\b(?:eval|import)\s*\(|\bnew\s+Function\b|\bReflect\s*\."
-    r"|\bObject\s*\.\s*assign\b|\\[ux]|\bexport\s*\*"
-    r"|\bimport\b.*\bas\b|\.fixture\b|['\"]\.\./"
+SCRIPT = re.compile(r"\.(?:[cm]?[jt]s|[jt]sx)$")
+JS_TOKEN = re.compile(
+    r"""(?P<space>\s+)|(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)|"""
+    r"""'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|"""
+    r"""[A-Za-z_$][\w$]*|[0-9]+(?:\.[0-9]+)?|=>|[(){}\[\],.;:=<>/-]""",
+    re.ASCII,
 )
+DIRECTIVE = re.compile(
+    r"@(?:ts-|jest|vitest|playwright)|eslint-|istanbul|c8\s+ignore|"
+    r"v8\s+ignore|prettier-ignore|source(?:Mapping)?URL|^///\s*<",
+    re.IGNORECASE,
+)
+UNSAFE_NAMES = frozenset(
+    "testInfo eval Function Reflect globalThis window self Proxy Object process with "
+    "debugger export skip fixme fail only slow setTimeout configure extend todo "
+    "constructor prototype __proto__ this super arguments".split()
+)
+TEST_MODULES = {
+    "@playwright/test": {"test", "expect"},
+    "vitest": {"test", "expect", "describe", "it", "assert"},
+    "node:test": {"test", "describe", "it"},
+    "node:assert": {"assert"},
+    "node:assert/strict": {"assert"},
+}
+HOOKS = {"beforeEach", "afterEach", "beforeAll", "afterAll"}
+READS = {
+    "url",
+    "title",
+    "locator",
+    "getByRole",
+    "getByText",
+    "getByLabel",
+    "getByTestId",
+    "getByPlaceholder",
+    "getByAltText",
+    "getByTitle",
+    "first",
+    "last",
+    "nth",
+    "count",
+    "textContent",
+    "innerText",
+    "inputValue",
+    "getAttribute",
+    "isVisible",
+    "isEnabled",
+    "isChecked",
+}
+ACTIONS = {
+    "goto",
+    "close",
+    "click",
+    "fill",
+    "check",
+    "uncheck",
+    "press",
+    "selectOption",
+}
+MATCHERS = {
+    "toBe",
+    "toEqual",
+    "toStrictEqual",
+    "toBeTruthy",
+    "toBeFalsy",
+    "toBeDefined",
+    "toBeUndefined",
+    "toBeNull",
+    "toContain",
+    "toHaveLength",
+    "toHaveText",
+    "toContainText",
+    "toBeVisible",
+    "toBeHidden",
+    "toHaveCount",
+    "toHaveTitle",
+    "toHaveURL",
+    "toHaveValue",
+    "toBeEnabled",
+    "toBeDisabled",
+    "toBeChecked",
+    "toBeGreaterThan",
+    "toBeLessThan",
+    "toMatch",
+}
+
+
+def statement_tokens(source):
+    """Group balanced delimiters. Never skip unknown input or parse a prefix."""
+    stack = []
+    tokens = []
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    pos = 0
+    if JS_ODD_BREAKS.search(source):
+        raise ValueError
+    while pos < len(source):
+        match = JS_TOKEN.match(source, pos)
+        if not match:
+            raise ValueError
+        token, pos = match[0], match.end()
+        if match.lastgroup == "space":
+            continue
+        if match.lastgroup == "comment":
+            if DIRECTIVE.search(token):
+                raise ValueError
+            continue
+        if token in UNSAFE_NAMES or re.search(r"\\[ux]|\$\{", token):
+            raise ValueError
+        if token in pairs:
+            stack.append((tokens, token))
+            tokens = []
+        elif token in (")", "]", "}"):
+            if not stack:
+                raise ValueError
+            parent, opening = stack.pop()
+            if pairs[opening] != token:
+                raise ValueError
+            parent.append((opening, tuple(tokens)))
+            tokens = parent
+        else:
+            tokens.append(token)
+    if stack:
+        raise ValueError
+    return tuple(tokens)
+
+
+def group(token, opening):
+    return isinstance(token, tuple) and token[0] == opening
+
+
+def parts(tokens, separator=","):
+    start = 0
+    for index, token in enumerate(tokens):
+        if token == separator:
+            yield tokens[start:index]
+            start = index + 1
+    if start < len(tokens):
+        yield tokens[start:]
+
+
+def quoted(token):
+    return isinstance(token, str) and token[0] in "'\"`"
+
+
+def identifier(token):
+    return isinstance(token, str) and re.fullmatch(r"[A-Za-z_]\w*", token, re.ASCII)
+
+
+def literal(token, bindings):
+    if group(token, "["):
+        return all(
+            len(item) == 1 and literal(item[0], bindings) for item in parts(token[1])
+        )
+    if group(token, "{"):
+        return all(
+            len(item) == 3
+            and identifier(item[0])
+            and item[0] not in bindings
+            and item[1] == ":"
+            and literal(item[2], bindings)
+            for item in parts(token[1])
+        )
+    return isinstance(token, str) and (
+        quoted(token)
+        or token in {"true", "false", "null"}
+        or re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", token)
+    )
+
+
+def safe_import(tokens):
+    if len(tokens) == 4 and tokens[0] == "import" and tokens[2] == "from":
+        binding, module = tokens[1], tokens[3]
+    elif (
+        len(tokens) == 5
+        and tokens[0] == "const"
+        and tokens[2:4] == ("=", "require")
+        and group(tokens[4], "(")
+        and len(tokens[4][1]) == 1
+    ):
+        binding, module = tokens[1], tokens[4][1][0]
+    else:
+        return False
+    if not quoted(module):
+        return False
+    allowed = TEST_MODULES.get(module[1:-1], set())
+    if group(binding, "{"):
+        return bool(binding[1]) and all(
+            len(item) == 1 and item[0] in allowed for item in parts(binding[1])
+        )
+    return binding in allowed and binding in {"assert", "test"}
+
+
+class TestStatements:
+    """Recognize complete statements in a deliberately small JS/TS grammar."""
+
+    def __init__(self, aliases):
+        self.tests = aliases | {"test"}
+        self.bindings = self.tests | {"describe", "it", "assert", "expect"}
+
+    def arguments(self, token):
+        return group(token, "(") and all(self.atom(arg) for arg in parts(token[1]))
+
+    def page_call(self, tokens, actions=False):
+        if len(tokens) < 4 or tokens[0] != "page" or (len(tokens) - 1) % 3:
+            return False
+        for i in range(1, len(tokens), 3):
+            dot, method, args = tokens[i : i + 3]
+            final_action = actions and i + 3 == len(tokens) and method in ACTIONS
+            if (
+                dot != "."
+                or not (method in READS or final_action)
+                or not self.arguments(args)
+            ):
+                return False
+        return True
+
+    def atom(self, tokens):
+        if len(tokens) >= 3 and tokens[-2] == "as" and identifier(tokens[-1]):
+            tokens = tokens[:-2]
+        if not tokens:
+            return False
+        head = tokens[0]
+        if len(tokens) == 1 and group(head, "("):
+            return self.atom(head[1])
+        if len(tokens) == 1 and literal(head, self.bindings):
+            return True
+        if head == "await":
+            return self.page_call(tokens[1:])
+        if tokens[:1] == ("<",) and tokens[-2:] == ("/", ">"):
+            attrs = tokens[2:-2]
+            return (
+                len(tokens) >= 4
+                and identifier(tokens[1])
+                and tokens[1][0].islower()
+                and tokens[1] not in self.bindings
+                and len(attrs) % 3 == 0
+                and all(
+                    identifier(attrs[i])
+                    and attrs[i + 1] == "="
+                    and quoted(attrs[i + 2])
+                    for i in range(0, len(attrs), 3)
+                )
+            )
+        if not identifier(head) or head in self.bindings:
+            return False
+        if len(tokens) == 2 and group(tokens[1], "["):
+            index = tokens[1][1]
+            return len(index) == 1 and isinstance(index[0], str) and index[0].isdigit()
+        return len(tokens) == 1 or self.page_call(tokens)
+
+    def callback(self, tokens):
+        if tokens[:1] == ("async",):
+            tokens = tokens[1:]
+        if len(tokens) < 3 or not group(tokens[0], "(") or tokens[1] != "=>":
+            return False
+        params = tokens[0][1]
+        if params and not (
+            len(params) == 1
+            and group(params[0], "{")
+            and all(
+                len(item) == 1 and identifier(item[0]) and item[0] not in self.bindings
+                for item in parts(params[0][1])
+            )
+        ):
+            return False
+        if len(tokens) == 3 and group(tokens[2], "{"):
+            return self.block(tokens[2][1])
+        return tokens[2] in {"expect", "assert"} and self.statement(tokens[2:])
+
+    def registration(self, tokens, awaited):
+        name = tokens[0]
+        if not group(tokens[-1], "("):
+            return False
+        args = list(parts(tokens[-1][1]))
+        if len(tokens) == 4 and tokens[1] == "." and name in self.tests:
+            method = tokens[2]
+            if method == "use":
+                return (
+                    not awaited
+                    and len(args) == 1
+                    and len(args[0]) == 1
+                    and group(args[0][0], "{")
+                    and literal(args[0][0], self.bindings)
+                )
+            if method in HOOKS:
+                return not awaited and len(args) == 1 and self.callback(args[0])
+            if method not in {"describe", "step"} or (awaited and method != "step"):
+                return False
+        elif len(tokens) != 2 or awaited:
+            return False
+        return (
+            len(args) == 2
+            and len(args[0]) == 1
+            and quoted(args[0][0])
+            and self.callback(args[1])
+        )
+
+    def statement(self, tokens):
+        if not tokens:
+            return True
+        if safe_import(tokens):
+            return True
+        if tokens[0] in {"const", "let"}:
+            if len(tokens) > 1 and tokens[1] in self.bindings:
+                return False
+            if not (len(tokens) >= 4 and identifier(tokens[1]) and tokens[2] == "="):
+                return False
+            value = tokens[3:]
+            if group(value[0], "("):
+                inner = value[0][1]
+                return self.atom(value) and inner[:2] == ("await", "page")
+            return self.atom(value) and (
+                literal(value[0], self.bindings)
+                or value[0] == "<"
+                or value[:2] in {("page", "."), ("await", "page")}
+            )
+        awaited = tokens[0] == "await"
+        if awaited:
+            tokens = tokens[1:]
+        if not tokens:
+            return False
+        if tokens[0] in self.tests | {"it", "describe"}:
+            return self.registration(tokens, awaited)
+        if any(token in self.tests for token in tokens):
+            return False
+        if tokens[0] == "expect":
+            if len(tokens) < 5 or not self.arguments(tokens[1]):
+                return False
+            chain = tokens[2:]
+            if chain[:2] == (".", "not"):
+                chain = chain[2:]
+            return (
+                len(chain) == 3
+                and chain[0] == "."
+                and chain[1] in MATCHERS
+                and self.arguments(chain[2])
+            )
+        if tokens[0] == "assert":
+            return (
+                len(tokens) == 4
+                and tokens[1] == "."
+                and tokens[2]
+                in {"equal", "strictEqual", "deepEqual", "deepStrictEqual", "ok"}
+                and self.arguments(tokens[3])
+            )
+        return awaited and self.page_call(tokens, actions=True)
+
+    def block(self, tokens):
+        return all(self.statement(statement) for statement in parts(tokens, ";"))
+
+
 FIXTURE_BINDING = re.compile(
     r"(?:\b(?:const|let|var)\s+|,)\s*([^=;,]+?)\s*=\s*[\w$]+\s*\.\s*extend\b"
 )
-PLAYWRIGHT_HELPER = re.compile(r"@playwright/test|\btest\s*\.\s*extend\b")
-SCRIPT = re.compile(r"\.(?:[cm]?[jt]s|[jt]sx)$")
-INLINE_COMMENT = re.compile(r"/\*.*?\*/")
 
 
 def browser_cases(source, aliases, changed):
@@ -404,8 +734,7 @@ def browser_cases(source, aliases, changed):
     members = {match.end() for match in re.finditer(r"[.#]\s*", masked)}
     # A method declaration can also start a line with the binding and '('.
     members.update(
-        match.start(1)
-        for match in re.finditer(r"\b(\w+)\s*\([^(){};]*\)\s*\{", masked)
+        match.start(1) for match in re.finditer(r"\b(\w+)\s*\([^(){};]*\)\s*\{", masked)
     )
     # Only direct case/hook calls own fixture code. Any other changed
     # statement may affect setup, including objects referenced by extend().
@@ -420,21 +749,13 @@ def browser_cases(source, aliases, changed):
                 r"\s*(\w+)(\s*\.\s*(?:beforeEach|afterEach|beforeAll|afterAll))?\s*\(",
                 line,
             )
-            if (
-                call
-                and call[1] in names
-                and offset + call.start(1) not in members
-            ):
+            if call and call[1] in names and offset + call.start(1) not in members:
                 if not call[2]:
                     cases.add(call[1])
             elif (
                 row in changed
                 and original[row].strip()
                 and not original[row].lstrip().startswith("//")
-                and not (
-                    ASSERTION.match(line.lstrip().removeprefix("await "))
-                    and ";" not in line.rstrip().removesuffix(";")
-                )
             ):
                 return set()
             else:
@@ -453,46 +774,41 @@ def browser_cases(source, aliases, changed):
     return cases if not depth else set()
 
 
-def browser_setup(source):
-    # Compare the complete argument, including setup edits outside a hunk
-    # containing the call itself. Keep generic test.extend<T>(...) calls.
-    return [
-        expression(source, match.end())
-        for match in re.finditer(r"\.\s*extend\b[^(]*\(", source)
-    ]
+def added_statements(hunks):
+    # Context is not part of the change. Never allow an incomplete expression
+    # from one insertion to consume code from another insertion.
+    for _, hunk in hunks:
+        lines = []
+        for line in hunk:
+            if line.startswith("+"):
+                lines.append(line[1:])
+            elif lines:
+                yield "\n".join(lines)
+                lines = []
+        if lines:
+            yield "\n".join(lines)
 
 
-def browser_line(line):
-    # A delimiter in a string or regex need not open a comment. In ambiguous
-    # lines keep the original too, so stripping cannot erase executable code.
-    stripped = INLINE_COMMENT.sub(" ", line)
-    if stripped != line and re.search(r"""['"`/]""", line.partition("/*")[0]):
-        return line + "\n" + stripped
-    return stripped
-
-
-def browser_requires_review(file, repo, hunks, fixture, old_tests):
+def javascript_requires_review(file, repo, hunks, fixture):
     aliases = set()
-    if file.get("sha") and (fixture or SCRIPT.search(file["filename"])):
+    if file.get("sha"):
         sources = reconstruct_before_after(repo, file, hunks)
         if not sources:
             return True
         before, after = sources
-        setup = browser_setup(after)
-        if browser_setup(before) != setup:
+        code = js_code(after)
+        if code is None:
             return True
         aliases = {
             match[1].strip()
-            for source in sources
-            for match in FIXTURE_BINDING.finditer(INLINE_COMMENT.sub(" ", source))
+            for match in FIXTURE_BINDING.finditer(after)
+            if code[match.start(1)]
         }
-        if aliases & FIXTURE_RESERVED or any(
-            not re.fullmatch(r"[A-Za-z_]\w*", name, re.ASCII)
-            or ASSERTION.match(name + "(")
-            for name in aliases
+        if aliases & (FIXTURE_RESERVED | UNSAFE_NAMES) or any(
+            not identifier(name) or ASSERTION.match(name + "(") for name in aliases
         ):
             return True
-        if fixture or setup:
+        if fixture or aliases:
             old_rows, new_rows = changed_rows(hunks)
             cases = browser_cases(after, aliases, new_rows)
             if not cases or (
@@ -503,156 +819,112 @@ def browser_requires_review(file, repo, hunks, fixture, old_tests):
     elif fixture:
         return True
 
-    # Never rewrite a token in a declaration, assertion or member access.
-    # Passing a binding as data can delegate disabling to an arbitrary helper.
-    names = "|".join(sorted(aliases | {"test"}))
-    value = re.compile(
-        rf"(?<![\w$])(?:{names})(?![\w$'\"]|\s*\("
-        r"|\s*\.\s*(?:describe|step|beforeEach|afterEach|beforeAll|afterAll|"
-        r"use|info|slow|setTimeout)\s*\()"
-    )
-    registration = fixture or ".spec." in file["filename"]
-    for _, hunk in hunks:
-        new_lines = [line for line in hunk if line.startswith((" ", "+"))]
-        partitions = set(partition_rows(new_lines, old_tests))
-        removed = [line[1:] for line in hunk if line.startswith("-")]
-        for row, line in enumerate(new_lines):
-            if not line.startswith("+"):
-                continue
-            if line[1:].lstrip().startswith("//") and "${" not in line:
-                continue
-            if row in partitions and re.fullmatch(
-                r"""\s*test\.skip\(testInfo\.project\.name\s*[!=]==\s*['"][\w-]+['"]\);?\s*""",
-                line[1:],
-            ):
-                continue
-            text = browser_line(line[1:])
-            # Removing a trailing timeout leaves the preceding statements
-            # unchanged. The normal marker and timeout comparisons still run.
-            if text.endswith(";") and any(
-                old.startswith(text)
-                and re.fullmatch(r"test\.setTimeout\([0-9_]+\);?", old[len(text) :])
-                for old in removed
-            ):
-                continue
-            if (
-                BROWSER_CONTROL.search(text)
-                or value.search(text)
-                or (registration and re.search(r"\bexport\b", text))
-            ):
-                return True
-        # Removing an alias call can remove a case without changing the set
-        # of bindings. Ordinary test() declarations are counted separately.
-        for line in hunk:
-            if not line.startswith("-"):
-                continue
-            text = browser_line(line[1:])
-            if (
-                re.search(r"\.\s*extend\b", text)
-                or (registration and re.search(r"\bexport\b", text))
-                or any(re.search(rf"\b{name}\s*[.(]", text) for name in aliases)
-            ):
-                return True
-    return False
+    parser = TestStatements(aliases)
+    try:
+        return any(
+            not parser.block(statement_tokens(source))
+            for source in added_statements(hunks)
+        )
+    except (ValueError, RecursionError):
+        return True
 
 
-def playwright_helpers(files):
-    # Bind re-exports to the same verdict even when they precede the helper.
+TEST_HELPER = re.compile(
+    r"""\b(?:from|import|require)\s*\(?\s*['"](?:@playwright/test|vitest|node:test)['"]"""
+    r"|\.\s*extend\s*(?:<|\()"
+)
+
+
+def test_helper_changes(files, repo):
+    # A helper's import can be far outside the patch. Check both sides so
+    # removing an import or splitting an extension over several lines is safe.
     helpers, barrels = set(), set()
     for file in files:
         path = file["filename"]
-        if not SCRIPT.search(path) or file["status"] == "removed":
+        if (
+            not SCRIPT.search(path)
+            or TEST_FILE.search(path)
+            or BROWSER_FIXTURE.fullmatch(path)
+            or PLAYWRIGHT_CONFIG.fullmatch(path)
+            or is_test_support(path)
+        ):
             continue
-        for line in normalize_lines(file.get("patch") or "").split("\n"):
-            if not line.startswith("+") or line[1:].lstrip().startswith("//"):
+        patch = normalize_lines(file.get("patch") or "")
+        if file["status"] == "removed":
+            sources = [
+                "\n".join(
+                    line[1:] for line in patch.split("\n") if line.startswith("-")
+                )
+            ]
+        elif file.get("sha"):
+            diff = patch_lines(file) if patch else None
+            if diff:
+                sources = reconstruct_before_after(repo, file, diff[2])
+            else:
+                body = blob_text(repo, commit_sha(file["sha"]))
+                sources = [normalize_lines(body)] if body is not None else None
+            if not sources or (not diff and file.get("deletions")):
+                helpers.add(path)
                 continue
-            text = browser_line(line[1:])
-            if PLAYWRIGHT_HELPER.search(text) and not PLAYWRIGHT_CONFIG.fullmatch(path):
+        elif patch:
+            helpers.add(path)
+            continue
+        else:
+            continue
+        for source in sources:
+            text = EXPRESSION_TOKEN.sub(
+                lambda m: " " if m[0].startswith(("//", "/*")) else m[0], source
+            )
+            if TEST_HELPER.search(text):
                 helpers.add(path)
             if re.search(r"\bexport\s*\*\s*from\b", text):
                 barrels.add(path)
     return helpers | barrels if helpers else set()
 
 
+def test_path(path):
+    return (
+        is_test_support(path)
+        or TEST_FILE.search(path)
+        or BROWSER_FIXTURE.fullmatch(path)
+        or PLAYWRIGHT_CONFIG.fullmatch(path)
+    )
+
+
 def test_review_paths(files, repo):
-    paths = playwright_helpers(files)
-    removed_checks = {}
-    new_checks = Counter()
+    paths = test_helper_changes(files, repo)
     for file in files:
         path, status = file["filename"], file["status"]
         old = file.get("previous_filename", path)
-        if is_test_support(path) or is_test_support(old):
-            paths.update({old, path})
+        if not (test_path(path) or test_path(old)):
             continue
-        if status in {"removed", "renamed"} and (
-            TEST_FILE.search(old) or BROWSER_FIXTURE.fullmatch(old)
-        ):
+        if status in {"removed", "renamed"} or old != path or is_test_support(path):
             paths.update({old, path})
-        config = PLAYWRIGHT_CONFIG.fullmatch(path)
-        if PLAYWRIGHT_CONFIG.fullmatch(old) and (status == "removed" or old != path):
-            # Removing or renaming a Playwright configuration drops its whole browser plan.
-            paths.update({old, path})
-            continue
-        fixture = BROWSER_FIXTURE.fullmatch(path)
-        if status == "removed" or not (config or fixture or TEST_FILE.search(path)):
             continue
         patch = patch_lines(file) if file.get("patch") and status != "changed" else None
-        # Bind the path to the review when GitHub does not supply a complete patch.
-        if patch is None:
+        if not patch or not patch[2]:
             paths.add(path)
             continue
-        added, removed, hunks = patch
-        old_tests = declarations(removed)
-        browser = not config and (SCRIPT.search(path) or fixture or path.startswith("tests/"))
-        if browser and browser_requires_review(file, repo, hunks, fixture, old_tests):
+        _, removed, hunks = patch
+        config = PLAYWRIGHT_CONFIG.fullmatch(path)
+        fixture = BROWSER_FIXTURE.fullmatch(path)
+        if config:
+            if (
+                not file.get("sha")
+                or any(weakened_hunk(hunk, config) for _, hunk in hunks)
+                or not retries_in_code(repo, file, hunks)
+            ):
+                paths.add(path)
+        elif removed:
             paths.add(path)
-        elif any(
-            weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)
-            for _, hunk in hunks
-        ):
-            paths.add(path)
-        elif config and (not file.get("sha") or not retries_in_code(repo, file, hunks)):
-            # A retry-only change binds review unless every changed line is code.
+        elif SCRIPT.search(path) or fixture:
+            if javascript_requires_review(file, repo, hunks, fixture):
+                paths.add(path)
+        elif any(weakened_hunk(hunk, config) for _, hunk in hunks):
             paths.add(path)
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
-        removed_checks[path] = old_tests + assertions(removed)
-        new_checks.update(declarations(added) + assertions(added))
-
-    for path, removed in removed_checks.items():
-        if removed - new_checks:
-            paths.add(path)
-        new_checks -= removed
     return paths
-
-
-def assertions(lines):
-    return Counter(
-        re.sub(r"\s+", "", line[match.start() :])
-        for line in lines
-        if not line.lstrip().startswith(("//", "#", "*"))
-        for match in ASSERTION.finditer(line)
-    )
-
-
-def declaration_key(match):
-    return (
-        "test",
-        next(
-            value
-            for value in (match["title"], match["method"], match["bats"], match["tofu"])
-            if value is not None
-        ),
-    )
-
-
-def declarations(lines):
-    return Counter(
-        declaration_key(match)
-        for line in lines
-        if not line.lstrip().startswith(("//", "#", "*"))
-        for match in TEST_DECLARATION.finditer(line)
-    )
 
 
 def expression(source, start):
@@ -941,26 +1213,6 @@ def disabled(source):
         yield (condition, match[0], expression(source, start)), row
 
 
-def partition_rows(lines, old_tests):
-    indent = None
-    for row, line in enumerate(lines):
-        content = line[1:].lstrip()
-        if not content:
-            continue
-        width = len(line) - len(content) - 1
-        if indent is not None and width <= indent:
-            indent = None
-        header = TEST_DECLARATION.search(content)
-        if header and (header.start() == 0 or PARTITION.match(content)):
-            indent = (
-                width
-                if line.startswith("+") and declaration_key(header) not in old_tests
-                else None
-            )
-        if indent is not None and PARTITION.match(content):
-            yield row
-
-
 def retry_values(source):
     return [expression(source, match.end()) for match in RETRIES.finditer(source)]
 
@@ -1212,13 +1464,12 @@ def timeouts(lines, config):
     )
 
 
-def weakened_hunk(hunk, config, e2e, old_tests):
+def weakened_hunk(hunk, config):
     old = "\n".join(line[1:] for line in hunk if line.startswith((" ", "-")))
     new_lines = [line for line in hunk if line.startswith((" ", "+"))]
     new = "\n".join(line[1:] for line in new_lines)
     previous = Counter(marker for marker, _ in disabled(old))
-    partitions = set(partition_rows(new_lines, old_tests)) if e2e else set()
-    current = Counter(marker for marker, row in disabled(new) if row not in partitions)
+    current = Counter(marker for marker, _ in disabled(new))
     if current - previous or retries_increased(old, new):
         return True
     # A Playwright configuration chooses, splits and focuses the browser plan through
