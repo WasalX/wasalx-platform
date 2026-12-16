@@ -139,6 +139,8 @@ async function planEvidence() {
     "Test coverage",
   ])
     jobs.push(job(name, "skipped"));
+  needs["candidate-gate"].outputs.needs_confirmation = "false";
+  jobs.push({ ...job("unit-confirmation", "skipped"), status: "completed" });
   needs.changes.outputs = {
     ...selection,
     reason: "verified diff and dependency graph",
@@ -237,6 +239,11 @@ async function planEvidence() {
   for (const name of ["privacy", "dependency-review", "Portal HTTP"])
     tier3Jobs.push(job(name, "skipped", tested));
   tier3Jobs.push(job("Test coverage", "success", tested));
+  tier3Needs["candidate-gate"].outputs.needs_confirmation = "false";
+  tier3Jobs.push({
+    ...job("unit-confirmation", "skipped", tested),
+    status: "completed",
+  });
   tier3Needs.changes.outputs = { matrix: JSON.stringify({ include: matrix }) };
   const tier3 = {
     ...pr,

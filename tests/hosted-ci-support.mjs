@@ -51,6 +51,7 @@ const fullSuiteJobs = [
 ];
 const qualificationJobs = ["clamav-runtime", "codeql", "code-scanning-gate"];
 const gateJobs = [
+  "unit-confirmation",
   ...requiredPrJobs,
   ...selectedPrJobs,
   ...prOnlySelectedJobs,

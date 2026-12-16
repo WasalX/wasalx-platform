@@ -197,8 +197,12 @@ v.native_gate(evidence,policy)
 # and every unit leg is read.
 assert sorted(read)==sorted(leg for leg,rows in reports.items()
     if v.walltime_files(rows)[0] or any(r["suite"]=="unit-files" for r in rows))
+times["Unit 1/2"]["files"][files[0]]=30.001
+assert v.native_gate(evidence,policy)[2]["Unit 1/2"][1][files[0]]==30.001
+times["Unit 1/2"]["files"][files[0]]=0.5
 for leg,patch in [
     ("Unit 1/2",dict(files={})),
+    ("Unit 1/2",dict(files={files[0]:float("inf")})),
     ("Unit 2/2",dict(files={files[1]:0.5,"tests/extra.test.mjs":0.5})),
     ("Lint",dict(files=dict(times["Lint"]["files"],**{"tests/test_images_by_digest.py":float("nan")}))),
     ("Lint",dict(files=dict(times["Lint"]["files"],**{"tests/test_images_by_digest.py":float("inf")}))),
@@ -651,7 +655,10 @@ test("decorated hosts, falsy paths and non-decimal ports stay guarded", async ()
     /^ok \d+ - decorated hosts, falsy paths and non-decimal ports stay guarded$/mu,
     run.stdout + run.stderr,
   );
-  const [row] = readFileSync(receipt, "utf8").trim().split("\n").map(JSON.parse);
+  const [row] = readFileSync(receipt, "utf8")
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
   assert.equal(row.violations, 11);
 });
 
@@ -882,6 +889,234 @@ for value in [
 assert v.check_job_limits(policy,checks("    timeout-minutes: &checks-timeout 6  # slowest leg\n"))==[]
 renamed=before+"\n  checks-renamed:\n"+after
 assert v.check_job_limits(policy,renamed)==["job checks is missing from "+policy["workflow"]]
+`,
+  ]);
+});
+
+test("cost decisions bind clean history, isolated samples and non-renewing gaps", () => {
+  execFileSync("python3", [
+    "-I",
+    "-B",
+    "-c",
+    String.raw`
+import sys, json, unittest, io, zipfile, hashlib, os, tempfile
+from unittest.mock import patch
+from datetime import datetime, timezone, timedelta
+sys.path.insert(0, ".github/ci-evidence")
+import verify as v
+
+now = datetime(2026,12,16,tzinfo=timezone.utc)
+today = now.date()
+file = "tests/example.test.mjs"
+repo = "org/repo"
+workflow = ".github/workflows/ci.yml"
+tool = "a"*64
+row = dict(repository=repo, workflow=workflow, branch="main", attempt=1, cached=False,
+           conclusion="success", run_id=1, created_at=now.isoformat(), toolchain=tool,
+           files={file:4}, workload="full")
+config = json.load(open(".github/ci-evidence/budgets.json"))
+v.validate_budget(config,today)
+# Keep expiry regressions runnable after the bootstrap gap is retired.
+gap = dict(scope="unit",id="baseline-comparison",reason="fixture history pending",
+           owner=config["gap_owner"],tracking=config["gap_tracking"],due="2026-12-21")
+config = dict(config,gaps=[gap])
+
+class Costs(unittest.TestCase):
+    def decide(self, seconds, rows, **changes):
+        return v.cost_decision(config, {file:seconds}, rows, repo, workflow, tool,
+                               now, changes.get("workload","full"))
+    def test_budget(self):
+        for baseline, limit in [(4,6),(12,15),(28,30),(0,30)]:
+            rows = [dict(row,files={file:baseline})]
+            self.assertFalse(self.decide(limit,rows)[0])
+            if limit<30:
+                self.assertEqual(self.decide(limit+0.01,rows)[0],{file:limit})
+        self.assertEqual(self.decide(7,[row,dict(row,run_id=2,files={file:25}),
+                                       dict(row,run_id=3)])[0],{file:6})
+    def test_cohort(self):
+        for rows in ([],[dict(row,toolchain="b"*64)],
+                     [dict(row,created_at=(now-timedelta(days=36)).isoformat())],
+                     [dict(row,files={"tests/other.test.mjs":5})]):
+            suspects,gaps=self.decide(30,rows)
+            self.assertFalse(suspects)
+            self.assertIn(file,gaps)
+            self.assertEqual(self.decide(30.001,rows)[0],{file:30})
+        self.assertIn("recent_gap", self.decide(12,[dict(row,toolchain="b"*64)])[1][file]["reason"])
+        self.assertTrue(self.decide(7,[dict(row,created_at=(now-timedelta(days=35)).isoformat())])[0])
+        self.assertFalse(self.decide(7,[row],workload="fast")[0])
+    def test_split_history(self):
+        rows=[row,dict(row,run_id=2,files={file:12})]
+        suspects,gaps=self.decide(15,rows)
+        self.assertFalse(suspects)
+        self.assertIn("conflict_gap",gaps[file]["reason"])
+        self.assertEqual(self.decide(31,rows)[0],{file:30})
+    def test_untrusted(self):
+        for key,value in (("repository","wrong"),("workflow","x"),("branch","fork"),
+                          ("conclusion","failure"),("cached",True),("attempt",2),("attempt",True),
+                          ("run_id",0),("run_id",True),("created_at","bad"),
+                          ("created_at",(now+timedelta(seconds=1)).isoformat()),
+                          ("toolchain","x"),("files",{file:float("nan")}),("files",{file:-1})):
+            with self.subTest(key=key), self.assertRaises(v.EvidenceError):
+                self.decide(4,[row|{key:value}])
+        with self.assertRaises(v.EvidenceError):
+            self.decide(4,[row,row])
+    def test_gaps(self):
+        v.validate_budget(config,today)
+        for key in gap:
+            with self.subTest(key=key), self.assertRaises(v.EvidenceError):
+                v.validate_budget(config|dict(gaps=[{k:x for k,x in gap.items() if k!=key}]),today)
+        for patch in [dict(due="2026-12-15"),dict(due="20261221"),dict(reason=" "),
+                      dict(owner="x"),dict(tracking="x"),dict(id="")]:
+            with self.assertRaises(v.EvidenceError):
+                v.validate_budget(config|dict(gaps=[gap|patch]),today)
+        dynamic=v.conflict_gap(config,file,today)
+        self.assertEqual(dynamic["due"],"2026-12-30")
+        self.assertEqual(v.conflict_gap(config,file,today+timedelta(days=14),dynamic),dynamic)
+        with self.assertRaises(v.EvidenceError):
+            v.conflict_gap(config,file,today+timedelta(days=15),dynamic)
+    def test_head_ledger_and_run_clock(self):
+        context=dict(repository=repo,workflow=workflow,base_sha="base",head_sha="head",tested_sha="merge")
+        evidence=dict(pr=True,event="pull_request",apiRun=dict(created_at="2026-12-22T00:00:00Z"),
+                      tree={key:tool for key in config["toolchain_files"]},
+                      needs={"changes":{"outputs":{"full":"true"}}})
+        def gate(head,shadow):
+            def api(path,raw):
+                return json.dumps(head if path.endswith("?ref=head") else config)
+            with tempfile.TemporaryDirectory() as tmp, patch.object(v,"github",side_effect=api), \
+                 patch.dict(os.environ,GITHUB_STEP_SUMMARY=tmp+"/summary",GITHUB_OUTPUT=tmp+"/output"), \
+                 patch.object(v,"verify_confirmation",return_value={}):
+                v.cost_gate(evidence,context,[],{},shadow)
+        for shadow in (True,False):
+            for head in [config,dict(config,gaps=[],gap_owner=" "),dict(config,gaps=[],gap_tracking="")]:
+                with self.assertRaises(v.EvidenceError):
+                    gate(head,shadow)
+            gate(dict(config,gaps=[]),shadow)
+            gate(dict(config,gaps=[dict(gap,due="2026-12-22")]),shadow)
+            with patch.dict(evidence["apiRun"],created_at="2026-12-21T23:59:59Z"):
+                gate(config,shadow)
+    def test_carried_expiry(self):
+        when=datetime(2026,12,30,tzinfo=timezone.utc)
+        prior=v.conflict_gap(config,file,when.date()-timedelta(days=15))
+        self.assertEqual(prior["due"],"2026-12-29")
+        def decide(history,files):
+            return v.cost_decision(dict(config,gaps=[]),files,history,repo,workflow,tool,
+                                   when,"full",{file:prior})
+        self.assertEqual(decide([row],{file:4}),({},{}))
+        self.assertEqual(decide([],{}),({},{}))
+        with self.assertRaisesRegex(v.EvidenceError,"expired"):
+            decide([],{file:4})
+        self.assertEqual(prior["due"],"2026-12-29")
+    def test_schema(self):
+        for change in [dict(ceiling_seconds=31),dict(noise_margin_seconds=True),
+                       dict(noise_margin_ratio=0),dict(max_history_age_days=36),
+                       dict(toolchain_files=[]),dict(baseline_statistic="mean"),
+                       dict(confirmation=config["confirmation"]|dict(observations=1)),
+                       dict(gaps=[gap,gap]),dict(unknown=True)]:
+            with self.assertRaises(v.EvidenceError):
+                v.validate_budget(config|change,today)
+    def test_main_history(self):
+        sha="a"*40
+        run=dict(repository={"full_name":repo},path=workflow,head_branch="main",event="schedule",
+                 conclusion="success",status="completed",head_sha=sha,id=17,run_attempt=1,
+                 updated_at="2026-12-15T10:00:00Z",created_at="2026-12-15T09:00:00Z")
+        job=dict(name="ci-gate",run_id=17,run_attempt=1,head_sha=sha,conclusion="success",
+                 started_at="01",completed_at="03")
+        identity=dict(repository=repo,workflow=workflow,event_name="schedule",base_sha=sha,
+                      head_sha=sha,tested_sha=sha,run_id="17",run_attempt="1",job="ci-gate",leg="ci-gate")
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,"w") as z:
+            z.writestr("cost.json",json.dumps(dict(provenance=identity,workload="full",files={file:4},
+                                                 cached=False,toolchain=tool,gaps={})))
+        raw=buf.getvalue()
+        artifact=dict(id=7,size_in_bytes=len(raw),name="unit-cost-1-ci-gate",expired=False,
+                      workflow_run=dict(id=17,head_sha=sha),created_at="02",
+                      digest="sha256:"+hashlib.sha256(raw).hexdigest())
+        def api(path,**kwargs):
+            if "/workflows/" in path: return dict(workflow_runs=[run])
+            if "/jobs?" in path: return dict(jobs=[job],total_count=1)
+            if "/artifacts?" in path: return dict(artifacts=[artifact])
+            self.assertEqual(path,f"repos/{repo}/actions/artifacts/7/zip")
+            return raw
+        with patch.object(v,"github",side_effect=api):
+            def collect():
+                return v.cost_history(repo,workflow,config,now.isoformat(),now)
+            history,gaps=collect()
+            self.assertEqual(history[0]["run_id"],17)
+            self.assertEqual(self.decide(7,history)[0],{file:6})
+            with patch.dict(artifact,digest="sha256:"+"0"*64), self.assertRaises(v.EvidenceError):
+                collect()
+            with patch.dict(run,head_branch="branch"), self.assertRaises(v.EvidenceError):
+                collect()
+            with patch.dict(run,created_at="2026-12-20T00:00:00Z",updated_at="2026-12-20T01:00:00Z"):
+                self.assertEqual(collect(),([],{}))
+            with patch.dict(run,created_at="2026-10-01T01:00:00Z"):
+                self.assertEqual(collect(),([],{}))
+    def test_confirmation_archives(self):
+        context=dict(repository=repo,workflow=workflow,run_id="9",head_sha="h",
+                     event_name="pull_request",base_sha="b",tested_sha="m")
+        job=dict(id=12,name=v.CONFIRMATION,run_id=9,head_sha="h",run_attempt=1,
+                 status="completed",conclusion="success",started_at="02",completed_at="04")
+        evidence=dict(jobs=[job],needs={"candidate-gate":{"outputs":{"needs_confirmation":"true"}}})
+        files=dict(suite="unit-files",selected=[file],discovered=[file],
+                   results=[[file,"pass"]],filters=[],errors=[])
+        unit=dict(files,suite="unit")
+        producer=dict(id=11,run_attempt=1,completed_at="01")
+        originals={"Unit 1/2":([files,unit],{file:10},producer)}
+        reports,archives={},[]
+        provenance=dict(context,job=v.CONFIRMATION,leg=v.CONFIRMATION,run_attempt="1")
+        for key,prefix,member,data in [
+            (1,"native","evidence.json",dict(suites=[files,unit])),
+            (2,"native-walltime","walltime.json",dict(files={file:5},test_timeouts_ms={file:1000})),
+        ]:
+            buf=io.BytesIO()
+            with zipfile.ZipFile(buf,"w") as z:
+                z.writestr(member,json.dumps(dict(provenance=provenance,**data)))
+            raw=buf.getvalue()
+            reports[f"repos/{repo}/actions/artifacts/{key}/zip"]=raw
+            archives.append(dict(id=key,size_in_bytes=len(raw),name=f"{prefix}-1-{v.CONFIRMATION}",
+                                 expired=False,workflow_run=dict(id=9,head_sha="h"),created_at="03",
+                                 digest="sha256:"+hashlib.sha256(raw).hexdigest()))
+        with patch.object(v,"github",side_effect=lambda path,**kw: reports[path]):
+            def check(items):
+                return v.verify_confirmation(config,context,evidence,items,originals,{file:6})
+            self.assertIn(file,check(archives))
+            for items in [[],archives[:1],archives*2,[archives[0],archives[1]|dict(expired=True)]]:
+                with self.assertRaises(v.EvidenceError):
+                    check(items)
+            for change in [dict(run_attempt=2),dict(id=11),dict(started_at="00"),dict(conclusion="skipped")]:
+                with patch.dict(job,change), self.assertRaises(v.EvidenceError):
+                    check(archives)
+    def test_confirmation(self):
+        first=dict(job_id=11,attempt=1,seconds=7)
+        second=dict(job_id=12,attempt=1,seconds=5)
+        self.assertTrue(v.confirm_cost(config,6,[first,second]))
+        self.assertTrue(v.confirm_cost(config,30,[dict(first,seconds=30.001),dict(second,seconds=30)]))
+        self.assertTrue(v.confirm_cost(config,30,[dict(first,seconds=5),dict(second,seconds=31)]))
+        self.assertFalse(v.confirm_cost(config,30,[first,second]))
+        with self.assertRaises(v.EvidenceError):
+            v.confirm_cost(config,30,[dict(first,seconds=30.001),dict(second,seconds=31)])
+        for rows in ([first],[first,first],[first,dict(second,seconds=7)],
+                     [first,dict(second,attempt=2)],[first,dict(second,seconds=31)]):
+            with self.assertRaises(v.EvidenceError):
+                v.confirm_cost(config,6,rows)
+    def test_provenance(self):
+        job=dict(name="unit-confirmation",status="completed",conclusion="skipped",
+                 run_attempt=1,run_id=9,head_sha="a"*40)
+        for attempt in (1,2):
+            e=dict(run=dict(id=9,attempt=attempt),repository=repo,event="schedule",ref=v.MAIN_REF,
+                   tested=dict(sha=job["head_sha"]),jobs=[job],
+                   apiRun=dict(id=9,run_attempt=attempt,repository=repo,event="schedule",
+                               path=workflow,head_sha=job["head_sha"]),
+                   needs={"candidate-gate":{"outputs":{"needs_confirmation":"false"}}})
+            policy=dict(workflow=workflow)
+            self.assertEqual(v.check_provenance(policy,e),[])
+            e["needs"]["candidate-gate"]["outputs"]["needs_confirmation"]="true"
+            self.assertTrue(v.check_provenance(policy,e))
+            e["jobs"]=[job|dict(conclusion="success")]
+            self.assertFalse(v.check_provenance(policy,e))
+            e["jobs"]=[job|dict(status="in_progress",conclusion="success")]
+            self.assertTrue(v.check_provenance(policy,e))
+unittest.main()
 `,
   ]);
 });
