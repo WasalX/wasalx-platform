@@ -755,7 +755,10 @@ class TestStatements:
                 tokens[0] == "const"
                 and len(value) >= 4
                 and value[2] in LOCATORS
-                and all(method in {"first", "last", "nth"} for method in value[5::3])
+                and all(
+                    method in {"first", "last", "nth"}
+                    for method in value[slice(5, None, 3)]
+                )
                 and self.page_call(value)
             ):
                 locators.add(name)
