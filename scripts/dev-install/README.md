@@ -15,8 +15,9 @@ verified manifest and its checksum to the local installer. A candidate must
 descend from the last healthy installed commit.
 
 The container installer runs one full Compose project, `wasalx-dev`, on the
-DEV host. It takes the configured deploy lock, snapshots the three product databases,
-validates the full environment and applies the existing hosted migration gate
+DEV host. It takes its configured `lock_file` for each installer action,
+snapshots the three product databases, validates the full environment and
+applies the existing hosted migration gate
 to the exact candidate. It pins product services to the verified image digests
 and uses the repository's Compose files. It checks portal and control API HTTP
 health and verifies container identity, digest, state, issuer and secure sign-in before accepting the
@@ -40,8 +41,32 @@ stderr for private diagnostics and emits one terminal line on stdout.
 Each result is written atomically to the private state directory as a
 versioned receipt. It includes the source commit, run attempt, any verified
 digest references, and the outcome. The custody process passes unacknowledged
-files from `records/` to the App relay in observation order. The relay records
-the deployment and opens a private Bug for Delivery on failure.
+files from `records/` to the App relay in observation order. The relay requests
+workflow recording and opens a private Bug for Delivery when it processes a failure.
+
+For receipts that reach the [deployment workflow](../../.github/workflows/deploy.yml),
+the receiver records each distinct terminal outcome for a CI attempt as a
+separate GitHub deployment. A `DEPLOYED` receipt after a `ROLLED_BACK` receipt
+preserves both outcomes in the deployment history. The
+receiver sorts complete image references before writing or comparing a receipt.
+A replay with the same references in a different order reuses its deployment.
+Before selecting by outcome, the receiver checks stored receipts that match
+either the receipt ID or the commit, run and attempt. Both identities must
+agree. It rejects duplicate deployments for any outcome. An ordinary replay
+preserves a verified success even if its description is absent or different.
+It fills in a missing status only after validating an empty status history.
+
+Receipt statuses record historical outcomes. Hold the agent's `tick.lock`
+through verification, dispatch and readback so an overlapping tick exits
+without writing a receipt. The installer acquires its own lock for verification.
+Follow the [DEV reconciliation procedure](../../DELIVERY.md#reconcile-the-current-dev-deployment)
+to mark the verified running build active in GitHub.
+
+The relay currently matches its cursor and successful workflow run titles by
+CI attempt ID. Either match can make it acknowledge a later outcome for that
+attempt without dispatching the new receipt. During DEV deploy verification,
+compare the recorded outcome and image digests with the installed build.
+
 Interrupted runs recover before discovery resumes. If the previous build's
 health cannot be established, the active transaction stays fenced.
 After each tick the agent removes candidate work directories and their caches,
