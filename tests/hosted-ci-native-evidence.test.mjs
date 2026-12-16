@@ -1123,7 +1123,10 @@ unittest.main()
 
 test("fixed cost, cache, shard and monitor evidence survives changes and faults", () => {
   execFileSync("python3", [
-    "-I", "-B", "-c", String.raw`
+    "-I",
+    "-B",
+    "-c",
+    String.raw`
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch

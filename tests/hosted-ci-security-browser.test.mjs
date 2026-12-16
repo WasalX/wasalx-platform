@@ -192,8 +192,21 @@ python3() {
         candidate === index ? "corrupt" : release,
       ),
     ]),
-    ["recover corrupt hit", { CLEAN_CORRUPT_RESTORE: prepare.env.CLEAN_CORRUPT_RESTORE }, 0, ["corrupt", release, release]],
-    ["reject corrupt fallback", { CLEAN_CORRUPT_RESTORE: prepare.env.CLEAN_CORRUPT_RESTORE, RELEASE_CONTENTS: "corrupt" }, 2, ["corrupt", release, release]],
+    [
+      "recover corrupt hit",
+      { CLEAN_CORRUPT_RESTORE: prepare.env.CLEAN_CORRUPT_RESTORE },
+      0,
+      ["corrupt", release, release],
+    ],
+    [
+      "reject corrupt fallback",
+      {
+        CLEAN_CORRUPT_RESTORE: prepare.env.CLEAN_CORRUPT_RESTORE,
+        RELEASE_CONTENTS: "corrupt",
+      },
+      2,
+      ["corrupt", release, release],
+    ],
     ["wrong downloaded checksum", { RELEASE_CONTENTS: "corrupt" }, 2],
     ["one expired asset redirect", { ASSET_618: "once" }, 0],
     ["repeated expired asset redirect", { ASSET_618: "always" }, 1],
@@ -260,9 +273,18 @@ python3() {
       name,
     );
     if (overrides.CLEAN_CORRUPT_RESTORE) {
-      const line = result.stdout.split("\n").find(row => row.startsWith("::warning::"));
-      assert.equal(JSON.parse(line.slice("::warning::".length)).id, "ci.cache_mismatch");
-      if (!expected) assert.equal(await readFile(join(toolDirectory, toolFiles[0]), "utf8"), release);
+      const line = result.stdout
+        .split("\n")
+        .find((row) => row.startsWith("::warning::"));
+      assert.equal(
+        JSON.parse(line.slice("::warning::".length)).id,
+        "ci.cache_mismatch",
+      );
+      if (!expected)
+        assert.equal(
+          await readFile(join(toolDirectory, toolFiles[0]), "utf8"),
+          release,
+        );
     }
     if (overrides.ASSET_618) {
       assert.equal(

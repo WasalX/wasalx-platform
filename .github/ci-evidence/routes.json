@@ -15,6 +15,12 @@
   "alternate": "synthetic:independent",
   "max_age_hours": 24,
   "review_days": 30,
-  "review_metrics": ["confirmed_defects", "escapes", "false_positives", "runner_minutes", "feedback_seconds"],
+  "review_metrics": [
+    "confirmed_defects",
+    "escapes",
+    "false_positives",
+    "runner_minutes",
+    "feedback_seconds"
+  ],
   "reference": null
 }
