@@ -409,6 +409,121 @@ test("browser imports determine which application helpers need review", async (t
       },
       { clean: true },
     ],
+    [
+      "baseUrl shadows a dependency",
+      {
+        [root]: "import 'lib/tool'",
+        "tsconfig.json": '{"compilerOptions":{"baseUrl":"."}}',
+        "package.json": '{"dependencies":{"lib":"1"}}',
+      },
+    ],
+    [
+      "unknown package without dependencies",
+      { [root]: "import 'unknown'" },
+      { unresolved: true },
+    ],
+    [
+      "runners without manifests",
+      {
+        [root]:
+          "import 'vitest'; import '@playwright/test'; import 'node:test'",
+      },
+      { clean: true },
+    ],
+    [
+      "shared config revisits a spec dependency",
+      {
+        [root]: "import '@/settings/base'",
+        "playwright.config.ts": "import './settings/next'",
+        "settings/next.ts": "export * from './base'",
+        "settings/base.ts": "export default {globalSetup:'./lib/tool.ts'}",
+      },
+    ],
+    [
+      "nested scripts and chained commands",
+      {
+        "playwright.config.ts":
+          "export default {webServer:[{command:'npm run --silent start-e2e'}]}",
+        "package.json": JSON.stringify({
+          scripts: {
+            "start-e2e": "npm start && pnpm init-server",
+            start: "npm test",
+            test: "npm start",
+            "init-server": "echo init; yarn run serve || echo error",
+            serve: "bun launch",
+            launch: "node lib/tool.ts",
+          },
+        }),
+      },
+    ],
+    [
+      "missing script",
+      {
+        "playwright.config.ts":
+          "export default { webServer:{command:'pnpm run missing'} }",
+      },
+      { unresolved: true },
+    ],
+    [
+      "dynamic setup",
+      {
+        "playwright.config.ts":
+          "export default {globalSetup:`${process.env.DIR}/setup.ts`}",
+      },
+      { unresolved: true },
+    ],
+    [
+      "computed teardown",
+      { "playwright.config.ts": "export default {globalTeardown:'./' + file}" },
+      { unresolved: true },
+    ],
+    [
+      "dynamic server command",
+      {
+        "playwright.config.ts":
+          "export default {webServer:{command:process.env.CMD || 'node run.js'}}",
+      },
+      { unresolved: true },
+    ],
+    [
+      "interpolated server path",
+      {
+        "playwright.config.ts":
+          "const port=Number(n); export default {webServer:{command:`node ${port}/tool.js`}}",
+      },
+      { unresolved: true },
+    ],
+    [
+      "unknown server interpolation",
+      {
+        "playwright.config.ts":
+          "export default {webServer:{command:`node ${unknown}`}}",
+      },
+      { unresolved: true },
+    ],
+    [
+      "static path inside numeric command",
+      {
+        "playwright.config.ts":
+          'const port=Number(n); export default {webServer:{command:`"${process.execPath}" --import ./lib/tool.ts start -p ${port}`}}',
+      },
+    ],
+    [
+      "dynamic storage only reviews JSON",
+      {
+        "playwright.config.ts":
+          "export default {use:{storageState:process.env.STATE}}",
+      },
+      { target: "lib/state.json" },
+    ],
+    [
+      "inline storage and output paths",
+      {
+        "playwright.config.ts":
+          "export default {outputDir:out, use:{storageState:{cookies:[],origins:[]}}}",
+      },
+      { target: "lib/state.json", clean: true },
+    ],
     ["unit only", { "unit.test.ts": "import './lib/tool'" }, { clean: true }],
     [
       "unrelated UI",
@@ -525,6 +640,34 @@ for label in ("first","second"):
         for commit in ("b","b","c"):
             assert gate["commit_tree"](repo, commit*40) == [label]
             assert gate["blob_text"](repo,"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391") == ""
+`,
+  ]);
+});
+
+test("application config keeps numeric command arguments and scopes dynamic state to JSON", () => {
+  execFileSync("python3", [
+    "-IB",
+    "-c",
+    `
+import runpy
+from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+gate = runpy.run_path(".github/critical-review.py")
+path = "playwright.application.config.ts"
+diagnostics = "tests/e2e/team-socket-diagnostics.mjs"
+sources = {path:Path(path).read_text(), diagnostics:"", "lib/state.json":"{}", "app/badge.tsx":""}
+class Checkout(gate["BrowserGraph"]):
+    def __init__(self, pool):
+        self.pool = pool
+        self.files = {p: ("100644", None) for p in sources}
+        self.dynamic_storage = False
+    def read(self, path):
+        return sources[path]
+    def resolve(self, source, name):
+        assert name in {"node:path", "@playwright/test"}
+        return set()
+with ThreadPoolExecutor(max_workers=2) as pool:
+    assert Checkout(pool).reachable({"app/badge.tsx","lib/state.json",diagnostics}) == {"lib/state.json",diagnostics}
 `,
   ]);
 });

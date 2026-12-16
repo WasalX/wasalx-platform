@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 from threading import Lock
@@ -1091,6 +1092,71 @@ def mapped_paths(rules, name):
                 yield target.replace("*", middle)
 
 
+CONFIG_TOKEN = re.compile(
+    r"""(?<![\w$])(?P<key>['"]?(?:globalSetup|globalTeardown|testDir|webServer|command|storageState)['"]?)"""
+    r"(?:(?P<colon>\s*:)|(?=\s*[,}]))"
+    r"|(?P<string>" + STRING_LITERAL + r")|[{}\[\],]"
+)
+
+
+def config_inputs(text):
+    # Track server objects and arrays. Other data models also have a
+    # "command" property, unrelated to starting a Playwright web server.
+    server = False
+    stack = []
+    previous = ""
+    for token in CONFIG_TOKEN.finditer(text):
+        if token["key"] and previous in {"{", ","}:
+            key = token["key"].strip("'\"")
+            if key == "webServer":
+                server = True
+            elif key != "command" or server:
+                yield key, token.end() if token["colon"] else None
+        elif token[0] in {"{", "["}:
+            stack.append(server)
+        elif token[0] in {"}", "]"}:
+            server = stack.pop() if stack else False
+        elif token[0] == ",":
+            server = stack[-1] if stack else False
+        previous = token[0]
+
+
+def server_command(value, text):
+    # Only substitute complete, non-path arguments. Never execute shell code.
+    code = STRING_VALUE.sub("''", text)
+
+    def replace(match):
+        name = match["name"]
+        if name == "process.execPath":
+            return "node"
+        if re.fullmatch(r"[a-zA-Z_]\w*", name) and re.search(
+            rf"\bconst\s+{name}\s*=\s*Number\s*\([^();]*\)\s*;", code
+        ):
+            return "0"
+        raise UnresolvedDependency("dynamic server argument")
+
+    command = re.sub(
+        r"""(?<!\S)(['"]?)\$\{(?P<name>[^{}]+)\}\1(?!\S)""", replace, value
+    )
+    return command
+
+
+def command_words(command):
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+    lexer.whitespace_split = True
+    words = []
+    try:
+        for token in lexer:
+            if token in {";", "&&", "||", "|", "&"}:
+                yield words
+                words = []
+            else:
+                words.append(token)
+    except ValueError as exc:
+        raise UnresolvedDependency("invalid web server command") from exc
+    yield words
+
+
 class BrowserGraph:
     def __init__(self, repo, commit, pool):
         self.repo = repo
@@ -1100,6 +1166,7 @@ class BrowserGraph:
             for item in commit_tree(repo, commit)
             if item["type"] == "blob"
         }
+        self.dynamic_storage = False
         self.packages = None
         self.options = self.compiler_options("tsconfig.json")
         self.build_configs = [
@@ -1200,6 +1267,10 @@ class BrowserGraph:
             )
             if name.startswith("@/"):
                 raw.append(name[2:])
+            if "baseUrl" in self.options and not name.startswith(("/", "node:")):
+                local = posixpath.join(self.options["baseUrl"], name)
+                if any(self.paths(local)):
+                    raw.append(local)
             if not raw and re.fullmatch(r"(?:@[\w.-]+/)?[\w-][\w.-]*(?:/[^/]+)*", name):
                 parts = name.split("/")
                 package = "/".join(parts[:2] if name.startswith("@") else parts[:1])
@@ -1221,7 +1292,9 @@ class BrowserGraph:
                     # Vinext supplies the Next.js compatibility modules.
                     if "vinext" in deps and name == "next/headers":
                         return set()
-                    if not deps or package in deps:
+                    if package in deps or (
+                        not deps and package in {"@playwright/test", "vitest"}
+                    ):
                         return set()
             elif name.startswith("node:"):
                 return set()
@@ -1232,6 +1305,37 @@ class BrowserGraph:
             raise UnresolvedDependency(f"{source} imports {name}")
         return resolved
 
+    def literal_paths(self, directory, token):
+        for base in {"", directory}:
+            yield from self.paths(posixpath.join(base, token))
+
+    def command_paths(self, directory, command):
+        pending = [command]
+        seen = set()
+        while pending:
+            command = pending.pop()
+            if "$" in command or "`" in command:
+                raise UnresolvedDependency("dynamic server script")
+            for words in command_words(command):
+                for word in words:
+                    yield from self.literal_paths(directory, word.split("=", 1)[-1])
+                for index, manager in enumerate(words):
+                    if manager not in {"npm", "pnpm", "yarn", "bun"}:
+                        continue
+                    args = [w for w in words[index + 1 :] if not w.startswith("-")]
+                    if args[:1] == ["run"]:
+                        args = args[1:]
+                    elif manager == "npm" and args[:1] not in (["test"], ["start"]):
+                        raise UnresolvedDependency("unknown npm command")
+                    scripts = self.manifests().get("", {}).get("scripts", {})
+                    if not args or args[0] not in scripts:
+                        raise UnresolvedDependency("unknown web server script")
+                    name = args[0]
+                    if name not in seen:
+                        seen.add(name)
+                        pending.append(scripts[name])
+                    break
+
     def config_paths(self, path, text):
         directory = posixpath.dirname(path)
         for match in STRING_VALUE.finditer(text):
@@ -1239,31 +1343,51 @@ class BrowserGraph:
             for token in {value, *value.split()}:
                 token = token.strip("'\"")
                 if "/" in token or token.endswith(MODULE_EXTENSIONS):
-                    for base in ("", directory):
-                        yield from self.paths(posixpath.join(base, token))
-        if re.search(r"(?:\{|,)\s*testDir\s*[,}]", STRING_VALUE.sub(" ", text)):
-            raise UnresolvedDependency(f"{path} has a shorthand testDir")
-        for match in re.finditer(r"""(?:\btestDir\b|['"]testDir['"])\s*:\s*""", text):
-            value = STRING_VALUE.match(text, match.end())
+                    yield from self.literal_paths(directory, token)
+        for key, offset in config_inputs(text):
+            rhs = text[offset:].lstrip() if offset is not None else ""
+            literal = STRING_VALUE.match(rhs)
+            if key == "storageState" and rhs.startswith("{"):
+                depth = 0
+                for token in EXPRESSION_TOKEN.finditer(rhs):
+                    if token[0] == "{":
+                        depth += 1
+                    elif token[0] == "}":
+                        depth -= 1
+                        if not depth:
+                            break
+                if not depth and rhs[token.end() :].lstrip().startswith((",", "}")):
+                    continue
             if (
-                not value
-                or not text[value.end() :].lstrip().startswith((",", "}"))
-                or "${" in value[0]
-                or "\\" in value[0]
+                not literal
+                or not rhs[literal.end() :].lstrip().startswith((",", "}"))
+                or "\\" in literal[0]
+                or (key != "command" and "${" in literal[0])
             ):
-                raise UnresolvedDependency(f"{path} has a dynamic testDir")
-            target = posixpath.normpath(posixpath.join(directory, value[0][1:-1]))
-            prefix = "" if target == "." else target + "/"
-            roots = {
-                p
-                for p in self.files
-                if p.startswith(prefix) and p.endswith(MODULE_EXTENSIONS)
-            }
-            if not roots:
-                raise UnresolvedDependency(f"{path} has an unknown testDir")
-            yield from roots
+                if key == "storageState":
+                    self.dynamic_storage = True
+                    continue
+                raise UnresolvedDependency(f"{path} has a dynamic {key}")
+            value = literal[0][1:-1]
+            if key == "command":
+                yield from self.command_paths(directory, server_command(value, text))
+            elif key == "testDir":
+                roots = set()
+                for base in {"", directory}:
+                    target = posixpath.normpath(posixpath.join(base, value))
+                    prefix = "" if target == "." else target + "/"
+                    roots.update(
+                        p
+                        for p in self.files
+                        if p.startswith(prefix) and p.endswith(MODULE_EXTENSIONS)
+                    )
+                if not roots:
+                    raise UnresolvedDependency(f"{path} has an unknown testDir")
+                yield from roots
+            else:
+                yield from self.literal_paths(directory, value)
 
-    def dependencies(self, path, source):
+    def dependencies(self, path, source, config):
         if self.files[path][0] == "120000":
             seen = set()
             while self.files[path][0] == "120000":
@@ -1278,28 +1402,39 @@ class BrowserGraph:
         text = without_comments(source)
         for name in module_names(text):
             yield from self.resolve(path, name)
-        if PLAYWRIGHT_CONFIG.fullmatch(path):
+        if config:
             yield from self.config_paths(path, text)
 
     def reachable(self, candidates):
-        frontier = {path for path in self.files if browser_root(path)}
+        # A module first reached from a spec may later supply config values.
+        # Track both visits so discovery order cannot hide configuration.
+        frontier = {
+            (p, bool(PLAYWRIGHT_CONFIG.fullmatch(p)))
+            for p in self.files
+            if browser_root(p)
+        }
         seen = set()
+        found = set()
         while frontier:
             seen.update(frontier)
-            if candidates <= seen:
+            found.update(p for p, _ in frontier if p in candidates)
+            if candidates <= found:
                 break
             sources = sorted(
-                p for p in frontier if SCRIPT.search(p) or self.files[p][0] == "120000"
+                (p, config)
+                for p, config in frontier
+                if SCRIPT.search(p) or self.files[p][0] == "120000"
             )
+            texts = self.pool.map(self.read, (p for p, _ in sources))
             frontier = {
-                dep
-                for path, text in zip(
-                    sources, self.pool.map(self.read, sources), strict=True
-                )
-                for dep in self.dependencies(path, text)
-                if dep not in seen
+                (dep, config)
+                for (path, config), text in zip(sources, texts, strict=True)
+                for dep in self.dependencies(path, text, config)
+                if (dep, config) not in seen
             }
-        return seen & candidates
+            if self.dynamic_storage:
+                found.update(p for p in candidates if p.endswith(".json"))
+        return found
 
 
 def browser_dependencies(repo, commits, candidates):
