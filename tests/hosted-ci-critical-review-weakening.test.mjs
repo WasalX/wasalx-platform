@@ -351,9 +351,11 @@ test("browser review checks changed code independently of alias parsing", async 
       tail = [],
       status = "modified",
       previous_filename,
+      path,
     } = {},
   ) {
-    const filename = `tests/e2e/${name}.${spec ? "spec" : "fixture"}.ts`;
+    const filename =
+      path ?? `tests/e2e/${name}.${spec ? "spec" : "fixture"}.ts`;
     const result = sourceChange(before, lines.split("\n"), {
       filename,
       lead,
@@ -432,6 +434,86 @@ test("browser review checks changed code independently of alias parsing", async 
     spec: true,
     lead: [],
   });
+
+  function script(path, code, review = true) {
+    change(path, code, { path, lead: [], review });
+  }
+  script("lib/pw-ext.ts", "import { test } from '@playwright/test';");
+  script("lib/pw-barrel.ts", "export * from './pw-ext';");
+  script("lib/helper.ts", "const runner = test.extend({});");
+  script("lib/export.spec.js", "export * from './helpers';");
+  script(
+    "app/import.spec.ts",
+    "import { customTest } from '../../lib/helpers';",
+  );
+  script("app/lazy.spec.ts", "const h = await import('./helper');");
+  script("app/get.test.tsx", "Reflect.get(target, key)();");
+  script("app/assign.spec.tsx", "Object.assign({}, obj);");
+  script("app/options.test.js", "test.describe.configure({ mode: 'serial' });");
+  script("app/eval.spec.cjs", "eval(code);");
+  script("app/function.test.mjs", "new Function('return 1');");
+  script("app/destructure.test.ts", "const { skip } = test; skip();");
+  script("app/chain.test.tsx", "test.describe.serial.skip('group', run);");
+  script("app/escape.spec.jsx", "test.\\u0073kip();");
+  script("app/ignore.spec.ts", "// @ts-ignore\nother.\\u0073kip();");
+  script("app/hex.test.ts", "runner['\\x73kip']();");
+  script("app/windows.spec.ts", "test.skip();\r");
+  script("app/mac.spec.ts", "// note\rtest.skip();");
+  script("app/pass.test.ts", "off(0 || test);");
+  script("app/void.test.ts", "void test;");
+  script("app/bare.test.ts", "doWork();test;");
+  change("passAlias", "off(0 || authTest);");
+  change("outside", "registerHelper();");
+  change("windows", "authTest.skip();\r");
+  change("escaped", "authTest.sk\\u0069p();");
+  change("dynamic", "const h = await import('./helper');");
+  change("referenced", "const opts = {role: 'guest'};", {
+    lead: [],
+    before: ["const opts = {role: 'admin'};"],
+    tail: ["const authTest = test.extend(opts);", existing],
+  });
+  change("multi", "", {
+    lead: ["const a = 1, authTest = test.extend({});", existing],
+    before: ['authTest("drop", run);'],
+  });
+  change("move", "// moved", {
+    path: "docs/moved.ts",
+    previous_filename: "app/moved.spec.tsx",
+    status: "renamed",
+  });
+  files.push({ filename: "app/deleted.spec.ts", status: "removed" });
+  required.push("app/deleted.spec.ts");
+  for (const field of [
+    "grep",
+    "testIgnore",
+    "projects",
+    "workers",
+    "timeout",
+  ]) {
+    script("packages/" + field + "/playwright.config.ts", field + ": value,");
+  }
+  change("reduction", "retries: 1,", {
+    path: "playwright.config.ts",
+    before: ["retries: 2,"],
+    lead: [],
+    review: false,
+  });
+  for (const [name, code] of Object.entries({
+    assertion: "expect(page).toBeTruthy();",
+    block: 'test("loads", run);',
+    suite: 'test.describe("group", () => { test("opens", run); });',
+    step: 'await test.step("nav", run);',
+    array: "expect(items[0]).toBe(1);",
+    cast: "const title = (await page.title()) as string;",
+    hook: "test.beforeEach(setup);",
+    camel: "const skipButton = page.locator(onlyChild);",
+  }))
+    script("app/" + name + ".spec.ts", code, false);
+  script(
+    "app/render.test.tsx",
+    'test("renders", () => expect(<span />).toBeTruthy());',
+    false,
+  );
 
   // Batch the independent patches in one workflow run and check every path.
   const output = await run({ files, override });

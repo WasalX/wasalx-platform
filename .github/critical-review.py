@@ -15,7 +15,7 @@ import sys
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
-BROWSER_FIXTURE = re.compile(r"tests/e2e/[^/]+\.fixture\.ts")
+BROWSER_FIXTURE = re.compile(r".+\.fixture\.[^/]+")
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
@@ -23,7 +23,7 @@ TEST_FILE = re.compile(
     r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py|hosted-[\w-]+\.mjs|"
     r"fixtures/native-session-state-contract\.rb)$"
 )
-PLAYWRIGHT_CONFIG = re.compile(r"playwright(?:\.[\w-]+)?\.config\.[cm]?[jt]s")
+PLAYWRIGHT_CONFIG = re.compile(r"(?:.*/)?playwright(?:\.[\w-]+)?\.config\.[^/]+")
 TEST_DECLARATION = re.compile(
     r"\b(?:test|it)(?:\s*\.\s*(?:skip\)|skip|only|todo))?\(\s*"
     r"(?P<quote>['\"`])(?P<title>(?:\\.|(?!(?P=quote)).)*)(?P=quote)"
@@ -329,14 +329,24 @@ def changed_files(endpoint, number, head, branch):
     return paths, files, live_base
 
 
+def normalize_lines(text):
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def patch_lines(file):
     additions, deletions = file["additions"], file["deletions"]
     if type(additions) is not int or type(deletions) is not int:
         raise ValueError("Invalid diff counts")
     hunks = [
         (int(start) if count == "0" else int(start) - 1, body.split("\n"))
-        for start, count, body in PATCH_HUNK.findall(file["patch"])
+        for start, count, body in PATCH_HUNK.findall(normalize_lines(file["patch"]))
     ]
+    if any(
+        line and not line.startswith((" ", "+", "-", "\\ No newline"))
+        for _, hunk in hunks
+        for line in hunk
+    ):
+        return None
     added = [line[1:] for _, hunk in hunks for line in hunk if line.startswith("+")]
     removed = [line[1:] for _, hunk in hunks for line in hunk if line.startswith("-")]
     if len(added) != additions or len(removed) != deletions:
@@ -348,7 +358,7 @@ def is_test_support(path):
     # Helpers can change what runs without changing any assertion or declaration.
     if path.startswith("scripts/test-"):
         return True
-    if not path.startswith("tests/"):
+    if not path.startswith("tests/") or PLAYWRIGHT_CONFIG.fullmatch(path):
         return False
     if not (TEST_FILE.search(path) or BROWSER_FIXTURE.fullmatch(path)):
         return True
@@ -369,17 +379,20 @@ FIXTURE_RESERVED = frozenset(
     "serial parallel configure".split()
 )
 BROWSER_CONTROL = re.compile(
-    r"\b(?:skip|fixme|fail|only|extend)\b"
-    r"|\b(?:import\b.*\bas|as\s+[\w$]+)\b|\.fixture\b"
-    r"|[\w$)\]]\s*(?:\?\.)?\s*\["
+    r"\b(?:skip|fixme|fail|only|extend|configure)\b"
+    r"|\b(?:eval|import)\s*\(|\bnew\s+Function\b|\bReflect\s*\."
+    r"|\bObject\s*\.\s*assign\b|\\[ux]|\bexport\s*\*"
+    r"|\bimport\b.*\bas\b|\.fixture\b|['\"]\.\./"
 )
 FIXTURE_BINDING = re.compile(
-    r"\b(?:const|let|var)\s+([^=;]+?)\s*=\s*[\w$]+\s*\.\s*extend\b"
+    r"(?:\b(?:const|let|var)\s+|,)\s*([^=;,]+?)\s*=\s*[\w$]+\s*\.\s*extend\b"
 )
+PLAYWRIGHT_HELPER = re.compile(r"@playwright/test|\btest\s*\.\s*extend\b")
+SCRIPT = re.compile(r"\.(?:[cm]?[jt]s|[jt]sx)$")
 INLINE_COMMENT = re.compile(r"/\*.*?\*/")
 
 
-def browser_cases(source, aliases):
+def browser_cases(source, aliases, changed):
     # This mask can prove a case exists. Never use it to rule out a modifier:
     # template substitutions and code after an ambiguous slash may be masked.
     code = js_code(source)
@@ -394,12 +407,50 @@ def browser_cases(source, aliases):
         match.start(1)
         for match in re.finditer(r"\b(\w+)\s*\([^(){};]*\)\s*\{", masked)
     )
-    return {
-        match[1]
-        for match in re.finditer(r"(?m)^[ \t]*(\w+)\s*\(", masked)
-        if (match[1] == "test" or match[1] in aliases)
-        and match.start(1) not in members
-    }
+    # Only direct case/hook calls own fixture code. Any other changed
+    # statement may affect setup, including objects referenced by extend().
+    cases = set()
+    depth = offset = 0
+    changed = set(changed)
+    original = source.split("\n")
+    names = aliases | {"test"}
+    for row, line in enumerate(masked.split("\n")):
+        if not depth:
+            call = re.match(
+                r"\s*(\w+)(\s*\.\s*(?:beforeEach|afterEach|beforeAll|afterAll))?\s*\(",
+                line,
+            )
+            if (
+                call
+                and call[1] in names
+                and offset + call.start(1) not in members
+            ):
+                if not call[2]:
+                    cases.add(call[1])
+            elif (
+                row in changed
+                and original[row].strip()
+                and not original[row].lstrip().startswith("//")
+                and not (
+                    ASSERTION.match(line.lstrip().removeprefix("await "))
+                    and ";" not in line.rstrip().removesuffix(";")
+                )
+            ):
+                return set()
+            else:
+                offset += len(line) + 1
+                continue
+        for index, char in enumerate(line):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if not depth:
+                    if row in changed and line[index + 1 :].strip(" ;\t"):
+                        return set()
+                    break
+        offset += len(line) + 1
+    return cases if not depth else set()
 
 
 def browser_setup(source):
@@ -422,12 +473,13 @@ def browser_line(line):
 
 def browser_requires_review(file, repo, hunks, fixture, old_tests):
     aliases = set()
-    if file.get("sha"):
+    if file.get("sha") and (fixture or SCRIPT.search(file["filename"])):
         sources = reconstruct_before_after(repo, file, hunks)
         if not sources:
             return True
         before, after = sources
-        if browser_setup(before) != browser_setup(after):
+        setup = browser_setup(after)
+        if browser_setup(before) != setup:
             return True
         aliases = {
             match[1].strip()
@@ -440,10 +492,12 @@ def browser_requires_review(file, repo, hunks, fixture, old_tests):
             for name in aliases
         ):
             return True
-        if fixture:
-            cases = browser_cases(after, aliases)
+        if fixture or setup:
+            old_rows, new_rows = changed_rows(hunks)
+            cases = browser_cases(after, aliases, new_rows)
             if not cases or (
-                file["status"] != "added" and browser_cases(before, aliases) != cases
+                file["status"] != "added"
+                and browser_cases(before, aliases, old_rows) != cases
             ):
                 return True
     elif fixture:
@@ -452,10 +506,16 @@ def browser_requires_review(file, repo, hunks, fixture, old_tests):
     # Never rewrite a token in a declaration, assertion or member access.
     # Passing a binding as data can delegate disabling to an arbitrary helper.
     names = "|".join(sorted(aliases | {"test"}))
-    value = re.compile(rf"(?:^|[=(,:]|\breturn)\s*(?:{names})(?![\w$]|\s*\()")
+    value = re.compile(
+        rf"(?<![\w$])(?:{names})(?![\w$'\"]|\s*\("
+        r"|\s*\.\s*(?:describe|step|beforeEach|afterEach|beforeAll|afterAll|"
+        r"use|info|slow|setTimeout)\s*\()"
+    )
+    registration = fixture or ".spec." in file["filename"]
     for _, hunk in hunks:
         new_lines = [line for line in hunk if line.startswith((" ", "+"))]
         partitions = set(partition_rows(new_lines, old_tests))
+        removed = [line[1:] for line in hunk if line.startswith("-")]
         for row, line in enumerate(new_lines):
             if not line.startswith("+"):
                 continue
@@ -467,10 +527,18 @@ def browser_requires_review(file, repo, hunks, fixture, old_tests):
             ):
                 continue
             text = browser_line(line[1:])
+            # Removing a trailing timeout leaves the preceding statements
+            # unchanged. The normal marker and timeout comparisons still run.
+            if text.endswith(";") and any(
+                old.startswith(text)
+                and re.fullmatch(r"test\.setTimeout\([0-9_]+\);?", old[len(text) :])
+                for old in removed
+            ):
+                continue
             if (
                 BROWSER_CONTROL.search(text)
                 or value.search(text)
-                or (fixture and re.search(r"\bexport\b", text))
+                or (registration and re.search(r"\bexport\b", text))
             ):
                 return True
         # Removing an alias call can remove a case without changing the set
@@ -481,15 +549,33 @@ def browser_requires_review(file, repo, hunks, fixture, old_tests):
             text = browser_line(line[1:])
             if (
                 re.search(r"\.\s*extend\b", text)
-                or (fixture and re.search(r"\bexport\b", text))
+                or (registration and re.search(r"\bexport\b", text))
                 or any(re.search(rf"\b{name}\s*[.(]", text) for name in aliases)
             ):
                 return True
     return False
 
 
+def playwright_helpers(files):
+    # Bind re-exports to the same verdict even when they precede the helper.
+    helpers, barrels = set(), set()
+    for file in files:
+        path = file["filename"]
+        if not SCRIPT.search(path) or file["status"] == "removed":
+            continue
+        for line in normalize_lines(file.get("patch") or "").split("\n"):
+            if not line.startswith("+") or line[1:].lstrip().startswith("//"):
+                continue
+            text = browser_line(line[1:])
+            if PLAYWRIGHT_HELPER.search(text) and not PLAYWRIGHT_CONFIG.fullmatch(path):
+                helpers.add(path)
+            if re.search(r"\bexport\s*\*\s*from\b", text):
+                barrels.add(path)
+    return helpers | barrels if helpers else set()
+
+
 def test_review_paths(files, repo):
-    paths = set()
+    paths = playwright_helpers(files)
     removed_checks = {}
     new_checks = Counter()
     for file in files:
@@ -517,7 +603,7 @@ def test_review_paths(files, repo):
             continue
         added, removed, hunks = patch
         old_tests = declarations(removed)
-        browser = path.startswith("tests/e2e/") or path.endswith(".spec.ts")
+        browser = not config and (SCRIPT.search(path) or fixture or path.startswith("tests/"))
         if browser and browser_requires_review(file, repo, hunks, fixture, old_tests):
             paths.add(path)
         elif any(
@@ -525,7 +611,7 @@ def test_review_paths(files, repo):
             for _, hunk in hunks
         ):
             paths.add(path)
-        elif config and (added or removed) and not retries_in_code(repo, file, hunks):
+        elif config and (not file.get("sha") or not retries_in_code(repo, file, hunks)):
             # A retry-only change binds review unless every changed line is code.
             paths.add(path)
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
@@ -677,20 +763,16 @@ def reconstruct_before_after(repo, file, hunks):
     content = blob_text(repo, commit_sha(file["sha"]))
     if content is None:
         return None
-    after = [line.removesuffix("\r") for line in content.split("\n")]
+    after = normalize_lines(content).split("\n")
     before = []
     end = 0
     # The PR patch uses the merge base, which can differ from the event's base commit.
     for start, hunk in hunks:
-        new = [
-            line[1:].removesuffix("\r") for line in hunk if line.startswith((" ", "+"))
-        ]
+        new = [line[1:] for line in hunk if line.startswith((" ", "+"))]
         if start < end or start > len(after) or after[start : start + len(new)] != new:
             return None
         before.extend(after[end:start])
-        before.extend(
-            line[1:].removesuffix("\r") for line in hunk if line.startswith((" ", "-"))
-        )
+        before.extend(line[1:] for line in hunk if line.startswith((" ", "-")))
         end = start + len(new)
     before.extend(after[end:])
     return (
@@ -1102,14 +1184,19 @@ def retry_only_pairs(hunk):
     Returns None when any changed line differs in anything but a retry value,
     or when the removed and added lines do not pair up in order.
     """
-    removed = [line[1:] for line in hunk if line.startswith("-") and line[1:].strip()]
-    added = [line[1:] for line in hunk if line.startswith("+") and line[1:].strip()]
-    if len(removed) != len(added):
+    removed = [line[1:] for line in hunk if line.startswith("-")]
+    added = [line[1:] for line in hunk if line.startswith("+")]
+    if not removed or len(removed) != len(added):
         return None
     for before, after in zip(removed, added):
         if not RETRIES.search(before) or without_retry_values(
             before
         ) != without_retry_values(after):
+            return None
+        if not any(
+            COUNT.fullmatch(old) and COUNT.fullmatch(new) and int(new) < int(old)
+            for old, new in zip(retry_values(before), retry_values(after))
+        ):
             return None
     return list(zip(removed, added))
 
