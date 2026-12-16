@@ -581,11 +581,7 @@ test("browser review checks changed code independently of alias parsing", async 
     before: ["  'node:test';"],
   });
   script("src/split.ts", "const runner = base\n  .extend({});");
-  script(
-    "src/ordinary.ts",
-    "// import { test } from 'vitest';\nconst n = 1;",
-    false,
-  );
+  script("src/ordinary.ts", "// import { test } from 'vitest';\nconst n = 1;");
   change(
     "newSpec",
     "import { test, expect } from '@playwright/test';\ntest('new', async ({page}) => { await page.goto('/'); expect(page.url()).toContain('/'); });",
@@ -617,6 +613,90 @@ test("browser review checks changed code independently of alias parsing", async 
     commonjs: "const {test, expect} = require('@playwright/test');",
   }))
     script("safe/" + name + ".spec.js", code, false);
+
+  change("shadow", "  const ready = false;", {
+    spec: true,
+    lead: ["const ready = check();", "test('flow', () => {"],
+    tail: ["  test.skip(!ready);", "});"],
+  });
+  change("later", "let available = true;", {
+    spec: true,
+    lead: [],
+    tail: ["expect(available).toBeTruthy();"],
+  });
+  for (const name of [
+    "process",
+    "Boolean",
+    "Number",
+    "Array",
+    "Promise",
+    "Error",
+    "URL",
+    "global",
+    "console",
+    "undefined",
+    "require",
+    "module",
+    "exports",
+    "setInterval",
+    "fetch",
+    "page",
+    "context",
+    "request",
+  ])
+    script("bindings/" + name + ".spec.ts", "const " + name + " = false;");
+  for (const [name, code] of Object.entries({
+    duplicate:
+      "const ready = true; test('flow', () => { let ready = false; });",
+    parameter: "test('a', ({ready}) => { const ready = false; });",
+    evaluate:
+      "const btn = page.locator('button'); await btn.evaluate(handler);",
+    arbitrary: "const btn = 'button'; await btn.click();",
+    mutable: "let btn = page.locator('button'); await btn.click();",
+    actionArgs:
+      "const btn = page.locator('button'); await btn.fill(getValue());",
+    escapedScope:
+      "test('a', () => { const btn = page.locator('button'); }); await btn.click();",
+    continued: "const x = 'label'\n(unknown)();",
+    splitMember: "expect(ready).toBeTruthy()\n.constructor('run')();",
+    splitImport: "import\n(path);",
+    splitAwait: "await\nReflect.get(target, name)();",
+  }))
+    script("unsafe/" + name + ".spec.ts", code);
+  for (const [name, code] of Object.entries({
+    locator: "const btn = page.getByRole('button'); await btn.click();",
+    hover: "const row = page.locator('tr'); await row.hover({timeout: 300});",
+    asi: "const label = 'Home'\nexpect(label).toBe('Home')",
+    nestedAsi:
+      "test('ok', async ({page}) => {\nconst btn = page.locator('button')\nawait btn.click()\n})",
+  }))
+    script("accepted/" + name + ".spec.ts", code, false);
+  for (const [name, code] of Object.entries({
+    backtickRequire: "require(`@playwright/test`);",
+    backtickImport: "import(`@playwright/test`);",
+    runnerText: "const runner = 'node:test';",
+    concatenated: "import('@playwright/' + 'test');",
+    dynamic: "import(mod);",
+    variable: "require\n(variable);",
+    call: "require(getModule());",
+    interpolated: "import(`${moduleName}`);",
+    escaped: "require('\\u006eode:path');",
+    hex: "require('\\x61');",
+    extra: "require('other', opts);",
+    spaced: "import /* module */\n (name);",
+    split: "const mod = import('no' + 'de:path');",
+  }))
+    script("lib/" + name + ".ts", code);
+  change("removedRunnerText", "const n = 1;", {
+    path: "lib/removed-runner.js",
+    lead: [],
+    before: ["// vitest"],
+  });
+  script(
+    "src/static.ts",
+    "const path = require('node:path'); import(`./plain`);",
+    false,
+  );
 
   // Batch the independent patches in one workflow run and check every path.
   const output = await run({ files, override });

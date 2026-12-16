@@ -384,6 +384,23 @@ UNSAFE_NAMES = frozenset(
     "debugger export skip fixme fail only slow setTimeout configure extend todo "
     "constructor prototype __proto__ this super arguments".split()
 )
+# A new local must not replace the runtime or a fixture used by existing guards.
+RESERVED_LOCALS = UNSAFE_NAMES | frozenset(
+    "await break case catch class const continue default delete do else enum extends "
+    "false finally for if implements import in instanceof interface let new null of "
+    "package private protected public return static switch throw true try typeof var "
+    "void while yield async function abstract as from get set "
+    "Boolean Array String Number BigInt Promise Error TypeError SyntaxError RangeError "
+    "ReferenceError URIError EvalError AggregateError RegExp Date Math JSON Symbol "
+    "Set Map WeakMap WeakSet WeakRef Intl ArrayBuffer DataView Uint8Array Atomics "
+    "URL URLSearchParams TextEncoder TextDecoder AbortController AbortSignal Buffer "
+    "global document navigator location history console performance crypto screen top parent opener name frames "
+    "undefined NaN Infinity isNaN isFinite parseInt parseFloat require module exports "
+    "__dirname __filename setInterval clearInterval clearTimeout setImmediate "
+    "clearImmediate queueMicrotask fetch Request Response Headers WebSocket "
+    "localStorage sessionStorage alert confirm prompt page browser context request "
+    "playwright browserName baseURL testDir testIdAttribute".split()
+)
 TEST_MODULES = {
     "@playwright/test": {"test", "expect"},
     "vitest": {"test", "expect", "describe", "it", "assert"},
@@ -392,9 +409,7 @@ TEST_MODULES = {
     "node:assert/strict": {"assert"},
 }
 HOOKS = {"beforeEach", "afterEach", "beforeAll", "afterAll"}
-READS = {
-    "url",
-    "title",
+LOCATORS = {
     "locator",
     "getByRole",
     "getByText",
@@ -403,6 +418,10 @@ READS = {
     "getByPlaceholder",
     "getByAltText",
     "getByTitle",
+}
+READS = LOCATORS | {
+    "url",
+    "title",
     "first",
     "last",
     "nth",
@@ -415,16 +434,24 @@ READS = {
     "isEnabled",
     "isChecked",
 }
-ACTIONS = {
-    "goto",
-    "close",
+LOCATOR_ACTIONS = {
     "click",
     "fill",
     "check",
     "uncheck",
     "press",
     "selectOption",
+    "hover",
+    "focus",
+    "blur",
+    "clear",
+    "type",
+    "tap",
+    "dblclick",
+    "scrollIntoViewIfNeeded",
+    "waitFor",
 }
+ACTIONS = LOCATOR_ACTIONS | {"goto", "close"}
 MATCHERS = {
     "toBe",
     "toEqual",
@@ -459,6 +486,7 @@ def statement_tokens(source):
     tokens = []
     pairs = {"(": ")", "[": "]", "{": "}"}
     pos = 0
+    newline = False
     if JS_ODD_BREAKS.search(source):
         raise ValueError
     while pos < len(source):
@@ -466,12 +494,33 @@ def statement_tokens(source):
         if not match:
             raise ValueError
         token, pos = match[0], match.end()
-        if match.lastgroup == "space":
-            continue
-        if match.lastgroup == "comment":
-            if DIRECTIVE.search(token):
+        if match.lastgroup in {"space", "comment"}:
+            if match.lastgroup == "comment" and DIRECTIVE.search(token):
                 raise ValueError
+            newline |= "\n" in token
             continue
+        # Infer a separator only between a complete value or call and a known
+        # statement starter in a block. Never split arguments or continuations.
+        if (
+            newline
+            and tokens
+            and (not stack or (stack[-1][1] == "{" and stack[-1][0][-1:] == ["=>"]))
+            and token
+            in {
+                "const",
+                "let",
+                "await",
+                "test",
+                "describe",
+                "it",
+                "expect",
+                "assert",
+                "import",
+            }
+            and (isinstance(tokens[-1], tuple) or literal(tokens[-1], set()))
+        ):
+            tokens.append(";")
+        newline = False
         if token in UNSAFE_NAMES or re.search(r"\\[ux]|\$\{", token):
             raise ValueError
         if token in pairs:
@@ -561,9 +610,17 @@ def safe_import(tokens):
 class TestStatements:
     """Recognize complete statements in a deliberately small JS/TS grammar."""
 
-    def __init__(self, aliases):
+    def __init__(self, aliases, before):
         self.tests = aliases | {"test"}
         self.bindings = self.tests | {"describe", "it", "assert", "expect"}
+        # Use the entire reconstructed base, not only the lines near the edit.
+        self.known_base = before is not None
+        self.taken = (
+            set(RESERVED_LOCALS)
+            | self.bindings
+            | set(re.findall(r"\b\w+\b", before or ""))
+        )
+        self.declared = set()
 
     def arguments(self, token):
         return group(token, "(") and all(self.atom(arg) for arg in parts(token[1]))
@@ -631,9 +688,14 @@ class TestStatements:
             )
         ):
             return False
+        if params:
+            names = {item[0] for item in parts(params[0][1])}
+            if names & self.declared:
+                return False
+            self.taken.update(names)
         if len(tokens) == 3 and group(tokens[2], "{"):
             return self.block(tokens[2][1])
-        return tokens[2] in {"expect", "assert"} and self.statement(tokens[2:])
+        return tokens[2] in {"expect", "assert"} and self.statement(tokens[2:], set())
 
     def registration(self, tokens, awaited):
         name = tokens[0]
@@ -663,17 +725,26 @@ class TestStatements:
             and self.callback(args[1])
         )
 
-    def statement(self, tokens):
+    def statement(self, tokens, locators):
         if not tokens:
             return True
         if safe_import(tokens):
             return True
         if tokens[0] in {"const", "let"}:
-            if len(tokens) > 1 and tokens[1] in self.bindings:
-                return False
             if not (len(tokens) >= 4 and identifier(tokens[1]) and tokens[2] == "="):
                 return False
-            value = tokens[3:]
+            name, value = tokens[1], tokens[3:]
+            if not self.known_base or name in self.taken or name in self.declared:
+                return False
+            self.declared.add(name)
+            if (
+                tokens[0] == "const"
+                and len(value) == 4
+                and value[2] in LOCATORS
+                and self.page_call(value)
+            ):
+                locators.add(name)
+                return True
             if group(value[0], "("):
                 inner = value[0][1]
                 return self.atom(value) and inner[:2] == ("await", "page")
@@ -711,10 +782,25 @@ class TestStatements:
                 in {"equal", "strictEqual", "deepEqual", "deepStrictEqual", "ok"}
                 and self.arguments(tokens[3])
             )
+        if awaited and tokens[0] in locators:
+            return (
+                len(tokens) == 4
+                and tokens[1] == "."
+                and tokens[2] in LOCATOR_ACTIONS
+                and group(tokens[3], "(")
+                and all(
+                    len(arg) == 1 and literal(arg[0], self.bindings)
+                    for arg in parts(tokens[3][1])
+                )
+            )
         return awaited and self.page_call(tokens, actions=True)
 
     def block(self, tokens):
-        return all(self.statement(statement) for statement in parts(tokens, ";"))
+        # Locator provenance never crosses a callback or insertion boundary.
+        locators = set()
+        return all(
+            self.statement(statement, locators) for statement in parts(tokens, ";")
+        )
 
 
 FIXTURE_BINDING = re.compile(
@@ -791,6 +877,7 @@ def added_statements(hunks):
 
 def javascript_requires_review(file, repo, hunks, fixture):
     aliases = set()
+    before = "" if file["status"] == "added" else None
     if file.get("sha"):
         sources = reconstruct_before_after(repo, file, hunks)
         if not sources:
@@ -819,7 +906,7 @@ def javascript_requires_review(file, repo, hunks, fixture):
     elif fixture:
         return True
 
-    parser = TestStatements(aliases)
+    parser = TestStatements(aliases, before)
     try:
         return any(
             not parser.block(statement_tokens(source))
@@ -829,9 +916,12 @@ def javascript_requires_review(file, repo, hunks, fixture):
         return True
 
 
+RUNNER_TEXT = re.compile(r"@playwright|vitest|node:test")
+# Only a single, unescaped constant module name makes a loader call static.
 TEST_HELPER = re.compile(
-    r"""\b(?:from|import|require)\s*\(?\s*['"](?:@playwright/test|vitest|node:test)['"]"""
-    r"|\.\s*extend\s*(?:<|\()"
+    r"\.\s*extend\s*(?:<|\()"
+    r"|\b(?:import|require)\s*(?:\?\.\s*)?\((?!\s*"
+    r"""(?:'[^'\\\n]*'|"[^"\\\n]*"|`(?:[^`\\$]|\$(?!\{))*`)\s*\))"""
 )
 
 
@@ -875,7 +965,7 @@ def test_helper_changes(files, repo):
             text = EXPRESSION_TOKEN.sub(
                 lambda m: " " if m[0].startswith(("//", "/*")) else m[0], source
             )
-            if TEST_HELPER.search(text):
+            if RUNNER_TEXT.search(source) or TEST_HELPER.search(text):
                 helpers.add(path)
             if re.search(r"\bexport\s*\*\s*from\b", text):
                 barrels.add(path)
