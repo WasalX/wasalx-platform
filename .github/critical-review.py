@@ -1157,6 +1157,12 @@ def command_words(command):
     yield words
 
 
+SCRIPT_SELECTOR = re.compile(
+    r"--(?:filter|workspace|workspaces|prefix|dir|cwd|recursive)(?:=.*)?"
+    r"|-(?:[FCw].*|r(?:=.*)?)"
+)
+
+
 class BrowserGraph:
     def __init__(self, repo, commit, pool):
         self.repo = repo
@@ -1168,6 +1174,7 @@ class BrowserGraph:
         }
         self.dynamic_storage = False
         self.packages = None
+        self.config_cache = {}
         self.options = self.compiler_options("tsconfig.json")
         self.build_configs = [
             p
@@ -1181,12 +1188,100 @@ class BrowserGraph:
             raise ValueError(f"Unreadable browser dependency {path}")
         return normalize_lines(text)
 
+    def parent_config(self, path, specifier):
+        if not isinstance(specifier, str) or not specifier:
+            raise UnresolvedDependency(f"invalid extends in {path}")
+        if specifier.startswith(("./", "../")) or specifier in {".", ".."}:
+            target = posixpath.join(posixpath.dirname(path), specifier)
+        else:
+            parts = specifier.split("/")
+            package = "/".join(parts[:2] if specifier.startswith("@") else parts[:1])
+            matches = [
+                (root, pkg)
+                for root, pkg in self.manifests().items()
+                if pkg.get("name") == package
+            ]
+            if len(matches) != 1:
+                raise UnresolvedDependency(f"unknown config package in {path}")
+            root, pkg = matches[0]
+            target = posixpath.join(
+                root,
+                specifier[len(package) + 1 :] or pkg.get("tsconfig", "tsconfig.json"),
+            )
+        target = posixpath.normpath(target)
+        for candidate in (
+            target,
+            target + ".json",
+            posixpath.normpath(posixpath.join(target, "tsconfig.json")),
+        ):
+            if candidate in self.files:
+                return candidate
+        raise UnresolvedDependency(f"unresolved extends in {path}")
+
     def compiler_options(self, path):
         if path not in self.files:
             return {}
-        return parse_unique_json_object(without_comments(self.read(path))).get(
-            "compilerOptions", {}
-        )
+        if path in self.config_cache:
+            return self.config_cache[path]
+        # Relative options belong to their declaring file. TypeScript's
+        # configDir placeholder instead follows the consuming project.
+        project = posixpath.dirname(path) or "."
+        resolved = {}
+
+        def location(base, value):
+            if not isinstance(value, str):
+                raise UnresolvedDependency(f"invalid compiler path in {path}")
+            if value.startswith("${configDir}"):
+                return posixpath.normpath(value.replace("${configDir}", project))
+            return posixpath.normpath(posixpath.join(base, value))
+
+        def visit(current, active):
+            if current in active:
+                raise UnresolvedDependency(f"cyclic extends in {current}")
+            if current in resolved:
+                return resolved[current]
+            config = parse_unique_json_object(without_comments(self.read(current)))
+            parents = config.get("extends", [])
+            if isinstance(parents, str):
+                parents = [parents]
+            own = config.get("compilerOptions", {})
+            if not isinstance(parents, list) or not isinstance(own, dict):
+                raise UnresolvedDependency(f"invalid TypeScript config {current}")
+            options = {}
+            for specifier in parents:
+                parent = self.parent_config(current, specifier)
+                options.update(visit(parent, active | {current}))
+            directory = posixpath.dirname(current)
+            for key in ("baseUrl", "rootDir", "outDir"):
+                if key in own:
+                    options[key] = location(directory, own[key])
+            if "paths" in own:
+                if not isinstance(own["paths"], dict):
+                    raise UnresolvedDependency(f"invalid paths in {current}")
+                paths = {}
+                for pattern, entries in own["paths"].items():
+                    if not isinstance(entries, list) or not entries:
+                        raise UnresolvedDependency(f"invalid paths in {current}")
+                    paths[pattern] = [
+                        location(options.get("baseUrl", directory), item)
+                        for item in entries
+                    ]
+                options["paths"] = paths
+            resolved[current] = options
+            return options
+
+        try:
+            self.config_cache[path] = visit(path, set())
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            OSError,
+            subprocess.SubprocessError,
+            RecursionError,
+        ) as exc:
+            raise UnresolvedDependency(f"cannot resolve {path}: {exc}") from exc
+        return self.config_cache[path]
 
     def paths(self, raw):
         path = posixpath.normpath(raw)
@@ -1236,14 +1331,11 @@ class BrowserGraph:
                 continue
             options = self.compiler_options(config)
             if "outDir" in options:
-                output = (
-                    posixpath.normpath(posixpath.join(directory, options["outDir"]))
-                    + "/"
-                )
+                output = options["outDir"] + "/"
                 if target.startswith(output):
                     relative = target[len(output) :].replace(".d.ts", ".ts")
                     yield from self.paths(
-                        posixpath.join(directory, options.get("rootDir", "."), relative)
+                        posixpath.join(options.get("rootDir", directory), relative)
                     )
 
     def resolve(self, source, name):
@@ -1261,10 +1353,7 @@ class BrowserGraph:
                 for target in mapped_paths(rules, name)
             )
         else:
-            raw.extend(
-                posixpath.join(self.options.get("baseUrl", ""), target)
-                for target in mapped_paths(self.options.get("paths", {}), name)
-            )
+            raw.extend(mapped_paths(self.options.get("paths", {}), name))
             if name.startswith("@/"):
                 raw.append(name[2:])
             if "baseUrl" in self.options and not name.startswith(("/", "node:")):
@@ -1322,7 +1411,12 @@ class BrowserGraph:
                 for index, manager in enumerate(words):
                     if manager not in {"npm", "pnpm", "yarn", "bun"}:
                         continue
-                    args = [w for w in words[index + 1 :] if not w.startswith("-")]
+                    arguments = words[index + 1 :]
+                    if any(SCRIPT_SELECTOR.fullmatch(arg) for arg in arguments):
+                        raise UnresolvedDependency(
+                            "workspace or directory selector in server script"
+                        )
+                    args = [w for w in arguments if not w.startswith("-")]
                     if args[:1] == ["run"]:
                         args = args[1:]
                     elif manager == "npm" and args[:1] not in (["test"], ["start"]):
@@ -1333,7 +1427,11 @@ class BrowserGraph:
                     name = args[0]
                     if name not in seen:
                         seen.add(name)
-                        pending.append(scripts[name])
+                        pending.extend(
+                            scripts[hook]
+                            for hook in (f"pre{name}", name, f"post{name}")
+                            if hook in scripts
+                        )
                     break
 
     def config_paths(self, path, text):

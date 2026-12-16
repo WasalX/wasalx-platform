@@ -671,3 +671,81 @@ with ThreadPoolExecutor(max_workers=2) as pool:
 `,
   ]);
 });
+
+test("server scripts follow lifecycle hooks and reject workspace selectors", () => {
+  execFileSync("python3", [
+    "-IB",
+    "-c",
+    `
+import runpy
+gate = runpy.run_path(".github/critical-review.py")
+graph = object.__new__(gate["BrowserGraph"])
+graph.files = {"pre.ts": None, "post.ts": None, "other.ts": None}
+scripts = {"launch": "echo ready"}
+graph.packages = {"": {"scripts": scripts}}
+for name in ("launch", "start", "test"):
+    scripts[name] = "echo ready"
+    scripts["pre" + name] = "node pre.ts && npm run launch"
+    scripts["post" + name] = "node post.ts"
+for command in ("npm run launch", "npm start", "npm test", "pnpm launch", "yarn run launch", "bun launch"):
+    assert set(graph.command_paths("", command)) == {"pre.ts", "post.ts"}, command
+for flag in ("--filter=ui", "-F=ui", "-Fui", "--workspace=ui", "-w", "--workspaces", "-ws", "-C", "--prefix=ui", "--dir", "--cwd=ui", "-r", "--recursive"):
+    scripts["nested"] = f"pnpm {flag} run launch"
+    try:
+        list(graph.command_paths("", "npm run nested"))
+    except gate["UnresolvedDependency"]:
+        continue
+    raise AssertionError(flag)
+`,
+  ]);
+});
+
+test("inherited TypeScript paths use the declaring config and ordered overrides", () => {
+  execFileSync("python3", [
+    "-IB",
+    "-c",
+    `
+import json, runpy
+from concurrent.futures import ThreadPoolExecutor
+gate = runpy.run_path(".github/critical-review.py")["browser_dependencies"].__globals__
+root = "tsconfig.json"
+sources = {
+    root: {"extends": ["./defaults", "@example/settings/base.json"]},
+    "defaults/tsconfig.json": {"compilerOptions": {"baseUrl":"."}},
+    "packages/settings/package.json": {"name":"@example/settings"},
+    "packages/settings/base.json": {"extends":"./tsconfig.base"},
+    "packages/settings/tsconfig.base.json": {"compilerOptions": {"baseUrl":"../../src","paths":{"alias/*":["lib/*"]}}},
+    "package.json": {"dependencies":{"lib":"1"}},
+    "src/lib/tool.ts": {},
+    "defaults/lib/tool.ts": {},
+    "lib/tool.ts": {},
+    "packages/settings/lib/tool.ts": {},
+}
+class Graph(gate["BrowserGraph"]):
+    def read(self, path):
+        if sources[path] is None:
+            raise ValueError("unreadable")
+        return json.dumps(sources[path])
+def tree(repo, commit):
+    return [{"type":"blob","mode":"100644","path":p,"sha":"a"*40} for p in sources]
+gate["commit_tree"] = tree
+gate["BrowserGraph"] = Graph
+with ThreadPoolExecutor(max_workers=2) as pool:
+    graph = Graph("repo", "head", pool)
+    assert graph.resolve("a.spec.ts","lib/tool") == {"src/lib/tool.ts"}
+    assert graph.resolve("a.spec.ts","alias/tool") == {"src/lib/tool.ts"}
+    sources[root]["compilerOptions"] = {"baseUrl": "."}
+    assert Graph("repo","head",pool).resolve("a.spec.ts","lib/tool") == {"lib/tool.ts"}
+    sources[root] = {"extends":"@example/settings/base.json"}
+    sources["packages/settings/base.json"] = {"compilerOptions":{"paths":{"local/*":["lib/*"],"consumer/*":["\${configDir}/lib/*"]}}}
+    graph = Graph("repo","head",pool)
+    assert graph.resolve("a.spec.ts","local/tool") == {"packages/settings/lib/tool.ts"}
+    assert graph.resolve("a.spec.ts","consumer/tool") == {"lib/tool.ts"}
+    for invalid in (None, {"extends":"./tsconfig.json"}, {"extends":"./missing"}, {"extends":[42]}):
+        sources[root] = {"extends":"./parent"}
+        sources["parent.json"] = invalid
+        candidates = {"unrelated.ts"}
+        assert gate["browser_dependencies"]("repo",["head"],candidates) == candidates
+`,
+  ]);
+});
