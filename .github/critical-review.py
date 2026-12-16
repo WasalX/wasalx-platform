@@ -15,6 +15,7 @@ import sys
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
+BROWSER_FIXTURE = re.compile(r"tests/e2e/[^/]+\.fixture\.ts")
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
@@ -349,7 +350,7 @@ def is_test_support(path):
         return True
     if not path.startswith("tests/"):
         return False
-    if not TEST_FILE.search(path):
+    if not (TEST_FILE.search(path) or BROWSER_FIXTURE.fullmatch(path)):
         return True
     # This Minitest suite exercises the session contract inside the fixture tree.
     if path == "tests/fixtures/native-session-state-contract.rb":
@@ -362,6 +363,23 @@ def is_test_support(path):
     )
 
 
+def browser_cases(source):
+    # Ignore hook setup, RegExp.test(), comments and strings. Playwright also
+    # registers cases through local test.extend() bindings.
+    code = js_code(source)
+    if code is None:
+        return set()
+    names = {"test"}
+    for match in re.finditer(r"(?m)^[ \t]*const\s+(\w+)\s*=\s*test\.extend\b", source):
+        if code[match.start(1)]:
+            names.add(match[1])
+    return {
+        match[1]
+        for match in re.finditer(r"(?m)^[ \t]*(\w+)\s*\(", source)
+        if match[1] in names and code[match.start(1)]
+    }
+
+
 def test_review_paths(files, repo):
     paths = set()
     removed_checks = {}
@@ -372,14 +390,17 @@ def test_review_paths(files, repo):
         if is_test_support(path) or is_test_support(old):
             paths.update({old, path})
             continue
-        if status in {"removed", "renamed"} and TEST_FILE.search(old):
+        if status in {"removed", "renamed"} and (
+            TEST_FILE.search(old) or BROWSER_FIXTURE.fullmatch(old)
+        ):
             paths.update({old, path})
         config = PLAYWRIGHT_CONFIG.fullmatch(path)
         if PLAYWRIGHT_CONFIG.fullmatch(old) and (status == "removed" or old != path):
             # Removing or renaming a Playwright configuration drops its whole browser plan.
             paths.update({old, path})
             continue
-        if status == "removed" or not (config or TEST_FILE.search(path)):
+        fixture = BROWSER_FIXTURE.fullmatch(path)
+        if status == "removed" or not (config or fixture or TEST_FILE.search(path)):
             continue
         patch = patch_lines(file) if file.get("patch") and status != "changed" else None
         # Bind the path to the review when GitHub does not supply a complete patch.
@@ -387,6 +408,30 @@ def test_review_paths(files, repo):
             paths.add(path)
             continue
         added, removed, hunks = patch
+        if fixture:
+            sources = (
+                reconstruct_before_after(repo, file, hunks) if file.get("sha") else None
+            )
+            if not sources:
+                paths.add(path)
+                continue
+            before, after = sources
+            cases = browser_cases(after)
+            # Adding a first case to an existing helper still changes support.
+            if not cases or (status != "added" and browser_cases(before) != cases):
+                paths.add(path)
+                continue
+            aliases = cases - {"test"}
+            if aliases:
+                binding = re.compile(
+                    r"\b(?:" + "|".join(sorted(aliases)) + r")(?=\s*[.(])"
+                )
+                hunks = [
+                    (start, [binding.sub("test", line) for line in hunk])
+                    for start, hunk in hunks
+                ]
+                removed = [binding.sub("test", line) for line in removed]
+                added = [binding.sub("test", line) for line in added]
         old_tests = declarations(removed)
         if any(
             weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)

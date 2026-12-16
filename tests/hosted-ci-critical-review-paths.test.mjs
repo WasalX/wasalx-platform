@@ -54,7 +54,8 @@ test("critical review binds test support changes to the reviewed content", async
     axe,
     "tests/app-first-load-js-budget.json",
     "tests/hosted-ci-support.mjs",
-    "tests/e2e/example.fixture.ts",
+    "tests/e2e/journey-captures.mjs",
+    "tests/e2e/tenant-view-ready.ts",
     "tests/fixtures/hosted-ci-reporter-failure.mjs",
     "tests/hosted-ci-critical-review-manifest-fixture.mjs",
     "tests/meta-legacy-migration-fixture-postgres.mjs",
@@ -105,6 +106,7 @@ test("project suites distinguish added and removed assertions", async (t) => {
     "tests/hosted-keycloak-identity.mjs",
     "tests/admin-browser.mjs",
     "tests/qualification-fixtures-postgres.mjs",
+    "tests/meta-cost-scenarios-postgres.mjs",
     "tests/restoration-operation-postgres-check.mjs",
     "tests/quarantine-real-schema-check.mjs",
     "tests/mailbox-admin-native.rb",
@@ -137,4 +139,73 @@ test("project suites distinguish added and removed assertions", async (t) => {
       run({ ...change(false), comments: [], expected: missing }),
     );
   }
+});
+
+test("browser fixtures require real Playwright cases for weakening checks", async (t) => {
+  const { run, missing, sourceChange, testPatch } =
+    await createCriticalReviewHarness(t);
+  const assertion = "await expect(locator).toBeVisible();";
+  const filename = "tests/e2e/connection-recovery.fixture.ts";
+  for (const [path, name, setup] of [
+    [filename, "test", []],
+    [
+      "tests/e2e/group-invite.fixture.ts",
+      "inviteTest",
+      ["const inviteTest = test.extend({});"],
+    ],
+  ]) {
+    const context = {
+      filename: path,
+      lead: [...setup, name + '("connection recovers", async () => {'],
+      tail: ["});"],
+    };
+    await t.test(path + " accepts an added assertion", () =>
+      run({ ...sourceChange([], [assertion], context), failure: "comments" }),
+    );
+    for (const [label, before, after] of [
+      ["removed assertion", [assertion], []],
+      ["skip", [], [name + ".skip();"]],
+    ]) {
+      await t.test(path + " requires review for " + label, () =>
+        run({
+          ...sourceChange(before, after, context),
+          comments: [],
+          expected: missing,
+        }),
+      );
+    }
+  }
+  await t.test("hooks, regex matches and example text are support", () =>
+    run({
+      ...sourceChange([], [assertion], {
+        filename: "tests/e2e/application-spec.fixture.ts",
+        lead: [
+          "test.beforeEach(setup);",
+          "pattern.test(location);",
+          "/*",
+          'test("example", run);',
+          "*/",
+        ],
+      }),
+      comments: [],
+      expected: missing,
+    }),
+  );
+  await t.test("adding a case to a helper still requires review", () =>
+    run({
+      ...sourceChange([], ['test("new case", run);'], {
+        filename,
+        lead: ["test.beforeEach(setup);"],
+      }),
+      comments: [],
+      expected: missing,
+    }),
+  );
+  await t.test("missing fixture content requires review", () =>
+    run({
+      files: [testPatch([], [assertion], filename)],
+      comments: [],
+      expected: missing,
+    }),
+  );
 });
