@@ -3,19 +3,24 @@
 import ast
 import base64
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from functools import wraps
 import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
+import shlex
 import subprocess
 import sys
+from threading import Lock
 
 
 POLICY_PATH = ".github/critical-paths.json"
 SHA = re.compile(r"[0-9a-f]{40}")
 VERDICT = re.compile(r"VERDICT: (GO|NO_GO) ([0-9a-f]{40})")
-BROWSER_FIXTURE = re.compile(r"tests/e2e/[^/]+\.fixture\.ts")
+BROWSER_FIXTURE = re.compile(r".+\.fixture\.[^/]+")
 TEST_FILE = re.compile(
     r"(?:^|/)(?:[^/]+\.(?:test|spec|tftest)\.[^/]+|[^/]+\.bats|"
     r"(?:test[-_][^/]+|[^/]+[-_]test)\.(?:py|rb|sh))$"
@@ -23,13 +28,7 @@ TEST_FILE = re.compile(
     r"(?:-native|-integration|-scenario|_spec)\.rb)|ci-[\w-]+\.py|hosted-[\w-]+\.mjs|"
     r"fixtures/native-session-state-contract\.rb)$"
 )
-PLAYWRIGHT_CONFIG = re.compile(r"playwright(?:\.[\w-]+)?\.config\.[cm]?[jt]s")
-TEST_DECLARATION = re.compile(
-    r"\b(?:test|it)(?:\s*\.\s*(?:skip\)|skip|only|todo))?\(\s*"
-    r"(?P<quote>['\"`])(?P<title>(?:\\.|(?!(?P=quote)).)*)(?P=quote)"
-    r"|^\s*(?:def\s+test_(?P<method>\w+)|@test\s+\"(?P<bats>[^\"]+)\"|"
-    r"run\s+\"(?P<tofu>[^\"]+)\")"
-)
+PLAYWRIGHT_CONFIG = re.compile(r"(?:.*/)?playwright[^/]*\.config\.[^/]+")
 ASSERTION = re.compile(
     r"\b(?:assert(?:[._]\w+|[A-Z]\w+)?|expect(?:\.(?:soft|poll))?|refute(?:_\w+)?)\s*\("
     r"|^\s*(?:assert|refute)(?:_\w+)?[ \t]+"
@@ -42,11 +41,6 @@ DISABLE_TEST = re.compile(
     r"|\b(?:testInfo|test\s*\.\s*info\s*\(\s*\))\s*"
     r"(?:\.\s*(?:skip|fixme|fail)\b|\[\s*['\"`](?:skip|fixme|fail)['\"`]\s*\])(?:\s*\.\s*only\b)?)"
     r"|\b(?:skip|only|todo)['\"]?\s*:"
-)
-PARTITION = re.compile(
-    r"^\s*\((?:role |[^\n]*\.includes\(role\))[^\n]*\?\s*test\s*:\s*test\.skip\)\("
-    r"|^\s*test\.skip\((?:!?[^\n]*\.includes\(testInfo\.project\.name\)|"
-    r"testInfo\.project\.name\s*[!=]==|!ready,\s*['\"]Requires the hosted signed-in platform fixture)"
 )
 EXPRESSION_TOKEN = re.compile(
     r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|//[^\n]*|/\*[\s\S]*?\*/|[()\[\]{},;]"""
@@ -329,14 +323,24 @@ def changed_files(endpoint, number, head, branch):
     return paths, files, live_base
 
 
+def normalize_lines(text):
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def patch_lines(file):
     additions, deletions = file["additions"], file["deletions"]
     if type(additions) is not int or type(deletions) is not int:
         raise ValueError("Invalid diff counts")
     hunks = [
         (int(start) if count == "0" else int(start) - 1, body.split("\n"))
-        for start, count, body in PATCH_HUNK.findall(file["patch"])
+        for start, count, body in PATCH_HUNK.findall(normalize_lines(file["patch"]))
     ]
+    if any(
+        line and not line.startswith((" ", "+", "-", "\\ No newline"))
+        for _, hunk in hunks
+        for line in hunk
+    ):
+        return None
     added = [line[1:] for _, hunk in hunks for line in hunk if line.startswith("+")]
     removed = [line[1:] for _, hunk in hunks for line in hunk if line.startswith("-")]
     if len(added) != additions or len(removed) != deletions:
@@ -348,7 +352,7 @@ def is_test_support(path):
     # Helpers can change what runs without changing any assertion or declaration.
     if path.startswith("scripts/test-"):
         return True
-    if not path.startswith("tests/"):
+    if not path.startswith("tests/") or PLAYWRIGHT_CONFIG.fullmatch(path):
         return False
     if not (TEST_FILE.search(path) or BROWSER_FIXTURE.fullmatch(path)):
         return True
@@ -363,123 +367,1241 @@ def is_test_support(path):
     )
 
 
-def browser_cases(source):
-    # Ignore hook setup, RegExp.test(), comments and strings. Playwright also
-    # registers cases through local test.extend() bindings.
+FIXTURE_RESERVED = frozenset(
+    "test it t testInfo skip skipIf skipUnless todo fixme fail only describe step use "
+    "setTimeout slow beforeEach afterEach beforeAll afterAll info extend expect "
+    "serial parallel configure".split()
+)
+SCRIPT = re.compile(r"\.(?:[cm]?[jt]s|[jt]sx)$")
+JS_TOKEN = re.compile(
+    r"""(?P<space>\s+)|(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)|"""
+    r"""'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|"""
+    r"""[A-Za-z_$][\w$]*|[0-9]+(?:\.[0-9]+)?|=>|[(){}\[\],.;:=<>/-]""",
+    re.ASCII,
+)
+DIRECTIVE = re.compile(
+    r"@(?:ts-|jest|vitest|playwright)|eslint-|istanbul|c8\s+ignore|"
+    r"v8\s+ignore|prettier-ignore|source(?:Mapping)?URL|^///\s*<",
+    re.IGNORECASE,
+)
+UNSAFE_NAMES = frozenset(
+    "testInfo eval Function Reflect globalThis window self Proxy Object process with "
+    "debugger export skip fixme fail only slow setTimeout configure extend todo "
+    "constructor prototype __proto__ this super arguments".split()
+)
+# A new local must not replace the runtime or a fixture used by existing guards.
+RESERVED_LOCALS = UNSAFE_NAMES | frozenset(
+    "await break case catch class const continue default delete do else enum extends "
+    "false finally for if implements import in instanceof interface let new null of "
+    "package private protected public return static switch throw true try typeof var "
+    "void while yield async function abstract as from get set "
+    "Boolean Array String Number BigInt Promise Error TypeError SyntaxError RangeError "
+    "ReferenceError URIError EvalError AggregateError RegExp Date Math JSON Symbol "
+    "Set Map WeakMap WeakSet WeakRef Intl ArrayBuffer DataView Uint8Array Atomics "
+    "URL URLSearchParams TextEncoder TextDecoder AbortController AbortSignal Buffer "
+    "global document navigator location history console performance crypto screen top parent opener name frames "
+    "undefined NaN Infinity isNaN isFinite parseInt parseFloat require module exports "
+    "__dirname __filename setInterval clearInterval clearTimeout setImmediate "
+    "clearImmediate queueMicrotask fetch Request Response Headers WebSocket "
+    "localStorage sessionStorage alert confirm prompt page browser context request "
+    "playwright browserName baseURL testDir testIdAttribute".split()
+)
+TEST_MODULES = {
+    "@playwright/test": {"test", "expect"},
+    "vitest": {"test", "expect", "describe", "it", "assert"},
+    "node:test": {"test", "describe", "it"},
+    "node:assert": {"assert"},
+    "node:assert/strict": {"assert"},
+}
+HOOKS = {"beforeEach", "afterEach", "beforeAll", "afterAll"}
+LOCATORS = {
+    "locator",
+    "getByRole",
+    "getByText",
+    "getByLabel",
+    "getByTestId",
+    "getByPlaceholder",
+    "getByAltText",
+    "getByTitle",
+}
+READS = LOCATORS | {
+    "url",
+    "title",
+    "first",
+    "last",
+    "nth",
+    "count",
+    "textContent",
+    "innerText",
+    "inputValue",
+    "getAttribute",
+    "isVisible",
+    "isEnabled",
+    "isChecked",
+}
+LOCATOR_ACTIONS = {
+    "click",
+    "fill",
+    "check",
+    "uncheck",
+    "press",
+    "selectOption",
+    "hover",
+    "focus",
+    "blur",
+    "clear",
+    "type",
+    "tap",
+    "dblclick",
+    "scrollIntoViewIfNeeded",
+    "waitFor",
+}
+ACTIONS = LOCATOR_ACTIONS | {"goto", "close"}
+MATCHERS = {
+    "toBe",
+    "toEqual",
+    "toStrictEqual",
+    "toBeTruthy",
+    "toBeFalsy",
+    "toBeDefined",
+    "toBeUndefined",
+    "toBeNull",
+    "toContain",
+    "toHaveLength",
+    "toHaveText",
+    "toContainText",
+    "toBeVisible",
+    "toBeHidden",
+    "toHaveCount",
+    "toHaveTitle",
+    "toHaveURL",
+    "toHaveValue",
+    "toBeEnabled",
+    "toBeDisabled",
+    "toBeChecked",
+    "toBeGreaterThan",
+    "toBeLessThan",
+    "toMatch",
+}
+
+
+def statement_tokens(source):
+    """Group balanced delimiters. Never skip unknown input or parse a prefix."""
+    stack = []
+    tokens = []
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    pos = 0
+    newline = False
+    if JS_ODD_BREAKS.search(source):
+        raise ValueError
+    while pos < len(source):
+        match = JS_TOKEN.match(source, pos)
+        if not match:
+            raise ValueError
+        token, pos = match[0], match.end()
+        if match.lastgroup in {"space", "comment"}:
+            if match.lastgroup == "comment" and DIRECTIVE.search(token):
+                raise ValueError
+            newline |= "\n" in token
+            continue
+        # Infer a separator only between a complete value or call and a known
+        # statement starter in a block. Never split arguments or continuations.
+        if (
+            newline
+            and tokens
+            and (not stack or (stack[-1][1] == "{" and stack[-1][0][-1:] == ["=>"]))
+            and token
+            in {
+                "const",
+                "let",
+                "await",
+                "test",
+                "describe",
+                "it",
+                "expect",
+                "assert",
+                "import",
+            }
+            and (isinstance(tokens[-1], tuple) or literal(tokens[-1], set()))
+        ):
+            tokens.append(";")
+        newline = False
+        if token in UNSAFE_NAMES or re.search(r"\\[ux]|\$\{", token):
+            raise ValueError
+        if token in pairs:
+            stack.append((tokens, token))
+            tokens = []
+        elif token in (")", "]", "}"):
+            if not stack:
+                raise ValueError
+            parent, opening = stack.pop()
+            if pairs[opening] != token:
+                raise ValueError
+            parent.append((opening, tuple(tokens)))
+            tokens = parent
+        else:
+            tokens.append(token)
+    if stack:
+        raise ValueError
+    return tuple(tokens)
+
+
+def group(token, opening):
+    return isinstance(token, tuple) and token[0] == opening
+
+
+def parts(tokens, separator=","):
+    start = 0
+    for index, token in enumerate(tokens):
+        if token == separator:
+            yield tokens[start:index]
+            start = index + 1
+    if start < len(tokens):
+        yield tokens[start:]
+
+
+def quoted(token):
+    return isinstance(token, str) and token[0] in "'\"`"
+
+
+def identifier(token):
+    return isinstance(token, str) and re.fullmatch(r"[A-Za-z_]\w*", token, re.ASCII)
+
+
+def literal(token, bindings):
+    if group(token, "["):
+        return all(
+            len(item) == 1 and literal(item[0], bindings) for item in parts(token[1])
+        )
+    if group(token, "{"):
+        return all(
+            len(item) == 3
+            and identifier(item[0])
+            and item[0] not in bindings
+            and item[1] == ":"
+            and literal(item[2], bindings)
+            for item in parts(token[1])
+        )
+    return isinstance(token, str) and (
+        quoted(token)
+        or token in {"true", "false", "null"}
+        or re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", token)
+    )
+
+
+def safe_import(tokens):
+    if len(tokens) == 4 and tokens[0] == "import" and tokens[2] == "from":
+        binding, module = tokens[1], tokens[3]
+    elif (
+        len(tokens) == 5
+        and tokens[0] == "const"
+        and tokens[2:4] == ("=", "require")
+        and group(tokens[4], "(")
+        and len(tokens[4][1]) == 1
+    ):
+        binding, module = tokens[1], tokens[4][1][0]
+    else:
+        return False
+    if not quoted(module):
+        return False
+    allowed = TEST_MODULES.get(module[1:-1], set())
+    if group(binding, "{"):
+        return bool(binding[1]) and all(
+            len(item) == 1 and item[0] in allowed for item in parts(binding[1])
+        )
+    return binding in allowed and binding in {"assert", "test"}
+
+
+class TestStatements:
+    """Recognize complete statements in a deliberately small JS/TS grammar."""
+
+    def __init__(self, aliases, before):
+        self.tests = aliases | {"test"}
+        self.bindings = self.tests | {"describe", "it", "assert", "expect"}
+        # Use the entire reconstructed base, not only the lines near the edit.
+        self.known_base = before is not None
+        self.taken = (
+            set(RESERVED_LOCALS)
+            | self.bindings
+            | set(re.findall(r"\b\w+\b", before or ""))
+        )
+        self.declared = set()
+
+    def arguments(self, token):
+        return group(token, "(") and all(self.atom(arg) for arg in parts(token[1]))
+
+    def page_call(self, tokens, actions=False):
+        if len(tokens) < 4 or tokens[0] != "page" or (len(tokens) - 1) % 3:
+            return False
+        for i in range(1, len(tokens), 3):
+            dot, method, args = tokens[i : i + 3]
+            final_action = actions and i + 3 == len(tokens) and method in ACTIONS
+            if (
+                dot != "."
+                or not (method in READS or final_action)
+                or not self.arguments(args)
+                or (method in {"first", "last"} and args[1])
+                or (
+                    method == "nth"
+                    and (
+                        len(args[1]) != 1
+                        or not isinstance(args[1][0], str)
+                        or not re.fullmatch(r"0|[1-9][0-9]*", args[1][0])
+                    )
+                )
+            ):
+                return False
+        return True
+
+    def atom(self, tokens):
+        if len(tokens) >= 3 and tokens[-2] == "as" and identifier(tokens[-1]):
+            tokens = tokens[:-2]
+        if not tokens:
+            return False
+        head = tokens[0]
+        if len(tokens) == 1 and group(head, "("):
+            return self.atom(head[1])
+        if len(tokens) == 1 and literal(head, self.bindings):
+            return True
+        if head == "await":
+            return self.page_call(tokens[1:])
+        if tokens[:1] == ("<",) and tokens[-2:] == ("/", ">"):
+            attrs = tokens[2:-2]
+            return (
+                len(tokens) >= 4
+                and identifier(tokens[1])
+                and tokens[1][0].islower()
+                and tokens[1] not in self.bindings
+                and len(attrs) % 3 == 0
+                and all(
+                    identifier(attrs[i])
+                    and attrs[i + 1] == "="
+                    and quoted(attrs[i + 2])
+                    for i in range(0, len(attrs), 3)
+                )
+            )
+        if not identifier(head) or head in self.bindings:
+            return False
+        if len(tokens) == 2 and group(tokens[1], "["):
+            index = tokens[1][1]
+            return len(index) == 1 and isinstance(index[0], str) and index[0].isdigit()
+        return len(tokens) == 1 or self.page_call(tokens)
+
+    def callback(self, tokens):
+        if tokens[:1] == ("async",):
+            tokens = tokens[1:]
+        if len(tokens) < 3 or not group(tokens[0], "(") or tokens[1] != "=>":
+            return False
+        params = tokens[0][1]
+        if params and not (
+            len(params) == 1
+            and group(params[0], "{")
+            and all(
+                len(item) == 1 and identifier(item[0]) and item[0] not in self.bindings
+                for item in parts(params[0][1])
+            )
+        ):
+            return False
+        if params:
+            names = {item[0] for item in parts(params[0][1])}
+            if names & self.declared:
+                return False
+            self.taken.update(names)
+        if len(tokens) == 3 and group(tokens[2], "{"):
+            return self.block(tokens[2][1])
+        return tokens[2] in {"expect", "assert"} and self.statement(tokens[2:], set())
+
+    def registration(self, tokens, awaited):
+        name = tokens[0]
+        if not group(tokens[-1], "("):
+            return False
+        args = list(parts(tokens[-1][1]))
+        if len(tokens) == 4 and tokens[1] == "." and name in self.tests:
+            method = tokens[2]
+            if method == "use":
+                return (
+                    not awaited
+                    and len(args) == 1
+                    and len(args[0]) == 1
+                    and group(args[0][0], "{")
+                    and literal(args[0][0], self.bindings)
+                )
+            if method in HOOKS:
+                return not awaited and len(args) == 1 and self.callback(args[0])
+            if method not in {"describe", "step"} or (awaited and method != "step"):
+                return False
+        elif len(tokens) != 2 or awaited:
+            return False
+        return (
+            len(args) == 2
+            and len(args[0]) == 1
+            and quoted(args[0][0])
+            and self.callback(args[1])
+        )
+
+    def statement(self, tokens, locators):
+        if not tokens:
+            return True
+        if safe_import(tokens):
+            return True
+        if tokens[0] in {"const", "let"}:
+            if not (len(tokens) >= 4 and identifier(tokens[1]) and tokens[2] == "="):
+                return False
+            name, value = tokens[1], tokens[3:]
+            if not self.known_base or name in self.taken or name in self.declared:
+                return False
+            self.declared.add(name)
+            if (
+                tokens[0] == "const"
+                and len(value) >= 4
+                and value[2] in LOCATORS
+                and all(
+                    method in {"first", "last", "nth"}
+                    for method in value[slice(5, None, 3)]
+                )
+                and self.page_call(value)
+            ):
+                locators.add(name)
+                return True
+            if group(value[0], "("):
+                inner = value[0][1]
+                return self.atom(value) and inner[:2] == ("await", "page")
+            return self.atom(value) and (
+                literal(value[0], self.bindings)
+                or value[0] == "<"
+                or value[:2] in {("page", "."), ("await", "page")}
+            )
+        awaited = tokens[0] == "await"
+        if awaited:
+            tokens = tokens[1:]
+        if not tokens:
+            return False
+        if tokens[0] in self.tests | {"it", "describe"}:
+            return self.registration(tokens, awaited)
+        if any(token in self.tests for token in tokens):
+            return False
+        if tokens[0] == "expect":
+            if len(tokens) < 5 or not self.arguments(tokens[1]):
+                return False
+            chain = tokens[2:]
+            if chain[:2] == (".", "not"):
+                chain = chain[2:]
+            return (
+                len(chain) == 3
+                and chain[0] == "."
+                and chain[1] in MATCHERS
+                and self.arguments(chain[2])
+            )
+        if tokens[0] == "assert":
+            return (
+                len(tokens) == 4
+                and tokens[1] == "."
+                and tokens[2]
+                in {"equal", "strictEqual", "deepEqual", "deepStrictEqual", "ok"}
+                and self.arguments(tokens[3])
+            )
+        if awaited and tokens[0] in locators:
+            return (
+                len(tokens) == 4
+                and tokens[1] == "."
+                and tokens[2] in LOCATOR_ACTIONS
+                and group(tokens[3], "(")
+                and all(
+                    len(arg) == 1 and literal(arg[0], self.bindings)
+                    for arg in parts(tokens[3][1])
+                )
+            )
+        return awaited and self.page_call(tokens, actions=True)
+
+    def block(self, tokens):
+        # Locator provenance never crosses a callback or insertion boundary.
+        locators = set()
+        return all(
+            self.statement(statement, locators) for statement in parts(tokens, ";")
+        )
+
+
+FIXTURE_BINDING = re.compile(
+    r"(?:\b(?:const|let|var)\s+|,)\s*([^=;,]+?)\s*=\s*[\w$]+\s*\.\s*extend\b"
+)
+
+
+def browser_cases(source, aliases, changed):
+    # This mask can prove a case exists. Never use it to rule out a modifier:
+    # template substitutions and code after an ambiguous slash may be masked.
     code = js_code(source)
     if code is None:
         return set()
-    names = {"test"}
-    for match in re.finditer(r"(?m)^[ \t]*const\s+(\w+)\s*=\s*test\.extend\b", source):
-        if code[match.start(1)]:
-            names.add(match[1])
-    return {
-        match[1]
-        for match in re.finditer(r"(?m)^[ \t]*(\w+)\s*\(", source)
-        if match[1] in names and code[match.start(1)]
-    }
+    masked = "".join(
+        char if plain or char == "\n" else " " for char, plain in zip(source, code)
+    )
+    members = {match.end() for match in re.finditer(r"[.#]\s*", masked)}
+    # A method declaration can also start a line with the binding and '('.
+    members.update(
+        match.start(1) for match in re.finditer(r"\b(\w+)\s*\([^(){};]*\)\s*\{", masked)
+    )
+    # Only direct case/hook calls own fixture code. Any other changed
+    # statement may affect setup, including objects referenced by extend().
+    cases = set()
+    depth = offset = 0
+    changed = set(changed)
+    original = source.split("\n")
+    names = aliases | {"test"}
+    for row, line in enumerate(masked.split("\n")):
+        if not depth:
+            call = re.match(
+                r"\s*(\w+)(\s*\.\s*(?:beforeEach|afterEach|beforeAll|afterAll))?\s*\(",
+                line,
+            )
+            if call and call[1] in names and offset + call.start(1) not in members:
+                if not call[2]:
+                    cases.add(call[1])
+            elif (
+                row in changed
+                and original[row].strip()
+                and not original[row].lstrip().startswith("//")
+            ):
+                return set()
+            else:
+                offset += len(line) + 1
+                continue
+        for index, char in enumerate(line):
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if not depth:
+                    if row in changed and line[index + 1 :].strip(" ;\t"):
+                        return set()
+                    break
+        offset += len(line) + 1
+    return cases if not depth else set()
 
 
-def test_review_paths(files, repo):
-    paths = set()
-    removed_checks = {}
-    new_checks = Counter()
+def added_statements(hunks):
+    # Context is not part of the change. Never allow an incomplete expression
+    # from one insertion to consume code from another insertion.
+    for _, hunk in hunks:
+        lines = []
+        for line in hunk:
+            if line.startswith("+"):
+                lines.append(line[1:])
+            elif lines:
+                yield "\n".join(lines)
+                lines = []
+        if lines:
+            yield "\n".join(lines)
+
+
+def javascript_requires_review(file, repo, hunks, fixture):
+    aliases = set()
+    before = "" if file["status"] == "added" else None
+    if file.get("sha"):
+        sources = reconstruct_before_after(repo, file, hunks)
+        if not sources:
+            return True
+        before, after = sources
+        code = js_code(after)
+        if code is None:
+            return True
+        aliases = {
+            match[1].strip()
+            for match in FIXTURE_BINDING.finditer(after)
+            if code[match.start(1)]
+        }
+        if aliases & (FIXTURE_RESERVED | UNSAFE_NAMES) or any(
+            not identifier(name) or ASSERTION.match(name + "(") for name in aliases
+        ):
+            return True
+        if fixture or aliases:
+            old_rows, new_rows = changed_rows(hunks)
+            cases = browser_cases(after, aliases, new_rows)
+            if not cases or (
+                file["status"] != "added"
+                and browser_cases(before, aliases, old_rows) != cases
+            ):
+                return True
+    elif fixture:
+        return True
+
+    parser = TestStatements(aliases, before)
+    try:
+        return any(
+            not parser.block(statement_tokens(source))
+            for source in added_statements(hunks)
+        )
+    except (ValueError, RecursionError):
+        return True
+
+
+RUNNER_TEXT = re.compile(r"@playwright|vitest|node:test")
+# Only a single, unescaped constant module name makes a loader call static.
+TEST_HELPER = re.compile(
+    r"\.\s*extend\s*(?:<|\()"
+    r"|\b(?:import|require)\s*(?:\?\.\s*)?\((?!\s*"
+    r"""(?:'[^'\\\n]*'|"[^"\\\n]*"|`(?:[^`\\$]|\$(?!\{))*`)\s*\))"""
+)
+
+
+LOADER_REFERENCE = re.compile(
+    r"\bimport\s*\.\s*meta\s*\.\s*resolve\b|\bcreateRequire\b|(?<!--)\brequire\b(?!\s*\()"
+)
+
+
+def without_comments(source):
+    return EXPRESSION_TOKEN.sub(
+        lambda m: " " if m[0].startswith(("//", "/*")) else m[0], source
+    )
+
+
+def test_helper_changes(files, repo, already_critical):
+    # A helper's import can be far outside the patch. Check both sides so
+    # removing an import or splitting an extension over several lines is safe.
+    helpers, barrels = set(), set()
+    for file in files:
+        path = file["filename"]
+        if path in already_critical or not SCRIPT.search(path) or test_path(path):
+            continue
+        patch = normalize_lines(file.get("patch") or "")
+        if file["status"] == "removed":
+            sources = [
+                "\n".join(
+                    line[1:] for line in patch.split("\n") if line.startswith("-")
+                )
+            ]
+        elif file.get("sha"):
+            diff = patch_lines(file) if patch else None
+            if diff:
+                sources = reconstruct_before_after(repo, file, diff[2])
+            else:
+                body = blob_text(repo, commit_sha(file["sha"]))
+                sources = [normalize_lines(body)] if body is not None else None
+            if not sources or (not diff and file.get("deletions")):
+                helpers.add(path)
+                continue
+        elif patch:
+            helpers.add(path)
+            continue
+        else:
+            continue
+        for source in sources:
+            text = without_comments(source)
+            # A bare loader is executable code, unlike UI copy or the --require CLI flag.
+            code = EXPRESSION_TOKEN.sub(lambda m: " " if quoted(m[0]) else m[0], text)
+            if (
+                RUNNER_TEXT.search(source)
+                or TEST_HELPER.search(text)
+                or LOADER_REFERENCE.search(code)
+            ):
+                helpers.add(path)
+            if re.search(r"\bexport\s*\*\s*from\b", text):
+                barrels.add(path)
+    return helpers | barrels if helpers else set()
+
+
+def test_path(path):
+    return (
+        is_test_support(path)
+        or TEST_FILE.search(path)
+        or BROWSER_FIXTURE.fullmatch(path)
+        or PLAYWRIGHT_CONFIG.fullmatch(path)
+    )
+
+
+MODULE_EXTENSIONS = (
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    ".json",
+)
+ESM_SOURCES = {
+    ".js": (".ts", ".tsx"),
+    ".jsx": (".tsx",),
+    ".mjs": (".mts",),
+    ".cjs": (".cts",),
+}
+STRING_LITERAL = r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`"""
+MODULE_REFERENCE = re.compile(
+    r"\b(?P<call>(?:import(?:\s*\.\s*meta\s*\.\s*resolve)?|require(?:\s*\.\s*resolve)?)\s*\(\s*)"
+    r"|\b(?:from|import)\s*(?=['\"`])"
+    r"|(?P<string>" + STRING_LITERAL + ")"
+)
+STRING_VALUE = re.compile(STRING_LITERAL)
+NODE_MODULES = frozenset(
+    "assert async_hooks buffer child_process cluster console constants crypto dgram "
+    "diagnostics_channel dns domain events fs http http2 https inspector module net "
+    "os path perf_hooks process punycode querystring readline repl stream string_decoder "
+    "sys timers tls trace_events tty url util v8 vm wasi worker_threads zlib".split()
+)
+
+
+class UnresolvedDependency(ValueError):
+    pass
+
+
+def browser_root(path):
+    return SCRIPT.search(path) and (
+        path.startswith("tests/e2e/")
+        or ".spec." in posixpath.basename(path)
+        or BROWSER_FIXTURE.fullmatch(path)
+        or PLAYWRIGHT_CONFIG.fullmatch(path)
+    )
+
+
+def module_names(text):
+    for match in MODULE_REFERENCE.finditer(text):
+        if match["string"]:
+            if (
+                match[0].startswith("`")
+                and "${" in match[0]
+                and re.search(
+                    r"\b(?:import|require)\s*(?:\(|\.\s*(?:resolve|meta)\b)", match[0]
+                )
+            ):
+                raise UnresolvedDependency("module reference in interpolated template")
+            continue
+        value = STRING_VALUE.match(text, match.end())
+        if not value or (
+            match["call"] and not text[value.end() :].lstrip().startswith((")", ","))
+        ):
+            raise UnresolvedDependency("dynamic module name")
+        name = value[0][1:-1]
+        if not name or "\\" in name or "${" in name:
+            raise UnresolvedDependency("nonliteral module name")
+        yield name
+
+
+def targets(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list)):
+        for child in value.values() if isinstance(value, dict) else value:
+            yield from targets(child)
+
+
+def mapped_paths(rules, name):
+    for pattern, value in rules.items():
+        prefix, star, suffix = pattern.partition("*")
+        if name == pattern or (
+            star and name.startswith(prefix) and name.endswith(suffix)
+        ):
+            middle = name[len(prefix) : len(name) - len(suffix)]
+            for target in targets(value):
+                yield target.replace("*", middle)
+
+
+CONFIG_TOKEN = re.compile(
+    r"""(?<![\w$])(?P<key>['"]?(?:globalSetup|globalTeardown|testDir|webServer|command|storageState)['"]?)"""
+    r"(?:(?P<colon>\s*:)|(?=\s*[,}]))"
+    r"|(?P<string>" + STRING_LITERAL + r")|[{}\[\],]"
+)
+
+
+def config_inputs(text):
+    # Track server objects and arrays. Other data models also have a
+    # "command" property, unrelated to starting a Playwright web server.
+    server = False
+    stack = []
+    previous = ""
+    for token in CONFIG_TOKEN.finditer(text):
+        if token["key"] and previous in {"{", ","}:
+            key = token["key"].strip("'\"")
+            if key == "webServer":
+                server = True
+            elif key != "command" or server:
+                yield key, token.end() if token["colon"] else None
+        elif token[0] in {"{", "["}:
+            stack.append(server)
+        elif token[0] in {"}", "]"}:
+            server = stack.pop() if stack else False
+        elif token[0] == ",":
+            server = stack[-1] if stack else False
+        previous = token[0]
+
+
+def server_command(value, text):
+    # Only substitute complete, non-path arguments. Never execute shell code.
+    code = STRING_VALUE.sub("''", text)
+
+    def replace(match):
+        name = match["name"]
+        if name == "process.execPath":
+            return "node"
+        if re.fullmatch(r"[a-zA-Z_]\w*", name) and re.search(
+            rf"\bconst\s+{name}\s*=\s*Number\s*\([^();]*\)\s*;", code
+        ):
+            return "0"
+        raise UnresolvedDependency("dynamic server argument")
+
+    command = re.sub(
+        r"""(?<!\S)(['"]?)\$\{(?P<name>[^{}]+)\}\1(?!\S)""", replace, value
+    )
+    return command
+
+
+def command_words(command):
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+    lexer.whitespace_split = True
+    words = []
+    try:
+        for token in lexer:
+            if token in {";", "&&", "||", "|", "&"}:
+                yield words
+                words = []
+            else:
+                words.append(token)
+    except ValueError as exc:
+        raise UnresolvedDependency("invalid web server command") from exc
+    yield words
+
+
+SCRIPT_SELECTOR = re.compile(
+    r"--(?:filter|workspace|workspaces|prefix|dir|cwd|recursive)(?:=.*)?"
+    r"|-(?:[FCw].*|r(?:=.*)?)"
+)
+
+
+class BrowserGraph:
+    def __init__(self, repo, commit, pool):
+        self.repo = repo
+        self.pool = pool
+        self.files = {
+            item["path"]: (item["mode"], commit_sha(item["sha"]))
+            for item in commit_tree(repo, commit)
+            if item["type"] == "blob"
+        }
+        self.dynamic_storage = False
+        self.packages = None
+        self.config_cache = {}
+        self.options = self.compiler_options("tsconfig.json")
+        self.build_configs = [
+            p
+            for p in self.files
+            if re.fullmatch(r"(?:.*/)?tsconfig(?:\.[^/]+)?\.json", p)
+        ]
+
+    def read(self, path):
+        text = blob_text(self.repo, self.files[path][1])
+        if text is None:
+            raise ValueError(f"Unreadable browser dependency {path}")
+        return normalize_lines(text)
+
+    def parent_config(self, path, specifier):
+        if not isinstance(specifier, str) or not specifier:
+            raise UnresolvedDependency(f"invalid extends in {path}")
+        if specifier.startswith(("./", "../")) or specifier in {".", ".."}:
+            target = posixpath.join(posixpath.dirname(path), specifier)
+        else:
+            parts = specifier.split("/")
+            package = "/".join(parts[:2] if specifier.startswith("@") else parts[:1])
+            matches = [
+                (root, pkg)
+                for root, pkg in self.manifests().items()
+                if pkg.get("name") == package
+            ]
+            if len(matches) != 1:
+                raise UnresolvedDependency(f"unknown config package in {path}")
+            root, pkg = matches[0]
+            target = posixpath.join(
+                root,
+                specifier[len(package) + 1 :] or pkg.get("tsconfig", "tsconfig.json"),
+            )
+        target = posixpath.normpath(target)
+        for candidate in (
+            target,
+            target + ".json",
+            posixpath.normpath(posixpath.join(target, "tsconfig.json")),
+        ):
+            if candidate in self.files:
+                return candidate
+        raise UnresolvedDependency(f"unresolved extends in {path}")
+
+    def compiler_options(self, path):
+        if path not in self.files:
+            return {}
+        if path in self.config_cache:
+            return self.config_cache[path]
+        # Relative options belong to their declaring file. TypeScript's
+        # configDir placeholder instead follows the consuming project.
+        project = posixpath.dirname(path) or "."
+        resolved = {}
+
+        def location(base, value):
+            if not isinstance(value, str):
+                raise UnresolvedDependency(f"invalid compiler path in {path}")
+            if value.startswith("${configDir}"):
+                return posixpath.normpath(value.replace("${configDir}", project))
+            return posixpath.normpath(posixpath.join(base, value))
+
+        def visit(current, active):
+            if current in active:
+                raise UnresolvedDependency(f"cyclic extends in {current}")
+            if current in resolved:
+                return resolved[current]
+            config = parse_unique_json_object(without_comments(self.read(current)))
+            parents = config.get("extends", [])
+            if isinstance(parents, str):
+                parents = [parents]
+            own = config.get("compilerOptions", {})
+            if not isinstance(parents, list) or not isinstance(own, dict):
+                raise UnresolvedDependency(f"invalid TypeScript config {current}")
+            options = {}
+            for specifier in parents:
+                parent = self.parent_config(current, specifier)
+                options.update(visit(parent, active | {current}))
+            directory = posixpath.dirname(current)
+            for key in ("baseUrl", "rootDir", "outDir"):
+                if key in own:
+                    options[key] = location(directory, own[key])
+            if "paths" in own:
+                if not isinstance(own["paths"], dict):
+                    raise UnresolvedDependency(f"invalid paths in {current}")
+                paths = {}
+                for pattern, entries in own["paths"].items():
+                    if not isinstance(entries, list) or not entries:
+                        raise UnresolvedDependency(f"invalid paths in {current}")
+                    paths[pattern] = [
+                        location(options.get("baseUrl", directory), item)
+                        for item in entries
+                    ]
+                options["paths"] = paths
+            resolved[current] = options
+            return options
+
+        try:
+            self.config_cache[path] = visit(path, set())
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            OSError,
+            subprocess.SubprocessError,
+            RecursionError,
+        ) as exc:
+            raise UnresolvedDependency(f"cannot resolve {path}: {exc}") from exc
+        return self.config_cache[path]
+
+    def paths(self, raw):
+        path = posixpath.normpath(raw)
+        if path in self.files:
+            yield path
+        stem, ext = posixpath.splitext(path)
+        for suffix in ESM_SOURCES.get(ext, ()):
+            if stem + suffix in self.files:
+                yield stem + suffix
+        for base in (path, posixpath.normpath(posixpath.join(path, "index"))):
+            for suffix in MODULE_EXTENSIONS:
+                if base + suffix in self.files:
+                    yield base + suffix
+
+    def manifests(self):
+        # Relative-only graphs need no package metadata.
+        if self.packages is None:
+            names = sorted(p for p in self.files if is_package_manifest(p))
+            self.packages = {
+                posixpath.dirname(p): parse_unique_json_object(text)
+                for p, text in zip(names, self.pool.map(self.read, names), strict=True)
+            }
+        return self.packages
+
+    def workspace(self, directory, manifest, subpath):
+        exports = manifest.get("exports")
+        if isinstance(exports, dict) and any(k.startswith(".") for k in exports):
+            entries = list(mapped_paths(exports, "./" + subpath if subpath else "."))
+        else:
+            entries = [] if subpath else list(targets(exports))
+        if not entries:
+            entries = (
+                [subpath]
+                if subpath
+                else [manifest.get(k) for k in ("main", "module")] + ["index"]
+            )
+        for entry in filter(None, entries):
+            yield posixpath.join(directory, entry)
+
+    def built_sources(self, target):
+        # Published output may exist only after a build. Map it back to
+        # tracked sources using the owning project's compiler settings.
+        target = posixpath.normpath(target)
+        for config in self.build_configs:
+            directory = posixpath.dirname(config)
+            if directory and not target.startswith(directory + "/"):
+                continue
+            options = self.compiler_options(config)
+            if "outDir" in options:
+                output = options["outDir"] + "/"
+                if target.startswith(output):
+                    relative = target[len(output) :].replace(".d.ts", ".ts")
+                    yield from self.paths(
+                        posixpath.join(options.get("rootDir", directory), relative)
+                    )
+
+    def resolve(self, source, name):
+        directory = posixpath.dirname(source)
+        raw = []
+        if name in {".", ".."} or name.startswith(("./", "../")):
+            raw.append(posixpath.join(directory, name))
+        elif name.startswith("#"):
+            packages = self.manifests()
+            while directory and directory not in packages:
+                directory = posixpath.dirname(directory)
+            rules = packages.get(directory, {}).get("imports", {})
+            raw.extend(
+                posixpath.join(directory, target)
+                for target in mapped_paths(rules, name)
+            )
+        else:
+            raw.extend(mapped_paths(self.options.get("paths", {}), name))
+            if name.startswith("@/"):
+                raw.append(name[2:])
+            if "baseUrl" in self.options and not name.startswith(("/", "node:")):
+                local = posixpath.join(self.options["baseUrl"], name)
+                if any(self.paths(local)):
+                    raw.append(local)
+            if not raw and re.fullmatch(r"(?:@[\w.-]+/)?[\w-][\w.-]*(?:/[^/]+)*", name):
+                parts = name.split("/")
+                package = "/".join(parts[:2] if name.startswith("@") else parts[:1])
+                if package in NODE_MODULES:
+                    return set()
+                packages = self.manifests()
+                for root, manifest in packages.items():
+                    if manifest.get("name") == package:
+                        raw.extend(
+                            self.workspace(root, manifest, name[len(package) + 1 :])
+                        )
+                if not raw:
+                    deps = {
+                        dep
+                        for m in packages.values()
+                        for field in PACKAGE_STRING_DEPENDENCY_FIELDS
+                        for dep in m.get(field, {})
+                    }
+                    # Vinext supplies the Next.js compatibility modules.
+                    if "vinext" in deps and name == "next/headers":
+                        return set()
+                    if package in deps or (
+                        not deps and package in {"@playwright/test", "vitest"}
+                    ):
+                        return set()
+            elif name.startswith("node:"):
+                return set()
+        resolved = set()
+        for target in raw:
+            resolved.update(list(self.paths(target)) or self.built_sources(target))
+        if not resolved:
+            raise UnresolvedDependency(f"{source} imports {name}")
+        return resolved
+
+    def literal_paths(self, directory, token):
+        for base in {"", directory}:
+            yield from self.paths(posixpath.join(base, token))
+
+    def command_paths(self, directory, command):
+        pending = [command]
+        seen = set()
+        while pending:
+            command = pending.pop()
+            if "$" in command or "`" in command:
+                raise UnresolvedDependency("dynamic server script")
+            for words in command_words(command):
+                for word in words:
+                    yield from self.literal_paths(directory, word.split("=", 1)[-1])
+                for index, manager in enumerate(words):
+                    if manager not in {"npm", "pnpm", "yarn", "bun"}:
+                        continue
+                    arguments = words[index + 1 :]
+                    if any(SCRIPT_SELECTOR.fullmatch(arg) for arg in arguments):
+                        raise UnresolvedDependency(
+                            "workspace or directory selector in server script"
+                        )
+                    args = [w for w in arguments if not w.startswith("-")]
+                    if args[:1] == ["run"]:
+                        args = args[1:]
+                    elif manager == "npm" and args[:1] not in (["test"], ["start"]):
+                        raise UnresolvedDependency("unknown npm command")
+                    scripts = self.manifests().get("", {}).get("scripts", {})
+                    if not args or args[0] not in scripts:
+                        raise UnresolvedDependency("unknown web server script")
+                    name = args[0]
+                    if name not in seen:
+                        seen.add(name)
+                        pending.extend(
+                            scripts[hook]
+                            for hook in (f"pre{name}", name, f"post{name}")
+                            if hook in scripts
+                        )
+                    break
+
+    def config_paths(self, path, text):
+        directory = posixpath.dirname(path)
+        for match in STRING_VALUE.finditer(text):
+            value = match[0][1:-1]
+            for token in {value, *value.split()}:
+                token = token.strip("'\"")
+                if "/" in token or token.endswith(MODULE_EXTENSIONS):
+                    yield from self.literal_paths(directory, token)
+        for key, offset in config_inputs(text):
+            rhs = text[offset:].lstrip() if offset is not None else ""
+            literal = STRING_VALUE.match(rhs)
+            if key == "storageState" and rhs.startswith("{"):
+                depth = 0
+                for token in EXPRESSION_TOKEN.finditer(rhs):
+                    if token[0] == "{":
+                        depth += 1
+                    elif token[0] == "}":
+                        depth -= 1
+                        if not depth:
+                            break
+                if not depth and rhs[token.end() :].lstrip().startswith((",", "}")):
+                    continue
+            if (
+                not literal
+                or not rhs[literal.end() :].lstrip().startswith((",", "}"))
+                or "\\" in literal[0]
+                or (key != "command" and "${" in literal[0])
+            ):
+                if key == "storageState":
+                    self.dynamic_storage = True
+                    continue
+                raise UnresolvedDependency(f"{path} has a dynamic {key}")
+            value = literal[0][1:-1]
+            if key == "command":
+                yield from self.command_paths(directory, server_command(value, text))
+            elif key == "testDir":
+                roots = set()
+                for base in {"", directory}:
+                    target = posixpath.normpath(posixpath.join(base, value))
+                    prefix = "" if target == "." else target + "/"
+                    roots.update(
+                        p
+                        for p in self.files
+                        if p.startswith(prefix) and p.endswith(MODULE_EXTENSIONS)
+                    )
+                if not roots:
+                    raise UnresolvedDependency(f"{path} has an unknown testDir")
+                yield from roots
+            else:
+                yield from self.literal_paths(directory, value)
+
+    def dependencies(self, path, source, config):
+        if self.files[path][0] == "120000":
+            seen = set()
+            while self.files[path][0] == "120000":
+                seen.add(path)
+                path = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(path), self.read(path))
+                )
+                if path in seen or path not in self.files:
+                    raise UnresolvedDependency("invalid browser symlink")
+                yield path
+            return
+        text = without_comments(source)
+        for name in module_names(text):
+            yield from self.resolve(path, name)
+        if config:
+            yield from self.config_paths(path, text)
+
+    def reachable(self, candidates):
+        # A module first reached from a spec may later supply config values.
+        # Track both visits so discovery order cannot hide configuration.
+        frontier = {
+            (p, bool(PLAYWRIGHT_CONFIG.fullmatch(p)))
+            for p in self.files
+            if browser_root(p)
+        }
+        seen = set()
+        found = set()
+        while frontier:
+            seen.update(frontier)
+            found.update(p for p, _ in frontier if p in candidates)
+            if candidates <= found:
+                break
+            sources = sorted(
+                (p, config)
+                for p, config in frontier
+                if SCRIPT.search(p) or self.files[p][0] == "120000"
+            )
+            texts = self.pool.map(self.read, (p for p, _ in sources))
+            frontier = {
+                (dep, config)
+                for (path, config), text in zip(sources, texts, strict=True)
+                for dep in self.dependencies(path, text, config)
+                if (dep, config) not in seen
+            }
+            if self.dynamic_storage:
+                found.update(p for p in candidates if p.endswith(".json"))
+        return found
+
+
+def browser_dependencies(repo, commits, candidates):
+    found = set()
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        for commit in commits:
+            if found == candidates:
+                break
+            try:
+                found.update(
+                    BrowserGraph(repo, commit, pool).reachable(candidates - found)
+                )
+            except UnresolvedDependency as exc:
+                print(f"Browser dependencies require review: {exc}", file=sys.stderr)
+                return candidates
+    return found
+
+
+def test_review_paths(files, repo, base=None, head=None, already_critical=()):
+    paths = test_helper_changes(files, repo, already_critical)
     for file in files:
         path, status = file["filename"], file["status"]
         old = file.get("previous_filename", path)
-        if is_test_support(path) or is_test_support(old):
-            paths.update({old, path})
+        if not (test_path(path) or test_path(old)):
             continue
-        if status in {"removed", "renamed"} and (
-            TEST_FILE.search(old) or BROWSER_FIXTURE.fullmatch(old)
-        ):
+        if status in {"removed", "renamed"} or old != path or is_test_support(path):
             paths.update({old, path})
-        config = PLAYWRIGHT_CONFIG.fullmatch(path)
-        if PLAYWRIGHT_CONFIG.fullmatch(old) and (status == "removed" or old != path):
-            # Removing or renaming a Playwright configuration drops its whole browser plan.
-            paths.update({old, path})
-            continue
-        fixture = BROWSER_FIXTURE.fullmatch(path)
-        if status == "removed" or not (config or fixture or TEST_FILE.search(path)):
             continue
         patch = patch_lines(file) if file.get("patch") and status != "changed" else None
-        # Bind the path to the review when GitHub does not supply a complete patch.
-        if patch is None:
+        if not patch or not patch[2]:
             paths.add(path)
             continue
-        added, removed, hunks = patch
-        if fixture:
-            sources = (
-                reconstruct_before_after(repo, file, hunks) if file.get("sha") else None
-            )
-            if not sources:
+        _, removed, hunks = patch
+        config = PLAYWRIGHT_CONFIG.fullmatch(path)
+        fixture = BROWSER_FIXTURE.fullmatch(path)
+        if config:
+            if (
+                not file.get("sha")
+                or any(weakened_hunk(hunk, config) for _, hunk in hunks)
+                or not retries_in_code(repo, file, hunks)
+            ):
                 paths.add(path)
-                continue
-            before, after = sources
-            cases = browser_cases(after)
-            # Adding a first case to an existing helper still changes support.
-            if not cases or (status != "added" and browser_cases(before) != cases):
-                paths.add(path)
-                continue
-            aliases = cases - {"test"}
-            if aliases:
-                binding = re.compile(
-                    r"\b(?:" + "|".join(sorted(aliases)) + r")(?=\s*[.(])"
-                )
-                hunks = [
-                    (start, [binding.sub("test", line) for line in hunk])
-                    for start, hunk in hunks
-                ]
-                removed = [binding.sub("test", line) for line in removed]
-                added = [binding.sub("test", line) for line in added]
-        old_tests = declarations(removed)
-        if any(
-            weakened_hunk(hunk, config, path.startswith("tests/e2e/"), old_tests)
-            for _, hunk in hunks
-        ):
+        elif removed:
             paths.add(path)
-        elif config and (added or removed) and not retries_in_code(repo, file, hunks):
-            # A retry-only change binds review unless every changed line is code.
+        elif SCRIPT.search(path) or fixture:
+            if javascript_requires_review(file, repo, hunks, fixture):
+                paths.add(path)
+        elif any(weakened_hunk(hunk, config) for _, hunk in hunks):
             paths.add(path)
         elif path.endswith(".py") and python_skips_changed(repo, file, hunks):
             paths.add(path)
-        removed_checks[path] = old_tests + assertions(removed)
-        new_checks.update(declarations(added) + assertions(added))
-
-    for path, removed in removed_checks.items():
-        if removed - new_checks:
-            paths.add(path)
-        new_checks -= removed
+    if base is not None or head is not None:
+        candidates = {
+            path
+            for file in files
+            for path in (file["filename"], file.get("previous_filename"))
+            if path
+            and path.endswith(MODULE_EXTENSIONS)
+            and not is_package_manifest(path)
+            and not test_path(path)
+            and path not in paths
+            and path not in already_critical
+        }
+        if candidates:
+            paths.update(browser_dependencies(repo, (base, head), candidates))
     return paths
-
-
-def assertions(lines):
-    return Counter(
-        re.sub(r"\s+", "", line[match.start() :])
-        for line in lines
-        if not line.lstrip().startswith(("//", "#", "*"))
-        for match in ASSERTION.finditer(line)
-    )
-
-
-def declaration_key(match):
-    return (
-        "test",
-        next(
-            value
-            for value in (match["title"], match["method"], match["bats"], match["tofu"])
-            if value is not None
-        ),
-    )
-
-
-def declarations(lines):
-    return Counter(
-        declaration_key(match)
-        for line in lines
-        if not line.lstrip().startswith(("//", "#", "*"))
-        for match in TEST_DECLARATION.finditer(line)
-    )
 
 
 def expression(source, start):
@@ -566,8 +1688,35 @@ def python_skip_markers(source):
     return markers
 
 
-def blob_text(repo, sha):
-    blob = github(f"{repo}/git/blobs/{sha}")
+def git_cache(limit):
+    """Cache immutable reads only. Keep the reader alive to prevent id reuse."""
+
+    def decorate(read):
+        lock = Lock()
+        cache = {}
+
+        @wraps(read)
+        def cached(repo, sha):
+            reader = github
+            key = (id(reader), repo, sha)
+            with lock:
+                if key in cache:
+                    return cache[key][1]
+            result = read(reader, repo, sha)
+            with lock:
+                if len(cache) >= limit:
+                    cache.pop(next(iter(cache)))
+                cache[key] = reader, result
+            return result
+
+        return cached
+
+    return decorate
+
+
+@git_cache(512)
+def blob_text(reader, repo, sha):
+    blob = reader(f"{repo}/git/blobs/{sha}")
     if blob["sha"] != sha:
         raise ValueError(f"Git blob response did not match {sha}")
     if blob["encoding"] != "base64":
@@ -590,20 +1739,16 @@ def reconstruct_before_after(repo, file, hunks):
     content = blob_text(repo, commit_sha(file["sha"]))
     if content is None:
         return None
-    after = [line.removesuffix("\r") for line in content.split("\n")]
+    after = normalize_lines(content).split("\n")
     before = []
     end = 0
     # The PR patch uses the merge base, which can differ from the event's base commit.
     for start, hunk in hunks:
-        new = [
-            line[1:].removesuffix("\r") for line in hunk if line.startswith((" ", "+"))
-        ]
+        new = [line[1:] for line in hunk if line.startswith((" ", "+"))]
         if start < end or start > len(after) or after[start : start + len(new)] != new:
             return None
         before.extend(after[end:start])
-        before.extend(
-            line[1:].removesuffix("\r") for line in hunk if line.startswith((" ", "-"))
-        )
+        before.extend(line[1:] for line in hunk if line.startswith((" ", "-")))
         end = start + len(new)
     before.extend(after[end:])
     return (
@@ -770,26 +1915,6 @@ def disabled(source):
             start = call.end()
         condition = prefix.strip() if re.match(r"\s*if\b", prefix) else ""
         yield (condition, match[0], expression(source, start)), row
-
-
-def partition_rows(lines, old_tests):
-    indent = None
-    for row, line in enumerate(lines):
-        content = line[1:].lstrip()
-        if not content:
-            continue
-        width = len(line) - len(content) - 1
-        if indent is not None and width <= indent:
-            indent = None
-        header = TEST_DECLARATION.search(content)
-        if header and (header.start() == 0 or PARTITION.match(content)):
-            indent = (
-                width
-                if line.startswith("+") and declaration_key(header) not in old_tests
-                else None
-            )
-        if indent is not None and PARTITION.match(content):
-            yield row
 
 
 def retry_values(source):
@@ -1015,14 +2140,19 @@ def retry_only_pairs(hunk):
     Returns None when any changed line differs in anything but a retry value,
     or when the removed and added lines do not pair up in order.
     """
-    removed = [line[1:] for line in hunk if line.startswith("-") and line[1:].strip()]
-    added = [line[1:] for line in hunk if line.startswith("+") and line[1:].strip()]
-    if len(removed) != len(added):
+    removed = [line[1:] for line in hunk if line.startswith("-")]
+    added = [line[1:] for line in hunk if line.startswith("+")]
+    if not removed or len(removed) != len(added):
         return None
     for before, after in zip(removed, added):
         if not RETRIES.search(before) or without_retry_values(
             before
         ) != without_retry_values(after):
+            return None
+        if not any(
+            COUNT.fullmatch(old) and COUNT.fullmatch(new) and int(new) < int(old)
+            for old, new in zip(retry_values(before), retry_values(after))
+        ):
             return None
     return list(zip(removed, added))
 
@@ -1038,13 +2168,12 @@ def timeouts(lines, config):
     )
 
 
-def weakened_hunk(hunk, config, e2e, old_tests):
+def weakened_hunk(hunk, config):
     old = "\n".join(line[1:] for line in hunk if line.startswith((" ", "-")))
     new_lines = [line for line in hunk if line.startswith((" ", "+"))]
     new = "\n".join(line[1:] for line in new_lines)
     previous = Counter(marker for marker, _ in disabled(old))
-    partitions = set(partition_rows(new_lines, old_tests)) if e2e else set()
-    current = Counter(marker for marker, row in disabled(new) if row not in partitions)
+    current = Counter(marker for marker, _ in disabled(new))
     if current - previous or retries_increased(old, new):
         return True
     # A Playwright configuration chooses, splits and focuses the browser plan through
@@ -1084,17 +2213,31 @@ def reviewed_commit(repo, number, reviewer_ids):
     raise ValueError(f"PR #{number} needs a VERDICT: GO from a configured reviewer")
 
 
-def critical_entries(repo, commit, paths):
-    revision = github(f"{repo}/git/commits/{commit}")
+@git_cache(32)
+def commit_root(reader, repo, commit):
+    commit_sha(commit)
+    revision = reader(f"{repo}/git/commits/{commit}")
     if revision["sha"] != commit:
         raise ValueError(f"Could not identify commit {commit}")
-    tree = commit_sha(revision["tree"]["sha"])
-    response = github(f"{repo}/git/trees/{tree}?recursive=1")
+    return commit_sha(revision["tree"]["sha"])
+
+
+@git_cache(8)
+def tree_entries(reader, repo, tree):
+    response = reader(f"{repo}/git/trees/{tree}?recursive=1")
     if response["sha"] != tree or response["truncated"] is not False:
-        raise ValueError(f"Could not read the complete tree at {commit}")
+        raise ValueError(f"Could not read the complete tree at {tree}")
+    return response["tree"]
+
+
+def commit_tree(repo, commit):
+    return tree_entries(repo, commit_root(repo, commit))
+
+
+def critical_entries(repo, commit, paths):
     return {
         item["path"]: (item["mode"], commit_sha(item["sha"]))
-        for item in response["tree"]
+        for item in commit_tree(repo, commit)
         if item["type"] != "tree" and item["path"] in paths
     }
 
@@ -1111,14 +2254,6 @@ def check(event_name, event, repository, ref, candidate, base):
     critical = {
         path for path in paths if any(pattern.fullmatch(path) for pattern in patterns)
     }
-    test_paths = test_review_paths(files, repo)
-    if test_paths:
-        print(
-            "Test changes requiring independent review:",
-            ", ".join(sorted(test_paths)),
-            flush=True,
-        )
-        critical.update(test_paths)
     manifest_paths = package_manifest_review_paths(files, repo, live_base, head)
     if manifest_paths:
         print(
@@ -1127,6 +2262,16 @@ def check(event_name, event, repository, ref, candidate, base):
             flush=True,
         )
         critical.update(manifest_paths)
+    test_paths = test_review_paths(
+        files, repo, base=live_base, head=head, already_critical=critical
+    )
+    if test_paths:
+        print(
+            "Test changes requiring independent review:",
+            ", ".join(sorted(test_paths)),
+            flush=True,
+        )
+        critical.update(test_paths)
     if not critical:
         print(f"PR #{number} changes no listed critical paths.")
         return

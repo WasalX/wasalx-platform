@@ -14,6 +14,8 @@ test("critical review checks queue verdicts and unchanged guards", async (t) => 
     reviewed,
     candidate,
     headTree,
+    origin,
+    reviewedTree,
     docs,
     queuedCommit,
     candidateEndpoint,
@@ -168,6 +170,9 @@ test("critical review checks queue verdicts and unchanged guards", async (t) => 
     await t.test(nonCriticalPath + " passes without a verdict", () =>
       run({
         files: [{ filename: nonCriticalPath, status: "modified" }],
+        override: {
+          [origin + "/git/commits/" + base]: queuedCommit(base, reviewedTree),
+        },
         failure: "comments",
       }),
     );

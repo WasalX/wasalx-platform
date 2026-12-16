@@ -7,6 +7,8 @@ export async function manifestFixture(t) {
     stale,
     base,
     head,
+    reviewedTree,
+    queuedCommit,
     origin,
     installed,
     baseDirectory,
@@ -127,6 +129,9 @@ export async function manifestFixture(t) {
     { filename: serviceManifestPath },
   );
   return {
+    baseSnapshot: {
+      [origin + "/git/commits/" + base]: queuedCommit(base, reviewedTree),
+    },
     run,
     missing,
     stale,
