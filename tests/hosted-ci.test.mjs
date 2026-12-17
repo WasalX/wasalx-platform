@@ -246,7 +246,7 @@ function simultaneousMatrixLegs(strategy, job) {
   return maxParallel ? Math.min(legs, maxParallel) : legs;
 }
 
-const sharedPolicyWorkflowPin = "0c415b795f020aa7d1a088e6be3324c66766b3fb";
+const sharedPolicyWorkflowPin = "9e616d77d46c157c2baa8de39f69f909fae26f43";
 const sharedPolicyWorkflowRunners = new Map([
   ["pr-hygiene-report.yml", 1],
   ["pr-hygiene.yml", 2],
