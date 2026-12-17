@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { chromium } from "@playwright/test";
 import {
   onBrowserCancellation,
   playwrightFixtureImage,
@@ -24,10 +23,15 @@ const browserServer = `
   });
 `;
 
-export async function launchPinnedZammadChromium(
-  connect = (endpoint) =>
-    chromium.connect(endpoint.url, { timeout: endpoint.timeout }),
-) {
+// Playwright loads only when the default connect runs, after the container
+// prints its endpoint. A failed load settles the container like any failed
+// connect.
+const connectPlaywright = async (endpoint) => {
+  const { chromium } = await import("@playwright/test");
+  return chromium.connect(endpoint.url, { timeout: endpoint.timeout });
+};
+
+export async function launchPinnedZammadChromium(connect = connectPlaywright) {
   const { mirror: image } = playwrightFixtureImage();
   assert.equal(
     process.env.WASALX_CI_PLAYWRIGHT_IMAGE,
