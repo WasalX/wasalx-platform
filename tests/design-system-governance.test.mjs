@@ -10,7 +10,15 @@ import ts from "typescript";
 import { parse } from "yaml";
 
 const root = new URL("../", import.meta.url);
-const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
+// The repository is read-only here (only temporary directories are written), so each repository file is read and
+// canonicalized once and the recursive app/ listing is taken once; every caller gets its own copy of the listing.
+const repositoryTexts = new Map();
+const read = (path) => {
+  if (!repositoryTexts.has(path)) repositoryTexts.set(path, readFile(new URL(path, root), "utf8").then((text) => sourceText(path, text)));
+  return repositoryTexts.get(path);
+};
+let appListing;
+const appEntries = async () => [...(await (appListing ??= readdir(new URL("app/", root), { recursive: true })))];
 
 function marketingIconPaths(source) {
   const file = ts.createSourceFile("MarketingIcon.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
@@ -164,7 +172,7 @@ test("semantic text and solid-action pairs meet WCAG AA contrast", async () => {
 });
 
 test("placeholders share one rule whose subtle text token meets 4.5:1 on the field surfaces (issue 818)", async () => {
-  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
+  const files = (await appEntries()).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
   const rules = [];
   for (const path of files) for (const [rule] of (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/[^{}]*::placeholder\s*\{[^}]*\}/gu)) rules.push(`${path}: ${rule.trim()}`);
   // The subtle/surface and subtle/surface-raised pairs are checked above in both themes.
@@ -172,7 +180,7 @@ test("placeholders share one rule whose subtle text token meets 4.5:1 on the fie
 });
 
 test("rejected fields share one aria-invalid rule: danger border, and danger outline on focus (issue 919)", async () => {
-  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
+  const files = (await appEntries()).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
   const rules = [];
   for (const path of files) for (const [rule] of (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/[^{}]*\[aria-invalid[^{]*\{[^}]*\}/gu)) rules.push(`${path}: ${rule.trim()}`);
   assert.deepEqual(rules, [
@@ -182,7 +190,7 @@ test("rejected fields share one aria-invalid rule: danger border, and danger out
 });
 
 test("a rejected Settings field's focus outline uses the danger token: no screen's field rule outranks the shared aria-invalid rule (issue 919)", async () => {
-  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
+  const files = (await appEntries()).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".css"));
   const shared = [];
   const screens = [];
   for (const path of files) {
@@ -226,7 +234,7 @@ test("every status badge's text meets 4.5:1 on its own tint over every surface i
 
 test("app source has no fullwidth plus, which has no glyph in the app fonts, and plus actions share one icon", async () => {
   const found = [];
-  for (const file of await readdir(new URL("app/", root), { recursive: true })) {
+  for (const file of await appEntries()) {
     const path = `app/${file.replaceAll("\\", "/")}`;
     if (/\.(?:[cm]?[jt]sx?|css|json|md|html)$/u.test(path) && (await read(path)).includes("＋")) found.push(path);
   }
@@ -254,7 +262,7 @@ test("every sidebar navigation item has its own shared line icon, never a text g
 test("every app stylesheet uses color, type, radius, elevation and spacing tokens", async () => {
   const tokens = await read("app/design-system/tokens.css");
   const sideTabs = [];
-  for (const file of await readdir(new URL("app/", root), { recursive: true })) {
+  for (const file of await appEntries()) {
     const path = `app/${file.replaceAll("\\", "/")}`;
     if (!path.endsWith(".css") || path === "app/design-system/tokens.css") continue;
     const css = (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "");
@@ -278,7 +286,7 @@ test("every app stylesheet uses color, type, radius, elevation and spacing token
 test("working surfaces are flat: gradients stay on the brand mark, chart grid and skeletons", async () => {
   const allowed = new Set([".brand-mark", ".operatorMark", ".chart-grid", ".group-skeleton", ".review-loading span", ".skeleton span", ".wx-skeleton-stack span"]);
   const gradients = [];
-  for (const path of await readdir(new URL("app/", root), { recursive: true })) {
+  for (const path of await appEntries()) {
     if (!path.endsWith(".css")) continue;
     const css = (await read(`app/${path.replaceAll("\\", "/")}`)).replace(/\/\*[\s\S]*?\*\//gu, "");
     for (const [, selector, body] of css.matchAll(/([^{}]*)\{([^{}]*)\}/gu)) {
@@ -293,7 +301,7 @@ test("form controls keep a visible keyboard focus ring, also in forced colors", 
   assert.match(primitives, /:where\(button, input, select, textarea\):focus-visible\s*\{\s*outline:\s*2px solid var\(--wx-color-accent\)/u);
   assert.match(primitives, /@media \(forced-colors: active\)\s*\{[^}]*:focus-visible\s*\{\s*outline:[^;}]*Highlight/u);
   const removals = [];
-  for (const path of await readdir(new URL("app/", root), { recursive: true })) {
+  for (const path of await appEntries()) {
     if (!path.endsWith(".css")) continue;
     const css = await read(`app/${path.replaceAll("\\", "/")}`);
     for (const [, selector] of css.matchAll(/([^{}]*)\{[^{}]*\boutline\s*:\s*(?:0(?:px)?|none)\b[^{}]*\}/gu)) {
@@ -639,7 +647,7 @@ test("drawers share the 16 px inset and tenant copy never names the internal saf
 
 test("dialogs stay within 520 px, form fields keep the control height and settings fieldsets draw no border (issue 1037)", async () => {
   const globals = await read("app/globals.css");
-  const appFiles = (await readdir(new URL("app/", root), { recursive: true })).map((path) => `app/${path.replaceAll("\\", "/")}`);
+  const appFiles = (await appEntries()).map((path) => `app/${path.replaceAll("\\", "/")}`);
   const cssRules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.split(",").map((part) => part.trim()), body }));
   const sheets = new Map(await Promise.all(appFiles.filter((path) => path.endsWith(".css")).map(async (path) => [path, cssRules(await read(path))])));
   const globalSheets = [...sheets.keys()].filter((path) => !path.endsWith(".module.css"));
@@ -746,7 +754,7 @@ test("List-pane filter fields keep the control height in Arabic (issue 1133)", a
 
 test("directional marks mirror in right-to-left, destructive actions are danger buttons and a not-verified note takes the warning tone (issue 1039)", async () => {
   const [globals, status] = await Promise.all(["app/globals.css", "app/NativeAccountStatus.tsx"].map(read));
-  const files = (await readdir(new URL("app/", root), { recursive: true })).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".tsx") && !path.includes(".stories."));
+  const files = (await appEntries()).map((file) => `app/${file.replaceAll("\\", "/")}`).filter((path) => path.endsWith(".tsx") && !path.includes(".stories."));
   assert.match(globals, /\[dir="rtl"\] \.mirror-rtl\{transform:scaleX\(-1\)\}/u, "one shared rule mirrors direction-bearing marks");
   for (const path of files) {
     const source = await read(path);
@@ -874,7 +882,7 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
     'app/design-system/primitives.css styles .wx-button[aria-disabled="true"] to match disabled buttons',
   );
 
-  for (const file of await readdir(new URL("app/", root), { recursive: true })) {
+  for (const file of await appEntries()) {
     const path = `app/${file.replaceAll("\\", "/")}`;
     if (!path.endsWith(".css") || path === "app/design-system/tokens.css") continue;
     const css = (await read(path)).replace(/\/\*[\s\S]*?\*\//gu, "");
@@ -960,7 +968,7 @@ test("link buttons lay out as boxes and keep the coarse-pointer 44 px height", a
 // (invitations and the privacy deletion status) keep a fixed light theme.
 test("no page outside the public site hard-codes its theme", async () => {
   const publicLightPages = new Set(["app/invitations/InvitationShell.tsx", "app/privacy/meta-deletion/MetaDeletionStatus.tsx"]);
-  const sources = (await readdir(new URL("app/", root), { recursive: true }))
+  const sources = (await appEntries())
     .filter((path) => /\.tsx$/u.test(path) && !/\.stories\.tsx$/u.test(path))
     .map((path) => `app/${path.replaceAll("\\", "/")}`);
   const fixed = [];
@@ -1202,7 +1210,7 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
 });
 
 test("every app stylesheet uses logical directional properties, never physical left/right", async () => {
-  const files = (await readdir(new URL("app/", root), { recursive: true }))
+  const files = (await appEntries())
     .map((file) => `app/${file.replaceAll("\\", "/")}`)
     .filter((path) => path.endsWith(".css"))
     .sort();
@@ -1311,7 +1319,7 @@ test("every native date or time field in app/ shows its value once in the page l
   const nativeTypes = new Set(["date", "datetime-local", "time"]);
   const violations = [];
   const users = new Set();
-  const files = (await readdir(new URL("app/", root), { recursive: true })).filter((path) => path.endsWith(".tsx"));
+  const files = (await appEntries()).filter((path) => path.endsWith(".tsx"));
   assert.ok(files.length > 50, "scans every app/ component");
   for (const path of files) {
     const source = await readFile(new URL(`app/${path}`, root), "utf8");

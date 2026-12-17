@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parse } from "yaml";
-import { discoverBrowserCases } from "../../scripts/release/browser-shards.mjs";
+import {
+  browserContexts,
+  browserShardArguments,
+  listedBrowserCases,
+} from "../../scripts/release/browser-shards.mjs";
 import {
   journeyCapturePaths,
   journeyCaptureProducers,
@@ -30,6 +38,73 @@ export const assertCaptureProducers = (locale, shard, cases) => {
   );
 };
 
+// The same Playwright listing as discoverBrowserCases, one locale/role context per process.
+const listContextCases = (command, shard, context, compileCache) =>
+  new Promise((resolve, reject) => {
+    const environment = {
+      // A caller's own compile cache wins; otherwise each process reuses the bytecode its predecessors compiled.
+      NODE_COMPILE_CACHE: compileCache,
+      ...process.env,
+      ...command.env,
+      WASALX_E2E_LOCALE: context.locale,
+      WASALX_E2E_ROLE: context.role,
+      WASALX_E2E_SHARD: shard ? `${shard}/3` : undefined,
+    };
+    execFile(
+      process.execPath,
+      [
+        "node_modules/@playwright/test/cli.js",
+        "test",
+        "--config",
+        "playwright.application.config.ts",
+        "--list",
+        "--reporter=json",
+        ...browserShardArguments(environment),
+      ],
+      {
+        env: environment,
+        encoding: "utf8",
+        windowsHide: true,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+      (error, stdout, stderr) => {
+        try {
+          const status = error
+            ? typeof error.code === "number"
+              ? error.code
+              : null
+            : 0;
+          assert.equal(status, 0, `browser discovery failed: ${stderr}`);
+          resolve(listedBrowserCases(JSON.parse(stdout), context));
+        } catch (failure) {
+          reject(failure);
+        }
+      },
+    );
+  });
+
+// Lists each { command, shard } request like discoverBrowserCases, in request and context order. One Playwright
+// process runs at a time so sibling unit files keep their share of the runner; the processes share a temporary
+// compile cache, removed afterwards.
+async function discoverBrowserCaseSets(requests) {
+  const compileCache = await mkdtemp(join(tmpdir(), "wasalx-tenant-lanes-"));
+  try {
+    const sets = [];
+    for (const { command, shard } of requests) {
+      const cases = [];
+      for (const context of browserContexts(command)) {
+        cases.push(
+          ...(await listContextCases(command, shard, context, compileCache)),
+        );
+      }
+      sets.push(cases);
+    }
+    return sets;
+  } finally {
+    await rm(compileCache, { recursive: true, force: true });
+  }
+}
+
 export async function checkTenantLanes(locale) {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const applicationMatrix = jobs["application-e2e"].strategy.matrix;
@@ -48,18 +123,21 @@ export async function checkTenantLanes(locale) {
     env: { ...env, WASALX_E2E_ROLES: "tenant_admin,supervisor" },
   };
   const byId = (a, b) => a.id.localeCompare(b.id, "en");
-  const adminParts = adminSuites
-    .flatMap(({ shard }) => discoverBrowserCases(admins, shard))
-    .sort(byId);
+  const discovered = await discoverBrowserCaseSets([
+    ...adminSuites.map(({ shard }) => ({ command: admins, shard })),
+    { command: admins },
+    {
+      command: { argv, env: { ...env, WASALX_E2E_ROLES: "agent,auditor" } },
+    },
+  ]);
+  const agentAndAuditor = discovered.pop();
+  const adminCases = discovered.pop();
+  const adminParts = discovered.flat().sort(byId);
   assert.deepEqual(
     adminParts,
-    discoverBrowserCases(admins).sort(byId),
+    adminCases.sort(byId),
     `Administrator and supervisor shards must run every ${locale} case exactly once`,
   );
-  const agentAndAuditor = discoverBrowserCases({
-    argv,
-    env: { ...env, WASALX_E2E_ROLES: "agent,auditor" },
-  });
   assert(
     [...adminParts, ...agentAndAuditor].every(
       (row) =>

@@ -2519,13 +2519,18 @@ test("gate jobs carry forward earlier-attempt legs on a failed-jobs rerun and fa
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  // Fake gh: serves each API path from a file named after it, or fails.
+  // Fake gh: serves each API path from a file named after it, or fails. Under
+  // a slow root it closes its output and then waits on that root's release
+  // pipe before exiting, as on a loaded runner, so subprocess must poll for
+  // its exit. The verifier process releases it only after such a poll.
   writeFileSync(
     join(bin, "gh"),
     `#!/usr/bin/env bash
 file="$FAKE_DIR/$(printf '%s' "\${@: -1}" | tr '/?&=' '____').json"
-[ -f "$file" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+linger() { if [ -p "$FAKE_DIR/release" ]; then exec >&- 2>&-; read -r _ < "$FAKE_DIR/release"; fi; }
+[ -f "$file" ] || { echo 'gh: Not Found (HTTP 404)' >&2; linger; exit 1; }
 cat "$file"
+linger
 `,
   );
   chmodSync(join(bin, "gh"), 0o755);
@@ -2538,9 +2543,12 @@ cat "$file"
         "_",
       ) + ".json",
     );
-  // Each attempt's listing, split over two pages to cover pagination.
-  const gather = (attempt, listings) => {
+  // Each attempt's listing, split over two pages to cover pagination, served
+  // from its own fake API root; returns the index of its read.
+  const requests = [];
+  const serve = (attempt, listings, slow = false) => {
     const root = mkdtempSync(join(dir, "api-"));
+    if (slow) writeFileSync(join(root, "slow"), "");
     for (const [number, jobs] of Object.entries(listings)) {
       const half = Math.ceil(jobs.length / 2);
       for (const [page, slice] of [
@@ -2552,28 +2560,72 @@ cat "$file"
           JSON.stringify({ total_count: jobs.length, jobs: slice }),
         );
     }
+    return requests.push([root, attempt]) - 1;
+  };
+  // One verifier process reads every served root in turn. An unreadable
+  // listing reads as null. Only the verifier's own `time` is replaced: its
+  // read backoff waits on a controlled clock that records each wait instead
+  // of sleeping, while subprocess keeps the real clock to wait for gh. A slow
+  // root gets a release pipe; a gh found still running by subprocess's exit
+  // poll is released through it and counted, so each such read proves the
+  // poll was reached without a wall-clock wait in the test.
+  const gather = () => {
     const result = spawnSync(
       "python3",
       [
         "-I",
         "-B",
         "-c",
-        "import json, sys; sys.path.insert(0, sys.argv[1]); import verify; " +
-          "print(json.dumps(verify.attempt_jobs(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))))",
+        "import json, os, subprocess, sys, time; sys.path.insert(0, sys.argv[1]); import verify\n" +
+          "class Clock:\n" +
+          "    def __init__(self, slept):\n" +
+          "        self.sleep = slept.append\n" +
+          "    def __getattr__(self, name):\n" +
+          "        return getattr(time, name)\n" +
+          "release, polled = None, []\n" +
+          "try_wait = subprocess.Popen._try_wait\n" +
+          "def polled_wait(self, flags):\n" +
+          "    pid, status = try_wait(self, flags)\n" +
+          "    if pid == 0 and release and not any(child is self for child in polled):\n" +
+          "        polled.append(self)\n" +
+          "        with open(release, 'w') as pipe:\n" +
+          "            pipe.write('\\n')\n" +
+          "    return pid, status\n" +
+          "subprocess.Popen._try_wait = polled_wait\n" +
+          "reads = []\n" +
+          "for root, attempt in json.loads(sys.argv[4]):\n" +
+          "    slept = []\n" +
+          "    verify.time = Clock(slept)\n" +
+          "    os.environ['FAKE_DIR'] = root\n" +
+          "    release = None\n" +
+          "    if os.path.exists(os.path.join(root, 'slow')):\n" +
+          "        release = os.path.join(root, 'release')\n" +
+          "        os.mkfifo(release)\n" +
+          "    polled.clear()\n" +
+          "    try:\n" +
+          "        jobs = verify.attempt_jobs(sys.argv[2], int(sys.argv[3]), attempt)\n" +
+          "    except verify.EvidenceError:\n" +
+          "        jobs = None\n" +
+          "    reads.append({'jobs': jobs, 'slept': slept, 'polled': len(polled)})\n" +
+          "print(json.dumps(reads))",
         join(repository, ".github/ci-evidence"),
         repo,
         String(runId),
-        String(attempt),
+        JSON.stringify(requests),
       ],
       {
         cwd: dir,
         encoding: "utf8",
-        env: { PATH: `${bin}:${process.env.PATH}`, FAKE_DIR: root },
+        env: { PATH: `${bin}:${process.env.PATH}` },
         timeout: 20_000,
       },
     );
-    if (result.status !== 0) return null;
-    return JSON.parse(result.stdout).filter((job) => job.name !== "ci-gate");
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).map(({ jobs, slept, polled }) => ({
+      jobs: jobs && jobs.filter((job) => job.name !== "ci-gate"),
+      slept,
+      polled,
+    }));
   };
   const legs = pr.jobs.filter((job) => job.conclusion === "success");
   assert(legs.length >= 7, "fixture has at least seven run legs");
@@ -2700,15 +2752,35 @@ cat "$file"
       new RegExp(`job ${escape(third.name)} belongs to another run`, "u"),
     ],
   ];
-  const gathered = cases.map(([name, attempt, listings, , , own]) => {
+  const reading = cases.map(([, attempt, listings, , , own]) =>
+    own ? null : serve(attempt, listings),
+  );
+  // An earlier listing that cannot be read stops the gate instead of passing.
+  const unreadable = serve(2, { 2: copied(2, names(3)) });
+  // The same reads from a slow gh: subprocess waiting for the child never
+  // reaches the clock; only the verifier's own read backoff does.
+  const slowReadable = serve(2, { 1: attempt1, 2: copied(2, names(3)) }, true);
+  const slowUnreadable = serve(2, { 2: copied(2, names(3)) }, true);
+  const reads = gather();
+  const gathered = cases.map(([name, attempt, listings, , , own], index) => {
     const jobs = own
       ? listings[attempt].filter((job) => job.name !== "ci-gate")
-      : gather(attempt, listings);
+      : reads[reading[index]].jobs;
     assert(jobs, `${name}: listings are readable`);
+    if (!own) assert.deepEqual(reads[reading[index]].slept, [], name);
     return evidence(attempt, jobs);
   });
-  // An earlier listing that cannot be read stops the gate instead of passing.
-  assert.equal(gather(2, { 2: copied(2, names(3)) }), null);
+  assert.equal(reads[unreadable].jobs, null);
+  // It fails after one backoff of one second before the second read.
+  assert.deepEqual(reads[unreadable].slept, [1]);
+  assert.deepEqual(reads[slowReadable].jobs, reads[reading[1]].jobs);
+  assert.deepEqual(reads[slowReadable].slept, []);
+  assert.equal(reads[slowUnreadable].jobs, null);
+  assert.deepEqual(reads[slowUnreadable].slept, [1]);
+  // subprocess found every slow gh still running and polled for its exit:
+  // two pages of each attempt's listing, and two reads of the missing one.
+  assert.equal(reads[slowReadable].polled, 4);
+  assert.equal(reads[slowUnreadable].polled, 4);
   // A carried leg keeps its own earlier attempt; a rerun leg keeps this one.
   const carried = gathered[1].jobs.find((job) => job.name === first.name);
   assert.equal(carried.run_attempt, 1);

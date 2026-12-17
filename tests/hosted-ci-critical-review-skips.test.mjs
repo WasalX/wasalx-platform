@@ -1,9 +1,12 @@
 import test from "node:test";
-import { createCriticalReviewHarness } from "./hosted-ci-support.mjs";
+import {
+  createCriticalReviewHarness,
+  reusedReviewStep,
+} from "./hosted-ci-support.mjs";
 
 test("critical review detects skip guards", async (t) => {
   const { run, missing, testPatch, testHunk } =
-    await createCriticalReviewHarness(t);
+    await createCriticalReviewHarness(t, reusedReviewStep(t));
 
   const cases = [
     ...[
