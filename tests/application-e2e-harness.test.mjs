@@ -65,54 +65,76 @@ test("role pools reject duplicates and invalid ports before launching", async ()
   assert.equal(calls, 0);
 });
 
-// Both Playwright config tests read the configs from one process, started on
-// first use so a filtered run never spawns it. It loads @playwright/test once.
-// Before each import it sets the whole environment, and the import's distinct
-// query re-evaluates that config under it. The retry test checks that the
-// configs import nothing else that could keep an earlier environment.
-let playwrightConfigChecks;
-const loadPlaywrightConfigChecks = () => playwrightConfigChecks ??= boundedCommand(process.execPath, [
+// Fixture mode with the given CI setting. An operator page the caller set
+// would drop the webServer the fixture checks read, so it is removed.
+const fixtureEnv = (ci, caller = process.env) => {
+  const env = { ...caller, WASALX_E2E_LOCALES: "en,ar" };
+  delete env.WASALX_E2E_PLATFORM_URL;
+  if (ci === undefined) delete env.CI;
+  else env.CI = ci;
+  return env;
+};
+
+// Reads each config's retries, and with `fixture` each fixture locale and
+// role combination's paths, in one fresh Node process for one CI setting.
+// Every CI setting gets its own process, so no module a config imports,
+// directly or through a helper, keeps another setting's value.
+const readConfigs = (cwd, configs, ci, fixture = "", caller = process.env) => boundedCommand(process.execPath, [
   "--experimental-strip-types", "--input-type=module", "-e",
-  `const base = { ...process.env };
-  const setEnv = (changes) => {
-    for (const key of Object.keys(process.env)) delete process.env[key];
-    Object.assign(process.env, base);
-    for (const [key, value] of Object.entries(changes)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  };
+  `const { configs, fixture } = JSON.parse(process.argv[1]);
+  const retries = [];
+  for (const path of configs) retries.push((await import(path)).default.retries);
   const paths = [];
-  for (const locale of ['en','ar']) for (const role of ['tenant_owner','tenant_admin']) {
-    setEnv({ WASALX_E2E_LOCALES: 'en,ar', WASALX_E2E_PLATFORM_URL: undefined, WASALX_E2E_LOCALE: locale, WASALX_E2E_ROLE: role });
-    const {default:config}=await import('./playwright.application.config.ts?'+locale+'-'+role);
+  if (fixture) for (const locale of ['en','ar']) for (const role of ['tenant_owner','tenant_admin']) {
+    process.env.WASALX_E2E_LOCALE=locale; process.env.WASALX_E2E_ROLE=role;
+    const {default:config}=await import(fixture+'?'+locale+'-'+role);
     paths.push([config.webServer.env.MINIFLARE_REGISTRY_PATH,config.webServer.env.WRANGLER_LOG_PATH,
       config.outputDir,config.reporter[1][1].outputFolder,
       config.reporter.find(([name]) => name === 'json')?.[1].outputFile]);
   }
-  const retries = {}, seen = {};
-  for (const [name, ci] of [['unset', undefined], ['true', 'true']]) {
-    setEnv({ CI: ci });
-    const {default:app}=await import('./playwright.application.config.ts?ci-'+name);
-    const {default:stories}=await import('./playwright.storybook.config.ts?ci-'+name);
-    retries[name] = [app.retries, stories.retries];
-    seen[name] = app.webServer.env.CI ?? null;
-  }
-  console.log(JSON.stringify({ paths, retries, seen }));`,
-], { cwd: new URL("../", import.meta.url), env: process.env, timeout: 15_000, windowsHide: true });
+  console.log(JSON.stringify({ retries, paths }));`,
+  JSON.stringify({ configs, fixture }),
+], { cwd, env: fixtureEnv(ci, caller), timeout: 15_000, windowsHide: true });
+
+// The repository's configs, read once per CI setting on first use, so the
+// retry test reuses the fixture test's CI-unset process and a filtered run
+// spawns only what it reads. Each read starts from a caller that sets an
+// operator page, as an operator-mode `pnpm run test:e2e` does, so the fixture
+// checks keep proving that fixture mode drops it.
+const operatorCaller = { ...process.env, WASALX_E2E_PLATFORM_URL: "http://127.0.0.1:5191/platform" };
+const repositoryConfigs = new Map();
+const readRepositoryConfigs = (ci) => {
+  if (!repositoryConfigs.has(ci)) repositoryConfigs.set(ci, readConfigs(
+    new URL("../", import.meta.url),
+    ["./playwright.application.config.ts", "./playwright.storybook.config.ts"],
+    ci,
+    ci === undefined ? "./playwright.application.config.ts" : "",
+    operatorCaller,
+  ));
+  return repositoryConfigs.get(ci);
+};
+
+const ciSettings = [["unset", undefined], ["true", "true"]];
+// Every config's retries under each CI setting, by setting name.
+const retriesByCi = async (read) => Object.fromEntries(await Promise.all(ciSettings.map(async ([name, ci]) => {
+  const result = await read(ci);
+  assert.equal(result.code, 0, result.output);
+  return [name, JSON.parse(result.stdout).retries];
+})));
+const assertNoRetries = (byCi) => {
+  for (const [name] of ciSettings) assert.ok(byCi[name].every(retries => retries === 0), `CI ${name} retries ${JSON.stringify(byCi[name])}`);
+};
 
 test("fixture locale and role combinations have separate registry, log and artifact paths", async (t) => {
-  const env = { ...process.env, WASALX_E2E_LOCALES: "en,ar" };
-  delete env.WASALX_E2E_PLATFORM_URL;
   const directory = await mkdtemp(join(tmpdir(), "application-json-report-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const listEnv = { ...env, WASALX_E2E_LOCALE: "en", WASALX_E2E_ROLE: "tenant_owner" };
+  const listEnv = { ...fixtureEnv(process.env.CI, operatorCaller), WASALX_E2E_LOCALE: "en", WASALX_E2E_ROLE: "tenant_owner" };
   delete listEnv.PLAYWRIGHT_JSON_OUTPUT_FILE;
   const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
   const config = fileURLToPath(new URL("../playwright.application.config.ts", import.meta.url));
   // The config imports and the Playwright listing are independent processes, so they run together.
   const [imported, listed] = await Promise.all([
-    loadPlaywrightConfigChecks(),
+    readRepositoryConfigs(undefined),
     boundedCommand(process.execPath, [cli, "test", "--config", config, "--project", "desktop", "--list", "public-site.spec.ts"], {
       cwd: directory,
       env: listEnv,
@@ -261,21 +283,20 @@ test("filtered harness runs finish provider TLS setup before fixture cleanup", a
 });
 
 test("browser suites never automatically repeat an unclassified failure", async () => {
-  // Both configs are re-evaluated under each CI setting in one process. That
-  // holds only while they import nothing but Node built-ins and
-  // @playwright/test.
-  for (const path of ["playwright.application.config.ts", "playwright.storybook.config.ts"]) {
-    const source = await read(path);
-    assert.doesNotMatch(source, /\bimport\s*\(|\brequire\s*\(|^\s*import\s*["']/mu, path);
-    for (const [, specifier] of source.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gmu))
-      assert.match(specifier, /^(?:node:|@playwright\/test$)/u, `${path} imports ${specifier}`);
-  }
-  const result = await loadPlaywrightConfigChecks();
-  assert.equal(result.code, 0, result.output);
-  const { retries, seen } = JSON.parse(result.stdout);
-  for (const ci of ["unset", "true"]) assert.deepEqual(retries[ci], [0, 0], `CI ${ci}`);
-  // The application config copies the environment it was evaluated under.
-  assert.deepEqual(seen, { unset: null, true: "true" });
+  assertNoRetries(await retriesByCi(readRepositoryConfigs));
+});
+
+test("config retries are read in a fresh process for each CI setting", async (t) => {
+  // A config whose retries come from a helper it imports behind a comment.
+  // One shared module graph would keep the first setting's helper value.
+  const directory = await mkdtemp(join(tmpdir(), "playwright-config-retries-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "retry-policy.mjs"), "export const retries = process.env.CI ? 1 : 0;\n");
+  await writeFile(join(directory, "playwright.scratch.config.mts"),
+    '/* Shared browser settings */ import { retries } from "./retry-policy.mjs";\nexport default { retries };\n');
+  const byCi = await retriesByCi(ci => readConfigs(directory, ["./playwright.scratch.config.mts"], ci));
+  assert.deepEqual(byCi, { unset: [0], true: [1] });
+  assert.throws(() => assertNoRetries(byCi), /CI true retries \[1\]/u);
 });
 
 

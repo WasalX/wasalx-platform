@@ -2520,13 +2520,14 @@ test("gate jobs carry forward earlier-attempt legs on a failed-jobs rerun and fa
   const bin = join(dir, "bin");
   mkdirSync(bin);
   // Fake gh: serves each API path from a file named after it, or fails. Under
-  // a root marked slow it closes its output and lingers before exiting, as on
-  // a loaded runner, so subprocess polls for its exit.
+  // a slow root it closes its output and then waits on that root's release
+  // pipe before exiting, as on a loaded runner, so subprocess must poll for
+  // its exit. The verifier process releases it only after such a poll.
   writeFileSync(
     join(bin, "gh"),
     `#!/usr/bin/env bash
 file="$FAKE_DIR/$(printf '%s' "\${@: -1}" | tr '/?&=' '____').json"
-linger() { if [ -f "$FAKE_DIR/slow" ]; then exec >&- 2>&-; sleep 0.02; fi; }
+linger() { if [ -p "$FAKE_DIR/release" ]; then exec >&- 2>&-; read -r _ < "$FAKE_DIR/release"; fi; }
 [ -f "$file" ] || { echo 'gh: Not Found (HTTP 404)' >&2; linger; exit 1; }
 cat "$file"
 linger
@@ -2564,7 +2565,10 @@ linger
   // One verifier process reads every served root in turn. An unreadable
   // listing reads as null. Only the verifier's own `time` is replaced: its
   // read backoff waits on a controlled clock that records each wait instead
-  // of sleeping, while subprocess keeps the real clock to wait for gh.
+  // of sleeping, while subprocess keeps the real clock to wait for gh. A slow
+  // root gets a release pipe; a gh found still running by subprocess's exit
+  // poll is released through it and counted, so each such read proves the
+  // poll was reached without a wall-clock wait in the test.
   const gather = () => {
     const result = spawnSync(
       "python3",
@@ -2572,22 +2576,37 @@ linger
         "-I",
         "-B",
         "-c",
-        "import json, os, sys, time; sys.path.insert(0, sys.argv[1]); import verify\n" +
+        "import json, os, subprocess, sys, time; sys.path.insert(0, sys.argv[1]); import verify\n" +
           "class Clock:\n" +
           "    def __init__(self, slept):\n" +
           "        self.sleep = slept.append\n" +
           "    def __getattr__(self, name):\n" +
           "        return getattr(time, name)\n" +
+          "release, polled = None, []\n" +
+          "try_wait = subprocess.Popen._try_wait\n" +
+          "def polled_wait(self, flags):\n" +
+          "    pid, status = try_wait(self, flags)\n" +
+          "    if pid == 0 and release and not any(child is self for child in polled):\n" +
+          "        polled.append(self)\n" +
+          "        with open(release, 'w') as pipe:\n" +
+          "            pipe.write('\\n')\n" +
+          "    return pid, status\n" +
+          "subprocess.Popen._try_wait = polled_wait\n" +
           "reads = []\n" +
           "for root, attempt in json.loads(sys.argv[4]):\n" +
           "    slept = []\n" +
           "    verify.time = Clock(slept)\n" +
           "    os.environ['FAKE_DIR'] = root\n" +
+          "    release = None\n" +
+          "    if os.path.exists(os.path.join(root, 'slow')):\n" +
+          "        release = os.path.join(root, 'release')\n" +
+          "        os.mkfifo(release)\n" +
+          "    polled.clear()\n" +
           "    try:\n" +
           "        jobs = verify.attempt_jobs(sys.argv[2], int(sys.argv[3]), attempt)\n" +
           "    except verify.EvidenceError:\n" +
           "        jobs = None\n" +
-          "    reads.append({'jobs': jobs, 'slept': slept})\n" +
+          "    reads.append({'jobs': jobs, 'slept': slept, 'polled': len(polled)})\n" +
           "print(json.dumps(reads))",
         join(repository, ".github/ci-evidence"),
         repo,
@@ -2602,9 +2621,10 @@ linger
       },
     );
     assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout).map(({ jobs, slept }) => ({
+    return JSON.parse(result.stdout).map(({ jobs, slept, polled }) => ({
       jobs: jobs && jobs.filter((job) => job.name !== "ci-gate"),
       slept,
+      polled,
     }));
   };
   const legs = pr.jobs.filter((job) => job.conclusion === "success");
@@ -2757,6 +2777,10 @@ linger
   assert.deepEqual(reads[slowReadable].slept, []);
   assert.equal(reads[slowUnreadable].jobs, null);
   assert.deepEqual(reads[slowUnreadable].slept, [1]);
+  // subprocess found every slow gh still running and polled for its exit:
+  // two pages of each attempt's listing, and two reads of the missing one.
+  assert.equal(reads[slowReadable].polled, 4);
+  assert.equal(reads[slowUnreadable].polled, 4);
   // A carried leg keeps its own earlier attempt; a rerun leg keeps this one.
   const carried = gathered[1].jobs.find((job) => job.name === first.name);
   assert.equal(carried.run_attempt, 1);
