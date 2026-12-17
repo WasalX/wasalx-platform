@@ -36,6 +36,8 @@ async function runPlaywright(cwd, args, env) {
         ...process.env,
         PLAYWRIGHT_JSON_OUTPUT_NAME: undefined,
         PLAYWRIGHT_JSON_OUTPUT_FILE: undefined,
+        // Each run starts Playwright twice (runner and worker); share compiled module code across the runs.
+        NODE_COMPILE_CACHE: join(cwd, "node-compile-cache"),
         ...env,
       },
     },
@@ -162,7 +164,10 @@ test("identity fixture setup fails during execution while Playwright can list ca
       ),
   ];
 
-  for (let offset = 0; offset < checks.length; offset += 4) {
-    await Promise.all(checks.slice(offset, offset + 4).map((run) => run()));
-  }
+  // At most four Playwright runs at once, each starting as soon as one finishes.
+  let next = 0;
+  const worker = async () => {
+    while (next < checks.length) await checks[next++]();
+  };
+  await Promise.all(Array.from({ length: 4 }, worker));
 });
