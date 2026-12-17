@@ -920,11 +920,19 @@ v.validate_budget(config,today)
 gap = dict(scope="unit",id="baseline-comparison",reason="fixture history pending",
            owner=config["gap_owner"],tracking=config["gap_tracking"],due="2026-12-21")
 config = dict(config,gaps=[gap])
+# Reviewed runner attribution: per-observation median over untouched controls.
+rules = dict(method="median_control_ratio", scope="observation", statistic="median",
+             clamp_min=1.0, clamp_max=1.5, min_control_files=10, min_control_seconds=0.5,
+             inert_patterns=[".github/workflows/**", ".github/ISSUE_TEMPLATE/**", "docs/**", "**/*.md"],
+             global_invalidation_patterns=[".github/actions/**", ".github/ci-evidence/**",
+                 "scripts/affected-unit-tests.mjs", "scripts/ci-selection.mjs", "scripts/hosted-ci*",
+                 "scripts/test-unit.mjs", "tests/helpers/**", "tests/hosted-ci-support.mjs"])
+attributed = dict(config, runner_attribution=rules)
 
 class Costs(unittest.TestCase):
     def decide(self, seconds, rows, **changes):
         return v.cost_decision(config, {file:seconds}, rows, repo, workflow, tool,
-                               now, changes.get("workload","full"))
+                               now, changes.get("workload","full"))[:2]
     def test_budget(self):
         for baseline, limit in [(4,6),(12,15),(28,30),(0,30)]:
             rows = [dict(row,files={file:baseline})]
@@ -1000,7 +1008,7 @@ class Costs(unittest.TestCase):
         self.assertEqual(prior["due"],"2026-12-29")
         def decide(history,files):
             return v.cost_decision(dict(config,gaps=[]),files,history,repo,workflow,tool,
-                                   when,"full",{file:prior})
+                                   when,"full",{file:prior})[:2]
         self.assertEqual(decide([row],{file:4}),({},{}))
         self.assertEqual(decide([],{}),({},{}))
         with self.assertRaisesRegex(v.EvidenceError,"expired"):
@@ -1086,6 +1094,32 @@ class Costs(unittest.TestCase):
             for change in [dict(run_attempt=2),dict(id=11),dict(started_at="00"),dict(conclusion="skipped")]:
                 with patch.dict(job,change), self.assertRaises(v.EvidenceError):
                     check(archives)
+            # Each observation uses its own runner factor: 10 s and 5 s against 4 s.
+            def confirm(limit,initial,repeat):
+                scale=lambda c,times,b,s:(initial if times=={file:10} else repeat,10,None)
+                with patch.object(v,"runner_scale",side_effect=scale), io.StringIO() as out, \
+                     patch("sys.stdout",out):
+                    return v.verify_confirmation(attributed,context,evidence,archives,originals,{file:limit})
+            with self.assertRaisesRegex(v.EvidenceError,"after confirmation"):
+                confirm(4,1.0,1.0)
+            self.assertIn(file,confirm(4,1.0,1.5))
+            self.assertIn(file,confirm(7,1.0,1.0))
+            self.assertEqual(confirm(7,1.5,1.0),{})
+            # The 30-second ceiling is never scaled.
+            with patch.dict(originals,{"Unit 1/2":([files,unit],{file:31},producer)}), \
+                 patch.dict(reports), self.assertRaisesRegex(v.EvidenceError,"after confirmation"):
+                scale=lambda c,times,b,s:(1.5,10,None)
+                report=dict(files={file:30.5},test_timeouts_ms={file:1000})
+                buf=io.BytesIO()
+                with zipfile.ZipFile(buf,"w") as z:
+                    z.writestr("walltime.json",json.dumps(dict(provenance=provenance,**report)))
+                raw=buf.getvalue()
+                reports[f"repos/{repo}/actions/artifacts/2/zip"]=raw
+                swapped=[archives[0],dict(archives[1],size_in_bytes=len(raw),
+                                          digest="sha256:"+hashlib.sha256(raw).hexdigest())]
+                with patch.object(v,"runner_scale",side_effect=scale), io.StringIO() as out, \
+                     patch("sys.stdout",out):
+                    v.verify_confirmation(attributed,context,evidence,swapped,originals,{file:30})
     def test_confirmation(self):
         first=dict(job_id=11,attempt=1,seconds=7)
         second=dict(job_id=12,attempt=1,seconds=5)
@@ -1116,6 +1150,171 @@ class Costs(unittest.TestCase):
             self.assertFalse(v.check_provenance(policy,e))
             e["jobs"]=[job|dict(status="in_progress",conclusion="success")]
             self.assertTrue(v.check_provenance(policy,e))
+
+class Attribution(unittest.TestCase):
+    """A uniformly slower runner is normalized only by untouched controls."""
+    target = "tests/target.test.mjs"
+    changed = "tests/hosted-ci.test.mjs"
+    controls = {f"tests/control-{i}.test.mjs": 1+i/10 for i in range(20)}
+
+    def setUp(self):
+        base = dict(self.controls, **{self.target:10, self.changed:4})
+        self.history = [dict(row, files=base)]
+        self.base = {path: "b"*40 for path in [*base, ".github/workflows/promote.yml",
+                     "scripts/hosted-ci.mjs", "app/page.tsx", "tests/helpers/fixture.mjs",
+                     ".github/ci-evidence/budgets.json", "docs/delivery.md"]}
+        # A workflow-only PR that also edits one unit file (like #1613).
+        self.head = dict(self.base, **{".github/workflows/promote.yml": "c"*40,
+                                       ".github/PR-POLICY.md": "c"*40, self.changed: "c"*40})
+
+    def times(self, factor, **extra):
+        times = {k: b*factor for k, b in self.controls.items()}
+        return times | {self.target: 10*factor, self.changed: 4*factor} | extra
+
+    def scope(self, head=None, budget=attributed, **evidence):
+        e = dict(pr=dict(number=1), baseTree=self.base, tree=self.head if head is None else head)
+        return v.attribution_scope(budget, e | evidence, self.times(1))
+
+    def decide(self, legs, stable, budget=attributed):
+        files = {f: t for times in legs.values() for f, t in times.items()}
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            suspects, _, baselines = v.cost_decision(budget, files, self.history, repo, workflow,
+                                                     tool, now, "full", legs=legs, stable=stable)
+        return suspects, baselines, out.getvalue()
+
+    def test_uniform_slowdown_is_normalized_with_a_visible_warning(self):
+        stable, reason = self.scope()
+        self.assertIsNotNone(stable, reason)
+        legs = {"Unit 1/2": self.times(1.32)}
+        # Unnormalized, as on the base verifier, the untouched file breaches.
+        self.assertEqual(self.decide(legs, None)[0], {self.target: 12.5})
+        suspects, _, out = self.decide(legs, stable)
+        self.assertEqual(suspects, {})
+        warning = json.loads(next(l for l in out.splitlines() if "ci.runner_slowdown" in l)[11:])
+        self.assertEqual(warning["metrics"]["leg"], "Unit 1/2")
+        # Untouched files, the target included, are controls. The edited file is not.
+        self.assertEqual(warning["metrics"]["controls"], 21)
+        self.assertAlmostEqual(warning["metrics"]["scale"], 1.32)
+        # Below 1 + noise ratio the scale applies without a slowdown warning.
+        self.assertNotIn("runner_slowdown", self.decide({"Unit 1/2": self.times(1.2)}, stable)[2])
+
+    def test_changed_file_regression_still_blocks(self):
+        stable, _ = self.scope()
+        self.assertNotIn(self.changed, stable)
+        legs = {"Unit 1/2": self.times(1.32, **{self.changed: 12})}
+        self.assertEqual(self.decide(legs, stable)[0], {self.changed: 6})
+        # The changed file is not a control, so its own rise cannot raise the factor.
+        scale, count, _ = v.runner_scale(attributed, legs["Unit 1/2"], self.decide(legs, stable)[1], stable)
+        self.assertEqual((round(scale, 6), count), (1.32, 21))
+
+    def test_ceiling_is_never_normalized(self):
+        stable, _ = self.scope()
+        self.history = [dict(row, files=dict(self.controls, **{self.target:25, self.changed:4}))]
+        legs = {"Unit 1/2": self.times(1.32, **{self.target: 30.5})}
+        self.assertLess(30.5/1.32, 25)
+        self.assertEqual(self.decide(legs, stable)[0], {self.target: 30})
+        self.assertEqual(v.scaled_limit(attributed, 30, 1.5), 30)
+        samples = [dict(job_id=11, attempt=1, seconds=30.5), dict(job_id=12, attempt=1, seconds=30.01)]
+        with self.assertRaisesRegex(v.EvidenceError, "after confirmation"):
+            v.confirm_cost(attributed, 30, samples, [1.32, 1.5])
+
+    def test_global_harness_and_unknown_changes_fail_closed(self):
+        legs = {"Unit 1/2": self.times(1.32)}
+        for path in ["scripts/hosted-ci.mjs", "tests/helpers/fixture.mjs", "app/page.tsx",
+                     ".github/ci-evidence/budgets.json", ".github/ci-evidence/README.md",
+                     "tests/helpers/notes.md", "tests/fixtures/new.json", "package.json"]:
+            with self.subTest(path=path):
+                stable, reason = self.scope(dict(self.head, **{path: "d"*40}))
+                self.assertIsNone(stable)
+                self.assertIn(path, reason)
+                self.assertEqual(self.decide(legs, stable)[0], {self.target: 12.5})
+        deleted = {k: b for k, b in self.head.items() if k != self.changed}
+        for stable, reason in [self.scope(deleted), self.scope(pr=None), self.scope(baseTree=None),
+                               self.scope(budget=config)]:
+            self.assertIsNone(stable, reason)
+        self.assertIsNotNone(self.scope(dict(self.head, **{"docs/new.md": "d"*40}))[0])
+        # Fewer than ten untouched controls on a leg also keep scale 1.0.
+        few = {k: t for k, t in legs["Unit 1/2"].items() if k not in list(self.controls)[8:]}
+        stable, _ = self.scope()
+        self.assertEqual(v.runner_scale(attributed, few, self.decide(legs, stable)[1], stable)[:2], (1.0, 9))
+        self.assertEqual(self.decide({"Unit 1/2": few}, stable)[0], {self.target: 12.5})
+        # Without configured attribution nothing is normalized.
+        self.assertEqual(self.decide(legs, stable, config)[0], {self.target: 12.5})
+
+    def test_each_leg_uses_its_own_runner(self):
+        stable, _ = self.scope()
+        controls = list(self.controls)
+        slow = {k: self.controls[k]*1.3 for k in controls[:10]}
+        fast = {k: self.controls[k] for k in controls[10:]}
+        # Ten controls on each leg. The target is judged by its own leg's runner.
+        legs = {"Unit 1/2": dict(slow), "Unit 2/2": dict(fast, **{self.target: 13.2})}
+        self.assertEqual(self.decide(legs, stable)[0], {self.target: 12.5})
+        legs = {"Unit 1/2": dict(slow, **{self.target: 13.2}), "Unit 2/2": fast}
+        self.assertEqual(self.decide(legs, stable)[0], {})
+        with self.assertRaisesRegex(v.EvidenceError, "legs"):
+            v.cost_decision(attributed, dict(slow, **{self.target: 10}), self.history, repo,
+                            workflow, tool, now, "full", legs={"Unit 1/2": slow}, stable=stable)
+
+    def test_faster_runner_never_tightens_and_scale_is_capped(self):
+        stable, _ = self.scope()
+        baselines = self.decide({"Unit 1/2": self.times(1)}, stable)[1]
+        self.assertEqual(v.runner_scale(attributed, self.times(0.8), baselines, stable)[0], 1.0)
+        self.assertEqual(self.decide({"Unit 1/2": self.times(0.8, **{self.target: 12.4})}, stable)[0], {})
+        self.assertEqual(self.decide({"Unit 1/2": self.times(0.8, **{self.target: 12.6})}, stable)[0],
+                         {self.target: 12.5})
+        scale, _, observed = v.runner_scale(attributed, self.times(2.0), baselines, stable)
+        self.assertEqual((scale, observed), (1.5, 2.0))
+
+    def test_only_untouched_measured_controls_count(self):
+        stable, _ = self.scope()
+        short = dict(self.controls, **{"tests/short.test.mjs": 0.49})
+        self.history = [dict(row, files=dict(short, **{self.target:10, self.changed:4}))]
+        baselines = self.decide({"Unit 1/2": self.times(1, **{"tests/short.test.mjs": 0.49})}, stable)[1]
+        stable = dict(stable, **{"tests/short.test.mjs": "b"*40})
+        times = self.times(1.32, **{"tests/short.test.mjs": 5, "tests/new.test.mjs": 9})
+        # The 0.49 s file and the file without a baseline are not controls.
+        self.assertEqual(v.runner_scale(attributed, times, baselines, stable)[1], 21)
+        mismatched = {k: b for k, b in stable.items() if k != "tests/control-0.test.mjs"}
+        self.assertEqual(v.runner_scale(attributed, times, baselines, mismatched)[1], 20)
+
+    def test_confirmation_scales_are_bounded(self):
+        first = dict(job_id=11, attempt=1, seconds=13.2)
+        second = dict(job_id=12, attempt=1, seconds=13.2)
+        self.assertFalse(v.confirm_cost(attributed, 12.5, [first, second], [1.32, 1.32]))
+        self.assertTrue(v.confirm_cost(attributed, 12.5, [first, second], [1.32, 1.0]))
+        with self.assertRaisesRegex(v.EvidenceError, "after confirmation"):
+            v.confirm_cost(attributed, 12.5, [first, second])
+        for scales in ([0.9, 1.0], [1.0, 1.6], [1.0], [1.0, True], [1.0, float("nan")]):
+            with self.subTest(scales=scales), self.assertRaisesRegex(v.EvidenceError, "isolated"):
+                v.confirm_cost(attributed, 12.5, [first, second], scales)
+        with self.assertRaisesRegex(v.EvidenceError, "isolated"):
+            v.confirm_cost(config, 12.5, [first, second], [1.32, 1.32])
+
+    def test_attribution_schema(self):
+        v.validate_budget(attributed, today)
+        v.validate_budget(config, today)
+        required = rules["global_invalidation_patterns"]
+        for change in [dict(method="mean_ratio"), dict(scope="run"), dict(statistic="mean"),
+                       dict(clamp_min=0.8), dict(clamp_min=True), dict(clamp_max=1.0),
+                       dict(clamp_max=1.6), dict(clamp_max=float("nan")), dict(clamp_max=float("inf")),
+                       dict(min_control_files=9), dict(min_control_files=10.0),
+                       dict(min_control_files=True), dict(min_control_seconds=0.4),
+                       dict(min_control_seconds=float("nan")), dict(inert_patterns="docs/**"),
+                       dict(inert_patterns=[""]), dict(inert_patterns=["docs/**", "docs/**"]),
+                       *[dict(inert_patterns=[p]) for p in ["**", ".github/**", "tests/**",
+                         "scripts/**", "**/*.mjs", "**/*.json", "app/**", "packages/**", "*.json"]],
+                       *[dict(global_invalidation_patterns=[p for p in required if p != gone])
+                         for gone in required],
+                       dict(global_invalidation_patterns=[]),
+                       dict(global_invalidation_patterns=required+required[:1]),
+                       dict(extra=True)]:
+            with self.subTest(change=change), self.assertRaisesRegex(v.EvidenceError, "attribution"):
+                v.validate_budget(dict(attributed, runner_attribution=rules | change), today)
+        for broken in [None, [], {k: x for k, x in rules.items() if k != "clamp_max"}]:
+            with self.subTest(broken=broken), self.assertRaises(v.EvidenceError):
+                v.validate_budget(dict(attributed, runner_attribution=broken), today)
+        v.validate_budget(dict(attributed, runner_attribution=rules | dict(inert_patterns=[])), today)
 unittest.main()
 `,
   ]);

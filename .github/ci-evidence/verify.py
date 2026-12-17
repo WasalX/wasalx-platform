@@ -2728,6 +2728,78 @@ def valid_file(path):
     )
 
 
+# Runner attribution may only normalize by an untouched control cohort. These
+# shared runner and harness inputs always invalidate it, and inert patterns may
+# never cover code that a unit file can execute.
+ATTRIBUTION_INVALIDATION = {
+    ".github/actions/**",
+    ".github/ci-evidence/**",
+    "scripts/affected-unit-tests.mjs",
+    "scripts/ci-selection.mjs",
+    "scripts/hosted-ci*",
+    "scripts/test-unit.mjs",
+    "tests/helpers/**",
+    "tests/hosted-ci-support.mjs",
+}
+EXECUTED_PROBES = (
+    ".github/actions/ci-pnpm/action.yml",
+    ".github/ci-evidence/verify.py",
+    "app/page.tsx",
+    "lib/example.ts",
+    "package.json",
+    "packages/core/src/example.ts",
+    "patches/example.patch",
+    "scripts/example.mjs",
+    "services/control-api/src/example.ts",
+    "tests/example-support.mjs",
+    "tests/example.test.mjs",
+    "tests/fixtures/example.json",
+    "tests/helpers/example.mjs",
+    "tsconfig.json",
+    "vitest.config.ts",
+)
+
+
+def validate_attribution(rules):
+    numbers = (int, float)
+    if (
+        not isinstance(rules, dict)
+        or set(rules)
+        != {
+            "method",
+            "scope",
+            "statistic",
+            "clamp_min",
+            "clamp_max",
+            "min_control_files",
+            "min_control_seconds",
+            "inert_patterns",
+            "global_invalidation_patterns",
+        }
+        or rules["method"] != "median_control_ratio"
+        or rules["scope"] != "observation"
+        or rules["statistic"] != "median"
+        or type(rules["clamp_min"]) not in numbers
+        or rules["clamp_min"] != 1
+        or type(rules["clamp_max"]) not in numbers
+        or not 1 < rules["clamp_max"] <= 1.5
+        or type(rules["min_control_files"]) is not int
+        or not 10 <= rules["min_control_files"] <= 100
+        or type(rules["min_control_seconds"]) not in numbers
+        or not 0.5 <= rules["min_control_seconds"] <= HARD_CEILING
+        or not isinstance(rules["inert_patterns"], list)
+        or not all(strings([p]) for p in rules["inert_patterns"])
+        or not strings(rules["global_invalidation_patterns"])
+        or any(
+            len(set(rules[k])) != len(rules[k])
+            for k in ("inert_patterns", "global_invalidation_patterns")
+        )
+        or not ATTRIBUTION_INVALIDATION <= set(rules["global_invalidation_patterns"])
+        or any(matches(probe, rules["inert_patterns"]) for probe in EXECUTED_PROBES)
+    ):
+        raise EvidenceError("invalid runner attribution")
+
+
 def validate_budget(config, today):
     limits = {
         "ceiling_seconds": HARD_CEILING,
@@ -2737,7 +2809,8 @@ def validate_budget(config, today):
     }
     if (
         not isinstance(config, dict)
-        or set(config)
+        # Without runner attribution every observation keeps scale 1.0.
+        or set(config) - {"runner_attribution"}
         != set(limits)
         | {
             "baseline_statistic",
@@ -2783,6 +2856,8 @@ def validate_budget(config, today):
         or type(config["confirmation"]["observations"]) is not int
     ):
         raise EvidenceError("invalid cost budget")
+    if "runner_attribution" in config:
+        validate_attribution(config["runner_attribution"])
     seen = set()
     for gap in config["gaps"]:
         validate_gap(config, gap, today)
@@ -2824,9 +2899,100 @@ def noise_limit(config, baseline):
     )
 
 
+def scaled_limit(config, limit, scale):
+    """A budget on one runner. The 30-second ceiling always applies to raw seconds."""
+    return min(config["ceiling_seconds"], limit * scale)
+
+
+def attribution_scope(config, evidence, executed):
+    """Paths whose blob is identical at the PR base and in the tested tree.
+
+    None (scale 1.0) unless every changed path is inert or an executed unit
+    file. Any toolchain, shared-harness, source or unknown change, and any
+    run without both trusted trees, fails closed: the gate has no import
+    closure for them, so untouched files could share the regression. An
+    edited unit file is never a control. A file importing it can remain one,
+    so the median over at least min_control_files bounds that effect.
+    """
+    rules = config.get("runner_attribution")
+    base, head = evidence.get("baseTree"), evidence.get("tree")
+    if rules is None:
+        return None, "runner attribution is not configured"
+    if not evidence.get("pr") or not isinstance(base, dict) or not head:
+        return None, "no trusted base and tested trees"
+    changed = sorted(p for p in base.keys() | head.keys() if base.get(p) != head.get(p))
+    for path in changed:
+        if path in config["toolchain_files"] or matches(
+            path, rules["global_invalidation_patterns"]
+        ):
+            return None, f"global change {path}"
+        if not (
+            matches(path, rules["inert_patterns"])
+            or (path in executed and path in head)
+        ):
+            return None, f"unattributed change {path}"
+    stable = {p: b for p, b in head.items() if base.get(p) == b and is_sha(b)}
+    return stable, f"all {len(changed)} changed paths are attributable"
+
+
+def runner_scale(config, times, baselines, stable):
+    """One observation's runner factor: the median ratio over its own controls.
+
+    A control ran in this observation, has the same blob at base and head
+    and a comparable baseline of at least min_control_seconds. Too few
+    controls fail closed. The factor never tightens a budget and is capped.
+    Returns (scale, control count, observed median or None).
+    """
+    rules = config.get("runner_attribution")
+    if rules is None or stable is None:
+        return 1.0, 0, None
+    ratios = [
+        times[f] / baselines[f]
+        for f in sorted(times)
+        if f in stable
+        and baselines.get(f, 0) >= rules["min_control_seconds"]
+        and valid_seconds(times[f])
+    ]
+    if len(ratios) < rules["min_control_files"]:
+        return 1.0, len(ratios), None
+    observed = median(ratios)
+    scale = min(rules["clamp_max"], max(rules["clamp_min"], observed))
+    return scale, len(ratios), observed
+
+
+def leg_scale(config, leg, times, baselines, stable):
+    scale, controls, observed = runner_scale(config, times, baselines, stable)
+    print(f"runner attribution {leg}: scale {scale} from {controls} controls")
+    if scale > 1 + config["noise_margin_ratio"]:
+        cost_warning(
+            "ci.runner_slowdown",
+            "runner_slowdown",
+            leg=leg,
+            controls=controls,
+            scale=scale,
+            observed=observed,
+        )
+    return scale
+
+
 def cost_decision(
-    config, files, history, repo, workflow, toolchain, now, workload, previous=None
+    config,
+    files,
+    history,
+    repo,
+    workflow,
+    toolchain,
+    now,
+    workload,
+    previous=None,
+    legs=None,
+    stable=None,
 ):
+    """Return (suspects with unscaled limits, gaps, comparable baselines).
+
+    legs maps each runner observation to its files. Without legs or stable
+    paths every observation keeps a runner scale of 1.0.
+    """
     validate_budget(config, now.date())
     seen, cohort, suspects, gaps = set(), [], {}, {}
     prior = {g["id"]: g for g in config["gaps"] if g["scope"] == "file"}
@@ -2886,10 +3052,10 @@ def cost_decision(
             print(f"::warning::recent_gap: excluded incomparable run {row['run_id']}")
             continue
         cohort.append(row)
+    baselines, limits = {}, {}
     for file, seconds in files.items():
         if not valid_seconds(seconds):
             raise EvidenceError(f"{file}: invalid wall time")
-        limit = config["ceiling_seconds"]
         samples = sorted(r["files"][file] for r in cohort if file in r["files"])
         # A split at the median leaves neither cluster with a majority.
         middle = len(samples) // 2
@@ -2904,16 +3070,34 @@ def cost_decision(
                 gap["reason"] = "recent_gap: no comparable nonzero file baseline"
             gaps[file] = gap
         else:
-            limit = noise_limit(config, median(samples))
-        if seconds > limit:
+            baselines[file] = median(samples)
+            limits[file] = noise_limit(config, baselines[file])
+    # Each leg ran on its own runner, so each is normalized by its own controls.
+    scales = {}
+    if legs is not None:
+        if {f for times in legs.values() for f in times} != set(files):
+            raise EvidenceError("cost legs do not match the measured files")
+        for leg, times in legs.items():
+            scale = leg_scale(config, leg, times, baselines, stable)
+            scales.update(dict.fromkeys(times, scale))
+    for file, seconds in files.items():
+        # Suspects keep the unscaled budget. Every observation scales it by
+        # its own runner factor, and the ceiling is never scaled.
+        limit = limits.get(file, config["ceiling_seconds"])
+        if seconds > scaled_limit(config, limit, scales.get(file, 1.0)):
             suspects[file] = limit
-    return suspects, gaps
+    return suspects, gaps, baselines
 
 
-def confirm_cost(config, limit, samples):
+def confirm_cost(config, limit, samples, scales=None):
+    """Each observation is judged against the budget scaled by its own runner."""
     plan = config["confirmation"]
+    scales = [1.0] * len(samples) if scales is None else scales
+    cap = config.get("runner_attribution", {}).get("clamp_max", 1.0)
     if (
         len(samples) != plan["observations"]
+        or len(scales) != len(samples)
+        or any(not valid_seconds(s) or not 1 <= s <= cap for s in scales)
         or any(
             type(s["attempt"]) is not int
             or s["attempt"] != plan["attempt"]
@@ -2925,7 +3109,10 @@ def confirm_cost(config, limit, samples):
         or len({s["job_id"] for s in samples}) != len(samples)
     ):
         raise EvidenceError("missing, repeated or invalid isolated cost observation")
-    breaches = [s["seconds"] > limit for s in samples]
+    breaches = [
+        s["seconds"] > scaled_limit(config, limit, scale)
+        for s, scale in zip(samples, scales)
+    ]
     if all(breaches):
         raise EvidenceError(f"unit cost exceeds {limit}s after confirmation: {samples}")
     return any(breaches)
@@ -3180,7 +3367,16 @@ def cost_history(repo, workflow, config, cutoff, now):
     return [s[0] for s in samples], samples[0][1] if samples else {}
 
 
-def verify_confirmation(config, context, evidence, artifacts, originals, suspects):
+def verify_confirmation(
+    config,
+    context,
+    evidence,
+    artifacts,
+    originals,
+    suspects,
+    baselines=None,
+    stable=None,
+):
     jobs = [j for j in evidence["jobs"] if j["name"] == CONFIRMATION]
     if len(jobs) != 1 or confirmation_flag(evidence) != str(bool(suspects)).lower():
         raise EvidenceError("missing or inconsistent cost confirmation decision")
@@ -3215,9 +3411,13 @@ def verify_confirmation(config, context, evidence, artifacts, originals, suspect
         ):
             raise EvidenceError("confirmation changed the unit workload")
     gaps = {}
+    baselines = baselines or {}
+    # The confirmation runs on another runner, so it uses its own controls.
+    repeat_scale = leg_scale(config, CONFIRMATION, report["files"], baselines, stable)
     for leg, (_, times, producer) in originals.items():
         if producer["completed_at"] > job["started_at"]:
             raise EvidenceError("confirmation overlapped its initial observation")
+        scales = [runner_scale(config, times, baselines, stable)[0], repeat_scale]
         for file, seconds in times.items():
             repeat = report["files"][file]
             samples = [
@@ -3226,7 +3426,10 @@ def verify_confirmation(config, context, evidence, artifacts, originals, suspect
             ]
             try:
                 disagreement = confirm_cost(
-                    config, suspects.get(file, config["ceiling_seconds"]), samples
+                    config,
+                    suspects.get(file, config["ceiling_seconds"]),
+                    samples,
+                    scales,
                 )
             except EvidenceError as error:
                 raise EvidenceError(f"{leg}: {file}: {error}") from error
@@ -3705,12 +3908,25 @@ def cost_gate(evidence, context, artifacts, originals, shadow):
         not evidence["pr"] or evidence["needs"]["changes"]["outputs"]["full"] == "true"
     )
     workload = "full" if full else "fast"
-    files = {f: t for _, times, _ in originals.values() for f, t in times.items()}
+    legs = {leg: times for leg, (_, times, _) in originals.items()}
+    files = {f: t for times in legs.values() for f, t in times.items()}
     history, prior = (
         cost_history(repo, workflow, config, cutoff, now) if files else ([], {})
     )
-    suspects, gaps = cost_decision(
-        config, files, history, repo, workflow, fingerprint, now, workload, prior
+    stable, scope = attribution_scope(config, evidence, files)
+    print(f"runner attribution: {scope}")
+    suspects, gaps, baselines = cost_decision(
+        config,
+        files,
+        history,
+        repo,
+        workflow,
+        fingerprint,
+        now,
+        workload,
+        prior,
+        legs,
+        stable,
     )
     if shadow:
         if suspects and any(
@@ -3728,7 +3944,7 @@ def cost_gate(evidence, context, artifacts, originals, shadow):
                 evidence, context, config, files, history, fingerprint, workload
             )
         disagreements = verify_confirmation(
-            config, context, evidence, artifacts, originals, suspects
+            config, context, evidence, artifacts, originals, suspects, baselines, stable
         )
         for file in disagreements:
             recorded = [g for g in config["gaps"] if g["id"] == file]
