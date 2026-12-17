@@ -68,30 +68,37 @@ test("role pools reject duplicates and invalid ports before launching", async ()
 test("fixture locale and role combinations have separate registry, log and artifact paths", async (t) => {
   const env = { ...process.env, WASALX_E2E_LOCALES: "en,ar" };
   delete env.WASALX_E2E_PLATFORM_URL;
-  const paths = JSON.parse(execFileSync(process.execPath, [
-    "--experimental-strip-types", "--input-type=module", "-e",
-    `const paths=[]; for(const locale of ['en','ar']) for(const role of ['tenant_owner','tenant_admin']) {
-      process.env.WASALX_E2E_LOCALE=locale; process.env.WASALX_E2E_ROLE=role;
-      const {default:config}=await import('./playwright.application.config.ts?'+locale+'-'+role);
-      paths.push([config.webServer.env.MINIFLARE_REGISTRY_PATH,config.webServer.env.WRANGLER_LOG_PATH,
-        config.outputDir,config.reporter[1][1].outputFolder,
-        config.reporter.find(([name]) => name === 'json')?.[1].outputFile]);
-    } console.log(JSON.stringify(paths));`,
-  ], { cwd: new URL("../", import.meta.url), encoding: "utf8", env }));
+  const directory = await mkdtemp(join(tmpdir(), "application-json-report-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const listEnv = { ...env, WASALX_E2E_LOCALE: "en", WASALX_E2E_ROLE: "tenant_owner" };
+  delete listEnv.PLAYWRIGHT_JSON_OUTPUT_FILE;
+  const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
+  const config = fileURLToPath(new URL("../playwright.application.config.ts", import.meta.url));
+  // The config imports and the Playwright listing are independent processes, so they run together.
+  const [imported, listed] = await Promise.all([
+    boundedCommand(process.execPath, [
+      "--experimental-strip-types", "--input-type=module", "-e",
+      `const paths=[]; for(const locale of ['en','ar']) for(const role of ['tenant_owner','tenant_admin']) {
+        process.env.WASALX_E2E_LOCALE=locale; process.env.WASALX_E2E_ROLE=role;
+        const {default:config}=await import('./playwright.application.config.ts?'+locale+'-'+role);
+        paths.push([config.webServer.env.MINIFLARE_REGISTRY_PATH,config.webServer.env.WRANGLER_LOG_PATH,
+          config.outputDir,config.reporter[1][1].outputFolder,
+          config.reporter.find(([name]) => name === 'json')?.[1].outputFile]);
+      } console.log(JSON.stringify(paths));`,
+    ], { cwd: new URL("../", import.meta.url), env, windowsHide: true }),
+    boundedCommand(process.execPath, [cli, "test", "--config", config, "--project", "desktop", "--list", "public-site.spec.ts"], {
+      cwd: directory,
+      env: listEnv,
+      timeout: 15_000,
+      windowsHide: true,
+    }),
+  ]);
+  assert.equal(imported.code, 0, imported.output);
+  const paths = JSON.parse(imported.stdout);
   for (let index = 0; index < 4; index++) assert.equal(new Set(paths.map(item => item[index])).size, 4);
   for (const [, , resultsDir, , jsonReport] of paths) assert.equal(jsonReport, join(resultsDir, "report.json"));
 
-  const directory = await mkdtemp(join(tmpdir(), "application-json-report-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  delete env.PLAYWRIGHT_JSON_OUTPUT_FILE;
-  const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
-  const config = fileURLToPath(new URL("../playwright.application.config.ts", import.meta.url));
-  execFileSync(process.execPath, [cli, "test", "--config", config, "--project", "desktop", "--list", "public-site.spec.ts"], {
-    cwd: directory,
-    env: { ...env, WASALX_E2E_LOCALE: "en", WASALX_E2E_ROLE: "tenant_owner" },
-    timeout: 15_000,
-    windowsHide: true,
-  });
+  assert.equal(listed.code, 0, listed.output);
   const reportPath = join(directory, "output", "playwright", "application", "en", "results", "tenant_owner", "report.json");
   const report = JSON.parse(await readFile(reportPath, "utf8"));
   assert.deepEqual(report.errors, []);
@@ -226,17 +233,20 @@ test("filtered harness runs finish provider TLS setup before fixture cleanup", a
   assert.match(result.output, /# pass 1\b/u);
 });
 
-test("browser suites never automatically repeat an unclassified failure", () => {
-  for (const ci of [undefined, "true"]) {
+test("browser suites never automatically repeat an unclassified failure", async () => {
+  // Each CI setting loads the configs in its own process; the two run together.
+  await Promise.all([undefined, "true"].map(async (ci) => {
     const env = { ...process.env };
     if (ci) env.CI = ci;
     else delete env.CI;
-    const retries = JSON.parse(execFileSync(process.execPath, [
+    const result = await boundedCommand(process.execPath, [
       "--experimental-strip-types", "--input-type=module", "-e",
       "import app from './playwright.application.config.ts'; import stories from './playwright.storybook.config.ts'; console.log(JSON.stringify([app.retries,stories.retries]));",
-    ], { cwd: new URL("../", import.meta.url), encoding: "utf8", env, timeout: 15_000, windowsHide: true }));
+    ], { cwd: new URL("../", import.meta.url), env, timeout: 15_000, windowsHide: true });
+    assert.equal(result.code, 0, result.output);
+    const retries = JSON.parse(result.stdout);
     assert.deepEqual(retries, [0, 0]);
-  }
+  }));
 });
 
 
