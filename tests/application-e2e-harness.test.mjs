@@ -65,6 +65,42 @@ test("role pools reject duplicates and invalid ports before launching", async ()
   assert.equal(calls, 0);
 });
 
+// Both Playwright config tests read the configs from one process, started on
+// first use so a filtered run never spawns it. It loads @playwright/test once.
+// Before each import it sets the whole environment, and the import's distinct
+// query re-evaluates that config under it. The retry test checks that the
+// configs import nothing else that could keep an earlier environment.
+let playwrightConfigChecks;
+const loadPlaywrightConfigChecks = () => playwrightConfigChecks ??= boundedCommand(process.execPath, [
+  "--experimental-strip-types", "--input-type=module", "-e",
+  `const base = { ...process.env };
+  const setEnv = (changes) => {
+    for (const key of Object.keys(process.env)) delete process.env[key];
+    Object.assign(process.env, base);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+  const paths = [];
+  for (const locale of ['en','ar']) for (const role of ['tenant_owner','tenant_admin']) {
+    setEnv({ WASALX_E2E_LOCALES: 'en,ar', WASALX_E2E_PLATFORM_URL: undefined, WASALX_E2E_LOCALE: locale, WASALX_E2E_ROLE: role });
+    const {default:config}=await import('./playwright.application.config.ts?'+locale+'-'+role);
+    paths.push([config.webServer.env.MINIFLARE_REGISTRY_PATH,config.webServer.env.WRANGLER_LOG_PATH,
+      config.outputDir,config.reporter[1][1].outputFolder,
+      config.reporter.find(([name]) => name === 'json')?.[1].outputFile]);
+  }
+  const retries = {}, seen = {};
+  for (const [name, ci] of [['unset', undefined], ['true', 'true']]) {
+    setEnv({ CI: ci });
+    const {default:app}=await import('./playwright.application.config.ts?ci-'+name);
+    const {default:stories}=await import('./playwright.storybook.config.ts?ci-'+name);
+    retries[name] = [app.retries, stories.retries];
+    seen[name] = app.webServer.env.CI ?? null;
+  }
+  console.log(JSON.stringify({ paths, retries, seen }));`,
+], { cwd: new URL("../", import.meta.url), env: process.env, timeout: 15_000, windowsHide: true });
+
 test("fixture locale and role combinations have separate registry, log and artifact paths", async (t) => {
   const env = { ...process.env, WASALX_E2E_LOCALES: "en,ar" };
   delete env.WASALX_E2E_PLATFORM_URL;
@@ -76,16 +112,7 @@ test("fixture locale and role combinations have separate registry, log and artif
   const config = fileURLToPath(new URL("../playwright.application.config.ts", import.meta.url));
   // The config imports and the Playwright listing are independent processes, so they run together.
   const [imported, listed] = await Promise.all([
-    boundedCommand(process.execPath, [
-      "--experimental-strip-types", "--input-type=module", "-e",
-      `const paths=[]; for(const locale of ['en','ar']) for(const role of ['tenant_owner','tenant_admin']) {
-        process.env.WASALX_E2E_LOCALE=locale; process.env.WASALX_E2E_ROLE=role;
-        const {default:config}=await import('./playwright.application.config.ts?'+locale+'-'+role);
-        paths.push([config.webServer.env.MINIFLARE_REGISTRY_PATH,config.webServer.env.WRANGLER_LOG_PATH,
-          config.outputDir,config.reporter[1][1].outputFolder,
-          config.reporter.find(([name]) => name === 'json')?.[1].outputFile]);
-      } console.log(JSON.stringify(paths));`,
-    ], { cwd: new URL("../", import.meta.url), env, windowsHide: true }),
+    loadPlaywrightConfigChecks(),
     boundedCommand(process.execPath, [cli, "test", "--config", config, "--project", "desktop", "--list", "public-site.spec.ts"], {
       cwd: directory,
       env: listEnv,
@@ -94,7 +121,7 @@ test("fixture locale and role combinations have separate registry, log and artif
     }),
   ]);
   assert.equal(imported.code, 0, imported.output);
-  const paths = JSON.parse(imported.stdout);
+  const { paths } = JSON.parse(imported.stdout);
   for (let index = 0; index < 4; index++) assert.equal(new Set(paths.map(item => item[index])).size, 4);
   for (const [, , resultsDir, , jsonReport] of paths) assert.equal(jsonReport, join(resultsDir, "report.json"));
 
@@ -212,7 +239,7 @@ test("qualification commands distinguish exit failures from cancelled or unavail
   assert.equal((await boundedCommand(process.execPath, ["-e", "process.exit(7)"])).code, 7);
   await assert.rejects(boundedCommand("wasalx-missing-test-executable", []), { code: "ENOENT" });
   let childPid;
-  await assert.rejects(boundedCommand(process.execPath, ["-e", "console.log(process.pid); setInterval(() => {}, 1000)"], { timeout: 1_000 }), error => {
+  await assert.rejects(boundedCommand(process.execPath, ["-e", "console.log(process.pid); setInterval(() => {}, 1000)"], { timeout: 500 }), error => {
     childPid = Number(error.stdout?.trim());
     return error.killed === true;
   });
@@ -234,19 +261,21 @@ test("filtered harness runs finish provider TLS setup before fixture cleanup", a
 });
 
 test("browser suites never automatically repeat an unclassified failure", async () => {
-  // Each CI setting loads the configs in its own process; the two run together.
-  await Promise.all([undefined, "true"].map(async (ci) => {
-    const env = { ...process.env };
-    if (ci) env.CI = ci;
-    else delete env.CI;
-    const result = await boundedCommand(process.execPath, [
-      "--experimental-strip-types", "--input-type=module", "-e",
-      "import app from './playwright.application.config.ts'; import stories from './playwright.storybook.config.ts'; console.log(JSON.stringify([app.retries,stories.retries]));",
-    ], { cwd: new URL("../", import.meta.url), env, timeout: 15_000, windowsHide: true });
-    assert.equal(result.code, 0, result.output);
-    const retries = JSON.parse(result.stdout);
-    assert.deepEqual(retries, [0, 0]);
-  }));
+  // Both configs are re-evaluated under each CI setting in one process. That
+  // holds only while they import nothing but Node built-ins and
+  // @playwright/test.
+  for (const path of ["playwright.application.config.ts", "playwright.storybook.config.ts"]) {
+    const source = await read(path);
+    assert.doesNotMatch(source, /\bimport\s*\(|\brequire\s*\(|^\s*import\s*["']/mu, path);
+    for (const [, specifier] of source.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gmu))
+      assert.match(specifier, /^(?:node:|@playwright\/test$)/u, `${path} imports ${specifier}`);
+  }
+  const result = await loadPlaywrightConfigChecks();
+  assert.equal(result.code, 0, result.output);
+  const { retries, seen } = JSON.parse(result.stdout);
+  for (const ci of ["unset", "true"]) assert.deepEqual(retries[ci], [0, 0], `CI ${ci}`);
+  // The application config copies the environment it was evaluated under.
+  assert.deepEqual(seen, { unset: null, true: "true" });
 });
 
 
