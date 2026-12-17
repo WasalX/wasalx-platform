@@ -2519,13 +2519,17 @@ test("gate jobs carry forward earlier-attempt legs on a failed-jobs rerun and fa
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
   mkdirSync(bin);
-  // Fake gh: serves each API path from a file named after it, or fails.
+  // Fake gh: serves each API path from a file named after it, or fails. Under
+  // a root marked slow it closes its output and lingers before exiting, as on
+  // a loaded runner, so subprocess polls for its exit.
   writeFileSync(
     join(bin, "gh"),
     `#!/usr/bin/env bash
 file="$FAKE_DIR/$(printf '%s' "\${@: -1}" | tr '/?&=' '____').json"
-[ -f "$file" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+linger() { if [ -f "$FAKE_DIR/slow" ]; then exec >&- 2>&-; sleep 0.02; fi; }
+[ -f "$file" ] || { echo 'gh: Not Found (HTTP 404)' >&2; linger; exit 1; }
 cat "$file"
+linger
 `,
   );
   chmodSync(join(bin, "gh"), 0o755);
@@ -2541,8 +2545,9 @@ cat "$file"
   // Each attempt's listing, split over two pages to cover pagination, served
   // from its own fake API root; returns the index of its read.
   const requests = [];
-  const serve = (attempt, listings) => {
+  const serve = (attempt, listings, slow = false) => {
     const root = mkdtempSync(join(dir, "api-"));
+    if (slow) writeFileSync(join(root, "slow"), "");
     for (const [number, jobs] of Object.entries(listings)) {
       const half = Math.ceil(jobs.length / 2);
       for (const [page, slice] of [
@@ -2557,8 +2562,9 @@ cat "$file"
     return requests.push([root, attempt]) - 1;
   };
   // One verifier process reads every served root in turn. An unreadable
-  // listing reads as null, and the read backoff waits on a controlled clock
-  // that records each wait instead of sleeping.
+  // listing reads as null. Only the verifier's own `time` is replaced: its
+  // read backoff waits on a controlled clock that records each wait instead
+  // of sleeping, while subprocess keeps the real clock to wait for gh.
   const gather = () => {
     const result = spawnSync(
       "python3",
@@ -2566,11 +2572,16 @@ cat "$file"
         "-I",
         "-B",
         "-c",
-        "import json, os, sys; sys.path.insert(0, sys.argv[1]); import verify\n" +
+        "import json, os, sys, time; sys.path.insert(0, sys.argv[1]); import verify\n" +
+          "class Clock:\n" +
+          "    def __init__(self, slept):\n" +
+          "        self.sleep = slept.append\n" +
+          "    def __getattr__(self, name):\n" +
+          "        return getattr(time, name)\n" +
           "reads = []\n" +
           "for root, attempt in json.loads(sys.argv[4]):\n" +
           "    slept = []\n" +
-          "    verify.time.sleep = slept.append\n" +
+          "    verify.time = Clock(slept)\n" +
           "    os.environ['FAKE_DIR'] = root\n" +
           "    try:\n" +
           "        jobs = verify.attempt_jobs(sys.argv[2], int(sys.argv[3]), attempt)\n" +
@@ -2726,6 +2737,10 @@ cat "$file"
   );
   // An earlier listing that cannot be read stops the gate instead of passing.
   const unreadable = serve(2, { 2: copied(2, names(3)) });
+  // The same reads from a slow gh: subprocess waiting for the child never
+  // reaches the clock; only the verifier's own read backoff does.
+  const slowReadable = serve(2, { 1: attempt1, 2: copied(2, names(3)) }, true);
+  const slowUnreadable = serve(2, { 2: copied(2, names(3)) }, true);
   const reads = gather();
   const gathered = cases.map(([name, attempt, listings, , , own], index) => {
     const jobs = own
@@ -2738,6 +2753,10 @@ cat "$file"
   assert.equal(reads[unreadable].jobs, null);
   // It fails after one backoff of one second before the second read.
   assert.deepEqual(reads[unreadable].slept, [1]);
+  assert.deepEqual(reads[slowReadable].jobs, reads[reading[1]].jobs);
+  assert.deepEqual(reads[slowReadable].slept, []);
+  assert.equal(reads[slowUnreadable].jobs, null);
+  assert.deepEqual(reads[slowUnreadable].slept, [1]);
   // A carried leg keeps its own earlier attempt; a rerun leg keeps this one.
   const carried = gathered[1].jobs.find((job) => job.name === first.name);
   assert.equal(carried.run_attempt, 1);
