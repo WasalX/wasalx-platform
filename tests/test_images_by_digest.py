@@ -2938,15 +2938,21 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
 
         active = compose["services"]["minio"]["image"]
         client = compose["services"]["minio-bootstrap"]["image"]
-        self.assertEqual(publish.call_args_list, [
+        expected = [
             mock.call(active, active, row["fallback"]),
             mock.call(staged.replace(":next@", "@"), f"{row['mirror']}@sha256:" + "a" * 64),
             mock.call(client, client, "ghcr.io/netvark/mc"),
             mock.call(fixtures[0][2], fixtures[0][2], "docker.io/library/node"),
             mock.call("docker.io/library/node@sha256:" + "b" * 64,
                       f'{fixture_row["mirror"]}@sha256:' + "b" * 64),
-            *(mock.call(active, active, upstream) for _, upstream, active, _ in fixtures[1:]),
-        ])
+        ]
+        for name, upstream, reference, _ in fixtures[1:]:
+            expected.append(mock.call(reference, reference, upstream))
+            candidate = compose[mirrors.FIXTURES][name].get("staged")
+            if candidate:
+                digest = candidate.split("@")[1]
+                expected.append(mock.call(f"{upstream}@{digest}", f'{reference.split("@")[0]}@{digest}'))
+        self.assertEqual(publish.call_args_list, expected)
 
     def test_ci_fixture_mirror_keeps_the_canonical_compose_digest(self):
         compose = mirrors.load_compose((ROOT / mirrors.COMPOSE).read_bytes())
@@ -2958,7 +2964,11 @@ sleep() { printf 'sleep %s\n' "$1" >> "$trace"; recovered=1; }
         )
         self.assertEqual(upstream, "docker.io/library/node")
         self.assertEqual(reference, f'{compose[mirrors.FIXTURES][fixture]["mirror"]}@{digest}')
-        self.assertIsNone(staged)
+        self.assertEqual(staged, compose[mirrors.FIXTURES][fixture].get("staged"))
+        unstaged = copy.deepcopy(compose)
+        unstaged[mirrors.FIXTURES][fixture].pop("staged", None)
+        without_candidate = next(row for row in mirrors.fixture_inventory(unstaged, base) if row[0] == fixture)
+        self.assertEqual(without_candidate, (fixture, upstream, reference, None))
         with (patch.object(sys, "argv", ["installer-mirror-images.py", "fixture", fixture, "--pull"]),
               redirect_stdout(io.StringIO()) as output, patch.object(subprocess, "run") as run,
               patch.object(mirrors, "load_compose", side_effect=[compose, base])):
