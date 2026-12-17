@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { parse } from "yaml";
 import {
   browserContexts,
@@ -36,9 +39,11 @@ export const assertCaptureProducers = (locale, shard, cases) => {
 };
 
 // The same Playwright listing as discoverBrowserCases, one locale/role context per process.
-const listContextCases = (command, shard, context) =>
+const listContextCases = (command, shard, context, compileCache) =>
   new Promise((resolve, reject) => {
     const environment = {
+      // A caller's own compile cache wins; otherwise each process reuses the bytecode its predecessors compiled.
+      NODE_COMPILE_CACHE: compileCache,
       ...process.env,
       ...command.env,
       WASALX_E2E_LOCALE: context.locale,
@@ -78,29 +83,26 @@ const listContextCases = (command, shard, context) =>
     );
   });
 
-// Lists each { command, shard } request like discoverBrowserCases, in request and context order, with at most two
-// Playwright processes at once so sibling unit files keep their share of the runner.
-async function discoverBrowserCaseSets(requests, limit = 2) {
-  const tasks = requests.flatMap(({ command, shard }, request) =>
-    browserContexts(command).map((context) => ({
-      request,
-      run: () => listContextCases(command, shard, context),
-    })),
-  );
-  const results = new Array(tasks.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < tasks.length) {
-      const index = next++;
-      results[index] = await tasks[index].run();
+// Lists each { command, shard } request like discoverBrowserCases, in request and context order. One Playwright
+// process runs at a time so sibling unit files keep their share of the runner; the processes share a temporary
+// compile cache, removed afterwards.
+async function discoverBrowserCaseSets(requests) {
+  const compileCache = await mkdtemp(join(tmpdir(), "wasalx-tenant-lanes-"));
+  try {
+    const sets = [];
+    for (const { command, shard } of requests) {
+      const cases = [];
+      for (const context of browserContexts(command)) {
+        cases.push(
+          ...(await listContextCases(command, shard, context, compileCache)),
+        );
+      }
+      sets.push(cases);
     }
-  };
-  await Promise.all(Array.from({ length: limit }, worker));
-  return requests.map((_, request) =>
-    tasks.flatMap((task, index) =>
-      task.request === request ? results[index] : [],
-    ),
-  );
+    return sets;
+  } finally {
+    await rm(compileCache, { recursive: true, force: true });
+  }
 }
 
 export async function checkTenantLanes(locale) {
