@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createCriticalReviewHarness } from "./hosted-ci-support.mjs";
+import {
+  createCriticalReviewHarness,
+  reusedReviewStep,
+} from "./hosted-ci-support.mjs";
 
 test("critical review checks assertions and preserved coverage", async (t) => {
   const {
@@ -14,7 +17,7 @@ test("critical review checks assertions and preserved coverage", async (t) => {
     otherBlob,
     priorGo,
     file,
-  } = await createCriticalReviewHarness(t);
+  } = await createCriticalReviewHarness(t, reusedReviewStep(t));
 
   const moveToFixture = (before, after) => {
     const change = sourceChange([], [after], {
@@ -217,7 +220,10 @@ test("critical review checks assertions and preserved coverage", async (t) => {
 });
 
 test("fixture aliases cannot hide weakening or replace deleted cases", async (t) => {
-  const { run, missing, sourceChange } = await createCriticalReviewHarness(t);
+  const { run, missing, sourceChange } = await createCriticalReviewHarness(
+    t,
+    reusedReviewStep(t),
+  );
   const fixture = (name, ...lead) => ({
     filename: "tests/e2e/example.fixture.ts",
     lead: [`const ${name} = test.extend({});`, 'test("base", run);', ...lead],
@@ -339,7 +345,7 @@ test("fixture aliases cannot hide weakening or replace deleted cases", async (t)
 
 test("browser review checks changed code independently of alias parsing", async (t) => {
   const { run, sourceChange, origin, base, reviewedTree, queuedCommit } =
-    await createCriticalReviewHarness(t);
+    await createCriticalReviewHarness(t, reusedReviewStep(t));
   const files = [];
   const override = {
     [origin + "/git/commits/" + base]: queuedCommit(base, reviewedTree),

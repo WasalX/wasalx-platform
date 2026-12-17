@@ -1,95 +1,13 @@
 import test from "node:test";
-import { once } from "node:events";
-import { createInterface } from "node:readline";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import {
   createCriticalReviewHarness,
-  runWorkflowScript,
+  reusedReviewStep,
 } from "./hosted-ci-support.mjs";
 
-// Keep the workflow's actual bootstrap and the first execution in each suite.
-// Reuse its base-bound source for subsequent path cases. Each execution gets
-// fresh globals (including the Git caches), fixtures and captured output.
-const pathWorker = String.raw`
-import contextlib, io, json, os, subprocess, sys
-from pathlib import Path
-from unittest.mock import patch
-
-path = Path("critical-review.py")
-source = path.read_text()
-code = compile(source, str(path), "exec")
-
-def evaluate(env):
-    responses = json.loads(Path(env["REVIEW_FIXTURE"]).read_text())
-    repo = env["GITHUB_REPOSITORY"]
-    base = env["REVIEW_BASE"]
-    assert source == responses[f"repos/{repo}/contents/.github/critical-review.py?ref={base}"] + "\n"
-
-    def api(args, *, check, stdout, timeout):
-        assert args[:2] == ["gh", "api"] and check and stdout == subprocess.PIPE and timeout == 20
-        response = responses.get(args[-1])
-        if response is None or response is False:
-            raise subprocess.CalledProcessError(1, args)
-        return subprocess.CompletedProcess(args, 0, json.dumps(response).encode())
-
-    out, err = io.StringIO(), io.StringIO()
-    status = 0
-    with patch.dict(os.environ, env), patch.object(subprocess, "run", api), \
-            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        try:
-            exec(code, {"__name__": "__main__", "__file__": str(path)})
-        except SystemExit as exc:
-            if isinstance(exc.code, str):
-                print(exc.code, file=sys.stderr)
-                status = 1
-            else:
-                status = exc.code or 0
-    return {"status": status, "stdout": out.getvalue(), "stderr": err.getvalue()}
-
-for line in sys.stdin:
-    print(json.dumps(evaluate(json.loads(line))))
-`;
-
 function createPathHarness(t) {
-  let bootstrapped = false;
-  let worker;
-  let replies;
-  return createCriticalReviewHarness(t, async (step, env, cwd) => {
-    if (
-      !bootstrapped ||
-      env.GITHUB_EVENT_NAME !== "pull_request" ||
-      env.REVIEW_RETRY_ENDPOINT
-    ) {
-      const result = runWorkflowScript(step, env, cwd);
-      bootstrapped = true;
-      return result;
-    }
-    if (!worker) {
-      worker = spawn("python3", ["-IBu", "-c", pathWorker], {
-        cwd,
-        stdio: ["pipe", "pipe", "inherit"],
-      });
-      const closed = once(worker, "close");
-      replies = createInterface({ input: worker.stdout })[
-        Symbol.asyncIterator
-      ]();
-      t.after(async () => {
-        worker.stdin.end();
-        const [status] = await closed;
-        assert.equal(status, 0);
-      });
-    }
-    const timeout = setTimeout(() => worker.kill("SIGKILL"), 10_000);
-    try {
-      worker.stdin.write(JSON.stringify(env) + "\n");
-      const reply = await replies.next();
-      assert.ok(!reply.done, "critical review worker stopped before replying");
-      return JSON.parse(reply.value);
-    } finally {
-      clearTimeout(timeout);
-    }
-  });
+  return createCriticalReviewHarness(t, reusedReviewStep(t));
 }
 
 test("critical review checks protected paths", async (t) => {
