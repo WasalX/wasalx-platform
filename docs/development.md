@@ -31,6 +31,23 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - The Zammad mobile compatibility journey waits for the Ticket actions sheet to finish opening before clicking Ticket info. It checks that the sheet closes and the ticket information route commits before opening the WasalX operations tab.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [compatibility workflow](../.github/workflows/zammad-compatibility.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
 
+## Case workspace health
+
+Set `ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS` on the control API to change how often
+it checks each active tenant's working Zammad instance. The default is 300
+seconds. The setting accepts integers from 60 to 3600 seconds and applies to
+the whole installation. In Helm, set `api.zammadHealthCheckIntervalSeconds`.
+Keep the value consistent across control API replicas.
+
+The worker verifies the workspace using the add-on's authenticated service
+readiness endpoint. A successful check refreshes `last_healthy_at`. A failed
+check retains that timestamp and reports `DEGRADED` in the health API while the
+workspace remains eligible for a later check.
+
+`GET /v1/health` includes `check_interval_seconds`, `stale_after_seconds`, and
+`stale` in the `zammad` object. A reading more than three intervals old is
+stale. A registered workspace with no successful reading is stale immediately.
+
 ## Synthetic DEV qualification fixtures
 
 Use the command on the host of an approved synthetic DEV or disposable full Compose stack. Run it after the stack's `zammad-activation` job succeeds. In **WasalX Qualification Workspace**, sign in as the synthetic owner, enable account linking, and finish **WasalX automation access** setup. Choose an active Zammad support team the owner can read and the automation identity can create tickets in. Use that team's numeric ID from the routing catalog.

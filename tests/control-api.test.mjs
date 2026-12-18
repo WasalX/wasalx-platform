@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import timers from "node:timers/promises";
 import { BadRequestException, ForbiddenException, NotFoundException, UnauthorizedException } from "../services/control-api/node_modules/@nestjs/common/index.js";
 import { METHOD_METADATA, MODULE_METADATA } from "../services/control-api/node_modules/@nestjs/common/constants.js";
 import { MetadataScanner, Reflector } from "../services/control-api/node_modules/@nestjs/core/index.js";
 import { signServiceJwt } from "../services/connector-worker/dist/packages/core/src/service-auth.js";
 import { AppModule } from "../services/control-api/dist/app.module.js";
+import { CaseWorkspaceHealthConfig } from "../services/control-api/dist/case-workspace-health.config.js";
+import { CaseWorkspaceHealthWorker } from "../services/control-api/dist/case-workspace-health.worker.js";
 import { PUBLIC_ROUTE } from "../services/control-api/dist/auth.guard.js";
 import { HealthController } from "../services/control-api/dist/health.controller.js";
+import { TenantHealthController } from "../services/control-api/dist/tenant-health.controller.js";
 import { GroupsController } from "../services/control-api/dist/groups.controller.js";
 import { MetaGroupsController } from "../services/control-api/dist/meta-groups.controller.js";
 import { PermissionGuard, Requires } from "../services/control-api/dist/permission.guard.js";
@@ -97,6 +101,99 @@ const secret="zammad-service-test-secret-at-least-32-bytes";
 const tenantId="10000000-0000-4000-8000-000000000001";
 const instanceId="11000000-0000-4000-8000-000000000001";
 const secretReference=`secret://tenants/${tenantId}/zammad/service`;
+
+test("tenant health reports case workspace freshness at three configured intervals", async (t) => {
+  const checkedAt = new Date("2026-10-16T10:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: checkedAt });
+  const controller = new TenantHealthController({
+    rows: async (scope) => {
+      assert.equal(scope, tenantId);
+      return [{ zammad_state: "WORKING", zammad_last_healthy_at: checkedAt }];
+    },
+  }, { intervalSeconds: 120, staleAfterSeconds: 360 });
+  const health = () => controller.health({ principal: { tenantId } });
+
+  t.mock.timers.tick(360_000);
+  assert.deepEqual((await health()).zammad, {
+    state: "WORKING",
+    last_healthy_at: checkedAt,
+    check_interval_seconds: 120,
+    stale_after_seconds: 360,
+    stale: false,
+  });
+  t.mock.timers.tick(1);
+  assert.equal((await health()).zammad.stale, true);
+});
+
+test("the installation rejects an invalid Zammad check interval by name", () => {
+  const setting = "ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS";
+  const prior = process.env[setting];
+  try {
+    delete process.env[setting];
+    assert.equal(new CaseWorkspaceHealthConfig().intervalSeconds, 300);
+    for (const seconds of [60, 3600]) {
+      process.env[setting] = String(seconds);
+      const config = new CaseWorkspaceHealthConfig();
+      assert.equal(config.intervalSeconds, seconds);
+      assert.equal(config.staleAfterSeconds, seconds * 3);
+    }
+    for (const invalid of ["", "59", "3601", "60.5", "0x3c", "1e2"]) {
+      process.env[setting] = invalid;
+      assert.throws(() => new CaseWorkspaceHealthConfig(), /ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS/);
+    }
+  } finally {
+    if (prior === undefined) delete process.env[setting];
+    else process.env[setting] = prior;
+  }
+});
+
+test("timed-out workspace readiness retries with bounded backoff and settles as unhealthy", async (t) => {
+  const now = new Date("2026-10-16T10:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const timeouts = [];
+  const delays = [];
+  const completions = [];
+  let requests = 0;
+  t.mock.method(Math, "random", () => 0.5);
+  t.mock.method(timers, "setTimeout", async (ms) => { delays.push(ms); });
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    timeouts.push(ms);
+    return ms === 6000
+      ? AbortSignal.abort(new DOMException("Fixture timeout", "TimeoutError"))
+      : new AbortController().signal;
+  });
+  t.mock.method(globalThis, "fetch", async (_url, options) => {
+    requests++;
+    options.signal.throwIfAborted();
+    assert.fail("The deadline must reach the readiness request");
+  });
+  t.mock.method(process.stderr, "write", () => true);
+
+  const worker = new CaseWorkspaceHealthWorker({
+    rows: async (scope, query, parameters) => {
+      assert.equal(scope, tenantId);
+      if (query.includes("claim_zammad_health_check")) {
+        return [{
+          base_url: "https://workspace.example.test",
+          service_secret_reference: secretReference,
+          lease_expires_at: new Date(now.getTime() + 60_000),
+        }];
+      }
+      assert.match(query, /complete_zammad_health_check/);
+      completions.push(parameters);
+      return [{ completed: true }];
+    },
+  }, { resolveApiToken: async () => "synthetic-token" }, { intervalSeconds: 60 });
+  await worker.checkInstance({ tenant_id: tenantId, instance_id: instanceId });
+
+  assert.equal(requests, 3);
+  assert.deepEqual(timeouts, [30_000, 6000, 6000, 6000]);
+  assert.deepEqual(delays, [1000, 2000]);
+  assert.equal(completions.length, 1);
+  assert.equal(completions[0][0], instanceId);
+  assert.equal(completions[0][2], false);
+});
+
 async function token(scope){const now=Math.floor(Date.now()/1000);return signServiceJwt({iss:"wasalx-zammad",aud:"wasalx-control",sub:instanceId,tenant_id:tenantId,instance_id:instanceId,scope,iat:now,exp:now+120,jti:crypto.randomUUID(),zammad_user_id:"2",zammad_group_ids:["4"],zammad_group_admin:false},secret)}
 function serviceAuth(){return new ServiceAuthService({rows:async(id,sql,values)=>{assert.equal(id,tenantId);if(sql.includes("FROM native_membership_projections")){assert.deepEqual(values,[tenantId,instanceId,"2"]);return[]}assert.match(sql,/service_secret_reference/);return values[1]===instanceId?[{id:instanceId,tenant_id:tenantId,service_secret_reference:secretReference}]:[]}},{resolveSigningSecret:async(reference,owner)=>{assert.equal(reference,secretReference);assert.deepEqual(owner,{tenantId,instanceId});return secret}})}
 

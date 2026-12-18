@@ -16,6 +16,12 @@ export class DatabaseService implements OnModuleDestroy {
   async ready(){const result=await this.pool.query<{ok:number}>("SELECT 1 AS ok");return result.rows[0]?.ok===1}
   async pendingNativeMembershipTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_native_membership_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}
   async pendingNativeRoutingTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_native_routing_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}
+  async dueZammadHealthChecks(afterTenantId: string | null, intervalSeconds: number, pageSize: number) {
+    return (await this.pool.query<{ tenant_id: string; instance_id: string }>(
+      "SELECT * FROM app.due_zammad_health_checks($1,$2,$3)",
+      [afterTenantId, intervalSeconds, pageSize],
+    )).rows;
+  }
   async receiveMetaDeletionReceipt(input:{appId:string;subjectDigest:string;payloadSha256:string;verificationKeyFingerprint:string;locator:string;issuedAt:number;expires?:number;maxAgeSeconds:number;retentionDays:number}) {
     const result=await this.pool.query<{result:{locator:string}}>("SELECT app.accept_meta_deletion_receipt($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",[input.appId,input.subjectDigest,input.payloadSha256,input.verificationKeyFingerprint,input.locator,input.issuedAt,input.expires??null,input.maxAgeSeconds,input.retentionDays]);
     if(!result.rows[0]?.result?.locator)throw new Error("Deletion receipt is unavailable");return result.rows[0].result;
