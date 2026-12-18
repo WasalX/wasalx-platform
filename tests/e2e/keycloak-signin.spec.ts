@@ -5,13 +5,16 @@ import { dirname } from 'node:path';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { parsePrivateMail } from '../../scripts/release/simulation-private-mail.mjs';
 import { requireFixtureFile, requireFixtureInput } from './fixture-prerequisites.mjs';
-import { identityCaptureTitle, journeyCapturePath } from './journey-captures.mjs';
+import { identityCaptureTitle, identityCapturePath, identitySubjects } from './identity-captures.mjs';
 import { captureViewport } from './viewport-capture';
 
 // Run against an isolated Keycloak realm, using synthetic credentials supplied privately.
 const base = process.env.WASALX_AUTH_TEST_ORIGIN;
 const callbackUrl = new URL('http://127.0.0.1:4173/');
 test.use({ trace: 'off', video: 'off', screenshot: 'off' });
+// WCAG 2.5.3 Label in Name (#1507) is experimental in axe-core 4.12, so these audits enable it;
+// options() comes first because it replaces runOnly.
+const labelInName = { rules: { 'label-content-name-mismatch': { enabled: true } } };
 
 test.beforeAll(async () => {
   const input = requireFixtureInput('WASALX_AUTH_TEST_ORIGIN');
@@ -121,6 +124,7 @@ for (const locale of ['en', 'ar']) {
     await expect(appearance).toHaveValue('system');
     await expect(appearanceToggle.locator('[data-theme-icon="appearance"]')).toBeVisible();
     await expect(languageToggle).toHaveText(locale === 'ar' ? 'Ar' : 'En');
+    await expect(languageToggle).toHaveAccessibleName(locale === 'ar' ? 'Ar, اللغة' : 'En, Language');
     await page.emulateMedia({ colorScheme: 'light' });
     await expect(page.locator('html')).not.toHaveClass(/pf-v5-theme-dark/);
     await languageToggle.focus();
@@ -183,14 +187,6 @@ for (const locale of ['en', 'ar']) {
     const username = page.locator('#username');
     const password = page.locator('#password');
     const otp = page.locator('#otp');
-    const submit = page.locator('#kc-login');
-    const heading = page.locator('#kc-page-title');
-    const captureSubjects = {
-      signin: [page.locator('#kc-form-login'), heading, username, password, submit],
-      error: [page.locator('[role="alert"]'), heading, username, password, submit],
-      recovery: [page.locator('#kc-reset-password-form'), heading, username],
-      otp: [otp, heading, submit],
-    } as const;
     for (const state of ['signin', 'error', 'recovery', 'otp'] as const) {
       if (state === 'error') {
         await page.locator('#kc-login').click();
@@ -205,13 +201,13 @@ for (const locale of ['en', 'ar']) {
         await expect(page.locator('#otp')).toBeVisible();
         await expect(page.locator('#kc-attempted-username')).toHaveAttribute('readonly', '');
       }
-      await expect(page.locator('html')).toHaveAttribute('lang', locale);
-      await expect(page.locator('html')).toHaveCSS('direction', locale === 'ar' ? 'rtl' : 'ltr');
       for (const theme of ['light', 'dark']) {
         await setTheme(theme);
         await page.evaluate(() => document.fonts.ready);
         for (const width of [320, 390, 820, 1440]) {
           await page.setViewportSize({ width, height: 900 });
+          await expect(page.locator('html')).toHaveAttribute('lang', locale);
+          await expect(page.locator('html')).toHaveCSS('direction', locale === 'ar' ? 'rtl' : 'ltr');
           await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
           await expect(appearanceToggle.locator('[data-theme-icon="appearance"]')).toBeVisible();
           expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
@@ -262,7 +258,7 @@ for (const locale of ['en', 'ar']) {
             });
             expect(offset.x).toBeLessThanOrEqual(1); expect(offset.y).toBeLessThanOrEqual(1);
           }
-          const violations = (await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations;
+          const violations = (await (await axeOnReady(page)).options(labelInName).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations;
           expect(violations.map(v => ({ id: v.id, nodes: v.nodes.map(n => n.target) }))).toEqual([]);
           const path = info.outputPath(`${state}-${theme}-${width}.png`);
           const viewport = identityCaptureViewports.get(width);
@@ -277,9 +273,9 @@ for (const locale of ['en', 'ar']) {
                 expect(await password.inputValue() === '', 'The captured password field must be blank').toBe(true);
               }
             }
-            const [subject, ...details] = captureSubjects[state];
+            const [subject, ...details] = identitySubjects[state].map((selector: string) => page.locator(selector));
             await captureViewport(page, subject, details, { path });
-            const target = journeyCapturePath(`identity-${state}`, viewport, theme, locale);
+            const target = identityCapturePath(state, viewport, theme, locale);
             await mkdir(dirname(target), { recursive: true });
             await copyFile(path, target);
           } else {
@@ -300,7 +296,7 @@ for (const locale of ['en', 'ar']) {
                 expect((await readyBoundingBox(button))!.height).toBeGreaterThanOrEqual(44);
                 expect(await button.evaluate(el => getComputedStyle(el).fontFamily)).toContain(expectedFont);
               }
-              expect((await (await axeOnReady(page)).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map(v => v.id)).toEqual([]);
+              expect((await (await axeOnReady(page)).options(labelInName).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze()).violations.map(v => v.id)).toEqual([]);
               await page.screenshot({ path: info.outputPath(`${name}-${theme}-${width}.png`), fullPage: true });
               await menu.locator('summary').press('Escape');
             }
@@ -318,7 +314,7 @@ for (const locale of ['en', 'ar']) {
       const binary = new DataView(mac.buffer, mac.byteOffset, mac.byteLength).getUint32(offset);
       return String((binary & 0x7fffffff) % 1_000_000).padStart(6, '0');
     };
-    const step = Math.floor(Date.now() / 30_000);
+    const step = actor.counter;
     const nearby = new Set([-2, -1, 0, 1, 2].map(offset => otpAt(step + offset)));
     const rejectedCode = locale === 'en'
       ? ['000000', '111111', '222222', '333333', '444444', '555555'].find(code => !nearby.has(code))
@@ -331,7 +327,7 @@ for (const locale of ['en', 'ar']) {
     expect(new URL(page.url()).origin).toBe(base);
 
     // Never retain the synthetic factor or an authorization code in a report.
-    await page.locator('#otp').fill(otpAt(Math.floor(Date.now() / 30_000)));
+    await page.locator('#otp').fill(otpAt(step));
     await page.locator('#kc-login').click();
     await page.waitForURL(u => isCallback(u) && u.searchParams.has('code'));
     expect(problems).toEqual([]);

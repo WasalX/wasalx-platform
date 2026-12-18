@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {readFile} from "node:fs/promises";
+import {readFile,readdir} from "node:fs/promises";
 import {workspaceReadFixture,installWorkspaceReadFixture} from "./e2e/workspace-read.fixture.ts";
 const request=(operation,input={})=>({operation,input});
 test("co-mounted reads admit actual owner/admin team panels and owner identity status only",()=>{
@@ -25,7 +25,11 @@ test("route fulfills only scoped reads and falls through writes/parse errors wit
  await handler(route(request("TEAM_CREATE")));await handler(route(undefined));await handler(route(request("TEAM_LIST"),"GET"));assert.equal(fallback.length,3);assert.equal(fulfilled.length,2);
 });
 test("both suites retain console guards, unchanged observation assertions and the server private-demo boundary",async()=>{
- for(const name of ["application","arabic"]){const source=await readFile(new URL(`./e2e/${name}.spec.ts`,import.meta.url),"utf8");for(const value of ['await installWorkspaceReadFixture(page, role);','test.afterEach','toEqual([])','consumeExpectedObservationFailure'])assert(source.includes(value));}
+ for(const file of ["./e2e/application-spec.fixture.ts","./e2e/arabic-spec.fixture.ts"]){const source=await readFile(new URL(file,import.meta.url),"utf8");for(const value of ['await installWorkspaceReadFixture(page, role);','test.afterEach','toEqual([])','consumeExpectedObservationFailure'])assert(source.includes(value));}
+ const applicationSpecs=(await readdir(new URL("./e2e",import.meta.url))).filter(file=>/^application(?:-[^.]+)?\.spec\.ts$/u.test(file));assert(applicationSpecs.length>0);
+ for(const file of applicationSpecs){const source=await readFile(new URL(`./e2e/${file}`,import.meta.url),"utf8");assert(source.includes('installApplicationHooks();'),`${file} must install shared application hooks`);}
+ const arabicSpecs=(await readdir(new URL("./e2e",import.meta.url))).filter(file=>/^arabic(?:-[^.]+)?\.spec\.ts$/u.test(file));assert(arabicSpecs.length>0);
+ for(const file of arabicSpecs){const source=await readFile(new URL(`./e2e/${file}`,import.meta.url),"utf8");assert(source.includes('installArabicHooks();'),`${file} must install shared arabic hooks`);}
  const journey=await readFile(new URL("./e2e/workspace-access.fixture.ts",import.meta.url),"utf8");for(const line of ['expect(writes).toEqual([])','await verify("DRIFT")','sourceMemberState = "SUSPENDED"'])assert(journey.includes(line));
  const route=await readFile(new URL("../app/api/inbox/route.ts",import.meta.url),"utf8");assert(route.includes('if (!isControlPlaneBackend()) throw sitesPrivateDemoError'));
 });

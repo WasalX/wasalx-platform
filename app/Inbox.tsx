@@ -11,6 +11,12 @@ import styles from "./Inbox.module.css";
 import { FullTicketArticle, NewTicketDialog, TicketAttachmentPicker, TicketTeamPicker } from "./TicketInbox";
 import type { InboxArticleContent, InboxCreateInput, InboxCreateOptions, InboxUpload } from "../lib/inbox-contract";
 import { parseInboxPending, parseInboxCreatePending, inboxDraftStorageKey, parseInboxDrafts } from "../lib/inbox-contract";
+import { isCurrentUrlView, normalizeUrlQueryValue, readUrlEnumParam, readUrlQueryParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
+
+// The list filter and search live in the URL (`filter`, `q`) like Team, Settings and Audit; "open" is the default and stays out of it.
+const INBOX_FILTERS = ["open", "closed", "all"] as const;
+type InboxFilter = typeof INBOX_FILTERS[number];
+const INBOX_QUERY_LENGTH = 160;
 
 type Intent = { operation: "REPLY" | "UPDATE"; input: Record<string, unknown>; draftKey?: string };
 type UploadBinding = { ticket_id: string } | { create_group_id: string };
@@ -33,7 +39,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
   const [rows, setRows] = useState<InboxTicket[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("open");
+  const [filter, setFilter] = useState<InboxFilter>("open");
   const [loadedDetail, setDetail] = useState<InboxDetail | null>(null);
   const [articles, setArticles] = useState<InboxArticle[]>([]);
   const [articleCursor, setArticleCursor] = useState<string | null>(null);
@@ -108,6 +114,35 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     listFence.current.invalidate();
   }, [listContext]);
   useEffect(() => { selection.current = { id: selectedId, number: selectedNumber }; }, [selectedId, selectedNumber]);
+  useEffect(() => {
+    let mounted = true;
+    // A reload, a copied link and Back all restore the list from the URL.
+    const restoreUrlState = () => {
+      if (!mounted) return;
+      const params = new URLSearchParams(readWindowSearch());
+      if (!isCurrentUrlView(params, "inbox")) return;
+      const nextFilter = readUrlEnumParam(params, "filter", INBOX_FILTERS, "open");
+      const nextQuery = readUrlQueryParam(params, "q", INBOX_QUERY_LENGTH);
+      setFilter(nextFilter);
+      setQuery(nextQuery);
+      const cleanup: Record<string, string | null> = {};
+      if (params.has("filter") && nextFilter === "open") cleanup.filter = null;
+      if (params.has("q") && params.get("q") !== nextQuery) cleanup.q = nextQuery || null;
+      if (Object.keys(cleanup).length) syncUrlViewParams(cleanup, "inbox");
+    };
+    queueMicrotask(restoreUrlState);
+    window.addEventListener("popstate", restoreUrlState);
+    return () => { mounted = false; window.removeEventListener("popstate", restoreUrlState); };
+  }, []);
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    syncUrlViewParams({ q: normalizeUrlQueryValue(value, INBOX_QUERY_LENGTH) || null }, "inbox");
+  };
+  const changeFilter = (value: string) => {
+    const next = readUrlEnumParam(new URLSearchParams({ filter: value }), "filter", INBOX_FILTERS, "open");
+    setFilter(next);
+    syncUrlViewParams({ filter: next === "open" ? null : next }, "inbox", "push");
+  };
 
   const request = useCallback(async <T,>(operation: InboxOperation, input: Record<string, unknown>, signal?: AbortSignal): Promise<T> => {
     const response = await fetch("/api/inbox", { method: "POST", cache: "no-store",
@@ -125,7 +160,7 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
     const current = () => !signal?.aborted && listFence.current.isCurrent(execution) && activeListContext.current === listContext;
     try {
     const page = await request<InboxPage<InboxTicket>>("LIST",
-      { limit: 50, ...(query.trim() ? { query: query.trim() } : {}), ...(filter ? { state: filter } : {}), ...(before ? { before } : {}) }, signal);
+      { limit: 50, ...(query.trim() ? { query: query.trim() } : {}), ...(filter !== "all" ? { state: filter } : {}), ...(before ? { before } : {}) }, signal);
     if (!current()) return;
     const exact = !before && selectedNumber && !page.items.some(row => row.number === selectedNumber)
       ? (await request<InboxPage<InboxTicket>>("LIST", { ticket_number: selectedNumber, limit: 1 }, signal)).items : [];
@@ -491,9 +526,9 @@ export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWr
         <div className={styles.filters}>
           {canWrite ? <button type="button" className="wx-button wx-button-primary" disabled={!createReady || denied} aria-describedby={denied ? "inbox-new-ticket-unavailable" : undefined} title={newTicketAccessNote} onClick={() => { setCreateState(null); setCreateOpen(true); }}>{t("ticketExtras.newTicket")}</button> : null}
           {canWrite && denied ? <small id="inbox-new-ticket-unavailable" className={styles.notice}>{newTicketAccessNote}</small> : null}
-          <label htmlFor="inbox-search">{t("inbox.search")}<input ref={listHeading} id="inbox-search" type="search" maxLength={160} value={query} onChange={event => setQuery(event.target.value)} /></label>
-          <label htmlFor="inbox-filter">{t("inbox.filter")}<select id="inbox-filter" value={filter} onChange={event => setFilter(event.target.value)}>
-            <option value="open">{t("inbox.open")}</option><option value="closed">{t("inbox.closed")}</option><option value="">{t("inbox.all")}</option>
+          <label htmlFor="inbox-search">{t("inbox.search")}<input ref={listHeading} id="inbox-search" type="search" maxLength={INBOX_QUERY_LENGTH} value={query} onChange={event => changeQuery(event.target.value)} /></label>
+          <label htmlFor="inbox-filter">{t("inbox.filter")}<select id="inbox-filter" value={filter} onChange={event => changeFilter(event.target.value)}>
+            <option value="open">{t("inbox.open")}</option><option value="closed">{t("inbox.closed")}</option><option value="all">{t("inbox.all")}</option>
           </select></label>
         </div>
         {loading ? <p className={styles.empty} aria-busy="true">{t("inbox.loading")}</p> :

@@ -9,15 +9,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: wasalx-run-verdict-rerun-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: wasalx-run-verdict-rerun-run-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   rerun-ci-gate:
     name: Re-run ci-gate after a GO verdict
     if: github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')
     runs-on: ubuntu-slim
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions:
       actions: write
       contents: read

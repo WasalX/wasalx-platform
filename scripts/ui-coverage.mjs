@@ -60,9 +60,20 @@ function knownValue(result) {
     : result;
 }
 
+function dottedName(node) {
+  if (!node) return "";
+  if (ts.isIdentifier(node)) return node.text;
+  if (ts.isPropertyAccessExpression(node)) {
+    const left = dottedName(node.expression);
+    return left ? `${left}.${node.name.text}` : "";
+  }
+  return "";
+}
+
 function value(node, bindings) {
   if (!node) return;
   node = unwrap(node);
+  if (ts.isIdentifier(node)) return knownValue(bindings.get(node.text));
   if (isFunction(node)) return { callback: node, closure: bindings };
   if (ts.isStringLiteralLike(node)) return node.text;
   if (ts.isNumericLiteral(node)) return Number(node.text.replaceAll("_", ""));
@@ -86,11 +97,12 @@ function value(node, bindings) {
       return target[name];
     if (target && typeof target === "object" && Object.hasOwn(target, name))
       return knownValue(target[name]);
-    return bindings.get(node.getText());
+    const path = dottedName(node);
+    return path ? bindings.get(path) : undefined;
   }
   if (
     ts.isNewExpression(node) &&
-    node.expression.getText() === "URL" &&
+    dottedName(node.expression) === "URL" &&
     !bindings.has("URL")
   ) {
     const [input, base] = node.arguments ?? [];
@@ -121,7 +133,7 @@ function value(node, bindings) {
   }
   if (
     ts.isNewExpression(node) &&
-    node.expression.getText() === "URLSearchParams" &&
+    dottedName(node.expression) === "URLSearchParams" &&
     !bindings.has("URLSearchParams")
   ) {
     const options = node.arguments?.[0];
@@ -214,7 +226,7 @@ function value(node, bindings) {
       if (supportedLocales.includes(locale)) return reader(locale);
     }
   }
-  return knownValue(bindings.get(node.getText()));
+  return undefined;
 }
 
 function propertyAccess(call, name) {
@@ -345,17 +357,29 @@ const isVar = (node) =>
   ts.isVariableDeclarationList(node) &&
   !(node.flags & ts.NodeFlags.BlockScoped);
 
-function hoistVars(root, scope) {
+const hoistedVarCache = new WeakMap();
+
+function hoistedVarTargets(root) {
+  let targets = hoistedVarCache.get(root);
+  if (targets) return targets;
+  targets = [];
   function visit(node) {
     if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
     if (isVar(node)) {
-      for (const { name } of node.declarations)
-        writeBinding(scope, name, undefined, "hoist");
+      for (const { name } of node.declarations) targets.push(name);
       return;
     }
     ts.forEachChild(node, visit);
   }
   visit(root);
+  hoistedVarCache.set(root, targets);
+  return targets;
+}
+
+function hoistVars(root, scope) {
+  for (const name of hoistedVarTargets(root)) {
+    writeBinding(scope, name, undefined, "hoist");
+  }
 }
 
 const navigationMethods = new Set([
@@ -782,7 +806,7 @@ function collectEvidence(
       if (condition !== undefined)
         target = unwrap(condition ? target.whenTrue : target.whenFalse);
     }
-    const name = target.getText();
+    const name = dottedName(target);
     const playwrightTest = isPlaywrightBinding(scope, "test");
     if (
       playwrightTest &&
@@ -1130,12 +1154,21 @@ export function uiCoverage({
   const sources = new Map(
     files
       .filter((file) => /^tests\/(?:e2e|visual)\/.*\.[cm]?[jt]sx?$/u.test(file))
-      .map((file) => [
-        file,
-        { ast: parse(file, read(file)), helpers: new Map() },
-      ]),
+      .map((file) => {
+        const text = read(file);
+        return [
+          file,
+          {
+            ast: parse(file, text),
+            helpers: new Map(),
+            deps: new Set(),
+            usesRole: text.includes("WASALX_E2E_ROLE"),
+            usesLocale: text.includes("WASALX_E2E_LOCALE"),
+          },
+        ];
+      }),
   );
-  for (const [file, { ast, helpers }] of sources) {
+  for (const [file, { ast, helpers, deps }] of sources) {
     for (const node of ast.statements) {
       if (ts.isFunctionDeclaration(node) && node.name)
         helpers.set(node.name.text, node);
@@ -1147,10 +1180,11 @@ export function uiCoverage({
       const bindings = node.importClause?.namedBindings;
       if (!bindings || !ts.isNamedImports(bindings)) continue;
       const path = posix.join(posix.dirname(file), node.moduleSpecifier.text);
-      const imported =
-        sources.get(path) ??
-        sources.get(path + ".ts") ??
-        sources.get(path + ".mjs");
+      const importedPath = [path, path + ".ts", path + ".mjs"].find((candidate) =>
+        sources.has(candidate),
+      );
+      const imported = importedPath && sources.get(importedPath);
+      if (importedPath) deps.add(importedPath);
       for (const { name, propertyName } of bindings.elements) {
         const helper = imported?.ast.statements.find(
           (statement) =>
@@ -1160,6 +1194,23 @@ export function uiCoverage({
         if (helper) helpers.set(name.text, helper);
       }
     }
+  }
+  const transitiveEnv = new Map();
+  function envFlags(file, seen = new Set()) {
+    if (transitiveEnv.has(file)) return transitiveEnv.get(file);
+    if (seen.has(file)) return { usesRole: false, usesLocale: false };
+    seen.add(file);
+    const entry = sources.get(file);
+    let usesRole = entry?.usesRole ?? false;
+    let usesLocale = entry?.usesLocale ?? false;
+    for (const dep of entry?.deps ?? []) {
+      const child = envFlags(dep, seen);
+      usesRole ||= child.usesRole;
+      usesLocale ||= child.usesLocale;
+    }
+    const flags = { usesRole, usesLocale };
+    transitiveEnv.set(file, flags);
+    return flags;
   }
 
   const config = parse(
@@ -1288,6 +1339,7 @@ export function uiCoverage({
     projects: [visualProject],
   };
 
+  const evidenceCache = new Map();
   const rows = [...groups, visualGroups].flatMap(
     ({ role, specs, projects: selected }) => {
       const covered = { desktop: new Set(), phone: new Set() };
@@ -1296,41 +1348,51 @@ export function uiCoverage({
         for (const locale of Object.keys(messages)) {
           for (const file of new Set(specs(locale))) {
             assert(sources.has(file), `Missing Playwright spec ${file}`);
-            collectEvidence(
-              sources,
-              file,
-              { ...project, viewports },
-              role,
-              locale,
-              messages,
-              (viewport, { path, story }, locator) => {
-                if (story) {
-                  if (!locator) return;
-                  const match = matchControl(
-                    inventory.stories.get(story) ?? [],
-                    locator,
-                  );
-                  if (match)
-                    for (const [screen, entries] of publishedControls) {
-                      if (entries.some(({ source }) => source === match.source))
-                        controls[viewport].add(screen + " " + match.source);
-                    }
-                  return;
-                }
-                const route = screens.includes(path)
-                  ? path
-                  : screens.find((route) => routeMatches(route, path));
-                if (!route) return;
-                if (!locator) covered[viewport].add(route);
-                else {
-                  const match = matchControl(
-                    inventory.routes.get(route) ?? [],
-                    locator,
-                  );
-                  if (match) controls[viewport].add(route + " " + match.source);
-                }
-              },
-            );
+            const { usesRole, usesLocale } = envFlags(file);
+            const cacheKey = `${file}\0${project.name}\0${project.viewport}\0${project.platformUrl ?? ""}\0${usesRole ? role : "*"}\0${usesLocale ? locale : "*"}`;
+            let events = evidenceCache.get(cacheKey);
+            if (!events) {
+              events = [];
+              collectEvidence(
+                sources,
+                file,
+                { ...project, viewports },
+                role,
+                locale,
+                messages,
+                (viewport, destination, locator) => {
+                  events.push([viewport, destination, locator]);
+                },
+              );
+              evidenceCache.set(cacheKey, events);
+            }
+            for (const [viewport, { path, story }, locator] of events) {
+              if (story) {
+                if (!locator) continue;
+                const match = matchControl(
+                  inventory.stories.get(story) ?? [],
+                  locator,
+                );
+                if (match)
+                  for (const [screen, entries] of publishedControls) {
+                    if (entries.some(({ source }) => source === match.source))
+                      controls[viewport].add(screen + " " + match.source);
+                  }
+                continue;
+              }
+              const route = screens.includes(path)
+                ? path
+                : screens.find((route) => routeMatches(route, path));
+              if (!route) continue;
+              if (!locator) covered[viewport].add(route);
+              else {
+                const match = matchControl(
+                  inventory.routes.get(route) ?? [],
+                  locator,
+                );
+                if (match) controls[viewport].add(route + " " + match.source);
+              }
+            }
           }
         }
       }

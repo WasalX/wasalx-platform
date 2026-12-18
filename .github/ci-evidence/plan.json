@@ -1,0 +1,444 @@
+{
+  "schemaVersion": 1,
+  "workflow": ".github/workflows/ci.yml",
+  "gate": "ci-gate",
+  "selection": {
+    "selector": "scripts/ci-selection.mjs",
+    "outputs": ["checks", "portal-http", "infra", "dev-install"],
+    "lanes": [
+      "integration",
+      "portal-http",
+      "application-e2e",
+      "keycloak-identity",
+      "storybook",
+      "zammad",
+      "infra",
+      "dev-install"
+    ]
+  },
+  "jobs": {
+    "changes": {
+      "pull_request": "always",
+      "tier3": "always",
+      "legs": ["changes"]
+    },
+    "workflow-lint": {
+      "pull_request": "always",
+      "tier3": "always",
+      "legs": ["workflow-lint"]
+    },
+    "privacy": {
+      "pull_request": "always",
+      "tier3": "never",
+      "legs": ["privacy / privacy-scan"]
+    },
+    "dependency-review": {
+      "pull_request": "always",
+      "tier3": "never",
+      "legs": ["dependency-review"]
+    },
+    "checks": {
+      "pull_request": "always",
+      "tier3": "always",
+      "legs": ["Lint", "Unit 1/2", "Unit 2/2", "Typecheck", "Collection"],
+      "executionSteps": {
+        "Unit 1/2": "Run unit shard",
+        "Unit 2/2": "Run unit shard",
+        "Collection": "Collect tests"
+      }
+    },
+    "portal-http": {
+      "pull_request": "portal-http",
+      "tier3": "never",
+      "legs": ["Portal HTTP"]
+    },
+    "infra-validate": {
+      "pull_request": "infra",
+      "tier3": "always",
+      "legs": ["infra-validate"]
+    },
+    "dev-install-dryrun": {
+      "pull_request": "dev-install",
+      "tier3": "always",
+      "legs": ["dev-install-dryrun"]
+    },
+    "storybook": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["storybook"]
+    },
+    "integration": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": [
+        "PostgreSQL 1/4",
+        "PostgreSQL 2/4",
+        "PostgreSQL 3/4",
+        "PostgreSQL 4/4"
+      ]
+    },
+    "portal-browser-build": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["portal-browser-build"]
+    },
+    "portal-integration": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["Portal integration (tenant)", "Portal integration (platform)"]
+    },
+    "application-e2e": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": [
+        "Application E2E (en, tenant_owner, shard 1/3)",
+        "Application E2E (en, tenant_owner, shard 2/3)",
+        "Application E2E (en, tenant_owner, shard 3/3)",
+        "Application E2E (en, tenant_admin,supervisor, shard 1/3)",
+        "Application E2E (en, tenant_admin,supervisor, shard 2/3)",
+        "Application E2E (en, tenant_admin,supervisor, shard 3/3)",
+        "Application E2E (en, agent,auditor)",
+        "Application E2E (ar, tenant_owner, shard 1/3)",
+        "Application E2E (ar, tenant_owner, shard 2/3)",
+        "Application E2E (ar, tenant_owner, shard 3/3)",
+        "Application E2E (ar, tenant_admin,supervisor, shard 1/3)",
+        "Application E2E (ar, tenant_admin,supervisor, shard 2/3)",
+        "Application E2E (ar, tenant_admin,supervisor, shard 3/3)",
+        "Application E2E (ar, agent,auditor)"
+      ]
+    },
+    "platform-operator-e2e": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["Platform Operator E2E (en)", "Platform Operator E2E (ar)"]
+    },
+    "keycloak-identity": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["keycloak-identity"]
+    },
+    "integration-coverage": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["integration-coverage"]
+    },
+    "images": {
+      "pull_request": "never",
+      "tier3": "always",
+      "matrixLegs": {
+        "output": "matrix",
+        "key": "image",
+        "prefix": "Build ",
+        "pendingSuffix": " (pending add-on source)",
+        "inventory": {
+          "path": "scripts/release/product-images.json",
+          "key": "image",
+          "pendingWhen": "stagesAddon",
+          "additional": ["production-secret-sidecar"]
+        }
+      }
+    },
+    "installer-portal": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["Build portal with the installer"]
+    },
+    "zammad-compatibility": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": [
+        "zammad-compatibility / source-checks",
+        "zammad-compatibility / Zammad compatibility (browser-1)",
+        "zammad-compatibility / Zammad compatibility (browser-2)",
+        "zammad-compatibility / Zammad compatibility (native)",
+        "zammad-compatibility / Zammad compatibility (upgrade)"
+      ]
+    },
+    "clamav-runtime": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["clamav-runtime / clamav-runtime"]
+    },
+    "codeql": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": [
+        "codeql / analyze (actions)",
+        "codeql / analyze (java-kotlin)",
+        "codeql / analyze (javascript-typescript)",
+        "codeql / analyze (python)",
+        "codeql / analyze (ruby)"
+      ]
+    },
+    "code-scanning-gate": {
+      "pull_request": "never",
+      "tier3": "always",
+      "legs": ["code-scanning-gate"]
+    },
+    "publish": {
+      "pull_request": "never",
+      "tier3": "never",
+      "legs": []
+    },
+    "unit-confirmation": {
+      "pull_request": "never",
+      "tier3": "never",
+      "when": "candidate-gate.needs_confirmation",
+      "legs": ["unit-confirmation"]
+    },
+    "candidate-gate": {
+      "pull_request": "always",
+      "tier3": "always",
+      "legs": ["candidate-gate"]
+    }
+  },
+  "auxiliaryLegs": ["Test coverage"],
+  "inventory": {
+    "unitList": "scripts/test-unit.mjs",
+    "config": "scripts/hosted-ci-config.json",
+    "ownedTest": "^tests/(?!zammad-sidebar-component/).*\\.test\\.(?:mjs|cjs|js|ts|mts|cts|tsx)$",
+    "trackedTest": "(?:^|/)(?:[^/]+\\.(?:test|spec|tftest)\\.[^/]+|[^/]+\\.bats|(?:test[-_][^/]+|[^/]+[-_](?:test|spec))\\.(?:py|rb|sh))$|^tests/(?:.*(?:-(?:browser|postgres(?:-check)?|real-schema-check)\\.mjs|(?:-native|-integration|-scenario|_spec)\\.rb)|ci-[\\w-]+\\.py|hosted-[\\w-]+\\.mjs|fixtures/native-session-state-contract\\.rb)$|^scripts/test-(?:[^/]+\\.sh|postgres-integration\\.mjs)$",
+    "runners": {
+      "integration": {
+        "lanes": ["integration"],
+        "invokedBy": ["scripts/test-postgres-integration.mjs"]
+      },
+      "portal-integration": {
+        "lanes": ["integration", "portal-http"],
+        "invokedBy": [".github/workflows/ci.yml"]
+      }
+    },
+    "executors": {
+      "tests/installer-dev-recreatability.test.mjs": {
+        "invokedBy": "scripts/test-docker-stack.sh",
+        "reason": "Needs the DEV Docker stack and smoke images."
+      },
+      "tests/installer-nightly-grafana.test.mjs": {
+        "invokedBy": ".github/workflows/nightly-install.yml",
+        "reason": "Checks the installed nightly Grafana stack."
+      },
+      "tests/pull-verify.test.mjs": {
+        "invokedBy": ".github/workflows/nightly-install.yml",
+        "reason": "Verifies pulled release images on the nightly install."
+      },
+      "tests/storybook-static-contract.test.mjs": {
+        "invokedBy": ".github/workflows/ci.yml",
+        "reason": "Needs the built Storybook from the storybook job."
+      },
+      "tests/zammad-image-browser-compat.test.mjs": {
+        "invokedBy": ".github/workflows/zammad-compatibility.yml",
+        "reason": "Needs the pinned Zammad image and Chromium."
+      },
+      "tests/zammad-sidebar-component-harness.test.mjs": {
+        "invokedBy": ".github/workflows/zammad-compatibility.yml",
+        "reason": "Needs the fetched add-on sidebar harness."
+      }
+    }
+  },
+  "protectedPaths": [
+    ".github/ci-evidence/plan.json",
+    ".github/ci-evidence/budgets.json",
+    ".github/ci-evidence/routes.json",
+    ".github/actions/ci-pnpm/cache.py",
+    ".github/ci-evidence/verify.py",
+    ".github/ci-settings.json",
+    ".github/ci-timings.json",
+    ".github/critical-paths.json",
+    ".github/critical-review.py",
+    ".github/workflows/ci.yml",
+    ".github/workflows/main-fast.yml",
+    "scripts/affected-unit-tests.mjs",
+    "scripts/ci-selection.mjs",
+    "scripts/ci-selection.test.mjs",
+    "scripts/hosted-ci-config.json",
+    "scripts/hosted-ci-timing-reporter.mjs",
+    "scripts/hosted-ci-timings.json",
+    "scripts/hosted-ci.mjs",
+    "scripts/postgres-scenario-registry.mjs",
+    "scripts/release/browser-shard-reporter.mjs",
+    "scripts/test-unit.mjs",
+    ".github/ci-evidence/native.mjs",
+    ".github/ci-evidence/record.py",
+    ".github/ci-evidence/unit.mjs",
+    ".github/ci-evidence/guard.mjs",
+    "scripts/test-postgres-integration.mjs"
+  ],
+  "nativeSuites": {
+    "workflow-lint": [
+      "tests/test_pr_format_check.py",
+      "tests/test_verdict_rerun.py"
+    ],
+    "Lint": [
+      "tests/test_images_by_digest.py",
+      "tests/playwright-network-native.test.py"
+    ],
+    "Unit 1/2": ["unit-files", "unit"],
+    "Unit 2/2": ["unit-files", "unit"],
+    "dev-install-dryrun": [
+      "scripts/dev-install/test_container_install.py",
+      "scripts/dev-install/test_pull_agent.py"
+    ],
+    "Portal integration (platform)": [
+      "scripts/dev-install/test_container_install.py"
+    ]
+  },
+  "browserApplicability": [
+    {
+      "roles": ["tenant_owner"],
+      "sites": [
+        "application-bot-workflows.spec.ts:26",
+        "application-bot-workflows.spec.ts:99",
+        "application-bot-workflows.spec.ts:147",
+        "application-bot-workflows.spec.ts:989",
+        "application-bot-workflows.spec.ts:997",
+        "application-connections.spec.ts:465",
+        "application-deliveries.spec.ts:16",
+        "application-deliveries.spec.ts:98",
+        "application-deliveries.spec.ts:138",
+        "application-deliveries.spec.ts:194",
+        "application-deliveries.spec.ts:303",
+        "application-deliveries.spec.ts:357",
+        "application-governance.spec.ts:30",
+        "application-governance.spec.ts:37",
+        "application-governance.spec.ts:66",
+        "application-groups-rules.spec.ts:26",
+        "application-groups-rules.spec.ts:81",
+        "application-groups-rules.spec.ts:130",
+        "application-groups-rules.spec.ts:210",
+        "application-groups-rules.spec.ts:291",
+        "application-meta-migration.spec.ts:50",
+        "application-roles.spec.ts:17",
+        "application-routing-plugins.spec.ts:35",
+        "application-routing-plugins.spec.ts:39",
+        "application.spec.ts:227",
+        "application.spec.ts:311",
+        "application.spec.ts:338",
+        "arabic-governance.spec.ts:48",
+        "arabic-meta-migration.spec.ts:42",
+        "arabic-routing.spec.ts:34",
+        "arabic-workflows.spec.ts:145",
+        "arabic-workflows.spec.ts:153"
+      ]
+    },
+    {
+      "projects": ["desktop", "mobile-390"],
+      "sites": [
+        "application-bot-workflows.spec.ts:29",
+        "application-bot-workflows.spec.ts:992",
+        "application-bot-workflows.spec.ts:1000",
+        "application-deliveries.spec.ts:19",
+        "application-groups-rules.spec.ts:29",
+        "arabic-workflows.spec.ts:24",
+        "arabic-workflows.spec.ts:148"
+      ]
+    },
+    {
+      "projects": ["mobile-390"],
+      "sites": [
+        "application-bot-workflows.spec.ts:102",
+        "application-bot-workflows.spec.ts:150",
+        "application-connections.spec.ts:413",
+        "application-governance.spec.ts:69",
+        "arabic-workflows.spec.ts:156",
+        "slice-one.fixture.ts:39"
+      ]
+    },
+    {
+      "projects": ["desktop"],
+      "sites": [
+        "application-connections.spec.ts:235",
+        "application-connections.spec.ts:334",
+        "application-deliveries.spec.ts:101",
+        "application-deliveries.spec.ts:141",
+        "application-deliveries.spec.ts:197",
+        "application-deliveries.spec.ts:306",
+        "application-deliveries.spec.ts:360",
+        "application-governance.spec.ts:40",
+        "application-groups-rules.spec.ts:84",
+        "application-groups-rules.spec.ts:133",
+        "application-groups-rules.spec.ts:213",
+        "application-roles.spec.ts:20",
+        "application-roles.spec.ts:91",
+        "application-roles.spec.ts:121",
+        "application-roles.spec.ts:166",
+        "application-roles.spec.ts:192",
+        "application-routing-plugins.spec.ts:42",
+        "application-routing-plugins.spec.ts:93",
+        "application-routing-plugins.spec.ts:123",
+        "application-routing-plugins.spec.ts:230",
+        "application.spec.ts:35",
+        "application.spec.ts:228",
+        "application.spec.ts:312",
+        "application.spec.ts:339",
+        "arabic.spec.ts:37"
+      ]
+    },
+    {
+      "roles": ["tenant_owner", "tenant_admin"],
+      "sites": [
+        "application-connections.spec.ts:331",
+        "application-connections.spec.ts:410",
+        "application-routing-plugins.spec.ts:90",
+        "application-routing-plugins.spec.ts:120",
+        "application-routing-plugins.spec.ts:227",
+        "arabic-connections.spec.ts:120",
+        "meta-account-transition-execution.spec.ts:273",
+        "meta-account-transition-execution.spec.ts:382",
+        "meta-account-transition-execution.spec.ts:499"
+      ]
+    },
+    {
+      "roles": ["tenant_owner", "tenant_admin", "supervisor", "auditor"],
+      "sites": [
+        "application-meta-migration.spec.ts:16",
+        "application.spec.ts:23",
+        "arabic-governance.spec.ts:41",
+        "arabic.spec.ts:18"
+      ]
+    },
+    {
+      "roles": ["tenant_admin"],
+      "sites": [
+        "application-roles.spec.ts:88",
+        "arabic-routing.spec.ts:45",
+        "arabic-workflows.spec.ts:21"
+      ]
+    },
+    {
+      "roles": ["supervisor"],
+      "sites": ["application-roles.spec.ts:118"]
+    },
+    {
+      "roles": ["agent"],
+      "sites": ["application-roles.spec.ts:163"]
+    },
+    {
+      "roles": ["auditor"],
+      "sites": ["application-roles.spec.ts:189"]
+    },
+    {
+      "projects": ["mobile-390", "tablet-820"],
+      "sites": [
+        "application.spec.ts:161",
+        "arabic.spec.ts:59",
+        "slice-six.fixture.ts:144"
+      ]
+    },
+    {
+      "roles": ["tenant_owner"],
+      "projects": ["desktop"],
+      "sites": ["arabic-connections.spec.ts:159"]
+    },
+    {
+      "roles": ["tenant_owner", "tenant_admin", "supervisor", "agent"],
+      "projects": ["desktop"],
+      "sites": ["arabic-workflows.spec.ts:96"]
+    },
+    {
+      "locales": ["en"],
+      "roles": ["tenant_owner"],
+      "projects": ["desktop"],
+      "sites": ["meta-account-transition-execution-followups.spec.ts:29"]
+    }
+  ]
+}

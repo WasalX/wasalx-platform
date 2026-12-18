@@ -47,6 +47,7 @@ installed_version=$(COREPACK_ENABLE_NETWORK=0 timeout --kill-after=2s 5s pnpm --
 version=${package_manager#pnpm@}
 test "$installed_version" = "${version%%+*}"
 PNPM
+
 WORKDIR /src
 COPY --from=addon-source /src /src
 COPY scripts/build-zammad-package.mjs ./scripts/build-zammad-package.mjs
@@ -67,12 +68,15 @@ COPY --chown=1000:1000 infra/docker/full/zammad/unpack-zpm.mjs /tmp/unpack-zpm.m
 COPY --chown=1000:1000 scripts/prepare-zammad-typecheck.mjs /tmp/prepare-zammad-typecheck.mjs
 COPY --chown=1000:1000 infra/docker/full/zammad/typecheck-upstream.json /tmp/typecheck-upstream.json
 RUN test -n "${WASALX_PACKAGE_SHA256}" \
-    && echo "${WASALX_PACKAGE_SHA256}  /tmp/wasalx.zpm" | sha256sum --check --strict \
+    && echo "${WASALX_PACKAGE_SHA256}  /tmp/wasalx.zpm" > /tmp/wasalx.sha256 \
+    && sha256sum --check --strict /tmp/wasalx.sha256 \
+    && rm /tmp/wasalx.sha256 \
     && node /tmp/unpack-zpm.mjs /tmp/wasalx.zpm /opt/zammad wasalx "${WASALX_PACKAGE_VERSION}" \
     && install -d -o 1000 -g 1000 /opt/zammad/contrib \
     && install -o 1000 -g 1000 -m 0644 /tmp/wasalx.zpm /opt/zammad/contrib/wasalx.zpm
-FROM package-source AS package-build
 USER 1000:1000
+
+FROM package-source AS package-build
 WORKDIR /opt/zammad
 RUN --mount=type=cache,id=wasalx-zammad-pnpm-v11,target=/opt/zammad/.local/share/pnpm/store,uid=1000,gid=1000,sharing=locked \
     pnpm install --frozen-lockfile --production=false --store-dir=/opt/zammad/.local/share/pnpm/store
@@ -104,6 +108,7 @@ RUN rm -rf \
       /usr/local/bin/corepack \
       /usr/local/bin/pnpm \
       /usr/local/bin/pnpx
+USER 1000:1000
 
 FROM cgr.dev/chainguard/ruby:latest-dev@sha256:b3e852a523fac55410decfd7cd95ef26fb04b9af0e4cc3c53a72732e33e71ca6
 ARG WASALX_PACKAGE_VERSION=0.5.100
@@ -125,6 +130,7 @@ RUN chown -R 1000:1000 /var/lib/nginx
 # Zammad removes the default gemspec but leaves the Ruby OpenSSL wrapper and extension.
 COPY --from=ruby-openssl-source /source/ /tmp/ruby-openssl/
 # Chainguard signs the index. Install through that index to authenticate the unsigned APK.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 RUN apk_arch="$(apk --print-arch)" \
     && case "$apk_arch" in \
          x86_64) sha256=3deb90dbac72ce2e55a115a390f2d3ab919133331d1dc6d17488f8dbb42658be ;; \
@@ -141,27 +147,25 @@ RUN apk_arch="$(apk --print-arch)" \
            || exit 1; \
        done \
     && printf '%s  %s\n' "$sha256" "$apk_repository/$apk_arch/$apk_name" | sha256sum --check --strict \
-    && apk --no-network --repositories-file /dev/null --repository "$apk_repository" add --no-cache "openssl-dev=${OPENSSL_VERSION}" \
+    && apk --no-network --repositories-file=/dev/null --repository="$apk_repository" add --no-cache "openssl-dev=${OPENSSL_VERSION}" \
     && rm -r "$apk_repository" \
     && ruby_archdir="$(ruby -rrbconfig -e 'print RbConfig::CONFIG.fetch("archdir")')" \
     && test -f "${ruby_archdir}/openssl.so" \
-    && cd /tmp/ruby-openssl \
+    && openssl_source=/tmp/ruby-openssl \
     && default_openssl_version="$(ruby --disable-gems -rrbconfig -e 'require File.join(RbConfig::CONFIG.fetch("rubylibdir"), "openssl/version"); print OpenSSL::VERSION')" \
-    && source_openssl_version="$(ruby --disable-gems -r./lib/openssl/version.rb -e 'print OpenSSL::VERSION')" \
+    && source_openssl_version="$(ruby -C "$openssl_source" --disable-gems -r./lib/openssl/version.rb -e 'print OpenSSL::VERSION')" \
     && if [ "$source_openssl_version" != "$default_openssl_version" ]; then \
          printf 'OpenSSL source %s must match the installed default wrapper %s\n' "$source_openssl_version" "$default_openssl_version" >&2; \
          exit 1; \
        fi \
-    && ruby extconf.rb --with-openssl-dir=/usr \
-    && make -j2 \
-    && install -m 0755 openssl.so "${ruby_archdir}/openssl.so" \
+    && ruby -C "$openssl_source" extconf.rb --with-openssl-dir=/usr \
+    && make -C "$openssl_source" -j2 \
+    && install -m 0755 "$openssl_source/openssl.so" "${ruby_archdir}/openssl.so" \
     && openssl_gem=/usr/local/bundle/ruby/current/gems/openssl-4.0.2 \
-    && cd "${openssl_gem}/ext/openssl" \
-    && ruby extconf.rb --with-openssl-dir=/usr \
-    && make -j2 \
-    && cp openssl.so "${openssl_gem}/lib/openssl.so" \
-    && cd / \
-    && rm -rf /tmp/ruby-openssl \
+    && ruby -C "$openssl_gem/ext/openssl" extconf.rb --with-openssl-dir=/usr \
+    && make -C "$openssl_gem/ext/openssl" -j2 \
+    && cp "$openssl_gem/ext/openssl/openssl.so" "${openssl_gem}/lib/openssl.so" \
+    && rm -rf "$openssl_source" \
     && apk del openssl-dev build-base
 RUN install -d -o 0 -g 0 -m 0755 /usr/local/lib/wasalx
 COPY --chown=1000:1000 --from=package-build /opt/zammad /opt/zammad
@@ -199,15 +203,17 @@ WORKDIR /opt/zammad
 USER 1000:1000
 RUN <<'SH'
 set -eu
-openssl_probe='
+openssl_probe=$(cat <<'RUBY'
   abort "Zammad runtime must load OpenSSL 3" unless OpenSSL::OPENSSL_LIBRARY_VERSION.start_with?("OpenSSL 3.")
   extension = $LOADED_FEATURES.find { |path| path.end_with?("/openssl.so") }
   puts "Ruby #{RUBY_VERSION} OpenSSL gem #{OpenSSL::VERSION} loads #{OpenSSL::OPENSSL_LIBRARY_VERSION} via #{extension}"
-'
+RUBY
+)
 ruby -ropenssl -e "$openssl_probe"
 bundle exec ruby -ropenssl -rresolv -e "$openssl_probe" \
   -e 'abort "Zammad runtime must load resolv 0.7.2" unless Resolv::VERSION == "0.7.2"'
 SH
+
 COPY --chmod=755 infra/docker/full/zammad/entrypoint.rb /usr/local/bin/wasalx-zammad-entrypoint
 COPY --chown=1000:1000 tests/zammad-database-entrypoint.test.rb /tmp/zammad-database-entrypoint.test.rb
 RUN ruby /tmp/zammad-database-entrypoint.test.rb /usr/local/bin/wasalx-zammad-entrypoint \
