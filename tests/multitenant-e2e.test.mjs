@@ -144,7 +144,8 @@ test("Platform locators ignore a retained React streaming segment", async (t) =>
   });
 });
 
-test("one OIDC subject switches between isolated tenant sessions fail closed", { timeout: 240_000 }, async (t) => {
+async function withSignedTenantFixture(t, run) {
+  const started = performance.now();
   const postgresImage = fixtureImage("WASALX_CI_POSTGRES_IMAGE", "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5");
   const redisImage = fixtureImage("WASALX_CI_REDIS_IMAGE", "redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483");
   const suffix = `${process.pid}-${Date.now()}`;
@@ -189,14 +190,6 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await seed(resources.admin);
 
     resources.identity = await IdentityServer.start();
-    await t.test("identity fixture returns a generic error when its handler fails", async (t) => {
-      t.mock.method(resources.identity, "handle", async () => {
-        throw new Error("Synthetic identity fixture failure");
-      });
-      const response = await fetch(`${resources.identity.origin}/health`, { signal: AbortSignal.timeout(5_000) });
-      assert.equal(response.status, 500);
-      assert.equal(await response.text(), "Internal Server Error");
-    });
     resources.meta = await startSliceSixMetaProvider();
     const controlPort = process.env.WASALX_E2E_CONTROL_PORT ?? await freePort();
     const portalPort = process.env.WASALX_E2E_PORTAL_PORT ?? await freePort();
@@ -229,6 +222,46 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
     await waitHttp(`${portalOrigin}/api/health`, "portal", resources.portal);
     resources.redis = new Redis(redisUrl);
     resources.browser = await chromium.launch({ executablePath: await browserPath(), headless: true });
+    const ready = performance.now();
+    t.diagnostic(`Signed tenant fixture ready in ${Math.round(ready - started)} ms`);
+    await run({
+      resources, portalOrigin, controlOrigin, redisUrl, postgresPort, adminUrl, appUrl,
+      images: { postgresImage, redisImage, redisPulled: !redisWasPresent },
+    });
+    t.diagnostic(`Signed tenant journeys completed in ${Math.round(performance.now() - ready)} ms`);
+  } catch (error) {
+    failures.push(error);
+  } finally {
+    await resources.browser?.close().catch(() => undefined);
+    await resources.redis?.quit().catch(() => undefined);
+    await resources.admin?.end().catch(() => undefined);
+    await stop(resources.portal);
+    await stop(resources.control);
+    await resources.identity?.close().catch(() => undefined);
+    await resources.meta?.close().catch(error => failures.push(error));
+    const cleanup = await Promise.allSettled([redisName, pgName].map(async name => {
+      await command("docker", ["rm", "-f", name], true);
+      const result = await boundedCommand("docker", ["container", "inspect", name]);
+      assert.ok(result.code !== 0 && /no such (object|container)/iu.test(result.output), `Owned test container cleanup unverified: ${name}`);
+    }));
+    failures.push(...cleanup.filter(result => result.status === "rejected").map(result => result.reason));
+  }
+  if (failures.length) {
+    for (const failure of failures) process.stderr.write(`${failure?.stack ?? String(failure)}\n`);
+    throw new AggregateError(failures, "Multitenant test or owned cleanup failed; inspect each cause");
+  }
+}
+
+test("one OIDC subject switches between isolated tenant sessions fail closed", { timeout: 240_000 }, async (t) => {
+  await withSignedTenantFixture(t, async ({ resources, portalOrigin, controlOrigin, redisUrl, images }) => {
+    await t.test("identity fixture returns a generic error when its handler fails", async (t) => {
+      t.mock.method(resources.identity, "handle", async () => {
+        throw new Error("Synthetic identity fixture failure");
+      });
+      const response = await fetch(`${resources.identity.origin}/health`, { signal: AbortSignal.timeout(5_000) });
+      assert.equal(response.status, 500);
+      assert.equal(await response.text(), "Internal Server Error");
+    });
     const context = await resources.browser.newContext();
     const page = await context.newPage();
 
@@ -332,6 +365,14 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       OIDC_REDIRECT_URI: "https://portal.wasalx.test/auth/callback",
     });
     await context.close();
+    await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
+      (page, action) => waitForApplication(page, resources, action));
+    process.stdout.write(`${JSON.stringify({ ...images, sessionRotated: true, oldSessionDeleted: true })}\n`);
+  });
+});
+
+test("signed tenant routes enforce role and workspace boundaries", { timeout: 240_000 }, async (t) => {
+  await withSignedTenantFixture(t, async ({ resources, portalOrigin, controlOrigin, postgresPort, adminUrl, appUrl }) => {
     await assertSliceOneRoutes(resources, portalOrigin);
     await assertSignedTeamRoutes(t, resources, portalOrigin);
     await assertSignedTeamBrowserJourneys(t, resources, portalOrigin, tenantA, "30000000-0000-4000-8000-000000000003");
@@ -354,35 +395,11 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       },
     });
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
-    await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
-      (page, action) => waitForApplication(page, resources, action));
     await assertSignedReviewSummary(t, resources, portalOrigin, tenantA, connectionA, "30000000-0000-4000-8000-000000000003");
     await assertSignedReviewPaging(t, resources, portalOrigin, tenantA, connectionA);
     await assertSignedWorkspaceAccessPaging(t, resources, portalOrigin, tenantB, "30000000-0000-4000-8000-000000000003");
     await assertWorkspacePaging(resources, portalOrigin);
-
-    process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
-  } catch (error) {
-    failures.push(error);
-  } finally {
-    await resources.browser?.close().catch(() => undefined);
-    await resources.redis?.quit().catch(() => undefined);
-    await resources.admin?.end().catch(() => undefined);
-    await stop(resources.portal);
-    await stop(resources.control);
-    await resources.identity?.close().catch(() => undefined);
-    await resources.meta?.close().catch(error => failures.push(error));
-    const cleanup = await Promise.allSettled([redisName, pgName].map(async name => {
-      await command("docker", ["rm", "-f", name], true);
-      const result = await boundedCommand("docker", ["container", "inspect", name]);
-      assert.ok(result.code !== 0 && /no such (object|container)/iu.test(result.output), `Owned test container cleanup unverified: ${name}`);
-    }));
-    failures.push(...cleanup.filter(result => result.status === "rejected").map(result => result.reason));
-  }
-  if (failures.length) {
-    for (const failure of failures) process.stderr.write(`${failure?.stack ?? String(failure)}\n`);
-    throw new AggregateError(failures, "Multitenant test or owned cleanup failed; inspect each cause");
-  }
+  });
 });
 
 const diagnosedPaths = new Set(["/auth/callback", "/api/workspaces"]);
@@ -462,10 +479,6 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
   const caseId = randomUUID(), olderId = randomUUID();
   const groupId = randomUUID(), familyId = randomUUID(), ruleId = randomUUID(), bindingId = randomUUID();
   const ownerId = "30000000-0000-4000-8000-000000000003";
-  const secondOwner = randomUUID();
-  // Keep an active owner when the synthetic OIDC subject's Beta membership changes.
-  await admin.query("INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,'fixture-beta-owner','beta-owner@example.test','Beta Fixture Owner')", [secondOwner]);
-  await admin.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner')", [tenantB, secondOwner]);
   await admin.query(`INSERT INTO whatsapp_groups (id,tenant_id,connection_id,external_group_id,display_name)
     VALUES ($1,$2,$3,'fixture-0027@example.test','Case fixture group')`, [groupId, tenantB, connectionB]);
   await admin.query("INSERT INTO rule_families (id,tenant_id,name,created_by) VALUES ($1,$2,'Case fixture rules',$3)", [familyId, tenantB, ownerId]);
@@ -2574,6 +2587,12 @@ async function seed(client) {
       ('${connectionA}','${tenantA}','ALPHA-ONLY-CONNECTION','WAHA','GOWS','WORKING','secret://alpha/waha',now()),
       ('${connectionB}','${tenantB}','BETA-ONLY-CONNECTION','WAHA','GOWS','WORKING','secret://beta/waha',now());
   `);
+  // Both the session matrix and the route tests change the subject's Beta role.
+  await withFixtureTenant(client, tenantB, async () => {
+    const secondOwner = randomUUID();
+    await client.query("INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,'fixture-beta-owner','beta-owner@example.test','Beta Fixture Owner')", [secondOwner]);
+    await client.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner')", [tenantB, secondOwner]);
+  });
 }
 
 function roleEnvironment() {
