@@ -1,4 +1,5 @@
-import { expect, type Page, type TestInfo } from "@playwright/test";
+import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { captureViewport } from "./viewport-capture";
 import type { DepartmentDefaultPolicy, NativeRoutingSyncCommand, NativeRoutingSyncStatus } from "../../packages/core/src/native-routing-contract.ts";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
@@ -157,6 +158,90 @@ export async function nativeRoutingSyncJourney(page: Page, testInfo: TestInfo, l
   await page.getByRole("tab", { name: t("bot.tabs.assignments"), exact: true }).click();
   await expect(panel).toBeVisible();
   await expect(panel.getByRole("button", { name: t("nativeRouting.defaults.edit"), exact: true })).toHaveCount(0);
+}
+
+async function expectFocusOn(page: Page, target: Locator) {
+  await expect(target).toBeFocused();
+  await expect(target).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body && document.activeElement !== document.documentElement)).toBe(true);
+}
+
+// Issue 1531: opening, cancelling and saving the queue defaults editor by keyboard never leaves focus on the page body.
+// Every role runs it: a role that cannot write sees no editor, so the journey adds no browser skip site.
+export async function nativeRoutingEditorFocusJourney(page: Page, locale: "en" | "ar", role: string, expectFailure: (page: Page, path: string, status: number) => void) {
+  const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicAutomationMessages : englishAutomationMessages;
+  const t = (key: string) => messages[key]!;
+  const canWrite = ["tenant_owner", "tenant_admin"].includes(role);
+  const writes: NativeRoutingSyncCommand[] = [];
+  let failNextRead = false;
+  let status: NativeRoutingSyncStatus = {
+    state: "SYNCED", desiredRevision: 1, appliedRevision: 1, desiredSha256: "a".repeat(64), observedSha256: "a".repeat(64),
+    lastCheckedAt: "2026-10-16T10:00:00Z", errorCode: null, safeRetry: false, departmentDefaults: [],
+  };
+  await page.route("**/api/zammad/routing-catalogs", route => route.fulfill({ json: {
+    instanceId: "10000000-0000-4000-8000-000000000001", fetchedAt: "2026-10-16T10:00:00Z", expiresAt: "2026-10-16T10:01:00Z",
+    groups: [{ id: "5", name: "QA Finance", active: true, serviceIdentityCanCreate: true }],
+    owners: [{ id: "7", name: "QA Finance Agent", active: true, groupIds: ["5"] }], slas: [], calendars: [],
+  } }));
+  await page.route("**/api/zammad/routing-sync", async route => {
+    if (route.request().method() === "POST") {
+      expect(canWrite).toBe(true);
+      const body = route.request().postDataJSON() as NativeRoutingSyncCommand;
+      expect(body.expectedRevision).toBe(status.desiredRevision);
+      writes.push(body);
+      if (body.action === "SAVE_DEFAULTS") status = { ...status, departmentDefaults: structuredClone(body.departmentDefaults), desiredRevision: status.desiredRevision + 1, appliedRevision: status.desiredRevision + 1 };
+    } else if (failNextRead) {
+      failNextRead = false;
+      expectFailure(page, "/api/zammad/routing-sync", 503);
+      await route.fulfill({ status: 503, json: { error: "PRIVATE_TEST_SENTINEL" } });
+      return;
+    }
+    await route.fulfill({ json: status });
+  });
+  // Hold the clock once the panel has loaded, so no polling refresh runs during the journey.
+  await page.clock.install();
+  await page.goto("/app?view=routing");
+  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("dir", locale === "ar" ? "rtl" : "ltr");
+  const panel = page.getByRole("region", { name: t("nativeRouting.title"), exact: true });
+  await expect(panel.getByText(t("nativeRouting.state.SYNCED"), { exact: true })).toBeVisible();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+  const edit = panel.getByRole("button", { name: t("nativeRouting.defaults.edit"), exact: true });
+  const panelHeading = panel.getByRole("heading", { level: 2, name: t("nativeRouting.title"), exact: true });
+  const editorHeading = panel.getByRole("heading", { level: 3, name: t("nativeRouting.defaults.title"), exact: true });
+  const save = panel.getByRole("button", { name: t("nativeRouting.defaults.save"), exact: true });
+  if (!canWrite) {
+    await expect(edit).toHaveCount(0);
+    await expect(editorHeading).toHaveCount(0);
+    expect(writes).toEqual([]);
+    return;
+  }
+
+  await pressWhenReady(edit, "Enter");
+  await expectFocusOn(page, editorHeading);
+  await pressWhenReady(panel.getByRole("button", { name: t("automation.common.cancel"), exact: true }), "Enter");
+  await expectFocusOn(page, edit);
+
+  await pressWhenReady(edit, "Enter", { alreadyFocused: true });
+  await expectFocusOn(page, editorHeading);
+  await panel.getByRole("button", { name: t("nativeRouting.defaults.add"), exact: true }).click();
+  await panel.getByRole("combobox", { name: t("nativeRouting.defaults.queue"), exact: true }).selectOption("5");
+  await panel.getByRole("combobox", { name: t("nativeRouting.defaults.owner"), exact: true }).selectOption("7");
+  await pressWhenReady(save, "Enter");
+  await expect(panel.getByText("QA Finance Agent", { exact: true })).toBeVisible();
+  await expectFocusOn(page, edit);
+
+  // A save whose readback fails leaves no edit button, so focus goes to the panel heading.
+  await pressWhenReady(edit, "Enter", { alreadyFocused: true });
+  await expectFocusOn(page, editorHeading);
+  failNextRead = true;
+  await pressWhenReady(save, "Enter");
+  await expect(panel.locator('[role="status"] b')).toHaveText(t("nativeRouting.unavailable"));
+  await expect(edit).toHaveCount(0);
+  await expect(panel.getByText("PRIVATE_TEST_SENTINEL")).toHaveCount(0);
+  await expectFocusOn(page, panelHeading);
+  expect(failNextRead).toBe(false);
+  expect(writes.map(write => write.action)).toEqual(["SAVE_DEFAULTS", "SAVE_DEFAULTS"]);
 }
 
 export async function fixedHandoffOwnerJourney(page: Page, testInfo: TestInfo, locale: "en" | "ar") {

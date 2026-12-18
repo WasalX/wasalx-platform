@@ -14,7 +14,7 @@ import { consumeExpectedReconnectDenial, metaReconnectJourney } from "./meta-rec
 import { metaDeletionStatusJourney, registerUnavailableDeletionReceipt } from "./meta-deletion.fixture";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { handoffRetryJourney } from "./handoff-retry.fixture";
-import { fixedHandoffOwnerJourney, nativeRoutingSyncJourney } from "./native-routing-sync.fixture";
+import { fixedHandoffOwnerJourney, nativeRoutingEditorFocusJourney, nativeRoutingSyncJourney } from "./native-routing-sync.fixture";
 import { accountObservationJourney, consumeExpectedObservationFailure, workspaceAccessJourney, supportScopeJourney } from "./workspace-access.fixture";
 import { consumeExpectedDirectSetupDenial, metaDirectConsentJourney } from "./meta-direct-consent.fixture";
 import { consumeExpectedSignupDenial, metaSignupJourney } from "./meta-signup.fixture";
@@ -65,6 +65,10 @@ test("retryable human handoff has a fenced operator retry without resume or clos
 
 test("native routing sync keeps explicit queue policies separate from native readback", async ({ page }, testInfo) => {
   await nativeRoutingSyncJourney(page, testInfo, "en", role);
+});
+test("queue defaults editor keeps keyboard focus when it opens, cancels and saves", async ({ page }) => {
+  await nativeRoutingEditorFocusJourney(page, "en", role, (target, path) =>
+    expectNetworkFailure(target, new RegExp(`${escapeRegExp(path)}$`, "u")));
 });
 test("fixed handoff agent selection preserves explicit and omitted immutable draft behavior", async ({ page }, testInfo) => {
   test.skip(role !== "tenant_owner");
