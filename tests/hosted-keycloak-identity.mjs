@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "@playwright/test";
 import { createSmtpBoundary } from "../scripts/contracts/smtp-simulation-server.mjs";
+import { identityCaptureTitle } from "./e2e/identity-captures.mjs";
 import { cleanupKeycloakIdentity } from "./support/hosted-keycloak-cleanup.mjs";
 import { pollFor } from "./support/poll-for.mjs";
 
@@ -48,8 +49,8 @@ const callback = createServer((request, response) => {
 const docker = async (...args) => (await execute("docker", args)).stdout.trim();
 
 const originalCaseTitles = new Set([
-  "native en sign-in supports themes, autofill, recovery and MFA",
-  "native ar sign-in supports themes, autofill, recovery and MFA",
+  identityCaptureTitle("en"),
+  identityCaptureTitle("ar"),
   "native sign-in remains usable without appearance JavaScript",
   "native password recovery delivers one reset link and signs in with the new password",
 ]);
@@ -173,8 +174,7 @@ try {
     auth: "false", starttls: "false", ssl: "false" };
   realm.clients = [{ ...client, redirectUris: [callbackUrl.href], webOrigins: [callbackOrigin],
     attributes: { "pkce.code.challenge.method": client.attributes["pkce.code.challenge.method"] } }];
-  const totpCases = [["en", "en"], ["ar", "ar"], ...rejectedOtpCases];
-  const actors = Object.fromEntries(totpCases.map(([fixture, locale]) => [fixture, {
+  const actors = Object.fromEntries([...rejectedOtpCases].map(([fixture, locale]) => [fixture, {
     locale,
     username: "signin-" + fixture,
     password: "Qa9!" + randomBytes(24).toString("hex"),
@@ -183,7 +183,7 @@ try {
   for (const [fixture, locale] of recoveryCases) {
     actors[fixture] = { locale, username: "signin-" + fixture, password: "Qa9!" + randomBytes(24).toString("hex") };
   }
-  for (const [fixture, locale] of otpCases) {
+  for (const [fixture, locale] of [["en", "en"], ["ar", "ar"], ...otpCases]) {
     actors[fixture] = { locale, username: "signin-" + fixture, password: "Qa9!" + randomBytes(24).toString("hex"),
       secret: randomBytes(32).toString("hex"), counter: 23 };
   }

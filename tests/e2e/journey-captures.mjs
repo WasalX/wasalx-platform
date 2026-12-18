@@ -3,9 +3,9 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserReportPath, browserShard } from "../../scripts/release/browser-shards.mjs";
 
-const themes = ["light", "dark"];
-const locales = ["en", "ar"];
-const standardViewports = { desktop: "desktop", "mobile-390": "mobile-390" };
+import { capturePath, locales, standardViewports, themes } from "./capture-path.mjs";
+import { identityCaptures } from "./identity-captures.mjs";
+
 const standardCapture = { themes, viewports: standardViewports };
 export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
@@ -106,25 +106,16 @@ const adminCaptures = {
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
 };
-const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
+const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures, ...identityCaptures };
 const captureSets = {
   "tenant-owner": applicationCaptures,
   "tenant-admin": adminCaptures,
   platform: platformCaptures,
+  "keycloak-identity": identityCaptures,
 };
 
 export function journeyCapturePath(capture, viewport, theme, locale) {
-  const entry = Object.hasOwn(captures, capture) ? captures[capture] : undefined;
-  if (
-    !entry?.themes.includes(theme) ||
-    !Object.values(entry.viewports).includes(viewport) ||
-    !locales.includes(locale)
-  ) {
-    throw new Error(
-      `Unknown journey capture: ${capture} / ${viewport} / ${theme} / ${locale}`,
-    );
-  }
-  return `output/playwright/journey-captures/${capture}-${viewport}-${theme}-${locale}.png`;
+  return capturePath(captures, capture, viewport, theme, locale);
 }
 
 export function journeyCaptureProducers(locale, shard) {
@@ -134,14 +125,17 @@ export function journeyCaptureProducers(locale, shard) {
       entry.themes.map((theme) => ({
         path: journeyCapturePath(capture, viewport, theme, locale),
         file: entry.file ?? applicationSpec,
-        project,
-        title: entry.title(theme),
+        project: entry.project ?? project,
+        title: entry.title(theme, locale),
       })),
     ),
   );
 }
 
 export function journeyCapturePaths(locale, shard, cases = []) {
+  if (shard === "keycloak-identity") {
+    return journeyCaptureProducers(locale, shard).map(({ path }) => path);
+  }
   if (shard === "tenant-admin") {
     return cases.flatMap(({ title, project }) =>
       Object.entries(adminCaptures).flatMap(([capture, entry]) =>
@@ -193,7 +187,9 @@ if (
   const [, , locale, part] = process.argv;
   let paths;
   const partition = /^(tenant-admin|tenant-owner)-([1-3])$/u.exec(part ?? "");
-  if (partition) {
+  if (locale === "all" && part === "keycloak-identity") {
+    paths = locales.flatMap((language) => journeyCapturePaths(language, part));
+  } else if (partition) {
     const [, kind, index] = partition;
     const shard = browserShard(index + "/3");
     const role = kind.replace("-", "_");

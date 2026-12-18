@@ -22,6 +22,7 @@ import { browserReportPath } from "../scripts/release/browser-shards.mjs";
 import {
   adminCaptureTitle,
   journeyCapturePaths,
+  journeyCaptureProducers,
 } from "./e2e/journey-captures.mjs";
 import {
   operatorAssertionMessage,
@@ -643,9 +644,20 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
   const uploads = job.steps.filter((step) =>
     step.uses?.startsWith("actions/upload-artifact@"),
   );
-  assert.equal(uploads.length, 2);
-  requireNativeUpload(uploads[0]);
-  requireWalltimeUpload(uploads[1]);
+  assert.equal(uploads.length, 3);
+  const verify = job.steps.find((step) => step.id === "journey-captures");
+  assert(job.steps.indexOf(run) < job.steps.indexOf(verify));
+  assert(job.steps.indexOf(verify) < job.steps.indexOf(uploads[0]));
+  assert.equal(uploads[0].if, "success()");
+  assert.deepEqual(uploads[0].with, {
+    name: "application-journey-captures-keycloak-identity.zip",
+    path: "${{ steps.journey-captures.outputs.archive }}",
+    archive: false,
+    "if-no-files-found": "error",
+    "retention-days": 7,
+  });
+  requireNativeUpload(uploads[1]);
+  requireWalltimeUpload(uploads[2]);
   const gate = jobs["ci-gate"];
   assert(gate.needs.includes("keycloak-identity"));
 });
@@ -1196,7 +1208,7 @@ with ZipFile(output) as archive:
   );
 });
 
-test("Successful owner, administrator and platform fixture shards retain every named journey PNG", async (t) => {
+test("Successful owner, administrator, platform and identity fixtures retain every named journey PNG", async (t) => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const steps = jobs["application-e2e"].steps;
   const journeys = steps.find(
@@ -1264,6 +1276,61 @@ with ZipFile(sys.argv[1]) as archive:
     await rm(archive);
     await rm(env.GITHUB_OUTPUT);
   }
+
+  const identityVerify = jobs["keycloak-identity"].steps.find(
+    (step) => step.id === "journey-captures",
+  );
+  const identityPaths = ["en", "ar"].flatMap((locale) => {
+    const expected = ["signin", "recovery", "error", "otp"].flatMap((state) =>
+      ["desktop", "mobile-390"].flatMap((viewport) =>
+        ["light", "dark"].map(
+          (theme) =>
+            `output/playwright/journey-captures/identity-${state}-${viewport}-${theme}-${locale}.png`,
+        ),
+      ),
+    );
+    const paths = journeyCapturePaths(locale, "keycloak-identity");
+    assert.deepEqual(paths.toSorted(), expected.toSorted());
+    const producers = journeyCaptureProducers(locale, "keycloak-identity");
+    assert.deepEqual(
+      producers.map(({ path }) => path),
+      paths,
+    );
+    const existing = ["tenant-owner", "tenant-admin", "platform"].flatMap(
+      (shard) => journeyCaptureProducers(locale, shard).map(({ path }) => path),
+    );
+    assert.equal(
+      new Set([...existing, ...paths]).size,
+      existing.length + paths.length,
+    );
+    return paths;
+  });
+  assert.equal(new Set(identityPaths).size, 32);
+  for (const path of identityPaths) {
+    await mkdir(join(directory, posix.dirname(path)), { recursive: true });
+    await writeFile(join(directory, path), "synthetic capture");
+  }
+  const identityEnv = {
+    ...captureEnv(
+      "all",
+      "keycloak-identity",
+      join(directory, "identity-output"),
+    ),
+    ...identityVerify.env,
+  };
+  const complete = runWorkflowScript(
+    identityVerify.run,
+    identityEnv,
+    directory,
+  );
+  assert.equal(complete.status, 0, complete.stderr);
+  await verifyArchive(identityEnv, identityPaths);
+  const missing = identityPaths.at(-1);
+  await rm(join(directory, missing));
+  const partial = runWorkflowScript(identityVerify.run, identityEnv, directory);
+  assert.equal(partial.status, 1, partial.stderr);
+  assert(partial.stderr.includes(missing), partial.stderr);
+  await assert.rejects(readFile(identityEnv.GITHUB_OUTPUT), { code: "ENOENT" });
 
   const zammadPaths = ["panel-light.png", "panel-dark.png"];
   for (const path of zammadPaths)

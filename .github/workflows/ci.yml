@@ -1165,6 +1165,23 @@ jobs:
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
+      - name: Verify and stage synthetic Keycloak identity screenshots
+        id: journey-captures
+        env:
+          CAPTURE_NAME: application-journey-captures-keycloak-identity
+        run: |
+          manifest="$RUNNER_TEMP/identity-captures.txt"
+          node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" all keycloak-identity > "$manifest"
+          python3 -I -B "$GITHUB_WORKSPACE/scripts/ci-browser-evidence.py" stage "$manifest" --require
+      - name: Upload verified synthetic Keycloak identity screenshots
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-journey-captures-keycloak-identity.zip
+          path: ${{ steps.journey-captures.outputs.archive }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
       - name: Seal native test evidence
         id: native
         env:

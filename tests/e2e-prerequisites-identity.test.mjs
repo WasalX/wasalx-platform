@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { listedBrowserCases } from "../scripts/release/browser-shards.mjs";
+import { assertCaptureProducers } from "./helpers/tenant-lanes.mjs";
 import { boundedCommand } from "./support/bounded-command.mjs";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
@@ -89,7 +91,15 @@ test("identity fixture setup fails during execution while Playwright can list ca
     async () => {
       const discovery = await runPlaywright(cwd, ["--list"], identityEnv);
       assert.equal(discovery.code, 0, discovery.output);
-      const { errors, suites } = JSON.parse(discovery.stdout);
+      const report = JSON.parse(discovery.stdout);
+      const { errors, suites } = report;
+      const cases = listedBrowserCases(report, {
+        locale: "all",
+        role: "identity",
+      });
+      for (const locale of ["en", "ar"]) {
+        assertCaptureProducers(locale, "keycloak-identity", cases);
+      }
       assert.deepEqual(errors, []);
       assert(
         suites.some(
