@@ -6,10 +6,18 @@ import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn, spawnSync } from "node:child_process";
+import { parse } from "yaml";
 
 import { ciExecutionContext, validateManagedIdentity } from "./ci-execution-context.mjs";
 
-export const PLAYWRIGHT_IMAGE = "mcr.microsoft.com/playwright@sha256:c091b21d9fae78c76e85cd4356431e9b018402f172a214fc7d7a5e9a7e29d8ac";
+export function playwrightFixtureImage() {
+  const contents = readFileSync(new URL("../../compose.full.yaml", import.meta.url), "utf8");
+  const row = parse(contents, { logLevel: "silent" })["x-ci-fixture-mirrors"]?.["playwright-runtime"];
+  assert(row, "Missing playwright-runtime CI fixture");
+  assert.match(row.source, /^mcr\.microsoft\.com\/playwright@sha256:[a-f0-9]{64}$/u, "Invalid Playwright source image pin");
+  assert.match(row.mirror, /^ghcr\.io\/wasalx\/[a-z0-9._-]+$/u, "Invalid Playwright mirror repository");
+  return { source: row.source, mirror: `${row.mirror}@${row.source.split("@")[1]}` };
+}
 export const ALLOWED_GATES = new Set(["visual", "browser,browser-en", "multitenant"]);
 const SHA = /^[a-f0-9]{40}$/u;
 const PNPM_VERSION = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).packageManager.split(/[+@]/u)[1];
@@ -95,7 +103,7 @@ export function applicationCpuLimit(env, now = new Date()) {
   return Number(trial);
 }
 
-export function dockerArguments({ argv, env, workspace, nodeRoot, pnpmRoot, name, dockerSocket, dockerCli, daemonNcpu, now = new Date() }) {
+export function dockerArguments({ argv, env, workspace, nodeRoot, pnpmRoot, name, dockerSocket, dockerCli, daemonNcpu, image = playwrightFixtureImage().source, now = new Date() }) {
   assert(Number.isSafeInteger(daemonNcpu) && daemonNcpu > 0, "Docker NCPU must be a positive integer");
   const application = argv[4] === "browser,browser-en";
   const requestedCpus = application ? applicationCpuLimit(env, now) : 4;
@@ -126,7 +134,7 @@ export function dockerArguments({ argv, env, workspace, nodeRoot, pnpmRoot, name
       "-e", `WASALX_CI_FIXTURE_NETWORK=${name}`,
     ] : []),
     ...passed,
-    "--workdir", workspace, "--entrypoint", process.execPath, PLAYWRIGHT_IMAGE,
+    "--workdir", workspace, "--entrypoint", process.execPath, image,
     join(workspace, "scripts", "release", "ci-browser-runtime.mjs"), "--inside", ...argv,
   ];
 }
@@ -219,13 +227,13 @@ function rootlessDocker() {
   return { dockerRootDir: rootlessDataRoot(info), daemonNcpu: info.NCPU, info };
 }
 
-function inspectImage() {
-  const result = spawnSync("docker", ["image", "inspect", PLAYWRIGHT_IMAGE], { encoding: "utf8" });
+function inspectImage(reference) {
+  const result = spawnSync("docker", ["image", "inspect", reference], { encoding: "utf8" });
   if (result.error) throw result.error;
   if (result.status !== 0) return null;
   const image = JSON.parse(result.stdout)[0];
   assert(image && image.Os === "linux" && image.Architecture === "amd64", "unexpected Playwright image platform");
-  assert(image.RepoDigests?.includes(PLAYWRIGHT_IMAGE), "Playwright image digest is not locally admitted");
+  assert(image.RepoDigests?.includes(reference), "Playwright image digest is not locally admitted");
   return image;
 }
 
@@ -257,7 +265,7 @@ function prepare(env) {
   const { dockerRootDir } = baseAdmission(env);
   const disk = statfsSync(dockerRootDir);
   assert(disk.bavail * disk.bsize >= MINIMUM_FREE_BYTES, "insufficient free disk for isolated browser gates");
-  assert(inspectImage(), "preload the pinned Playwright image before isolated browser gates");
+  assert(inspectImage(playwrightFixtureImage().source), "preload the pinned Playwright image before isolated browser gates");
   return 0;
 }
 
@@ -270,7 +278,7 @@ function removeOwnedFixtures(name, remaining) {
   checked("docker", ["rm", "--force", ...owned], options());
 }
 
-function settleOwnedContainer(id, name, budget) {
+export function settleOwnedContainer(id, name, budget, image, cleanupFixtures) {
   const deadline = performance.now() + budget;
   const remaining = () => {
     const milliseconds = Math.ceil(deadline - performance.now());
@@ -287,53 +295,54 @@ function settleOwnedContainer(id, name, budget) {
     return (result.stdout ?? "").trim();
   };
   const inspect = () => {
-    const output = docker(["inspect", "--type", "container", "--format", "[{{json .Id}},{{json .Name}},{{json .Config.Image}},{{json .State.Running}}]", id]);
+    const output = docker(["inspect", "--type", "container", "--format", "[{{json .Id}},{{json .Name}},{{json .Config.Image}}]", id]);
     if (output === null) return null;
     const state = JSON.parse(output);
-    assert.deepEqual(state.slice(0, 3), [id, `/${name}`, PLAYWRIGHT_IMAGE], "owned browser container identity changed");
-    assert.equal(typeof state[3], "boolean", "invalid owned browser running state");
-    return state[3];
+    assert.deepEqual(state, [id, `/${name}`, image], "owned browser container identity changed");
+    return state;
   };
-  // Stop the exact outer container before fixtures, within Actions' signal grace.
-  let running = inspect();
-  if (running === true) {
-    docker(["stop", "--time", "1", id]);
-    running = inspect();
-  }
-  assert.notEqual(running, true, "owned browser container is still running");
-  if (running === false) {
-    docker(["rm", id]);
+  // Force removal is serialized by Docker with start and covers either running state.
+  if (inspect() !== null) {
+    docker(["rm", "--force", id]);
     assert.equal(inspect(), null, "owned browser container removal is unverified");
   }
-  removeOwnedFixtures(name, remaining);
+  if (cleanupFixtures) removeOwnedFixtures(name, remaining);
 }
 
-export async function runOwnedContainer(args, name, daemonNcpu, requestedCpus = 4) {
+export function onBrowserCancellation(cancel) {
+  const interrupt = () => cancel("SIGINT", 6_000);
+  const terminate = () => cancel("SIGTERM", 2_000);
+  process.once("SIGINT", interrupt);
+  process.once("SIGTERM", terminate);
+  return () => {
+    process.removeListener("SIGINT", interrupt);
+    process.removeListener("SIGTERM", terminate);
+  };
+}
+
+export async function runOwnedContainer(args, name, image, daemonNcpu, requestedCpus = 4) {
   assert.equal(args[0], "run");
+  assert(args.includes(image), "The owned browser launch must use its admitted image reference");
   let child;
   let id;
   let cancelled;
   let cleaned = false;
   let cleanupError;
-  const cleanup = () => {
-    if (!id || cleaned) return;
-    cleaned = true;
-    try { settleOwnedContainer(id, name, cancelled === "SIGTERM" ? 2_000 : 6_000); }
+  const cleanup = (budget = 6_000) => {
+    if (!id || cleaned || cleanupError) return;
+    try { settleOwnedContainer(id, name, budget, image, true); }
     catch (error) {
       cleanupError = error;
       process.stderr.write(`Browser cleanup failed; settlement is unverified: ${error.message}\n`);
     }
+    cleaned = !cleanupError;
   };
-  const cancel = signal => {
+  const disposeSignals = onBrowserCancellation((signal, budget) => {
     cancelled ??= signal;
-    cleanup();
     // This is only our CLI; the daemon container has its own verified cleanup.
     if (child?.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-  };
-  const interrupt = () => cancel("SIGINT");
-  const terminate = () => cancel("SIGTERM");
-  process.once("SIGINT", interrupt);
-  process.once("SIGTERM", terminate);
+    cleanup(budget);
+  });
   let result;
   let failure;
   try {
@@ -379,8 +388,7 @@ export async function runOwnedContainer(args, name, daemonNcpu, requestedCpus = 
   } finally {
     if (cancelled && !id) process.stderr.write(`Browser creation cancelled before its full container ID was captured; settlement is unverified for ${name}. No container was started by this caller.\n`);
     cleanup();
-    process.removeListener("SIGINT", interrupt);
-    process.removeListener("SIGTERM", terminate);
+    disposeSignals();
   }
   if (cancelled) return cancelled === "SIGINT" ? 130 : 143;
   if (failure) throw failure;
@@ -391,11 +399,12 @@ export async function runOwnedContainer(args, name, daemonNcpu, requestedCpus = 
 
 async function preflight(env) {
   const { workspace, nodeRoot, pnpmRoot, daemonNcpu } = baseAdmission(env);
-  assert(inspectImage(), "Run --prepare before the isolated browser preflight");
+  const { source: image } = playwrightFixtureImage();
+  assert(inspectImage(image), "Run --prepare before the isolated browser preflight");
   const name = `${containerName(env)}-preflight`.slice(0, 120);
-  const args = dockerArguments({ argv: [], env, workspace, nodeRoot, pnpmRoot, name, daemonNcpu });
+  const args = dockerArguments({ argv: [], env, workspace, nodeRoot, pnpmRoot, name, daemonNcpu, image });
   args[args.length - 1] = "--inside-preflight";
-  return runOwnedContainer(args, name, daemonNcpu, 4);
+  return runOwnedContainer(args, name, image, daemonNcpu);
 }
 
 async function runOuter(argv, env) {
@@ -405,7 +414,8 @@ async function runOuter(argv, env) {
   const { workspace, nodeRoot, pnpmRoot, daemonNcpu } = baseAdmission(env);
   assert.equal(checked("git", ["rev-parse", "HEAD"]), candidateSha, "checkout HEAD differs from the requested candidate");
   if (env.WASALX_CANDIDATE_TREE) assert.equal(checked("git", ["rev-parse", "HEAD^{tree}"]), env.WASALX_CANDIDATE_TREE);
-  assert(inspectImage(), "Run --prepare before isolated browser gates");
+  const { source: image } = playwrightFixtureImage();
+  assert(inspectImage(image), "Run --prepare before isolated browser gates");
 
   const name = containerName(env);
   let dockerSocket;
@@ -416,9 +426,9 @@ async function runOuter(argv, env) {
     const endpoint = env.DOCKER_HOST ?? checked("docker", ["context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]);
     assert.equal(endpoint, `unix://${dockerSocket}`, "multitenant gate requires the dedicated current-user Docker socket");
   }
-  const args = dockerArguments({ argv, env, workspace, nodeRoot, pnpmRoot, name, dockerSocket, dockerCli: "/usr/bin/docker", daemonNcpu });
+  const args = dockerArguments({ argv, env, workspace, nodeRoot, pnpmRoot, name, dockerSocket, dockerCli: "/usr/bin/docker", daemonNcpu, image });
   const requestedCpus = argv[4] === "browser,browser-en" ? applicationCpuLimit(env) : 4;
-  return runOwnedContainer(args, name, daemonNcpu, requestedCpus);
+  return runOwnedContainer(args, name, image, daemonNcpu, requestedCpus);
 }
 
 export async function main(argv = process.argv.slice(2), env = process.env) {
