@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 
 import {
   useEffect,
@@ -718,12 +719,15 @@ function MetaSignupSession({
         type="button"
         className={recoveringCredential ? "button secondary" : "button primary"}
         disabled={
-          pending ||
-          !sdkReady ||
-          uncertain ||
-          target?.canPrepare === false ||
-          (selectedVariant && !echoesConsent)
+          !pending &&
+          (!sdkReady ||
+           uncertain ||
+           target?.canPrepare === false ||
+           (selectedVariant && !echoesConsent))
         }
+        aria-busy={pending || undefined}
+        aria-disabled={pending || undefined}
+        onClickCapture={guardBusyButton}
         onClick={prepare}
       >
         {t(
@@ -1089,10 +1093,10 @@ function MetaSignupSession({
           <button
             type="button"
             className={waitingForMeta ? "button secondary" : "button primary"}
-            aria-disabled={waitingForMeta || undefined}
-            disabled={
-              pending || !sdkReady || uncertain || target?.canContinue === false
-            }
+            disabled={!sdkReady || uncertain || target?.canContinue === false}
+            aria-busy={pending || waitingForMeta || undefined}
+            aria-disabled={pending || waitingForMeta || undefined}
+            onClickCapture={guardBusyButton}
             onClick={connect}
           >
             {t("tenant.metaSignup.connect")}
@@ -1102,9 +1106,10 @@ function MetaSignupSession({
           <button
             type="button"
             className="button primary"
-            disabled={
-              pending || uncertain || !pinValid || target?.canContinue === false
-            }
+            disabled={uncertain || !pinValid || target?.canContinue === false}
+            aria-busy={pending || undefined}
+            aria-disabled={pending || undefined}
+            onClickCapture={guardBusyButton}
             onClick={select}
           >
             {t(
@@ -1149,7 +1154,10 @@ function MetaSignupSession({
             className={
               canRecoverNumbers ? "button primary" : "button secondary"
             }
-            disabled={pending || uncertain}
+            disabled={uncertain}
+            aria-busy={pending || undefined}
+            aria-disabled={pending || undefined}
+            onClickCapture={guardBusyButton}
             aria-describedby={
               canRecoverNumbers ? recoveryGuidanceId : undefined
             }
@@ -1167,7 +1175,9 @@ function MetaSignupSession({
           <button
             type="button"
             className="button secondary"
-            disabled={pending}
+            aria-busy={pending || undefined}
+            aria-disabled={pending || undefined}
+            onClickCapture={guardBusyButton}
             onClick={cancel}
           >
             {t("tenant.metaSignup.cancel")}
@@ -1186,7 +1196,9 @@ function MetaSignupSession({
                 ? "button primary"
                 : "button secondary"
             }
-            disabled={pending}
+            aria-busy={pending || undefined}
+            aria-disabled={pending || undefined}
+            onClickCapture={guardBusyButton}
             aria-describedby={
               recoveringCredential && !canRecoverNumbers
                 ? recoveryGuidanceId

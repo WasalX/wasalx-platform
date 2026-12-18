@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 
 import {
   useCallback,
@@ -502,15 +503,18 @@ function LegacySession({
             type="button"
             className="button secondary"
             disabled={
-              writing ||
-              loading ||
-              authorizationBusy ||
-              !canWrite ||
-              authorityLost ||
-              !storageReady ||
-              (intent.action === "CANCEL" &&
-                (!canFinishCancel || error !== null))
+              !writing &&
+              (loading ||
+               authorizationBusy ||
+               !canWrite ||
+               authorityLost ||
+               !storageReady ||
+               (intent.action === "CANCEL" &&
+                 (!canFinishCancel || error !== null)))
             }
+            aria-busy={writing || undefined}
+            aria-disabled={writing || undefined}
+            onClickCapture={guardBusyButton}
             onClick={() => void run(intent, true)}
           >
             {t(
@@ -525,9 +529,10 @@ function LegacySession({
         <button
           type="button"
           className="button small secondary"
-          disabled={
-            loading || writing || authorizationBusy || Boolean(confirmation)
-          }
+          disabled={writing || authorizationBusy || Boolean(confirmation)}
+          aria-busy={loading || undefined}
+          aria-disabled={loading || undefined}
+          onClickCapture={guardBusyButton}
           onClick={() => void refresh()}
         >
           {t(
@@ -539,7 +544,10 @@ function LegacySession({
         <button
           type="button"
           className="button primary"
-          disabled={blocked}
+          disabled={!writing && blocked}
+          aria-busy={writing || undefined}
+          aria-disabled={writing || undefined}
+          onClickCapture={guardBusyButton}
           onClick={create}
         >
           {t("tenant.metaLegacy.prepare")}
@@ -647,7 +655,10 @@ function LegacySession({
             <button
               type="button"
               className="button secondary"
-              disabled={blocked || !view.actions.observe}
+              disabled={!writing && (blocked || !view.actions.observe)}
+              aria-busy={writing || undefined}
+              aria-disabled={writing || undefined}
+              onClickCapture={guardBusyButton}
               onClick={() => action("OBSERVE")}
             >
               {t("tenant.metaLegacy.observe")}
@@ -663,7 +674,10 @@ function LegacySession({
             <button
               type="button"
               className="button secondary"
-              disabled={blocked || !view.actions.reconcile}
+              disabled={!writing && (blocked || !view.actions.reconcile)}
+              aria-busy={writing || undefined}
+              aria-disabled={writing || undefined}
+              onClickCapture={guardBusyButton}
               onClick={() => action("RECONCILE")}
             >
               {t("tenant.metaLegacy.reconcile")}
@@ -672,10 +686,14 @@ function LegacySession({
               type="button"
               className="button secondary"
               disabled={
-                blocked ||
-                !view.actions.cancel ||
-                view.originalRegistration !== null
+                !writing &&
+                (blocked ||
+                 !view.actions.cancel ||
+                 view.originalRegistration !== null)
               }
+              aria-busy={writing || undefined}
+              aria-disabled={writing || undefined}
+              onClickCapture={guardBusyButton}
               onClick={() => action("CANCEL")}
             >
               {t("tenant.metaLegacy.cancel")}
@@ -713,12 +731,15 @@ function LegacySession({
                   type="button"
                   className="button primary"
                   disabled={
-                    !canRegister ||
-                    writing ||
-                    confirmation.action !== "REGISTER" ||
-                    confirmation.body.expectedRevision !== view.revision ||
-                    confirmation.body.expectedReviewSha256 !== view.reviewSha256
+                    !writing &&
+                    (!canRegister ||
+                     confirmation.action !== "REGISTER" ||
+                     confirmation.body.expectedRevision !== view.revision ||
+                     confirmation.body.expectedReviewSha256 !== view.reviewSha256)
                   }
+                  aria-busy={writing || undefined}
+                  aria-disabled={writing || undefined}
+                  onClickCapture={guardBusyButton}
                   onClick={() => void run(confirmation)}
                 >
                   {t("tenant.metaLegacy.confirmRegister")}

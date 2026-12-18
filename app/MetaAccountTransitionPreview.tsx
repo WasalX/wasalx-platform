@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 import {
   useCallback,
   useEffect,
@@ -780,11 +781,15 @@ function Preview({
                         type="button"
                         className="button secondary"
                         disabled={
-                          disabled ||
-                          renewalOpen ||
-                          storageBlocked ||
-                          Boolean(error)
+                          !sending &&
+                          (disabled ||
+                           renewalOpen ||
+                           storageBlocked ||
+                           Boolean(error))
                         }
+                        aria-busy={sending || undefined}
+                        aria-disabled={sending || undefined}
+                        onClickCapture={guardBusyButton}
                         onClick={() => void resolvePending()}
                       >
                         {label("execution.resolve")}
@@ -801,13 +806,17 @@ function Preview({
                       type="button"
                       className="button secondary"
                       disabled={
-                        mutationDisabled ||
-                        pending ||
-                        !execution.previewSha256 ||
-                        !execution.actions[action] ||
-                        (action === "initiate" &&
-                          (providerActionExpired || !managedTermsAccepted))
+                        !sending &&
+                        (mutationDisabled ||
+                         pending ||
+                         !execution.previewSha256 ||
+                         !execution.actions[action] ||
+                         (action === "initiate" &&
+                           (providerActionExpired || !managedTermsAccepted)))
                       }
+                      aria-busy={sending || undefined}
+                      aria-disabled={sending || undefined}
+                      onClickCapture={guardBusyButton}
                       onClick={() => void execute(action)}
                     >
                       {label(`execution.action.${action}`)}
@@ -818,7 +827,10 @@ function Preview({
               <button
                 type="button"
                 className="button small secondary"
-                disabled={disabled}
+                disabled={sending}
+                aria-busy={loading || undefined}
+                aria-disabled={loading || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() => void load(view.id)}
               >
                 {label("checkStatus")}
@@ -830,7 +842,10 @@ function Preview({
               <button
                 type="button"
                 className="button secondary"
-                disabled={mutationDisabled || !view.canRefresh}
+                disabled={!sending && (mutationDisabled || !view.canRefresh)}
+                aria-busy={sending || undefined}
+                aria-disabled={sending || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() => void mutate("refresh")}
               >
                 {label("refresh")}
@@ -838,7 +853,10 @@ function Preview({
               <button
                 type="button"
                 className="button secondary"
-                disabled={mutationDisabled || !canCancel}
+                disabled={!sending && (mutationDisabled || !canCancel)}
+                aria-busy={sending || undefined}
+                aria-disabled={sending || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() => void mutate("cancel")}
               >
                 {label("cancel")}
@@ -890,7 +908,10 @@ function Preview({
           <button
             type="submit"
             className="button secondary"
-            disabled={mutationDisabled || !isMetaTransitionCurrency(currency)}
+            disabled={!sending && (mutationDisabled || !isMetaTransitionCurrency(currency))}
+            aria-busy={sending || undefined}
+            aria-disabled={sending || undefined}
+            onClickCapture={guardBusyButton}
           >
             {label("prepare")}
           </button>
@@ -905,7 +926,10 @@ function Preview({
           <button
             type="button"
             className="button small secondary"
-            disabled={disabled}
+            disabled={sending}
+            aria-busy={loading || undefined}
+            aria-disabled={loading || undefined}
+            onClickCapture={guardBusyButton}
             onClick={() => void load(currentPlan.current ?? undefined)}
           >
             {label("checkStatus")}
@@ -932,7 +956,10 @@ function Preview({
           <button
             type="button"
             className="button small secondary"
-            disabled={disabled}
+            disabled={sending}
+            aria-busy={loading || undefined}
+            aria-disabled={loading || undefined}
+            onClickCapture={guardBusyButton}
             onClick={() => void load(currentPlan.current ?? undefined)}
           >
             {label("checkStatus")}

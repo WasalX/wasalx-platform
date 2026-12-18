@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
@@ -440,7 +441,10 @@ function NumberRelease({
               <button
                 type="button"
                 className="button connection-detail-danger-button"
-                disabled={!canRelease}
+                disabled={!pending && !canRelease}
+                aria-busy={pending || undefined}
+                aria-disabled={pending || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() => void release()}
               >
                 {t(

@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
@@ -277,7 +278,10 @@ function ConnectionRouting({
             <button
               className="button secondary"
               type="button"
-              disabled={loading || saving || uncertain}
+              disabled={loading || uncertain}
+              aria-busy={saving || undefined}
+              aria-disabled={saving || undefined}
+              onClickCapture={guardBusyButton}
               onClick={() => void declare()}
             >
               {t("tenant.metaRouting.declare")}
@@ -289,7 +293,10 @@ function ConnectionRouting({
         <button
           className="button secondary"
           type="button"
-          disabled={loading || saving}
+          disabled={saving}
+          aria-busy={loading || undefined}
+          aria-disabled={loading || undefined}
+          onClickCapture={guardBusyButton}
           onClick={() => {
             setLoading(true);
             void read();
@@ -648,7 +655,10 @@ function ThreadSession({
                   <button
                     className="button"
                     type="button"
-                    disabled={!actionAvailable}
+                    disabled={!saving && !actionAvailable}
+                    aria-busy={saving || undefined}
+                    aria-disabled={saving || undefined}
+                    onClickCapture={guardBusyButton}
                     onClick={() => void execute()}
                   >
                     {t("tenant.metaRouting.confirmAction")}
@@ -662,7 +672,10 @@ function ThreadSession({
           <button
             className="button secondary"
             type="button"
-            disabled={loading || saving}
+            disabled={saving}
+            aria-busy={loading || undefined}
+            aria-disabled={loading || undefined}
+            onClickCapture={guardBusyButton}
             onClick={() => {
               setLoading(true);
               void read();

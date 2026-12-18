@@ -1,4 +1,11 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { ButtonHTMLAttributes, MouseEvent, ReactNode } from "react";
+
+export function guardBusyButton(event: MouseEvent<HTMLButtonElement>) {
+  if (event.currentTarget.getAttribute("aria-disabled") !== "true") return;
+  // Keyboard activation and implicit form submission also dispatch a click.
+  event.preventDefault();
+  event.stopPropagation();
+}
 
 export type ButtonVariant = "secondary" | "primary" | "danger";
 
@@ -21,9 +28,11 @@ export function Button({
     <button
       {...props}
       aria-busy={loading || undefined}
+      aria-disabled={loading || props["aria-disabled"]}
+      disabled={disabled && !loading}
+      onClickCapture={loading ? guardBusyButton : props.onClickCapture}
       className={`wx-button${variantClass}${className ? ` ${className}` : ""}`}
       data-loading={loading || undefined}
-      disabled={disabled || loading}
       type={type}
     >
       {loading ? <span aria-hidden="true" className="wx-spinner" /> : null}

@@ -393,4 +393,155 @@ export function registerConnectionNotFoundJourneys(
       }),
     ).toBeVisible();
   });
+
+  async function expectSingleAction(page: Page, action: "start" | "disconnect") {
+    const { dialog } = await openLoadedConnection(page);
+    const start = dialog.getByRole("button", {
+      name: t("tenant.connection.lifecycle.action.start"),
+      exact: true,
+    });
+    const confirm = dialog.getByRole("button", {
+      name: t("tenant.connection.disconnect.confirm"),
+      exact: true,
+    });
+    if (action === "disconnect") {
+      await pressWhenReady(
+        dialog.getByRole("button", {
+          name: t("tenant.connection.disconnect.open"),
+          exact: true,
+        }),
+        "Enter",
+      );
+      await expect(confirm).toBeDisabled();
+      await dialog.locator(".connection-detail-disconnect input").fill(
+        t("tenant.connection.disconnect.phrase"),
+      );
+    }
+    const trigger = action === "start" ? start : confirm;
+    const actionName = t(`tenant.connection.lifecycle.action.${action}`);
+    let requests = 0;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // The accepted command's readback locks the lifecycle controls. Waiting
+    // for that readback catches a second focus loss after the POST settles.
+    await page.route(`**/api/connections/${returnsConnectionId}`, async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      await route.fulfill({
+        response,
+        json: {
+          ...(await response.json()),
+          latest_operation_type: action.toUpperCase(),
+          latest_operation_state: "QUEUED",
+        },
+      });
+    });
+    await page.route(
+      `**/api/connections/${returnsConnectionId}/${action}`,
+      async (route) => {
+        expect(route.request().method()).toBe("POST");
+        requests++;
+        await held;
+        await route.fulfill({
+          status: 202,
+          json: { operation: { type: action.toUpperCase(), state: "QUEUED" } },
+        });
+      },
+    );
+
+    try {
+      await pressWhenReady(trigger, "Enter");
+      await expect.poll(() => requests).toBe(1);
+      await expectFocusOn(page, trigger);
+      await expect(trigger).toHaveAttribute("aria-busy", "true");
+      await expect(trigger).toHaveAttribute("aria-disabled", "true");
+      // Repeat on the already focused, deliberately unavailable control.
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Space");
+      await trigger.dispatchEvent("click");
+      await expectFocusOn(page, trigger);
+    } finally {
+      release();
+    }
+    const result = dialog.getByRole("status").filter({
+      hasText: t("tenant.connection.lifecycle.accepted", { action: actionName }),
+    });
+    await expectFocusOn(page, result);
+    await expect(
+      dialog.getByText(
+        t("tenant.connection.lifecycle.pending", {
+          action: actionName,
+          state: t("tenant.connection.lifecycle.state.queued"),
+        }),
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(start).toHaveJSProperty("disabled", true);
+    if (action === "disconnect") await expect(confirm).toHaveCount(0);
+    await expectFocusOn(page, result);
+    expect(requests).toBe(1);
+  }
+
+  test("Start keeps keyboard focus while busy and submits once before handing focus to the result", async ({
+    page,
+  }) => {
+    await expectSingleAction(page, "start");
+  });
+
+  test("Disconnect submits once and hands focus to its result when confirmation disappears", async ({
+    page,
+  }) => {
+    await expectSingleAction(page, "disconnect");
+  });
+
+  test("a failed Start keeps its place and a retry respects focus moved during the request", async ({
+    page,
+  }) => {
+    const { dialog } = await openLoadedConnection(page);
+    const path = `/api/connections/${returnsConnectionId}/start`;
+    const keys: string[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(`**${path}`, async (route) => {
+      keys.push(route.request().headers()["idempotency-key"]!);
+      if (keys.length === 1) {
+        expectFailure(page, path, 503);
+        return route.fulfill({ status: 503, json: { error: "UNAVAILABLE" } });
+      }
+      await held;
+      return route.fulfill({ status: 202, json: {} });
+    });
+    const start = dialog.getByRole("button", {
+      name: t("tenant.connection.lifecycle.action.start"),
+      exact: true,
+    });
+    const retry = dialog.getByRole("button", {
+      name: t("tenant.actions.retrySameRequest"),
+      exact: true,
+    });
+    await pressWhenReady(start, "Space");
+    await expect(retry).toBeVisible();
+    await expectFocusOn(page, start);
+    const close = dialog.getByRole("button", {
+      name: t("tenant.connection.closeDetails"),
+      exact: true,
+    });
+    try {
+      await pressWhenReady(retry, "Enter");
+      await expect.poll(() => keys.length).toBe(2);
+      await expectFocusOn(page, retry);
+      await close.focus();
+    } finally {
+      release();
+    }
+    await expect(retry).toHaveCount(0);
+    await expect(start).toBeEnabled();
+    await expectFocusOn(page, close);
+    expect(keys[0]).toBeTruthy();
+    expect(keys).toEqual([keys[0], keys[0]]);
+  });
 }
