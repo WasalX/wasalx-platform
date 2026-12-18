@@ -1515,7 +1515,8 @@ export const englishTenantMessages = {
     "The selected mode is fixed for this connection. WasalX reserves compatible capacity and never changes a live connection automatically. Changing modes requires a new connection.",
   "tenant.setup.name.label": "Connection name",
   "tenant.setup.name.placeholder": "e.g. Riyadh operations line",
-  "tenant.setup.name.help": "Use a name administrators will recognize later.",
+  "tenant.setup.name.help":
+    "Use a name administrators will recognize, up to {max} characters without tabs or line breaks.",
   "tenant.setup.review.linkedTitle": "Linked-device connection",
   "tenant.setup.review.metaTitle": "Official Business Platform connection",
   "tenant.setup.review.linkedBody":
@@ -1561,6 +1562,8 @@ export const englishTenantMessages = {
   "tenant.setup.errors.reenterToken":
     "Go back and re-enter the token; WasalX cleared it after the attempt.",
   "tenant.setup.fieldErrors.nameRequired": "Enter a connection name.",
+  "tenant.setup.fieldErrors.nameInvalid":
+    "Enter a name of up to {max} characters without control characters.",
   "tenant.setup.fieldErrors.nameTooLong":
     "Shorten the name to {max} characters or fewer.",
   "tenant.setup.fieldErrors.nameControl":
@@ -3364,8 +3367,6 @@ export const englishTenantMessages = {
   "tenant.metaSignup.workflow":
     "Open the connection to review its status. Then attach your existing workflow in Automation; connecting a number does not activate a workflow.",
   "tenant.metaSignup.prepare": "Prepare Meta setup",
-  "tenant.metaSignup.nameHelp":
-    "Use 1–100 characters, without control characters, for a name administrators will recognize.",
   "tenant.metaSignup.preparing": "Preparing…",
   "tenant.metaSignup.connect": "Continue in Meta",
   "tenant.metaSignup.select": "Connect selected number",

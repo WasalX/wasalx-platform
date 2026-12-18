@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
+import { formatNumber } from "../../lib/i18n/format.ts";
 import { createTranslator } from "../../lib/i18n/translate";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 
@@ -265,5 +266,5 @@ export async function verifyConnectionsProviderPickerForcedColors(
     await expect(other.locator("..")).not.toHaveCSS("background-color", colors.Highlight);
     await expect(other.locator("..")).toHaveCSS("outline-style", "none");
   }
-  await expect(dialog.getByText(t("tenant.metaSignup.nameHelp"), { exact: true })).toBeVisible();
+  await expect(dialog.getByText(t("tenant.setup.name.help", { max: formatNumber(100, locale) }), { exact: true })).toBeVisible();
 }

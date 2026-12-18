@@ -26,15 +26,50 @@ test("Meta browser permissions apply only to the exact tenant portal entry", () 
 const renewalCalls=[];
 const renewalTransportKey=Symbol.for('wasalx.test.signup-renewal-transport');
 const renewalHooks=registerHooks({resolve(specifier,context,nextResolve){
-  if(context.parentURL?.includes('/app/api/connections/meta/signup/')){
-    if(specifier.endsWith('/request-auth'))return {url:'data:text/javascript,export async function authenticatePortalRequest(request,permission){if(permission!=="connection:write")throw Error("Wrong permission");}',shortCircuit:true};
+  if(context.parentURL?.includes('/app/api/connections/')){
+    if(specifier==="next/server")return {url:'data:text/javascript,export const NextResponse=Response;',shortCircuit:true};
+    if(specifier.endsWith('/data'))return {url:'data:text/javascript,export function getDashboardData(){} export async function createConnection(...args){return globalThis[Symbol.for("wasalx.test.signup-renewal-transport")](...args);}',shortCircuit:true};
+    if(specifier.endsWith('/request-auth'))return {url:'data:text/javascript,export async function authenticatePortalRequest(request,permission){if(permission!=="connection:write")throw Error("Wrong permission");return {displayName:"Operator"};}export function authErrorResponse(error){throw error;}',shortCircuit:true};
     if(specifier.endsWith('/backend'))return {url:'data:text/javascript,export function isControlPlaneBackend(){return true;}',shortCircuit:true};
     if(specifier.endsWith('/control-plane-data'))return {url:'data:text/javascript,export async function metaSignupPortalRequest(...args){return globalThis[Symbol.for("wasalx.test.signup-renewal-transport")](...args);}',shortCircuit:true};
     if(specifier.endsWith('/bounded-json'))return nextResolve(new URL(`${specifier}.ts`,context.parentURL).href,context);
   }
   return nextResolve(specifier,context);
 }});
+const manualRoute=await import('../app/api/connections/route.ts');
 const renewalRoute=await import('../app/api/connections/meta/signup/[...path]/route.ts').finally(()=>renewalHooks.deregister());
+
+test("both portal create routes reject invalid names and forward trimmed EN and AR names", async t => {
+  const calls = [];
+  globalThis[renewalTransportKey] = (...args) => { calls.push(args); return {}; };
+  t.after(() => { Reflect.deleteProperty(globalThis, renewalTransportKey); });
+  const post = (path, body) => new Request("https://portal.example/api/connections" + path, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  for (const name of [undefined, 42, "   ", "x".repeat(101), "د".repeat(101), "Support\tline", "خط\u0085الدعم", "خط\n"]) {
+    for (const response of await submit(name)) {
+      assert.equal(response.status, 400);
+      assert.equal((await response.json()).code, "CONNECTION_NAME_INVALID");
+    }
+  }
+  assert.equal(calls.length, 0);
+  for (const name of ["x".repeat(100), "د".repeat(100)]) {
+    const [manual, guided] = await submit(" " + name + " ");
+    assert.equal(manual.status, 202);
+    assert.equal(guided.status, 200);
+    assert.equal(calls.at(-2)[0].name, name);
+    assert.equal(calls.at(-1)[2].name, name);
+  }
+  assert.equal(calls.length, 4);
+
+  async function submit(name) {
+    return [
+      await manualRoute.POST(post("", { name, provider: "WAHA", disclosureAccepted: true })),
+      await renewalRoute.POST(post("/meta/signup/attempts", { name, payerMode: "CUSTOMER",
+        idempotencyKey: "44000000-0000-4000-8000-000000000093" }), { params: Promise.resolve({ path: ["attempts"] }) }),
+    ];
+  }
+});
 
 test('readback BFF forwards only an exact local connection and transition pair',async t=>{
   globalThis[renewalTransportKey]=(...args)=>{renewalCalls.push(args);return {attempt:null};};

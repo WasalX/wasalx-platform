@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { CONNECTION_NAME_ERROR, connectionNameProblem } from "../../../packages/core/src/operator-field-rules.ts";
 import { isControlPlaneBackend } from "../../../lib/backend";
 import { createConnection, getDashboardData } from "../../../lib/data";
 import {
@@ -34,6 +35,9 @@ export async function POST(request: Request) {
       eligibilityAccepted?: boolean;
       eligibilityVersion?: string;
     };
+    if (typeof body.name !== "string" || connectionNameProblem(body.name) !== null) {
+      return NextResponse.json({ code: CONNECTION_NAME_ERROR.code }, { status: 400 });
+    }
     const provider = body.provider?.toUpperCase();
     if (provider !== "WAHA" && provider !== "META") {
       return NextResponse.json(
@@ -89,7 +93,7 @@ export async function POST(request: Request) {
     const result = await createConnection(
       {
         provider,
-        name: body.name?.trim() || `${provider} operations line`,
+        name: body.name.trim(),
         engine: wahaEngine,
         disclosureAccepted: body.disclosureAccepted,
         disclosureVersion: body.disclosureVersion,

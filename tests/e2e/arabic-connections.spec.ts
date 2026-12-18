@@ -211,6 +211,6 @@ test("tall configuration dialog actions remain visible at short height and 200% 
 registerConnectionRecoveryJourneys("ar", role, open, expectBackendError);
 registerConnectionAccessJourneys("ar", role, expectBackendError);
 registerConnectionTabletJourneys("ar", role, open);
-registerConnectionFieldErrorJourneys("ar", role, open);
+registerConnectionFieldErrorJourneys("ar", role, open, expectBackendError);
 registerDialogFocusJourneys("ar", role, open, expectBackendError);
 registerConnectionNotFoundJourneys("ar", role, expectBackendError);

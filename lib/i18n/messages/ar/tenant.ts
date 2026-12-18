@@ -1457,7 +1457,8 @@ export const arabicTenantMessages = {
     "الوضع المحدد ثابت لهذا الاتصال. يحجز WasalX سعة متوافقة ولا يغيّر اتصالًا نشطًا تلقائيًا. يتطلب تغيير الوضع اتصالًا جديدًا.",
   "tenant.setup.name.label": "اسم الاتصال",
   "tenant.setup.name.placeholder": "مثال: خط عمليات الرياض",
-  "tenant.setup.name.help": "استخدم اسمًا سيتعرف عليه المسؤولون لاحقًا.",
+  "tenant.setup.name.help":
+    "استخدم اسمًا يعرفه المسؤولون، بحد أقصى {max} حرف، دون علامات جدولة أو فواصل أسطر.",
   "tenant.setup.review.linkedTitle": "اتصال جهاز مرتبط",
   "tenant.setup.review.metaTitle": "اتصال منصة الأعمال الرسمية",
   "tenant.setup.review.linkedBody":
@@ -1501,6 +1502,8 @@ export const arabicTenantMessages = {
   "tenant.setup.errors.reenterToken":
     "ارجع وأدخل الرمز مجددًا؛ فقد مسحه WasalX بعد المحاولة.",
   "tenant.setup.fieldErrors.nameRequired": "أدخل اسم الاتصال.",
+  "tenant.setup.fieldErrors.nameInvalid":
+    "أدخل اسمًا من {max} حرف على الأكثر دون أحرف تحكم.",
   "tenant.setup.fieldErrors.nameTooLong":
     "اختصر الاسم إلى {max} حرف أو أقل.",
   "tenant.setup.fieldErrors.nameControl":
@@ -3217,8 +3220,6 @@ export const arabicTenantMessages = {
   "tenant.metaSignup.workflow":
     "افتح الاتصال لمراجعة حالته. ثم اربط سير العمل الحالي من الأتمتة؛ ربط الرقم لا يفعّل سير العمل.",
   "tenant.metaSignup.prepare": "تحضير إعداد Meta",
-  "tenant.metaSignup.nameHelp":
-    "استخدم اسمًا واضحًا للمسؤولين من حرف واحد إلى 100 حرف، دون أحرف تحكم.",
   "tenant.metaSignup.preparing": "جارٍ التحضير…",
   "tenant.metaSignup.connect": "المتابعة في Meta",
   "tenant.metaSignup.select": "ربط الرقم المحدد",

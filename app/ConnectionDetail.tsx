@@ -12,7 +12,7 @@ import { isAbortError } from "../lib/bot-conversations";
 import { connectionAuthorizationState, connectionInboundIsReady, connectionTransportIsReady } from "../lib/connection-readiness.ts";
 import { type ConnectionDetailRow, isDuplicateIdentityRejection, RelativeTime, exactTime, type TenantTranslator, connectionMethod, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, SectionLoading } from "./tenant-ui";
 import { useDialogCloseGuard, DirtyCloseConfirmation } from "./dialog-close-guard";
-import { CONNECTION_NAME_MAX_LENGTH, connectionNameProblem, META_ACCESS_TOKEN_LENGTH, META_NUMERIC_ID_DIGITS, META_SIGNUP_NAME_MAX_LENGTH, metaAccessTokenProblem, metaNumericIdProblem, metaSignupNameProblem, officialGroupTextProblem } from "../packages/core/src/operator-field-rules.ts";
+import { CONNECTION_NAME_ERROR, CONNECTION_NAME_MAX_LENGTH, connectionNameProblem, META_ACCESS_TOKEN_LENGTH, META_NUMERIC_ID_DIGITS, metaAccessTokenProblem, metaNumericIdProblem, officialGroupTextProblem } from "../packages/core/src/operator-field-rules.ts";
 
 // One catalogue sentence per answer of the control API's own token rule, for Connect number and token replacement.
 function metaAccessTokenError(token: string, t: TenantTranslator, locale: Parameters<typeof formatNumber>[1]) {
@@ -2282,22 +2282,27 @@ export function ConnectionModal({
   const [metaAccessToken, setMetaAccessToken] = useState("");
   const [metaManual, setMetaManual] = useState(false);
   // Field errors are catalogue text linked to their field (WCAG 3.3.1); Continue stays enabled and moves focus to the first one.
-  // The name is typed only on step 1, before the Meta setup path is chosen, so every Meta name takes Meta embedded
-  // signup's rule, which POST /api/connections also accepts for advanced manual setup. A linked-device name takes the
-  // POST /api/connections rule. Embedded signup and this form send the trimmed name, so that is the value checked.
-  const metaSignupName = provider === "meta";
-  const nameMaxLength = metaSignupName ? META_SIGNUP_NAME_MAX_LENGTH : CONNECTION_NAME_MAX_LENGTH;
+  const [nameRejected, setNameRejected] = useState(false);
   const sentName = name.trim();
-  const nameProblem = metaSignupName ? metaSignupNameProblem(sentName) : connectionNameProblem(sentName);
+  const nameProblem = connectionNameProblem(sentName);
+  const nameLimit = formatNumber(CONNECTION_NAME_MAX_LENGTH, locale);
   const nameError =
     nameProblem === "required"
       ? t("tenant.setup.fieldErrors.nameRequired")
       : nameProblem === "long"
-        ? t("tenant.setup.fieldErrors.nameTooLong", { max: formatNumber(nameMaxLength, locale) })
+        ? t("tenant.setup.fieldErrors.nameTooLong", { max: nameLimit })
         : nameProblem === "control"
           ? t("tenant.setup.fieldErrors.nameControl")
-          : null;
+          : nameRejected ? t("tenant.setup.fieldErrors.nameInvalid", { max: nameLimit }) : null;
   const nameValid = nameError === null;
+  const rejectName = () => {
+    flushSync(() => {
+      setStep(1);
+      setMetaManual(false);
+      setNameRejected(true);
+    });
+    modal.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  };
   const [metaPurpose, setMetaPurpose] = useState<"NEW_NUMBER" | "ADD_ACCESS">("NEW_NUMBER");
   const [metaPhoneNumberId, setMetaPhoneNumberId] = useState("");
   const [metaWabaId, setMetaWabaId] = useState("");
@@ -2365,7 +2370,7 @@ export function ConnectionModal({
         },
         body: JSON.stringify({
           provider,
-          name: name.trim(),
+          name: sentName,
           engine: provider === "waha" ? "GOWS" : undefined,
           disclosureAccepted: provider === "waha" ? accepted : undefined,
           disclosureVersion: provider === "waha" ? "2026-08-09" : undefined,
@@ -2377,9 +2382,10 @@ export function ConnectionModal({
         }),
       });
       if (!response.ok) {
-        if (provider === "meta" && response.status === 409) {
+        if (response.status === 400 || (provider === "meta" && response.status === 409)) {
           const failure = (await response.clone().json().catch(() => null)) as { code?: unknown } | null;
-          if (failure?.code === "META_SIGNUP_ASSET_CONFLICT") {
+          if (response.status === 400 && failure?.code === CONNECTION_NAME_ERROR.code) return rejectName();
+          if (response.status === 409 && failure?.code === "META_SIGNUP_ASSET_CONFLICT") {
             setAssetConflict(true);
             throw operatorLocalFailure(t("tenant.metaSignup.reason.META_SIGNUP_ASSET_CONFLICT"));
           }
@@ -2496,17 +2502,16 @@ export function ConnectionModal({
               <span id="connection-name-label">{t("tenant.setup.name.label")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
               <input
                 required
-                maxLength={nameMaxLength}
                 value={name}
                 dir="auto"
                 aria-labelledby="connection-name-label"
                 aria-invalid={!nameValid || undefined}
                 aria-describedby={nameError ? "connection-name-error connection-name-help" : "connection-name-help"}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => { setName(event.target.value); setNameRejected(false); }}
                 placeholder={t("tenant.setup.name.placeholder")}
               />
               {nameError ? <small id="connection-name-error" className="field-error">{nameError}</small> : null}
-              <small id="connection-name-help">{t(metaSignupName ? "tenant.metaSignup.nameHelp" : "tenant.setup.name.help")}</small>
+              <small id="connection-name-help">{t("tenant.setup.name.help", { max: nameLimit })}</small>
             </label>
           </>
         ) : step === 2 && provider === "meta" && !metaManual ? (
@@ -2518,7 +2523,7 @@ export function ConnectionModal({
               <span>{t(`tenant.metaSignup.addAccess.purpose.${value}`)}</span>
             </label>)}
           </fieldset>
-          <Suspense fallback={<SectionLoading />}><MetaSignup name={name} purpose={metaPurpose} mutationHeaders={mutationHeaders} busyChanged={setCreating}
+          <Suspense fallback={<SectionLoading />}><MetaSignup name={sentName} onNameRejected={rejectName} purpose={metaPurpose} mutationHeaders={mutationHeaders} busyChanged={setCreating}
             created={(id) => { closeGuard.resetDirty(); void dashboardChanged(); created(id); }}
             back={() => setStep(1)} manual={() => setMetaManual(true)} /></Suspense>
           </>
