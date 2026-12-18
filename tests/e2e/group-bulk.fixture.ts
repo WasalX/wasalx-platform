@@ -168,11 +168,22 @@ export function registerGroupBulkJourneys(
 
       await pause.click();
       await confirmPause.click();
+      const error = t("common.errors.unavailable");
+      const alert = pauseDialog.getByRole("alert");
+      await expect(alert).toBeVisible();
+      await expect(alert).toHaveText(error);
+      await expect(alert).toBeInViewport();
+      const retry = button(pauseDialog, t("common.actions.retry"));
+      await expect(retry).toBeVisible();
+      await expect(retry).toBeInViewport();
+      await expect(retry).toBeFocused();
+      await expect(retry).toHaveAccessibleDescription(error);
+      await page.keyboard.press("Shift+Tab");
       await expect(
-        page
-          .getByRole("alert")
-          .getByText(t("common.errors.unavailable"), { exact: true }),
-      ).toBeVisible();
+        button(pauseDialog, t("common.actions.cancel")),
+      ).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(retry).toBeFocused();
       expect(committedPause).toEqual({
         requested: 2,
         succeeded: 2,
@@ -190,7 +201,7 @@ export function registerGroupBulkJourneys(
       const replay = page.waitForResponse((response) =>
         isBulkWrite(response.request()),
       );
-      await confirmPause.click();
+      await page.keyboard.press("Enter");
       const replayed = await replay;
       expect(replayed.status()).toBe(200);
       expect(await replayed.json()).toEqual(committedPause);
@@ -347,26 +358,97 @@ export function registerGroupBulkJourneys(
   );
 
   test(
+    "Managed groups bulk activation saves both paused bindings",
+    tablet,
+    async ({ page }) => {
+      const before = await readGroups(page);
+      const selected = groupIds.map((id) =>
+        before.find((row) => row.id === id)!,
+      );
+      const pause = await page.request.post(bulkPath, {
+        headers: { "idempotency-key": "prepare-two-paused-groups" },
+        data: bulkPayload(selected, false),
+      });
+      expect(pause.status()).toBe(200);
+      const paused = selected.map((row) => ({
+        ...row,
+        enabled: 0,
+        binding_state: "PAUSED",
+        binding_revision: row.binding_revision + 1,
+      }));
+      expect(await readGroups(page)).toEqual(expect.arrayContaining(paused));
+
+      const workspace = await openGroups(page);
+      for (const { name } of paused) {
+        await expect(automation(workspace, name)).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+        await selection(workspace, name).check();
+      }
+      await button(
+        actions(workspace),
+        t("tenant.group.bulk.activateSelectedOpen"),
+      ).click();
+      const dialog = page.getByRole("dialog", {
+        name: t("tenant.group.bulk.activateTitle", { count: number(2) }),
+        exact: true,
+      });
+      const saved = page.waitForResponse((response) =>
+        isBulkWrite(response.request()),
+      );
+      await button(dialog, t("tenant.group.bulk.activateSelected")).click();
+      const activation = await saved;
+      expect(activation.status()).toBe(200);
+      expect(activation.request().postDataJSON()).toEqual(
+        bulkPayload(paused, true),
+      );
+      expect(await activation.json()).toEqual({
+        requested: 2,
+        succeeded: 2,
+        failed: 0,
+        results: groupIds.map((id) => ({ id, ok: true })),
+      });
+      await expect(
+        workspace
+          .getByRole("status")
+          .getByText(t("tenant.group.bulk.activated", { count: number(2) }), {
+            exact: true,
+          }),
+      ).toBeVisible();
+      for (const { name } of paused) {
+        await expect(automation(workspace, name)).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+        await expect(selection(workspace, name)).not.toBeChecked();
+      }
+      expect(await readGroups(page)).toEqual(
+        expect.arrayContaining(
+          paused.map((row) => ({
+            ...row,
+            enabled: 1,
+            binding_state: "ACTIVE",
+            binding_revision: row.binding_revision + 1,
+          })),
+        ),
+      );
+    },
+  );
+
+  test(
     "Managed groups rejects a bulk selection above 100 rows",
     tablet,
     async ({ page }) => {
+      const reset = await page.request.post(
+        "/api/fixture/reset?scenario=group-bulk",
+      );
+      expect(reset.status()).toBe(200);
       const workspace = await openGroups(page);
       const before = await readGroups(page);
-      const seed = before.find(({ id }) => id === groupIds[0])!;
       const search = "Synthetic bulk selection";
-      const rows = [
-        seed,
-        ...Array.from({ length: selectionLimit }, (_, index) => ({
-          ...seed,
-          id: `synthetic-bulk-${index + 1}`,
-          name: `${search} ${index + 1}`,
-        })),
-      ];
-      await page.route(
-        (url) =>
-          url.pathname === groupsPath && url.searchParams.get("q") === search,
-        (route) => route.fulfill({ json: rows }),
-      );
+      const rows = before.filter((row) => row.name.startsWith(search));
+      expect(rows).toHaveLength(selectionLimit + 1);
       await workspace.getByPlaceholder(t("tenant.group.search")).fill(search);
       const selectVisible = workspace.getByRole("checkbox", {
         name: t("tenant.group.selection.selectVisible"),
@@ -391,6 +473,49 @@ export function registerGroupBulkJourneys(
       );
       await expect(activate).toBeEnabled();
       await expect(pause).toBeEnabled();
+      const atLimit = rows.slice(0, selectionLimit);
+      await pause.click();
+      const saved = page.waitForResponse((response) =>
+        isBulkWrite(response.request()),
+      );
+      await button(
+        page.getByRole("dialog"),
+        t("tenant.group.bulk.pauseSelected"),
+      ).click();
+      const result = await saved;
+      expect(result.status()).toBe(200);
+      expect(result.request().postDataJSON()).toEqual(
+        bulkPayload(atLimit, false),
+      );
+      expect(await result.json()).toEqual({
+        requested: selectionLimit,
+        succeeded: selectionLimit,
+        failed: 0,
+        results: atLimit.map(({ id }) => ({ id, ok: true })),
+      });
+      await expect(
+        workspace
+          .getByRole("status")
+          .getByText(
+            t("tenant.group.bulk.paused", { count: number(selectionLimit) }),
+            { exact: true },
+          ),
+      ).toBeVisible();
+      const persisted = await readGroups(page);
+      const pausedIds = new Set(atLimit.map((row) => row.id));
+      expect(persisted).toEqual(
+        before.map((row) =>
+          pausedIds.has(row.id)
+            ? {
+                ...row,
+                enabled: 0,
+                binding_state: "PAUSED",
+                binding_revision: row.binding_revision + 1,
+              }
+            : row,
+        ),
+      );
+
       await loadMore.click();
       await selectVisible.check();
       await expect(
@@ -409,11 +534,17 @@ export function registerGroupBulkJourneys(
 
       const response = await page.request.post(bulkPath, {
         headers: { "idempotency-key": "oversized-group-selection" },
-        data: bulkPayload(rows, false),
+        data: bulkPayload(
+          persisted.filter((row) => row.name.startsWith(search)),
+          true,
+        ),
       });
       expect(response.status()).toBe(400);
-      expect(await response.json()).toMatchObject({ code: "VALIDATION_ERROR" });
-      expect(await readGroups(page)).toEqual(before);
+      expect(await response.json()).toEqual({
+        code: "VALIDATION_ERROR",
+        error: "Select between 1 and 100 groups",
+      });
+      expect(await readGroups(page)).toEqual(persisted);
     },
   );
 }

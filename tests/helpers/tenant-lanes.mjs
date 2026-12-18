@@ -155,6 +155,7 @@ export async function checkTenantLanes(locale) {
     [
       [3, "tenant_admin", "tablet-820", "passed"],
       [3, "tenant_admin", "tablet-820", "passed"],
+      [3, "tenant_admin", "tablet-820", "passed"],
       [3, "supervisor", "desktop", "passed"],
     ],
     `Managed groups bulk cases must run in the ${locale} administrator and supervisor shard 3/3`,

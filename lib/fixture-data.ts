@@ -4584,7 +4584,7 @@ function replaceArray<T>(target: T[], source: readonly T[]) {
   target.splice(0, target.length, ...source);
 }
 
-export function resetFixtureData(): void {
+export function resetFixtureData(scenario?: "group-bulk"): void {
   const snapshot = structuredClone(initialFixtureState);
   replaceRecord(tenant as Record<string, unknown>, snapshot.tenant);
   replaceRecord(
@@ -4604,6 +4604,18 @@ export function resetFixtureData(): void {
   replaceArray(connections, snapshot.connections);
   replaceArray(wahaOutboundPolicies, snapshot.wahaOutboundPolicies);
   replaceArray(groups, snapshot.groups);
+  if (scenario === "group-bulk") {
+    const seed = groups.find((group) => group.id === "grp_riyadh")!;
+    for (let index = 1; index <= 101; index++) {
+      groups.push({
+        ...seed,
+        id: `synthetic-bulk-${index}`,
+        external_group_id: `120364${String(index).padStart(3, "0")}@g.us`,
+        name: `Synthetic bulk selection ${index}`,
+        binding_state: "ACTIVE",
+      });
+    }
+  }
   replaceArray(rules, snapshot.rules);
   replaceArray(ruleSetVersions, snapshot.ruleSetVersions);
   replaceArray(deliveries, snapshot.deliveries);

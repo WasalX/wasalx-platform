@@ -73,7 +73,9 @@ PostgreSQL integration verifies platform operator retries for provisioning, supp
 
 ## Managed Groups bulk updates
 
-The managed Groups bulk journey runs in administrator and supervisor shard 3/3 in English and Arabic. It checks the localized result counts and reads saved status and revision back from the portal after cancellation, a retried pause, partial activation, and recovery. It checks the UI and server limit at 101 selections and verifies that a supervisor receives HTTP 403 for both operations with group state preserved. The portal uses synthetic fixture data. [Managed Groups bulk journey](../tests/e2e/group-bulk.fixture.ts)
+The [Managed Groups bulk journeys](../tests/e2e/group-bulk.fixture.ts) run in administrator and supervisor shard 3/3 in English and Arabic. If the response to a pause is lost, the confirmation dialog announces the localized error and focuses Try again. The keyboard retry must send the original payload and key. The journeys check cancellation, successful two-group activation, partial activation and recovery against the portal's saved states and revisions. A supervisor receives HTTP 403 for both writes with no state change.
+
+The fixture-only group bulk scenario seeds 101 synthetic bindings. The administrator pauses 100 through the UI and reads back every saved revision. Selecting 101 disables both actions. The API must reject 101 with the selection-limit error and leave every binding unchanged.
 
 ## Group invite links
 

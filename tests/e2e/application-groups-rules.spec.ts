@@ -14,7 +14,6 @@ import {
   role,
 } from "./application-spec.fixture";
 import { expect, test } from "@playwright/test";
-
 installApplicationHooks();
 
 if (role === "tenant_owner") {
