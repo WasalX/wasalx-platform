@@ -97,3 +97,6 @@ test(
 
 registerTeamActionJourneys("en", role, open);
 registerSettingsControlJourneys("en", role, open);
+
+import { registerTeamFieldErrors } from "./team-field-errors";
+registerTeamFieldErrors("en", role, open);

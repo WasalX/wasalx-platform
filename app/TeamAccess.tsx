@@ -2,7 +2,7 @@
 import "./TeamAccess.css";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { INVITATION_DISPLAY_NAME_MAX_LENGTH, INVITATION_EXPIRY_DAYS, invitationDisplayNameProblem, invitationEmailValid, invitationExpiryValid } from "../packages/core/src/operator-field-rules.ts";
+import { hasControlCharacters, INVITATION_DISPLAY_NAME_MAX_LENGTH, INVITATION_EXPIRY_DAYS, invitationDisplayNameProblem, invitationEmailValid, invitationExpiryValid } from "../packages/core/src/operator-field-rules.ts";
 import type { NativeAccountObservation } from "../lib/control-plane-data";
 import { NativeAccountStatus, nativeAccountStatusState, nativeAccountTone } from "./NativeAccountStatus";
 import { teamNativeAccountObservation } from "../lib/native-account-observation";
@@ -267,7 +267,20 @@ export function TeamAccess({ role, currentUserId, canManage, mutationHeaders, su
           )}
         </div>
       </>}
-    {data && resendConfirmation ? <InlineConfirmation className="team-remove-confirm" aria-labelledby="invitation-resend-title" cancel={closeResendConfirmation}><div><b id="invitation-resend-title">{t("tenant.team.resendConfirmation.title")}</b><p>{t("tenant.team.resendConfirmation.body")}</p><label htmlFor="invitation-resend-confirmation">{t("tenant.team.resendConfirmation.type")} <code dir="ltr">{t("tenant.team.resendConfirmation.token")}</code><input id="invitation-resend-confirmation" data-inline-confirm-initial-focus dir="ltr" required pattern="RESEND" maxLength={6} autoComplete="off" spellCheck={false} value={resendText} onChange={(event)=>setResendText(event.target.value)} /></label><span><button className="button secondary" onClick={closeResendConfirmation}>{t("tenant.team.actions.cancel")}</button><button className="button connection-detail-danger-button" disabled={resendText!=="RESEND"} onClick={()=>{const invitation=resendConfirmation;setResendConfirmation(null);setResendText("");void mutateInvitation(invitation,"resend",true)}}>{t("tenant.team.actions.verifiedResend")}</button></span></div></InlineConfirmation> : null}
+    {data && resendConfirmation ? <InlineConfirmation className="team-remove-confirm" aria-labelledby="invitation-resend-title" cancel={closeResendConfirmation}>
+      <div>
+        <b id="invitation-resend-title">{t("tenant.team.resendConfirmation.title")}</b>
+        <p>{t("tenant.team.resendConfirmation.body")} <span id="invitation-resend-instruction">{t("tenant.team.resendConfirmation.type")} <code dir="ltr">{t("tenant.team.resendConfirmation.token")}</code></span></p>
+        <label htmlFor="invitation-resend-confirmation">
+          {t("tenant.team.resendConfirmation.label")}
+          <input id="invitation-resend-confirmation" aria-describedby="invitation-resend-instruction" data-inline-confirm-initial-focus dir="ltr" required pattern="RESEND" maxLength={6} autoComplete="off" spellCheck={false} value={resendText} onChange={(event)=>setResendText(event.target.value)} />
+        </label>
+        <span>
+          <button className="button secondary" onClick={closeResendConfirmation}>{t("tenant.team.actions.cancel")}</button>
+          <button className="button connection-detail-danger-button" disabled={resendText!=="RESEND"} onClick={()=>{const invitation=resendConfirmation;setResendConfirmation(null);setResendText("");void mutateInvitation(invitation,"resend",true)}}>{t("tenant.team.actions.verifiedResend")}</button>
+        </span>
+      </div>
+    </InlineConfirmation> : null}
     {data && inviteOpen ? <InviteMemberDialog role={role} mutationHeaders={mutationHeaders} idempotencyKey={inviteKey} close={() => setInviteOpen(false)} complete={async () => { setInviteKey(crypto.randomUUID()); setInviteOpen(false); setNotice(t("tenant.team.notice.scheduled")); await load(); }} /> : null}
     {data && editing ? <MemberAccessDialog member={editing} role={role} mutationHeaders={mutationHeaders} close={() => setEditing(null)} complete={async (message) => { setEditing(null); setNotice(message); await load(); }} /> : null}
   </div>;
@@ -403,6 +416,9 @@ export function SupportAccess({
   );
 }
 
+const minimumMinutes = 5;
+const decisionReasonLength = { min: 3, max: 500 };
+
 function SupportAccessDrawer({
   request,
   canApprove,
@@ -418,12 +434,46 @@ function SupportAccessDrawer({
 }) {
   const { locale, t } = useI18n();
   const [action, setAction] = useState<"approve" | "deny" | "revoke" | null>(null);
-  const [minutes, setMinutes] = useState(String(Math.max(5, Math.floor(Number(request.requested_duration_seconds) / 60))));
+  const maximumSeconds = Math.min(Number(request.requested_duration_seconds), 3_600);
+  const [minutes, setMinutes] = useState(String(Math.floor(maximumSeconds / 60)));
   const [reason, setReason] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showFieldError, setShowFieldError] = useState(false);
+  const minutesInput = useRef<HTMLInputElement>(null);
+  const reasonInput = useRef<HTMLTextAreaElement>(null);
+  const approving = action === "approve";
+  const durationSeconds = Number(minutes) * 60;
+  const decisionReason = reason.trim();
+  const fieldProblem = () => {
+    if (approving) {
+      if (durationSeconds < minimumMinutes * 60 || durationSeconds > maximumSeconds) {
+        return t("tenant.support.drawer.minutesRange", {
+          min: formatNumber(minimumMinutes, locale),
+          max: formatDuration(maximumSeconds, locale),
+        });
+      }
+      return Number.isInteger(durationSeconds) ? null : t("tenant.support.drawer.minutesPrecision");
+    }
+    if (decisionReason.length < decisionReasonLength.min)
+      return t("tenant.support.drawer.reasonShort", { min: formatNumber(decisionReasonLength.min, locale) });
+    if (decisionReason.length > decisionReasonLength.max)
+      return t("common.forms.tooLong", { max: formatNumber(decisionReasonLength.max, locale) });
+    return hasControlCharacters(decisionReason) ? t("tenant.support.drawer.reasonControl") : null;
+  };
+  const fieldError = showFieldError ? fieldProblem() : null;
+  const cancelDecision = () => {
+    setAction(null);
+    setError(null);
+    setShowFieldError(false);
+  };
   const decide = async () => {
     if (!action || pending) return;
+    if (fieldProblem()) {
+      flushSync(() => setShowFieldError(true));
+      (approving ? minutesInput : reasonInput).current?.focus();
+      return;
+    }
     setPending(true);
     setError(null);
     try {
@@ -432,12 +482,12 @@ function SupportAccessDrawer({
         headers: mutationHeaders,
         body: JSON.stringify({
           expectedVersion: Number(request.version),
-          ...(action === "approve" ? { durationSeconds: Number(minutes) * 60 } : { reason: reason.trim() }),
+          ...(approving ? { durationSeconds } : { reason: decisionReason }),
         }),
       });
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       await changed(await response.json() as SupportAccessRequest);
-      setAction(null);
+      cancelDecision();
     } catch (problem) {
       setError(operatorFailureMessage(problem, t("tenant.support.errors.decision")));
     } finally {
@@ -453,6 +503,30 @@ function SupportAccessDrawer({
     {request.decision_reason ? <section className="connection-detail-section"><div className="connection-detail-section-head"><div><h3>{t("tenant.support.drawer.decisionReason")}</h3><p><bdi>{request.decision_reason}</bdi></p></div></div></section> : null}
     {canApprove && request.state === "PENDING" && !action ? <div className="support-decision-actions"><button className="button secondary" onClick={() => setAction("deny")}>{t("tenant.support.actions.denyEllipsis")}</button><button className="button primary" onClick={() => setAction("approve")}>{t("tenant.support.actions.approveEllipsis")}</button></div> : null}
     {canApprove && active && !action ? <div className="support-decision-actions"><button className="button connection-detail-danger-button" onClick={() => setAction("revoke")}>{t("tenant.support.actions.revokeEllipsis")}</button></div> : null}
-    {action ? <InlineConfirmation busy={pending} className={`support-decision-confirm ${action === "approve" ? "approve" : "danger"}`} aria-labelledby="support-decision-title" cancel={() => { setAction(null); setError(null); }}><div><h3 id="support-decision-title">{t(action === "approve" ? "tenant.support.drawer.approveTitle" : action === "deny" ? "tenant.support.drawer.denyTitle" : "tenant.support.drawer.revokeTitle")}</h3><p>{t(action === "approve" ? "tenant.support.drawer.approveBody" : "tenant.support.drawer.reasonBody")}</p></div>{action === "approve" ? <label>{t("tenant.support.drawer.grantedMinutes")}<input type="number" min={5} max={Math.floor(Number(request.requested_duration_seconds) / 60)} value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label> : <label>{t("tenant.support.drawer.decisionReason")}<textarea value={reason} maxLength={500} onChange={(event) => setReason(event.target.value)} placeholder={t("tenant.support.drawer.reasonPlaceholder")} /></label>}<div><button className="button secondary" data-inline-confirm-initial-focus disabled={pending} onClick={() => { setAction(null); setError(null); }}>{t("tenant.support.actions.cancel")}</button><button className={action === "approve" ? "button primary" : "button connection-detail-danger-button"} disabled={pending || (action !== "approve" && reason.trim().length < 3) || (action === "approve" && (Number(minutes) < 5 || Number(minutes) * 60 > Number(request.requested_duration_seconds)))} onClick={() => void decide()}>{t(pending ? "tenant.support.actions.recording" : action === "approve" ? "tenant.support.actions.approve" : action === "deny" ? "tenant.support.actions.deny" : "tenant.support.actions.revoke")}</button></div></InlineConfirmation> : null}
+    {action ? <InlineConfirmation busy={pending} className={`support-decision-confirm ${approving ? "approve" : "danger"}`} aria-labelledby="support-decision-title" cancel={cancelDecision}>
+      <div>
+        <h3 id="support-decision-title">{t(approving ? "tenant.support.drawer.approveTitle" : action === "deny" ? "tenant.support.drawer.denyTitle" : "tenant.support.drawer.revokeTitle")}</h3>
+        <p id="support-decision-help">{t(approving ? "tenant.support.drawer.approveBody" : "tenant.support.drawer.reasonBody")}</p>
+      </div>
+      <label htmlFor="support-decision-field">
+        <span id="support-decision-label">{t(approving ? "tenant.support.drawer.grantedMinutes" : "tenant.support.drawer.decisionReason")} <small aria-hidden="true">{t("common.forms.required")}</small></span>
+        {approving ? (
+          <input ref={minutesInput} id="support-decision-field" type="number" required min={minimumMinutes} max={maximumSeconds / 60} step="any"
+            aria-labelledby="support-decision-label" aria-invalid={Boolean(fieldError) || undefined}
+            aria-describedby={fieldError ? "support-decision-error support-decision-help" : "support-decision-help"}
+            value={minutes} onChange={(event) => setMinutes(event.target.value)} />
+        ) : (
+          <textarea ref={reasonInput} id="support-decision-field" required maxLength={decisionReasonLength.max}
+            aria-labelledby="support-decision-label" aria-invalid={Boolean(fieldError) || undefined}
+            aria-describedby={fieldError ? "support-decision-error support-decision-help" : "support-decision-help"}
+            value={reason} onChange={(event) => setReason(event.target.value)} placeholder={t("tenant.support.drawer.reasonPlaceholder")} />
+        )}
+        {fieldError ? <small id="support-decision-error" className="field-error">{fieldError}</small> : null}
+      </label>
+      <div>
+        <button className="button secondary" data-inline-confirm-initial-focus disabled={pending} onClick={cancelDecision}>{t("tenant.support.actions.cancel")}</button>
+        <button className={approving ? "button primary" : "button connection-detail-danger-button"} disabled={pending} onClick={() => void decide()}>{t(pending ? "tenant.support.actions.recording" : approving ? "tenant.support.actions.approve" : action === "deny" ? "tenant.support.actions.deny" : "tenant.support.actions.revoke")}</button>
+      </div>
+    </InlineConfirmation> : null}
   </ScrollRegion></div></ModalDialog>;
 }

@@ -281,6 +281,7 @@ export const arabicCaseMessages = {
   "teamsAdmin.createTeam": "إنشاء فريق",
   "teamsAdmin.edit": "تعديل الفريق",
   "teamsAdmin.name": "اسم الفريق",
+  "teamsAdmin.nameRequired": "أدخل اسم الفريق.",
   "teamsAdmin.note": "الوصف",
   "teamsAdmin.status": "الحالة",
   "teamsAdmin.active": "نشط",

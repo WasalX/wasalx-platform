@@ -1372,6 +1372,7 @@ export const arabicTenantMessages = {
   "tenant.team.resendConfirmation.body":
     "قد يكون البريد السابق وصل بالفعل. تحقق أولاً؛ فقد تؤدي إعادة الإرسال إلى دعوة مكررة.",
   "tenant.team.resendConfirmation.type": "بعد التحقق، اكتب",
+  "tenant.team.resendConfirmation.label": "عبارة التأكيد",
   "tenant.team.resendConfirmation.token": "RESEND",
   "tenant.team.actions.cancel": "إلغاء",
   "tenant.team.actions.saving": "جارٍ الحفظ…",
@@ -2207,6 +2208,14 @@ export const arabicTenantMessages = {
   "tenant.support.drawer.reasonBody":
     "اكتب سببًا موجزًا. يُحفظ في سجل التدقيق ولا يمكن تغييره لاحقًا.",
   "tenant.support.drawer.grantedMinutes": "الدقائق الممنوحة",
+  "tenant.support.drawer.minutesRange":
+    "أدخل مدة لا تقل عن {min} دقائق ولا تتجاوز {max}.",
+  "tenant.support.drawer.minutesPrecision":
+    "أدخل مدة تعادل عددًا صحيحًا من الثواني.",
+  "tenant.support.drawer.reasonShort":
+    "اكتب سببًا من {min} أحرف على الأقل.",
+  "tenant.support.drawer.reasonControl":
+    "اكتب السبب في سطر واحد دون علامات جدولة أو أحرف تحكم.",
   "tenant.support.drawer.reasonPlaceholder":
     "سبب عدم الحاجة إلى الوصول أو ضرورة إنهائه",
   "tenant.audit.appendOnly": "سجل التدقيق للإضافة فقط",

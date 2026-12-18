@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
+import { boundedTextProblem } from "../packages/core/src/operator-field-rules.ts";
+import { formatNumber } from "../lib/i18n/format.ts";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { createLatestRequestFence } from "../lib/operator-ui";
@@ -10,6 +13,7 @@ import { ServiceAccess } from "./ServiceAccess";
 import type { IdentityOperation } from "../lib/service-access-contract";
 
 type Access = "full" | "read" | "create" | "change" | "overview";
+const teamNameMaxLength = 160;
 type Team = { id: string; name: string; note: string; active: boolean; version: string };
 type Detail = Team & { can_manage: boolean; can_grant: boolean; members_next_cursor: string | null; members: Array<{ id: string; name: string; email: string; version: string; direct_access: Access[]; effective_access: Access[]; editable: boolean }> };
 type Intent = { operation_id: string; kind: "TEAM_CREATE" | "TEAM_SAVE" | "TEAM_GRANT_SAVE"; team_id?: string; member_id?: string };
@@ -32,12 +36,14 @@ export function parseTeamRecovery(raw: string | null): Intent | null {
 }
 
 export function SupportTeams({ execute, scope, owner = false, onCountChange }: { execute: <T>(operation: TeamOperation, input: Record<string, unknown>, signal?: AbortSignal) => Promise<T>; scope: string; owner?: boolean; onCountChange?: (summary: { count: number; hasMore: boolean } | null) => void }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [teams, setTeams] = useState<Team[] | null>(null);
   const [cursor, setCursor] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [draft, setDraft] = useState({ name: "", note: "", active: true });
+  const [showNameError, setShowNameError] = useState(false);
+  const nameInput = useRef<HTMLInputElement>(null);
   const [grants, setGrants] = useState<Record<string, Access[]>>({});
   const [grantVersions, setGrantVersions] = useState<Record<string, string>>({});
   const [draftVersion, setDraftVersion] = useState<string | null>(null);
@@ -152,6 +158,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     const execution = fence.current.begin();
     inFlight.current = true;
     setSelected(id); setDetail(null); setGrants({}); setGrantVersions({}); setDraftVersion(null); setError(null); setNotice(null);
+    setShowNameError(false);
     if (id === "new") { inFlight.current = false; setDraft({ name: "", note: "", active: true }); return; }
     setBusy(true);
     try {
@@ -216,9 +223,22 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     finally { if (live(generation)) { inFlight.current = false; setBusy(false); } }
   };
 
+  const name = draft.name.trim();
+  const nameProblem = boundedTextProblem(name, teamNameMaxLength);
+  const nameError = !showNameError || !nameProblem ? null
+    : nameProblem === "required" ? t("teamsAdmin.nameRequired")
+    : nameProblem === "long" ? t("common.forms.tooLong", { max: formatNumber(teamNameMaxLength, locale) })
+    : t("common.forms.controlCharacters");
   const save = (event: FormEvent) => {
     event.preventDefault();
-    void mutate(detail ? "TEAM_SAVE" : "TEAM_CREATE", { name: draft.name, note: draft.note,
+    if (blocked || detail?.can_manage === false) return;
+    if (nameProblem) {
+      flushSync(() => setShowNameError(true));
+      nameInput.current?.focus();
+      return;
+    }
+    setShowNameError(false);
+    void mutate(detail ? "TEAM_SAVE" : "TEAM_CREATE", { name, note: draft.note,
       ...(detail ? { team_id: detail.id, expected_version: draftVersion, active: draft.active } : {}) });
   };
   const updateGrant = (member: Detail["members"][number], access: Access[]) => {
@@ -239,7 +259,21 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     {teams === null && loading ? <div className={styles.workspace}><p role="status">{t("teamsAdmin.loading")}</p></div> : null}
     {teams !== null ? <div className={styles.workspace}>
       <nav aria-label={t("teamsAdmin.title")}><ul className={styles.list}>{teams.map(team => <li key={team.id}><button type="button" className="button secondary" aria-current={selected === team.id ? "true" : undefined} disabled={blocked} onClick={() => void open(team.id)}><bdi>{team.name}</bdi> · {t(team.active ? "teamsAdmin.active" : "teamsAdmin.archived")}</button></li>)}</ul>{loading ? <p role="status">{t("teamsAdmin.loading")}</p> : !teams.length ? <p>{t("teamsAdmin.empty")}</p> : null}{cursor ? <button type="button" className="button secondary" disabled={blocked} onClick={() => void reload(cursor)}>{t("teamsAdmin.more")}</button> : null}</nav>
-      {selected === "new" || detail ? <div><form className="settings-form" onSubmit={save}><fieldset disabled={blocked || detail?.can_manage === false}><legend>{t(detail ? "teamsAdmin.edit" : "teamsAdmin.createTeam")}</legend><label>{t("teamsAdmin.name")}<input required maxLength={160} value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}/></label><label>{t("teamsAdmin.note")}<input maxLength={250} value={draft.note} onChange={event => setDraft(current => ({ ...current, note: event.target.value }))}/></label>{detail ? <label>{t("teamsAdmin.status")}<select value={draft.active ? "active" : "archived"} onChange={event => setDraft(current => ({ ...current, active: event.target.value === "active" }))}><option value="active">{t("teamsAdmin.active")}</option><option value="archived">{t("teamsAdmin.archived")}</option></select></label> : null}<button className="button primary" disabled={!draft.name.trim()}>{t("teamsAdmin.save")}</button></fieldset></form>
+      {selected === "new" || detail ? <div><form className="settings-form" noValidate onSubmit={save}>
+        <fieldset disabled={blocked || detail?.can_manage === false}>
+          <legend>{t(detail ? "teamsAdmin.edit" : "teamsAdmin.createTeam")}</legend>
+          <label htmlFor="support-team-name">
+            <span><span id="support-team-name-label">{t("teamsAdmin.name")}</span> <small aria-hidden="true">{t("common.forms.required")}</small></span>
+            <input ref={nameInput} id="support-team-name" required maxLength={teamNameMaxLength}
+              aria-labelledby="support-team-name-label" aria-invalid={Boolean(nameError) || undefined}
+              aria-describedby={nameError ? "support-team-name-error" : undefined}
+              value={draft.name} onChange={event => setDraft(current => ({ ...current, name: event.target.value }))}/>
+            {nameError ? <small id="support-team-name-error" className="field-error">{nameError}</small> : null}
+          </label>
+          <label>{t("teamsAdmin.note")}<input maxLength={250} value={draft.note} onChange={event => setDraft(current => ({ ...current, note: event.target.value }))}/></label>{detail ? <label>{t("teamsAdmin.status")}<select value={draft.active ? "active" : "archived"} onChange={event => setDraft(current => ({ ...current, active: event.target.value === "active" }))}><option value="active">{t("teamsAdmin.active")}</option><option value="archived">{t("teamsAdmin.archived")}</option></select></label> : null}
+          <button className="button primary">{t("teamsAdmin.save")}</button>
+        </fieldset>
+      </form>
       {detail ? <section aria-labelledby="team-grants-heading"><div className={`panel-heading ${styles.accessHeading}`}><div><h3 id="team-grants-heading">{t("teamsAdmin.access")}</h3><p>{t("teamsAdmin.inherited")}</p></div></div>{detail.members.map(member => {
         const value = grants[member.id] ?? member.direct_access;
         return <form key={member.id} className={styles.member} onSubmit={event => { event.preventDefault(); void mutate("TEAM_GRANT_SAVE", { team_id: detail.id, member_id: member.id, expected_version: grantVersions[member.id] ?? member.version, access: value }); }}><fieldset disabled={blocked || !detail.can_grant || !member.editable}><legend><bdi>{member.name}</bdi></legend><p><bdi>{member.email}</bdi></p><p>{t("teamsAdmin.effective")}: {member.effective_access.length ? member.effective_access.map(item => t(`teamsAdmin.${item}`)).join(" · ") : t("teamsAdmin.none")}</p><label className="check"><input type="checkbox" checked={value.includes("full")} onChange={event => updateGrant(member, event.target.checked ? ["full"] : [])}/>{t("teamsAdmin.full")}</label>{(["read", "create", "change", "overview"] as const).map(access => <label className="check" key={access}><input type="checkbox" checked={value.includes("full") || value.includes(access)} disabled={value.includes("full")} onChange={event => updateGrant(member, event.target.checked ? [...value, access] : value.filter(item => item !== access))}/>{t(`teamsAdmin.${access}`)}</label>)}<button className="button secondary" disabled={!grants[member.id]}>{t("teamsAdmin.saveAccess")}</button></fieldset></form>;

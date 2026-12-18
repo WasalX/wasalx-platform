@@ -116,3 +116,6 @@ registerSliceThreeAccessJourneys("ar", role, open, expectBackendError);
 registerSliceThreeTabletJourneys("ar", role, open);
 registerSliceThreeUiRegressions("ar", role, open, expectBackendError);
 registerSettingsControlJourneys("ar", role, open);
+
+import { registerTeamFieldErrors } from "./team-field-errors";
+registerTeamFieldErrors("ar", role, open);

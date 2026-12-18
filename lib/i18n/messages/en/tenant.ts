@@ -1424,6 +1424,7 @@ export const englishTenantMessages = {
   "tenant.team.resendConfirmation.body":
     "The previous email may already be in the destination mailbox. Check it first; a resend can create a duplicate invitation email.",
   "tenant.team.resendConfirmation.type": "After checking, type",
+  "tenant.team.resendConfirmation.label": "Confirmation phrase",
   "tenant.team.resendConfirmation.token": "RESEND",
   "tenant.team.actions.cancel": "Cancel",
   "tenant.team.actions.saving": "Saving…",
@@ -2296,6 +2297,14 @@ export const englishTenantMessages = {
   "tenant.support.drawer.reasonBody":
     "Give a short reason. It is saved in the audit log and cannot be changed later.",
   "tenant.support.drawer.grantedMinutes": "Granted minutes",
+  "tenant.support.drawer.minutesRange":
+    "Enter at least {min} minutes and no more than {max}.",
+  "tenant.support.drawer.minutesPrecision":
+    "Enter a duration that adds up to a whole number of seconds.",
+  "tenant.support.drawer.reasonShort":
+    "Enter a reason with at least {min} characters.",
+  "tenant.support.drawer.reasonControl":
+    "Write the reason on one line without tabs or control characters.",
   "tenant.support.drawer.reasonPlaceholder":
     "Why access is not needed or must end",
   "tenant.audit.appendOnly": "Audit log is append-only",
