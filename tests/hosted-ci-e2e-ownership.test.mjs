@@ -243,6 +243,14 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
         cases,
         `Owner shards must run every ${locale} case exactly once`,
       );
+      const invites = ownerPlans
+        .filter((plan) => plan.locale === locale)
+        .flatMap(({ suite, cases }) =>
+          cases
+            .filter((row) => row.file === "group-invite.fixture.ts")
+            .map((row) => [suite.shard, row.project, row.expectedStatus]),
+        );
+      assert.deepEqual(invites, [[3, "tablet-820", "passed"]]);
       const ownerCaptures = ownerPlans
         .filter((plan) => plan.locale === locale)
         .flatMap((plan) =>
@@ -427,15 +435,29 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
                     : 0;
                 return total + proratedMs + excessPenaltyMs;
               }
-              const [measuredCount, durationMs] = observations?.[index] ?? [
-                0, 0,
-              ];
+              if (observations === undefined) {
+                // Keep the standard planning estimate for default cases. An
+                // overridden case timeout covers setup and execution only,
+                // so reserve the separate project teardown allowance too.
+                for (const { timeoutMs, teardownMs } of group) {
+                  assert(
+                    [timeoutMs, teardownMs].every(
+                      (ms) => Number.isSafeInteger(ms) && ms > 0,
+                    ),
+                    "Missing finite case or teardown timeout for " + key,
+                  );
+                  total +=
+                    timeoutMs === teardownMs
+                      ? timing.unmeasured_case_ms
+                      : Math.max(timing.unmeasured_case_ms, timeoutMs + teardownMs);
+                }
+                return total;
+              }
               assert(
-                observations === undefined ||
-                  (observations.length === samples.length &&
-                    observations[index]),
+                observations.length === samples.length && observations[index],
                 "Missing timing for " + key,
               );
+              const [measuredCount, durationMs] = observations[index];
               assert(
                 [measuredCount, durationMs].every(
                   (value) => Number.isSafeInteger(value) && value >= 0,

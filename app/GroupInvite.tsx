@@ -96,7 +96,7 @@ export function GroupInvite({
 }) {
   const { t } = useI18n();
   const intentKey = groupId.toLowerCase();
-  const [eligible, setEligible] = useState(false);
+  const [eligible, setEligible] = useState<boolean | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [revealed, setRevealed] = useState(false);
   const [confirmation, setConfirmation] = useState<
@@ -227,7 +227,11 @@ export function GroupInvite({
     }
   };
 
-  if (!eligible && !notice) return null;
+  if (!eligible && !notice) {
+    return (
+      <section hidden aria-busy={eligible === null} className="group-invite" />
+    );
+  }
   return (
     <section
       ref={section}
