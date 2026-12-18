@@ -4,7 +4,7 @@ import { join, posix, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const fullInput =
-  /(?:^\.github\/|^patches\/|^scripts\/ci-selection(?:\.test)?\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
+  /(?:^\.github\/|^patches\/|^scripts\/(?:ci-selection(?:\.test)?|check-changed)\.mjs$|(?:^|\/)(?:package\.json|[^/]*lock(?:\.[^/]+)?|pnpm-workspace\.yaml|\.npmrc|[^/]*\.config\.[^/]+|tsconfig[^/]*\.json)$)/iu;
 const documentation = /^docs\/.*\.md$/u;
 const moduleExtensions = [
   "",
@@ -75,6 +75,8 @@ const runners = {
   zammad: [
     ".github/workflows/zammad-compatibility.yml",
     "infra/docker/Dockerfile.zammad",
+    "compose.full.yaml",
+    "scripts/release/image_registry_retry.py",
   ],
   infra: ["scripts/validate-infra.sh"],
   "dev-install": [
@@ -90,20 +92,135 @@ const runnerFiles = new Set(Object.values(runners).flat());
 const builtWorkspace = /^((?:services|packages)\/[^/]+)\/dist\/(.+)$/u;
 const nonFileToken = /^\/|[*${}]|(?:^|\/)\.\.?\/?$/u;
 
+const isTokenChar = new Uint8Array(128);
+for (const ch of "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_@./-[]*${}") {
+  isTokenChar[ch.charCodeAt(0)] = 1;
+}
+
+function extractTokens(
+  contents,
+  validBasenames,
+  validAfterDot,
+  validLast2,
+  maxBasenameLen,
+  keepLeadingSlash,
+  keepTrailingSlash,
+) {
+  const tokens = new Set();
+  const len = contents.length;
+  let pos = 0;
+  while ((pos = contents.indexOf("/", pos)) !== -1) {
+    let start = pos;
+    let invalid = false;
+    while (start > 0) {
+      const c = contents.charCodeAt(start - 1);
+      if (c >= 128 || !isTokenChar[c]) break;
+      if (c === 42 || c === 36 || c === 123 || c === 125) invalid = true;
+      start--;
+    }
+    let lastSlash = pos;
+    let end = pos + 1;
+    while (end < len) {
+      const c = contents.charCodeAt(end);
+      if (c >= 128 || !isTokenChar[c]) break;
+      if (c === 47) lastSlash = end;
+      else if (c === 42 || c === 36 || c === 123 || c === 125) invalid = true;
+      end++;
+    }
+    if (
+      !invalid &&
+      end - start > 1 &&
+      (keepLeadingSlash || contents.charCodeAt(start) !== 47)
+    ) {
+      const firstChar = contents.charCodeAt(start);
+      const trailingSlash = lastSlash === end - 1;
+      if (
+        keepLeadingSlash ||
+        firstChar === 64 ||
+        (keepTrailingSlash && trailingSlash) ||
+        (!trailingSlash &&
+          end - lastSlash - 1 <= maxBasenameLen &&
+          (end - lastSlash - 1 === 1 ||
+            validLast2[
+              (contents.charCodeAt(end - 2) << 8) | contents.charCodeAt(end - 1)
+            ]) &&
+          validBasenames.has(contents.slice(lastSlash + 1, end)))
+      ) {
+        tokens.add(contents.slice(start, end));
+      }
+    }
+    pos = end;
+  }
+  pos = 0;
+  while ((pos = contents.indexOf(".", pos)) !== -1) {
+    const c1 = pos + 1 < len ? contents.charCodeAt(pos + 1) : 0;
+    const t1 = c1 < 128 && isTokenChar[c1] ? c1 : 0;
+    const c2 = t1 && pos + 2 < len ? contents.charCodeAt(pos + 2) : 0;
+    const t2 = c2 < 128 && isTokenChar[c2] ? c2 : 0;
+    if (!validAfterDot[(t1 << 8) | t2]) {
+      pos += 1;
+      continue;
+    }
+    let hasSlash = false;
+    let start = pos;
+    while (start > 0) {
+      const c = contents.charCodeAt(start - 1);
+      if (c >= 128 || !isTokenChar[c]) break;
+      if (c === 47) {
+        hasSlash = true;
+        break;
+      }
+      start--;
+    }
+    let end = pos + 1;
+    while (end < len) {
+      const c = contents.charCodeAt(end);
+      if (c >= 128 || !isTokenChar[c]) break;
+      if (c === 47) hasSlash = true;
+      end++;
+    }
+    const tokLen = end - start;
+    if (
+      !hasSlash &&
+      tokLen > 1 &&
+      tokLen <= maxBasenameLen &&
+      validLast2[
+        (contents.charCodeAt(end - 2) << 8) | contents.charCodeAt(end - 1)
+      ]
+    ) {
+      const tok = contents.slice(start, end);
+      if (validBasenames.has(tok)) tokens.add(tok);
+    }
+    pos = end;
+  }
+  return tokens;
+}
+
+const staticImportPattern =
+  /^[ \t]*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?:\*|\{)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu;
+const dynamicImportPattern = /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu;
+
 function sourceImports(contents) {
   const imports = new Set();
-  for (const [, reference] of contents.matchAll(
-    /^\s*(?:import\s+(?!type\s)(?:[^;]*?\sfrom\s+)?|export\s+(?!type\s)[^;]*?\sfrom\s+)["']([^"']+)["']/gmu,
-  ))
-    imports.add(reference);
-  for (const [, reference] of contents.matchAll(
-    /\b(?:import|require)\(\s*["']([^"']+)["']\s*\)/gu,
-  ))
-    imports.add(reference);
+  if (contents.includes("import") || contents.includes("from")) {
+    staticImportPattern.lastIndex = 0;
+    let match;
+    while ((match = staticImportPattern.exec(contents)) !== null) {
+      imports.add(match[1]);
+    }
+  }
+  if (contents.includes("require(") || contents.includes("import(")) {
+    dynamicImportPattern.lastIndex = 0;
+    let match;
+    while ((match = dynamicImportPattern.exec(contents)) !== null) {
+      imports.add(match[1]);
+    }
+  }
   return imports;
 }
 
 export function readPrDiff(cwd, base) {
+  if (!base) throw new Error("PR merge base unavailable");
   const git = (...args) =>
     execFileSync("git", args, {
       cwd,
@@ -173,7 +290,48 @@ function dependencyGraph(tracked, cwd) {
   }
   const browserSources = [...new Set(browserDirectories.values())];
   const directories = new Map();
+  const trackedLookup = new Map();
+  const validBasenames = new Set();
+  const validAfterDot = new Uint8Array(65536);
+  const validLast2 = new Uint8Array(65536);
+  let maxBasenameLen = 0;
+  const addLookup = (key, target) => {
+    let list = trackedLookup.get(key);
+    if (!list) {
+      list = [];
+      trackedLookup.set(key, list);
+    }
+    if (!list.includes(target)) list.push(target);
+    const slash = key.lastIndexOf("/");
+    const base = slash === -1 ? key : key.slice(slash + 1);
+    if (!validBasenames.has(base)) {
+      validBasenames.add(base);
+      if (base.length > maxBasenameLen) maxBasenameLen = base.length;
+      if (base.length >= 2) {
+        const l1 = base.charCodeAt(base.length - 2);
+        const l2 = base.charCodeAt(base.length - 1);
+        if (l1 < 128 && l2 < 128) validLast2[(l1 << 8) | l2] = 1;
+      }
+      for (let p = base.indexOf("."); p !== -1; p = base.indexOf(".", p + 1)) {
+        const c1 = p + 1 < base.length ? base.charCodeAt(p + 1) : 0;
+        const c2 = p + 2 < base.length ? base.charCodeAt(p + 2) : 0;
+        if (c1 < 128 && c2 < 128) validAfterDot[(c1 << 8) | c2] = 1;
+      }
+    }
+  };
   for (const file of tracked) {
+    addLookup(file, file);
+    for (const extension of moduleExtensions) {
+      if (extension && file.endsWith(extension)) {
+        addLookup(file.slice(0, -extension.length), file);
+      }
+    }
+    if (file.endsWith(".ts")) {
+      const stem = file.slice(0, -3);
+      addLookup(`${stem}.js`, file);
+      addLookup(`${stem}.mjs`, file);
+      addLookup(`${stem}.cjs`, file);
+    }
     for (
       let directory = posix.dirname(file);
       directory !== ".";
@@ -186,10 +344,12 @@ function dependencyGraph(tracked, cwd) {
   for (const file of tracked) {
     const runner = runnerFiles.has(file);
     const terminal = fullInput.test(file);
+    const workflow = file.startsWith(".github/workflows/");
+    const action = /^\.github\/actions\/.+\/action\.ya?ml$/u.test(file);
     const dockerfile = /(?:^|\/)Dockerfile(?:\.|$)/u.test(file);
     const source =
       /\.(?:[cm]?[jt]sx?|py|rb|sh|css|[jt]oml|json|ya?ml|hcl)$/u.test(file);
-    if ((terminal && !runner) || (!source && !dockerfile)) continue;
+    if ((terminal && !runner && !action) || (!source && !dockerfile)) continue;
 
     // A runner declaration can seed a lane without passing reach to other lanes.
     const entryInputs = new Set();
@@ -200,28 +360,57 @@ function dependencyGraph(tracked, cwd) {
       for (const input of directories.get(directory) ?? [])
         if (include(input)) entryInputs.add(input);
     };
-    const edges = terminal ? entryInputs : new Set();
-    if (!terminal) dependencies.set(file, edges);
+    const edges = terminal && !action ? entryInputs : new Set();
+    if (!terminal || action) dependencies.set(file, edges);
     if (runner) runnerInputs.set(file, entryInputs);
+    if (file === "scripts/build-services.mjs") {
+      // The shared build compiles workspace projects even when their sources already map to other lanes.
+      for (const root of ["packages", "services"])
+        for (const input of directories.get(root) ?? []) edges.add(input);
+    }
     let contents = sources.get(file) ?? read(file);
-    const workflow = file.startsWith(".github/workflows/");
-    if (workflow) {
+    if (workflow || action) {
+      for (const [, directory] of contents.matchAll(
+        /^ +(?:- +)?uses: *['"]?(\.\/\.github\/actions\/[\w./-]+)(?=['"\s]|$)/gmu,
+      )) {
+        const candidates = ["action.yml", "action.yaml"].map((name) =>
+          posix.join(directory, name),
+        );
+        const manifest = candidates.find((candidate) => tracked.has(candidate));
+        if (!manifest)
+          throw new Error(`missing local action manifest (${directory})`);
+        edges.add(manifest);
+      }
+      if (action) {
+        for (const [, args] of contents.matchAll(/\bhashFiles\(([^}]*)\)/gu)) {
+          for (const [, path] of args.matchAll(/'([^']+)'/gu)) {
+            if (!path.includes("*")) {
+              if (tracked.has(path)) edges.add(path);
+              continue;
+            }
+            for (const input of tracked)
+              if (posix.matchesGlob(input, path)) edges.add(input);
+          }
+        }
+      }
       const scripts = tracked.has("package.json")
         ? JSON.parse(read("package.json")).scripts
         : {};
-      contents = [
-        ...contents.matchAll(
-          /^([ ]+)(?:- )?run: +([^\r\n]+)(?:\r?\n((?:\1 +[^\r\n]+\r?\n)*))?/gmu,
-        ),
-      ]
-        .map(([, , command, block]) => {
-          const script = /^pnpm run (\S+)$/u.exec(command)?.[1];
-          if (script) return scripts?.[script] ?? command;
-          return /^[|>]/u.test(command) ? block : command;
-        })
-        .join("\n");
+      // Keep file inputs in env and with alongside the commands they configure.
+      for (const [, name] of contents.matchAll(
+        /^ +(?:- )?run: +pnpm run ([\w:-]+)(?=\s|$)/gmu,
+      ))
+        if (scripts?.[name]) contents += "\n" + scripts[name];
     }
-    const tokens = new Set(contents.match(/[@.\w/\-[\]*${}]+/gu));
+    const tokens = extractTokens(
+      contents,
+      validBasenames,
+      validAfterDot,
+      validLast2,
+      maxBasenameLen,
+      dockerfile,
+      runner && !dockerfile,
+    );
     const testDir = browserDirectories.get(file);
     if (file === ".storybook/main.ts") {
       for (const [, root] of contents.matchAll(
@@ -289,26 +478,46 @@ function dependencyGraph(tracked, cwd) {
         }
       }
     }
-    const imports = sourceImports(contents);
+    let imports;
+    const getImports = () => {
+      if (!imports) {
+        imports = /\.[cm]?[jt]sx?$/u.test(file)
+          ? sourceImports(contents)
+          : new Set();
+        // The visual spec delegates each browser journey to a child Node process.
+        if (
+          tests.has(file) &&
+          contents.includes("spawn(process.execPath, [script]")
+        ) {
+          for (const token of tokens)
+            if (token.endsWith("-browser.mjs")) imports.add(token);
+        }
+      }
+      return imports;
+    };
     // Node resolves literal --import arguments from the child process's cwd.
     const preloads = new Set();
-    for (const [, reference] of contents.matchAll(
-      /["']--import(?:["']\s*,\s*["']|=)(\.\/[\w./-]+)["']/gu,
-    ))
-      preloads.add(reference);
+    if (contents.includes("--import")) {
+      for (const [, reference] of contents.matchAll(
+        /["']--import(?:["']\s*,\s*["']|=)(\.\/[\w./-]+)["']/gu,
+      ))
+        preloads.add(reference);
+    }
     const commands = new Set();
     if (runner) {
       // Runner fixtures can start workspace executables through nested helpers.
       const runtimeFiles = new Set([file]);
       for (const runtimeFile of runtimeFiles) {
         const source = runtimeFile === file ? contents : read(runtimeFile);
-        for (const reference of sourceImports(source)) {
-          const fixture = posix.join(posix.dirname(runtimeFile), reference);
-          if (
-            /^tests\/(?:fixtures|helpers|support)\//u.test(fixture) &&
-            tracked.has(fixture)
-          )
-            runtimeFiles.add(fixture);
+        if (/\.[cm]?[jt]sx?$/u.test(runtimeFile)) {
+          for (const reference of sourceImports(source)) {
+            const fixture = posix.join(posix.dirname(runtimeFile), reference);
+            if (
+              /^tests\/(?:fixtures|helpers|support)\//u.test(fixture) &&
+              tracked.has(fixture)
+            )
+              runtimeFiles.add(fixture);
+          }
         }
         for (const [, workspace] of source.matchAll(
           /\b((?:services|packages)\/[\w-]+)\/dist\/[\w./-]+/gu,
@@ -347,55 +556,75 @@ function dependencyGraph(tracked, cwd) {
         }
       }
     }
-    // The visual spec delegates each browser journey to a child Node process.
-    if (
-      tests.has(file) &&
-      contents.includes("spawn(process.execPath, [script]")
-    ) {
-      for (const token of tokens)
-        if (token.endsWith("-browser.mjs")) imports.add(token);
+    // Joined fixture paths can name other tests, including Rails scenarios.
+    if (contents.includes("process.cwd()")) {
+      for (const [, parts] of contents.matchAll(
+        /\bjoin\(\s*process\.cwd\(\)((?:\s*,\s*["'][^"']+["'])+)\s*,?\s*\)/gu,
+      )) {
+        const segments = [...parts.matchAll(/["']([^"']+)["']/gu)];
+        const path = posix.join(...segments.map((match) => match[1]));
+        if (tracked.has(path)) edges.add(path);
+      }
     }
-    // The native compatibility harness loads these scripts before executing them in Rails.
-    if (tests.has(file) && contents.includes("...railsIntegrationRunner")) {
-      for (const [, reference] of contents.matchAll(
-        /\breadFile\(join\(process\.cwd\(\), ["'](tests\/[^"']+\.rb)["']/gu,
-      ))
-        imports.add(reference);
-    }
+    const dir = posix.dirname(file);
     for (const token of tokens) {
+      const hasSlash = token.includes("/");
+      if (!hasSlash && !validBasenames.has(token)) continue;
       if (nonFileToken.test(token) || !/\w/u.test(token)) continue;
-      const workspace = /^(?<name>@[^/]+\/[^/]+)/u.exec(token)?.groups.name;
-      if (owned.has(workspace)) edges.add(owned.get(workspace));
-      if (!token.includes("/") && !token.includes(".")) continue;
-      const local = posix.join(posix.dirname(file), token);
+      if (hasSlash && token.charCodeAt(0) === 64) {
+        const firstSlash = token.indexOf("/");
+        const secondSlash = token.indexOf("/", firstSlash + 1);
+        const workspace =
+          secondSlash === -1 ? token : token.slice(0, secondSlash);
+        if (owned.has(workspace)) edges.add(owned.get(workspace));
+        if (token.charCodeAt(1) !== 47) continue;
+      }
+      const local = hasSlash
+        ? token.charCodeAt(0) === 46 ||
+          token.includes("/.") ||
+          token.includes("//")
+          ? posix.join(dir, token)
+          : dir === "."
+            ? token
+            : `${dir}/${token}`
+        : dir === "."
+          ? token
+          : `${dir}/${token}`;
       const path =
         token.startsWith("@/") ||
-        (token.startsWith("./") && (workflow || preloads.has(token)))
+        (token.startsWith("./") && (workflow || action || preloads.has(token)))
           ? token.slice(2)
           : token;
       if (runner && !dockerfile && token.endsWith("/")) {
         for (const directory of new Set([local, path]))
           addDirectory(directory.replace(/\/$/u, ""));
       }
-      for (const reference of [local, path]) {
-        const built = builtWorkspace.exec(reference);
+      const refs = local === path ? [local] : [local, path];
+      for (const reference of refs) {
+        const built = reference.includes("/dist/")
+          ? builtWorkspace.exec(reference)
+          : null;
         let source = reference;
         if (built) {
           const [, workspace, output] = built;
           source = /^(?:services|packages)\/[^/]+\/src\//u.test(output)
             ? output
             : `${workspace}/src/${output}`;
-          if (imports.has(token)) edges.add(workspace);
+          if (getImports().has(token)) edges.add(workspace);
         }
-        for (const candidate of new Set([
-          reference,
-          source,
-          source.replace(/\.[cm]?js$/u, ".ts"),
-        ])) {
-          for (const extension of moduleExtensions) {
-            const target = candidate + extension;
-            if (!tracked.has(target)) continue;
-            if (!tests.has(target) || imports.has(token)) edges.add(target);
+        const candidates =
+          source === reference ? [reference] : [reference, source];
+        for (const candidate of candidates) {
+          const matches = trackedLookup.get(candidate);
+          if (!matches) continue;
+          for (const target of matches) {
+            if (
+              workflow ||
+              action ||
+              !tests.has(target) ||
+              getImports().has(token)
+            )
+              edges.add(target);
             if (tests.has(target) && commands.has(token))
               entryInputs.add(target);
           }
@@ -403,44 +632,49 @@ function dependencyGraph(tracked, cwd) {
       }
     }
   }
-  return { dependencies, runnerInputs, owned, tests };
+  return { dependencies, directories, runnerInputs, owned, tests };
 }
 
-function reach(seeds, tracked, { dependencies, owned, tests }) {
+function reach(seeds, { dependencies, directories, owned, tests }) {
   const reached = new Set(seeds);
-  const directories = new Set(owned.values());
+  const ownedDirectories = new Set(owned.values());
   for (const file of reached) {
     for (const dependency of dependencies.get(file) ?? [])
       reached.add(dependency);
-    if (directories.has(file)) {
-      for (const input of tracked)
-        if (input.startsWith(`${file}/`) && !tests.has(input))
-          reached.add(input);
+    if (ownedDirectories.has(file)) {
+      for (const input of directories.get(file) ?? [])
+        if (!tests.has(input)) reached.add(input);
     }
   }
   return reached;
 }
 
-export function planSelection(event, base, cwd = process.cwd()) {
-  const full = (reason) => ({ full: true, checks: true, lanes: {}, reason });
-  if (event !== "pull_request") return full(`full suite for ${event}`);
-  try {
-    const { changes, tracked } = readPrDiff(cwd, base);
+const full = (reason) => ({ full: true, checks: true, lanes: {}, reason });
+
+function selectionInputs(tracked, cwd) {
+  const graph = dependencyGraph(tracked, cwd);
+  const jobInputs = Object.entries(runners).map(([job, seeds]) => {
+    const inputs = seeds.flatMap((seed) => [
+      seed,
+      ...(graph.runnerInputs.get(seed) ?? []),
+    ]);
+    return [job, reach(inputs, graph)];
+  });
+  return { jobInputs, checkInputs: reach(graph.tests, graph) };
+}
+
+// The caller supplies one fixed checkout for the lifetime of this planner.
+export function createSelectionPlanner(tracked, cwd) {
+  let inputs;
+  return (changes) => {
     for (const { status, file } of changes) {
       // Any added, deleted or renamed path runs everything: the checks matrix guards every new path name.
       if (fullInput.test(file) || status !== "M") {
         return full(`shared or structural input changed (${file})`);
       }
     }
-    const graph = dependencyGraph(tracked, cwd);
-    const jobInputs = Object.entries(runners).map(([job, seeds]) => {
-      const inputs = seeds.flatMap((seed) => [
-        seed,
-        ...(graph.runnerInputs.get(seed) ?? []),
-      ]);
-      return [job, reach(inputs, tracked, graph)];
-    });
-    const checkInputs = reach(graph.tests, tracked, graph);
+    inputs ??= selectionInputs(tracked, cwd);
+    const { jobInputs, checkInputs } = inputs;
     const files = changes.map(({ file }) => file);
     const selects = (inputs) => files.some((file) => inputs.has(file));
     const unmapped = files.find(
@@ -459,12 +693,68 @@ export function planSelection(event, base, cwd = process.cwd()) {
       ),
       reason: "verified diff and dependency graph",
     };
+  };
+}
+
+export function planSelection(event, base, cwd = process.cwd()) {
+  if (event !== "pull_request") return full(`full suite for ${event}`);
+  try {
+    const { changes, tracked } = readPrDiff(cwd, base);
+    return createSelectionPlanner(tracked, cwd)(changes);
   } catch (error) {
     return full(`selection unavailable (${error.code ?? error.message})`);
   }
 }
 
+// ci-gate compares this record, made by the base copy of this file, with the
+// candidate plan. Keep this module self-contained (Node built-ins only) so the
+// base copy runs unchanged from a temporary path.
+export function selectionRecord(event, base, cwd = process.cwd()) {
+  const plan = planSelection(event, base, cwd);
+  // Bind full commit IDs only: a revision such as HEAD^1 cannot be checked later.
+  const commit = (revision) => {
+    if (!revision) return null;
+    try {
+      const sha = execFileSync(
+        "git",
+        ["rev-parse", "--verify", "--end-of-options", `${revision}^{commit}`],
+        {
+          cwd,
+          encoding: "utf8",
+          windowsHide: true,
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      ).trim();
+      return /^[0-9a-f]{40}$/u.test(sha) ? sha : null;
+    } catch {
+      return null;
+    }
+  };
+  return {
+    schema: 1,
+    base: commit(base),
+    head: commit("HEAD"),
+    full: plan.full,
+    checks: plan.checks,
+    lanes: plan.lanes,
+    reason: plan.reason.replace(/[\r\n]/gu, " "),
+  };
+}
+
 if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(resolve(process.argv[1])).href &&
+  process.env.CI_SELECTION_RECORD === "1"
+) {
+  const record = selectionRecord(
+    process.env.GITHUB_EVENT_NAME,
+    process.env.BASE,
+  );
+  appendFileSync(
+    process.env.GITHUB_OUTPUT,
+    `record=${JSON.stringify(record)}\n`,
+  );
+} else if (
   process.argv[1] &&
   import.meta.url === pathToFileURL(resolve(process.argv[1])).href
 ) {

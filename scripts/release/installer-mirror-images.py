@@ -593,23 +593,57 @@ def verify_active(rows, base):
         print(f"Verified {active}")
 
 
+def verify_fixture(name, candidate, base):
+    fixtures = {row[0]: row[1:] for row in candidate}
+    previous = {row[0]: row[1:] for row in base}
+    if name not in fixtures:
+        raise ValueError(f"{name}: active fixture is missing from the inventory")
+    upstream, active, _ = fixtures[name]
+    mirror, digest = parse_reference(active, name)
+    if name not in previous:
+        raise ValueError(f"{name}: stage this fixture on main before activation")
+    old_upstream, old_active, old_staged = previous[name]
+    old_mirror, old_digest = parse_reference(old_active, name)
+    staged_digest = parse_reference(old_staged, name)[1] if old_staged else None
+    if (upstream, mirror) != (old_upstream, old_mirror) or digest not in (
+        old_digest,
+        staged_digest,
+    ):
+        raise ValueError(f"{name}: stage this exact digest on main before activation")
+    verify_manifest(active, timeout=8)
+    print(f"Verified {active}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "command", choices=["publish", "verify", "references", "fixture"]
+        "command", choices=["publish", "verify", "references", "fixture", "verify-fixture"]
     )
     parser.add_argument("fixture", nargs="?")
     parser.add_argument("--pull", action="store_true")
     parser.add_argument("--base")
     args = parser.parse_args()
-    if args.command == "verify" and not re.fullmatch("[0-9a-f]{40}", args.base or ""):
-        parser.error("verify requires the exact protected base SHA")
-    if args.command == "fixture" and not args.fixture:
-        parser.error("fixture requires an inventory name")
-    if args.command != "fixture" and (args.fixture or args.pull):
-        parser.error("only fixture accepts a name or --pull")
+    if args.command in {"verify", "verify-fixture"} and not re.fullmatch(
+        "[0-9a-f]{40}", args.base or ""
+    ):
+        parser.error(f"{args.command} requires the exact protected base SHA")
+    if (args.command in {"fixture", "verify-fixture"}) != bool(args.fixture):
+        parser.error("an inventory name is required only for fixture and verify-fixture")
+    if args.pull and args.command != "fixture":
+        parser.error("only fixture accepts --pull")
 
     compose = load_compose(COMPOSE.read_bytes())
+    if args.command == "verify-fixture":
+        base = [
+            load_compose(subprocess.check_output(["git", "show", f"{args.base}:{path}"], timeout=5))
+            for path in (COMPOSE, BASE_COMPOSE)
+        ]
+        verify_fixture(
+            args.fixture,
+            fixture_inventory(compose, load_compose(BASE_COMPOSE.read_bytes())),
+            fixture_inventory(*base),
+        )
+        return
     if args.command in {"fixture", "publish"}:
         fixtures = {
             name: (upstream, reference, staged)
