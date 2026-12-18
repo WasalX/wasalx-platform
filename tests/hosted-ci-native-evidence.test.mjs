@@ -1323,8 +1323,8 @@ class Attribution(unittest.TestCase):
                     self.assertEqual(self.decide(legs, stable)[0], {self.target: 12.5})
 
     def test_unlisted_callees_and_unreadable_graphs_fail_closed(self):
-        graph = {".github/workflows/ci.yml": "jobs:\n  a:\n    uses: ./.github/workflows/new-callee.yml\n",
-                 ".github/workflows/new-callee.yml": "jobs:\n  b:\n    uses: './.github/workflows/nested.yaml'\n",
+        graph = {".github/workflows/ci.yml": "jobs:\n  call:\n    uses: ./.github/workflows/new-callee.yml\n",
+                 ".github/workflows/new-callee.yml": "jobs:\n  nest:\n    uses: './.github/workflows/nested.yaml'\n",
                  ".github/workflows/nested.yaml": "jobs: {}\n"}
         self.assertEqual(v.ci_workflows(graph.get), set(graph))
         for path in [".github/workflows/new-callee.yml", ".github/workflows/nested.yaml"]:
@@ -1354,7 +1354,7 @@ class Attribution(unittest.TestCase):
             def api(url, raw):
                 calls.append(url)
                 if url.startswith(f"repos/{repo}/contents/.github/workflows/ci.yml?ref=merge"):
-                    return "jobs:\n  p:\n    uses: ./.github/workflows/privacy.yml\n"
+                    return "jobs:\n  privacy:\n    uses: ./.github/workflows/privacy.yml\n"
                 if url.startswith(f"repos/{repo}/contents/.github/workflows/privacy.yml?ref=merge"):
                     return "jobs: {}\n"
                 return json.dumps(attributed)
