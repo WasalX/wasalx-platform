@@ -141,7 +141,7 @@ export function registerUrlStateJourneys(
         route.fulfill({ json: teamData }),
       );
       await open(page, "team");
-      const workspace = page.locator("#main-content");
+      const workspace = await waitForTenantView(page, "team");
       const tablist = workspace.getByRole("tablist", {
         name: t("tenant.team.tabs.label"),
         exact: true,
@@ -278,7 +278,8 @@ export function registerUrlStateJourneys(
     test("Settings sections sync the tab URL and open from the Quick Jump Settings sections group", async ({
       page,
     }, testInfo) => {
-      const workspace = page.locator("#main-content");
+      await open(page, "settings");
+      const workspace = await waitForTenantView(page, "settings");
       const settingsTabs = workspace.getByRole("tablist", {
         name: t("tenant.settings.sections.label"),
         exact: true,
@@ -300,7 +301,6 @@ export function registerUrlStateJourneys(
           .toBe(key === "general" ? null : key);
       };
 
-      await open(page, "settings");
       await expectSection("general");
       // Customer email is an owner section; an administrator sees the readable sections only.
       await expect(settingsTabs.getByRole("tab")).toHaveText(

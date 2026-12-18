@@ -198,10 +198,10 @@ export function installApplicationHooks() {
 
 export async function open(page: Page, view = "overview") {
   await page.goto(view === "overview" ? "/app" : `/app?view=${view}`);
+  const workspace = await waitForTenantView(page, view);
   await expect(
-    page.getByRole("heading", { level: 1, name: titles[view] }),
+    workspace.getByRole("heading", { level: 1, name: titles[view] }),
   ).toBeVisible();
-  await waitForTenantView(page, view);
   await expect(page).toHaveTitle(`${titles[view]} · WasalX`);
 }
 

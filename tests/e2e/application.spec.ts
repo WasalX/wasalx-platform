@@ -1,4 +1,4 @@
-import { waitForTenantView } from "./tenant-view-ready";
+import { tenantWorkspace, waitForTenantView } from "./tenant-view-ready";
 import { workspaceAccessJourney } from "./workspace-access.fixture";
 import { registerOperationsScreenshots } from "./operations-screenshots.fixture";
 import { expectAxeClean } from "../helpers/axe";
@@ -58,7 +58,7 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   for (const name of navigationByRole[role]) {
     const view = viewForNavigation[name];
     await navigationLink(page, name).click();
-    await expect(page.getByRole("heading", { level: 1, name: titles[view] })).toBeVisible();
+    await expect((await waitForTenantView(page, view)).getByRole("heading", { level: 1, name: titles[view] })).toBeVisible();
     await expect(page).toHaveTitle(`${titles[view]} · WasalX`);
     await expect(page).toHaveURL(view === "overview" ? /^http:\/\/localhost:\d+\/app\/?$/u : new RegExp(`[?&]view=${view}(?:&|$)`, "u"));
   }
@@ -98,7 +98,7 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await navigationLink(page, "Connections").click();
   await navigationLink(page, "Groups").click();
   await page.goBack();
-  await expect(page.getByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
+  await expect((await waitForTenantView(page, "connections")).getByRole("heading", { level: 1, name: "Connections" })).toBeVisible();
   await expect(page).toHaveTitle("Connections · WasalX");
 
   const themeButton = page.getByRole("button", { name: /Switch to (light|dark) theme/u });
@@ -117,8 +117,8 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await page.keyboard.type("ops/line");
   await expect(connectionSearch).toHaveValue("ops/line");
   await connectionSearch.fill("");
-  await expect(page.getByRole("heading", { level: 2, name: "Messaging connections" })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: "Data services" })).toBeVisible();
+  await expect(tenantWorkspace(page).getByRole("heading", { level: 2, name: "Messaging connections" })).toBeVisible();
+  await expect(tenantWorkspace(page).getByRole("heading", { level: 2, name: "Data services" })).toBeVisible();
   await page
     .getByRole("combobox", { name: "Filter connections by state", exact: true })
     .selectOption("ACTION_REQUIRED");
@@ -153,7 +153,7 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(quickJumpOptions.first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Enter");
   await expect(quickJumpDialog).toHaveCount(0);
-  await expect(page.getByRole("heading", { level: 1, name: titles.groups })).toBeVisible();
+  await expect((await waitForTenantView(page, "groups")).getByRole("heading", { level: 1, name: titles.groups })).toBeVisible();
   await expect(page).toHaveURL(/[?&]view=groups(?:&|$)/u);
 });
 
@@ -181,7 +181,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   }
   await expect(primary.getByRole("link")).toHaveCount(navigationByRole[role].length);
   await navigationLink(page, target).click();
-  await expect(page.getByRole("heading", { level: 1, name: titles[viewForNavigation[target]] })).toBeVisible();
+  await expect((await waitForTenantView(page, viewForNavigation[target])).getByRole("heading", { level: 1, name: titles[viewForNavigation[target]] })).toBeVisible();
 
   const geometry = await page.evaluate(() => ({
     viewport: window.innerWidth,
@@ -209,9 +209,9 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
         await route.fulfill({ json: { items: [], next_cursor: null } });
       });
       await inbox.click();
-      await expect(page.getByRole("heading", { level: 1, name: titles.inbox })).toBeVisible();
+      await expect((await waitForTenantView(page, "inbox")).getByRole("heading", { level: 1, name: titles.inbox })).toBeVisible();
       await expect(page.getByRole("navigation", { name: "Conversation workspace" })).toBeVisible();
-      await expect(page.getByRole("heading", { name: "No conversations here" })).toBeVisible();
+      await expect(tenantWorkspace(page).getByRole("heading", { name: "No conversations here" })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport);
     }
   } else {
@@ -256,8 +256,8 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   });
 
   await page.goto("/app?view=cases&ticket=10382");
-  await waitForTenantView(page, "cases");
-  await expect(page.getByRole("heading", { level: 1, name: "Cases" })).toBeVisible();
+  const cases = await waitForTenantView(page, "cases");
+  await expect(cases.getByRole("heading", { level: 1, name: "Cases" })).toBeVisible();
   await expect(page.getByLabel("Search linked cases")).toHaveValue("10382");
   await expect(page.getByRole("status")).toContainText(/showing the link for support case.*#10382/iu);
   await expect(page.getByRole("row", { name: /1234567890.*10382/u })).toBeVisible();
@@ -277,7 +277,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await open(page, "deliveries");
   await page.getByRole("button", { name: "Open case #10382" }).click();
   await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
-  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
+  await expect((await waitForTenantView(page, "inbox")).getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
   await expect(page.locator('[data-article-id="9082"]')).toContainText(selectedArticle.body);
   expect(inboxReads).toEqual(expect.arrayContaining([
     { operation: "LIST", input: { ticket_number: "10382", limit: 1 } },
@@ -287,10 +287,10 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await expectAxeClean(page);
   await page.goBack();
   await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$)/u);
-  await expect(page.getByRole("heading", { level: 1, name: "Message delivery" })).toBeVisible();
+  await expect((await waitForTenantView(page, "deliveries")).getByRole("heading", { level: 1, name: "Message delivery" })).toBeVisible();
   await page.goForward();
   await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
-  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
+  await expect((await waitForTenantView(page, "inbox")).getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
   await expect(page.locator('[data-article-id="9082"]')).toContainText(selectedArticle.body);
 
   await page.goto("/app?view=deliveries&delivery=16000000-0000-4000-8000-000000000003");
@@ -352,6 +352,6 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await expect(alert).toContainText("Support requests unavailable");
   await expect(alert).toContainText("temporarily unavailable");
   await alert.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByRole("heading", { name: "Access requests" })).toBeVisible();
+  await expect(tenantWorkspace(page).getByRole("heading", { name: "Access requests" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Review" }).first()).toBeVisible();
 });

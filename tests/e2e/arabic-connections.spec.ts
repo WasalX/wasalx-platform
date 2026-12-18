@@ -1,3 +1,4 @@
+import { tenantWorkspace } from "./tenant-view-ready";
 import { expect, test } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { expectAxeClean } from "../helpers/axe";
@@ -15,7 +16,6 @@ import {
   registerConnectionTabletJourneys,
 } from "./connection-recovery.fixture";
 import { registerDialogFocusJourneys } from "./dialog-focus.fixture";
-
 installArabicHooks();
 
 test("Arabic data-service connections keep recovery and read-only states clear", async ({
@@ -54,7 +54,7 @@ test("Arabic data-service connections keep recovery and read-only states clear",
     await route.fulfill({ json: integrations });
   });
   await open(page, "connections");
-  const connections = page.locator("#main-content").getByRole("region", {
+  const connections = tenantWorkspace(page).getByRole("region", {
     name: arabicMessages["routing.integrations.title"],
     exact: true,
   });

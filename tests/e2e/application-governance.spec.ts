@@ -1,3 +1,4 @@
+import { waitForTenantView } from "./tenant-view-ready";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   auditWorkspaceJourney,
@@ -14,7 +15,6 @@ import {
   role,
 } from "./application-spec.fixture";
 import { expect, test } from "@playwright/test";
-
 installApplicationHooks();
 registerPrivacySettingsJourneys("en", role);
 registerAuditPagingJourney("en", role);
@@ -57,7 +57,7 @@ test(
     await leaveClick;
     await expect(page).toHaveURL(/\/app$/u);
     await expect(
-      page.getByRole("heading", { level: 1, name: "Operational overview" }),
+      (await waitForTenantView(page, "overview")).getByRole("heading", { level: 1, name: "Operational overview" }),
     ).toBeVisible();
   },
 );

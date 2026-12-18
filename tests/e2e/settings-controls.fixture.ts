@@ -3,6 +3,7 @@ import type { Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { waitForTenantView } from "./tenant-view-ready";
 
 // Issue 1418 (#1385): Settings MFA targets, reading-direction tab keys and select chevrons.
 // Runs in the tenant_admin shard only (#527); the owner-only DELETE confirmation is not reachable here.
@@ -57,7 +58,7 @@ export function registerSettingsControlJourneys(
       "dir",
       rtl ? "rtl" : "ltr",
     );
-    const workspace = page.locator("#main-content");
+    const workspace = await waitForTenantView(page, "settings");
     const tabs = workspace.getByRole("tablist", {
       name: t("tenant.settings.sections.label"),
       exact: true,

@@ -4,6 +4,7 @@ import { formatNumber } from "../../lib/i18n/format";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
+import { waitForTenantView } from "./tenant-view-ready";
 
 const tablet = { tag: ["@tablet", "@tablet-only"] };
 const ready = '[data-application-ready="true"]';
@@ -103,6 +104,7 @@ export function registerSliceFourTabletJourneys(
         });
 
         await open(page, "automation");
+        const automation = await waitForTenantView(page, "automation");
         await expectTablet(page);
         await start.click();
         await expect(heading).toBeFocused();
@@ -132,7 +134,7 @@ export function registerSliceFourTabletJourneys(
 
         expectFailure(page, flowPath, 503);
         await save.click();
-        await expect(page.locator("#bot-feedback")).toContainText(
+        await expect(automation.locator("#bot-feedback")).toContainText(
           t("common.errors.unavailable"),
         );
         await expect(field).toHaveValue(name);
@@ -189,10 +191,11 @@ export function registerSliceFourTabletJourneys(
         });
 
         await open(page, "routing");
+        const routing = await waitForTenantView(page, "routing");
         await expectTablet(page);
         await button(page, t("routing.versions.new")).click();
         await expect(
-          page.getByRole("heading", {
+          routing.getByRole("heading", {
             name: t("routing.editor.title"),
             exact: true,
           }),

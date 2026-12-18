@@ -1,3 +1,4 @@
+import { tenantWorkspace, waitForTenantView } from "./tenant-view-ready";
 import { expectAxeClean } from "../helpers/axe";
 import {
   registerSliceThreeAccessJourneys,
@@ -11,7 +12,6 @@ import {
   role,
 } from "./application-spec.fixture";
 import { expect, test } from "@playwright/test";
-
 installApplicationHooks();
 
 (role === "tenant_owner" ? test : test.skip)(
@@ -49,13 +49,13 @@ installApplicationHooks();
     await open(page, "settings");
     await page.getByRole("tab", { name: "Privacy & retention" }).click();
     await expect(
-      page.getByRole("heading", { name: "Retention and deletion policy" }),
+      tenantWorkspace(page).getByRole("heading", { name: "Retention and deletion policy" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "العربية" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "ar");
     await page.getByRole("button", { name: "English" }).click();
     await expect(
-      page.getByRole("heading", { name: "Retention and deletion policy" }),
+      tenantWorkspace(page).getByRole("heading", { name: "Retention and deletion policy" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Request export" }).click();
     const exportDialog = page.getByRole("dialog", { name: "Request export" });
@@ -154,7 +154,7 @@ installApplicationHooks();
       page.getByRole("tab", { name: "Privacy & retention" }),
     ).toHaveCount(0);
     await expect(
-      page.getByRole("heading", { name: "Workspace profile" }),
+      tenantWorkspace(page).getByRole("heading", { name: "Workspace profile" }),
     ).toBeVisible();
     await expect(page.getByText("Read-only policy view")).toBeVisible();
   },
@@ -180,7 +180,7 @@ installApplicationHooks();
     ).toBeVisible();
     await page.goto("/app?view=settings");
     await expect(
-      page.getByRole("heading", { level: 1, name: "Operational overview" }),
+      (await waitForTenantView(page, "overview")).getByRole("heading", { level: 1, name: "Operational overview" }),
     ).toBeVisible();
     await expect(page).toHaveURL(/^http:\/\/localhost:\d+\/app\/?$/u);
   },

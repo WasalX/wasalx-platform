@@ -1417,9 +1417,9 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
                 await page.clock.setFixedTime(new Date("2026-11-28T23:30:00.000Z"));
                 await page.goto(origin + "/app?view=inbox&workspace=groups&group=" + historyGroup);
                 await expect(page.locator("html")).toHaveAttribute("lang", locale);
-                await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+                const overview = await waitForTenantView(page, "overview");
                 await expect(page).toHaveURL(origin + "/app");
-                await expect(page.getByRole("heading", { name: getMessages(locale)["tenant.title.overview"], exact: true })).toBeVisible();
+                await expect(overview.getByRole("heading", { name: getMessages(locale)["tenant.title.overview"], exact: true })).toBeVisible();
                 const response = await phone.request.post(origin + inbox, {
                   headers,
                   data: { operation: "GROUP_MESSAGES", input: { group_id: historyGroup } },

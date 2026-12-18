@@ -1,3 +1,4 @@
+import { tenantWorkspace } from "./tenant-view-ready";
 import { expectAxeClean } from "../helpers/axe";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
@@ -13,7 +14,6 @@ import {
   role,
 } from "./application-spec.fixture";
 import { expect, test } from "@playwright/test";
-
 installApplicationHooks();
 
 if (role === "tenant_owner") {
@@ -265,7 +265,7 @@ if (role === "tenant_owner") {
     await open(page, "settings");
     await page.getByRole("tab", { name: "Group history" }).click();
     await expect(
-      page.getByRole("heading", { name: "Group history defaults" }),
+      tenantWorkspace(page).getByRole("heading", { name: "Group history defaults" }),
     ).toBeVisible();
     await expect(
       page.getByText(
@@ -279,11 +279,11 @@ if (role === "tenant_owner") {
     await page.getByRole("button", { name: "العربية" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "ar");
     await expect(
-      page.getByRole("heading", { name: "إعدادات سجل المجموعات" }),
+      tenantWorkspace(page).getByRole("heading", { name: "إعدادات سجل المجموعات" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "English" }).click();
     await expect(
-      page.getByRole("heading", { name: "Group history defaults" }),
+      tenantWorkspace(page).getByRole("heading", { name: "Group history defaults" }),
     ).toBeVisible();
   },
 );

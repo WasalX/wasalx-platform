@@ -2,7 +2,7 @@ import {
   pressWhenReady,
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
-import { waitForTenantView } from "./tenant-view-ready";
+import { tenantWorkspace, waitForTenantView } from "./tenant-view-ready";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { ticketEventWorkflowJourney } from "./ticket-event-workflows.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
@@ -127,7 +127,7 @@ installApplicationHooks();
     await assertTargets(".bot-automation .button.small", 48);
     await page.getByRole("button", { name: "New flow", exact: true }).click();
     await expect(
-      page.getByRole("heading", { name: "Flow draft" }),
+      tenantWorkspace(page).getByRole("heading", { name: "Flow draft" }),
     ).toBeVisible();
     await assertTargets(".bot-automation .button.small", 48);
     await assertTargets(".workflow-graph .react-flow__controls-button", 48, 44);
@@ -165,7 +165,7 @@ installApplicationHooks();
     await expect(loading.locator('[aria-hidden="true"]')).toHaveCount(3);
     releaseCatalog();
     await expect(
-      page.getByRole("heading", { level: 1, name: "Workflows" }),
+      (await waitForTenantView(page, "automation")).getByRole("heading", { level: 1, name: "Workflows" }),
     ).toBeVisible();
 
     await open(page, "deliveries");
@@ -222,12 +222,12 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await flowsTab.press("ArrowRight");
   await expect(ticketWorkflowsTab).toBeFocused();
   await expect(ticketWorkflowsTab).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator("#bot-panel-ticket-events")).toBeVisible();
+  await expect(tenantWorkspace(page).locator("#bot-panel-ticket-events")).toBeVisible();
   await ticketWorkflowsTab.press("ArrowRight");
   await expect(conversationsTab).toBeFocused();
   await expect(conversationsTab).toHaveAttribute("aria-selected", "true");
   await expect(
-    page.getByRole("heading", { name: "Direct conversations" }),
+    tenantWorkspace(page).getByRole("heading", { name: "Direct conversations" }),
   ).toBeVisible();
   const humanConversation = page
     .getByRole("article")
@@ -344,13 +344,13 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await conversationsTab.press("ArrowLeft");
   await expect(ticketWorkflowsTab).toBeFocused();
   await expect(ticketWorkflowsTab).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator("#bot-panel-ticket-events")).toBeVisible();
+  await expect(tenantWorkspace(page).locator("#bot-panel-ticket-events")).toBeVisible();
   await ticketWorkflowsTab.press("ArrowLeft");
   await expect(flowsTab).toBeFocused();
   await expect(flowsTab).toHaveAttribute("aria-selected", "true");
-  await expect(page.locator("#bot-panel-ticket-events")).toBeHidden();
+  await expect(tenantWorkspace(page).locator("#bot-panel-ticket-events")).toBeHidden();
   await expect(
-    page.getByRole("heading", { name: /Customer care · version 1/u }),
+    tenantWorkspace(page).getByRole("heading", { name: /Customer care · version 1/u }),
   ).toBeVisible();
   await expect(page.getByText("Linked-device connection")).toBeVisible();
   if (canWrite) {
@@ -485,7 +485,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     const newFlowButton = page.getByRole("button", { name: "New flow" });
     await newFlowButton.click();
     await expect(
-      page.getByRole("heading", { name: "Flow draft" }),
+      tenantWorkspace(page).getByRole("heading", { name: "Flow draft" }),
     ).toBeFocused();
     await expect(page.getByLabel("Flow definition")).toHaveCount(0);
     const workflowCanvas = page.getByRole("region", {
@@ -650,25 +650,25 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
 
   await page.getByRole("tab", { name: "Numbers & handoff" }).click();
   await expect(
-    page.getByRole("heading", { name: "Assigned numbers" }),
+    tenantWorkspace(page).getByRole("heading", { name: "Assigned numbers" }),
   ).toBeVisible();
   await expect(page.getByText("Support team: Riyadh Operations")).toBeVisible();
 
   await navigateFromSidebar(page, "Plugins", testInfo.project.name);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Plugins" }),
+    (await waitForTenantView(page, "plugins")).getByRole("heading", { level: 1, name: "Plugins" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Plugin catalog" }),
+    tenantWorkspace(page).getByRole("heading", { name: "Plugin catalog" }),
   ).toBeVisible();
   await expect(page.getByText("Create Notion case")).toBeVisible();
 
   await navigateFromSidebar(page, "Client routing", testInfo.project.name);
   await expect(
-    page.getByRole("heading", { level: 1, name: "Client routing" }),
+    (await waitForTenantView(page, "routing")).getByRole("heading", { level: 1, name: "Client routing" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Configuration sources" }),
+    tenantWorkspace(page).getByRole("heading", { name: "Configuration sources" }),
   ).toBeVisible();
   await expect(
     page.getByText("Notion client directory", { exact: true }),
@@ -700,7 +700,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   if (canWrite && testInfo.project.name === "desktop") {
     await page.getByRole("button", { name: "New draft" }).click();
     await expect(
-      page.getByRole("heading", { name: "Create routing draft" }),
+      tenantWorkspace(page).getByRole("heading", { name: "Create routing draft" }),
     ).toBeFocused();
     await expect(
       page.getByRole("group", { name: "Configuration sources" }),
@@ -892,9 +892,9 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       ).toHaveCount(0);
       await navigateFromSidebar(page, "Workflows", testInfo.project.name);
       await page.getByRole("tab", { name: "Numbers & handoff" }).click();
-      await expect(page.locator("#bot-assignment-zammad")).toHaveValue("2");
+      await expect((await waitForTenantView(page, "automation")).locator("#bot-assignment-zammad")).toHaveValue("2");
       await expect(
-        page.locator("#bot-assignment-zammad option:checked"),
+        tenantWorkspace(page).locator("#bot-assignment-zammad option:checked"),
       ).toHaveText("Riyadh Operations");
       await page.getByRole("button", { name: "Pause" }).click();
       const pauseDialog = page.getByRole("dialog", { name: /^Pause ·/u });

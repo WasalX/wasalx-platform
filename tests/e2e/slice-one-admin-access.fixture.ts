@@ -13,6 +13,7 @@ import {
   arabicTicketEventStepJourney,
   ticketEventWorkflowJourney,
 } from "./ticket-event-workflows.fixture";
+import { waitForTenantView } from "./tenant-view-ready";
 
 const now = new Date("2026-11-29T00:00:00.000Z");
 const routing = "/api/client-routing";
@@ -51,12 +52,10 @@ export function registerSliceOneAdminAndAccessJourneys(
         const path = cases + "/" + caseId;
         if (role === "agent") {
           await page.goto("/app?view=cases");
-          await expect(
-            page.locator('[data-application-ready="true"]'),
-          ).toBeVisible();
+          const overview = await waitForTenantView(page, "overview");
           await expect(page).toHaveURL(/\/app$/u);
           await expect(
-            page.getByRole("heading", {
+            overview.getByRole("heading", {
               level: 1,
               name: t("tenant.title.overview"),
             }),
@@ -348,7 +347,8 @@ export function registerSliceOneAdminAndAccessJourneys(
       });
     });
     await open(page, "automation");
-    const panel = page.locator("#bot-panel-flows");
+    const automation = await waitForTenantView(page, "automation");
+    const panel = automation.locator("#bot-panel-flows");
     await panel
       .getByRole("button", { name: t("bot.flows.new"), exact: true })
       .click();
@@ -397,7 +397,7 @@ export function registerSliceOneAdminAndAccessJourneys(
     await page
       .getByRole("tab", { name: t("bot.tabs.assignments"), exact: true })
       .click();
-    const assignments = page.locator("#bot-panel-assignments");
+    const assignments = automation.locator("#bot-panel-assignments");
     await assignments
       .locator("#bot-assignment-connection")
       .selectOption(connectionId);
