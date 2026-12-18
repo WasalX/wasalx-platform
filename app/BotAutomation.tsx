@@ -47,7 +47,7 @@ import {
 import { operatorFailure, operatorFailureMessage, operatorLocalFailure, createLatestRequestFence, operatorResponseFailure, type CodedOperatorError, type OperatorFailure } from "../lib/operator-ui";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
-import { InlineConfirmation, ModalDialog } from "./ModalDialog";
+import { closeEditorOnEscape, InlineConfirmation, ModalDialog, useEditorReturnFocus } from "./ModalDialog";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { TicketEventWorkflows, isTicketEventFlowRow } from "./TicketEventWorkflows";
 import { NativeRoutingSync } from "./NativeRoutingSync";
@@ -246,7 +246,7 @@ export function BotAutomation({
     storageKey: string;
     initialSnapshot: string;
   } | null>(null);
-  const editorReturnFocus = useRef<HTMLElement | null>(null);
+  const rememberEditorFocus = useEditorReturnFocus(editor !== null);
   const [saving, setSaving] = useState(false);
   const [activationTarget, setActivationTarget] = useState<Row | null>(null);
   const [assignmentTarget, setAssignmentTarget] = useState<Row | null>(null);
@@ -402,9 +402,7 @@ export function BotAutomation({
     const initialSnapshot = serializeWorkflowDraftRecovery(definition, emptyWorkflowPresentation());
     let recovered = definition;
     let presentation = emptyWorkflowPresentation();
-    editorReturnFocus.current = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
+    rememberEditorFocus(sourceId ? `bot-flow-version-${sourceId}` : undefined);
     try {
       const stored = window.localStorage.getItem(storageKey);
       if (stored) {
@@ -415,11 +413,10 @@ export function BotAutomation({
       forgetDraftRecovery(storageKey);
     }
     setEditor({ sourceId, definition: recovered, presentation, storageKey, initialSnapshot });
-  }, [t, workspaceId]);
+  }, [rememberEditorFocus, t, workspaceId]);
   const closeEditor = useCallback(() => {
     if (editor) forgetDraftRecovery(editor.storageKey);
     setEditor(null);
-    window.requestAnimationFrame(() => editorReturnFocus.current?.focus({ preventScroll: true }));
   }, [editor]);
   useEffect(() => {
     if (!editorStorageKey) return;
@@ -496,11 +493,9 @@ export function BotAutomation({
           : t("bot.notice.created"),
         true,
       )) {
-      forgetDraftRecovery(editor.storageKey);
-      setEditor(null);
+      closeEditor();
       // Select the draft that was just saved so it can be reviewed and activated.
       if (lastCreatedId.current) setSelectedId(lastCreatedId.current);
-      window.requestAnimationFrame(() => editorReturnFocus.current?.focus({ preventScroll: true }));
     }
   };
   const activate = async () => {
@@ -1049,6 +1044,7 @@ function Flows({
             flows.map((flow) => (
               <button
                 key={String(flow.flow_version_id)}
+                id={`bot-flow-version-${String(flow.flow_version_id)}`}
                 className={
                   String(flow.flow_version_id) ===
                   String(selected?.flow_version_id)
@@ -3007,6 +3003,7 @@ function FlowEditor({
   const [savedSnapshot, setSavedSnapshot] = useState("");
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const serializedValue = serializeWorkflowDraftRecovery(value, presentation);
+  const requestClose = () => serializedValue === initialSnapshot ? cancel() : setConfirmDiscard(true);
   let parsed: BotFlowDefinition | null = null;
   let error = "";
   let entryError = false;
@@ -3076,6 +3073,11 @@ function FlowEditor({
   return (
     <form
       className="panel bot-flow-editor"
+      onKeyDown={(event) => {
+        // The graph uses Escape to clear its selection.
+        if (saving || (event.target instanceof Element && event.target.closest(".workflow-graph"))) return;
+        closeEditorOnEscape(event, requestClose);
+      }}
       onSubmit={(event) => {
         event.preventDefault();
         save();
@@ -3326,7 +3328,7 @@ function FlowEditor({
         )}
       </div>
       <div className="bot-form-actions">
-        <button type="button" className="button secondary" onClick={() => serializedValue === initialSnapshot ? cancel() : setConfirmDiscard(true)}>
+        <button type="button" className="button secondary" onClick={requestClose}>
           {t("bot.editor.close")}
         </button>
         <button className="button primary" disabled={saving}>

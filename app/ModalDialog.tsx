@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 
 type Props = Omit<React.ComponentPropsWithoutRef<"dialog">, "open"> & {
   close: () => void;
@@ -39,6 +39,51 @@ function focusOrigin() {
     active !== document.documentElement
     ? active
     : null;
+}
+
+// Inline drafts can close together with a discard dialog. Restore focus after
+// its cleanup, skipping controls that are still disabled during a save.
+export function useEditorReturnFocus(open: boolean) {
+  const pending = useRef<{ origin: HTMLElement | null; rowId?: string } | null>(
+    null,
+  );
+  useLayoutEffect(() => {
+    if (open || !pending.current) return;
+    const { origin, rowId } = pending.current;
+    const frame = window.requestAnimationFrame(() => {
+      pending.current = null;
+      const row = rowId ? document.getElementById(rowId) : null;
+      const heading = document.querySelector<HTMLElement>("main h1");
+      for (const target of [origin, row, heading]) {
+        if (!target?.isConnected) continue;
+        target.focus({ preventScroll: true });
+        if (document.activeElement === target) {
+          target.scrollIntoView({ block: "nearest", inline: "nearest" });
+          break;
+        }
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [open]);
+  return useCallback((rowId?: string) => {
+    pending.current = { origin: focusOrigin(), rowId };
+  }, []);
+}
+
+export function closeEditorOnEscape(
+  event: React.KeyboardEvent<HTMLElement>,
+  requestClose: () => void,
+) {
+  if (
+    event.key !== "Escape" ||
+    event.defaultPrevented ||
+    event.nativeEvent.isComposing ||
+    event.repeat
+  )
+    return;
+  event.preventDefault();
+  event.stopPropagation();
+  requestClose();
 }
 
 function isolateSiblings(target: HTMLElement, boundary: HTMLElement) {

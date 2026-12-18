@@ -11,7 +11,7 @@ import {
   parseClientRouting,
   type ClientRoutingDefinition,
 } from "../packages/core/src/client-routing";
-import { ModalDialog } from "./ModalDialog";
+import { closeEditorOnEscape, ModalDialog, useEditorReturnFocus } from "./ModalDialog";
 import { useI18n } from "./I18nProvider";
 import { WideTable } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
@@ -301,7 +301,7 @@ export function ClientRouting({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [editor, setEditor] = useState<ClientRoutingDefinition | null>(null);
-  const editorReturnFocus = useRef<HTMLElement | null>(null);
+  const rememberEditorFocus = useEditorReturnFocus(editor !== null);
   const [activationTarget, setActivationTarget] = useState<{row:Row;definition:ClientRoutingDefinition}|null>(null);
   const previousActiveId = useRef<string | null>(null);
   const refreshFence = useRef(createLatestRequestFence());
@@ -313,16 +313,12 @@ export function ClientRouting({
   const intentKey=(intent:string)=>{const key=mutationKeys.current.get(intent)??crypto.randomUUID();mutationKeys.current.set(intent,key);return key};
   const [supportOrigin, setSupportOrigin] = useState<SupportQueueOrigin>(null);
   const openEditor = useCallback((definition: ClientRoutingDefinition, origin: SupportQueueOrigin = null) => {
-    editorReturnFocus.current = document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : null;
     setError(null);
     setSupportOrigin(origin);
     setEditor(definition);
   }, []);
   const closeEditor = useCallback(() => {
     setEditor(null);
-    window.requestAnimationFrame(() => editorReturnFocus.current?.focus({ preventScroll: true }));
   }, []);
   const editorOpen = editor !== null;
   useEffect(() => {
@@ -479,6 +475,8 @@ export function ClientRouting({
     }
   }, [selected]);
   const newDraft = async () => {
+    // Capture before loading the active version can disable the trigger.
+    rememberEditorFocus(selected ? `routing-version-${String(selected.id)}` : undefined);
     setBusy(true);
     setError(null);
     try {
@@ -661,6 +659,7 @@ export function ClientRouting({
               versions.map((row) => (
                 <button
                   key={String(row.id)}
+                  id={`routing-version-${String(row.id)}`}
                   className={String(row.id) === selectedId ? "selected" : ""}
                   aria-pressed={String(row.id) === selectedId}
                   onClick={() => setSelectedId(String(row.id))}
@@ -1115,6 +1114,7 @@ function RoutingDraftEditor({
   const [rawError, setRawError] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const dirty = canonicalRaw !== rawDraft.initial || rawDraft.text !== rawDraft.base;
+  const requestClose = () => dirty ? setConfirmDiscard(true) : cancel();
   const updateValue = (next: ClientRoutingDefinition) => {
     const nextRaw = JSON.stringify(next, null, 2);
     setRawDraft((current) => current.text === current.base
@@ -1182,6 +1182,7 @@ function RoutingDraftEditor({
     <form
       className="panel routing-editor"
       data-unsaved={dirty || undefined}
+      onKeyDown={(event) => { if (!busy) closeEditorOnEscape(event, requestClose); }}
       onSubmit={submit}
     >
       <div className="panel-heading">
@@ -1887,7 +1888,7 @@ function RoutingDraftEditor({
       </details>
       {error ? <p className="bot-inline-error" role="alert">{error}</p> : null}
       <div className="bot-form-actions">
-        <button type="button" className="button secondary" onClick={() => dirty ? setConfirmDiscard(true) : cancel()}>
+        <button type="button" className="button secondary" onClick={requestClose}>
           {t("automation.common.cancel")}
         </button>
         <button className="button primary" disabled={busy}>
