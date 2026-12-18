@@ -346,23 +346,23 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                 <option value="">{t("platform.states.all")}</option><option value="ACTIVE">{t("platform.states.active")}</option><option value="PROVISIONING">{t("platform.states.provisioning")}</option><option value="PENDING">{t("platform.states.pending")}</option><option value="RUNNING">{t("platform.states.running")}</option><option value="FAILED_RETRYABLE">{t("platform.states.failed_retryable")}</option><option value="FAILED">{t("platform.states.failed")}</option><option value="SUSPEND_PENDING">{t("platform.states.suspend_pending")}</option><option value="SUSPENDING">{t("platform.states.suspending")}</option><option value="SUSPENDED">{t("platform.states.suspended")}</option><option value="RESUME_PENDING">{t("platform.states.resume_pending")}</option><option value="RESUMING">{t("platform.states.resuming")}</option><option value="DELETING">{t("platform.states.deleting")}</option>
               </select>
             </div>
-            <p className={styles.tableScrollCue} id="platform-tenant-table-cue">{t("platform.tenants.scrollHint")}</p>
+            <div id="platform-tenant-table-cue"><p className={styles.tableScrollCue}>{t("platform.tenants.scrollHint")}</p></div>
             <ScrollRegion
               className={styles.tableScroll}
               aria-label={t("platform.tenants.tableLabel")}
               aria-describedby="platform-tenant-table-cue"
             >
-              <table>
+              <table className={`stacked-table ${styles.tenantsTable}`}>
                 <thead><tr><th>{t("platform.tenants.columns.workspace")}</th><th>{t("platform.tenants.columns.lifecycle")}</th><th>{t("platform.tenants.columns.progress")}</th><th>{t("platform.states.zammad")}</th><th>{t("platform.tenants.columns.updated")}</th><th>{t("platform.tenants.columns.actions")}</th></tr></thead>
                 <tbody>{visibleTenants.map((tenant) => {
                   const allowedActions = new Set(tenant.allowed_actions ?? []);
                   return <tr key={tenant.tenant_id}>
                     <td><b dir="auto">{tenant.name}</b></td>
                     <td><Status value={tenant.status ?? tenant.tenant_state} /></td>
-                    <td><Progress tenant={tenant} /></td>
-                    <td><b>{tenant.zammad_state ? stateLabel(tenant.zammad_state, t) : t("platform.zammad.notReady")}</b><small>{tenant.zammad_version ?? t("platform.zammad.pinned")}</small></td>
-                    <td><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></td>
-                    <td><div className={styles.rowActions}>
+                    <td data-label={t("platform.tenants.columns.progress")}><Progress tenant={tenant} /></td>
+                    <td data-label={t("platform.states.zammad")}><b>{tenant.zammad_state ? stateLabel(tenant.zammad_state, t) : t("platform.zammad.notReady")}</b><small>{tenant.zammad_version ?? t("platform.zammad.pinned")}</small></td>
+                    <td data-label={t("platform.tenants.columns.updated")}><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></td>
+                    <td data-label={t("platform.tenants.columns.actions")}><div className={styles.rowActions}>
                       <button type="button" disabled={loadingTenants || busy} onClick={() => setModal({ kind: "meta-routing", tenant })}>{t("platform.metaRouting.open")}</button>
                       <button type="button" disabled={loadingTenants || busy} onClick={() => setModal({ kind: "meta-transition", tenant })}>{t("platform.metaTransition.open")}</button>
                       <button type="button" disabled={loadingTenants || loadingUsage === tenant.tenant_id} onClick={() => inspectUsage(tenant)}>{loadingUsage === tenant.tenant_id ? t("platform.actions.loadingUsage") : t("platform.navigation.usage")}</button>

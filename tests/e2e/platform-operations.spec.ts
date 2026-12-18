@@ -14,6 +14,7 @@ import { formatNativeDateValue, formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectInterfaceFont } from "./design-evidence.fixture";
+import { capturePhoneCard } from "./phone-table";
 import { computedContrast, tokenColor } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
@@ -821,6 +822,11 @@ async function verifyStaleSuspension(
     sidebar,
   );
   await verifyConsolePolish(page);
+  const tenants = main.getByRole("region", { name: t("platform.tenants.tableLabel"), exact: true });
+  const workspace = tenants.getByRole("row").filter({
+    has: page.getByRole("cell", { name: tenantName!, exact: true }),
+  });
+  await capturePhoneCard(workspace, "platform-tenants", theme, ["td:nth-child(2) span", "td:last-child button"]);
 
   const tenant: TenantOperation = {
     tenant_id: "73000000-0000-4000-8000-000000000099",

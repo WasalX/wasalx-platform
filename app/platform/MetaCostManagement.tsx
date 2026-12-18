@@ -370,7 +370,7 @@ function Management({
               className={styles.tableWrap}
               aria-label={t("cost.manage.preview")}
             >
-              <table>
+              <table className={`stacked-table ${styles.previewTable}`}>
                 <caption>{t("cost.manage.preview")}</caption>
                 <thead>
                   <tr>
@@ -382,19 +382,19 @@ function Management({
                 <tbody>
                   {definition.rates.map((rate, index) => (
                     <tr key={index}>
-                      <td>
+                      <td data-label={t("cost.manage.category")}>
                         {t(`cost.category.${rate.category}`)}
                         <small>
                           {t(`cost.schedule.${rate.schedule}`)} ·{" "}
                           {t(`cost.pricingType.${rate.pricingType}`)}
                         </small>
                       </td>
-                      <td>
+                      <td data-label={t("cost.manage.marketTier")}>
                         <bdi>
                           {rate.market} / {rate.tier}
                         </bdi>
                       </td>
-                      <td>
+                      <td data-label={t("cost.manage.price")}>
                         <bdi dir="ltr">
                           {definition.currency} {rate.unitPrice}
                         </bdi>

@@ -2,6 +2,8 @@ import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { createHash } from "node:crypto";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { expect, test } from "@playwright/test";
+import { expectPhoneCard } from "../e2e/phone-table";
+import { captureViewport } from "../e2e/viewport-capture";
 
 const visualStories = [
   "design-system-foundation--light-tokens",
@@ -53,6 +55,22 @@ for (const storyId of visualStories) {
       caret: "hide",
       maxDiffPixels: 2,
       scale: "css",
+    });
+  });
+}
+
+for (const locale of ["en", "ar"] as const) for (const theme of ["light", "dark"] as const) {
+  test(`delivery queue shows the entire phone status in ${locale} ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const globals = `a11y.manual:!true;auditTheme:${theme};auditLocale:${locale}`;
+    await page.goto(`/iframe.html?${new URLSearchParams({ id: "design-system-operational-states--dense", viewMode: "story", globals })}`);
+    const table = page.locator("#storybook-root").getByRole("table");
+    const row = table.getByRole("row").filter({ hasText: "ABC0001247" });
+    await expect(row.locator(".wx-status")).toHaveText(getMessages(locale)["tenant.status.actionRequired"]);
+    await expectPhoneCard(row, theme, ["td:last-child .wx-status"], locale);
+    await testInfo.attach(`delivery-queue-mobile-390-${theme}-${locale}`, {
+      body: await captureViewport(page, row),
+      contentType: "image/png",
     });
   });
 }

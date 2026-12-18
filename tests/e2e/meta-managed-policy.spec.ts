@@ -2,6 +2,7 @@ import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import {expect,test} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
+import {capturePhoneCard} from './phone-table';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import {englishCommonMessages} from '../../lib/i18n/messages/en/common';
@@ -95,6 +96,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   await rateRegion.scrollIntoViewIfNeeded();await expect(rateRegion).toBeInViewport({ratio:0.99});
   await testInfo.attach('public-tariff-visible',{body:await captureViewport(page,rateRegion),contentType:'image/png'});
   await testInfo.attach('public-tariff-table',{body:await rateRegion.screenshot(),contentType:'image/png'});
+  await capturePhoneCard(rateRegion.locator("tbody tr"),"payment-rates","dark",["td:last-child bdi"]);
   const consent=section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.acceptRates'),exact:true});
   await expect(consent).toBeEnabled();
   await expect(select).toBeDisabled();await pressWhenReady(consent, 'Space');await expect(select).toBeEnabled();
@@ -116,6 +118,8 @@ test('approved managed terms record intent without a funding or send-ready claim
    const details=page.getByRole('dialog',{name:currentMessages['tenant.connection.detailsLabel'],exact:true});
    await details.getByRole('button',{name:currentMessages['tenant.connection.closeDetails'],exact:true}).click();
    await expect(details).toHaveCount(0);expect(posts).toHaveLength(pendingPosts);
+   if(targetLocale===locale && testInfo.project.name==="mobile-390")
+    await page.getByRole("button",{name:currentMessages["tenant.theme.switchLight"],exact:true}).click();
    await page.locator('.top-locale-switcher button[aria-pressed="false"]').click();
    await expect(page.locator('html')).toHaveAttribute('lang',targetLocale);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
    await page.goto(`/app?view=connections&connection=${id}`);
@@ -125,6 +129,7 @@ test('approved managed terms record intent without a funding or send-ready claim
    await expect(section.locator(`time[datetime="${offer.effectiveTo}"]`)).toHaveText(offer.effectiveTo);
    expect(posts).toHaveLength(pendingPosts);
   }
+  await capturePhoneCard(rateRegion.locator("tbody tr"),"payment-rates","light",["td:last-child bdi"]);
   await expect(consent).toBeChecked();await expect(rates).toBeDisabled();await select.click();
   await expect(section.getByRole('table')).toHaveCount(0);expect(posts).toHaveLength(pendingPosts+1);expect(posts.at(-1)).toEqual(original);
   hideOffers=false;await section.getByRole('checkbox',{name:t('tenant.connection.paymentPolicy.customer'),exact:true}).check();

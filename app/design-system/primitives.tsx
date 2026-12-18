@@ -113,10 +113,18 @@ function statusToneForRow(state: DataRow["state"]): StatusTone {
 
 export function DataPanel({
   density = "sparse",
+  labels,
   rows,
   title,
 }: {
   density?: "sparse" | "dense";
+  labels: {
+    reference: string;
+    destination: string;
+    state: string;
+    count: string;
+    statuses: Record<DataRow["state"], string>;
+  };
   rows: DataRow[];
   title: string;
 }) {
@@ -124,27 +132,27 @@ export function DataPanel({
     <section className={`wx-data-panel wx-data-panel-${density}`}>
       <header>
         <h3>{title}</h3>
-        <StatusBadge>{rows.length} records</StatusBadge>
+        <StatusBadge>{labels.count}</StatusBadge>
       </header>
-      <table>
+      <table className="stacked-table wx-queue-table">
         <caption className="wx-visually-hidden">{title}</caption>
         <thead>
           <tr>
-            <th scope="col">Reference</th>
-            <th scope="col">Destination</th>
-            <th scope="col">State</th>
+            <th scope="col">{labels.reference}</th>
+            <th scope="col">{labels.destination}</th>
+            <th scope="col">{labels.state}</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.reference}>
-              <td>
-                <code>{row.reference}</code>
+              <td data-label={labels.reference}>
+                <code dir="ltr">{row.reference}</code>
               </td>
-              <td>{row.destination}</td>
+              <td data-label={labels.destination}><bdi>{row.destination}</bdi></td>
               <td>
                 <StatusBadge tone={statusToneForRow(row.state)}>
-                  {row.state}
+                  {labels.statuses[row.state]}
                 </StatusBadge>
               </td>
             </tr>

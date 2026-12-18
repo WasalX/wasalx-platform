@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { ScrollRegion } from "./tenant-ui";
+import styles from "./MetaCostUsage.module.css";
 import { MetaAccountTransitionPreview } from "./MetaAccountTransitionPreview";
 import { createLatestRequestFence } from "../lib/operator-ui";
 import { formatDateTime, formatNumber } from "../lib/i18n/format";
@@ -512,7 +513,7 @@ function CustomerPaymentPolicySession({
                   style={{ maxWidth: "100%", overflowX: "auto" }}
                   aria-label={t("tenant.connection.paymentPolicy.rateTable")}
                 >
-                  <table>
+                  <table className={`stacked-table ${styles.rateTable}`}>
                     <caption>
                       {t("tenant.connection.paymentPolicy.rateTable")}
                     </caption>
@@ -536,32 +537,32 @@ function CustomerPaymentPolicySession({
                     <tbody>
                       {tariff.rates.map((rate, index) => (
                         <tr key={index}>
-                          <td>
+                          <td data-label={t("tenant.connection.paymentPolicy.rate.category")}>
                             {t(
                               `tenant.connection.paymentPolicy.value.${rate.category}`,
                             )}
                           </td>
-                          <td>
+                          <td data-label={t("tenant.connection.paymentPolicy.rate.pricingType")}>
                             {t(
                               `tenant.connection.paymentPolicy.value.${rate.pricingType}`,
                             )}
                           </td>
-                          <td>
+                          <td data-label={t("tenant.connection.paymentPolicy.rate.billable")}>
                             {t(
                               rate.billable
                                 ? "tenant.connection.paymentPolicy.yes"
                                 : "tenant.connection.paymentPolicy.no",
                             )}
                           </td>
-                          <td>
+                          <td data-label={t("tenant.connection.paymentPolicy.rate.schedule")}>
                             {t(
                               `tenant.connection.paymentPolicy.value.${rate.schedule}`,
                             )}
                           </td>
-                          <td>{rate.market}</td>
-                          <td>{rate.tier}</td>
-                          <td>
-                            <bdi>
+                          <td data-label={t("tenant.connection.paymentPolicy.rate.market")}><bdi>{rate.market}</bdi></td>
+                          <td data-label={t("tenant.connection.paymentPolicy.rate.tier")}><bdi>{rate.tier}</bdi></td>
+                          <td data-label={t("tenant.connection.paymentPolicy.rate.unitPrice")}>
+                            <bdi dir="ltr">
                               {rate.unitPrice} {tariff.currency}
                             </bdi>
                           </td>

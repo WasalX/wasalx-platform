@@ -1,6 +1,7 @@
 import { axeOnReady, pressWhenReady, readStableLayout } from "../helpers/browser-readiness.mjs";
 import {expect,test,type Page,type Route,type Locator} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
+import {capturePhoneCard} from './phone-table';
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
@@ -32,7 +33,7 @@ type Tariff={id:string;state:string;definition:MetaCostTariffInput;definition_sh
 function row(n:number){return{id:uuid(1000+n),deliveryId:uuid(2000+n),accountId:account,purpose:'UPSTREAM_REFERENCE',evidenceMode:'SIMULATED',state:'ESTIMATED',reason:'PROVISIONAL_RATE',delivered:true,reportedFree:false,deliveredAt:'2026-10-08T09:00:00.000Z',observedAt:'2026-10-08T09:00:00.000Z',tariffVersionId:null,currency:'USD',minorUnits:2,rounding:'LINE',unroundedAmount:'0.123456789012',amount:'0.12',evidenceRedacted:false,inputSha256:'c'.repeat(64),receiptSetSha256:'d'.repeat(64),admissionSha256:'e'.repeat(64),admissionDigestFormat:'pg-jsonb-text-v1',paymentMode:'CUSTOMER',payerState:'UNVERIFIED',timeBasis:'PROVIDER_DELIVERED_TIMESTAMP'};}
 const description=()=>({schemaVersion:1,basisKind:'CUSTOMER_TARIFF_DERIVATION',accountId:account,policyVersionId:policyA,commercialTermsVersionId:terms,periodFrom:from,periodTo:to,timezone:'UTC',currency:'USD',minorUnits:2,tariffVersionId:tariffId,upstreamStatementVersionIds:[uuid(8)]});
 function statementDetail(){return{id:statementId,version:3,state:'SOURCE_READY',purpose:'CUSTOMER_CHARGE',evidenceMode:'SIMULATED',currency:'USD',periodFrom:from,periodTo:to,sourceState:'NONE',description:description(),inputSha256:'f'.repeat(64),originalSha256:null,originalByteSize:null,originalMime:null,writeAttemptId:uuid(9),writeDisposition:'UNKNOWN',scanSha256:null,currentHeadId:null,priorAdjustments:[],verificationSha256:null,previewSha256:null,preview:null,publication:null,privacyReviews:[]};}
-async function setup(page:Page){
+async function setup(page:Page, theme?: "dark" | "light"){
  // The first filechooser listener enables interception asynchronously; subscribe before navigation so a keyboard-opened chooser is never missed.
  page.on('filechooser',()=>undefined);
  const errors:string[]=[],expected:Array<{url:string;status:number}>=[];page.on('pageerror',error=>errors.push(error.message));
@@ -53,8 +54,21 @@ async function setup(page:Page){
  });
  const origin=new URL(platformUrl!).origin;
  await page.context().addCookies([{name:'wasalx_locale',value:locale,url:origin}]);
+ if(theme && test.info().project.name==="mobile-390")
+  await page.addInitScript(value=>localStorage.setItem("wasalx-platform-theme",value),theme);
  await page.goto(platformUrl!);
  const tenantRow=page.getByRole('row').filter({has:page.getByText(tenantName,{exact:true})});await expect(tenantRow).toHaveCount(1);
+ // At 820 px the tenant list still has columns. Keep a mandatory keyboard scroll
+ // here even when every table in the phone journey fits without scrolling.
+ if(test.info().project.name==="tablet-820"){
+  const region=page.getByRole("region",{name:t("platform.tenants.tableLabel"),exact:true});
+  await region.focus();
+  await expect(region).toBeFocused();
+  const scroll=await region.evaluate(element=>({left:element.scrollLeft,max:element.scrollWidth-element.clientWidth}));
+  expect(scroll.max,"the tenant table overflows its region at 820 px").toBeGreaterThan(1);
+  await page.keyboard.press(locale==="ar"?"ArrowLeft":"ArrowRight");
+  await expect.poll(()=>region.evaluate(element=>element.scrollLeft)).not.toBe(scroll.left);
+ }
  await tenantRow.getByRole('button',{name:t('platform.navigation.usage'),exact:true}).click();
  const dialog=page.getByRole('dialog').filter({has:page.getByRole('heading',{name:tenantName,exact:true})});await expect(dialog).toBeVisible();
  await dialog.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(account);
@@ -88,7 +102,7 @@ async function chooseCostFile(page:Page,field:Locator,name:string,upload:ReturnT
 }
 
 test('operator cost drafts, accepted activation and every bounded reassessment page remain reachable',async({page},info)=>{
- const h=await test.step("Open cost management",()=>setup(page));const reassess=h.management.getByRole('group',{name:t('cost.manage.reassess'),exact:true});
+ const h=await test.step("Open cost management",()=>setup(page,"dark"));const reassess=h.management.getByRole('group',{name:t('cost.manage.reassess'),exact:true});
  const ratePreview=h.management.getByRole('group',{name:t('cost.manage.tariff'),exact:true});
  await test.step("Check cost reassessment navigation",async()=>{
   await expect(page.locator('html')).toHaveAttribute('lang',locale);
@@ -113,14 +127,14 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
   await page.keyboard.press("Tab");await expect(tableScroll).toBeFocused();
   await expect(tableScroll).toHaveCSS("outline-style","solid");await expect(tableScroll).toHaveCSS("outline-width","2px");
   const scroll=await tableScroll.evaluate(element=>({left:element.scrollLeft,max:element.scrollWidth-element.clientWidth,rtl:getComputedStyle(element).direction==="rtl"}));
-  // #1458: while this wide table is unstacked it must overflow at 390 px, so the keyboard-scroll check below always runs; stacking it moves this guard to another wide table.
-  if(info.project.name==="mobile-390")expect(scroll.max,"the cost preview overflows its region at 390 px").toBeGreaterThan(1);
+  if(info.project.name==="mobile-390")expect(scroll.max,"the phone preview fits its region").toBeLessThanOrEqual(1);
   if(scroll.max>1){
    const key=scroll.rtl?(scroll.left>-scroll.max+1?"ArrowLeft":"ArrowRight"):(scroll.left<scroll.max-1?"ArrowRight":"ArrowLeft");
    await page.keyboard.press(key);
    await expect.poll(()=>tableScroll.evaluate(element=>element.scrollLeft)).not.toBe(scroll.left);
   }
   await info.attach(`cost-preview-keyboard-${locale}-${info.project.name}`,{body:await captureViewport(page,tableScroll),contentType:"image/png"});
+  await capturePhoneCard(tableScroll.locator("tbody tr"),"tariff-preview","dark",["td:last-child bdi"]);
  });
  await test.step("Audit cost preview",async()=>{
   expect((await (await axeOnReady(page, "dialog[open]")).analyze()).violations).toEqual([]);
@@ -292,9 +306,15 @@ test('statement file replacements invalidate all four imported actions and stale
 });
 
 for(const kind of ['tariff','statement'] as const)test(`operator ${kind} uncertainty retains the original parent path body and key across scope changes`,async({page})=>{
- const h=await setup(page);let original:Write|undefined;
+ const h=await setup(page,kind==="tariff"?"light":undefined);let original:Write|undefined;
  h.setWrite(async(route,write)=>{if(!original){original=structuredClone(write);h.expected.push({url:route.request().url(),status:502});return route.fulfill({status:502,json:{error:'Platform response is unavailable; reconcile the original operation'}});}expect(write).toEqual(original);await route.fulfill({json:{duplicate:true,id:kind==='tariff'?tariffId:statementId}});});
- if(kind==='tariff'){await h.management.getByLabel(t('cost.manage.rateFile'),{exact:true}).setInputFiles(file(tariff()));await h.management.getByRole('button',{name:t('cost.manage.saveDraft'),exact:true}).click();}
+ if(kind==='tariff'){
+  await h.management.getByLabel(t('cost.manage.rateFile'),{exact:true}).setInputFiles(file(tariff()));
+  const preview=h.management.getByRole('table',{name:t('cost.manage.preview'),exact:true});
+  await expect(preview).toContainText('USD 0.123456789012');
+  await capturePhoneCard(preview.locator("tbody tr"),"tariff-preview","light",["td:last-child bdi"]);
+  await h.management.getByRole('button',{name:t('cost.manage.saveDraft'),exact:true}).click();
+ }
  else{await h.statement.getByLabel(t('cost.statement.descriptionFile'),{exact:true}).setInputFiles(file(description()));await h.statement.getByRole('button',{name:t('cost.statement.reserve'),exact:true}).click();}
  const reconcile=h.dialog.getByRole('button',{name:t('cost.manage.reconcile'),exact:true});await expect(reconcile).toBeVisible();expect(h.writes).toHaveLength(1);
  await h.dialog.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(otherAccount);await h.dialog.getByLabel(t('cost.from'),{exact:true}).fill('2026-09-01T00:00');
