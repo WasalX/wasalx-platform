@@ -928,6 +928,12 @@ rules = dict(method="median_control_ratio", scope="observation", statistic="medi
                  "scripts/affected-unit-tests.mjs", "scripts/ci-selection.mjs", "scripts/hosted-ci*",
                  "scripts/test-unit.mjs", "tests/helpers/**", "tests/hosted-ci-support.mjs"])
 attributed = dict(config, runner_attribution=rules)
+# The checked-out workflow graph, as the gate reads it from the tested tree.
+def disk(path):
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8") as stream:
+        return stream.read()
 
 class Costs(unittest.TestCase):
     def decide(self, seconds, rows, **changes):
@@ -1171,9 +1177,9 @@ class Attribution(unittest.TestCase):
         times = {k: b*factor for k, b in self.controls.items()}
         return times | {self.target: 10*factor, self.changed: 4*factor} | extra
 
-    def scope(self, head=None, budget=attributed, **evidence):
+    def scope(self, head=None, budget=attributed, read=disk, **evidence):
         e = dict(pr=dict(number=1), baseTree=self.base, tree=self.head if head is None else head)
-        return v.attribution_scope(budget, e | evidence, self.times(1))
+        return v.attribution_scope(budget, e | evidence, self.times(1), read)
 
     def decide(self, legs, stable, budget=attributed):
         files = {f: t for times in legs.values() for f, t in times.items()}
@@ -1290,6 +1296,189 @@ class Attribution(unittest.TestCase):
                 v.confirm_cost(attributed, 12.5, [first, second], scales)
         with self.assertRaisesRegex(v.EvidenceError, "isolated"):
             v.confirm_cost(config, 12.5, [first, second], [1.32, 1.32])
+
+    def test_ci_workflows_override_inert_patterns(self):
+        # The checked-out ci.yml reaches exactly ci.yml and its five local callees.
+        self.assertEqual(v.ci_workflows(disk), set(v.CI_WORKFLOWS))
+        self.assertEqual(sorted(p.split("/")[-1] for p in v.CI_WORKFLOWS),
+                         ["branch-image.yml", "ci.yml", "clamav-runtime.yml", "codeql.yml",
+                          "privacy.yml", "zammad-compatibility.yml"])
+        legs = {"Unit 1/2": self.times(1.32)}
+        # promote.yml is not called by CI, so the same PR shape stays attributable.
+        self.assertIsNotNone(self.scope()[0])
+        omitted = dict(attributed, toolchain_files=[])
+        for path in sorted(v.CI_WORKFLOWS):
+            head = dict(self.head, **{path: "d"*40})
+            # The prospective inert patterns match each CI workflow, so only the
+            # override, checked first, keeps it from normalizing.
+            self.assertTrue(v.matches(path, rules["inert_patterns"]), path)
+            # Listed, unlisted in the ledger, and missing from CI_WORKFLOWS too.
+            for budget, listed in [(attributed, v.CI_WORKFLOWS), (omitted, v.CI_WORKFLOWS),
+                                   (omitted, frozenset())]:
+                with self.subTest(path=path, ledger=len(budget["toolchain_files"]), listed=len(listed)), \
+                     patch.object(v, "CI_WORKFLOWS", listed):
+                    stable, reason = self.scope(head, budget)
+                    self.assertIsNone(stable)
+                    self.assertEqual(reason, f"global change {path}")
+                    self.assertEqual(self.decide(legs, stable)[0], {self.target: 12.5})
+
+    def test_unlisted_callees_and_unreadable_graphs_fail_closed(self):
+        graph = {".github/workflows/ci.yml": "jobs:\n  a:\n    uses: ./.github/workflows/new-callee.yml\n",
+                 ".github/workflows/new-callee.yml": "jobs:\n  b:\n    uses: './.github/workflows/nested.yaml'\n",
+                 ".github/workflows/nested.yaml": "jobs: {}\n"}
+        self.assertEqual(v.ci_workflows(graph.get), set(graph))
+        for path in [".github/workflows/new-callee.yml", ".github/workflows/nested.yaml"]:
+            with self.subTest(path=path):
+                stable, reason = self.scope(dict(self.head, **{path: "d"*40}), read=graph.get)
+                self.assertIsNone(stable)
+                self.assertEqual(reason, f"global change {path}")
+        self.assertIsNotNone(self.scope(read=graph.get)[0])
+        # A graph that cannot be read never normalizes a workflow change.
+        partial = lambda p: None if p.endswith("nested.yaml") else graph[p]
+        for read in [None, {}.get, partial, lambda p: b"jobs: {}\n"]:
+            with self.subTest(read=read):
+                stable, reason = self.scope(read=read)
+                self.assertIsNone(stable)
+                self.assertIn(".github/workflows/promote.yml", reason)
+        # Without a workflow change the graph is never read.
+        unchanged = dict(self.head, **{".github/workflows/promote.yml": "b"*40})
+        self.assertIsNotNone(self.scope(unchanged, read=None)[0])
+
+    def test_gate_reads_the_graph_from_the_tested_tree(self):
+        callee = {".github/workflows/privacy.yml": "b"*40}
+        toolchain = {p: "b"*40 for p in config["toolchain_files"]} | callee
+        context = dict(repository=repo, workflow=workflow, base_sha="base", head_sha="head",
+                       tested_sha="merge")
+        def gate(path, toolchain=toolchain):
+            calls = []
+            def api(url, raw):
+                calls.append(url)
+                if url.startswith(f"repos/{repo}/contents/.github/workflows/ci.yml?ref=merge"):
+                    return "jobs:\n  p:\n    uses: ./.github/workflows/privacy.yml\n"
+                if url.startswith(f"repos/{repo}/contents/.github/workflows/privacy.yml?ref=merge"):
+                    return "jobs: {}\n"
+                return json.dumps(attributed)
+            evidence = dict(pr=True, event="pull_request", run=dict(attempt=1),
+                            apiRun=dict(created_at="2026-12-16T00:00:00Z"),
+                            tested=dict(sha="merge"), baseTree=dict(self.base, **toolchain),
+                            tree=self.base | toolchain | {path: "d"*40},
+                            needs={"changes": {"outputs": {"full": "true"}}})
+            with tempfile.TemporaryDirectory() as tmp, patch.object(v, "github", side_effect=api), \
+                 patch.object(v, "CI_WORKFLOWS", frozenset()), io.StringIO() as out, \
+                 patch("sys.stdout", out), \
+                 patch.dict(os.environ, GITHUB_STEP_SUMMARY=tmp+"/summary", GITHUB_OUTPUT=tmp+"/output"):
+                v.cost_gate(evidence, context, [], {}, True)
+                return out.getvalue(), calls
+        out, calls = gate(".github/workflows/privacy.yml")
+        self.assertIn("runner attribution: global change .github/workflows/privacy.yml", out)
+        self.assertIn(f"repos/{repo}/contents/.github/workflows/ci.yml?ref=merge", calls)
+        out, calls = gate(".github/workflows/promote.yml")
+        self.assertIn("runner attribution: all 1 changed paths are attributable", out)
+        self.assertIn(f"repos/{repo}/contents/.github/workflows/privacy.yml?ref=merge", calls)
+        # A callee missing from the tested tree is an unreadable graph.
+        out, _ = gate(".github/workflows/promote.yml",
+                      {k: b for k, b in toolchain.items() if k not in callee})
+        self.assertIn("runner attribution: unreadable CI workflow .github/workflows/privacy.yml", out)
+
+    def shards(self, a, a_factor, b, b_factor, target):
+        """Two shards of 2-second controls. The 10-second target runs in shard 1."""
+        return {"Unit 1/2": {f"tests/a-{i}.test.mjs": 2.0*a_factor for i in range(a)} | {self.target: target},
+                "Unit 2/2": {f"tests/b-{i}.test.mjs": 2.0*b_factor for i in range(b)}}
+
+    def confirm(self, initial, repeats, budget=attributed, stable=True, limit=12.5):
+        """verify_confirmation over real archives for one sequential replay of both shards."""
+        context = dict(repository=repo, workflow=workflow, run_id="9", head_sha="h",
+                       event_name="pull_request", base_sha="b", tested_sha="m")
+        job = dict(id=12, name=v.CONFIRMATION, run_id=9, head_sha="h", run_attempt=1,
+                   status="completed", conclusion="success", started_at="02", completed_at="04")
+        evidence = dict(jobs=[job], needs={"candidate-gate": {"outputs": {"needs_confirmation": "true"}}})
+        originals, suites = {}, []
+        for n, leg in enumerate(sorted(initial)):
+            names = sorted(initial[leg])
+            row = dict(suite="unit-files", selected=names, discovered=names,
+                       results=[[f, "pass"] for f in names], filters=[], errors=[])
+            originals[leg] = ([row, dict(row, suite="unit")], initial[leg],
+                              dict(id=20+n, run_attempt=1, completed_at="01"))
+            suites += originals[leg][0]
+        files = {f: t for times in repeats.values() for f, t in times.items()}
+        provenance = dict(context, job=v.CONFIRMATION, leg=v.CONFIRMATION, run_attempt="1")
+        reports, archives = {}, []
+        for key, prefix, member, data in [
+            (1, "native", "evidence.json", dict(suites=suites)),
+            (2, "native-walltime", "walltime.json",
+             dict(files=files, test_timeouts_ms=dict.fromkeys(files, 1000)))]:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                z.writestr(member, json.dumps(dict(provenance=provenance, **data)))
+            raw = buf.getvalue()
+            reports[f"repos/{repo}/actions/artifacts/{key}/zip"] = raw
+            archives.append(dict(id=key, size_in_bytes=len(raw), name=f"{prefix}-1-{v.CONFIRMATION}",
+                                 expired=False, workflow_run=dict(id=9, head_sha="h"), created_at="03",
+                                 digest="sha256:"+hashlib.sha256(raw).hexdigest()))
+        baselines = {f: 10.0 if f == self.target else 2.0 for f in files}
+        tree = dict.fromkeys(files, "b"*40) if stable else None
+        with patch.object(v, "github", side_effect=lambda path, **kw: reports[path]), \
+             io.StringIO() as out, patch("sys.stdout", out):
+            try:
+                return v.verify_confirmation(budget, context, evidence, archives, originals,
+                                             {self.target: limit}, baselines, tree), out.getvalue()
+            finally:
+                self.printed = out.getvalue()
+
+    def pooled(self, repeats):
+        files = {f: t for times in repeats.values() for f, t in times.items()}
+        baselines = {f: 10.0 if f == self.target else 2.0 for f in files}
+        return v.runner_scale(attributed, files, baselines, dict.fromkeys(files, "b"*40))
+
+    def test_confirmation_scales_each_replayed_shard_by_its_own_controls(self):
+        initial = self.shards(11, 1.0, 14, 1.0, 13)
+        # Shard 1 replays 1.3x slower and shard 2 0.8x: the pooled median is 1.0.
+        repeats = self.shards(11, 1.3, 14, 0.8, 14)
+        self.assertEqual(self.pooled(repeats)[:2], (1.0, 26))
+        gaps, out = self.confirm(initial, repeats)
+        self.assertEqual(list(gaps), [self.target])
+        warning = json.loads(next(l for l in out.splitlines() if "ci.runner_slowdown" in l)[11:])
+        self.assertEqual(warning["metrics"]["leg"], f"{v.CONFIRMATION} Unit 1/2")
+        self.assertEqual((warning["metrics"]["controls"], warning["metrics"]["scale"]), (12, 1.3))
+        self.assertIn(f"runner attribution {v.CONFIRMATION} Unit 2/2: scale 1.0 from 14 controls", out)
+        # A slow shard 2 cannot loosen shard 1, although its pooled median would.
+        repeats = self.shards(11, 1.0, 14, 1.5, 13)
+        self.assertEqual(self.pooled(repeats)[0], 1.5)
+        with self.assertRaisesRegex(v.EvidenceError, "Unit 1/2: tests/target.test.mjs: .*after confirmation"):
+            self.confirm(initial, repeats)
+        # Without the ledger entry or trusted trees nothing is normalized.
+        for change in [dict(budget=config), dict(stable=False)]:
+            with self.subTest(change=list(change)), self.assertRaisesRegex(v.EvidenceError, "after confirmation"):
+                self.confirm(initial, self.shards(11, 1.3, 14, 0.8, 14), **change)
+
+    def test_confirmation_shard_below_ten_controls_keeps_scale_one(self):
+        # Shard 1 has nine controls, the target included. Pooled there are 23.
+        initial = self.shards(8, 1.0, 14, 1.0, 13)
+        repeats = self.shards(8, 1.3, 14, 1.3, 14)
+        self.assertEqual(self.pooled(repeats)[:2], (1.3, 23))
+        with self.assertRaisesRegex(v.EvidenceError, "Unit 1/2: tests/target.test.mjs: .*after confirmation"):
+            self.confirm(initial, repeats)
+        self.assertIn(f"runner attribution {v.CONFIRMATION} Unit 1/2: scale 1.0 from 9 controls", self.printed)
+        # The raw 30-second ceiling is never scaled, even at the 1.5 cap on both shards.
+        initial = self.shards(11, 1.5, 14, 1.5, 30.5)
+        self.assertEqual(self.pooled(initial)[0], 1.5)
+        with self.assertRaisesRegex(v.EvidenceError, "unit cost exceeds 30s after confirmation"):
+            self.confirm(initial, initial, limit=30)
+        self.assertIn(f"runner attribution {v.CONFIRMATION} Unit 1/2: scale 1.5 from 12 controls", self.printed)
+
+    def test_slowdown_warning_starts_above_noise_ratio(self):
+        self.assertEqual(attributed["noise_margin_ratio"], 0.25)
+        for scale, warned in [(1.0, False), (1.25, False), (1.2500001, True), (1.5, True)]:
+            with self.subTest(scale=scale), io.StringIO() as out, patch("sys.stdout", out), \
+                 patch.object(v, "runner_scale", return_value=(scale, 10, scale)):
+                self.assertEqual(v.leg_scale(attributed, "Unit 1/2", {}, {}, {}), scale)
+                self.assertEqual("ci.runner_slowdown" in out.getvalue(), warned)
+
+    def test_every_changed_path_is_excluded_from_controls(self):
+        stable, _ = self.scope()
+        changed = {p for p in self.base.keys() | self.head.keys() if self.base.get(p) != self.head.get(p)}
+        self.assertEqual(changed & set(stable), set())
+        self.assertEqual(set(stable), {p for p, b in self.head.items() if self.base.get(p) == b})
 
     def test_attribution_schema(self):
         v.validate_budget(attributed, today)

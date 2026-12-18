@@ -2758,6 +2758,43 @@ EXECUTED_PROBES = (
     "tsconfig.json",
     "vitest.config.ts",
 )
+# ci.yml and every local reusable workflow it calls are part of the runner
+# toolchain whatever the ledger lists. They override inert patterns such as
+# ".github/workflows/**", which stay valid for workflows CI never calls.
+CI_WORKFLOW = ".github/workflows/ci.yml"
+CI_WORKFLOWS = frozenset(
+    {
+        CI_WORKFLOW,
+        ".github/workflows/branch-image.yml",
+        ".github/workflows/clamav-runtime.yml",
+        ".github/workflows/codeql.yml",
+        ".github/workflows/privacy.yml",
+        ".github/workflows/zammad-compatibility.yml",
+    }
+)
+# Any mention counts as a call, so the closure can only over-approximate.
+LOCAL_WORKFLOW = re.compile(r"\./(\.github/workflows/[A-Za-z0-9._/-]+\.ya?ml)\b")
+
+
+def ci_workflows(read):
+    """ci.yml and every local workflow reachable from it in the tested tree.
+
+    read(path) returns the file text or None. A missing or unreadable file
+    raises, so a graph that cannot be read never normalizes a workflow.
+    """
+    if read is None:
+        raise EvidenceError("no reader for the CI workflow graph")
+    seen, queue = {CI_WORKFLOW}, [CI_WORKFLOW]
+    while queue:
+        path = queue.pop()
+        text = read(path)
+        if not isinstance(text, str):
+            raise EvidenceError(f"unreadable CI workflow {path}")
+        for callee in LOCAL_WORKFLOW.findall(text):
+            if callee not in seen:
+                seen.add(callee)
+                queue.append(callee)
+    return seen
 
 
 def validate_attribution(rules):
@@ -2904,7 +2941,7 @@ def scaled_limit(config, limit, scale):
     return min(config["ceiling_seconds"], limit * scale)
 
 
-def attribution_scope(config, evidence, executed):
+def attribution_scope(config, evidence, executed, read=None):
     """Paths whose blob is identical at the PR base and in the tested tree.
 
     None (scale 1.0) unless every changed path is inert or an executed unit
@@ -2913,6 +2950,10 @@ def attribution_scope(config, evidence, executed):
     closure for them, so untouched files could share the regression. An
     edited unit file is never a control. A file importing it can remain one,
     so the median over at least min_control_files bounds that effect.
+
+    The toolchain override runs before inert patterns. It covers the ledger's
+    toolchain files, CI_WORKFLOWS and every workflow ci.yml reaches in the
+    tested tree through read(path), so a list omission cannot normalize one.
     """
     rules = config.get("runner_attribution")
     base, head = evidence.get("baseTree"), evidence.get("tree")
@@ -2921,11 +2962,22 @@ def attribution_scope(config, evidence, executed):
     if not evidence.get("pr") or not isinstance(base, dict) or not head:
         return None, "no trusted base and tested trees"
     changed = sorted(p for p in base.keys() | head.keys() if base.get(p) != head.get(p))
+    workflows = None
     for path in changed:
-        if path in config["toolchain_files"] or matches(
-            path, rules["global_invalidation_patterns"]
+        if (
+            path in config["toolchain_files"]
+            or path in CI_WORKFLOWS
+            or matches(path, rules["global_invalidation_patterns"])
         ):
             return None, f"global change {path}"
+        if path.startswith(".github/workflows/"):
+            if workflows is None:
+                try:
+                    workflows = ci_workflows(read)
+                except EvidenceError as error:
+                    return None, f"{error} for changed {path}"
+            if path in workflows:
+                return None, f"global change {path}"
         if not (
             matches(path, rules["inert_patterns"])
             or (path in executed and path in head)
@@ -3412,14 +3464,20 @@ def verify_confirmation(
             raise EvidenceError("confirmation changed the unit workload")
     gaps = {}
     baselines = baselines or {}
-    # The confirmation runs on another runner, so it uses its own controls.
-    repeat_scale = leg_scale(config, CONFIRMATION, report["files"], baselines, stable)
     for leg, (_, times, producer) in originals.items():
         if producer["completed_at"] > job["started_at"]:
             raise EvidenceError("confirmation overlapped its initial observation")
-        scales = [runner_scale(config, times, baselines, stable)[0], repeat_scale]
+        if not set(times) <= set(report["files"]):
+            raise EvidenceError(f"{leg}: confirmation is missing measured files")
+        # The confirmation replays each shard in turn on another runner. Each
+        # replay is its own observation, judged only by that shard's controls.
+        repeats = {f: report["files"][f] for f in times}
+        scales = [
+            runner_scale(config, times, baselines, stable)[0],
+            leg_scale(config, f"{CONFIRMATION} {leg}", repeats, baselines, stable),
+        ]
         for file, seconds in times.items():
-            repeat = report["files"][file]
+            repeat = repeats[file]
             samples = [
                 dict(job_id=j["id"], attempt=j["run_attempt"], seconds=t)
                 for j, t in ((producer, seconds), (job, repeat))
@@ -3913,7 +3971,12 @@ def cost_gate(evidence, context, artifacts, originals, shadow):
     history, prior = (
         cost_history(repo, workflow, config, cutoff, now) if files else ([], {})
     )
-    stable, scope = attribution_scope(config, evidence, files)
+    stable, scope = attribution_scope(
+        config,
+        evidence,
+        files,
+        lambda path: file_at(repo, evidence["tree"], path, evidence["tested"]["sha"]),
+    )
     print(f"runner attribution: {scope}")
     suspects, gaps, baselines = cost_decision(
         config,
