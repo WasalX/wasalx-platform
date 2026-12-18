@@ -146,13 +146,19 @@ test("token source defines the complete WasalX foundation and theme aliases", as
   assert.match(tokens, /@media \(prefers-reduced-motion: reduce\)/u);
 });
 
+function themeColors(tokens, theme) {
+  const palette = tokens.match(/\.theme-system,\s*\.theme-dark,\s*\.theme-light \{([^}]*--wx-color-page:[^}]*)\}/u);
+  assert.ok(palette, "all three theme modes share the same palette");
+  const colors = /(--wx-color-[\w-]+):\s*(?:(#[\da-f]{6})|light-dark\((#[\da-f]{6}),\s*(#[\da-f]{6})\));/giu;
+  return Object.fromEntries(
+    [...palette[1].matchAll(colors)].map(([, name, fixed, light, dark]) => [name, fixed ?? (theme === "light" ? light : dark)]),
+  );
+}
+
 test("semantic text and solid-action pairs meet WCAG AA contrast", async () => {
   const tokens = await read("app/design-system/tokens.css");
   for (const theme of ["dark", "light"]) {
-    const block = tokens.match(new RegExp(`\\.theme-${theme} \\{([\\s\\S]*?)\\n\\}`, "u"))?.[1] ?? "";
-    const values = Object.fromEntries(
-      [...block.matchAll(/(--wx-color-[\w-]+):\s*(#[\da-f]{6});/giu)].map((match) => [match[1], match[2]]),
-    );
+    const values = themeColors(tokens, theme);
     const pairs = [
       ["--wx-color-text", "--wx-color-surface"],
       ["--wx-color-text-muted", "--wx-color-surface"],
@@ -217,8 +223,7 @@ test("every status badge's text meets 4.5:1 on its own tint over every surface i
   const badges = [...globals.matchAll(/\.status-([\w-]+)\{color:var\(--([\w-]+)\);background:color-mix\(in srgb,var\(--\2\) (\d+)%,transparent\)\}/gu)];
   assert.deepEqual(badges.map((match) => match[1]).sort(), ["danger", "success", "warning"], "every tinted .status-* variant follows the shared rule");
   for (const theme of ["dark", "light"]) {
-    const block = tokens.match(new RegExp(`\\.theme-${theme} \\{([\\s\\S]*?)\\n\\}`, "u"))?.[1] ?? "";
-    const values = Object.fromEntries([...block.matchAll(/(--wx-color-[\w-]+):\s*(#[\da-f]{6});/giu)].map((match) => [match[1], match[2]]));
+    const values = themeColors(tokens, theme);
     const alias = (name) => values[tokens.match(new RegExp(`--${name}: var\\((--wx-color-[\\w-]+)\\)`, "u"))?.[1]];
     const channels = (hex) => hex.match(/[\da-f]{2}/giu).map((channel) => Number.parseInt(channel, 16));
     for (const [, variant, color, percent] of badges) {
@@ -335,7 +340,7 @@ test("the production portal consumes governed tokens without duplicate theme val
   assert.match(layout, /src:\s*"\.\/fonts\/GeistMono-Variable\.woff2"/u);
   assert.doesNotMatch(layout, /next\/font\/google/u);
   assert.doesNotMatch(globals, /\.theme-(?:dark|light)\s*\{\s*--bg:/u);
-  assert.doesNotMatch(globals, /\.theme-dark,\.theme-light\s*\{[^}]*transition:/u, "theme changes must not animate through inaccessible contrast states");
+  assert.doesNotMatch(globals, /\.theme-(?:system|dark|light)\b[^{]*\{[^}]*transition:/u, "theme changes must not animate through inaccessible contrast states");
   assert.match(globals, /--sidebar-effective-width:var\(--wx-sidebar-width\)/u);
   assert.match(globals, /grid-template-columns:var\(--sidebar-effective-width\)/u);
   assert.match(globals, /max-width:var\(--wx-content-max\)/u);

@@ -30,7 +30,7 @@ import { isAbortError } from "../lib/bot-conversations";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
 import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
-import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
+import { useShellTheme, type ThemeMode } from "./boundary-preferences.ts";
 import { BoundaryThemeScope } from "./boundary-router.ts";
 import { canAccessTenantView, hasOpenModalDialog } from "./quick-jump-access.ts";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
@@ -232,7 +232,7 @@ function SessionExpired({
   theme,
 }: {
   returnTo: string;
-  theme: "light" | "dark";
+  theme: ThemeMode;
 }) {
   const { direction, locale, t } = useI18n();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -465,9 +465,10 @@ function TenantWasalXApp({
   const [dashboardFreshness, setDashboardFreshness] = useState<"confirmed" | "stale">("confirmed");
   const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView : "overview");
   const tenantTheme = String(initialData.tenant.default_theme ?? "SYSTEM").toUpperCase();
-  // Start from the theme last resolved for this browser (cookie seed) so light-mode users do not see a dark first paint.
-  const seededTheme = useBoundaryPreferences("tenant").theme;
-  const [theme, setTheme] = useState<"light" | "dark">(seededTheme);
+  const { theme, toggleTheme } = useShellTheme(
+    "tenant",
+    tenantTheme === "LIGHT" ? "light" : tenantTheme === "DARK" ? "dark" : undefined,
+  );
   const applicationRootRef = useRef<HTMLDivElement>(null);
   const pageHeadingRef = useRef<HTMLHeadingElement>(null);
   const shellRetryRef = useRef<HTMLButtonElement>(null);
@@ -1051,25 +1052,6 @@ function TenantWasalXApp({
   useEffect(() => () => {
     if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
   }, []);
-  useEffect(() => {
-    let stored: string | null = null;
-    try { stored = window.localStorage.getItem("wasalx.theme"); } catch { stored = null; }
-    const explicit = stored === "light" || stored === "dark" ? stored : null;
-    const media = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const next=explicit ?? (tenantTheme === "LIGHT" ? "light" : tenantTheme === "DARK" ? "dark" : media.matches ? "dark" : "light");
-      setTheme(next);
-      rememberBoundaryTheme("tenant",next,false);
-    };
-    apply();
-    if (!explicit && tenantTheme === "SYSTEM") media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
-  }, [tenantTheme]);
-  const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    rememberBoundaryTheme("tenant",next);
-  };
   const toggleSidebarPin = () => setSidebarPinned((current) => {
     const next = !current;
     try { window.localStorage.setItem(SIDEBAR_PIN_KEY, String(next)); } catch { /* A blocked layout preference remains session-local. */ }
@@ -1158,11 +1140,13 @@ function TenantWasalXApp({
   if (expiredSessionReturnTo) {
     return <SessionExpired returnTo={expiredSessionReturnTo} theme={theme} />;
   }
+  const switchLight = t("tenant.theme.switchLight");
+  const switchDark = t("tenant.theme.switchDark");
   return (
     <>
       <div
         ref={applicationRootRef}
-        className={theme === "dark" ? "theme-dark" : "theme-light"}
+        className={`theme-${theme}`}
         data-application-ready={
           shellHydrated && shellValidationState === "ready" ? "true" : "false"
         }
@@ -1340,10 +1324,23 @@ function TenantWasalXApp({
               </div>
               <button
                 className="icon-button theme-control"
-                aria-label={theme === "dark" ? t("tenant.theme.switchLight") : t("tenant.theme.switchDark")}
+                aria-label={theme === "system" ? undefined : theme === "dark" ? switchLight : switchDark}
                 onClick={toggleTheme}
               >
-                <MarketingIcon name={theme === "dark" ? "sun" : "moon"} />
+                {theme === "system" ? (
+                  <>
+                    <span className="icon-action on-dark">
+                      <MarketingIcon name="sun" />
+                      <span className="wx-visually-hidden">{switchLight}</span>
+                    </span>
+                    <span className="icon-action on-light">
+                      <MarketingIcon name="moon" />
+                      <span className="wx-visually-hidden">{switchDark}</span>
+                    </span>
+                  </>
+                ) : (
+                  <MarketingIcon name={theme === "dark" ? "sun" : "moon"} />
+                )}
               </button>
               <NotificationCenter data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
             </div>

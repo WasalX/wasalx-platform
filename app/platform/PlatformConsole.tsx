@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { formatCurrency, formatDateTime, formatDuration, formatInitials, formatNumber, formatRelativeTime } from "../../lib/i18n/format.ts";
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import { NativeDateField, ScrollRegion } from "../tenant-ui";
@@ -9,7 +9,7 @@ import { MarketingIcon } from "../MarketingIcon";
 import { MetaDeletionReview } from "./MetaDeletionReview";
 import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import { useVisibleRefresh } from "../use-visible-refresh";
-import { rememberBoundaryTheme } from "../boundary-preferences.ts";
+import { useShellTheme } from "../boundary-preferences.ts";
 import { MetaTransitionOperator } from "./MetaTransitionOperator";
 import { platformRequest } from "../../lib/platform-client";
 import { PlatformMetaCosts } from "./MetaCostManagement";
@@ -30,7 +30,6 @@ type Modal =
   | { kind: "worker"; worker: PlatformOverview["workers"][number] }
   | null;
 
-const PLATFORM_THEME_KEY = "wasalx-platform-theme";
 const PLATFORM_SECTION_IDS = ["overview", "tenants", "capacity", "support"] as const;
 type PlatformSection = typeof PLATFORM_SECTION_IDS[number];
 type SupportInspection = { request: PlatformSupportAccessRequest; overview?: PlatformSupportOverview; overviewUnavailable?: boolean };
@@ -57,7 +56,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const [stateFilter, setStateFilter] = useState("");
   const [loadingTenants, setLoadingTenants] = useState(false);
   const [tenantFailure, setTenantFailure] = useState(false);
-  const [theme, setTheme] = useState<"dark" | "light">(initialTheme ?? "dark");
+  const { theme, toggleTheme } = useShellTheme("platform", initialTheme);
   const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<PlatformSection>("overview");
   const mobileNavigationButton = useRef<HTMLButtonElement>(null);
@@ -74,21 +73,6 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const captureLag = overview.metering_capture ? number(overview.metering_capture.lag_seconds) : undefined;
   const captureState = captureLag === undefined ? "UNKNOWN" : captureLag === 0 ? "HEALTHY" : "STALE";
   const monthCost = monthCostSummary(overview.month_cost_summary, locale, t);
-
-  useLayoutEffect(() => {
-    let active = true;
-    queueMicrotask(() => {
-      if (!active) return;
-      let next=initialTheme??"dark";
-      try {
-        const saved = window.localStorage.getItem(PLATFORM_THEME_KEY);
-        if (saved === "dark" || saved === "light") next=saved;
-      } catch { /* Blocked browser storage leaves the server-provided preferences intact. */ }
-      setTheme(next);
-      rememberBoundaryTheme("platform",next,false);
-    });
-    return () => { active = false; };
-  }, [initialTheme]);
 
   useEffect(() => {
     const syncActiveSection = () => {
@@ -312,14 +296,22 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
           </div>
           <button
             type="button"
-            aria-label={t(theme === "dark" ? "platform.theme.useLightLabel" : "platform.theme.useDarkLabel")}
             className={styles.themeButton}
-            onClick={() => {
-              const next = theme === "dark" ? "light" : "dark";
-              setTheme(next);
-              rememberBoundaryTheme("platform",next);
-            }}
-          >{t(theme === "dark" ? "platform.theme.light" : "platform.theme.dark")}</button>
+            onClick={toggleTheme}
+          >
+            {theme !== "light" && (
+              <span className="on-dark">
+                <span aria-hidden="true">{t("platform.theme.light")}</span>
+                <span className="wx-visually-hidden">{t("platform.theme.useLightLabel")}</span>
+              </span>
+            )}
+            {theme !== "dark" && (
+              <span className="on-light">
+                <span aria-hidden="true">{t("platform.theme.dark")}</span>
+                <span className="wx-visually-hidden">{t("platform.theme.useDarkLabel")}</span>
+              </span>
+            )}
+          </button>
         </header>
         <div className={styles.content}>
           <section className={styles.hero} id="overview">

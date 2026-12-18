@@ -69,6 +69,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
 
     const firstPlatform = await signIn(context, page);
     await assertBasicAxe(page);
+    await assertSystemShellPaint(t, resources, portalOrigin, context, "platform");
     await page.setViewportSize({ width: 390, height: 844 });
     const mobileGeometry = await page.evaluate(() => ({ viewport: window.innerWidth, root: document.documentElement.scrollWidth }));
     assert.ok(mobileGeometry.root <= mobileGeometry.viewport, `platform root overflows mobile viewport: ${JSON.stringify(mobileGeometry)}`);
@@ -156,6 +157,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     const tenantSession = await storedSession(context, resources.redis, portalOrigin, "wasalx_session", "wasalx:portal:session:");
     assert.equal(tenantSession.value.tenantId, tenantId);
     assert.equal(tenantSession.value.subject, "valid-invitee-subject");
+    await assertSystemShellPaint(t, resources, portalOrigin, context, "tenant");
 
     await page.goto(`${portalOrigin}/invitations/accept#token=${invitationToken}`);
     await page.waitForURL("**/invitations/result?state=expired_or_used");
@@ -482,6 +484,139 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     await assertSignedOwnerPrivacy(t, resources, portalOrigin, connectorWorkerUrl);
   });
 });
+
+// #1518: hold the first API read for the loading frame, then let React reveal
+// the streamed shell while its external hydration scripts are still held.
+async function assertSystemShellPaint(t, resources, origin, signedIn, surface) {
+  const platform = surface === "platform";
+  const url = origin + (platform ? "/platform" : "/app");
+  const key = platform ? "wasalx-platform-theme" : "wasalx.theme";
+  const cookie = platform ? "wasalx_platform_theme" : "wasalx_theme";
+  const storageState = await signedIn.storageState();
+  for (const locale of ["en", "ar"]) {
+    const messages = getMessages(locale);
+    for (const width of [1280, 390]) {
+      await t.test(`${surface} ${locale} ${width}px: loading and shell follow the system before hydration`, async () => {
+        const context = await resources.browser.newContext({
+          storageState, locale, viewport: { width, height: 844 }, isMobile: width === 390, hasTouch: width === 390,
+        });
+        try {
+          await context.addCookies([{ name: "wasalx_locale", value: locale, url: origin }]);
+          const page = await context.newPage();
+          const root = page.locator("html");
+          const shell = page.locator(platform ? "div:has(> #platform-main):visible" : "[data-application-ready]:visible");
+          const useLight = shell.getByRole("button", {
+            name: messages[platform ? "platform.theme.useLightLabel" : "tenant.theme.switchLight"], exact: true,
+          });
+          const useDark = shell.getByRole("button", {
+            name: messages[platform ? "platform.theme.useDarkLabel" : "tenant.theme.switchDark"], exact: true,
+          });
+          async function expectThemeAction(active, { resolved = true } = {}) {
+            const dark = active === "dark";
+            const action = dark ? useLight : useDark;
+            await expect(action).toBeVisible();
+            await expect(dark ? useDark : useLight).toHaveCount(0);
+            if (platform) {
+              await expect(action.getByText(messages[dark ? "platform.theme.light" : "platform.theme.dark"], { exact: true })).toBeVisible();
+              await expect(action.getByText(messages[dark ? "platform.theme.dark" : "platform.theme.light"], { exact: true })).toBeHidden();
+            } else {
+              await expect(action.locator(dark ? ".marketing-icon-sun" : ".marketing-icon-moon")).toBeVisible();
+              await expect(action.locator(dark ? ".marketing-icon-moon" : ".marketing-icon-sun")).toBeHidden();
+              if (resolved) {
+                await expect(action).toHaveAttribute("aria-label", messages[dark ? "tenant.theme.switchLight" : "tenant.theme.switchDark"]);
+                await expect(action.locator("svg")).toHaveCount(1);
+                await expect(action).toHaveText("");
+              }
+            }
+          }
+          for (const system of ["light", "dark"]) {
+            const opposite = system === "light" ? "dark" : "light";
+            const background = system === "light" ? "rgb(247, 247, 248)" : "rgb(9, 9, 11)";
+            await page.emulateMedia({ colorScheme: system });
+            const scripts = Promise.withResolvers();
+            const hold = async (route) => { await scripts.promise; await route.continue(); };
+            await page.route("**/*.js", hold);
+            try {
+              await resources.admin.query("BEGIN");
+              try {
+                // The invited agent reads connections on every dashboard load, even without settings access.
+                await resources.admin.query(platform
+                  ? "LOCK TABLE public.metering_capture_state IN ACCESS EXCLUSIVE MODE"
+                  : "LOCK TABLE public.connections IN ACCESS EXCLUSIVE MODE");
+                await page.goto(url, { waitUntil: "commit" });
+                const loading = page.getByRole("main", {
+                  name: messages[platform ? "platform.loading" : "tenant.loading.workspace"], exact: true,
+                });
+                await expect(loading).toBeVisible();
+                await expect(loading).toHaveAttribute("aria-busy", "true");
+                await expect(loading).toHaveAttribute("dir", localeMetadata[locale].direction);
+                await expect(loading).toHaveCSS("background-color", background);
+                await expect(root).toHaveCSS("color-scheme", system);
+              } finally {
+                await resources.admin.query("ROLLBACK");
+              }
+              await expect(shell).toHaveClass(/\btheme-system\b/u);
+              await expect(shell).toHaveCSS("background-color", background);
+              await expect(root).toHaveCSS("background-color", background);
+              await expect(root).toHaveAttribute("lang", locale);
+              // Workspace validation keeps the signed tenant toolbar inert until hydration.
+              // Probe just its server-rendered button under the same theme, leaving the guard intact.
+              let probe;
+              if (!platform) {
+                const button = shell.locator('.app-shell[inert][aria-hidden="true"] .theme-control');
+                await expect(button).toHaveCount(1);
+                await expect(button).toBeHidden();
+                await expect(shell.locator(".shell-validation-mask")).toBeVisible();
+                await expect(button).not.toHaveAttribute("aria-label");
+                await expect(button.locator(`.on-${system}`)).toHaveCSS("display", "inline-flex");
+                await expect(button.locator(`.on-${opposite}`)).toHaveCSS("display", "none");
+                probe = await button.evaluateHandle((control) =>
+                  control.closest("[data-application-ready]").appendChild(control.cloneNode(true)));
+              }
+              try {
+                await expectThemeAction(system, { resolved: false });
+              } finally {
+                await probe?.evaluate((control) => control.remove());
+              }
+            } finally {
+              scripts.resolve();
+              await page.unroute("**/*.js", hold);
+            }
+            await expect(shell).toHaveClass(new RegExp(`\\btheme-${system}\\b`, "u"));
+            await expect(root).toHaveCSS("color-scheme", system);
+            await expectThemeAction(system);
+            await (system === "dark" ? useLight : useDark).focus();
+            await page.emulateMedia({ colorScheme: opposite });
+            await expect(root).toHaveCSS("color-scheme", opposite);
+            await expectThemeAction(opposite);
+            await expect(opposite === "dark" ? useLight : useDark).toBeFocused();
+            assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), null);
+            assert.equal((await context.cookies(origin)).some(({ name }) => name === cookie), false);
+          }
+          // The system is now light. An explicit dark choice must survive both media changes and a fresh request.
+          await useDark.focus();
+          await useDark.click();
+          await expect(root).toHaveCSS("color-scheme", "dark");
+          await expect(useLight).toBeFocused();
+          await page.emulateMedia({ colorScheme: "dark" });
+          await page.emulateMedia({ colorScheme: "light" });
+          await expect(root).toHaveCSS("color-scheme", "dark");
+          await expectThemeAction("dark");
+          assert.equal(await page.evaluate((name) => localStorage.getItem(name), key), "dark");
+          assert.equal((await context.cookies(origin)).find(({ name }) => name === cookie)?.value, "dark");
+          // Cookie-only users must keep the same choice when local storage is unavailable.
+          await page.evaluate((name) => localStorage.removeItem(name), key);
+          await page.reload();
+          await expect(shell).toHaveCSS("color-scheme", "dark");
+          await expect(root).toHaveCSS("color-scheme", "dark");
+          await expectThemeAction("dark");
+        } finally {
+          await context.close();
+        }
+      });
+    }
+  }
+}
 
 async function assertSignedInvitationRevocation(t, resources, origin, viewport) {
   const { locale, width } = viewport ?? { locale: "en", width: 1440 };

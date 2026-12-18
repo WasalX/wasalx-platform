@@ -521,7 +521,7 @@ test("public access pages keep safe invitation fallbacks and keyboard navigation
   await expect(page.locator("main h1")).toHaveText(arabic ? "انتهت صلاحية تسجيل دخولك" : "Your sign-in expired");
   expect((await (await axeOnReady(page)).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   await assertAuthErrorThemeAndTouch(page, testInfo);
-  await assertNotFoundFirstPaint(page, testInfo);
+  await assertBoundaryFirstPaint(page, testInfo);
 });
 
 // #1497: both authentication error pages and the not-found page follow the stored or system theme, and their action is a
@@ -579,8 +579,10 @@ async function assertAuthErrorThemeAndTouch(page: Page, testInfo: TestInfo) {
 // never switches it: the stored tenant theme under /app, the stored platform theme under /platform, and light on a
 // public path (an invitation path or a look-alike such as /apps included) whatever is stored or preferred. Each run stores tenant and platform
 // themes that differ, under both system preferences.
-async function assertNotFoundFirstPaint(page: Page, testInfo: TestInfo) {
+async function assertBoundaryFirstPaint(page: Page, testInfo: TestInfo) {
   const commonCopy = arabic ? arabicCommonMessages : englishCommonMessages;
+  const authCopy = arabic ? arabicAuthMessages : englishAuthMessages;
+  const platformCopy = arabic ? arabicPlatformMessages : englishPlatformMessages;
   const origin = new URL(testInfo.project.use.baseURL!).origin;
   const opposite = { light: "dark", dark: "light" } as const;
   let blockedScripts = 0;
@@ -591,6 +593,23 @@ async function assertNotFoundFirstPaint(page: Page, testInfo: TestInfo) {
   try {
     for (const system of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: system });
+      // #1518: inspect the server paint before hydration can correct a guessed theme.
+      await page.context().clearCookies({ name: /^(?:__Host-)?wasalx_(?:platform_)?theme$/u });
+      for (const [path, heading] of [
+        ["/auth/error?reason=expired", authCopy["auth.error.expiredTitle"]],
+        ["/platform/auth/error?reason=invalid_state", platformCopy["platform.auth.failed"]],
+        ["/app/no-such-page", commonCopy["common.notFound.title"]],
+        ["/platform/no-such-page", commonCopy["common.notFound.title"]],
+        ["/no-such-page", commonCopy["common.notFound.title"]],
+      ] as const) {
+        await page.goto(path);
+        await expect(page.getByRole("main").getByRole("heading", { level: 1, name: heading, exact: true })).toBeVisible();
+        const expected = path === "/no-such-page" ? "light" : system;
+        await expect(page.locator("html")).toHaveAttribute("dir", arabic ? "rtl" : "ltr");
+        await expect(page.locator("[data-boundary-recovery]:visible"), path).toHaveCSS("color-scheme", expected);
+        await expect(page.locator("html"), path).toHaveCSS("color-scheme", expected);
+        await expect(page.locator("html"), path).toHaveCSS("background-color", expected === "light" ? "rgb(247, 247, 248)" : "rgb(9, 9, 11)");
+      }
       for (const tenant of ["light", "dark"] as const) {
         const platform = opposite[tenant];
         await page.context().addCookies([

@@ -662,9 +662,14 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /if \(!tenantRole\) document\.title = `\$\{t\("tenant\.boundary\.error\.heading"\)\} · WasalX`/u);
   assert.match(page, /translate\(tenantViewTitle\(requested\)\[0\]\)/u);
   assertDictionaryCopy(messages, "tenant.navigation.overview", "Overview");
-  assert.match(app, /window\.localStorage\.getItem\("wasalx\.theme"\)/u);
-  assert.match(app, /window\.matchMedia\("\(prefers-color-scheme: dark\)"\)/u);
-  assert.match(app, /rememberBoundaryTheme\(\s*"tenant"\s*,\s*next\s*,?\s*\)/u);
+  const preferences = await read("app/boundary-preferences.ts");
+  assert.match(app, /useShellTheme\(\s*"tenant",/u);
+  assert.match(app, /onClick=\{toggleTheme\}/u);
+  assert.match(preferences, /tenant: "wasalx\.theme"/u);
+  assert.match(preferences, /localStorage\.getItem\(themeKeys\[surface\]\)/u);
+  assert.match(preferences, /const systemQuery = "\(prefers-color-scheme: dark\)"/u);
+  assert.match(preferences, /matchMedia\(systemQuery\)\.matches/u);
+  assert.match(preferences, /rememberBoundaryTheme\(surface, next\)/u);
   assert.match(css, /@media\(max-width:760px\).*\.top-actions \.icon-button\{display:grid\}/su);
   assert.match(css, /@media\(max-width:760px\).*\.workspace-switcher\{[^}]*grid-column:1\/-1;[^}]*grid-row:1;[^}]*min-width:0/u);
   assert.match(css, /@media\(max-width:760px\).*\.profile\{[^}]*grid-template-columns:auto auto/su);
