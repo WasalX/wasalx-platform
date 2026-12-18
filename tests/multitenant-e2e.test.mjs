@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { createServer as createHttpsServer } from "node:https";
+import { createServer as createHttpsServer, get as httpsGet } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createNetServer } from "node:net";
@@ -1094,6 +1094,9 @@ async function startSliceSixMetaProvider() {
   const server = createHttpsServer({ key: tls.key, cert: tls.cert }, async (request, response) => {
     try {
       const path = new URL(request.url, "https://127.0.0.1").pathname;
+      if (request.method === "GET" && path.startsWith("/join/")) {
+        return json(response, path === "/join" + new URL(inviteLink).pathname ? 200 : 410, {});
+      }
       const payload = await body(request);
       assert.equal(request.headers.authorization, "Bearer " + sliceSixMeta.token);
       calls.push([request.method, path, payload ? JSON.parse(payload) : null]);
@@ -1130,6 +1133,17 @@ async function startSliceSixMetaProvider() {
     return {
       origin: "https://127.0.0.1:" + server.address().port,
       ca, calls, close,
+      visitInvite: link => new Promise((resolve, reject) => {
+        const url = new URL(link);
+        assert.equal(url.origin, "https://chat.whatsapp.com");
+        httpsGet({
+          hostname: "127.0.0.1", port: server.address().port, ca: tls.ca,
+          path: "/join" + url.pathname, signal: AbortSignal.timeout(5_000),
+        }, response => {
+          response.resume();
+          resolve(response.statusCode);
+        }).on("error", reject);
+      }),
       setEligibilityStatus: status => { eligibilityStatus = status; },
       omitLinkOnReset: () => { omitResetLink = true; },
     };
@@ -1628,6 +1642,7 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             const { inviteLink: first } = await current.json();
             assert.ok(typeof first === "string" && first === sliceSixMeta.newLink, "read returns the current link");
 
+            assert.equal(await meta.visitInvite(first), 200);
             const key = randomUUID();
             const rotate = (operationKey = key, path = invite + "/reset") => context.request.post(origin + path, {
               data: {}, headers: { ...headers, "content-type": "application/json", "idempotency-key": operationKey },
@@ -1638,6 +1653,8 @@ async function assertSignedSliceSixRoutes(t, { admin, browser, identity, meta, r
             const rotated = await response.json();
             assert.ok(typeof rotated.inviteLink === "string" && rotated.inviteLink !== first, "reset returns a changed link");
             assert.equal(rotated.duplicate, false);
+            assert.equal(await meta.visitInvite(first), 410);
+            assert.equal(await meta.visitInvite(rotated.inviteLink), 200);
             await inviteTest.test("the bound group receipt survives mixed-case replays through both routes", async () => {
               const alternate = sliceSixMeta.groupId.replace("ab", "Ab");
               for (const path of [invite + "/reset", reset]) {

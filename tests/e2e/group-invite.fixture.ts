@@ -174,6 +174,9 @@ export function registerGroupInviteJourneys(
           await expect(
             groupDrawer.locator("form.group-config-fields"),
           ).toBeVisible();
+          await expect(
+            groupDrawer.locator("section.group-invite[hidden]"),
+          ).toHaveAttribute("aria-busy", "false");
           const invite = section(page);
           await expect(invite).toHaveCount(0);
           expect(requests).toEqual([]);
@@ -204,7 +207,7 @@ export function registerGroupInviteJourneys(
           await action(confirmation, label.keep).click();
           await expect(confirmation).toHaveCount(0);
           await expect(reset).toBeFocused();
-          await expectManualLink(invite, label.value, links[0]);
+          await expectManualLink(invite, label, links[0]);
           expect(requests).toEqual(["GET"]);
 
           await reset.click();
@@ -231,7 +234,7 @@ export function registerGroupInviteJourneys(
           expect(await containsInviteInDrawer(groupDrawer)).toBe(false);
           const show = action(invite, label.show);
           await show.click();
-          await expectManualLink(invite, label.value, links[1]);
+          await expectManualLink(invite, label, links[1]);
 
           // Read the provider's current link again through a fresh drawer.
           await closeGroup.click();
@@ -239,29 +242,11 @@ export function registerGroupInviteJourneys(
           await openGroup.click();
           await obtain.click();
           await show.click();
-          await expectManualLink(invite, label.value, links[1]);
+          await expectManualLink(invite, label, links[1]);
           expect(await containsInviteInDrawer(groupDrawer, [links[0]])).toBe(
             false,
           );
           await expectNoInviteLeak(page);
-
-          // Invite recipients open the provider links outside the portal.
-          const recipient = await page.context().newPage();
-          try {
-            await recipient.route(
-              (url) => links.includes(url.href),
-              (route) =>
-                route.fulfill({
-                  status: route.request().url() === currentLink ? 200 : 410,
-                  headers: noStore,
-                  body: "",
-                }),
-            );
-            expect((await recipient.goto(links[0]))?.status()).toBe(410);
-            expect((await recipient.goto(links[1]))?.status()).toBe(200);
-          } finally {
-            await recipient.close();
-          }
 
           // A simulated protected read expires the session while the link is visible.
           await simulateCapability(page, 401, { error: "Session expired" });
@@ -375,6 +360,9 @@ export function registerGroupInviteJourneys(
           await expect(
             drawer(page).locator("form.group-config-fields"),
           ).toBeVisible();
+          await expect(
+            drawer(page).locator("section.group-invite[hidden]"),
+          ).toHaveAttribute("aria-busy", "false");
           for (const name of [label.get, label.copy, label.show, label.reset]) {
             await expect(action(drawer(page), name)).toHaveCount(0);
           }
@@ -483,7 +471,7 @@ export function registerGroupInviteJourneys(
         expect(await containsInviteInDrawer(drawer(page))).toBe(false);
         await obtain.click();
         await show.click();
-        await expectManualLink(invite, label.value, links[0]);
+        await expectManualLink(invite, label, links[0]);
 
         await page.evaluate(() =>
           window.dispatchEvent(
@@ -657,7 +645,7 @@ export function registerGroupInviteJourneys(
         expect(resetRequests).toBe(2);
         expect(await containsInviteInDrawer(drawer(page))).toBe(false);
         await action(invite, label.show).click();
-        await expectManualLink(invite, label.value, links[1]);
+        await expectManualLink(invite, label, links[1]);
         await expectNoInviteLeak(page);
       },
     );
@@ -724,7 +712,7 @@ export function registerGroupInviteJourneys(
         ).toEqual({ found: 3, pageFits: true, fits: true });
 
         await action(invite, label.show).click();
-        await expectManualLink(invite, label.value, links[0]);
+        await expectManualLink(invite, label, links[0]);
         const field = invite.getByRole("textbox", {
           name: label.value,
           exact: true,
@@ -853,7 +841,7 @@ async function copyInviteManuallyAndWithClipboard(
   expect(await invite.getByRole("textbox").count()).toBe(0);
   expect((await show.getAttribute("aria-expanded")) === "false").toBe(true);
   await show.click();
-  await expectManualLink(invite, label.value, links[0]);
+  await expectManualLink(invite, label, links[0]);
   await page.evaluate(() => {
     (window as InviteClipboardWindow).inviteClipboardFixture!.accepted = true;
   });
@@ -870,13 +858,17 @@ async function copyInviteManuallyAndWithClipboard(
 
 async function expectManualLink(
   invite: Locator,
-  name: string,
+  label: (typeof labels)[Locale],
   expected: string,
 ) {
+  // Reset immediately precedes the fallback field in the keyboard order.
+  await invite
+    .getByRole("button", { name: label.reset, exact: true })
+    .press("Tab");
   await expect
     .poll(() =>
       invite
-        .getByRole("textbox", { name, exact: true })
+        .getByRole("textbox", { name: label.value, exact: true })
         .evaluateAll((elements, value) => {
           if (elements.length !== 1) return false;
           const element = elements[0];
@@ -885,8 +877,9 @@ async function expectManualLink(
             element instanceof HTMLTextAreaElement
           ))
             return false;
-          element.select();
+
           return (
+            document.activeElement === element &&
             element.checkVisibility() &&
             element.readOnly &&
             element.value === value &&

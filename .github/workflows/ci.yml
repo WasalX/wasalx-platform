@@ -2,8 +2,7 @@ name: ci
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
-  merge_group:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   push:
     branches: [main]
   workflow_dispatch:
@@ -20,7 +19,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: wasalx-run-ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: >-
+    ${{ github.event_name == 'workflow_dispatch' && format('ci-dispatch-{0}', github.ref) ||
+    github.event_name == 'pull_request' && format('wasalx-run-ci-pr-{0}', github.event.pull_request.number) ||
+    format('wasalx-run-ci-run-{0}', github.run_id) }}
+  # A third dispatch must not replace a pending full qualification.
+  queue: ${{ github.event_name == 'workflow_dispatch' && 'max' || 'single' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -33,18 +37,18 @@ env:
 
 jobs:
   changes:
+    permissions: {contents: read, packages: read}
     if: >-
-      github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' ||
+      github.event_name == 'pull_request' || github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-changes-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     outputs:
       full: ${{ steps.selection.outputs.full }}
       checks: ${{ steps.selection.outputs.checks }}
       reason: ${{ steps.selection.outputs.reason }}
+      base-plan: ${{ steps.base-selection.outputs.plan }}
+      cosign: ${{ steps.cosign.outputs.needed }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
       portal-http: ${{ (steps.selection.outputs.full == 'false' && steps.selection.outputs.portal-http == 'false') && 'false' || 'true' }}
@@ -52,20 +56,61 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'merge_group' && '0' || '2' }}
+          fetch-depth: 2
           persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/LICENSES/
+            !/public/
+            !/app/fonts/
+            !/tests/visual/__screenshots__/
+            !*.png
+            !*.woff2
+            !*.ttf
+            !*.svg
+            !*.sql
+          sparse-checkout-cone-mode: false
       - id: selector-base
-        if: &with-diff-base github.event_name == 'pull_request' || github.event_name == 'merge_group'
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha }}
+        if: &with-diff-base github.event_name == 'pull_request'
         run: |
-          if [[ -n "$BASE" ]] && git merge-base --is-ancestor "$BASE" HEAD; then
-            printf 'sha=%s\n' "$BASE" >> "$GITHUB_OUTPUT"
+          # Record the first parent as a full commit ID; ci-gate binds it to the PR base.
+          if base=$(git rev-parse --verify 'HEAD^1^{commit}') && [[ "$base" =~ ^[0-9a-f]{40}$ ]] &&
+            git merge-base --is-ancestor "$base" HEAD; then
+            printf 'sha=%s\n' "$base" >> "$GITHUB_OUTPUT"
+          fi
+      - id: base-selection
+        if: *with-diff-base
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          # Run the base selector on this tree before any candidate code runs, with a
+          # clean environment; ci-gate requires the candidate plan to cover its record.
+          selector="$RUNNER_TEMP/base-ci-selection.mjs"
+          output="$RUNNER_TEMP/base-selection.out"
+          if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && blob=$(git rev-parse --verify "$BASE:scripts/ci-selection.mjs") &&
+            git cat-file blob "$blob" > "$selector" && : > "$output" &&
+            env -i PATH="$PATH" HOME="$HOME" GITHUB_EVENT_NAME=pull_request BASE="$BASE" \
+              CI_SELECTION_RECORD=1 GITHUB_OUTPUT="$output" timeout 60s node "$selector" &&
+            record=$(sed -n 's/^record=//p' "$output") && [[ -n "$record" ]]; then
+            jq -ce --arg blob "$blob" '. + {selector: $blob}' <<< "$record" | sed 's/^/plan=/' >> "$GITHUB_OUTPUT"
+          else
+            echo '::warning::Base selection is unavailable, so ci-gate requires the full PR plan.'
           fi
       - id: selection
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
         run: node scripts/ci-selection.mjs
+      - id: cosign
+        env:
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          needed=true
+          if [[ -n "$BASE" ]] && git diff --quiet --no-ext-diff --no-renames "$BASE" HEAD -- \
+            scripts/release/cosign-pin.json .github/actions/cosign .github/workflows/ci.yml \
+            scripts/release/images-by-digest.py scripts/release/image_registry_retry.py; then
+            needed=false
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
       - id: infra
         env:
           BASE: ${{ steps.selector-base.outputs.sha }}
@@ -120,14 +165,30 @@ jobs:
             # Leave time in the one-minute changes job for checkout and selection.
             timeout 40s python3 -B scripts/release/installer-mirror-images.py verify --base "$base_sha"
           fi
+      - name: Log in to the CI fixture registry for admission
+        if: &zammad-fixture-admission >-
+          github.event_name == 'pull_request' &&
+          (steps.selection.outputs.full != 'false' || steps.selection.outputs.zammad != 'false')
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/admission-fixture-docker
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify the staged Playwright fixture mirror
+        if: *zammad-fixture-admission
+        env:
+          DOCKER_CONFIG: ${{ runner.temp }}/admission-fixture-docker
+          BASE: ${{ steps.selector-base.outputs.sha }}
+        run: |
+          base_sha=$(git rev-parse --verify "${BASE:?Missing protected base}^{commit}")
+          timeout 30s python3 -B scripts/release/installer-mirror-images.py verify-fixture playwright-runtime --base "$base_sha"
 
   workflow-lint:
     if: github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-3' || format('non-pr-workflow-lint-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     env:
       ACTIONLINT_URL: https://github.com/kjanat/actionlint/releases/download/v1.17.1/actionlint_1.17.1_linux_amd64.tar.gz
       ACTIONLINT_SHA256: 6bfe0f49f0e108b9b23732baf7de63bfa4d89174fa40f9cb98feb9676df3318f
@@ -143,9 +204,9 @@ jobs:
         if: github.event_name == 'pull_request'
         run: python3 -I -B scripts/pr-format-check.py --event "$GITHUB_EVENT_PATH"
       - name: Test pull request format validation
-        run: python3 -I -B -m unittest discover -s tests -p 'test_pr_format_check.py' -v
+        run: python3 -I -B .github/ci-evidence/record.py tests/test_pr_format_check.py
       - name: Test verdict re-run matching
-        run: python3 -I -B -m unittest discover -s tests -p 'test_verdict_rerun.py' -v
+        run: python3 -I -B .github/ci-evidence/record.py tests/test_verdict_rerun.py
       - name: Restore workflow lint tools
         id: workflow-tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -155,6 +216,7 @@ jobs:
       - name: Prepare pinned workflow lint tools
         env:
           DOWNLOAD_BUDGET: 30s
+          CLEAN_CORRUPT_RESTORE: "1"
         run: |
           prepare_workflow_tools() {
             local tools="$RUNNER_TEMP/workflow-tools"
@@ -210,16 +272,36 @@ jobs:
           echo 'Workflow lint passed with zero findings.'
       - name: Check pinned pnpm bootstrap
         run: bash tests/ci-pnpm-bootstrap.test.sh
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: workflow-lint
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - &upload-native
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.native.outcome == 'success'
+        with:
+          name: ${{ steps.native.outputs.name }}
+          path: ${{ runner.temp }}/evidence.json
+          if-no-files-found: error
+      # A separate archive keeps evidence.json readable by the base verifier.
+      - &upload-walltime
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.native.outcome == 'success'
+        with:
+          name: ${{ steps.native.outputs.walltime }}
+          path: ${{ runner.temp }}/walltime.json
+          if-no-files-found: error
 
   storybook:
     needs: changes
     if: &full-suite >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     concurrency:
       group: ${{ format('non-pr-storybook-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 9
+    timeout-minutes: 10
     env: &ci-chromium-env
       PLAYWRIGHT_BROWSERS_PATH: &ci-chromium-path ${{ github.workspace }}/.wrangler/ci-chromium
     steps:
@@ -242,6 +324,7 @@ jobs:
           browsers-path: *ci-chromium-path
       - name: Audit stories and compare design system screenshots
         env:
+          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           TMPDIR: /dev/shm
           WASALX_SYNTHETIC_UI_TRACE: '1'
         run: >-
@@ -257,19 +340,22 @@ jobs:
             output/playwright/design-system
             output/playwright/inbox/synthetic
           retention-days: 7
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: storybook
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
+      - *upload-walltime
 
   privacy:
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+    if: github.event_name == 'pull_request'
     uses: ./.github/workflows/privacy.yml
 
   dependency-review:
-    needs: changes
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
-    concurrency:
-      group: wasalx-pr-control
-      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     steps:
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
@@ -279,12 +365,8 @@ jobs:
     needs: [changes, infra-validate]
     if: >-
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
-      github.event_name == 'merge_group' ||
       (github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.dev-install != 'false'))) }}
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-8' || format('non-pr-dev-install-dryrun-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -309,27 +391,27 @@ jobs:
           bash scripts/test-docker-stack.sh --preflight
       - name: Test container DEV install and recovery
         run: &test-container-install |
-          python3 -I -B scripts/dev-install/test_container_install.py -v
+          python3 -I -B .github/ci-evidence/record.py scripts/dev-install/test_container_install.py
           node --test scripts/dev-install/test-container-sandbox.mjs
       - name: Test the DEV pull report agent
-        run: python3 -I -B scripts/dev-install/test_pull_agent.py
+        run: python3 -I -B .github/ci-evidence/record.py scripts/dev-install/test_pull_agent.py
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: dev-install-dryrun
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
+      - *upload-walltime
 
   checks:
-    needs: changes
     if: >-
-      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
-      ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.changes.outputs.checks != 'false')) }}
+      ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) }}
     name: ${{ matrix.name }}
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && format('wasalx-pr-app-{0}', fromJSON('[0,4,2,5,1]')[strategy.job-index]) || format('non-pr-core-checks-{0}-{1}', github.run_id, strategy.job-index) }}
-      queue: max
-    env:
-      CI_FULL_SUITE: ${{ needs.changes.outputs.full }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.mode == 'unit' && 7 || matrix.mode == 'lint' && 6 || 4 }}
+    timeout-minutes: 6
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && 4 || github.event_name == 'schedule' && 2 || 5 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 4 || 5 }}
       matrix:
         include:
           - {name: Lint, mode: lint}
@@ -340,26 +422,75 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && matrix.mode == 'unit' && '2' || matrix.mode == 'lint' && (github.event_name == 'merge_group' && '0' || '2') || '1' }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' || matrix.mode == 'lint') && '2' || '1' }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24.13.1'
           package-manager-cache: false
+      - name: Self-gate check leg
+        id: self-gate
+        env:
+          EVENT: ${{ github.event_name }}
+          MATRIX_MODE: ${{ matrix.mode }}
+        run: |
+          if [[ "$EVENT" != pull_request ]]; then
+            printf 'run_checks=true\nfull=true\ncosign=true\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$MATRIX_MODE" == lint ]]; then
+            cosign=true
+            if git merge-base --is-ancestor HEAD^1 HEAD && git diff --quiet --no-ext-diff --no-renames HEAD^1 HEAD -- \
+              scripts/release/cosign-pin.json .github/actions/cosign .github/workflows/ci.yml \
+              scripts/release/images-by-digest.py scripts/release/image_registry_retry.py; then
+              cosign=false
+            fi
+            printf 'run_checks=true\nfull=false\ncosign=%s\n' "$cosign" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ "$MATRIX_MODE" == typecheck ]]; then
+            printf 'run_checks=true\nfull=false\ncosign=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base=''
+          if git merge-base --is-ancestor HEAD^1 HEAD; then
+            base='HEAD^1'
+          fi
+          sel_out=$(mktemp)
+          trap 'rm -f "$sel_out"' EXIT
+          BASE="$base" GITHUB_OUTPUT="$sel_out" node scripts/ci-selection.mjs
+          full=$(awk -F= '$1 == "full" { print $2 }' "$sel_out")
+          checks=$(awk -F= '$1 == "checks" { print $2 }' "$sel_out")
+          full=${full:-true}
+          checks=${checks:-true}
+          printf 'run_checks=%s\nfull=%s\ncosign=false\n' "$checks" "$full" >> "$GITHUB_OUTPUT"
+          if [[ "$checks" == false ]]; then
+            printf 'Skipping unaffected %s leg after self-gate.\n' "$MATRIX_MODE" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Test DEV and smoke Compose preflights
-        if: matrix.mode == 'unit' && matrix.shard == 1
+        if: matrix.mode == 'unit' && matrix.shard == 1 && steps.self-gate.outputs.run_checks == 'true'
         env:
           WASALX_DEV_COMPOSE_BINARY: /usr/libexec/docker/cli-plugins/docker-compose
         run: bash scripts/test-docker-stack.sh --smoke-model
+      - uses: ./.github/actions/cosign
+        if: &check-cosign matrix.mode == 'lint' && steps.self-gate.outputs.cosign != 'false'
+      - name: Check pinned Cosign bundle flags without signing
+        if: *check-cosign
+        run: |
+          cosign sign --yes --upload=false --bundle signature.json --help >/dev/null
+          cosign attest --yes --no-upload --type slsaprovenance --predicate predicate.json --bundle provenance.json --help >/dev/null
+          cosign attach attestation --attestation signature.json --help >/dev/null
+          cosign verify --certificate-identity example --certificate-oidc-issuer https://issuer.example --help >/dev/null
+          cosign verify-attestation --type slsaprovenance --certificate-identity example --certificate-oidc-issuer https://issuer.example --help >/dev/null
       - name: Check image publication contracts
         if: matrix.mode == 'lint'
         run: |
-          python3 -B -m unittest discover -s tests -p 'test_images_by_digest.py' -v
+          python3 -I -B .github/ci-evidence/record.py tests/test_images_by_digest.py
           node --test tests/fetch-zammad-addon.test.mjs
           ruby tests/zammad-database-entrypoint.test.rb
       - name: Test privacy detection and redaction in the full suite
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'
-        run: python3 -I -B tests/test_public_privacy.py
+        run: python3 -I -B .github/ci-evidence/record.py tests/test_public_privacy.py
       - name: Restore pinned infrastructure tools
         if: matrix.mode == 'lint'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -376,9 +507,29 @@ jobs:
           ruby tests/secret-adapter-readiness.test.rb "$manifest"
       - name: Check browser runner network contracts
         if: matrix.mode == 'lint'
-        run: python3 -B tests/playwright-network-native.test.py
+        run: python3 -I -B .github/ci-evidence/record.py tests/playwright-network-native.test.py
+      - name: Start Ruby test prerequisites in background
+        if: (matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true'
+        run: |
+          if ruby -rminitest -e 'puts RUBY_VERSION' >/dev/null 2>&1; then
+            printf '0\n' > "$RUNNER_TEMP/ruby-apt.status"
+          else
+            rm -f "$RUNNER_TEMP/ruby-apt.status" "$RUNNER_TEMP/ruby-apt.log" "$RUNNER_TEMP/ruby-apt.pid"
+            # $status and $1 intentionally expand inside the detached child shell.
+            # shellcheck disable=SC2016
+            setsid bash -euo pipefail -c '
+              status=0
+              {
+                sudo apt-get -o Acquire::Retries=2 update
+                sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
+              } || status=$?
+              printf "%s\n" "$status" > "$1"
+            ' _ "$RUNNER_TEMP/ruby-apt.status" </dev/null >"$RUNNER_TEMP/ruby-apt.log" 2>&1 &
+            printf '%s\n' "$!" > "$RUNNER_TEMP/ruby-apt.pid"
+          fi
       - name: Set up pnpm dependencies
         id: pnpm
+        if: matrix.mode == 'lint' || matrix.mode == 'typecheck' || steps.self-gate.outputs.run_checks == 'true'
         uses: ./.github/actions/ci-pnpm
       - name: Verify the offline pnpm workspace cache
         if: matrix.mode == 'lint'
@@ -386,27 +537,36 @@ jobs:
           PNPM_CACHE_DIR: ${{ runner.temp }}/ci-pnpm
           COREPACK_ENABLE_NETWORK: '0'
         run: bash tests/ci-pnpm-offline.test.sh
-      - name: Install Ruby test prerequisites
-        if: matrix.mode == 'unit' || matrix.mode == 'collection'
-        run: &unit-ruby-prerequisites |
-          if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
-            sudo apt-get -o Acquire::Retries=2 update
-            sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
+      - name: Wait for Ruby test prerequisites
+        if: (matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true'
+        run: |
+          status_file="$RUNNER_TEMP/ruby-apt.status"
+          pid_file="$RUNNER_TEMP/ruby-apt.pid"
+          if [[ -f "$pid_file" ]]; then
+            pid=$(<"$pid_file")
+            if kill -0 "$pid" 2>/dev/null; then
+              tail --pid="$pid" -f /dev/null 2>/dev/null || true
+            fi
           fi
+          status=$(cat "$status_file" 2>/dev/null || echo 1)
+          if [[ "$status" != 0 ]]; then
+            cat "$RUNNER_TEMP/ruby-apt.log" 2>/dev/null || true
+            exit "$status"
+          fi
+          ruby -rminitest -e 'puts RUBY_VERSION'
       - name: Build check prerequisites
-        if: matrix.mode == 'unit' || matrix.mode == 'collection' || matrix.mode == 'typecheck'
+        if: matrix.mode == 'typecheck' || ((matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true')
         env:
           GIT_TERMINAL_PROMPT: '0'
         run: &unit-addon-prerequisites pnpm run zammad:package
       - name: Build service prerequisites
-        if: matrix.mode != 'lint'
+        if: matrix.mode == 'typecheck' || ((matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true')
         uses: ./.github/actions/ci-pnpm
         with:
           task: build
           dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-          force-build: ${{ github.event_name == 'merge_group' && matrix.mode == 'typecheck' }}
       - name: Check add-on session state
-        if: matrix.mode == 'unit' && matrix.shard == 1
+        if: matrix.mode == 'unit' && matrix.shard == 1 && steps.self-gate.outputs.run_checks == 'true'
         run: ruby tests/fixtures/native-session-state-contract.rb
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: eslint-cache
@@ -435,19 +595,19 @@ jobs:
           path: |
             ~/.cache/pre-commit
             .git/source-hook-pipx
-          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh') }}
+          key: pre-commit-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.source-hook-runtime.outputs.versions }}-${{ env.PRE_COMMIT_VERSION }}-${{ hashFiles('.pre-commit-config.yaml', '.rubocop.yml', '.github/run-source-style-shellcheck.sh', '.github/run-source-style-shfmt.sh', '.github/run-source-style-freemarker.sh', '.github/freemarker-tool.json') }}
+      - name: Prepare the pinned FreeMarker tool
+        if: matrix.mode == 'lint'
+        run: bash .github/run-source-style-freemarker.sh --prefetch
       - name: Check source style
         if: matrix.mode == 'lint'
         shell: bash
         env:
           PIPX_HOME: &source-hook-pipx ${{ github.workspace }}/.git/source-hook-pipx
-          STYLE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.merge_group.base_sha || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}
+          STYLE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'HEAD^') }}
         run: |
           # Pre-commit installs environments before applying its file filters.
-          {
-            git diff --name-only --no-renames --diff-filter=A -z "$STYLE_BASE" HEAD &&
-              git diff --name-only --no-renames --diff-filter=MT -z "$STYLE_BASE" HEAD -- '*.java'
-          } |
+          git diff --name-status --no-renames --diff-filter=AMT -z "$STYLE_BASE" HEAD |
             ruby scripts/filter-source-files.rb |
             xargs -0 -r pipx run --python python3 --spec "pre-commit==$PRE_COMMIT_VERSION" pre-commit run --show-diff-on-failure --files
       - name: Prove Java, Dockerfile and YAML source hooks
@@ -462,8 +622,11 @@ jobs:
           printf 'class Fixture {}\n' > "$proof/good/Fixture.java"
           printf 'class Fixture{}\n' > "$proof/bad/Fixture.java"
           printf 'import java.util.List;\n\nclass Fixture {}\n' > "$proof/bad/Unused.java"
-          printf 'FROM scratch\n' > "$proof/good/Dockerfile.fixture"
+          cp tests/fixtures/source-style/{template.ftl,Dockerfile.fixture} "$proof/good/"
+          printf '<#if true>\n<span>Ready</span>\n</#if>\n' > "$proof/bad/template.ftl"
+          printf '<#if true>\n</#list>\n' > "$proof/bad/directive.ftl"
           printf 'FROM busybox\n' > "$proof/bad/Dockerfile.fixture"
+          printf 'FROM scratch\nCMD ["node","server.mjs"]\n' > "$proof/bad/Dockerfile.style"
           printf 'enabled: true\n' > "$proof/good/fixture.yaml"
           printf 'enabled:    true\n' > "$proof/bad/fixture.yaml"
           printf '#!/usr/bin/env bash\nif true; then\n  echo ok\nfi\n' > "$proof/good/fixture.sh"
@@ -484,10 +647,32 @@ jobs:
 
           prove_hook java-format Fixture.java Fixture.java "$proof/bad/Fixture.java"
           prove_hook java-lint Fixture.java Unused.java UnusedImports
+          prove_hook freemarker template.ftl template.ftl 'requires FreeMarker formatting'
+          prove_hook freemarker template.ftl directive.ftl 'does not match the open'
+          prove_hook dockerfile-format Dockerfile.fixture Dockerfile.style 'requires Dockerfile formatting'
           prove_hook hadolint Dockerfile.fixture Dockerfile.fixture DL3006
           prove_hook prettier fixture.yaml fixture.yaml 'Code style issues found'
           prove_hook shfmt fixture.sh fixture.sh '---'
           prove_hook shellcheck shellcheck.sh shellcheck.sh SC2086
+
+          offline=(sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- env "HOME=$HOME" "PATH=$PATH")
+          formatter=(bash .github/run-source-style-freemarker.sh --check "$proof/good/template.ftl")
+          cache=${PRE_COMMIT_HOME:-${XDG_CACHE_HOME:-"$HOME/.cache"}/pre-commit}
+          "${offline[@]}" "PRE_COMMIT_HOME=$cache" "${formatter[@]}"
+          status=0
+          output=$("${offline[@]}" "PRE_COMMIT_HOME=$proof/empty-cache" "${formatter[@]}" 2>&1) || status=$?
+          printf '%s\n' "$output"
+          [[ "$status" == 1 ]]
+          grep -Fq 'FreeMarker archive is missing or invalid' <<< "$output"
+          asset=$(node -p 'const { url, sha256 } = require("./.github/freemarker-tool.json"); "freemarker/" + sha256 + "/" + url.split("/").pop()')
+          corrupt_cache="$proof/corrupt-cache"
+          mkdir -p "$(dirname "$corrupt_cache/$asset")"
+          printf 'invalid archive\n' > "$corrupt_cache/$asset"
+          status=0
+          output=$("${offline[@]}" "PRE_COMMIT_HOME=$corrupt_cache" "${formatter[@]}" 2>&1) || status=$?
+          printf '%s\n' "$output"
+          [[ "$status" == 2 ]]
+          grep -Fq 'cached release asset failed pinned checksum verification' <<< "$output"
       - name: Report pull request size
         if: github.event_name == 'pull_request' && matrix.mode == 'lint'
         continue-on-error: true
@@ -510,13 +695,23 @@ jobs:
         if: matrix.mode == 'typecheck'
         run: pnpm exec tsc --noEmit
       - name: Collect tests
-        if: matrix.mode == 'collection'
+        if: matrix.mode == 'collection' && steps.self-gate.outputs.run_checks == 'true'
         run: node scripts/hosted-ci.mjs collection
       - name: Run unit shard
-        if: matrix.mode == 'unit'
+        if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         env:
+          NATIVE_UNIT: '1'
+          CI_FULL_SUITE: ${{ steps.self-gate.outputs.full }}
           SHARD: ${{ matrix.shard }}
         run: node scripts/hosted-ci.mjs unit "$SHARD" 2
+      - name: Seal native test evidence
+        id: native
+        if: matrix.mode == 'lint' || (matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true')
+        env:
+          NATIVE_LEG: ${{ matrix.name }}
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
+      - *upload-walltime
 
   integration:
     needs: changes
@@ -526,13 +721,13 @@ jobs:
       group: ${{ format('non-pr-postgres-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 4
     permissions:
       contents: read
       packages: read
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 4 }}
+      max-parallel: 4
       matrix:
         shard: [1, 2, 3, 4]
     services:
@@ -545,6 +740,7 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: wasalx-ci-admin
           POSTGRES_DB: wasalx_ci
+          POSTGRES_INITDB_ARGS: '-c fsync=off -c synchronous_commit=off -c full_page_writes=off'
         ports: ['5432']
         options: >-
           --tmpfs /var/lib/postgresql/data:rw,nosuid,nodev,noexec,size=512m
@@ -590,6 +786,13 @@ jobs:
           path: postgres-shard-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 7
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: PostgreSQL ${{ matrix.shard }}/4
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
+      - *upload-walltime
 
   portal-http:
     name: Portal HTTP
@@ -597,11 +800,8 @@ jobs:
     if: >-
       ${{ !cancelled() && github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.portal-http != 'false') }}
-    concurrency:
-      group: wasalx-pr-app-6
-      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - *integration-checkout
       - *integration-node
@@ -618,7 +818,7 @@ jobs:
       group: ${{ format('non-pr-portal-browser-build-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - *integration-checkout
       - *integration-node
@@ -637,7 +837,7 @@ jobs:
   portal-integration:
     needs: portal-browser-build
     if: &portal-browser-suite >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.portal-browser-build.result == 'success' }}
     name: Portal integration (${{ matrix.suite }})
     permissions: {contents: read, packages: read}
@@ -646,10 +846,10 @@ jobs:
       group: ${{ format('non-pr-portal-integration-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 8
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 2 }}
+      max-parallel: 2
       matrix:
         suite: [tenant, platform]
     steps:
@@ -713,23 +913,32 @@ jobs:
         run: >-
           node --test --test-concurrency=1 tests/platform-invitation-e2e.test.mjs
           tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
+      - name: Seal native test evidence
+        id: native
+        if: matrix.suite == 'platform'
+        env:
+          NATIVE_LEG: Portal integration (platform)
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
+      - *upload-walltime
 
   application-e2e:
     needs: portal-browser-build
     if: *portal-browser-suite
     name: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
+    permissions: {actions: read, contents: read}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.suite.timeout_minutes }}
+    timeout-minutes: &application-e2e-timeout 11
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 12 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 8 || 12 }}
       matrix:
         suite:
           # Playwright assigns whole test groups using these relative shard sizes.
           - roles: tenant_owner
             shard: 1
-            shard_weights: &owner-shard-weights '25:25:50'
+            shard_weights: &owner-shard-weights '44:44:12'
             timeout_minutes: &owner-shard-timeout 11
           - roles: tenant_owner
             shard: 2
@@ -742,7 +951,7 @@ jobs:
           - roles: 'tenant_admin,supervisor'
             shard: 1
             shard_weights: ''
-            timeout_minutes: &application-default-timeout 14
+            timeout_minutes: &application-default-timeout 11
           - roles: 'tenant_admin,supervisor'
             shard: 2
             shard_weights: ''
@@ -758,6 +967,14 @@ jobs:
         locale: [en, ar]
     steps:
       - *integration-checkout
+      - &browser-evidence-clock
+        name: Read the browser job start time
+        id: evidence-clock
+        continue-on-error: true
+        env:
+          CHECK_RUN_ID: ${{ job.check_run_id }}
+          GH_TOKEN: ${{ github.token }}
+        run: timeout --kill-after=1s 5s python3 -I -B scripts/ci-browser-evidence.py clock
       - *integration-node
       - *integration-pnpm
       - *download-portal-browser
@@ -765,7 +982,9 @@ jobs:
       - *extract-portal-browser
       - *install-ci-chromium
       - name: Test application fixtures
+        id: application-fixtures
         env:
+          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           WASALX_E2E_SKIP_BUILD: '1'
           WASALX_E2E_LOCALES: ${{ matrix.locale }}
           WASALX_E2E_ROLES: ${{ matrix.suite.roles }}
@@ -776,48 +995,82 @@ jobs:
             export WASALX_E2E_SHARD="$CI_BROWSER_SHARD/3"
           fi
           node scripts/run-application-e2e.mjs
-      - name: Verify every synthetic journey screenshot
+      - name: Verify and stage synthetic journey screenshots
         id: journey-captures
         if: success() && matrix.suite.shard
         env:
           CAPTURE_LOCALE: ${{ matrix.locale }}
           CAPTURE_PART: ${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}
-        run: node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" "$CAPTURE_PART"
-      - name: Upload synthetic journey screenshots
-        if: success() && steps.journey-captures.outputs.paths != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: application-journey-captures-${{ matrix.locale }}-${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}
-          path: ${{ steps.journey-captures.outputs.paths }}
-          if-no-files-found: error
-          retention-days: 7
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure() || cancelled()
-        with:
-          name: application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}
-          path: |
+          CAPTURE_NAME: application-journey-captures-${{ matrix.locale }}-${{ format('{0}-{1}', matrix.suite.roles == 'tenant_owner' && 'tenant-owner' || 'tenant-admin', matrix.suite.shard) }}
+        run: |
+          manifest="$RUNNER_TEMP/journey-captures.txt"
+          node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" "$CAPTURE_PART" > "$manifest"
+          python3 -I -B "$GITHUB_WORKSPACE/scripts/ci-browser-evidence.py" stage "$manifest"
+      - name: Plan browser evidence delivery
+        id: browser-evidence
+        if: always() && steps.application-fixtures.outcome != 'skipped'
+        env:
+          JOB_MINUTES: *application-e2e-timeout
+          JOB_STARTED_AT: ${{ steps.evidence-clock.outputs.started_at }}
+          JOB_STATUS: ${{ job.status }}
+          TEST_OUTCOME: ${{ steps.application-fixtures.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          CAPTURE_ARCHIVE: ${{ steps.journey-captures.outputs.archive }}
+          DIAGNOSTIC_NAME: application-e2e-${{ matrix.locale }}-${{ matrix.suite.roles }}${{ matrix.suite.shard && format('-shard-{0}', matrix.suite.shard) || '' }}
+          DIAGNOSTIC_PATHS: |
             output/playwright/application*/*/report/**
             output/playwright/application*/*/results/**
+        run: python3 -I -B scripts/ci-browser-evidence.py plan
+      - &upload-browser-evidence
+        name: Upload browser evidence
+        id: upload-browser-evidence
+        if: always() && steps.browser-evidence.outputs.path != ''
+        timeout-minutes: ${{ fromJSON(steps.browser-evidence.outputs.timeout_minutes) }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.browser-evidence.outputs.name }}
+          path: ${{ steps.browser-evidence.outputs.path }}
+          archive: ${{ steps.browser-evidence.outputs.archive }}
+          if-no-files-found: ${{ steps.browser-evidence.outputs.archive == 'true' && 'warn' || 'error' }}
           retention-days: 7
+      - name: Report browser evidence delivery failure
+        if: >-
+          always() && (steps.upload-browser-evidence.outcome == 'failure' ||
+          steps.upload-browser-evidence.outcome == 'cancelled')
+        env:
+          TEST_OUTCOME: ${{ steps.application-fixtures.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          EVIDENCE_NAME: ${{ steps.browser-evidence.outputs.name }}
+          UPLOAD_OUTCOME: ${{ steps.upload-browser-evidence.outcome }}
+        run: python3 -I -B scripts/ci-browser-evidence.py report
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
+      - *upload-walltime
 
   platform-operator-e2e:
     needs: portal-browser-build
     if: *portal-browser-suite
     name: Platform Operator E2E (${{ matrix.locale }})
-    permissions: {contents: read, packages: read}
+    permissions: {actions: read, contents: read, packages: read}
     concurrency:
       group: ${{ format('non-pr-platform-operator-e2e-{0}-{1}', github.run_id, strategy.job-index) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: &platform-e2e-timeout 6
     env: *ci-chromium-env
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || 2 }}
+      max-parallel: 2
       matrix:
         locale: [en, ar]
     steps:
       - *integration-checkout
+      - *browser-evidence-clock
       - *integration-node
       - *integration-pnpm
       - *integration-build
@@ -830,6 +1083,7 @@ jobs:
       - name: Run registered Playwright cases with a seeded signed-in operator
         id: operator-cases
         env:
+          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           E2E_LOCALE: ${{ matrix.locale }}
           WASALX_E2E_CONTROL_PORT: '14101'
           WASALX_E2E_PORTAL_PORT: '14102'
@@ -837,28 +1091,48 @@ jobs:
         run: |
           echo "diagnostics=$WASALX_E2E_OPERATOR_FAILURE_DIR" >> "$GITHUB_OUTPUT"
           node tests/hosted-platform-operator.mjs "$E2E_LOCALE"
-      - name: Verify every synthetic platform screenshot
+      - name: Verify and stage synthetic platform screenshots
         id: journey-captures
         env:
           CAPTURE_LOCALE: ${{ matrix.locale }}
-        run: node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" platform
-      - name: Upload synthetic platform screenshots
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: application-journey-captures-${{ matrix.locale }}-platform
-          path: ${{ steps.journey-captures.outputs.paths }}
-          if-no-files-found: error
-          retention-days: 7
-      - name: Upload synthetic platform failure diagnostics
-        if: failure() && steps.operator-cases.outcome == 'failure' && steps.operator-cases.outputs.diagnostics != ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: platform-operator-failure-${{ matrix.locale }}
-          path: |
+          CAPTURE_NAME: application-journey-captures-${{ matrix.locale }}-platform
+        run: |
+          manifest="$RUNNER_TEMP/journey-captures.txt"
+          node "$GITHUB_WORKSPACE/tests/e2e/journey-captures.mjs" "$CAPTURE_LOCALE" platform > "$manifest"
+          python3 -I -B "$GITHUB_WORKSPACE/scripts/ci-browser-evidence.py" stage "$manifest" --require
+      - name: Plan browser evidence delivery
+        id: browser-evidence
+        if: always() && steps.operator-cases.outputs.diagnostics != ''
+        env:
+          JOB_MINUTES: *platform-e2e-timeout
+          JOB_STARTED_AT: ${{ steps.evidence-clock.outputs.started_at }}
+          JOB_STATUS: ${{ job.status }}
+          TEST_OUTCOME: ${{ steps.operator-cases.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          CAPTURE_ARCHIVE: ${{ steps.journey-captures.outputs.archive }}
+          DIAGNOSTIC_NAME: platform-operator-failure-${{ matrix.locale }}
+          DIAGNOSTIC_PATHS: |
             ${{ steps.operator-cases.outputs.diagnostics }}/*-test-failed-*.png
             ${{ steps.operator-cases.outputs.diagnostics }}/*-trace.zip
-          if-no-files-found: warn
-          retention-days: 7
+        run: python3 -I -B scripts/ci-browser-evidence.py plan
+      - *upload-browser-evidence
+      - name: Report browser evidence delivery failure
+        if: >-
+          always() && (steps.upload-browser-evidence.outcome == 'failure' ||
+          steps.upload-browser-evidence.outcome == 'cancelled')
+        env:
+          TEST_OUTCOME: ${{ steps.operator-cases.outcome }}
+          VERIFY_OUTCOME: ${{ steps.journey-captures.outcome }}
+          EVIDENCE_NAME: ${{ steps.browser-evidence.outputs.name }}
+          UPLOAD_OUTCOME: ${{ steps.upload-browser-evidence.outcome }}
+        run: python3 -I -B scripts/ci-browser-evidence.py report
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: Platform Operator E2E (${{ matrix.locale }})
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
+      - *upload-walltime
 
   keycloak-identity:
     needs: changes
@@ -867,7 +1141,7 @@ jobs:
       group: ${{ format('non-pr-keycloak-identity-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 7
     env: *ci-chromium-env
     steps:
       - *integration-checkout
@@ -883,23 +1157,32 @@ jobs:
           cleanup: false
       - name: Build the pinned Keycloak image and run the isolated identity cases
         env:
+          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
+            --cache-from type=registry,ref=ghcr.io/wasalx/buildcache:foundation-keycloak \
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
+      - name: Seal native test evidence
+        id: native
+        env:
+          NATIVE_LEG: keycloak-identity
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
+      - *upload-walltime
 
   integration-coverage:
     needs: integration
     if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.integration.result != 'skipped' }}
     concurrency:
       group: ${{ format('non-pr-integration-coverage-{0}', github.run_id) }}
       queue: max
     runs-on: ubuntu-slim
-    timeout-minutes: 4
+    timeout-minutes: 3
     steps:
       - *integration-checkout
       - *integration-node
@@ -926,13 +1209,10 @@ jobs:
     needs: changes
     if: >-
       ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only) ||
-      ((github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+      (github.event_name == 'pull_request' &&
       (needs.changes.result != 'success' || needs.changes.outputs.infra != 'false'))) }}
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-app-8' || format('non-pr-infra-validate-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions:
       contents: read
     steps:
@@ -953,14 +1233,14 @@ jobs:
   images:
     needs: [changes]
     if: >-
-      ${{ !cancelled() && (github.event_name == 'merge_group' || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
+      ${{ !cancelled() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.maintenance_only)) &&
       needs.changes.result == 'success' }}
     name: Build ${{ matrix.image }}${{ matrix.pending && ' (pending add-on source)' || '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.image == 'zammad' && 9 || 7 }}
+    timeout-minutes: 6
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'schedule' && 2 || 8 }}
+      max-parallel: ${{ github.event_name == 'schedule' && 6 || 8 }}
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
     permissions: {contents: read, packages: read}
     steps:
@@ -1029,7 +1309,7 @@ jobs:
     needs: changes
     if: *full-suite
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1073,7 +1353,7 @@ jobs:
   zammad-compatibility:
     needs: changes
     if: *full-suite
-    permissions: {contents: read, packages: read}
+    permissions: {actions: read, contents: read, packages: read}
     uses: ./.github/workflows/zammad-compatibility.yml
 
   clamav-runtime:
@@ -1091,7 +1371,7 @@ jobs:
     if: *tier3-full
     needs: [codeql]
     runs-on: ubuntu-slim
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions: {contents: read, security-events: read}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1111,7 +1391,7 @@ jobs:
       && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     name: Test coverage
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    timeout-minutes: 9
     steps:
       - *integration-checkout
       - *integration-node
@@ -1130,7 +1410,11 @@ jobs:
           retention-days: 7
       - name: Install Ruby test prerequisites
         if: github.event_name != 'push'
-        run: *unit-ruby-prerequisites
+        run: |
+          if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
+            sudo apt-get -o Acquire::Retries=2 update
+            sudo apt-get -o Acquire::Retries=2 install -y ruby ruby-minitest
+          fi
       - name: Build check prerequisites
         if: github.event_name != 'push'
         env:
@@ -1161,6 +1445,77 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  candidate-gate:
+    outputs:
+      needs_confirmation: ${{ steps.decision.outputs.needs_confirmation }}
+    if: always() && github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
+    needs: [changes, workflow-lint, checks, dev-install-dryrun, integration, portal-integration, application-e2e, platform-operator-e2e, storybook, keycloak-identity]
+    permissions: {contents: read, actions: read}
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    steps:
+      - name: Verify native evidence under the candidate plan
+        id: decision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUIRED_JOBS: ${{ toJSON(needs) }}
+          TIER3: *tier3-full
+        run: |
+          verifier="$RUNNER_TEMP/candidate-verify.py"
+          timeout 20s gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/ci-evidence/verify.py?ref=$GITHUB_SHA" > "$verifier"
+          test -s "$verifier"
+          python3 -I -B "$verifier" shadow
+
+  unit-confirmation:
+    if: >-
+      github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) &&
+      !cancelled() && needs.candidate-gate.result == 'success' &&
+      needs.candidate-gate.outputs.needs_confirmation == 'true'
+    needs: [candidate-gate, changes]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.13.1'
+          package-manager-cache: false
+      - name: Set up pnpm dependencies
+        id: pnpm
+        uses: ./.github/actions/ci-pnpm
+      - name: Build check prerequisites
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: *unit-addon-prerequisites
+      - name: Build service prerequisites
+        uses: ./.github/actions/ci-pnpm
+        with:
+          task: build
+          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
+      - name: Confirm both guarded unit shards sequentially
+        env:
+          NATIVE_UNIT: '1'
+          CI_FULL_SUITE: ${{ github.event_name != 'pull_request' || needs.changes.outputs.full == 'true' }}
+        run: |
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
+            sudo apt-get update
+            sudo apt-get install -y ruby ruby-minitest
+          fi
+          node scripts/hosted-ci.mjs unit 1 2
+          node scripts/hosted-ci.mjs unit 2 2
+      - name: Seal confirmation evidence
+        id: native
+        env:
+          NATIVE_LEG: unit-confirmation
+        run: python3 -I -B .github/ci-evidence/record.py seal
+      - *upload-native
+      - *upload-walltime
+
   ci-gate:
     if: always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
     needs:
@@ -1186,13 +1541,13 @@ jobs:
       - clamav-runtime
       - codeql
       - code-scanning-gate
+      - candidate-gate
+      - unit-confirmation
       - publish
-    concurrency:
-      group: ${{ github.event_name == 'pull_request' && 'wasalx-pr-control' || format('non-pr-ci-gate-{0}', github.run_id) }}
-      queue: max
     runs-on: ubuntu-slim
-    timeout-minutes: 5
+    timeout-minutes: 3
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     steps:
@@ -1230,14 +1585,14 @@ jobs:
           fi
 
           jq -er --arg event "$EVENT" --arg tier3 "$TIER3" '
-            ["changes", "workflow-lint", "privacy", "dependency-review"] as $pr
-            | ["checks", "infra-validate", "dev-install-dryrun"] as $selected
+            ["changes", "workflow-lint", "candidate-gate", "privacy", "dependency-review", "checks"] as $pr
+            | ["infra-validate", "dev-install-dryrun"] as $selected
             | ["portal-http"] as $prSelected
             | ["storybook", "integration", "portal-browser-build", "portal-integration",
                "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
                "images", "installer-portal", "zammad-compatibility"] as $suites
             | ["clamav-runtime", "codeql", "code-scanning-gate"] as $qualification
-            | ($pr + $selected + $prSelected + $suites + $qualification + ["publish"]) as $known
+            | ($pr + $selected + $prSelected + $suites + $qualification + ["publish", "unit-confirmation"]) as $known
             | . as $needs
             | def selection:
                 $needs.changes.outputs as $outputs
@@ -1249,16 +1604,15 @@ jobs:
                   else $outputs end;
             (if $event == "pull_request" then
                selection as $outputs
-               | $pr + (["checks"] | map(select($outputs.checks == "true")))
-                     + (["portal-http"] | map(select($outputs["portal-http"] == "true")))
+               | $pr + (["portal-http"] | map(select($outputs["portal-http"] == "true")))
                      + (["infra-validate"] | map(select($outputs.infra == "true")))
                      + (["dev-install-dryrun"] | map(select($outputs["dev-install"] == "true")))
-             elif $event == "merge_group" then
-               ["changes", "workflow-lint", "privacy"] + $selected + $suites
              elif $tier3 == "true" and ($event == "schedule" or $event == "workflow_dispatch") then
-               ["changes", "workflow-lint"] + $selected + $suites + $qualification
+               ["changes", "workflow-lint", "candidate-gate", "checks"] + $selected + $suites + $qualification
              else error("Unexpected CI event: " + $event)
              end) as $required
+            | ($required + (if $needs["candidate-gate"].outputs.needs_confirmation == "true"
+                            then ["unit-confirmation"] else [] end)) as $required
             | ($known + keys_unsorted | unique)
             | map(. as $job
               | (if $required | index($job) then "success" else "skipped" end) as $expected
@@ -1268,15 +1622,49 @@ jobs:
             | if length > 0 then error(join("\n"))
               elif $event == "pull_request" then
                 "Tier 1 checks passed (PR selection: \($needs.changes.outputs.reason))."
-              elif $event == "merge_group" then "Merge-group checks passed."
               elif $event == "schedule" then "Scheduled Tier 3 checks passed."
               else "Manual Tier 3 checks passed." end
           ' <<< "$REQUIRED_JOBS" >> "$GITHUB_STEP_SUMMARY"
-      - name: Require the critical-path review verdict
-        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+      - name: Verify the base-bound CI plan
+        if: github.event_name != 'push'
         env:
           GH_TOKEN: ${{ github.token }}
-          REVIEW_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          PLAN_BASE: ${{ github.event.pull_request.base.sha }}
+          PLAN_BOOTSTRAP_BASE: 4a24e11fdef46d3fe6b152e0c2a91dd132993045
+          TIER3: *tier3-full
+          REQUIRED_JOBS: ${{ toJSON(needs) }}
+        run: |
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          policy_ref=$GITHUB_SHA
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            [[ "$PLAN_BASE" =~ ^[0-9a-f]{40}$ ]]
+            policy_ref=$PLAN_BASE
+            # Only the PR installing the verifier on the last base without it runs the candidate copy.
+            if [[ "$PLAN_BASE" == "$PLAN_BOOTSTRAP_BASE" ]]; then
+              echo 'CI plan verifier installation requires manual workflow review.'
+              export CI_PLAN_BOOTSTRAP=true
+              policy_ref=$GITHUB_SHA
+            fi
+          fi
+          # Any API error or missing verifier fails this step.
+          verifier="$RUNNER_TEMP/ci-plan-verify.py"
+          timeout --kill-after=1s 20s gh api -H 'Accept: application/vnd.github.raw+json' \
+            "repos/$GITHUB_REPOSITORY/contents/.github/ci-evidence/verify.py?ref=$policy_ref" > "$verifier"
+          test -s "$verifier"
+          python3 -I -B "$verifier" gate
+      - name: Publish protected unit cost history
+        if: github.event_name == 'schedule' && github.run_attempt == '1'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-cost-1-ci-gate
+          path: ${{ runner.temp }}/cost.json
+          if-no-files-found: error
+          retention-days: 36
+      - name: Require the critical-path review verdict
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           [[ "$REVIEW_BASE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]

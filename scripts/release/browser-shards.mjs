@@ -56,7 +56,8 @@ export function listedBrowserCases(report, context) {
     for (const spec of suite.specs ?? []) for (const test of spec.tests) {
       cases.push({ id: `${context.locale}/${context.role}/${spec.id}`, file: spec.file,
         project: test.projectName, title: spec.title, expectedStatus: test.expectedStatus,
-        timeoutMs: test.timeout });
+        timeoutMs: test.timeout,
+        teardownMs: report.config.projects.find(project => project.name === test.projectName)?.timeout });
     }
     for (const child of suite.suites ?? []) visit(child);
   };
