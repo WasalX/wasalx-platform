@@ -135,3 +135,39 @@ test("POST /api/fixture/reset fails closed outside fixture backend and resets in
     else process.env.PORTAL_FIXTURE_ROLE = originalRole;
   }
 });
+
+test("the bulk group scenario is fixture-only and isolated to one reset", async () => {
+  const originalBackend = process.env.PORTAL_DATA_BACKEND;
+  const request = new Request(
+    "https://portal.invalid/api/fixture/reset?scenario=group-bulk",
+    { method: "POST" },
+  );
+  try {
+    process.env.PORTAL_DATA_BACKEND = "control-plane";
+    assert.equal((await resetRoute(request)).status, 404);
+    process.env.PORTAL_DATA_BACKEND = "fixture";
+    await resetRoute();
+    const baseline = (await fixtureData.getDashboardData()).groups;
+    assert.equal((await resetRoute(request)).status, 200);
+    const seeded = (await fixtureData.getDashboardData()).groups;
+    assert.equal(seeded.length, baseline.length + 101);
+    for (const field of ["id", "external_group_id"]) {
+      assert.equal(
+        new Set(seeded.map((row) => row[field])).size,
+        seeded.length,
+      );
+    }
+    const invalid = new Request(
+      "https://portal.invalid/api/fixture/reset?scenario=unknown",
+      { method: "POST" },
+    );
+    assert.equal((await resetRoute(invalid)).status, 400);
+    assert.deepEqual((await fixtureData.getDashboardData()).groups, seeded);
+    await resetRoute();
+    assert.deepEqual((await fixtureData.getDashboardData()).groups, baseline);
+  } finally {
+    fixtureData.resetFixtureData();
+    if (originalBackend === undefined) delete process.env.PORTAL_DATA_BACKEND;
+    else process.env.PORTAL_DATA_BACKEND = originalBackend;
+  }
+});

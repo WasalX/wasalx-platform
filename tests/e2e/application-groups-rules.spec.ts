@@ -1,5 +1,6 @@
 import { expectAxeClean } from "../helpers/axe";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
+import { registerGroupBulkJourneys } from "./group-bulk.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
@@ -13,7 +14,6 @@ import {
   role,
 } from "./application-spec.fixture";
 import { expect, test } from "@playwright/test";
-
 installApplicationHooks();
 
 if (role === "tenant_owner") {
@@ -376,6 +376,7 @@ if (role === "tenant_owner") {
 );
 
 registerGroupInviteJourneys("en", role, open);
+registerGroupBulkJourneys("en", role, open, expectPathFailure);
 registerQuickJumpJourneys("en", role, open);
 registerUrlStateJourneys("en", role, open);
 registerInboxUrlStateJourneys("en", role, open);

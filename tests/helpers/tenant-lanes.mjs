@@ -138,6 +138,28 @@ export async function checkTenantLanes(locale) {
     adminCases.sort(byId),
     `Administrator and supervisor shards must run every ${locale} case exactly once`,
   );
+  const bulkCases = discovered.flatMap((part, index) =>
+    part
+      .filter((row) =>
+        /^Managed groups (bulk|rejects a bulk selection)\b/u.test(row.title),
+      )
+      .map((row) => [
+        adminSuites[index].shard,
+        row.id.split("/")[1],
+        row.project,
+        row.expectedStatus,
+      ]),
+  );
+  assert.deepEqual(
+    bulkCases,
+    [
+      [3, "tenant_admin", "tablet-820", "passed"],
+      [3, "tenant_admin", "tablet-820", "passed"],
+      [3, "tenant_admin", "tablet-820", "passed"],
+      [3, "supervisor", "desktop", "passed"],
+    ],
+    `Managed groups bulk cases must run in the ${locale} administrator and supervisor shard 3/3`,
+  );
   assert(
     [...adminParts, ...agentAndAuditor].every(
       (row) =>
