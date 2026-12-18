@@ -10,6 +10,7 @@ import {
   NotFoundException,
 } from "../services/control-api/node_modules/@nestjs/common/index.js";
 import { ConnectionsController } from "../services/control-api/dist/connections.controller.js";
+import { MetaSignupService } from "../services/control-api/dist/meta-signup.service.js";
 import { MetaGraphClientError } from "../services/control-api/dist/meta-groups.client.js";
 import { SecretProvisioningService } from "../services/control-api/dist/secret-provisioning.service.js";
 
@@ -28,8 +29,42 @@ const request = {
 };
 
 
+test("manual creation and signup reject the same English and Arabic names before any side effect", async () => {
+  const noEffect = new Proxy({}, { get: () => () => assert.fail("invalid name reached a dependency") });
+  const signup = new MetaSignupService(noEffect, noEffect, noEffect, noEffect);
+  const controller = new ConnectionsController(noEffect, noEffect, noEffect, noEffect, noEffect, noEffect, signup);
+  const key = "connection-name-test";
+  for (const name of [undefined, " ", 123, "x".repeat(101), "د".repeat(101), "Support\tline", "خط\u0007الدعم", "\tخط", "Test\u0085"]) {
+    for (const create of [
+      () => controller.create(request, key, { provider: "WAHA", name, disclosureAccepted: true, disclosureVersion: "v1" }),
+      () => controller.create(request, key, { provider: "META", name }),
+      () => controller.signupStart(request, { name, idempotencyKey: key, payerMode: "CUSTOMER" }),
+    ]) {
+      await assert.rejects(create, error => error instanceof BadRequestException
+        && error.getStatus() === 400 && error.getResponse().code === "CONNECTION_NAME_INVALID");
+    }
+  }
+});
+
+test("list and detail identify legacy connection names without changing them", async () => {
+  const records = [
+    { id: "1", name: "د".repeat(160) },
+    { id: "2", name: "Support\tline" },
+    { id: "3", name: "Operations" },
+  ];
+  const expected = [{ ...records[0], name_problem: "long" }, { ...records[1], name_problem: "control" }, { ...records[2] }];
+  const controller = new ConnectionsController({ rows: async (tenant, sql, params) => {
+    assert.equal(tenant, tenantId);
+    return sql.includes("page_ids") ? records : records.filter(row => row.id === params[1]);
+  } });
+  assert.deepEqual(await controller.list(request), expected);
+  for (const row of expected) assert.deepEqual(await controller.detail(request, row.id), row);
+  assert.equal(records.some(row => "name_problem" in row), false);
+});
+
 test("connections continue past 200 with a tenant-scoped cursor and stable ties", async () => {
   const records = Array.from({ length: 202 }, (_, index) => ({
+    name: "Operations",
     id: `40000000-0000-4000-8000-${String(202 - index).padStart(12, "0")}`,
   }));
   let queries = 0;

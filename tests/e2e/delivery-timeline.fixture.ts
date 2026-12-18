@@ -48,7 +48,7 @@ export async function verifyDeliveryTimelineKeyboardScroll(
   expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth + 1);
   expect(geometry.scrollHeight).toBeGreaterThan(geometry.clientHeight);
   const close = drawer.getByRole("button", {
-    name: messages["tenant.deliveries.detail.close"],
+    name: messages["shell.view.deliveries"],
   });
   await expect(close).toBeFocused();
   await page.keyboard.press("Tab");

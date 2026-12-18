@@ -95,7 +95,7 @@ export async function assertSignedAuditDownloads(
             locale === "ar" ? "rtl" : "ltr",
           );
           const workspace = await waitForTenantView(page, "audit");
-          const entries = workspace.locator(".audit-row");
+          const entries = workspace.locator("[data-audit-row]");
           const loadOlder = workspace.getByRole("button", {
             name: copy["tenant.audit.loadOlder"],
             exact: true,

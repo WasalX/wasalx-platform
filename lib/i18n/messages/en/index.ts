@@ -1,19 +1,21 @@
 import { englishAuthMessages } from "./auth.ts";
-import { englishAutomationMessages } from "./automation.ts";
-import { englishCommonMessages } from "./common.ts";
-import { englishCaseMessages } from "./cases.ts";
 import { englishInvitationMessages } from "./invitation.ts";
 import { englishMarketingMessages } from "./marketing.ts";
 import { englishPlatformMessages } from "./platform.ts";
-import { englishTenantMessages } from "./tenant.ts";
+import { englishEntryMessages } from "./entry.ts";
+import { englishOperatorMessages } from "./operator.ts";
+import { englishOperatorBillingMessages } from "./operator-billing.ts";
+import { englishPlatformSettingsMessages } from "./platform-settings.ts";
+import { englishWorkspaceMessages } from "./workspace.ts";
 
 export const englishMessages = {
-  ...englishCommonMessages,
-  ...englishAutomationMessages,
-  ...englishCaseMessages,
+  ...englishWorkspaceMessages,
   ...englishAuthMessages,
   ...englishInvitationMessages,
   ...englishMarketingMessages,
   ...englishPlatformMessages,
-  ...englishTenantMessages,
+  ...englishEntryMessages,
+  ...englishOperatorMessages,
+  ...englishPlatformSettingsMessages,
+  ...englishOperatorBillingMessages,
 } as const;

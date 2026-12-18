@@ -1,0 +1,736 @@
+.search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+
+.search > :first-child {
+  min-block-size: 0;
+  min-inline-size: 0;
+  flex: 1 1 12rem;
+  border: 0;
+  padding: 0;
+}
+
+.search > :first-child > label {
+  min-inline-size: min(12rem, 100%);
+  max-inline-size: none;
+  block-size: var(--wx-control-height-touch);
+  border-color: var(--wx-color-border-field);
+  background: var(--surface);
+}
+
+.more {
+  display: flex;
+  min-inline-size: 0;
+  flex-flow: row wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.more button > span,
+.invite > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.more button {
+  min-block-size: var(--wx-control-height-touch);
+}
+
+.invite svg,
+.open svg,
+.allowed svg {
+  inline-size: var(--wx-icon-size-inline);
+  block-size: var(--wx-icon-size-inline);
+  flex: none;
+}
+
+[dir="rtl"] .open svg {
+  transform: scaleX(-1);
+}
+
+/* The column keeps its width and the row its height while the teams are read. */
+.people table[data-teams] th:nth-child(3) {
+  inline-size: 22%;
+}
+
+.teams > :is(bdi, span) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+  overflow-wrap: anywhere;
+}
+
+/* Three columns fit beside the settings menu on a tablet. */
+.people table {
+  min-inline-size: 0;
+}
+
+.people td {
+  block-size: auto;
+  padding-block: var(--wx-space-3);
+}
+
+.people tr {
+  position: relative;
+}
+
+.people tr[data-opens]:hover {
+  background: var(--surface-2);
+}
+
+.person {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+
+.person > span:last-child {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+  overflow-wrap: anywhere;
+}
+
+.person b {
+  color: var(--text);
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.person small,
+.status small {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.role {
+  display: inline-flex;
+  min-block-size: 1.5rem;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-tag);
+  color: var(--text);
+  padding-inline: var(--wx-space-2);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+  white-space: nowrap;
+}
+
+.active:global(.status) {
+  display: inline-flex;
+  min-block-size: 1.5rem;
+  align-items: center;
+  gap: var(--wx-space-1);
+  background: none;
+  color: var(--success);
+  padding: 0;
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+}
+
+.active svg {
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  flex: none;
+}
+
+.status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--wx-space-1);
+}
+
+/* The note takes the tone of the badge above it; the shared text class is !important. */
+.status small:global(.warning-text) {
+  color: var(--wx-hue-amber-text) !important;
+}
+
+.status small:global(.danger-text) {
+  color: var(--danger);
+}
+
+.open {
+  display: inline-grid;
+  min-inline-size: var(--wx-control-height);
+  min-block-size: var(--wx-control-height);
+  place-items: center;
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: transparent;
+  color: var(--muted);
+}
+
+/* The whole row opens the person. */
+.open::after {
+  position: absolute;
+  content: "";
+  inset: 0;
+}
+
+.past summary {
+  inline-size: fit-content;
+  color: var(--muted);
+  cursor: pointer;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+}
+
+.past[open] summary {
+  margin-block-end: var(--wx-space-3);
+}
+
+.note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.subview,
+.rolesNarrow {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+}
+
+.rolesNarrow {
+  display: none;
+}
+
+.roles {
+  inline-size: 100%;
+  border-collapse: collapse;
+}
+
+.roles :is(th, td) {
+  block-size: auto;
+  border-block-end: 1px solid var(--border);
+  padding: var(--wx-space-3) var(--wx-space-4);
+  text-align: start;
+}
+
+.roles tbody:last-child tr:last-child > * {
+  border-block-end: 0;
+}
+
+.roles tbody:not(:last-child) tr:last-child > * {
+  border-block-end: 1px solid var(--border);
+}
+
+.roles tbody .rolesArea > th {
+  background: var(--surface-2);
+  color: var(--muted);
+  padding-block: var(--wx-space-2);
+  font-size: var(--wx-font-size-2);
+}
+
+.rolesList {
+  margin: 0;
+}
+
+.rolesList dt {
+  border-block-start: 1px solid var(--border);
+  color: var(--text);
+  padding-block-start: var(--wx-space-3);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.rolesList dt:first-child {
+  border-block-start: 0;
+}
+
+.rolesList dd {
+  margin: 0;
+  color: var(--muted);
+  padding-block-end: var(--wx-space-3);
+  font-size: var(--wx-font-size-2);
+}
+
+.roles tbody th {
+  color: var(--text);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.viewOnly {
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.allowed {
+  display: inline-flex;
+  vertical-align: middle;
+  color: var(--success);
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.cardHead {
+  padding: var(--wx-space-4) var(--wx-space-4) 0;
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.facts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-4);
+  padding-block: var(--wx-space-3);
+}
+
+.facts > div + div {
+  border-block-start: 1px solid var(--border);
+}
+
+.facts dt,
+.facts dd {
+  margin: 0;
+  font-size: var(--wx-font-size-3);
+}
+
+.facts dt {
+  flex: none;
+  max-inline-size: 60%;
+  color: var(--muted);
+}
+
+.facts dd {
+  color: var(--text);
+  font-weight: var(--wx-weight-medium);
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+.reservedTeams {
+  block-size: 9rem;
+  overflow-y: auto;
+}
+
+.recordBody {
+  display: flex;
+  min-block-size: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+  overflow-y: auto;
+  padding: 0 var(--wx-space-8) var(--wx-space-8);
+  padding-inline-start: var(--record-inset);
+}
+
+.recordBody > * {
+  flex: none;
+}
+
+/* Each part of the record is a card; its actions stand on the page. */
+.recordBody > :is(.identity, .section, .facts) {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  padding: var(--wx-space-4);
+}
+
+.recordBody > .facts {
+  padding-block: var(--wx-space-1);
+}
+
+.identity,
+.account {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+
+.account {
+  align-items: flex-start;
+}
+
+.identity > div,
+.account > div {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+  overflow-wrap: anywhere;
+}
+
+.identity b,
+.account b {
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.identity small,
+.account small {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-3);
+}
+
+.section h3 {
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-3);
+}
+
+.sectionActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--wx-space-2);
+}
+
+.sectionActions svg,
+.addTeam svg {
+  inline-size: var(--wx-icon-size-inline);
+  block-size: var(--wx-icon-size-inline);
+  flex: none;
+}
+
+.section label,
+.confirm label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-2);
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.section :is(select, textarea),
+.confirm :is(input, textarea) {
+  inline-size: 100%;
+  min-block-size: var(--wx-control-height);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--surface);
+  color: var(--text);
+  padding: var(--wx-space-2) var(--wx-space-3);
+  font-size: var(--wx-font-size-3);
+}
+
+.section select {
+  padding-block: 0;
+}
+
+.section textarea,
+.confirm textarea {
+  resize: vertical;
+}
+
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-3);
+  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+  border-radius: var(--wx-radius-panel);
+  background: color-mix(in srgb, var(--danger) 5%, var(--surface));
+  padding: var(--wx-space-4);
+}
+
+.confirm.calm {
+  border-color: var(--border);
+  background: var(--surface-2);
+}
+
+.confirm :is(b, h3) {
+  margin: 0;
+  font-size: var(--wx-font-size-3);
+}
+
+.confirm p,
+.problem {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.problem {
+  color: var(--danger);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+}
+
+.actions button {
+  min-block-size: var(--wx-control-height-touch);
+}
+
+.feedback.feedback {
+  margin: 0;
+}
+
+.drawer > .feedback.feedback {
+  margin: var(--wx-space-3) var(--wx-space-4);
+}
+
+.roleHint {
+  margin: var(--wx-space-3) var(--wx-space-4) 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.inviteTeams {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-2);
+  margin: var(--wx-space-4) var(--wx-space-4) 0;
+  border: 0;
+  padding: 0;
+}
+
+.inviteTeams legend {
+  margin-block-end: var(--wx-space-2);
+  padding: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.inviteTeams .inviteTeam {
+  padding: 0;
+}
+
+.inviteTeam:not([data-chosen]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.addTeam {
+  align-self: flex-start;
+}
+
+.invitedTeams {
+  display: grid;
+  gap: var(--wx-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.invitedTeams li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 var(--wx-space-2);
+}
+
+.invitedTeams small {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.addTeamBody {
+  display: grid;
+  gap: var(--wx-space-3);
+  padding: var(--wx-space-4) var(--wx-space-4) 0;
+}
+
+.addTeamBody:empty {
+  display: none;
+}
+
+.layout > * {
+  margin: 0;
+}
+
+.requestHead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wx-space-3);
+  margin-block-end: var(--wx-space-3);
+}
+
+.requestHead > div {
+  min-inline-size: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.requestHead h2 {
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.requestHead p {
+  margin: var(--wx-space-1) 0 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.facts + .actions,
+.facts + .note,
+.facts + .confirm {
+  margin-block-start: var(--wx-space-3);
+}
+
+.earlier {
+  margin: 0;
+  list-style: none;
+  padding: 0 var(--wx-space-4);
+}
+
+.earlier li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wx-space-3);
+  padding-block: var(--wx-space-4);
+}
+
+.earlier li + li {
+  border-block-start: 1px solid var(--border);
+}
+
+.earlier li > div {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+  overflow-wrap: anywhere;
+}
+
+.earlier b {
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.earlier div > span,
+.earlier small {
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+@media (width <= 760px) {
+  .search {
+    align-items: stretch;
+    flex-flow: column nowrap;
+  }
+
+  .search > :first-child > label {
+    min-inline-size: 0;
+    flex-basis: 100%;
+  }
+
+  .search > :first-child {
+    flex: none;
+    flex-wrap: wrap;
+  }
+
+  .people td {
+    padding-block: 0;
+  }
+
+  .teams > :is(bdi, span) {
+    -webkit-line-clamp: 1;
+    line-height: 1.5rem;
+  }
+
+  .status {
+    align-items: center;
+    flex-flow: row wrap;
+    gap: var(--wx-space-2);
+    min-block-size: 1.5rem;
+  }
+
+  .open {
+    min-inline-size: var(--wx-control-height-touch);
+    min-block-size: var(--wx-control-height-touch);
+  }
+
+  .past summary {
+    display: flex;
+    min-block-size: var(--wx-control-height-touch);
+    align-items: center;
+  }
+
+  .requestHead {
+    flex-wrap: wrap;
+  }
+
+  .requestHead > div {
+    flex-basis: 60%;
+  }
+
+  .layout .actions > button {
+    flex: 1;
+  }
+}
+
+@media (760px < width <= 1000px) {
+  .search {
+    flex-wrap: wrap;
+  }
+
+  .search > :first-child {
+    flex-basis: 100%;
+  }
+
+  /* With teams there are four columns; tighter cells leave the name its room. */
+  .people table[data-teams] :is(th, td) {
+    padding-inline: var(--wx-space-2);
+  }
+
+  .people table[data-teams] :is(th, td):first-child {
+    min-inline-size: 11.5rem;
+    padding-inline-start: var(--wx-space-3);
+  }
+
+  .people table[data-teams] th:nth-child(3) {
+    inline-size: 17%;
+  }
+}
+
+/* Five role columns do not fit beside the settings menu on a tablet. */
+@media (width <= 1000px) {
+  .rolesWide {
+    display: none;
+  }
+
+  .rolesNarrow {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  }
+}
+
+@media (width <= 760px) {
+  .recordBody {
+    gap: var(--wx-space-3);
+    padding: 0 var(--wx-space-3) var(--wx-space-6);
+  }
+}

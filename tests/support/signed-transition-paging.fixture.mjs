@@ -88,14 +88,12 @@ export async function assertSignedTransitionPaging(t, resources, origin) {
           await expect(page.locator("html")).toHaveAttribute("lang", locale);
           const dir = textDirection(locale);
           await expect(page.locator("html")).toHaveAttribute("dir", dir);
-          const row = page
-            .getByRole("row")
-            .filter({ has: platformTenantCell(page) });
+          await platformTenantCell(page).getByRole("button").click();
           const openOpts = {
             name: copy["platform.metaTransition.open"],
             exact: true,
           };
-          await row.getByRole("button", openOpts).click();
+          await page.getByRole("button", openOpts).click();
           const titleOpts = {
             name: copy["platform.metaTransition.title"],
             exact: true,

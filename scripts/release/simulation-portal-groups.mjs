@@ -6,6 +6,15 @@ import {ensurePortalOperator,readPortalOperation,openPortalGroup,openPortalTicke
 
 export const portalSuccessorId=id=>`${id}::portal`;
 export const portalGroupRow=(operator,id)=>operator.page.locator(`.wx-group [data-message-id="${id}"]`);
+// The actions of a message sit in its menu, which appears on hover or keyboard focus.
+export async function openPortalMessageMenu(operator,id){
+ const row=portalGroupRow(operator,id);await row.hover();await row.getByRole('button',{name:'Message actions',exact:true}).click();const menu=operator.page.getByRole('menu',{name:'Message actions',exact:true});await menu.waitFor();return menu;
+}
+export async function runPortalMessageAction(operator,id,name){await(await openPortalMessageMenu(operator,id)).getByRole('menuitem',{name,exact:true}).click();}
+export async function assertNoPortalMessageAction(operator,id,name){
+ const trigger=portalGroupRow(operator,id).getByRole('button',{name:'Message actions',exact:true});if(await trigger.count()===0)return;
+ const menu=await openPortalMessageMenu(operator,id);assert.equal(await menu.getByRole('menuitem',{name,exact:true}).count(),0);await operator.page.keyboard.press('Escape');
+}
 export const sha=value=>createHash('sha256').update(value).digest('hex');
 export const groupOperation=request=>{try{return request.method()==='POST'&&new URL(request.url()).pathname==='/api/inbox'?request.postDataJSON()?.operation:null;}catch{return null;}};
 export const groupInput=request=>request.postDataJSON().input;
@@ -36,9 +45,9 @@ export async function observePortalAction({operator,operation,action,checkpoint,
 
 export function portalGroupCatalogBoundary({origin,mode,onSeen,held}){
  assert(['empty','error','delay'].includes(mode));
- return async route=>{const request=route.request();if(new URL(request.url()).origin!==origin||groupOperation(request)!=='GROUP_LIST')return route.fallback();
+ return async route=>{const request=route.request();if(new URL(request.url()).origin!==origin||groupOperation(request)!=='CONVERSATION_LIST')return route.fallback();
   onSeen();if(mode==='delay'){await held;return route.continue();}
-  return route.fulfill({status:mode==='error'?503:200,contentType:'application/json',body:JSON.stringify(mode==='error'?{error:'PRIVATE_TEST_SENTINEL'}:{items:[],next_cursor:null})});
+  return route.fulfill({status:mode==='error'?503:200,contentType:'application/json',body:JSON.stringify(mode==='error'?{error:'PRIVATE_TEST_SENTINEL'}:{items:[],next_cursor:null,counts:{all:0,waiting:0,mine:0}})});
  };
 }
 
@@ -49,7 +58,7 @@ export async function openPortalGroupConfiguration(s,groupId){
  const groups=await read('/api/groups');const group=groups.find(row=>String(row.id)===String(groupId));assert(group?.name);
  await page.goto(`${s.portalOrigin}/app?view=groups`);
  await page.getByRole('button',{name:`Configure ${group.name}`,exact:true}).click();
- await page.locator('#group-history-capture').waitFor();return{owner,page,read,group};
+ await page.getByRole('tab',{name:'Access and history',exact:true}).click();await page.locator('#group-history-capture').waitFor();return{owner,page,read,group};
 }
 
 export async function setPortalHistoryGrant(s,{groupId,nativeUserId,enabled,grantId}){
@@ -85,12 +94,12 @@ export async function openPortalSupportTeam(owner,{nativeGroupId,detail,navigate
  const s=owner.session,page=owner.page;if(!detail)detail=await readPortalOperation(owner,'TEAM_SHOW',{team_id:String(nativeGroupId)});assert.equal(detail.id,String(nativeGroupId));
  if(navigate)await page.goto(`${s.portalOrigin}/app?view=team&tab=teams`);
  const teams=page.locator('section[aria-labelledby="support-teams-heading"]');
- await teams.locator('nav li').first().waitFor();
- const choice=teams.getByRole('navigation',{name:'Support teams'}).getByRole('button').filter({hasText:detail.name});
+ await teams.locator('[data-team]').first().waitFor();
+ const choice=teams.locator(`[data-team="${detail.id}"]`);
  for(let pageIndex=0;await choice.count()===0;pageIndex++){
-  assert(pageIndex<100,'Team catalog exceeded its diagnostic bound');const before=await teams.locator('nav li').count();
-  const response=await actionResponse(page,r=>groupOperation(r.request())==='TEAM_LIST',()=>teams.getByRole('button',{name:'Load more teams',exact:true}).click());assert(response.ok());await response.finished();
-  await page.waitForFunction(count=>document.querySelectorAll('section[aria-labelledby="support-teams-heading"] nav li').length>count,before);
+  assert(pageIndex<100,'Team catalog exceeded its diagnostic bound');const before=await teams.locator('[data-team]').count();
+  const response=await actionResponse(page,r=>groupOperation(r.request())==='TEAM_LIST',()=>teams.getByRole('button',{name:'Show more teams',exact:true}).click());assert(response.ok());await response.finished();
+  await page.waitForFunction(count=>document.querySelectorAll('section[aria-labelledby="support-teams-heading"] [data-team]').length>count,before);
  }
  assert.equal(await choice.count(),1);const opened=await actionResponse(page,r=>groupOperation(r.request())==='TEAM_SHOW'&&groupInput(r.request()).team_id===String(nativeGroupId),()=>choice.click());assert(opened.ok());const initialMembers=await opened.json();assert.equal(initialMembers.id,String(nativeGroupId));
  return{teams,detail:initialMembers};
@@ -103,16 +112,19 @@ export async function ensurePortalTeamGrant(s,{operator,nativeGroupId,access=['f
  assert(member?.editable,'Exact accepted projected operator is required for team access');
  if(member.effective_access.includes('full'))return{surface:'portal',unchanged:true,teamId:String(nativeGroupId),memberId:operator.userId};
  assert(detail.can_grant);const{teams,detail:initialMembers}=await openPortalSupportTeam(owner,{nativeGroupId,detail});
- const form=teams.locator('form').filter({has:page.getByText(member.email,{exact:true})});
- if(initialMembers.members.some(row=>row.id===operator.userId))await form.waitFor();
- for(let pageIndex=0;await form.count()===0;pageIndex++){
-  assert(pageIndex<100,'Team member view exceeded its diagnostic bound');
-  const response=await actionResponse(page,r=>groupOperation(r.request())==='TEAM_SHOW',()=>teams.getByRole('button',{name:'Load more members',exact:true}).click());assert(response.ok());
-  const next=await response.json();if(next.members.some(row=>row.id===operator.userId)){await form.waitFor();break;}
+ let loaded=initialMembers;
+ for(let pageIndex=0;!loaded.members.some(row=>row.id===operator.userId);pageIndex++){
+  assert(pageIndex<100&&loaded.members_next_cursor,'Team member view exceeded its diagnostic bound');
+  const response=await actionResponse(page,r=>groupOperation(r.request())==='TEAM_SHOW'&&groupInput(r.request()).members_after===loaded.members_next_cursor,()=>teams.getByRole('button',{name:'Show more people',exact:true}).click());assert(response.ok());loaded=await response.json();
  }
- assert.equal(await form.count(),1);
- await form.getByRole('checkbox',{name:'Full access',exact:true}).check();
- const result=await observePortalAction({operator:owner,operation:'TEAM_GRANT_SAVE',action:()=>form.getByRole('button',{name:'Save access',exact:true}).click(),checkpoint:s.checkpoint});
+ const people=teams.locator('section[aria-labelledby="team-grants-heading"]'),person=people.getByRole('switch',{name:`${member.name}: Full access`,exact:true});
+ if(!member.effective_access.length){
+  await people.getByRole('button',{name:'Add',exact:true}).click();const adding=page.getByRole('dialog',{name:'Add people',exact:true});
+  const line=adding.getByRole('listitem').filter({has:page.getByText(member.email,{exact:true})});await line.waitFor();assert.equal(await line.count(),1);
+  await line.getByRole('button',{name:`Add ${member.name}`,exact:true}).click();await adding.getByRole('button',{name:'Done',exact:true}).click();
+ }
+ await person.waitFor();assert.equal(await person.count(),1,'The person must be named once in this team');await person.click();assert.equal(await person.getAttribute('aria-checked'),'true');
+ const result=await observePortalAction({operator:owner,operation:'TEAM_GRANT_SAVE',action:()=>page.getByRole('button',{name:'Save',exact:true}).click(),checkpoint:s.checkpoint});
  assert.equal(result.intent.team_id,String(nativeGroupId));assert.equal(result.intent.member_id,operator.userId);assert.deepEqual(result.intent.access,['full']);
  const receipt=await readPortalOperation(owner,'TEAM_RECEIPT',{operation_id:result.intent.operation_id,kind:'TEAM_GRANT_SAVE',team_id:String(nativeGroupId),member_id:operator.userId,cancel_if_missing:false});
  for(const value of[result.value,receipt]){assert.equal(value.state,'APPLIED');assert.equal(value.team_id,String(nativeGroupId));assert.equal(value.member_id,operator.userId);}
@@ -141,7 +153,7 @@ export async function revealPortalServiceTeam(owner,{team,statusVersion}){
  await panel.getByRole('status').filter({hasText:'WasalX access is ready'}).waitFor({state:'visible'});
  const label=panel.getByText(team.name,{exact:true}),seen=new Set();
  for(let index=0;await label.count()===0;index++){
-  assert(index<100,'Rendered service team pagination exceeded its bound');const more=panel.getByRole('button',{name:'Load more team access',exact:true});assert.equal(await more.count(),1,'Exact selected service team is not rendered');
+  assert(index<100,'Rendered service team pagination exceeded its bound');const more=panel.getByRole('button',{name:'Load more teams',exact:true});assert.equal(await more.count(),1,'Exact selected service team is not rendered');
   const response=await actionResponse(page,r=>groupOperation(r.request())==='IDENTITY_STATUS'&&typeof groupInput(r.request()).teams_after==='string',()=>more.click());assert(response.ok());
   const input=groupInput(response.request());assert(!seen.has(input.teams_after),'Rendered service cursor repeated');seen.add(input.teams_after);const next=await response.json();assert.equal(next.status_version,statusVersion,'Rendered service access changed during pagination');const loaded=next.groups.find(row=>row.id===team.id);if(loaded){assert.equal(loaded.version,team.version,'Rendered service team changed');await label.waitFor({state:'visible'});}
  }
@@ -152,14 +164,14 @@ export async function ensurePortalMachineGrant(s,{owner,nativeGroupId}){
  assert.equal(owner.session,s);await owner.verify();await s.ensurePrivilegedOwner();
  const before=await readPortalServiceAccess(owner,{nativeGroupId});await openPortalSupportTeam(owner,{nativeGroupId});
  const panel=await revealPortalServiceTeam(owner,{team:before.team,statusVersion:before.status.status_version});
- if(before.team.enabled===true){await panel.getByText('Automation access enabled for this team',{exact:true}).waitFor({state:'visible'});return{surface:'portal',teamId:String(nativeGroupId),enabled:true,unchanged:true,statusVersion:before.status.status_version};}
+ if(before.team.enabled===true){await panel.getByText('Automation can use this team',{exact:true}).waitFor({state:'visible'});return{surface:'portal',teamId:String(nativeGroupId),enabled:true,unchanged:true,statusVersion:before.status.status_version};}
  assert.equal(before.team.enabled,false);
  await panel.getByRole('button',{name:'Review automation access',exact:true}).click();
  const dialog=owner.page.getByRole('dialog');await dialog.waitFor({state:'visible'});
- await dialog.getByRole('checkbox',{name:'Allow full team access for WasalX automations',exact:true}).check();
- await dialog.getByRole('checkbox',{name:'I reviewed this change and approve it as the workspace owner.',exact:true}).check();
+ await dialog.getByRole('checkbox',{name:'Let WasalX automation use this team',exact:true}).check();
+ await dialog.getByRole('checkbox',{name:'I checked this change and approve it as the workspace owner.',exact:true}).check();
  const result=await observePortalAction({operator:owner,operation:'IDENTITY_GRANT',checkpoint:s.checkpoint,
-  action:()=>dialog.getByRole('button',{name:'Apply reviewed change',exact:true}).click(),beforeDispatch:async input=>{
+  action:()=>dialog.getByRole('button',{name:'Apply change',exact:true}).click(),beforeDispatch:async input=>{
    assert.deepEqual(Object.keys(input).sort(),['enabled','expected_version','request_id','team_id']);assert.equal(input.team_id,String(nativeGroupId));assert.equal(input.enabled,true);assert.equal(input.expected_version,before.team.version);assert.match(input.request_id,/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu);
   }});
  const request=createSyntheticRequest({page:owner.page,origin:s.portalOrigin,runId:s.runId,checkpoint:s.checkpoint});
@@ -168,7 +180,7 @@ export async function ensurePortalMachineGrant(s,{owner,nativeGroupId}){
  const after=await readPortalServiceAccess(owner,{nativeGroupId});assert.equal(after.team.enabled,true);assert.notEqual(after.team.version,before.team.version);
  const refreshed=await actionResponse(owner.page,r=>groupOperation(r.request())==='IDENTITY_STATUS'&&!groupInput(r.request()).teams_after,()=>panel.getByRole('button',{name:'Reload',exact:true}).click());assert(refreshed.ok());assert.equal((await refreshed.json()).status_version,after.status.status_version);
  await revealPortalServiceTeam(owner,{team:after.team,statusVersion:after.status.status_version});
- await panel.getByText('Automation access enabled for this team',{exact:true}).waitFor({state:'visible'});await owner.verify();
+ await panel.getByText('Automation can use this team',{exact:true}).waitFor({state:'visible'});await owner.verify();
  return{surface:'portal',teamId:String(nativeGroupId),enabled:true,requestId:result.intent.request_id,kind:'IDENTITY_GRANT',state:'APPLIED',terminal:true,statusVersion:after.status.status_version};
 }
 
@@ -204,9 +216,8 @@ export async function updatePortalTicketState(operator,{ticketId,ticketNumber,st
  for(const value of[ticketId,ticketNumber,stateId])assert.match(String(value),/^[1-9][0-9]{0,15}$/u);
  const opened=await openPortalTicket(operator,{ticketNumber,reload:true});assert.equal(opened.renderedTicketId,String(ticketId),'Opened ticket differs from the owned update target');
  const checkIntent=input=>{assert.equal(input.ticket_id,String(ticketId),'Update intent targets another ticket');assert.equal(String(input.state_id),String(stateId));assert.match(input.operation_id??'',/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu);};
- await operator.page.locator('#inbox-state').selectOption(String(stateId));
- const result=await observePortalAction({operator,operation:'UPDATE',action:()=>operator.page.locator('form').filter({has:operator.page.locator('#inbox-state')}).getByRole('button',{name:'Save changes',exact:true}).click(),checkpoint,beforeDispatch:async input=>{checkIntent(input);await beforeDispatch(input);}});
- try{checkIntent(result.intent);assert.equal(result.value?.state,'APPLIED','Update receipt is not applied');assert.equal(result.value.operation_id,result.intent.operation_id,'Update receipt operation differs');assert.equal(result.value.ticket_id,result.intent.ticket_id,'Update receipt ticket differs');await operator.page.getByRole('status').filter({hasText:'Saved. Delivery continues in the background.'}).waitFor({state:'visible'});return result;}
+ const result=await observePortalAction({operator,operation:'UPDATE',action:()=>operator.page.getByRole('combobox',{name:'Status',exact:true}).selectOption(String(stateId)),checkpoint,beforeDispatch:async input=>{checkIntent(input);await beforeDispatch(input);}});
+ try{checkIntent(result.intent);assert.equal(result.value?.state,'APPLIED','Update receipt is not applied');assert.equal(result.value.operation_id,result.intent.operation_id,'Update receipt operation differs');assert.equal(result.value.ticket_id,result.intent.ticket_id,'Update receipt ticket differs');await operator.page.getByRole('status').filter({hasText:/^Saved$/u}).first().waitFor({state:'visible'});return result;}
  catch(error){throw Object.assign(error,{intent:result.intent,status:result.status});}
 }
 

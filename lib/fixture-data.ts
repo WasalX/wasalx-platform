@@ -1,9 +1,18 @@
+import { createHash } from "node:crypto";
+import { workspaceLogoValid } from "../packages/core/src/workspace-logo.ts";
+import type {
+  CompanySignInChange,
+  CompanySignInSettings,
+} from "./company-sign-in.ts";
+import type { ProductRelease } from "../packages/core/src/product-release.ts";
+import type { OwnAccount, OwnAccountChange } from "./own-account.ts";
 import type { TriggerRule } from "./domain";
 import {
   BOT_CONVERSATION_PAGE_SIZE,
   type BotConversationPageQuery,
 } from "./bot-conversations.ts";
 import { portalFixturePersona } from "./fixture-role.ts";
+import { can } from "./tenant-permissions.ts";
 import { describeRuleChange } from "./rule-version-diff.ts";
 import { getMessages } from "./i18n/messages/index.ts";
 import type { Locale } from "./i18n/locales.ts";
@@ -20,7 +29,7 @@ import {
 
 const tenant = {
   id: "tenant_northstar",
-  name: "Northstar Logistics",
+  name: "Northstar Services",
   slug: "northstar",
   plan: "Standard",
   accent: "#5B5BD6",
@@ -37,10 +46,6 @@ const workspaceSettings = {
   group_disclosure_enabled: true,
   group_disclosure_message:
     "Messages containing an operational reference may be copied to our support case system.",
-  sso_enforcement_state: "REQUESTED",
-  sso_provider_name: "Northstar Identity",
-  sso_issuer: "https://identity.northstar.example",
-  sso_email_domains: ["northstar.example"],
   mfa_required_roles: ["tenant_owner", "tenant_admin"],
   session_timeout_minutes: 480,
   privileged_reauth_minutes: 15,
@@ -48,6 +53,11 @@ const workspaceSettings = {
   security_policy_state: "REQUESTED",
   policy_verified_at: null,
   policy_verification_evidence_sha256: null,
+  default_locale: null as string | null,
+  time_zone: null as string | null,
+  contact_email: "help@northstar.example" as string | null,
+  help_desk_time_zone_pending: false,
+  logo_sha256: null as string | null,
   version: 1,
   updated_at: new Date().toISOString(),
 };
@@ -58,6 +68,13 @@ const groupWorkspaceSettings = {
   version: 1,
 };
 const groupWorkspaceGroups = new Map<string, Record<string, unknown>>();
+type FixtureGroupDetails = {
+  version: number;
+  owner: { id: string; name: string } | null;
+  tags: string[];
+  note: string | null;
+};
+const groupDetails = new Map<string, FixtureGroupDetails>();
 const groupWorkspaceGrants = new Map<string, Array<Record<string, unknown>>>();
 const now = () => new Date().toISOString();
 const nativeRoutingSync: NativeRoutingSyncStatus = {
@@ -226,10 +243,10 @@ const groups: Array<Record<string, unknown>> = [
     id: "grp_riyadh",
     tenant_id: tenant.id,
     connection_id: "12000000-0000-4000-8000-000000000001",
-    name: "Riyadh · Last mile",
+    name: "Riyadh · Field team",
     external_group_id: "120363118@g.us",
     zammad_group: "Riyadh Operations",
-    rule_name: "Ten-digit shipment ID",
+    rule_name: "Ten-digit reference",
     enabled: 1,
     members: 38,
     last_message_at: ago(4),
@@ -254,10 +271,10 @@ const groups: Array<Record<string, unknown>> = [
     id: "grp_dammam",
     tenant_id: tenant.id,
     connection_id: "12000000-0000-4000-8000-000000000001",
-    name: "Dammam · Linehaul",
+    name: "Dammam · Visits",
     external_group_id: "120363338@g.us",
-    zammad_group: "Linehaul",
-    rule_name: "Ten-digit shipment ID",
+    zammad_group: "Visits",
+    rule_name: "Ten-digit reference",
     enabled: 1,
     members: 17,
     last_message_at: ago(26),
@@ -299,7 +316,7 @@ const groups: Array<Record<string, unknown>> = [
 const rules: TriggerRule[] = [
   {
     id: "rule_digits",
-    name: "Ten-digit shipment ID",
+    name: "Ten-digit reference",
     matcherType: "exact_length",
     pattern: "(?<!\\d)\\d{10}(?!\\d)",
     prefix: null,
@@ -352,7 +369,7 @@ const ruleSetVersions: Array<Record<string, unknown>> = [
     rules: [
       {
         id: "rule_digits_v2",
-        name: "Ten-digit shipment ID",
+        name: "Ten-digit reference",
         matcherType: "exact_length",
         pattern: "(?<!\\d)\\d{10}(?!\\d)",
         matcherOptions: { digitLength: 10 },
@@ -361,7 +378,7 @@ const ruleSetVersions: Array<Record<string, unknown>> = [
         savedExamples: [
           {
             name: "Arabic digits",
-            message: "Shipment ١٢٣٤٥٦٧٨٩٠",
+            message: "Request ١٢٣٤٥٦٧٨٩٠",
             expectedMatches: ["1234567890"],
           },
         ],
@@ -439,9 +456,9 @@ const deliveries: Array<Record<string, unknown>> = [
     tenant_id: tenant.id,
     zammad_ticket_id: "10382",
     ticket_number: "#10382",
-    group_name: "Riyadh · Last mile",
+    group_name: "Riyadh · Field team",
     destination_kind: "GROUP",
-    message_body: "Driver has been reassigned. ETA 18 minutes.",
+    message_body: "A technician is on the way. About 18 minutes.",
     state: "SENT",
     provider: "WAHA",
     attempts: 1,
@@ -460,7 +477,7 @@ const deliveries: Array<Record<string, unknown>> = [
     ticket_number: "#10381",
     group_name: "Jeddah · Escalations",
     destination_kind: "GROUP",
-    message_body: "We are checking the POD with the hub.",
+    message_body: "We are checking this with the team.",
     state: "OUTCOME_UNKNOWN",
     provider: "WAHA",
     attempts: 1,
@@ -476,7 +493,7 @@ const deliveries: Array<Record<string, unknown>> = [
     ticket_number: "#10380",
     group_name: "Returns approvals",
     destination_kind: "GROUP",
-    message_body: "Return approved. Please use label RT-2391.",
+    message_body: "Approved. Your reference is RT-2391.",
     state: "FAILED_RETRYABLE",
     provider: "WAHA",
     attempts: 2,
@@ -511,7 +528,7 @@ const reviews: Array<Record<string, unknown>> = [
     version: 1,
     connection_name: "Operations line",
     provider: "WAHA",
-    group_name: "Riyadh · Last mile",
+    group_name: "Riyadh · Field team",
     created_at: ago(8),
     updated_at: ago(8),
   },
@@ -565,12 +582,12 @@ const reviews: Array<Record<string, unknown>> = [
     state: "OPEN",
     safe_summary:
       "External action acceptance could not be confirmed; no retry is scheduled",
-    safe_metadata: { action_key: "shipment.update", attempt_count: 1 },
+    safe_metadata: { action_key: "request.update", attempt_count: 1 },
     group_action_execution_id: "45000000-0000-4000-8000-000000000001",
     version: 1,
     connection_name: "Operations line",
     provider: "WAHA",
-    group_name: "Riyadh · Last mile",
+    group_name: "Riyadh · Field team",
     created_at: ago(5),
     updated_at: ago(5),
   },
@@ -590,7 +607,7 @@ const cases: Array<Record<string, unknown>> = [
     zammad_state_id: 2,
     zammad_state_observed_at: ago(2),
     detached_at: null,
-    group_name: "Riyadh · Last mile",
+    group_name: "Riyadh · Field team",
     provider: "WAHA",
     zammad_group_id: "Riyadh Operations",
     created_at: ago(420),
@@ -630,9 +647,9 @@ const cases: Array<Record<string, unknown>> = [
     zammad_state_id: 4,
     zammad_state_observed_at: ago(260),
     detached_at: ago(250),
-    group_name: "Dammam · Linehaul",
+    group_name: "Dammam · Visits",
     provider: "WAHA",
-    zammad_group_id: "Linehaul",
+    zammad_group_id: "Visits",
     created_at: ago(1600),
     updated_at: ago(250),
   },
@@ -650,9 +667,9 @@ const cases: Array<Record<string, unknown>> = [
     zammad_state_id: 2,
     zammad_state_observed_at: ago(34),
     detached_at: null,
-    group_name: "Dammam · Linehaul",
+    group_name: "Dammam · Visits",
     provider: "WAHA",
-    zammad_group_id: "Linehaul",
+    zammad_group_id: "Visits",
     created_at: ago(34),
     updated_at: ago(34),
   },
@@ -1085,7 +1102,7 @@ const botConversations: Array<Record<string, unknown>> = [
     last_activity_at: ago(5),
     resolved_at: null,
     connection_name: "Operations line",
-    flow_name: "Order lookup",
+    flow_name: "Request status",
     version: 1,
     handoff_state: null,
     handoff_attempts: null,
@@ -1093,7 +1110,7 @@ const botConversations: Array<Record<string, unknown>> = [
     action_node_id: "lookup",
     action_state: "OUTCOME_UNKNOWN",
     action_safe_error:
-      "The order system may have accepted the request, but its response was not received.",
+      "The other system may have accepted the request, but its response was not received.",
     timeline: [
       {
         kind: "ACTION_OUTCOME_UNKNOWN",
@@ -1146,7 +1163,7 @@ const clientRoutingVersions: Array<Record<string, unknown>> = [
       clients: [
         {
           id: "acme",
-          name: "Acme Logistics",
+          name: "Acme Services",
           routeSourceId: "notion",
           zammadGroupId: "2",
           ownerId: "12",
@@ -1190,7 +1207,13 @@ const clientRoutingQualifications: Array<Record<string, unknown>> = [];
 
 export async function getDashboardData() {
   return {
-    tenant: { ...tenant, role: fixturePersona().role },
+    tenant: {
+      ...tenant,
+      role: fixturePersona().role,
+      time_zone: workspaceSettings.time_zone,
+      contact_email: workspaceSettings.contact_email,
+      logo: workspaceSettings.logo_sha256,
+    },
     connections: structuredClone(connections),
     groups: structuredClone(groups),
     rules: structuredClone(rules),
@@ -1278,6 +1301,7 @@ export async function getBotConversations(
       );
       return {
         ...conversation,
+        flow_family_id: flow?.family_id ?? null,
         flow_name: String(
           (flow?.definition as Record<string, unknown> | undefined)?.name ??
             flow?.name ??
@@ -2281,6 +2305,134 @@ export async function reviewAction(
         : "REPROCESS_QUEUED";
   return { id, state: item.state, version: item.version, duplicate: false };
 }
+let workspaceLogo: string | null = null;
+export async function getWorkspaceLogo() {
+  if (!workspaceLogo || !workspaceSettings.logo_sha256)
+    throw Object.assign(new Error("The workspace has no logo"), {
+      status: 404,
+    });
+  return { image: workspaceLogo, sha256: workspaceSettings.logo_sha256 };
+}
+export async function saveWorkspaceLogo(image: unknown) {
+  if (
+    typeof image !== "string" ||
+    !workspaceLogoValid(Buffer.from(image, "base64"))
+  )
+    throw Object.assign(new Error("Choose another picture for the logo"), {
+      status: 400,
+    });
+  workspaceLogo = image;
+  workspaceSettings.logo_sha256 = createHash("sha256")
+    .update(image, "base64")
+    .digest("hex");
+  return { logo_sha256: workspaceSettings.logo_sha256 };
+}
+export async function removeWorkspaceLogo() {
+  workspaceLogo = null;
+  workspaceSettings.logo_sha256 = null;
+  return { logo_sha256: workspaceSettings.logo_sha256 };
+}
+const companySignInSettings: CompanySignInSettings = {
+  available: true,
+  callback_url: "https://identity.wasalx.example/broker/northstar/endpoint",
+  signed_in_with_it: false,
+  provider: {
+    name: "Northstar Identity",
+    issuer: "https://identity.northstar.example",
+    client_id: "wasalx",
+    required: false,
+    version: 1,
+  },
+  domains: [
+    fixtureDomain("northstar.example", true),
+    fixtureDomain("northstar-support.example", false),
+  ],
+};
+const ownAccountState: OwnAccount = {
+  name: "Maya Al-Salem",
+  company_sign_in: false,
+  available: true,
+  password_changed_at: "2026-05-04T09:00:00.000Z",
+  authenticators: [
+    { id: "phone", label: "Phone", created_at: "2026-05-04T09:05:00.000Z" },
+    { id: "tablet", label: null, created_at: "2026-06-11T12:00:00.000Z" },
+  ],
+  sessions: [
+    ["this", "203.0.113.24", true] as const,
+    ["office", "198.51.100.7", false] as const,
+  ].map(([id, address, current]) => ({
+    id,
+    address,
+    started_at: "2026-07-13T06:30:00.000Z",
+    last_active_at: "2026-07-13T09:10:00.000Z",
+    current,
+  })),
+};
+export async function ownAccount(change: OwnAccountChange) {
+  const state = ownAccountState;
+  switch (change.action) {
+    case "rename":
+      state.name = String(change.name);
+      break;
+    case "signOut":
+      state.sessions = state.sessions.filter(
+        ({ id, current }) =>
+          current || (change.session !== "others" && change.session !== id),
+      );
+      break;
+    case "removeAuthenticator":
+      state.authenticators = state.authenticators.filter(
+        ({ id }) => id !== change.authenticator,
+      );
+      break;
+  }
+  return structuredClone(state);
+}
+function fixtureDomain(domain: string, verified: boolean) {
+  return {
+    domain,
+    verified,
+    record_name: `_wasalx.${domain}`,
+    record_value: `wasalx-verification=${"0123456789abcdef".repeat(2)}`,
+  };
+}
+export async function companySignIn(change: CompanySignInChange) {
+  const state = companySignInSettings;
+  switch (change.action) {
+    case "save":
+      state.provider = {
+        name: String(change.body.name),
+        issuer: String(change.body.issuer),
+        client_id: String(change.body.clientId),
+        required: state.provider?.required ?? false,
+        version: (state.provider?.version ?? 0) + 1,
+      };
+      break;
+    case "remove":
+      state.provider = null;
+      break;
+    case "require":
+      throw Object.assign(new Error("Sign in with it once first"), {
+        status: 409,
+        code: "COMPANY_SIGN_IN_NOT_TESTED",
+      });
+    case "addDomain":
+      state.domains.push(fixtureDomain(String(change.body.domain), false));
+      break;
+    case "checkDomain":
+      throw Object.assign(new Error("The DNS record was not found yet"), {
+        status: 422,
+        code: "SIGN_IN_DOMAIN_NOT_PROVED",
+      });
+    case "removeDomain":
+      state.domains = state.domains.filter(
+        (entry) => entry.domain !== change.domain,
+      );
+      break;
+  }
+  return structuredClone(state);
+}
+
 export async function getWorkspaceSettings() {
   return structuredClone(workspaceSettings);
 }
@@ -2305,16 +2457,6 @@ export async function updateWorkspaceSettings(
       input.groupDisclosureMessage ??
         workspaceSettings.group_disclosure_message,
     ),
-    sso_enforcement_state: input.ssoEnforcementRequested
-      ? "REQUESTED"
-      : "DISABLED",
-    sso_provider_name: input.ssoProviderName
-      ? String(input.ssoProviderName)
-      : null,
-    sso_issuer: input.ssoIssuer ? String(input.ssoIssuer) : null,
-    sso_email_domains: Array.isArray(input.ssoEmailDomains)
-      ? input.ssoEmailDomains.map(String)
-      : [],
     mfa_required_roles: Array.isArray(input.mfaRequiredRoles)
       ? input.mfaRequiredRoles.map(String)
       : ["tenant_owner"],
@@ -2326,6 +2468,9 @@ export async function updateWorkspaceSettings(
     security_policy_state: "REQUESTED",
     policy_verified_at: null,
     policy_verification_evidence_sha256: null,
+    default_locale: input.defaultLocale ? String(input.defaultLocale) : null,
+    time_zone: input.timeZone ? String(input.timeZone) : null,
+    contact_email: input.contactEmail ? String(input.contactEmail) : null,
     version: workspaceSettings.version + 1,
     updated_at: now(),
   };
@@ -3202,6 +3347,56 @@ export async function downloadPrivacyExport(id: string, actor: string) {
     expiresIn: 300,
   };
 }
+const fixtureReleases: ProductRelease[] = [
+  {
+    id: "7a000000-0000-4000-8000-000000000002",
+    number: "0.2.0",
+    releasedOn: "2026-12-01",
+    title: { en: "A simpler workspace", ar: "مساحة عمل أبسط" },
+    notes: [
+      {
+        kind: "ACTION",
+        en: "Check your working hours. Reply targets now follow them.",
+        ar: "راجع ساعات العمل. أهداف الرد تتبعها الآن.",
+      },
+      {
+        kind: "NEW",
+        en: "Search every page from one place.",
+        ar: "ابحث في كل الصفحات من مكان واحد.",
+      },
+      {
+        kind: "IMPROVED",
+        en: "Settings are grouped by what they change.",
+        ar: "الإعدادات مجمّعة حسب ما تغيّره.",
+      },
+    ],
+  },
+  {
+    id: "7a000000-0000-4000-8000-000000000001",
+    number: "0.1.0",
+    releasedOn: "2026-10-01",
+    title: { en: "First version", ar: "الإصدار الأول" },
+    notes: [
+      {
+        kind: "FIXED",
+        en: "Long group names no longer overlap the status.",
+        ar: "لم تعد أسماء المجموعات الطويلة تتداخل مع الحالة.",
+      },
+      {
+        kind: "SECURITY",
+        en: "Sign-in sessions end sooner when they are not used.",
+        ar: "تنتهي جلسات الدخول غير المستخدمة أسرع.",
+      },
+    ],
+  },
+];
+export async function getReleases() {
+  // `created_at` only orders the sample list; a stored release is ordered by its number.
+  return fixtureReleases.map((release) => ({
+    ...release,
+    created_at: release.releasedOn,
+  }));
+}
 export async function getSupportAccessRequests() {
   const timestamp = Date.now();
   for (const request of supportAccessRequests) {
@@ -3372,7 +3567,7 @@ export async function getZammadRoutingCatalog() {
       },
       {
         id: "4",
-        name: "Linehaul",
+        name: "Visits",
         active: true,
         serviceIdentityCanCreate: true,
       },
@@ -3565,7 +3760,54 @@ export async function getGroupWorkspaceGroup(id: string) {
     ...structuredClone(value),
     group_workspace_enabled: groupWorkspaceSettings.group_workspace_enabled,
     grants: structuredClone(groupWorkspaceGrants.get(id) ?? []),
+    ...(can(fixturePersona().role, "group:write")
+      ? { details: structuredClone(groupDetails.get(id) ?? noGroupDetails) }
+      : {}),
   };
+}
+const noGroupDetails: FixtureGroupDetails = {
+  version: 0,
+  owner: null,
+  tags: [],
+  note: null,
+};
+export async function updateGroupDetails(
+  id: string,
+  input: Record<string, unknown>,
+  actor: string,
+) {
+  await getGroupWorkspaceGroup(id);
+  const current = groupDetails.get(id) ?? noGroupDetails;
+  if (Number(input.expectedVersion) !== current.version)
+    throw Object.assign(
+      new Error("Group details changed; reload before saving"),
+      { status: 409 },
+    );
+  const owner = teamMembers.find(
+    (member) =>
+      member.user_id === input.ownerUserId && member.state === "ACTIVE",
+  );
+  if (input.ownerUserId && !owner)
+    throw Object.assign(
+      new Error("Choose an active workspace member as the owner"),
+      { status: 400 },
+    );
+  const updated = {
+    version: current.version + 1,
+    owner: owner
+      ? { id: String(owner.user_id), name: String(owner.display_name) }
+      : null,
+    tags: (input.tags as unknown[]).map(String),
+    note: String(input.note ?? "").trim() || null,
+  };
+  groupDetails.set(id, updated);
+  record(
+    actor,
+    "group_workspace.details_updated",
+    id,
+    "Updated the group's owner, tags or note",
+  );
+  return structuredClone(updated);
 }
 export async function updateGroupWorkspaceGroup(
   id: string,
@@ -3664,24 +3906,10 @@ function zammadGroupId(name: string) {
   return new Map([
     ["Riyadh Operations", "2"],
     ["Escalations", "3"],
-    ["Linehaul", "4"],
+    ["Visits", "4"],
     ["Priority Support", "5"],
     ["Returns", "6"],
   ]).get(name);
-}
-export async function restartConnection(id: string, actor: string) {
-  const item = connections.find((row) => row.id === id);
-  if (item) {
-    item.state = "CONNECTING";
-    item.action_reason = null;
-    item.last_event_at = now();
-  }
-  record(
-    actor,
-    "connection.restart_requested",
-    id,
-    "Started a safe connection recovery",
-  );
 }
 export async function toggleGroup(id: string, enabled: boolean, actor: string) {
   const item = groups.find((row) => row.id === id);
@@ -4516,4 +4744,107 @@ function syncActiveFixtureRules() {
       }));
     }),
   );
+}
+
+const initialFixtureState = structuredClone({
+  tenant,
+  workspaceSettings,
+  groupWorkspaceSettings,
+  nativeRoutingSync,
+  connections,
+  wahaOutboundPolicies,
+  groups,
+  rules,
+  ruleSetVersions,
+  deliveries,
+  reviews,
+  cases,
+  audit,
+  teamMembers,
+  teamInvitations,
+  supportAccessRequests,
+  privacyRetentionPolicy,
+  privacyLegalHolds,
+  privacyRequests,
+  botFlows,
+  botActions,
+  botActionRevisions: Array.from(botActionRevisions.entries()),
+  botAssignments,
+  botConversations,
+  clientRoutingVersions,
+  clientRoutingIntegrations,
+  clientRoutingQualifications,
+});
+
+function replaceRecord(
+  target: Record<string, unknown>,
+  source: Record<string, unknown>,
+) {
+  for (const key of Object.keys(target)) {
+    delete target[key];
+  }
+  Object.assign(target, source);
+}
+
+function replaceArray<T>(target: T[], source: readonly T[]) {
+  target.splice(0, target.length, ...source);
+}
+
+export function resetFixtureData(): void {
+  const snapshot = structuredClone(initialFixtureState);
+  replaceRecord(tenant as Record<string, unknown>, snapshot.tenant);
+  replaceRecord(
+    workspaceSettings as Record<string, unknown>,
+    snapshot.workspaceSettings,
+  );
+  replaceRecord(
+    groupWorkspaceSettings as Record<string, unknown>,
+    snapshot.groupWorkspaceSettings,
+  );
+  replaceRecord(
+    nativeRoutingSync as unknown as Record<string, unknown>,
+    snapshot.nativeRoutingSync as unknown as Record<string, unknown>,
+  );
+  replaceRecord(privacyRetentionPolicy, snapshot.privacyRetentionPolicy);
+
+  replaceArray(connections, snapshot.connections);
+  replaceArray(wahaOutboundPolicies, snapshot.wahaOutboundPolicies);
+  replaceArray(groups, snapshot.groups);
+  replaceArray(rules, snapshot.rules);
+  replaceArray(ruleSetVersions, snapshot.ruleSetVersions);
+  replaceArray(deliveries, snapshot.deliveries);
+  replaceArray(reviews, snapshot.reviews);
+  replaceArray(cases, snapshot.cases);
+  replaceArray(audit, snapshot.audit);
+  replaceArray(teamMembers, snapshot.teamMembers);
+  replaceArray(teamInvitations, snapshot.teamInvitations);
+  replaceArray(supportAccessRequests, snapshot.supportAccessRequests);
+  replaceArray(privacyLegalHolds, snapshot.privacyLegalHolds);
+  replaceArray(privacyRequests, snapshot.privacyRequests);
+  replaceArray(botFlows, snapshot.botFlows);
+  replaceArray(botActions, snapshot.botActions);
+  replaceArray(botAssignments, snapshot.botAssignments);
+  replaceArray(botConversations, snapshot.botConversations);
+  replaceArray(clientRoutingVersions, snapshot.clientRoutingVersions);
+  replaceArray(clientRoutingIntegrations, snapshot.clientRoutingIntegrations);
+  replaceArray(
+    clientRoutingQualifications,
+    snapshot.clientRoutingQualifications,
+  );
+
+  groupWorkspaceGroups.clear();
+  groupWorkspaceGrants.clear();
+  groupDetails.clear();
+  nativeRoutingCommands.clear();
+  privacyRequestKeys.clear();
+  providerEvents.clear();
+  outbox.clear();
+  caseDetachOperations.clear();
+  botActionRevisions.clear();
+  for (const [key, value] of snapshot.botActionRevisions) {
+    botActionRevisions.set(key, value);
+  }
+  botActionQualifications.clear();
+  fixturePrivacyAdmissions.clear();
+  ruleCloneOperations.clear();
 }

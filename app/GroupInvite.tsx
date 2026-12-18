@@ -5,6 +5,7 @@ import { groupInviteCapability, requestGroupInvite } from "../lib/group-invite";
 import { useI18n } from "./I18nProvider";
 import { InlineConfirmation } from "./ModalDialog";
 import type { TenantTranslator } from "./tenant-ui";
+import styles from "./groups/GroupSetup.module.css";
 
 function InviteLinkActions({
   link,
@@ -231,10 +232,10 @@ export function GroupInvite({
   return (
     <section
       ref={section}
-      className="group-invite group-config-section"
+      className={`group-invite ${styles.block}`}
       aria-labelledby="group-invite-heading"
     >
-      <div className="group-config-section-head">
+      <div className={styles.blockHead}>
         <h3 id="group-invite-heading" tabIndex={-1}>
           {t("tenant.group.invite.title")}
         </h3>

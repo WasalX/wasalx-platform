@@ -9,6 +9,7 @@
     "start": "node dist/bootstrap.js"
   },
   "dependencies": {
+    "@wasalx/core": "workspace:*",
     "@wasalx/observability": "workspace:*",
     "nodemailer": "10.6.3",
     "pg": "^8.23.1"

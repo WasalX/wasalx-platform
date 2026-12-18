@@ -13,10 +13,21 @@ export async function waitForTenantView(page: Page, view: string) {
  * stylesheets it links can paint. `firstPaint` asserts a view's own styles in
  * that state (#1464); then the chunks are released and the page finishes loading.
  */
-export async function gotoWithClientChunksHeld(page: Page, url: string, firstPaint: () => Promise<void>) {
-  let release = () => {}, held = 0;
-  const released = new Promise<void>(resolve => { release = resolve; });
-  const hold = async (route: Route) => { held++; await released; await route.continue(); };
+export async function gotoWithClientChunksHeld(
+  page: Page,
+  url: string,
+  firstPaint: () => Promise<void>,
+) {
+  let release = () => {},
+    held = 0;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const hold = async (route: Route) => {
+    held++;
+    await released;
+    await route.continue();
+  };
   await page.route("**/_next/static/chunks/**", hold);
   try {
     await page.goto(url, { waitUntil: "commit" });
@@ -27,4 +38,10 @@ export async function gotoWithClientChunksHeld(page: Page, url: string, firstPai
   }
   await page.waitForLoadState("load");
   await page.unroute("**/_next/static/chunks/**", hold);
+}
+
+/** Opens one Settings section by its address and returns the section's region. */
+export async function openSettingsSection(page: Page, section: string) {
+  await page.goto(`/app?view=settings&tab=${section}`);
+  return (await waitForTenantView(page, "settings")).locator("#settings-panel");
 }

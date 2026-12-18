@@ -16,18 +16,20 @@ export async function submitPortalReply(operator,{ticketId:expectedTicketId,tick
  await operator.verify();const opened=await openPortalTicket(operator,{ticketNumber,reload:false});
  assert.match(String(opened?.renderedTicketId??''),/^[1-9][0-9]*$/u);const ticketId=String(opened.renderedTicketId);
  if(expectedTicketId!==undefined)assert.equal(ticketId,String(expectedTicketId),'Opened reply ticket differs from the owned target');
- await page.locator('#inbox-kind').selectOption(internal?'note':'reply');
- await page.locator('#inbox-message').fill(body);let previewRevision=null;
- if(!internal){
+ await page.getByRole('group',{name:'Reply or note',exact:true}).getByRole('button',{name:internal?'Note':'Reply',exact:true}).click();
+ let previewRevision=null;
+ if(internal)await page.locator('#inbox-message').fill(body);
+ else{
   const previewResponse=page.waitForResponse(response=>{try{const input=response.request().postDataJSON();return new URL(response.url()).origin===origin&&input.operation==='PREVIEW'&&String(input.input?.ticket_id)===ticketId&&input.input?.body===body&&input.input?.internal===false;}catch{return false;}},{timeout:15000});
-  await page.getByRole('button',{name:'Preview reply',exact:true}).click();const response=await previewResponse;assert(response.ok());
+  // The portal checks the reply by itself while the text stands still.
+  await page.locator('#inbox-message').fill(body);const response=await previewResponse;assert(response.ok());
   const preview=await response.json(),input=response.request().postDataJSON().input;
   assert.equal(preview.can_send,true);assert.equal(preview.ticket_updated_at,input.expected_updated_at);previewRevision=preview.ticket_updated_at;assert.match(preview.draft_sha256??'',/^[a-f0-9]{64}$/u);
   assert.equal(typeof preview.text,'string');assert(preview.text.includes(body));
-  if(expectedPreviewText!==undefined)assert.equal(preview.text,expectedPreviewText,'Visible reply preview differs from the exact provider wire');
-  await page.locator('.wx-ticket-preview').getByText(preview.text,{exact:true}).waitFor({state:'visible'});
+  if(expectedPreviewText!==undefined)assert.equal(preview.text,expectedPreviewText,'Checked reply differs from the exact provider wire');
+  assert.equal(await page.locator('[data-send-notice]').count(),0,'The checked reply needs a decision before it may leave');
  }
- const submit=page.getByRole('button',{name:internal?'Add note':'Send reply',exact:true});
+ const submit=page.getByRole('button',{name:internal?'Add note':'Send',exact:true});
  assert.equal(await submit.count(),1);assert(await submit.isEnabled());
  await operator.verify();
  await checkpoint({phase:'intent',step:'portal-reply',ticketNumber:String(ticketNumber),internal,bodySha256:createHash('sha256').update(body).digest('hex'),at:new Date().toISOString()});

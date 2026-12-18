@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { draftSupportQueues } from "../lib/client-routing-draft.ts";
+import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 test("a new routing draft carries support queues forward from the active version", () => {
   assert.deepEqual(draftSupportQueues({ baseIds: ["2", "4"], baseIsActive: true, activeIds: ["2", "4"], eligibleIds: ["2", "3", "4"] }), { ids: ["2", "4"], origin: "active" });
@@ -17,11 +18,11 @@ test("without an active version only a single eligible queue is preselected", ()
 });
 
 test("the routing editor shows where preselected queues came from and activation still warns when empty", async () => {
-  const source = await readFile(new URL("../app/ClientRouting.tsx", import.meta.url), "utf8");
+  const source = await readCustomersSource();
   assert.match(source, /draftSupportQueues\(\{/u);
   assert.match(source, /routing\.editor\.supportFromActive/u);
   assert.match(source, /routing\.editor\.supportSingle/u);
   assert.match(source, /routing\.activation\.noSupportEntries/u);
   const english = await readFile(new URL("../lib/i18n/messages/en/automation.ts", import.meta.url), "utf8");
-  assert.match(english, /"routing\.editor\.supportFromActive":\s*"Carried over from active version\./u);
+  assert.match(english, /"routing\.editor\.supportFromActive":\s*"Carried over from the live list\./u);
 });

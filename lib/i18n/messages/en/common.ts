@@ -1,36 +1,29 @@
 import type { MessageDictionary } from "../../translate.ts";
+import { englishErrorMessages } from "./errors.ts";
 
 export const englishCommonMessages = {
   "common.brand.name": "WasalX",
-  "common.metadata.defaultTitle": "WasalX — Connected support operations",
+  "common.metadata.defaultTitle": "WasalX | Shared inbox for teams",
   "common.metadata.titleTemplate": "%s · WasalX",
   "common.metadata.description":
-    "Email, WhatsApp groups and bot handoffs in one shared inbox. Assign, reply and follow up with a clear owner for every conversation.",
+    "Email, WhatsApp groups and bot conversations in one shared inbox. Assign, reply and follow up with a clear owner for every conversation.",
   "common.metadata.openGraphDescription":
-    "Email, WhatsApp groups and bot handoffs. One shared inbox for your team.",
-  "common.metadata.openGraphAlt": "WasalX shared inbox for email and WhatsApp",
+    "Email, WhatsApp groups and bot conversations. One shared inbox for your team.",
   "common.actions.cancel": "Cancel",
   "common.actions.close": "Close",
-  "common.actions.continue": "Continue",
   "common.actions.retry": "Try again",
   "common.actions.refresh": "Refresh",
   "common.actions.remove": "Remove",
   "common.actions.clearFilters": "Clear filters",
-  "common.filters.categoryLabel": "Filter by category",
-  "common.filters.allCategories": "All categories",
-  "common.filters.supportWorkspace": "Support workspace",
-  "common.shortcut.search": "Ctrl K",
   "common.shortcut.filter": "/",
   "common.actions.signIn": "Sign in",
-  "common.actions.goHome": "Go to home page",
+  "common.actions.goHome": "Go to Home",
   "common.actions.save": "Save",
   "common.forms.required": "(required)",
   "common.forms.controlCharacters":
     "Remove the invisible control characters from this text.",
   "common.forms.tooLong": "Shorten this to {max} characters or fewer.",
   "common.locale.label": "Language",
-  "common.locale.en": "English",
-  "common.locale.ar": "العربية",
   "common.status.active": "Active",
   "common.status.inactive": "Inactive",
   "common.status.connected": "Connected",
@@ -38,23 +31,10 @@ export const englishCommonMessages = {
   "common.status.loading": "Loading",
   "common.status.pending": "Pending",
   "common.status.failed": "Failed",
-  "common.errors.generic": "Something went wrong. Try again.",
-  "common.errors.unauthenticated": "Sign in to continue.",
-  "common.errors.reauthenticationRequired": "Reauthenticate to continue.",
-  "common.errors.forbidden":
-    "You do not have permission to perform this action.",
-  "common.errors.notFound": "The requested item could not be found.",
-  "common.errors.conflict": "This item changed. Reload and try again.",
-  "common.errors.rateLimited":
-    "Too many requests. Wait a moment and try again.",
-  "common.errors.invalid": "Check the information and try again.",
-  "common.errors.unavailable": "This service is temporarily unavailable.",
-  "common.errors.network": "Check your connection and try again.",
-  "common.errors.timeout": "The request took too long. Try again.",
+  ...englishErrorMessages,
+  "common.errors.reauthenticationRequired": "Sign in again to continue.",
   "common.boundary.error.heading": "WasalX is temporarily unavailable",
   "common.boundary.error.description":
     "Nothing was recorded as complete. Try again, or sign in if the problem continues.",
   "common.notFound.title": "Page not found",
-  "common.notFound.body":
-    "The page may have moved, or you may not have access to it.",
 } as const satisfies MessageDictionary;

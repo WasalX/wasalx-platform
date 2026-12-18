@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import test from "node:test";
+import test, { mock } from "node:test";
 import {
   WahaWorkerMonitor,
   WahaWorkerRegistryRepository,
@@ -9,13 +9,16 @@ import {
 } from "../services/connector-worker/dist/services/connector-worker/src/waha-worker-registry.js";
 import { InboundRepository } from "../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js";
 import { parseModeChange } from "../services/control-api/dist/waha-workers.controller.js";
-import {
+
+mock.timers.enable({ apis: ["setTimeout"] });
+const {
   assertWahaRegistryTransition,
   runWahaRolloutPreflight,
   parseDesiredManagedWorkers,
   safeRolloutFailureEvidence,
   safeRolloutFailureCategory,
-} from "../services/connector-worker/dist/services/connector-worker/src/waha-rollout-preflight.js";
+} = await import("../services/connector-worker/dist/services/connector-worker/src/waha-rollout-preflight.js");
+mock.timers.reset();
 
 const stableConfig = {
   workerKey: "gows-prod-a",
@@ -455,7 +458,20 @@ test("every WAHA provider call path uses a healthy fenced assignment without exp
   assert.doesNotMatch(connections, /JOIN waha_workers/u);
 });
 
-test("rollout gate retries refused startup connections but never SQL or authorization failures", async () => {
+async function advanceTimersUntilSettled(promise, timers, stepMs, maxTicks = 20) {
+  let settled = false;
+  const tracked = promise.finally(() => { settled = true; });
+  tracked.catch(() => {});
+  for (let tick = 0; tick < maxTicks && !settled; tick += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (!settled) timers.tick(stepMs);
+  }
+  return tracked;
+}
+
+test("rollout gate retries refused startup connections but never SQL or authorization failures", async (t) => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
   for (const scenario of ["settles", "refused", "authentication", "sql"]) {
     let connections = 0, queries = 0, releases = 0;
     const failure = Object.assign(new Error("private failure"), {
@@ -477,9 +493,9 @@ test("rollout gate retries refused startup connections but never SQL or authoriz
       },
     };
     if (scenario === "settles") {
-      assert.deepEqual(await runWahaRolloutPreflight(pool, []), { checkedWorkers: 1, omittedWorkers: 0 });
+      assert.deepEqual(await advanceTimersUntilSettled(runWahaRolloutPreflight(pool, []), mock.timers, 3_000), { checkedWorkers: 1, omittedWorkers: 0 });
     } else {
-      await assert.rejects(runWahaRolloutPreflight(pool, []), error => error === failure);
+      await assert.rejects(advanceTimersUntilSettled(runWahaRolloutPreflight(pool, []), mock.timers, 3_000), error => error === failure);
     }
     assert.equal(connections, scenario === "refused" ? 6 : scenario === "settles" ? 2 : 1);
     assert.equal(queries, ["settles", "sql"].includes(scenario) ? 1 : 0);

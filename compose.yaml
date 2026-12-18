@@ -204,7 +204,7 @@ services:
       timeout: 10s
       start_period: 60s
       retries: 5
-    ports: ["${CONTROL_API_PORT:-3001}:3001"]
+    ports: ["127.0.0.1:${CONTROL_API_PORT:-3001}:3001"]
     tmpfs: [/tmp]
     networks: [edge, core]
 
@@ -287,6 +287,7 @@ services:
       INVITATION_EMAIL_PROVIDER_SECRET_REFERENCE: ${INVITATION_EMAIL_PROVIDER_SECRET_REFERENCE:-secret://platform/invitation-email-provider}
       INVITATION_EMAIL_FROM: ${INVITATION_EMAIL_FROM:-support@wasalx.invalid}
       INVITATION_EMAIL_TEMPLATE_ID: ${INVITATION_EMAIL_TEMPLATE_ID:-wasalx-invitation-v1}
+      NOTIFICATION_EMAIL_TEMPLATE_ID: ${NOTIFICATION_EMAIL_TEMPLATE_ID:-}
       WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST: ${WASALX_TEST_EMAIL_RECIPIENT_ALLOWLIST:-[]}
       PORTAL_PUBLIC_ORIGIN: ${PORTAL_PUBLIC_ORIGIN:-http://localhost:3000}
     depends_on:
@@ -342,7 +343,7 @@ services:
       OTEL_SDK_DISABLED: "true"
       OIDC_INVITATION_REDIRECT_URI: ${OIDC_INVITATION_REDIRECT_URI:-http://localhost:3000/invitations/callback}
       WRANGLER_LOG_PATH: /tmp/wrangler.log
-    ports: ["${PORTAL_PORT:-3000}:3000"]
+    ports: ["127.0.0.1:${PORTAL_PORT:-3000}:3000"]
     # Vinext can take several seconds to answer while Docker Desktop is under
     # the documented local full-stack memory load. Keep the probe bounded, but
     # do not mark a responsive portal unhealthy on the image's old 3s budget.

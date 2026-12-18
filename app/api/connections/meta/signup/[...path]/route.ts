@@ -1,3 +1,4 @@
+import { CONNECTION_NAME_ERROR, connectionNameProblem } from "../../../../../../packages/core/src/operator-field-rules.ts";
 import { isControlPlaneBackend } from "../../../../../../lib/backend";
 import { metaSignupPortalRequest } from "../../../../../../lib/control-plane-data";
 import { authenticatePortalRequest } from "../../../../../../lib/request-auth";
@@ -43,7 +44,10 @@ async function route(request: Request, context: Context) {
       if (!value || typeof value !== "object" || Array.isArray(value)) return response({ code: "VALIDATION_ERROR" }, 400);
       const input = value as Record<string, unknown>;
       if (path.length === 1) {
-        if (typeof input.name !== "string" || !input.name.trim() || input.name.trim().length > 100 || /\p{Cc}/u.test(input.name) || input.payerMode !== "CUSTOMER"
+        if (typeof input.name !== "string" || connectionNameProblem(input.name) !== null) {
+          return response({ code: CONNECTION_NAME_ERROR.code }, 400);
+        }
+        if (input.payerMode !== "CUSTOMER"
           || typeof input.idempotencyKey !== "string" || !uuid.test(input.idempotencyKey)) return response({ code: "VALIDATION_ERROR" }, 400);
         if (input.targetConnectionId !== undefined && (typeof input.targetConnectionId !== "string" || !uuid.test(input.targetConnectionId))) {
           return response({ code: "VALIDATION_ERROR" }, 400);

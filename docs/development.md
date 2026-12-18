@@ -7,9 +7,11 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - Use `pnpm run dev` to run the portal from source with the dependencies needed by the journey. The full Compose profile adds Keycloak, object storage, provider adapters, and Zammad. Start it with `docker compose -f compose.yaml -f compose.full.yaml --profile full up --build`. Use disposable data and supply the values required by that profile.
 - WasalX images use the repository pnpm pin. Partial workspace installs and deployments set [allowUnusedPatches](https://github.com/pnpm/pnpm/blob/v11.21.0/pnpm11/patching/config/src/verifyPatches.ts) in their container copy of the workspace manifest. The root lockfile still binds patches for installed packages. The portal image build checks both installed security patches. The full Zammad image reads the toolchain pin from its upstream Zammad image. Image builds package linked workspace dependencies with their production dependencies and check imports in the final image.
 - Build the portal with `pnpm run build` and the services with `pnpm run build:services`.
-- For affected checks, use `pnpm run lint`, `pnpm run typecheck`, and the relevant test runner. For one Node test file, use `node --test tests/<file>.test.mjs` after building its prerequisites.
+- For affected checks, run `pnpm run check:changed` (backed by [ci-selection.mjs](../scripts/ci-selection.mjs); pass `--dry-run`, `--json`, or `--base <ref>` to inspect without running), or run `pnpm run lint`, `pnpm run typecheck`, and the relevant test runner directly. For one Node test file, use `node --test tests/<file>.test.mjs` after building its prerequisites.
 - On Windows, put `jq` on your PATH. In Git Bash, run `jq --version` before running `node --test tests/hosted-ci.test.mjs` from the same shell.
 - Run `pnpm run format <paths>` to format JavaScript, TypeScript, or CSS and `pnpm run format:check <paths>` to check formatting. See [source checks](../DELIVERY.md#source-checks) for the other languages.
+- Prepare the pinned FreeMarker tool with `bash .github/run-source-style-freemarker.sh --prefetch`, then run `bash .github/run-source-style-freemarker.sh --write <paths>` to format templates. The `freemarker` source hook checks formatting and directive syntax using the cached release.
+- Run `node .github/run-source-style-dockerfile.mjs --write <paths>` to format Dockerfiles. The `dockerfile-format` source hook checks formatting.
 - Run `bash scripts/test-docker-stack.sh --smoke-model` to check the DEV and smoke Compose models without building images.
   After installing workspace dependencies, build the mailer with `pnpm --filter @wasalx/invitation-mailer... -r build`
   and run `bash scripts/test-docker-stack.sh --preflight` to also check startup against an isolated SMTP sink and webhook
@@ -28,6 +30,16 @@ How to set up, run and test WasalX locally. Release checks run in [CI](../DELIVE
 - In browser tests that send consecutive native scroll keys, register the scroll region's `scrollend` listener before the first key and await the event before pressing the next key. The delivery timeline exercises this sequence in English and Arabic at large text sizes.
 - The Zammad mobile compatibility journey waits for the Ticket actions sheet to finish opening before clicking Ticket info. It checks that the sheet closes and the ticket information route commits before opening the WasalX operations tab.
 - Run the mounted Zammad sidebar harness separately from the root suite. Use the Node.js version pinned in the [compatibility workflow](../.github/workflows/zammad-compatibility.yml). Run `pnpm run zammad:fetch` from the repository root. In `.zammad-addon/tests/zammad-sidebar-component`, run `pnpm install --frozen-lockfile` so Corepack reads the add-on's pin. Return to the repository root and run `node --test tests/zammad-sidebar-component-harness.test.mjs`.
+
+## Request limits
+
+The control API counts requests in Redis under `wasalx:rate:*`, so its Redis ACL user needs access to that prefix. If Redis is unavailable, each replica counts on its own. A limited request gets `429` with the `RATE_LIMITED` code and a `Retry-After` header.
+
+- **Members:** `RATE_LIMIT_MEMBER_PER_MINUTE` (1,200) requests for each member of a workspace, and for each of its API keys.
+- **Invitation email:** `RATE_LIMIT_INVITATIONS_PER_HOUR` (200) invitations and resends for each workspace.
+- **Public callers:** an internet address with `RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE` (120) rejected requests is blocked for the rest of the minute. Accepted requests, such as signed webhooks, do not count. Private addresses are exempt.
+
+`TRUSTED_PROXY_HOPS` (1) is the number of proxies in front of the API. Set these through `apiRateLimits` in the Helm values.
 
 ## Synthetic DEV qualification fixtures
 

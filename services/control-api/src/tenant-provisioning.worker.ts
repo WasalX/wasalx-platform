@@ -167,6 +167,7 @@ export class TenantProvisioningWorker
 function provisioningOperation(task: TenantProvisioningTask) {
   if (task.action === "SUSPEND") return "suspend";
   if (task.action === "RESUME") return "resume";
+  if (task.action === "REMOVE") return "remove";
   return tenantProvisioningSteps[task.completedSteps.length]?.toLowerCase() ?? "invalid_step";
 }
 
@@ -188,21 +189,24 @@ export async function executeProvisioningTask(
   task: TenantProvisioningTask,
   kick: () => unknown = () => undefined,
 ) {
-  if (task.action === "SUSPEND") {
+  if (task.action === "SUSPEND" || task.action === "REMOVE") {
     const request: TenantProvisioningDriverRequest = {
       version: 1,
       operationId: task.operationId,
       zammadInstanceId: task.zammadInstanceId,
       tenantId: task.tenantId,
-      action: "SUSPEND",
+      action: task.action,
       fencingToken: task.fencingToken,
-      idempotencyKey: `suspend:${task.tenantId}:${task.operationId}`,
+      idempotencyKey: `${task.action.toLowerCase()}:${task.tenantId}:${task.operationId}`,
       spec: task.spec,
       completedSteps: task.completedSteps,
       priorResults: task.stepResults,
     };
     const result = await driver.execute(request);
-    if (!(await repository.completeSuspension(task, leaseId, result.outputs))) {
+    const changed = task.action === "REMOVE"
+      ? await repository.completeRemoval(task, leaseId, result.outputs)
+      : await repository.completeSuspension(task, leaseId, result.outputs);
+    if (!changed) {
       throw new StaleTenantProvisioningLeaseError();
     }
     return;

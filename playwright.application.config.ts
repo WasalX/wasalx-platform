@@ -1,14 +1,6 @@
 import { delimiter, dirname, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
-import { mailboxJourneySpec, mailboxJourneyViewports } from "./tests/e2e/journey-captures.mjs";
-
-const tenantRoles = [
-  "tenant_owner",
-  "tenant_admin",
-  "supervisor",
-  "agent",
-  "auditor",
-] as const;
+import { tenantRoles } from "./packages/core/src/tenant-permissions.ts";
 
 const configuredRole = process.env.WASALX_E2E_ROLE ?? "tenant_owner";
 if (!(tenantRoles as readonly string[]).includes(configuredRole)) {
@@ -39,9 +31,39 @@ const artifactSuite = process.env.WASALX_E2E_LOCALES === "en" ? "application-en"
 const artifactRoot = resolve("output", "playwright", artifactSuite, language);
 const resultsDir = resolve(artifactRoot, "results", role);
 
+const englishApplicationSpecs = [
+  "application.spec.ts",
+  "application-meta-access.spec.ts",
+  "application-meta-migration.spec.ts",
+  "application-connections.spec.ts",
+  "application-bot-workflows.spec.ts",
+  "application-routing-plugins.spec.ts",
+  "application-groups-rules.spec.ts",
+  "application-deliveries.spec.ts",
+  "application-governance.spec.ts",
+  "application-roles.spec.ts",
+];
+
+const arabicApplicationSpecs = [
+  "arabic.spec.ts",
+  "arabic-meta-access.spec.ts",
+  "arabic-meta-migration.spec.ts",
+  "arabic-routing.spec.ts",
+  "arabic-connections.spec.ts",
+  "arabic-workflows.spec.ts",
+  "arabic-groups-rules.spec.ts",
+  "arabic-governance.spec.ts",
+];
+
 const tenantSpecs = [
-  language === "ar" ? "arabic.spec.ts" : "application.spec.ts",
-  ...(role === "tenant_owner" ? ["public-site.spec.ts"] : []),
+  ...(language === "ar" ? arabicApplicationSpecs : englishApplicationSpecs),
+  ...(role === "tenant_owner" ? ["public-site.spec.ts", "public-site-surfaces.spec.ts"] : []),
+  // An admin has every right these specs need; the owner jobs already carry the longest list.
+  ...(role === "tenant_owner" ? [] : ["workspace-setup.spec.ts", "message-templates.spec.ts"]),
+  ...(["tenant_admin", "auditor"].includes(role) ? ["billing.spec.ts"] : []),
+  // Role-independent; the agent job has the spare time that the owner shards lack.
+  ...(role === "agent" ? ["public-pages.spec.ts"] : []),
+  ...(["tenant_admin", "agent"].includes(role) ? ["accessibility.spec.ts"] : []),
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",
   "meta-account-transition.spec.ts",
@@ -49,13 +71,14 @@ const tenantSpecs = [
   "meta-cost.spec.ts",
   "meta-cost-statements.spec.ts",
   "meta-account-transition-execution.spec.ts",
-  ...(role === "tenant_admin" ? [mailboxJourneySpec] : []),
+  "meta-account-transition-execution-followups.spec.ts",
 ];
 const operatorSpecs = [
   "meta-cost-operator.spec.ts",
   "meta-transition-operator.spec.ts",
   "meta-deletion-operator.spec.ts",
   "platform-operations.spec.ts",
+  "platform-releases.spec.ts",
   "platform-worker-conflict.spec.ts",
 ];
 const tabletOnly = /(?:^|\s)@tablet-only(?:\s|$)/u;
@@ -77,21 +100,6 @@ const tabletProject = {
     isMobile: true,
     viewport: { width: 820, height: 1_180 },
   },
-};
-const desktopUse = {
-  ...devices["Desktop Chrome"],
-  viewport: { width: 1_440, height: 1_000 },
-};
-const phoneUse = {
-  browserName: "chromium" as const,
-  deviceScaleFactor: 1,
-  hasTouch: true,
-  isMobile: true,
-  viewport: { width: 390, height: 844 },
-};
-const viewportUse = {
-  desktop: desktopUse,
-  "mobile-390": phoneUse,
 };
 
 export default defineConfig({
@@ -141,24 +149,23 @@ export default defineConfig({
     {
       name: "desktop",
       grepInvert: tabletOnly,
-      testIgnore: mailboxJourneySpec,
-      use: desktopUse,
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 1_440, height: 1_000 },
+      },
     },
     {
       name: "mobile-390",
       grepInvert: /(?:^|\s)@(?:tablet|desktop)-only(?:\s|$)/u,
-      testIgnore: mailboxJourneySpec,
-      use: phoneUse,
+      use: {
+        browserName: "chromium" as const,
+        deviceScaleFactor: 1,
+        hasTouch: true,
+        isMobile: true,
+        viewport: { width: 390, height: 844 },
+      },
     },
     tabletProject,
-    // Keep both mailbox projects at the end of the administrator shard order.
-    ...(!platformUrl && role === "tenant_admin"
-      ? Object.entries(mailboxJourneyViewports).map(([name, viewport]) => ({
-          name,
-          testMatch: mailboxJourneySpec,
-          use: viewportUse[viewport],
-        }))
-      : []),
   ].sort(
     (left, right) =>
       Number(right.name === firstProject) - Number(left.name === firstProject),

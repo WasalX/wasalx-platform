@@ -52,7 +52,7 @@ export async function observePortalUnreadWithHeldRead({page,url,groupId,messageI
  const responseResult=page.waitForResponse(response=>requests.includes(response.request()),{timeout:20000}).then(response=>({response}),error=>({error}));
  const handler=route=>{const work=(async()=>{const request=route.request();if(groupOperation(request)!=='GROUP_READ'||groupInput(request).group_id!==groupId)return route.fallback();assert.deepEqual(groupInput(request),{group_id:groupId,message_id:messageId});requests.push(request);seen();await gate;await route.continue();})();pending.push(work.then(()=>({ok:true}),async error=>{await route.abort().catch(()=>{});return{error};}));};
  await page.route('**/api/inbox',handler);let response;
- try{await page.goto(url);await page.locator('.wx-group-choice[aria-current="true"]').getByText(`${count} unread`,{exact:true}).waitFor({timeout:10000});let timer;
+ try{await page.goto(url);await page.locator('[data-conversation][aria-current="true"]').getByText(`${count} unread`,{exact:true}).waitFor({state:page.viewportSize().width<=760?'attached':'visible',timeout:10000});let timer;
   try{await Promise.race([firstHeld,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Actual portal GROUP_READ missing')),10000);})]);}finally{clearTimeout(timer);}assert(requests.length>=1);await checkpoint({phase:'portal-unread-visible-before-real-read',count,requestBodies:requests.map(groupInput),viewport:page.viewportSize()});
  }catch(error){primary=error;}
  finally{

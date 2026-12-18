@@ -74,9 +74,11 @@ export function readWindowSearch(): string {
   return typeof window === "undefined" ? "" : window.location.search;
 }
 
+// Typing replaces the current history entry; a deliberate filter change can push one so Back restores it.
 export function syncUrlViewParams(
   updates: Record<string, string | null | undefined>,
   expectedView?: string,
+  history: "replace" | "push" = "replace",
 ): boolean {
   if (typeof window === "undefined") return false;
   const { pathname, search, hash } = window.location;
@@ -87,6 +89,7 @@ export function syncUrlViewParams(
   const currentRelative = `${pathname}${search}${hash}`;
   const nextRelative = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
   if (nextRelative === currentRelative) return false;
-  window.history.replaceState(window.history.state, "", nextRelative);
+  if (history === "push") window.history.pushState(window.history.state, "", nextRelative);
+  else window.history.replaceState(window.history.state, "", nextRelative);
   return true;
 }

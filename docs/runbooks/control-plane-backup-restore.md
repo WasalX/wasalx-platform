@@ -18,7 +18,7 @@ The Compose DEV installer takes local snapshots for deploy rollback. Scheduled o
    kubectl --context "$context" --namespace "$namespace" logs "job/$job"
    ```
 
-4. Retain the successful job receipt privately. Verify that it reports `SUCCEEDED` and `readback_verified: true`, with an object version for both the archive and the manifest. Capture one successful scheduled run as evidence that the recurring backup works.
+4. Retain the successful job receipt privately. Verify that it reports `SUCCEEDED` and `readback_verified: true`, with an object version for both the archive and the manifest. Record sanitized evidence of one successful scheduled run under [Production backup and restore evidence](../../DELIVERY.md#production-backup-and-restore-evidence).
 
 ## Rehearse recovery
 
@@ -38,7 +38,7 @@ The [quarterly CI rehearsal](../../.github/workflows/control-plane-restore.yml) 
    sudo journalctl -u wasalx-control-plane-restore.service -n 20 --no-pager
    ```
 
-4. Match the journal's backup ID, manifest version and archive version to the backup receipt. Retain the evidence JSON path printed by the service and verify that it reports `PASSED`, the matching manifest and archive digests, the restored schema checks, and a destroyed, network-isolated target. Capture its SHA-256, UTC start and finish, and restore duration. After Delivery accepts that evidence and authorizes the recurring run, enable the timer and read back its state and next firing. Record the sanitized first successful rehearsal and timer readback in [DELIVERY.md](../../DELIVERY.md#deviations). Route a failed service or a missed quarterly run to Delivery.
+4. Match the journal's backup ID, manifest version and archive version to the backup receipt. Retain the evidence JSON path printed by the service and verify that it reports `PASSED`, the matching manifest and archive digests, the restored schema checks, and a destroyed, network-isolated target. Capture its SHA-256, UTC start and finish, and restore duration. After Delivery accepts that evidence and authorizes the recurring run, enable the timer and read back its state and next firing. Record the sanitized first successful rehearsal, timer readback, and each quarterly result under [Production backup and restore evidence](../../DELIVERY.md#production-backup-and-restore-evidence). Route a failed service or a missed quarterly run to Delivery.
 
    ```bash
    sudo systemctl enable --now wasalx-control-plane-restore.timer

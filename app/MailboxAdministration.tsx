@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { MailboxSettings } from "./MailboxSettings";
 import { useI18n } from "./I18nProvider";
+import styles from "./teams/AdminPages.module.css";
 import { createLatestRequestFence } from "../lib/operator-ui";
 
 export function MailboxAdministration({ execute, scope }: {
@@ -43,16 +44,16 @@ export function MailboxAdministration({ execute, scope }: {
     }, 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [load]);
-  return <>
+  return <div className={styles.page}>
     <MailboxSettings execute={execute} scope={scope} teams={teams} />
     {error ? <p className="settings-feedback error" role="alert">{t("mailboxes.teamsFailed")}</p> : null}
     {reauthenticate ? <a className="button secondary wx-button" href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dsettings">{t("tenant.privacy.action.reauthenticate")}</a> : null}
-    {cursor || error ? <button type="button" className="button secondary" disabled={loading} onClick={() => {
+    {cursor || error ? <button type="button" className={`wx-button ${styles.more}`} disabled={loading} onClick={() => {
       if (inFlight.current) return;
       const generation = lifecycle.current.generation;
       inFlight.current = true; setLoading(true);
       void load(error ? undefined : cursor ?? undefined).catch(() => { if (lifecycle.current.mounted && lifecycle.current.generation === generation) setError(true); })
         .finally(() => { if (lifecycle.current.mounted && lifecycle.current.generation === generation) { inFlight.current = false; setLoading(false); } });
     }}>{t(error ? "common.actions.retry" : "teamsAdmin.more")}</button> : null}
-  </>;
+  </div>;
 }

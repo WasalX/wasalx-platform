@@ -1,9 +1,11 @@
+import { openNumberSections } from "../helpers/number-sections";
 import {
   axeOnReady,
   pressWhenReady,
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
+import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { waitForTenantView } from "./tenant-view-ready";
 import { expect, test } from "@playwright/test";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
@@ -175,6 +177,8 @@ test(
       else await route.continue();
     });
     await installMetaRoutingReadFixture(page);
+    await installWorkspaceReadFixture(page, role);
+    await openNumberSections(page);
     await page.goto(`/app?view=connections&connection=${alpha}`);
     await waitForTenantView(page, "connections");
     const details = page.getByRole("dialog", {
@@ -190,7 +194,7 @@ test(
         name: t("tenant.connection.payment.title"),
         exact: true,
       }),
-    });
+    }).last();
     const check = section.getByRole("button", {
       name: t("tenant.connection.payment.check"),
       exact: true,
@@ -429,6 +433,8 @@ test.describe("in the user's time zone", () => {
       else await route.continue();
     });
     await installMetaRoutingReadFixture(page);
+    await installWorkspaceReadFixture(page, process.env.WASALX_E2E_ROLE ?? "tenant_owner");
+    await openNumberSections(page);
     await page.goto(`/app?view=connections&connection=${id}`);
     await waitForTenantView(page, "connections");
     const details = page.getByRole("dialog", {
@@ -444,7 +450,7 @@ test.describe("in the user's time zone", () => {
         name: messages["tenant.connection.payment.title"],
         exact: true,
       }),
-    });
+    }).last();
     // 12:00 UTC is 08:00 in New York and 15:00 in Riyadh.
     const newYork = formatDateTime(checkedAt, locale, {
       dateStyle: "medium",

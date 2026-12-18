@@ -125,7 +125,7 @@ test("new protected review routes actually invoke existing platform verifier",as
   class ReviewModule {}
   // The decorator enhancer constructs the actual guard; its verifier dependency
   // is the only double. A guard providers override would not replace it.
-  Module({controllers:[MetaDeletionReviewController],providers:[Reflector,{provide:PlatformOperationsRepository,useValue:{metaDeletionReceipts:async()=>{writes++;return{items:[]};}}},{provide:PlatformOperatorAuthService,useValue:verifier}]})(ReviewModule);
+  Module({controllers:[MetaDeletionReviewController],providers:[Reflector,{provide:PlatformOperationsRepository,useValue:{resolveOperatorRoles:async()=>["viewer"],metaDeletionReceipts:async()=>{writes++;return{items:[]};}}},{provide:PlatformOperatorAuthService,useValue:verifier}]})(ReviewModule);
   const adapter=new FastifyAdapter(),application=await NestFactory.create(ReviewModule,adapter,{logger:false});
   try{await application.init();await adapter.getInstance().ready();
     for(const [authorization,extra] of [["Bearer tenant",{}],["Bearer no-mfa",{}],["Bearer stale",{}],["Bearer valid",{"x-wasalx-tenant-id":"foreign"}]]){

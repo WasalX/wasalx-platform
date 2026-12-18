@@ -60,10 +60,10 @@ test('historical reprocess retains both exact native prerequisites',async()=>{fo
 test('portal reprocess cannot omit durable uncertain-operation state',async()=>{const f=reprocessAdmissionFixture({operatorSurface:'portal',observeAttribution:async()=>{},reprocessState:null});await assert.rejects(()=>runSenderReprocessEcho(f.s));assert.deepEqual(f.calls,[]);});
 
 const fixture={deliveryId:'delivery',attemptIds:['attempt'],providerCode:'META_NETWORK'};
-function page(change={},text='Destination: direct participant — Outcome unconfirmed — Attempt 1'){
+function page(change={},text='Not confirmed\nTo\nPrivate chat\nFirst try'){
  const detail={id:'delivery',state:'OUTCOME_UNKNOWN',attempts:1,manual_retry_allowed:false,delivery_attempts:[{id:'attempt',provider_code:'META_NETWORK'}],...change};let reads=0;
  const leaf={async waitFor(){},getByText(){return this}},dialog={...leaf,locator(){return leaf},async innerText(){return text}};
- return{request:{async get(url){reads++;assert.equal(url,'https://portal.example/api/deliveries/delivery');return{status:()=>200,json:async()=>detail}}},getByRole(role,options){assert.equal(role,'dialog');assert.equal(options.name,'Delivery timeline');return dialog},get reads(){return reads}};
+ return{request:{async get(url){reads++;assert.equal(url,'https://portal.example/api/deliveries/delivery');return{status:()=>200,json:async()=>detail}}},getByRole(role,options){assert.equal(role,'dialog');assert.equal(options.name,'Message details');return dialog},get reads(){return reads}};
 }
 test('unknown diagnostics use GET only and require preserved safe code and neutral copy',async()=>{const p=page();assert.deepEqual(await observeUnknownDiagnostics(p,'https://portal.example',fixture),{providerCode:'META_NETWORK',providerNeutralDestination:true,originalAttemptPreserved:true});assert.equal(p.reads,1)});
 test('lost provider code, changed attempt, resend permission and group-specific direct copy fail',async()=>{for(const change of[{delivery_attempts:[{id:'attempt',provider_code:null}]},{delivery_attempts:[{id:'other',provider_code:'META_NETWORK'}]},{attempts:2},{manual_retry_allowed:true}])await assert.rejects(()=>observeUnknownDiagnostics(page(change),'https://portal.example',fixture));await assert.rejects(()=>observeUnknownDiagnostics(page({},'WhatsApp group'),'https://portal.example',fixture))});
