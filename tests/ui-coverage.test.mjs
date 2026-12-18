@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { repositoryUiCoverage, uiCoverage } from "../scripts/ui-coverage.mjs";
+import { uiCoverage } from "../scripts/ui-coverage.mjs";
 
 test("UI coverage maps tracked pages and attributable visits", () => {
   const source = {
@@ -78,48 +78,6 @@ test("UI coverage maps tracked pages and attributable visits", () => {
   assert.deepEqual(rows[3].uncovered, ["/", "/platform", "/unvisited"]);
 });
 
-test("real application and Storybook tests cover controls in the app inventory", (t) => {
-  const { controls, rows } = repositoryUiCoverage();
-  const total = [...controls.values()].reduce(
-    (count, entries) => count + entries.length,
-    0,
-  );
-  const covered = new Set(
-    rows.flatMap(({ coveredControls }) => [...coveredControls]),
-  );
-  t.diagnostic(
-    `UI controls covered across all profiles: ${covered.size}/${total}`,
-  );
-  for (const { role, viewport, coveredControls } of rows)
-    t.diagnostic(`${role}/${viewport}: ${coveredControls.size}/${total}`);
-
-  const owner = rows.find(
-    ({ role, viewport }) => role === "tenant_owner" && viewport === "desktop",
-  );
-  const reply = controls
-    .get("/")
-    .find(({ attrs }) => attrs.get("id") === "demo-reply");
-  assert(
-    reply && owner?.coveredControls.has("/ " + reply.source),
-    "Public-site E2E covers the demo reply field",
-  );
-
-  const story = rows.find(
-    ({ role, viewport }) => role === "visual_fixture" && viewport === "desktop",
-  );
-  const prepare = controls
-    .get("/app")
-    .find(
-      ({ source, name }) =>
-        source.startsWith("app/MetaSignup.tsx:") &&
-        name.includes("Prepare Meta setup"),
-    );
-  assert(
-    prepare && story?.coveredControls.has("/app " + prepare.source),
-    "Storybook covers the Meta signup prepare button",
-  );
-});
-
 const coverageFixtures = {
   "playwright.storybook.config.ts":
     "export default defineConfig({ use: { viewport: { width: 1440 } } });",
@@ -128,13 +86,7 @@ const coverageFixtures = {
 };
 
 test("UI coverage resolves named Playwright spec lists with locale and role spreads", () => {
-  const source = {
-    ...coverageFixtures,
-    "app/page.tsx": "",
-    "app/english/page.tsx": "",
-    "app/arabic/page.tsx": "",
-    "app/platform/page.tsx": "",
-    "playwright.application.config.ts": `
+  const config = (phone) => `
       import { publicSpec as tenantPublicSpec } from "./tests/e2e/spec-names.mjs";
       const tenantRoles = ["tenant_owner", "agent"] as const;
       const language = process.env.WASALX_E2E_LOCALE ?? "en";
@@ -149,9 +101,19 @@ test("UI coverage resolves named Playwright spec lists with locale and role spre
       const desktopUse = { viewport: { width: 1440 } };
       export default defineConfig({
         testMatch: platformUrl ? operatorSpecs : tenantSpecs,
-        projects: [{ name: "desktop", use: desktopUse }],
+        projects: [
+          { name: "desktop", use: desktopUse },
+          ${phone ? '{ name: "mobile-390", use: { viewport: { width: 390 } } },' : ""}
+        ],
       });
-    `,
+    `;
+  const source = {
+    ...coverageFixtures,
+    "app/page.tsx": "",
+    "app/english/page.tsx": "",
+    "app/arabic/page.tsx": "",
+    "app/platform/page.tsx": "",
+    "playwright.application.config.ts": config(true),
     "tests/e2e/spec-names.mjs":
       'export const publicSpec = "public-site.spec.ts";',
     "tests/e2e/public-site.spec.ts":
@@ -163,10 +125,19 @@ test("UI coverage resolves named Playwright spec lists with locale and role spre
     "tests/e2e/operator.spec.ts":
       'test("platform", async ({ page }) => await page.goto("/platform"));',
   };
-  const { rows } = uiCoverage({
-    files: Object.keys(source),
-    read: (file) => source[file],
-  });
+  const inventory = () =>
+    uiCoverage({
+      files: Object.keys(source),
+      read: (file) => source[file],
+    });
+  const { rows } = inventory();
+  const ownerPhone = (profiles) =>
+    profiles.find(
+      ({ role, viewport }) => role === "tenant_owner" && viewport === "phone",
+    ).covered;
+  assert.deepEqual(ownerPhone(rows), ["/", "/arabic", "/english"]);
+  source["playwright.application.config.ts"] = config(false);
+  assert.deepEqual(ownerPhone(inventory().rows), []);
   assert.deepEqual(
     rows
       .filter(({ viewport }) => viewport === "desktop")

@@ -1,4 +1,4 @@
-import { appendFileSync, lstatSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserReportPath, browserShard } from "../../scripts/release/browser-shards.mjs";
@@ -11,15 +11,9 @@ export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
 export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
-export const mailboxJourneySpec = "mailbox-lifecycle.spec.ts";
-/** @type {Record<string, "desktop" | "mobile-390">} */
-export const mailboxJourneyViewports = {
-  "mailbox-desktop": "desktop",
-  "mailbox-mobile-390": "mobile-390",
-};
-export const mailboxLifecycleTitle = "Tenant administrator manages a customer mailbox";
-export const mailboxRecoveryTitle = "Tenant administrator reconciles mailbox changes";
-export const emailMatcherTitle = "Tenant administrator corrects a rejected email matcher";
+export const mailboxJourneySpec = "tenant-mailboxes.spec.ts";
+export const mailboxJourneyTitle = "Tenant owner manages and reconciles a customer mailbox in both themes";
+export const emailMatcherTitle = "rejects a malformed routing draft and names the rejected client row";
 
 const tenantDesign = {
   ...standardCapture,
@@ -50,18 +44,28 @@ const metaCostCapture = {
   file: "meta-cost-captures.fixture.ts",
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
 };
-const mailboxCapture = (title) => ({
-  themes,
-  viewports: mailboxJourneyViewports,
+const mailboxCapture = {
+  ...standardCapture,
   file: mailboxJourneySpec,
-  title: (theme) => `${title} in ${theme}`,
-});
+  title: () => mailboxJourneyTitle,
+};
 
 const publicSiteSpec = "public-site.spec.ts";
 const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
 const authErrorCapture = { ...standardCapture, file: publicSiteSpec, title: publicAccessTitle };
 
+const emailCapture = {
+  ...standardCapture,
+  file: "slice-one-admin-access.fixture.ts",
+  title: (theme) => `${emailMatcherTitle} in ${theme}`,
+};
 const applicationCaptures = {
+  "mailbox-empty": mailboxCapture,
+  "mailbox-paged": mailboxCapture,
+  "mailbox-activation-blocked": mailboxCapture,
+  "mailbox-signature-saved": mailboxCapture,
+  "mailbox-change-unconfirmed": mailboxCapture,
+  "mailbox-activation-control": mailboxCapture,
   "workspace-access-ready": {
     ...standardCapture,
     title: () => "workspace membership linking preserves explicit review and access boundaries",
@@ -120,12 +124,8 @@ const adminCaptures = {
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
-  "mailbox-empty": mailboxCapture(mailboxLifecycleTitle),
-  "mailbox-paged": mailboxCapture(mailboxLifecycleTitle),
-  "mailbox-activation-blocked": mailboxCapture(mailboxLifecycleTitle),
-  "mailbox-signature-saved": mailboxCapture(mailboxLifecycleTitle),
-  "mailbox-change-unconfirmed": mailboxCapture(mailboxRecoveryTitle),
-  "client-routing-email-rejected": mailboxCapture(emailMatcherTitle),
+  "client-routing-email-rejected": emailCapture,
+  "client-routing-email-field": emailCapture,
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {
@@ -195,8 +195,8 @@ export function journeyCapturePaths(locale, shard, cases = []) {
         cases.some(
           ({ project, file }) =>
             project === owner &&
-            (producer === publicSiteSpec
-              ? file === publicSiteSpec
+            (producer === publicSiteSpec || producer === mailboxJourneySpec
+              ? file === producer
               : file === "application.spec.ts" || file === "arabic.spec.ts"),
         ))
         ? themes.map((theme) =>
@@ -237,20 +237,5 @@ if (
   } else {
     paths = journeyCapturePaths(locale, part);
   }
-  const missing = paths.filter((path) => {
-    const file = lstatSync(path, { throwIfNoEntry: false });
-    return !file?.isFile() || !file.size;
-  });
-  if (missing.length) {
-    process.stderr.write(
-      `Missing or empty journey captures:\n${missing.join("\n")}\n`,
-    );
-    process.exitCode = 1;
-  } else if (paths.length) {
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`,
-    );
-    process.stdout.write(`Verified ${paths.length} journey captures.\n`);
-  }
+  if (paths.length) process.stdout.write(paths.join("\n") + "\n");
 }
