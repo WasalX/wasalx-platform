@@ -10,6 +10,8 @@ import {
   listedBrowserCases,
 } from "../../scripts/release/browser-shards.mjs";
 import {
+  emailMatcherTitle,
+  mailboxJourneySpec,
   journeyCapturePaths,
   journeyCaptureProducers,
 } from "../e2e/journey-captures.mjs";
@@ -145,15 +147,47 @@ export async function checkTenantLanes(locale) {
     ),
     `Owner and signed-operator specs appeared in a non-owner ${locale} tenant lane`,
   );
+  assert(
+    [...adminParts, ...agentAndAuditor].every(
+      (row) => row.file !== mailboxJourneySpec,
+    ),
+  );
+  const isEmail = (row) => row.title.startsWith(emailMatcherTitle);
+  const emailCases = adminParts.filter(isEmail);
+  assert.equal(emailCases.length, 4);
+  assert(
+    emailCases.every(
+      (row) =>
+        row.id.startsWith(`${locale}/tenant_admin/`) &&
+        row.expectedStatus === "passed",
+    ),
+  );
+  assert(agentAndAuditor.every((row) => !isEmail(row)));
+  const tenantAdmins = adminParts.filter((row) =>
+    row.id.startsWith(`${locale}/tenant_admin/`),
+  );
   const adminCaptures = journeyCapturePaths(
     locale,
     "tenant-admin",
-    adminParts.filter((row) => row.id.startsWith(`${locale}/tenant_admin/`)),
+    tenantAdmins,
   );
+  const existingCaptures = journeyCapturePaths(
+    locale,
+    "tenant-admin",
+    tenantAdmins.filter((row) => !isEmail(row)),
+  );
+  assert.equal(new Set(adminCaptures).size, 58);
   assert.equal(
-    new Set(adminCaptures).size,
+    new Set(existingCaptures).size,
     50,
     `Missing ${locale} administrator captures`,
+  );
+  assert.deepEqual(
+    adminCaptures.toSorted(),
+    journeyCaptureProducers(locale, "tenant-admin")
+      .map(({ path }) => path)
+      .sort(),
+    `Missing or duplicate ${locale} administrator captures`,
   );
   assert(
     adminCaptures.includes(
@@ -178,9 +212,5 @@ export async function checkTenantLanes(locale) {
     ),
     [],
   );
-  assertCaptureProducers(
-    locale,
-    "tenant-admin",
-    adminParts.filter((row) => row.id.startsWith(`${locale}/tenant_admin/`)),
-  );
+  assertCaptureProducers(locale, "tenant-admin", tenantAdmins);
 }

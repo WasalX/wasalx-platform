@@ -102,6 +102,7 @@ export function adminFixture() {
     denied: false,
     setupReady: true,
     canCreate: true,
+    /** @type {string | null} */
     loseCommit: null,
     reject: null,
     failRead: null,
@@ -177,7 +178,7 @@ export function adminFixture() {
       reads.push(operation);
       return {
         items: clone(input.before ? mailboxes.slice(2) : mailboxes.slice(0, 2)),
-        next_cursor: input.before ? null : "12",
+        next_cursor: input.before || mailboxes.length <= 2 ? null : mailboxes[1].id,
         can_create: control.canCreate,
         mail_ready: control.setupReady,
       };
@@ -260,7 +261,7 @@ export function adminFixture() {
         row.outbound_credential_configured = false;
         mailboxes.push(row);
       } else {
-        assert.equal(input.expected_version, row.version);
+        if (input.expected_version !== row.version) throw error(409, "CONFLICT");
         assert.equal(row.active, false);
         version(row);
       }
@@ -321,9 +322,14 @@ export function adminFixture() {
     receipts.set(input.operation_id, clone(result));
     return result;
   };
-  const install = async (page) => {
+  /**
+   * @param {import("@playwright/test").Page} page
+   * @param {(operation: string, input: Record<string, unknown>) => boolean} [accepts]
+   */
+  const install = async (page, accepts) => {
     await page.route("**/api/inbox", async (route) => {
       const { operation, input } = route.request().postDataJSON();
+      if (accepts && !accepts(operation, input)) return route.fallback();
       try {
         const result = execute(operation, input);
         const gate = control.gate;

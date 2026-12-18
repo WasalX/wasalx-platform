@@ -5,6 +5,8 @@ import {
   type Page,
 } from "@playwright/test";
 import type { BotFlowDefinition } from "../../packages/core/src/bot-flow";
+import { emailMatcherTitle, journeyCapturePath } from "./journey-captures.mjs";
+import { captureViewport } from "./viewport-capture";
 import { formatNumber } from "../../lib/i18n/format";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
@@ -119,52 +121,130 @@ export function registerSliceOneAdminAndAccessJourneys(
     return editor;
   };
 
-  test("rejects a malformed routing draft and names the rejected client row", async ({
-    page,
-    request,
-  }) => {
-    await page.clock.setFixedTime(now);
-    const before = await readRoutingCatalog(request);
-    const writes: string[] = [];
-    page.on("request", (attempt) => {
-      if (
-        attempt.method() === "POST" &&
-        new URL(attempt.url()).pathname === routing
-      )
-        writes.push(attempt.url());
+  for (const theme of ["light", "dark"] as const)
+    test(`${emailMatcherTitle} in ${theme}`, async ({
+      page,
+      request,
+    }, testInfo) => {
+      await page.clock.setFixedTime(now);
+      const versionIds = async () => {
+        const response = await request.get(routing);
+        expect(response.ok()).toBe(true);
+        return ((await response.json()) as Array<{ id: string }>).map(
+          ({ id }) => id,
+        );
+      };
+      const ids = await versionIds();
+      const before = await readRoutingCatalog(request);
+      const writes: string[] = [];
+      page.on("request", (attempt) => {
+        if (
+          attempt.method() === "POST" &&
+          new URL(attempt.url()).pathname === routing
+        )
+          writes.push(attempt.url());
+      });
+      await open(page, "routing");
+      if (theme === "light")
+        await page
+          .getByRole("button", {
+            name: t("tenant.theme.switchLight"),
+            exact: true,
+          })
+          .click();
+      await expect(page.locator('[data-application-ready="true"]')).toHaveCSS(
+        "color-scheme",
+        theme,
+      );
+      const editor = await newDraft(page);
+      const draftName = `Synthetic mailbox email route (${theme})`;
+      await editor.getByLabel(t("routing.editor.versionName")).fill(draftName);
+      await editor
+        .getByText(t("routing.editor.advancedClient"), { exact: true })
+        .first()
+        .click();
+      const rejectedRow = "synthetic-rejected-client";
+      await editor
+        .getByLabel(t("routing.editor.clientId"), { exact: true })
+        .first()
+        .fill(rejectedRow);
+      const group = editor
+        .getByRole("group", { name: t("routing.editor.matchValues") })
+        .first();
+      await group
+        .getByRole("button", { name: t("routing.editor.addMatch") })
+        .click();
+      const matcher = group.locator(".routing-matcher-row").last();
+      await matcher
+        .getByRole("combobox", { name: t("routing.editor.type"), exact: true })
+        .selectOption("EMAIL");
+      const value = matcher.getByLabel(t("routing.editor.value"), {
+        exact: true,
+      });
+      await value.fill("invalid-email");
+      await editor
+        .getByRole("button", { name: t("routing.editor.create"), exact: true })
+        .click();
+      const error = editor.getByRole("alert");
+      await expect(error).toBeVisible();
+      expect(writes).toEqual([]);
+      expect(await readRoutingCatalog(request)).toEqual(before);
+      await expect(error).toContainText(rejectedRow);
+      await expect(error).toContainText(
+        t("routing.errors.rejectedClient", {
+          client: `\u2068${rejectedRow}\u2069`,
+        }),
+      );
+      await expect(value).toHaveValue("invalid-email");
+      await expect(value).toHaveAttribute("dir", "ltr");
+      expect(await versionIds()).toEqual(ids);
+      for (const [name, subject] of [
+        ["client-routing-email-rejected", error],
+        ["client-routing-email-field", value],
+      ] as const)
+        await captureViewport(page, subject, [], {
+          path: journeyCapturePath(name, testInfo.project.name, theme, locale),
+        });
+      const email = "delivery@example.invalid";
+      await value.fill(email);
+      const [created] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === routing &&
+            response.request().method() === "POST",
+        ),
+        editor
+          .getByRole("button", {
+            name: t("routing.editor.create"),
+            exact: true,
+          })
+          .click(),
+      ]);
+      expect(created.status()).toBe(201);
+      await expect(
+        page.getByText(t("routing.notice.created"), { exact: true }),
+      ).toBeVisible();
+      expect(writes).toHaveLength(1);
+      const { id } = await created.json();
+      expect(id).toEqual(expect.any(String));
+      const saved = await request.get(`${routing}/${id}`);
+      expect(saved.ok()).toBe(true);
+      expect(await saved.json()).toMatchObject({
+        id,
+        state: "DRAFT",
+        definition: {
+          name: draftName,
+          clients: expect.arrayContaining([
+            expect.objectContaining({
+              id: rejectedRow,
+              matchers: expect.arrayContaining([
+                expect.objectContaining({ kind: "EMAIL", value: email }),
+              ]),
+            }),
+          ]),
+        },
+      });
     });
-    await open(page, "routing");
-    const editor = await newDraft(page);
-    await editor
-      .getByLabel(t("routing.editor.versionName"))
-      .fill("Synthetic invalid draft");
-    await editor
-      .getByText(t("routing.editor.advancedClient"), { exact: true })
-      .first()
-      .click();
-    const rejectedRow = "synthetic-rejected-client";
-    await editor
-      .getByLabel(t("routing.editor.clientId"), { exact: true })
-      .first()
-      .fill(rejectedRow);
-    const group = editor
-      .getByRole("group", { name: t("routing.editor.matchValues") })
-      .first();
-    await group
-      .getByRole("button", { name: t("routing.editor.addMatch") })
-      .click();
-    const matcher = group.locator(".routing-matcher-row").last();
-    await matcher.getByLabel(t("routing.editor.type")).selectOption("EMAIL");
-    await matcher.getByLabel(t("routing.editor.value")).fill("invalid-email");
-    await editor
-      .getByRole("button", { name: t("routing.editor.create"), exact: true })
-      .click();
-    const error = editor.getByRole("alert");
-    await expect(error).toBeVisible();
-    expect(writes).toEqual([]);
-    expect(await readRoutingCatalog(request)).toEqual(before);
-    await expect(error).toContainText(rejectedRow);
-  });
 
   test("names the rejected client row when raw routing JSON is applied", async ({
     page,
