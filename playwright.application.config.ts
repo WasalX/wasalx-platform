@@ -1,6 +1,5 @@
 import { delimiter, dirname, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
-import { mailboxJourneySpec } from "./tests/e2e/journey-captures.mjs";
 
 const tenantRoles = [
   "tenant_owner",
@@ -65,7 +64,7 @@ const arabicApplicationSpecs = [
 
 const tenantSpecs = [
   ...(language === "ar" ? arabicApplicationSpecs : englishApplicationSpecs),
-  ...(role === "tenant_owner" ? [mailboxJourneySpec, "public-site.spec.ts", "public-site-surfaces.spec.ts"] : []),
+  ...(role === "tenant_owner" ? ["tenant-mailboxes.spec.ts", "public-site.spec.ts", "public-site-surfaces.spec.ts"] : []),
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",
   "meta-account-transition.spec.ts",
