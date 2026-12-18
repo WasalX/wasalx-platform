@@ -8,6 +8,11 @@ const mark = String.fromCharCode(0xe000);
 const preserved = /\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'/gu;
 const placeholder = `${mark}(\\d+)${mark}`;
 const token = `${mark}\\d+${mark}`;
+// Compiled once: canonicalCss runs for every compact stylesheet read, and the loop below visits every token.
+const splitPattern = new RegExp(`(${token}|[{};])`, "u");
+const placeholderExact = new RegExp(`^${placeholder}$`, "u");
+const placeholderGlobal = new RegExp(placeholder, "gu");
+const punctuation = /^[{};]$/u;
 
 export function canonicalCss(source) {
   if (source.includes(mark))
@@ -37,25 +42,27 @@ export function canonicalCss(source) {
         boundary + prelude.replace(/ ?([>+~]) ?/gu, "$1"),
     );
   let depth = 0;
-  let canonical = "";
-  for (const part of text.split(new RegExp(`(${token}|[{};])`, "u"))) {
+  const canonical = [];
+  for (const part of text.split(splitPattern)) {
     if (!part) continue;
-    const index = part.match(new RegExp(`^${placeholder}$`, "u"))?.[1];
+    const index = placeholderExact.exec(part)?.[1];
     if (
       depth === 0 &&
       index !== undefined &&
       kept[Number(index)].startsWith("/*")
     )
-      canonical += `\n${part}\n`;
+      canonical.push(`\n${part}\n`);
     else
-      canonical +=
-        depth === 0 && !/^[{};]$/u.test(part) ? part.trimStart() : part;
+      canonical.push(
+        depth === 0 && !punctuation.test(part) ? part.trimStart() : part,
+      );
     if (part === "{") depth += 1;
     if (part === "}") depth -= 1;
-    if (depth === 0 && (part === "}" || part === ";")) canonical += "\n";
+    if (depth === 0 && (part === "}" || part === ";")) canonical.push("\n");
   }
   return canonical
-    .replace(new RegExp(placeholder, "gu"), (_, index) => kept[Number(index)])
+    .join("")
+    .replace(placeholderGlobal, (_, index) => kept[Number(index)])
     .replace(/ ?\n ?/gu, "\n")
     .replace(/\n+/gu, "\n")
     .trim();

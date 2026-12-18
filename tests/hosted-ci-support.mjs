@@ -7,10 +7,19 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { parse } from "yaml";
@@ -552,8 +561,20 @@ function matrixRows(matrix = {}, context = {}) {
   ];
 }
 
+// Entries and contexts are not changed once built (a new outcome makes a new
+// context), so each pair's values are computed once. The cached object is
+// frozen: a caller that wrote to it would throw instead of sharing the change.
+const actionContexts = new WeakMap();
 function actionContext(entry, context) {
   if (!entry.call) return context;
+  let byContext = actionContexts.get(entry);
+  if (!byContext) actionContexts.set(entry, (byContext = new WeakMap()));
+  if (!byContext.has(context))
+    byContext.set(context, Object.freeze(computeActionContext(entry, context)));
+  return byContext.get(context);
+}
+
+function computeActionContext(entry, context) {
   const values = actionContext(entry.call, context);
   const inputs = Object.entries(entry.action?.inputs ?? {})
     .map(([id, input]) => {
@@ -1497,11 +1518,31 @@ function cacheSignature(leg, entry, verifiedProducers) {
   };
 }
 
+// `text.includes(location)`, remembered by the script's content: every cache
+// check searches the same tracked scripts for the same few locations.
+const scriptSearches = new Map();
+function scriptNames(text, location) {
+  let found = scriptSearches.get(text);
+  if (!found) scriptSearches.set(text, (found = new Map()));
+  if (!found.has(location)) found.set(location, text.includes(location));
+  return found.get(location);
+}
+
 function cacheUsers(entries, restore, signature, context, scripts) {
   // pnpm install and the service compiler access their caches implicitly.
   const usesPnpmStore = signature.path.startsWith("pnpm store path ");
   const locations = cachePathTokens(signature.path).map((location) =>
     location.replace(/^\$\{\{\s*runner\.temp\s*\}\}\//u, ""),
+  );
+  // Which scripts name each location does not depend on the entry, so it is
+  // found once per call instead of once per entry.
+  const naming = new Map(
+    locations.map((location) => [
+      location,
+      Object.entries(scripts)
+        .filter(([, text]) => scriptNames(text, location))
+        .map(([file]) => file),
+    ]),
   );
   return entries.filter((entry) => {
     const { step, call, localCall } = entry;
@@ -1541,9 +1582,7 @@ function cacheUsers(entries, restore, signature, context, scripts) {
       .join("\n");
     const accessed = (location) =>
       payload.includes(location) ||
-      Object.entries(scripts).some(
-        ([file, text]) => text.includes(location) && runsFile(run, file),
-      );
+      naming.get(location).some((file) => runsFile(run, file));
     return locations.some(accessed);
   });
 }
@@ -2341,6 +2380,122 @@ function sampleRunKeys(samples, id) {
   });
 }
 
+// Keep the workflow's actual bootstrap and the first execution in each suite.
+// Reuse its base-bound source for subsequent pull request cases. Each
+// execution gets fresh globals (including the Git caches), fixtures and
+// captured output.
+const reviewWorker = String.raw`
+import contextlib, io, json, os, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+
+path = Path("critical-review.py")
+source = path.read_text()
+code = compile(source, str(path), "exec")
+
+def evaluate(env):
+    responses = json.loads(Path(env["REVIEW_FIXTURE"]).read_text())
+    repo = env["GITHUB_REPOSITORY"]
+    base = env["REVIEW_BASE"]
+    assert source == responses[f"repos/{repo}/contents/.github/critical-review.py?ref={base}"] + "\n"
+
+    def api(args, *, check, stdout, timeout):
+        assert args[:2] == ["gh", "api"] and check and stdout == subprocess.PIPE and timeout == 20
+        response = responses.get(args[-1])
+        if response is None or response is False:
+            raise subprocess.CalledProcessError(1, args)
+        return subprocess.CompletedProcess(args, 0, json.dumps(response).encode())
+
+    out, err = io.StringIO(), io.StringIO()
+    status = 0
+    with patch.dict(os.environ, env), patch.object(subprocess, "run", api), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            exec(code, {"__name__": "__main__", "__file__": str(path)})
+        except SystemExit as exc:
+            if isinstance(exc.code, str):
+                print(exc.code, file=sys.stderr)
+                status = 1
+            else:
+                status = exc.code or 0
+    return {"status": status, "stdout": out.getvalue(), "stderr": err.getvalue()}
+
+for line in sys.stdin:
+    print(json.dumps(evaluate(json.loads(line))))
+`;
+
+// The step runner for createCriticalReviewHarness that runs the workflow step
+// for the first execution, merge queue events and API retries, then reuses one
+// worker for the remaining pull request executions.
+function reusedReviewStep(t) {
+  let bootstrapped = false;
+  let worker;
+  let replies;
+  return async (step, env, cwd) => {
+    if (
+      !bootstrapped ||
+      env.GITHUB_EVENT_NAME !== "pull_request" ||
+      env.REVIEW_RETRY_ENDPOINT
+    ) {
+      const result = runWorkflowScript(step, env, cwd);
+      bootstrapped = true;
+      return result;
+    }
+    if (!worker) {
+      worker = spawn("python3", ["-IBu", "-c", reviewWorker], {
+        cwd,
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      const closed = once(worker, "close");
+      replies = createInterface({ input: worker.stdout })[
+        Symbol.asyncIterator
+      ]();
+      t.after(async () => {
+        worker.stdin.end();
+        const [status] = await closed;
+        assert.equal(status, 0);
+      });
+    }
+    const timeout = setTimeout(() => worker.kill("SIGKILL"), 10_000);
+    try {
+      worker.stdin.write(JSON.stringify(env) + "\n");
+      const reply = await replies.next();
+      assert.ok(!reply.done, "critical review worker stopped before replying");
+      return JSON.parse(reply.value);
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+}
+
+// Writes each response the fake gh can serve without jq: one file per
+// endpoint, named as the fake gh names it, holding what `jq -r '.[$key]'`
+// prints. A string is kept raw in a `.raw` file, which only a plain read
+// serves; any other value is indented JSON, which a `--jq` filter can also
+// read. A null or false response, which makes `jq -e` fail, and endpoints
+// whose file names would collide stay with the full-fixture jq lookup.
+async function renderResponses(directory, responses) {
+  await rm(directory, { recursive: true, force: true });
+  await mkdir(directory);
+  const names = new Map();
+  for (const endpoint of Object.keys(responses)) {
+    const name = endpoint.replaceAll(/[^A-Za-z0-9]/gu, "_");
+    names.set(name, names.has(name) ? null : endpoint);
+  }
+  await Promise.all(
+    [...names].map(([name, endpoint]) => {
+      const value = endpoint === null ? null : responses[endpoint];
+      if (value === null || value === false || value === undefined) return;
+      if (typeof value === "string")
+        return writeFile(join(directory, name + ".raw"), value + "\n");
+      return writeFile(
+        join(directory, name),
+        JSON.stringify(value, null, 2) + "\n",
+      );
+    }),
+  );
+}
+
 async function createCriticalReviewHarness(t, runStep = runWorkflowScript) {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const gate = jobs["ci-gate"];
@@ -2383,14 +2538,21 @@ async function createCriticalReviewHarness(t, runStep = runWorkflowScript) {
       "    exit 124",
       "  fi",
       "fi",
+      // A present response is pre-rendered as `jq -r` prints it, so a read
+      // costs no JSON parse; any other read keeps the full-fixture jq lookup.
       'if [[ "$1" == graphql ]]; then',
       '  endpoint="graphql:${!#}"',
       'elif [[ "${2:-}" == --jq ]]; then',
+      '  rendered="$REVIEW_FIXTURE.d/${1//[^A-Za-z0-9]/_}"',
+      '  if [[ -f "$rendered" ]]; then jq -r "$3" "$rendered"; exit; fi',
       '  jq -e --arg key "$1" \'.[$key]\' "$REVIEW_FIXTURE" | jq -r "$3"',
       "  exit",
       "else",
       '  endpoint="${!#}"',
       "fi",
+      'rendered="$REVIEW_FIXTURE.d/${endpoint//[^A-Za-z0-9]/_}"',
+      'if [[ -f "$rendered" ]]; then exec cat "$rendered"; fi',
+      'if [[ -f "$rendered.raw" ]]; then exec cat "$rendered.raw"; fi',
       'jq -er --arg key "$endpoint" \'.[$key]\' "$REVIEW_FIXTURE"',
     ].join("\n"),
     { mode: 0o755 },
@@ -2549,6 +2711,7 @@ async function createCriticalReviewHarness(t, runStep = runWorkflowScript) {
       delete responses[origin + "/git/commits/" + reviewed];
     if (failure === "snapshot") responses[pull].changed_files += 1;
     await writeFile(fixture, JSON.stringify(responses));
+    await renderResponses(fixture + ".d", responses);
     await writeFile(fixture + ".attempts", "");
     await writeFile(
       eventPath,
@@ -2788,6 +2951,7 @@ export {
   readWorkflows,
   referencesFile,
   repository,
+  reusedReviewStep,
   requiredPrJobs,
   runsFile,
   runsWith,
