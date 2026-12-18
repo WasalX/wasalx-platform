@@ -1312,7 +1312,10 @@ test("all WasalX deployables have pinned, non-root, health-checked container ima
   assert.match(configurator, /postgresql-18-client=18\.6-r2/);
   assert.match(configurator, /zlib=1\.3\.1-r51/);
   assert.match(configurator, /USER 1000:1000/);
-  assert.match(configurator, /ENTRYPOINT \["node","dist\/bootstrap\.js"\]/);
+  assert.deepEqual(
+    JSON.parse(configurator.match(/^ENTRYPOINT[ \t]+(\[.*\])[ \t]*\r?$/m)?.[1] ?? "null"),
+    ["node", "dist/bootstrap.js"],
+  );
   assert.doesNotMatch(configurator, /apt-get|FROM\s+[^\n]*:latest(?!@sha256:[a-f0-9]{64}\b)/);
   for (const file of releaseDockerfiles) {
     const dockerfile = await read(file);
@@ -1714,9 +1717,9 @@ test("Docker dependency stages coalesce safely and keep pnpm trust checks enable
   for (const directory of ["app", "build", "db", "lib", "packages", "public", "worker"]) {
     assert.match(portalDockerfile, new RegExp(`COPY ${directory} \\.\\/${directory}`));
   }
-  assert.match(
-    portalDockerfile,
-    /CMD \["node","--import=@wasalx\/observability\/node-register","node_modules\/vinext\/dist\/cli\.js","start"\]/,
+  assert.deepEqual(
+    JSON.parse(portalDockerfile.match(/^CMD[ \t]+(\[.*\])[ \t]*\r?$/m)?.[1] ?? "null"),
+    ["node", "--import=@wasalx/observability/node-register", "node_modules/vinext/dist/cli.js", "start"],
   );
   assert.doesNotMatch(portalDockerfile, /"node_modules\/\.bin\/vinext"/);
 

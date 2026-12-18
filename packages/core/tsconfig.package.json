@@ -63,7 +63,8 @@
     "src/meta-template-continuity.ts",
     "src/meta-template-preparation-contract.ts",
     "src/meta-billing-policy-contract.ts",
-    "src/operator-field-rules.ts"
+    "src/operator-field-rules.ts",
+    "src/feature-flags.ts"
   ],
   "exclude": [
     "node_modules",

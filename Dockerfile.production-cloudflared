@@ -4,7 +4,7 @@ ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ENV GOPROXY=https://proxy.golang.org,direct
 ENV GODEBUG=http2client=0
-RUN apk add --no-cache curl tar
+RUN apk add --no-cache curl=8.23.0-r0 tar=1.35-r5
 COPY infra/docker/fetch-source-archive.sh /usr/local/bin/fetch-source-archive
 RUN sh /usr/local/bin/fetch-source-archive cloudflare/cloudflared f11dea9cb7079e90a982c1a2d5548ab40847fdcf \
     5802775588be800e2c5e82f2f1bfe33ddee69d898bc50eec08f283d93bd792f5 /src

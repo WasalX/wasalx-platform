@@ -1,44 +1,44 @@
 <#macro group name label error="" required=false>
 <#-- keycloak.v2 uses a different input id for the read-only identity on MFA steps. -->
-<#assign inputId = (name == "username" && auth?has_content && auth.showUsername() && !auth.showResetCredentials())?then("kc-attempted-username", name)>
+  <#assign inputId = (name == "username" && auth?has_content && auth.showUsername() && !auth.showResetCredentials())?then("kc-attempted-username", name)>
 
-<div class="${properties.kcFormGroupClass}">
+  <div class="${properties.kcFormGroupClass}">
     <div class="${properties.kcFormGroupLabelClass}">
-        <label for="${inputId}" class="${properties.kcFormLabelClass}">
+      <label for="${inputId}" class="${properties.kcFormLabelClass}">
         <span class="${properties.kcFormLabelTextClass}">
-            ${label}
+          ${label}
         </span>
-            <#if required>
-                <span class="${properties.kcInputRequiredClass}" aria-hidden="true">&#42;</span>
-            </#if>
-        </label>
+        <#if required>
+          <span class="${properties.kcInputRequiredClass}" aria-hidden="true">&#42;</span>
+        </#if>
+      </label>
     </div>
 
     <#nested>
 
     <div id="input-error-container-${name}">
-        <#if error?has_content>
-            <div class="${properties.kcFormHelperTextClass}" aria-live="polite">
-                <div class="${properties.kcInputHelperTextClass}">
-                    <div class="${properties.kcInputHelperTextItemClass} ${properties.kcError}" id="input-error-${name}" role="alert">
-                        <span class="${properties.kcInputErrorMessageClass}">
-                            ${error}
-                        </span>
-                    </div>
-                </div>
+      <#if error?has_content>
+        <div class="${properties.kcFormHelperTextClass}" aria-live="polite">
+          <div class="${properties.kcInputHelperTextClass}">
+            <div class="${properties.kcInputHelperTextItemClass} ${properties.kcError}" id="input-error-${name}" role="alert">
+              <span class="${properties.kcInputErrorMessageClass}">
+                ${error}
+              </span>
             </div>
-        </#if>
+          </div>
+        </div>
+      </#if>
     </div>
-</div>
+  </div>
 
 </#macro>
 
 <#macro errorIcon error="">
   <#if error?has_content>
     <span class="${properties.kcFormControlUtilClass}">
-        <span class="${properties.kcInputErrorIconStatusClass}">
-          <i class="${properties.kcInputErrorIconClass}" aria-hidden="true"></i>
-        </span>
+      <span class="${properties.kcInputErrorIconStatusClass}">
+        <i class="${properties.kcInputErrorIconClass}" aria-hidden="true"></i>
+      </span>
     </span>
   </#if>
 </#macro>
@@ -46,12 +46,12 @@
 <#macro input name label value="" required=false autocomplete="off" fieldName=name error=messagesPerField.get(fieldName) autofocus=false>
   <@group name=name label=label error=error required=required>
     <span class="${properties.kcInputClass} <#if error?has_content>${properties.kcError}</#if>">
-        <input id="${name}" name="${name}" value="${value}" type="text" autocomplete="${autocomplete}" <#if autofocus>autofocus</#if> <#if required>required</#if>
-                <#if name == "username">autocapitalize="none" spellcheck="false"</#if>
-                <#if autocomplete == "one-time-code">inputmode="numeric"</#if>
-                <#if error?has_content>aria-describedby="input-error-${name}"</#if>
-                <#if error?has_content>aria-invalid="true"</#if>/>
-        <@errorIcon error=error/>
+      <input id="${name}" name="${name}" value="${value}" type="text" autocomplete="${autocomplete}" <#if autofocus>autofocus</#if> <#if required>required</#if>
+      <#if name == "username">autocapitalize="none" spellcheck="false"</#if>
+      <#if autocomplete == "one-time-code">inputmode="numeric"</#if>
+      <#if error?has_content>aria-describedby="input-error-${name}"</#if>
+      <#if error?has_content>aria-invalid="true"</#if>/>
+      <@errorIcon error=error/>
     </span>
   </@group>
 </#macro>
@@ -62,31 +62,31 @@
       <div class="${properties.kcInputGroupItemClass} ${properties.kcFill}">
         <span class="${properties.kcInputClass} <#if error?has_content>${properties.kcError}</#if>">
           <input id="${name}" name="${name}" value="${value}" type="password" autocomplete="${autocomplete}" <#if autofocus>autofocus</#if> <#if required>required</#if>
-                  <#if error?has_content>aria-describedby="input-error-${name}"</#if>
-                  <#if error?has_content>aria-invalid="true"</#if>/>
+          <#if error?has_content>aria-describedby="input-error-${name}"</#if>
+          <#if error?has_content>aria-invalid="true"</#if>/>
           <@errorIcon error=error/>
         </span>
       </div>
       <div class="${properties.kcInputGroupItemClass}">
         <button class="${properties.kcFormPasswordVisibilityButtonClass}" type="button" aria-label="${msg('showPassword')}"
-                aria-controls="${name}" data-password-toggle
-                data-icon-show="${properties.kcFormPasswordVisibilityIconShow}" data-icon-hide="${properties.kcFormPasswordVisibilityIconHide}"
-                data-label-show="${msg('showPassword')}" data-label-hide="${msg('hidePassword')}" id="${name}-show-password">
-            <i class="${properties.kcFormPasswordVisibilityIconShow}" aria-hidden="true"></i>
+          aria-controls="${name}" data-password-toggle
+          data-icon-show="${properties.kcFormPasswordVisibilityIconShow}" data-icon-hide="${properties.kcFormPasswordVisibilityIconHide}"
+          data-label-show="${msg('showPassword')}" data-label-hide="${msg('hidePassword')}" id="${name}-show-password">
+          <i class="${properties.kcFormPasswordVisibilityIconShow}" aria-hidden="true"></i>
         </button>
       </div>
     </div>
     <div class="${properties.kcFormHelperTextClass}" aria-live="polite">
-        <div class="${properties.kcInputHelperTextClass}">
-            <#nested>
-            <#if forgotPassword>
-                <div class="${properties.kcInputHelperTextItemClass}">
-                  <span class="${properties.kcInputHelperTextItemTextClass}">
-                      <a href="${url.loginResetCredentialsUrl}">${msg("doForgotPassword")}</a>
-                  </span>
-                </div>
-            </#if>
-        </div>
+      <div class="${properties.kcInputHelperTextClass}">
+        <#nested>
+        <#if forgotPassword>
+          <div class="${properties.kcInputHelperTextItemClass}">
+            <span class="${properties.kcInputHelperTextItemTextClass}">
+              <a href="${url.loginResetCredentialsUrl}">${msg("doForgotPassword")}</a>
+            </span>
+          </div>
+        </#if>
+      </div>
     </div>
 
   </@group>
@@ -108,19 +108,19 @@
               data-icon-collapsed-class="${properties.kcAngleRightIconClass}"
               data-expanded-class="${properties.kcExpandedClass}"
               id="kc-${name}-toggle"
-            >
+              >
               <i id="kc-${name}-toggle-icon" class="${properties.kcAngleRightIconClass}" aria-hidden="true"></i>
             </button>
           </div>
           <div class="${properties.kcInputGroupItemClass} ${properties.kcFill}">
             <span class="${properties.kcInputClass} <#if readonly>${properties.kcFormReadOnlyClass}</#if>">
               <input
-                id="${name}"
-                name="${name}"
-                value="${value}"
-                type="text"
-                <#if readonly>readonly</#if>
-                aria-label="${ariaLabel}"
+              id="${name}"
+              name="${name}"
+              value="${value}"
+              type="text"
+              <#if readonly>readonly</#if>
+              aria-label="${ariaLabel}"
               />
             </span>
           </div>
@@ -134,7 +134,7 @@
               data-success-label="${msg("code-copy-success")}"
               data-failure-label="${msg("code-copy-failure")}"
               id="kc-${name}-copy-button"
-            >
+              >
               <i id="kc-${name}-copy-icon" class="${properties.kcCopyIconClass}" aria-hidden="true"></i>
             </button>
           </div>
@@ -151,11 +151,11 @@
   <div class="${properties.kcCheckboxClass}">
     <label for="${name}" class="${properties.kcCheckboxClass}">
       <input
-        class="${properties.kcCheckboxInputClass}"
-        type="checkbox"
-        id="${name}"
-        name="${name}"
-        <#if value>checked</#if>
+      class="${properties.kcCheckboxInputClass}"
+      type="checkbox"
+      id="${name}"
+      name="${name}"
+      <#if value>checked</#if>
       />
       <span class="${properties.kcCheckboxLabelClass}">${label}</span>
       <#if required>
