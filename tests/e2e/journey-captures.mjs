@@ -1,4 +1,4 @@
-import { appendFileSync, lstatSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserReportPath, browserShard } from "../../scripts/release/browser-shards.mjs";
@@ -13,10 +13,9 @@ export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
 export const groupsCaptureTitle = "Tenant administrator captures managed groups";
 export const groupsCaptureFile = "groups-captures.spec.ts";
-export const groupsCaptureProject = (viewport) => `groups-captures-${viewport}`;
 export const groupsCaptureViewports = Object.fromEntries(
   Object.values(standardViewports).map((viewport) => [
-    groupsCaptureProject(viewport),
+    `${viewport}-groups`,
     viewport,
   ]),
 );
@@ -231,24 +230,30 @@ if (
         `Invalid application browser report for ${locale} / ${shard}`,
       );
     }
+    if (kind === "tenant-admin" && shard === 3) {
+      for (const project of Object.keys(groupsCapture.viewports)) {
+        for (const theme of groupsCapture.themes) {
+          const title = groupsCapture.title(theme);
+          const runs = report.cases.filter(
+            (row) => row.project === project && row.title === title,
+          );
+          const [run] = runs;
+          if (
+            runs.length !== 1 ||
+            run.file !== groupsCapture.file ||
+            run.status !== "passed" ||
+            run.expectedStatus !== "passed" ||
+            run.outcome !== "expected" ||
+            run.attempts !== 1
+          ) {
+            throw new Error(`Missing Groups producer for ${locale} / ${project} / ${title}`);
+          }
+        }
+      }
+    }
     paths = journeyCapturePaths(locale, kind, report.cases);
   } else {
     paths = journeyCapturePaths(locale, part);
   }
-  const missing = paths.filter((path) => {
-    const file = lstatSync(path, { throwIfNoEntry: false });
-    return !file?.isFile() || !file.size;
-  });
-  if (missing.length) {
-    process.stderr.write(
-      `Missing or empty journey captures:\n${missing.join("\n")}\n`,
-    );
-    process.exitCode = 1;
-  } else if (paths.length) {
-    appendFileSync(
-      process.env.GITHUB_OUTPUT,
-      `paths<<CAPTURES\n${paths.join("\n")}\nCAPTURES\n`,
-    );
-    process.stdout.write(`Verified ${paths.length} journey captures.\n`);
-  }
+  if (paths.length) process.stdout.write(paths.join("\n") + "\n");
 }

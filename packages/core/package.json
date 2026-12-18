@@ -211,6 +211,10 @@
     "./operator-field-rules": {
       "types": "./dist/operator-field-rules.d.ts",
       "default": "./dist/operator-field-rules.js"
+    },
+    "./feature-flags": {
+      "types": "./dist/feature-flags.d.ts",
+      "default": "./dist/feature-flags.js"
     }
   },
   "files": [

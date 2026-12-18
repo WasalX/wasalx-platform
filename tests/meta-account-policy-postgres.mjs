@@ -442,8 +442,9 @@ async function verifyMetaPolicyLookupClosure({workerConfig,appUrl,tenant,connect
 
 /** Real pre-0170 row: apply actual migration prefix, seed, then exact successor.
  * No fabricated migration, trigger disable, source backfill or public-stack action. */
-export async function verifyMetaLegacyNullBilling(adminUrl,workerConfig,appUrl,requireCost=false){
+export async function verifyMetaLegacyNullBilling(adminUrl,workerConfig,appUrl,requireCost=false,{templateDatabase}={}){
  assert(appUrl,'Use the actual app role for historical CUSTOMER policy production');
+ if(templateDatabase!==undefined)assert.match(templateDatabase,/^[a-z0-9_]+$/u,'Template database name must be a safe identifier');
  const database=`wasalx_billing_legacy_${process.pid}_${Date.now()}`,directory=await mkdtemp(resolve(tmpdir(),'wasalx-billing-legacy-'));
  const maintenanceUrl=new URL(adminUrl);maintenanceUrl.pathname='/postgres';const databaseUrl=new URL(adminUrl);databaseUrl.pathname=`/${database}`;
  const workerUrl=new URL(workerConfig.connectionString);workerUrl.pathname=`/${database}`;const applicationUrl=new URL(appUrl);applicationUrl.pathname=`/${database}`;
@@ -451,12 +452,20 @@ export async function verifyMetaLegacyNullBilling(adminUrl,workerConfig,appUrl,r
  const previousAdmin=process.env.DATABASE_ADMIN_URL,previousApp=process.env.META_APP_ID;let created=false,connected=false,pool,app;
  const tx=async(p,t,fn)=>{const c=await p.connect();try{await c.query('BEGIN');await c.query("SELECT set_config('app.tenant_id',$1,true)",[t]);const r=await fn(c);await c.query('COMMIT');return r;}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
  try{
-  await maintenance.connect();await maintenance.query(`CREATE DATABASE "${database}"`);created=true;
+  await maintenance.connect();
+  await maintenance.query(templateDatabase?`CREATE DATABASE "${database}" TEMPLATE "${templateDatabase}"`:`CREATE DATABASE "${database}"`);
+  created=true;
   const source=new URL('../services/control-api/migrations/',import.meta.url),files=(await readdir(source)).filter(name=>/^\d{4}_[a-z0-9_]+\.sql$/u.test(name)).sort();
   const prefix=files.filter(file=>file<'0170_meta_account_policy.sql');assert.equal(prefix.length,169);
   assert(files.every((file,index)=>Number(file.slice(0,4))===index+1),'Only actual contiguous integrated migration bytes');
   await Promise.all(prefix.map(async f=>writeFile(resolve(directory,f),await readFile(new URL(f,source)))));
-  process.env.DATABASE_ADMIN_URL=databaseUrl.toString();await migrate(directory);await inspector.connect();connected=true;
+  process.env.DATABASE_ADMIN_URL=databaseUrl.toString();
+  if(!templateDatabase)await migrate(directory);
+  await inspector.connect();connected=true;
+  if(templateDatabase){
+   assert.deepEqual((await inspector.query('SELECT name FROM wasalx_schema_migrations ORDER BY name')).rows.map(r=>r.name),prefix,'Cloned pre-0170 template must match the exact 169-migration prefix');
+   assert.equal((await inspector.query('SELECT count(*)::integer AS count FROM tenants')).rows[0].count,0,'Cloned pre-0170 template must contain no tenant fixtures');
+  }
   pool=new Pool({...workerConfig,connectionString:workerUrl.toString()});app=new Pool({connectionString:applicationUrl.toString()});
   const tenant=randomUUID(),user=randomUUID(),connection=randomUUID(),session=randomUUID(),group=randomUUID(),phone='840000000061',account='840000000062';
   const appId='12025550130',secret=`secret://${tenant}/connections/${connection}/meta`;process.env.META_APP_ID=appId;

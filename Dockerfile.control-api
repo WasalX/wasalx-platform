@@ -34,9 +34,9 @@ COPY packages/core ./packages/core
 COPY lib/domain.ts lib/literal-matcher.ts ./lib/
 COPY release/crd-contract.json ./release/crd-contract.json
 COPY tsconfig.json ./tsconfig.json
-RUN pnpm --filter @wasalx/observability build
-RUN pnpm --filter @wasalx/core build
-RUN pnpm --filter @wasalx/control-api build
+RUN pnpm --filter @wasalx/observability build \
+    && pnpm --filter @wasalx/core build \
+    && pnpm --filter @wasalx/control-api build
 COPY scripts/deploy-image-package.sh /tmp/deploy-image-package.sh
 RUN --mount=type=cache,id=wasalx-pnpm-v11,target=/pnpm/store,sharing=locked \
     --mount=type=cache,id=pnpm-metadata,target=/pnpm/cache,sharing=locked \
@@ -49,7 +49,6 @@ RUN /bin/sh /tmp/apk-add-with-retry.sh 'libcrypto3=3.6.5-r1' 'libssl3=3.6.5-r1' 
     && rm /tmp/apk-add-with-retry.sh
 COPY --from=node-base /usr/local/bin/node /usr/bin/node
 RUN node -e "const assert = require('node:assert/strict'); assert.equal(process.version, 'v22.23.5'); assert.equal(process.versions.undici, '6.29.1')"
-ENTRYPOINT []
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ENV NODE_ENV=production
 ENV PORT=3001
@@ -62,6 +61,7 @@ LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
       io.wasalx.source.tree="${WASALX_CANDIDATE_TREE}"
 USER 65532:65532
 EXPOSE 3001
-HEALTHCHECK --interval=20s --timeout=10s --start-period=60s --retries=5 CMD ["node","-e","fetch('http://127.0.0.1:3001/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
-ENTRYPOINT ["node","dist/cli.js"]
+HEALTHCHECK --interval=20s --timeout=10s --start-period=60s --retries=5 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3001/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+ENTRYPOINT ["node", "dist/cli.js"]
 CMD ["serve"]

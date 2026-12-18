@@ -1,4 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { localeMetadata } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
@@ -122,8 +123,33 @@ for (const theme of ["light", "dark"] as const) {
       }),
     ).toBeVisible();
 
-    const capture = (name: string, subject: Locator, ...details: Locator[]) =>
-      captureViewport(page, subject, details, {
+    const capture = async (
+      name: string,
+      subject: Locator,
+      ...details: Locator[]
+    ) => {
+      // Center the required controls, since the enclosing section can exceed
+      // the space between the drawer header and footer on a phone.
+      const controls = [subject, ...details];
+      const boxes = await Promise.all(
+        controls.map(async (control) => {
+          const box = await readyBoundingBox(control);
+          if (!box) throw new Error(`Missing control bounds for ${name}`);
+          return box;
+        }),
+      );
+      const top = Math.min(...boxes.map((box) => box.y));
+      const bottom = Math.max(...boxes.map((box) => box.y + box.height));
+      await dialog.locator(".group-config-form").evaluate(
+        (form, center) => {
+          form.scrollTop +=
+            center - form.getBoundingClientRect().top - form.clientHeight / 2;
+        },
+        (top + bottom) / 2,
+      );
+      for (const control of controls)
+        await expect(control, name).toBeInViewport({ ratio: 1 });
+      await captureViewport(page, subject, details, {
         path: journeyCapturePath(
           name,
           groupsCaptureViewports[testInfo.project.name],
@@ -134,6 +160,7 @@ for (const theme of ["light", "dark"] as const) {
         caret: "hide",
         scale: "css",
       });
+    };
 
     const context = region(t("tenant.group.configuration.context.title"));
     const groupName = context.locator("#group-wasalx-name");
@@ -144,7 +171,7 @@ for (const theme of ["light", "dark"] as const) {
       exact: true,
     });
     await expect(destination).toHaveValue(team.name);
-    await capture("group-configuration", context, groupName, destination);
+    await capture("group-configuration", groupName, destination);
 
     const routing = region(t("tenant.group.configuration.routing.title"));
     const hours = routing.getByRole("combobox", {
@@ -157,7 +184,20 @@ for (const theme of ["light", "dark"] as const) {
     });
     await expect(hours).toHaveValue("ZAMMAD_CALENDAR");
     await expect(calendarField).toHaveValue(calendar.name);
-    await capture("group-business-hours", calendarField, hours);
+    const afterHours = routing.getByRole("combobox", {
+      name: `${t("tenant.group.configuration.routing.afterHoursDestination")} ${t("tenant.group.routing.optional")}`,
+      exact: true,
+    });
+    const acknowledgement = routing.locator(
+      "#group-after-hours-acknowledgement",
+    );
+    await capture(
+      "group-business-hours",
+      calendarField,
+      hours,
+      afterHours,
+      acknowledgement,
+    );
 
     const history = region(t("tenant.group.history.title"));
     const picker = history.getByRole("combobox", {
@@ -172,8 +212,8 @@ for (const theme of ["light", "dark"] as const) {
     await expect(grant).toBeEnabled();
     await capture(
       "group-history-grants",
-      history.locator(".group-history-access"),
       picker,
+      history.locator(".group-history-grants > div"),
       grant,
     );
 
@@ -196,6 +236,12 @@ for (const theme of ["light", "dark"] as const) {
     await expect(copy).toBeEnabled();
     await expect(show).toHaveAttribute("aria-expanded", "false");
     await expect(reset).toBeEnabled();
-    await capture("group-invite", invite, copy, show, reset);
+    await capture(
+      "group-invite",
+      copy,
+      invite.getByRole("status"),
+      show,
+      reset,
+    );
   });
 }

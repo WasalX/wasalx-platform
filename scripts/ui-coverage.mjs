@@ -60,9 +60,20 @@ function knownValue(result) {
     : result;
 }
 
+function dottedName(node) {
+  if (!node) return "";
+  if (ts.isIdentifier(node)) return node.text;
+  if (ts.isPropertyAccessExpression(node)) {
+    const left = dottedName(node.expression);
+    return left ? `${left}.${node.name.text}` : "";
+  }
+  return "";
+}
+
 function value(node, bindings) {
   if (!node) return;
   node = unwrap(node);
+  if (ts.isIdentifier(node)) return knownValue(bindings.get(node.text));
   if (isFunction(node)) return { callback: node, closure: bindings };
   if (ts.isStringLiteralLike(node)) return node.text;
   if (ts.isNumericLiteral(node)) return Number(node.text.replaceAll("_", ""));
@@ -86,11 +97,12 @@ function value(node, bindings) {
       return target[name];
     if (target && typeof target === "object" && Object.hasOwn(target, name))
       return knownValue(target[name]);
-    return bindings.get(node.getText());
+    const path = dottedName(node);
+    return path ? bindings.get(path) : undefined;
   }
   if (
     ts.isNewExpression(node) &&
-    node.expression.getText() === "URL" &&
+    dottedName(node.expression) === "URL" &&
     !bindings.has("URL")
   ) {
     const [input, base] = node.arguments ?? [];
@@ -121,7 +133,7 @@ function value(node, bindings) {
   }
   if (
     ts.isNewExpression(node) &&
-    node.expression.getText() === "URLSearchParams" &&
+    dottedName(node.expression) === "URLSearchParams" &&
     !bindings.has("URLSearchParams")
   ) {
     const options = node.arguments?.[0];
@@ -214,7 +226,7 @@ function value(node, bindings) {
       if (supportedLocales.includes(locale)) return reader(locale);
     }
   }
-  return knownValue(bindings.get(node.getText()));
+  return undefined;
 }
 
 function propertyAccess(call, name) {
@@ -345,17 +357,29 @@ const isVar = (node) =>
   ts.isVariableDeclarationList(node) &&
   !(node.flags & ts.NodeFlags.BlockScoped);
 
-function hoistVars(root, scope) {
+const hoistedVarCache = new WeakMap();
+
+function hoistedVarTargets(root) {
+  let targets = hoistedVarCache.get(root);
+  if (targets) return targets;
+  targets = [];
   function visit(node) {
     if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
     if (isVar(node)) {
-      for (const { name } of node.declarations)
-        writeBinding(scope, name, undefined, "hoist");
+      for (const { name } of node.declarations) targets.push(name);
       return;
     }
     ts.forEachChild(node, visit);
   }
   visit(root);
+  hoistedVarCache.set(root, targets);
+  return targets;
+}
+
+function hoistVars(root, scope) {
+  for (const name of hoistedVarTargets(root)) {
+    writeBinding(scope, name, undefined, "hoist");
+  }
 }
 
 const navigationMethods = new Set([
@@ -782,7 +806,7 @@ function collectEvidence(
       if (condition !== undefined)
         target = unwrap(condition ? target.whenTrue : target.whenFalse);
     }
-    const name = target.getText();
+    const name = dottedName(target);
     const playwrightTest = isPlaywrightBinding(scope, "test");
     if (
       playwrightTest &&
@@ -1130,12 +1154,21 @@ export function uiCoverage({
   const sources = new Map(
     files
       .filter((file) => /^tests\/(?:e2e|visual)\/.*\.[cm]?[jt]sx?$/u.test(file))
-      .map((file) => [
-        file,
-        { ast: parse(file, read(file)), helpers: new Map() },
-      ]),
+      .map((file) => {
+        const text = read(file);
+        return [
+          file,
+          {
+            ast: parse(file, text),
+            helpers: new Map(),
+            deps: new Set(),
+            usesRole: text.includes("WASALX_E2E_ROLE"),
+            usesLocale: text.includes("WASALX_E2E_LOCALE"),
+          },
+        ];
+      }),
   );
-  for (const [file, { ast, helpers }] of sources) {
+  for (const [file, { ast, helpers, deps }] of sources) {
     for (const node of ast.statements) {
       if (ts.isFunctionDeclaration(node) && node.name)
         helpers.set(node.name.text, node);
@@ -1147,10 +1180,11 @@ export function uiCoverage({
       const bindings = node.importClause?.namedBindings;
       if (!bindings || !ts.isNamedImports(bindings)) continue;
       const path = posix.join(posix.dirname(file), node.moduleSpecifier.text);
-      const imported =
-        sources.get(path) ??
-        sources.get(path + ".ts") ??
-        sources.get(path + ".mjs");
+      const importedPath = [path, path + ".ts", path + ".mjs"].find((candidate) =>
+        sources.has(candidate),
+      );
+      const imported = importedPath && sources.get(importedPath);
+      if (importedPath) deps.add(importedPath);
       for (const { name, propertyName } of bindings.elements) {
         const helper = imported?.ast.statements.find(
           (statement) =>
@@ -1160,6 +1194,23 @@ export function uiCoverage({
         if (helper) helpers.set(name.text, helper);
       }
     }
+  }
+  const transitiveEnv = new Map();
+  function envFlags(file, seen = new Set()) {
+    if (transitiveEnv.has(file)) return transitiveEnv.get(file);
+    if (seen.has(file)) return { usesRole: false, usesLocale: false };
+    seen.add(file);
+    const entry = sources.get(file);
+    let usesRole = entry?.usesRole ?? false;
+    let usesLocale = entry?.usesLocale ?? false;
+    for (const dep of entry?.deps ?? []) {
+      const child = envFlags(dep, seen);
+      usesRole ||= child.usesRole;
+      usesLocale ||= child.usesLocale;
+    }
+    const flags = { usesRole, usesLocale };
+    transitiveEnv.set(file, flags);
+    return flags;
   }
 
   const config = parse(
@@ -1210,58 +1261,79 @@ export function uiCoverage({
   };
   const projectsOption = property(options, "projects");
   const projectList = projectsOption?.expression?.expression ?? projectsOption;
-  function projectEntries(node) {
-    if (!node) return [];
-    if (ts.isIdentifier(node))
-      return projectEntries(declarations.get(node.text));
-    if (!ts.isArrayLiteralExpression(node)) return [node];
-    return node.elements.flatMap((entry) =>
-      ts.isSpreadElement(entry) ? projectEntries(entry.expression) : [entry],
-    );
+  function projectsFor(role) {
+    const platform = role === "platform_operator";
+    const bindings = new Map([
+      ["role", role],
+      ["platformUrl", platform],
+    ]);
+    function entries(node) {
+      node = unwrap(node);
+      if (ts.isIdentifier(node)) return entries(declarations.get(node.text));
+      if (ts.isConditionalExpression(node)) {
+        const enabled = value(node.condition, bindings);
+        assert.equal(
+          typeof enabled,
+          "boolean",
+          `Unknown project condition: ${node.condition.getText()}`,
+        );
+        return entries(enabled ? node.whenTrue : node.whenFalse);
+      }
+      if (!ts.isArrayLiteralExpression(node)) return [node];
+      return node.elements.flatMap((entry) =>
+        entries(ts.isSpreadElement(entry) ? entry.expression : entry),
+      );
+    }
+    return entries(projectList).flatMap((entry) => {
+      const name = property(entry, "name")?.text;
+      const viewport =
+        name === "desktop" || name?.startsWith("desktop-")
+          ? "desktop"
+          : name?.startsWith("mobile-")
+            ? "phone"
+            : undefined;
+      if (!viewport) return [];
+      const exclude = property(entry, "grepInvert");
+      const regex = value(
+        declarations.get(exclude?.getText()) ?? exclude,
+        bindings,
+      );
+      const use = property(entry, "use");
+      const width = value(
+        property(
+          property(declarations.get(use?.getText()) ?? use, "viewport"),
+          "width",
+        ),
+        bindings,
+      );
+      assert(
+        Number.isFinite(width) && (!exclude || regex instanceof RegExp),
+        `Unsupported Playwright project ${name}`,
+      );
+      const match =
+        property(entry, "testMatch") ??
+        (platform ? matches.whenTrue : matches.whenFalse);
+      return [
+        {
+          name,
+          viewport,
+          width,
+          exclude: regex ?? /(?!)/u,
+          specs: e2eSpecs(match, role),
+        },
+      ];
+    });
   }
-  const projects = projectEntries(projectList).flatMap((entry) => {
-    const name = property(entry, "name")?.text;
-    const viewport =
-      name === "desktop"
-        ? "desktop"
-        : name?.startsWith("mobile-")
-          ? "phone"
-          : undefined;
-    if (!viewport) return [];
-    const exclude = property(entry, "grepInvert");
-    const regex = (declarations.get(exclude?.getText()) ?? exclude)?.getText();
-    const width = value(
-      property(property(property(entry, "use"), "viewport"), "width"),
-      new Map(),
-    );
-    const delimiter = regex?.lastIndexOf("/");
-    assert(
-      Number.isFinite(width) && (!regex || delimiter > 0),
-      `Unsupported Playwright project ${name}`,
-    );
-    return [
-      {
-        name,
-        viewport,
-        width,
-        exclude: regex
-          ? new RegExp(regex.slice(1, delimiter), regex.slice(delimiter + 1))
-          : /(?!)/u,
-      },
-    ];
-  });
+  const groups = roles.map((role) => ({ role, projects: projectsFor(role) }));
   assert(
-    roles?.length && projects?.length,
+    groups.length && groups.every(({ projects }) => projects.length),
     "No Playwright tenant roles or desktop/phone projects found",
   );
   const viewports = new Map(
-    projects.map(({ width, viewport }) => [width, viewport]),
+    groups.flatMap(({ projects }) =>
+      projects.map(({ width, viewport }) => [width, viewport]),
+    ),
   );
-  const groups = roles.map((role) => ({
-    role,
-    specs: e2eSpecs(matches.whenFalse, role),
-    projects,
-  }));
   const platformFixture = read("tests/hosted-platform-operator.mjs");
   const platformUrl =
     /WASALX_E2E_PLATFORM_URL:\s*\w+\s*\+\s*["']([^"']+)["']/u.exec(
@@ -1270,8 +1342,10 @@ export function uiCoverage({
   assert(platformUrl, "No fixed path in the hosted platform fixture URL");
   groups.push({
     role: "platform_operator",
-    specs: e2eSpecs(matches.whenTrue),
-    projects: projects.map((project) => ({ ...project, platformUrl })),
+    projects: projectsFor("platform_operator").map((project) => ({
+      ...project,
+      platformUrl,
+    })),
   });
   const visualSpecs = [...sources.keys()].filter((file) =>
     /^tests\/visual\/.*\.spec\.[jt]s$/u.test(file),
@@ -1288,58 +1362,69 @@ export function uiCoverage({
   );
   const visualProject = {
     name: "visual",
+    specs: () => visualSpecs,
     viewport: viewports.get(value(visualWidth, new Map())),
     exclude: /(?!)/u,
   };
   const visualGroups = {
     role: "visual_fixture",
-    specs: () => visualSpecs,
     projects: [visualProject],
   };
 
+  const evidenceCache = new Map();
   const rows = [...groups, visualGroups].flatMap(
-    ({ role, specs, projects: selected }) => {
+    ({ role, projects: selected }) => {
       const covered = { desktop: new Set(), phone: new Set() };
       const controls = { desktop: new Set(), phone: new Set() };
       for (const project of selected) {
         for (const locale of Object.keys(messages)) {
-          for (const file of new Set(specs(locale))) {
+          for (const file of new Set(project.specs(locale))) {
             assert(sources.has(file), `Missing Playwright spec ${file}`);
-            collectEvidence(
-              sources,
-              file,
-              { ...project, viewports },
-              role,
-              locale,
-              messages,
-              (viewport, { path, story }, locator) => {
-                if (story) {
-                  if (!locator) return;
-                  const match = matchControl(
-                    inventory.stories.get(story) ?? [],
-                    locator,
-                  );
-                  if (match)
-                    for (const [screen, entries] of publishedControls) {
-                      if (entries.some(({ source }) => source === match.source))
-                        controls[viewport].add(screen + " " + match.source);
-                    }
-                  return;
-                }
-                const route = screens.includes(path)
-                  ? path
-                  : screens.find((route) => routeMatches(route, path));
-                if (!route) return;
-                if (!locator) covered[viewport].add(route);
-                else {
-                  const match = matchControl(
-                    inventory.routes.get(route) ?? [],
-                    locator,
-                  );
-                  if (match) controls[viewport].add(route + " " + match.source);
-                }
-              },
-            );
+            const { usesRole, usesLocale } = envFlags(file);
+            const cacheKey = `${file}\0${project.name}\0${project.viewport}\0${project.platformUrl ?? ""}\0${usesRole ? role : "*"}\0${usesLocale ? locale : "*"}`;
+            let events = evidenceCache.get(cacheKey);
+            if (!events) {
+              events = [];
+              collectEvidence(
+                sources,
+                file,
+                { ...project, viewports },
+                role,
+                locale,
+                messages,
+                (viewport, destination, locator) => {
+                  events.push([viewport, destination, locator]);
+                },
+              );
+              evidenceCache.set(cacheKey, events);
+            }
+            for (const [viewport, { path, story }, locator] of events) {
+              if (story) {
+                if (!locator) continue;
+                const match = matchControl(
+                  inventory.stories.get(story) ?? [],
+                  locator,
+                );
+                if (match)
+                  for (const [screen, entries] of publishedControls) {
+                    if (entries.some(({ source }) => source === match.source))
+                      controls[viewport].add(screen + " " + match.source);
+                  }
+                continue;
+              }
+              const route = screens.includes(path)
+                ? path
+                : screens.find((route) => routeMatches(route, path));
+              if (!route) continue;
+              if (!locator) covered[viewport].add(route);
+              else {
+                const match = matchControl(
+                  inventory.routes.get(route) ?? [],
+                  locator,
+                );
+                if (match) controls[viewport].add(route + " " + match.source);
+              }
+            }
           }
         }
       }

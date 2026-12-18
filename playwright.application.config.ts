@@ -1,6 +1,5 @@
 import { delimiter, dirname, resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
-import { groupsCaptureFile, groupsCaptureProject } from "./tests/e2e/journey-captures.mjs";
 
 const tenantRoles = [
   "tenant_owner",
@@ -39,9 +38,33 @@ const artifactSuite = process.env.WASALX_E2E_LOCALES === "en" ? "application-en"
 const artifactRoot = resolve("output", "playwright", artifactSuite, language);
 const resultsDir = resolve(artifactRoot, "results", role);
 
+const englishApplicationSpecs = [
+  "application.spec.ts",
+  "application-meta-access.spec.ts",
+  "application-meta-migration.spec.ts",
+  "application-connections.spec.ts",
+  "application-bot-workflows.spec.ts",
+  "application-routing-plugins.spec.ts",
+  "application-groups-rules.spec.ts",
+  "application-deliveries.spec.ts",
+  "application-governance.spec.ts",
+  "application-roles.spec.ts",
+];
+
+const arabicApplicationSpecs = [
+  "arabic.spec.ts",
+  "arabic-meta-access.spec.ts",
+  "arabic-meta-migration.spec.ts",
+  "arabic-routing.spec.ts",
+  "arabic-connections.spec.ts",
+  "arabic-workflows.spec.ts",
+  "arabic-groups-rules.spec.ts",
+  "arabic-governance.spec.ts",
+];
+
 const tenantSpecs = [
-  language === "ar" ? "arabic.spec.ts" : "application.spec.ts",
-  ...(role === "tenant_owner" ? ["public-site.spec.ts"] : []),
+  ...(language === "ar" ? arabicApplicationSpecs : englishApplicationSpecs),
+  ...(role === "tenant_owner" ? ["public-site.spec.ts", "public-site-surfaces.spec.ts"] : []),
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",
   "meta-account-transition.spec.ts",
@@ -49,6 +72,7 @@ const tenantSpecs = [
   "meta-cost.spec.ts",
   "meta-cost-statements.spec.ts",
   "meta-account-transition-execution.spec.ts",
+  "meta-account-transition-execution-followups.spec.ts",
 ];
 const operatorSpecs = [
   "meta-cost-operator.spec.ts",
@@ -78,36 +102,19 @@ const tabletProject = {
   },
 };
 
-const desktopAndPhone = [
-  {
-    name: "desktop",
-    grepInvert: tabletOnly,
-    use: {
-      ...devices["Desktop Chrome"],
-      viewport: { width: 1_440, height: 1_000 },
-    },
-  },
-  {
-    name: "mobile-390",
-    grepInvert: /(?:^|\s)@(?:tablet|desktop)-only(?:\s|$)/u,
-    use: {
-      browserName: "chromium" as const,
-      deviceScaleFactor: 1,
-      hasTouch: true,
-      isMobile: true,
-      viewport: { width: 390, height: 844 },
-    },
-  },
-];
-// Playwright shards whole spec groups in project order. The hosted capture
-// guard verifies both appended projects land on administrator shard 3/3.
-const groupsCaptureProjects = !platformUrl && role === "tenant_admin"
-  ? desktopAndPhone.map(project => ({
-    ...project,
-    name: groupsCaptureProject(project.name),
-    testMatch: groupsCaptureFile,
-  }))
-  : [];
+const desktopUse = {
+  ...devices["Desktop Chrome"],
+  viewport: { width: 1_440, height: 1_000 },
+};
+const phoneUse = {
+  browserName: "chromium" as const,
+  deviceScaleFactor: 1,
+  hasTouch: true,
+  isMobile: true,
+  viewport: { width: 390, height: 844 },
+};
+// Appended projects keep both Groups viewports on administrator shard 3/3.
+const groupsSpecs = ["groups-captures.spec.ts"];
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -153,9 +160,17 @@ export default defineConfig({
       : "retain-on-failure",
   },
   projects: [
-    ...desktopAndPhone,
+    { name: "desktop", grepInvert: tabletOnly, use: desktopUse },
+    {
+      name: "mobile-390",
+      grepInvert: /(?:^|\s)@(?:tablet|desktop)-only(?:\s|$)/u,
+      use: phoneUse,
+    },
     tabletProject,
-    ...groupsCaptureProjects,
+    ...(!platformUrl && role === "tenant_admin" ? [
+      { name: "desktop-groups", testMatch: groupsSpecs, use: desktopUse },
+      { name: "mobile-390-groups", testMatch: groupsSpecs, use: phoneUse },
+    ] : []),
   ].sort(
     (left, right) =>
       Number(right.name === firstProject) - Number(left.name === firstProject),
