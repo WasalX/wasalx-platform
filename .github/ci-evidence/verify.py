@@ -1340,13 +1340,20 @@ PROCESS_WRITE = re.compile(
 )
 # A runtime variable named in code (`process.env.NODE_OPTIONS`, an object key)
 # or as a whole string literal: the file may change what Node runs.
+# These three patterns start with their literal text and check the character
+# before it with a look-behind (`\b` before a word character is `(?<!\w)`), so
+# the regex engine skips unrelated text in a large runner.
 JS_RUNTIME_NAME = re.compile(
-    r"(?<![\w$])(?:NODE_\w+|LD_\w+|DYLD_\w+)(?![\w$])|\.\s*PATH\b"
+    r"NODE_(?<![\w$]NODE_)\w+(?![\w$])"
+    r"|LD_(?<![\w$]LD_)\w+(?![\w$])"
+    r"|DYLD_(?<![\w$]DYLD_)\w+(?![\w$])"
+    r"|\.\s*PATH\b"
 )
 GLOBAL_PROCESS = re.compile(
-    r"\b(?:globalThis|global|self|window)\s*(?:\[|\??\.\s*process\b)"
+    r"(?:globalThis(?<!\wglobalThis)|global(?<!\wglobal)|self(?<!\wself)"
+    r"|window(?<!\wwindow))\s*(?:\[|\??\.\s*process\b)"
 )
-JS_WITH = re.compile(r"(?<![\w$.])with\s*\(")
+JS_WITH = re.compile(r"with(?<![\w$.]with)\s*\(")
 # The options an execFile/spawn call may pass, each with a literal value:
 # never shell, env, cwd, argv0 or execArgv, a spread or a computed key.
 EXEC_OPTIONS = {
@@ -1428,9 +1435,8 @@ def js_invoked(source):
         if end - start > 2:
             inner = code[start + 1 : end - 1]
             pieces.append(code[position : start + 1])
-            pieces.append(
-                re.sub(r"[^\n]", " ", inner) if "\n" in inner else " " * len(inner)
-            )
+            # Blank every character but a line break, line by line.
+            pieces.append("\n".join(" " * len(line) for line in inner.split("\n")))
             position = end - 1
     pieces.append(code[position:])
     masked = "".join(pieces)
