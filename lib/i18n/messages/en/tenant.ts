@@ -1780,7 +1780,12 @@ export const englishTenantMessages = {
     "Drafts can be activated; retired versions can be restored as a new version.",
   "tenant.rules.governance.loadOlder": "Load older versions",
   "tenant.rules.governance.loadingOlder": "Loading older versions…",
-  "tenant.rules.rulesCountLabel": "rules",
+  "tenant.rules.ruleCount.zero": "{count} rules",
+  "tenant.rules.ruleCount.one": "{count} rule",
+  "tenant.rules.ruleCount.two": "{count} rules",
+  "tenant.rules.ruleCount.few": "{count} rules",
+  "tenant.rules.ruleCount.many": "{count} rules",
+  "tenant.rules.ruleCount.other": "{count} rules",
   "tenant.rules.revision": "update",
   "tenant.rules.comparison.title": "Version comparison",
   "tenant.rules.comparison.body":

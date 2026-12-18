@@ -790,4 +790,50 @@ export async function verifyRuleModalLabels(
     ),
     contentType: "image/png",
   });
+  await dialog.getByRole("button", { name: t("modal.close"), exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await verifyRuleVersionRows(page, locale, t);
+}
+
+async function verifyRuleVersionRows(page: Page, locale: "en" | "ar", t: (key: string) => string) {
+  // Cover every Arabic plural category without creating or changing any rule sets.
+  const examples = [
+    { count: 1, en: "1 rule", ar: "قاعدة واحدة" },
+    { count: 0, en: "0 rules", ar: "لا توجد قواعد" },
+    { count: 2, en: "2 rules", ar: "قاعدتان" },
+    { count: 3, en: "3 rules", ar: "٣ قواعد" },
+    { count: 11, en: "11 rules", ar: "١١ قاعدة" },
+    { count: 100, en: "100 rules", ar: "١٠٠ قاعدة" },
+  ];
+  const versions = examples.map(({ count }, index) => ({
+    id: `version-${index}`,
+    family_id: "references",
+    name: "References",
+    version: index + 1,
+    revision: 2,
+    state: index === 0 ? "ACTIVE" : "DRAFT",
+    rules: Array.from({ length: count }, (_, i) => ({ name: `Reference ${i + 1}` })),
+  }));
+  await page.route(
+    (url) => url.pathname === "/api/rule-sets",
+    (route) => route.fulfill({ json: versions }),
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: t("compareVersions"), exact: true }).click();
+  const history = page.getByRole("dialog", { name: t("governance.title"), exact: true });
+  const rows = history.locator(".rule-version-list > article");
+  await expect(rows).toHaveCount(examples.length);
+  await expect(history.getByRole("button", { name: t("actions.refresh"), exact: true })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const chips = rows.locator(".rule-version-number");
+  await expect(chips.first()).toHaveText(locale === "ar" ? "إ١" : "v1");
+  await expectSingleLine(chips, "Rule version");
+  const revision = locale === "ar" ? "تحديث ٢" : "update 2";
+  await expect(rows.locator("small")).toHaveText(
+    examples.map((example) => `${example[locale]} · ${revision}`),
+  );
+  const overflowing = await history.getByRole("button").evaluateAll((buttons) =>
+    buttons.filter((button) => button.scrollWidth > button.clientWidth).map((button) => button.textContent),
+  );
+  expect(overflowing, "Rule history button labels must fit").toEqual([]);
 }

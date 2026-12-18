@@ -1708,7 +1708,12 @@ export const arabicTenantMessages = {
     "يمكن تفعيل المسودات واستعادة الإصدارات المتقاعدة كإصدار جديد.",
   "tenant.rules.governance.loadOlder": "تحميل الإصدارات الأقدم",
   "tenant.rules.governance.loadingOlder": "جارٍ تحميل الإصدارات الأقدم…",
-  "tenant.rules.rulesCountLabel": "قواعد",
+  "tenant.rules.ruleCount.zero": "لا توجد قواعد",
+  "tenant.rules.ruleCount.one": "قاعدة واحدة",
+  "tenant.rules.ruleCount.two": "قاعدتان",
+  "tenant.rules.ruleCount.few": "{count} قواعد",
+  "tenant.rules.ruleCount.many": "{count} قاعدة",
+  "tenant.rules.ruleCount.other": "{count} قاعدة",
   "tenant.rules.revision": "تحديث",
   "tenant.rules.comparison.title": "مقارنة الإصدارات",
   "tenant.rules.comparison.body":
