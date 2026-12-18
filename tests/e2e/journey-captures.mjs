@@ -11,6 +11,14 @@ export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
 export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
+export const groupsCaptureTitle = "Tenant administrator captures managed groups";
+export const groupsCaptureFile = "groups-captures.spec.ts";
+export const groupsCaptureViewports = Object.fromEntries(
+  Object.values(standardViewports).map((viewport) => [
+    `${viewport}-groups`,
+    viewport,
+  ]),
+);
 
 const tenantDesign = {
   ...standardCapture,
@@ -40,6 +48,12 @@ const metaCostCapture = {
   ...standardCapture,
   file: "meta-cost-captures.fixture.ts",
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
+};
+const groupsCapture = {
+  themes,
+  viewports: groupsCaptureViewports,
+  file: groupsCaptureFile,
+  title: (theme) => `${groupsCaptureTitle} in ${theme}`,
 };
 
 const publicSiteSpec = "public-site.spec.ts";
@@ -105,6 +119,10 @@ const adminCaptures = {
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
+  "group-configuration": groupsCapture,
+  "group-business-hours": groupsCapture,
+  "group-history-grants": groupsCapture,
+  "group-invite": groupsCapture,
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {
@@ -211,6 +229,27 @@ if (
       throw new Error(
         `Invalid application browser report for ${locale} / ${shard}`,
       );
+    }
+    if (kind === "tenant-admin" && shard === 3) {
+      for (const project of Object.keys(groupsCapture.viewports)) {
+        for (const theme of groupsCapture.themes) {
+          const title = groupsCapture.title(theme);
+          const runs = report.cases.filter(
+            (row) => row.project === project && row.title === title,
+          );
+          const [run] = runs;
+          if (
+            runs.length !== 1 ||
+            run.file !== groupsCapture.file ||
+            run.status !== "passed" ||
+            run.expectedStatus !== "passed" ||
+            run.outcome !== "expected" ||
+            run.attempts !== 1
+          ) {
+            throw new Error(`Missing Groups producer for ${locale} / ${project} / ${title}`);
+          }
+        }
+      }
     }
     paths = journeyCapturePaths(locale, kind, report.cases);
   } else {

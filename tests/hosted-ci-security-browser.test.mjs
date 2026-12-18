@@ -18,9 +18,13 @@ import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
+import { groupsCapturePaths } from "./helpers/tenant-lanes.mjs";
 import { browserReportPath } from "../scripts/release/browser-shards.mjs";
 import {
   adminCaptureTitle,
+  groupsCaptureFile,
+  groupsCaptureTitle,
+  groupsCaptureViewports,
   journeyCapturePaths,
 } from "./e2e/journey-captures.mjs";
 import {
@@ -1364,13 +1368,32 @@ with ZipFile(sys.argv[1]) as archive:
     const desktopAdminScreens = [...adminScreens, "tenant-quick-jump"];
     const role = "tenant_admin";
     const output = join(directory, "admin-outputs");
-    for (const [index, project] of [...viewports, null].entries()) {
-      const shard = index + 1;
+    for (const [shard, project, capturesGroups] of [
+      [1, "desktop", false],
+      [2, "mobile-390", false],
+      [3, null, false],
+      [3, null, true],
+    ]) {
       const part = `tenant-admin-${shard}`;
       const cases = [{ project: "desktop", title: "Other journey" }];
       if (project) {
         for (const theme of ["light", "dark"]) {
           cases.push({ project, title: `${adminCaptureTitle} in ${theme}` });
+        }
+      }
+      if (capturesGroups) {
+        for (const project of Object.keys(groupsCaptureViewports)) {
+          for (const theme of ["light", "dark"]) {
+            cases.push({
+              project,
+              file: groupsCaptureFile,
+              title: `${groupsCaptureTitle} in ${theme}`,
+              status: "passed",
+              expectedStatus: "passed",
+              attempts: 1,
+              outcome: "expected",
+            });
+          }
         }
       }
       const report = browserReportPath(shard, locale, role);
@@ -1388,13 +1411,21 @@ with ZipFile(sys.argv[1]) as archive:
                 `output/playwright/journey-captures/${screen}-${project}-${theme}-${locale}.png`,
             ),
           )
-        : [];
+        : capturesGroups
+          ? groupsCapturePaths(locale)
+          : [];
       for (const path of paths) {
         assert(!allPaths.includes(path) && !platformPaths.includes(path));
         await writeFile(join(directory, path), "synthetic capture");
       }
       const env = captureEnv(locale, part, output);
       const complete = runWorkflowScript(verify.run, env, directory);
+      if (shard === 3 && !capturesGroups) {
+        assert.equal(complete.status, 1, complete.stderr);
+        assert.match(complete.stderr, /Missing Groups producer/u);
+        await assert.rejects(readFile(output), { code: "ENOENT" });
+        continue;
+      }
       assert.equal(complete.status, 0, complete.stderr);
       if (paths.length) {
         await verifyArchive(env, paths);
