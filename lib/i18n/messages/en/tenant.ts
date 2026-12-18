@@ -1647,6 +1647,10 @@ export const englishTenantMessages = {
   "tenant.privacy.detail.title": "Privacy request detail",
   "tenant.privacy.detail.type": "Type",
   "tenant.privacy.detail.unavailable": "Request detail unavailable",
+  "tenant.privacy.detail.notFoundTitle": "This privacy request can’t be found",
+  "tenant.privacy.detail.notFoundBody":
+    "The request may have been removed or may belong to another workspace.",
+  "tenant.privacy.detail.back": "Back to privacy requests",
   "tenant.privacy.download.body":
     "Link lifetime: {seconds} seconds. The stored artifact expires independently under the tenant policy.",
   "tenant.privacy.download.previewVerified": "Sample link verified",
@@ -2181,6 +2185,10 @@ export const englishTenantMessages = {
   "tenant.deliveries.detail.close": "Close delivery details",
   "tenant.deliveries.detail.loading": "Loading delivery evidence…",
   "tenant.deliveries.detail.unavailable": "Delivery evidence unavailable",
+  "tenant.deliveries.detail.notFoundTitle": "This delivery can’t be found",
+  "tenant.deliveries.detail.notFoundBody":
+    "The delivery record may have been removed or may belong to another workspace.",
+  "tenant.deliveries.detail.back": "Back to deliveries",
   "tenant.deliveries.detail.currentState": "Current delivery state",
   "tenant.deliveries.detail.currentStateBody":
     "The confirmed state used for support replies and message delivery.",
@@ -3121,8 +3129,9 @@ export const englishTenantMessages = {
   "tenant.group.configuration.noRuleSets":
     "No rule sets are available. Create and activate a rule set before activating this group.",
   "tenant.group.configuration.notFoundBody":
-    "The group may have been removed or may not belong to the current workspace.",
+    "The group may have been removed or may belong to another workspace.",
   "tenant.group.configuration.notFoundTitle": "Group not found",
+  "tenant.group.configuration.back": "Back to groups",
   "tenant.group.configuration.readOnlyBody":
     " You can review this configuration, but your workspace role cannot change it.",
   "tenant.group.configuration.readOnlyTitle": "Read-only.",

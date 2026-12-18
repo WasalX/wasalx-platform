@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ModalDialog } from "./ModalDialog";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
 import { useI18n, useRelativeClock } from "./I18nProvider";
@@ -183,6 +183,36 @@ export function Empty({
       <strong>{title}</strong>
       <p>{body}</p>
       {action}
+    </div>
+  );
+}
+
+export function DetailNotFound({
+  title,
+  body,
+  backLabel,
+  close,
+}: {
+  title: string;
+  body: string;
+  backLabel: string;
+  close: () => void;
+}) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    heading.current?.focus();
+  }, []);
+
+  return (
+    <div className="connection-detail-error" role="alert">
+      <span className="warning-box" aria-hidden="true">!</span>
+      <div>
+        <h3 ref={heading} tabIndex={-1}>{title}</h3>
+        <p>{body}</p>
+        <button type="button" className="button small secondary" onClick={close}>
+          {backLabel}
+        </button>
+      </div>
     </div>
   );
 }
@@ -486,7 +516,7 @@ export function DeliveryTable({
                   ) : String(row.state) === "BLOCKED" ? (
                     <small>{t("tenant.deliveries.resolveEarlierPart")}</small>
                   ) : null}
-                  {inspect ? <button className="button small secondary" onClick={() => inspect(String(row.id))}>{t("tenant.deliveries.actions.inspect")}</button> : null}
+                  {inspect ? <button className="button small secondary" data-delivery-action={String(row.id)} onClick={() => inspect(String(row.id))}>{t("tenant.deliveries.actions.inspect")}</button> : null}
                   </div>
                 </td>
               )}

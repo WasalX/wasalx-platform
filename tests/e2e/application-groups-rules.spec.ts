@@ -380,3 +380,6 @@ registerQuickJumpJourneys("en", role, open);
 registerUrlStateJourneys("en", role, open);
 registerInboxUrlStateJourneys("en", role, open);
 registerDialogFocusJourneys("en", role, open, expectPathFailure);
+
+import { registerDetailNotFoundJourneys } from "./detail-not-found.fixture";
+registerDetailNotFoundJourneys("en", role, open, expectPathFailure);

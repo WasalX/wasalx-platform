@@ -10,6 +10,7 @@ import {
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
+import { registerDetailNotFoundJourneys } from "./detail-not-found.fixture";
 import { registerInboxUrlStateJourneys } from "./inbox-url-state.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
@@ -99,6 +100,7 @@ if (role === "tenant_owner") {
 }
 
 registerGroupInviteJourneys("ar", role, open);
+registerDetailNotFoundJourneys("ar", role, open, expectBackendError);
 registerQuickJumpJourneys("ar", role, open);
 registerSliceOneJourneys("ar", role, open, expectBackendError);
 registerSliceOneInboxJourneys("ar", role, open, expectBackendError);
