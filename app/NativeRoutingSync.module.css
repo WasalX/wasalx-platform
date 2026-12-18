@@ -2,6 +2,10 @@
   margin-block: var(--wx-space-4);
 }
 
+:global(.group-drawer) > .panel {
+  margin-inline: var(--wx-space-4);
+}
+
 .body {
   display: grid;
   gap: var(--wx-space-3);
