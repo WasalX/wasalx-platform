@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { I18nProvider } from "../I18nProvider";
@@ -18,6 +18,7 @@ function Administration({
   locale?: "en" | "ar";
   surface?: "teams" | "settings" | "administration";
 }) {
+  const [settledRead, setSettledRead] = useState<string>();
   const execute = useCallback(
     async <T,>(
       operation: string,
@@ -35,6 +36,18 @@ function Administration({
         code?: string;
         error?: string;
       };
+      const readId = response.headers.get("x-synthetic-admin-read");
+      if (readId) {
+        // The next task follows the consumer's promise continuations. Render
+        // the marker on the same React root as the resulting state updates.
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = () => {
+          port1.close();
+          port2.close();
+          setSettledRead(readId);
+        };
+        port2.postMessage(null);
+      }
       if (!response.ok)
         throw Object.assign(new Error("Synthetic bridge request failed"), {
           status: response.status,
@@ -54,6 +67,7 @@ function Administration({
         lang={locale}
         dir={locale === "ar" ? "rtl" : "ltr"}
         className="wx-story-section"
+        data-settled-read={settledRead}
       >
         {surface === "teams" ? (
           <SupportTeams
