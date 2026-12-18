@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Request } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Request } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
@@ -503,6 +503,140 @@ export function registerRoutingBotActionJourneys(
     });
 
     if (role === "tenant_admin") return;
+
+    test.describe("Catalogue errors in draft editors", () => {
+      async function blockWrites(page: Page) {
+        const writes: string[] = [];
+        await page.clock.setFixedTime(new Date(createdAt));
+        await page.route(/\/api\/(?:client-routing|bot-flows(?:\/actions(?:\/credential)?)?)$/u, (route) => {
+          if (route.request().method() === "GET") return route.fallback();
+          writes.push(new URL(route.request().url()).pathname);
+          return route.abort();
+        });
+        return writes;
+      }
+
+      async function submitInvalid(form: Locator, saveLabel: string) {
+        const save = form.getByRole("button", { name: saveLabel, exact: true });
+        await expect(form).toHaveJSProperty("noValidate", true);
+        await expect(form.locator(".field-error")).toHaveCount(0);
+        await expect(save).toBeEnabled();
+        await save.click();
+        return save;
+      }
+
+      async function expectRejected(field: Locator, label: string, message: string) {
+        const wrapper = field.locator("xpath=parent::label");
+        const error = wrapper.locator(".field-error");
+        await expect(wrapper.locator("span[aria-hidden=true]")).toHaveText(t("common.forms.required"));
+        await expect(field).toHaveAccessibleName(label);
+        await expect(field).toHaveAttribute("aria-invalid", "true");
+        await expect(error).toBeVisible();
+        await expect(error).toHaveText(message);
+        await expect(error).toHaveCSS("direction", locale === "ar" ? "rtl" : "ltr");
+        const description = await field.getAttribute("aria-describedby");
+        expect(description?.split(" ")[0]).toBe(await error.getAttribute("id"));
+        expect(await field.evaluate((element) => {
+          const id = element.getAttribute("aria-describedby")?.split(" ")[0];
+          return id && document.getElementById(id) === element.nextElementSibling;
+        })).toBe(true);
+      }
+
+      test("plugin action links key errors before help and validates the endpoint and credential", async ({ page }) => {
+        const writes = await blockWrites(page);
+        await open(page, "plugins");
+        await page.getByRole("button", { name: t("plugins.actions.new"), exact: true }).click();
+        const form = page.locator("form.plugin-action-form");
+        const plugin = form.locator("#bot-plugin-key");
+        const actionKey = form.locator("#bot-action-key");
+        await plugin.clear();
+        const save = await submitInvalid(form, t("bot.actionForm.save"));
+        await expect(plugin).toBeFocused();
+        await expectRejected(plugin, t("plugins.form.pluginKey"), t("automation.fields.enter"));
+        await expect(plugin).toHaveAccessibleDescription(
+          `${t("automation.fields.enter")} ${t("plugins.form.pluginKeyHelp")}`,
+        );
+        await expectRejected(actionKey, t("plugins.form.actionKey"), t("automation.fields.enter"));
+        await expectRejected(form.locator("#bot-action-name"), t("bot.actionForm.name"), t("automation.fields.enter"));
+        await expectRejected(form.locator("#bot-action-endpoint"), t("bot.actionForm.endpoint"), t("automation.fields.https"));
+        await plugin.fill("directory");
+        await expect(plugin).toHaveAccessibleDescription(t("plugins.form.pluginKeyHelp"));
+        await expect(plugin).not.toHaveAttribute("aria-invalid", "true");
+        await actionKey.fill("Bad key");
+        await save.click();
+        await expect(actionKey).toBeFocused();
+        await expectRejected(actionKey, t("plugins.form.actionKey"), t("automation.fields.actionKey"));
+        await actionKey.fill("lookup");
+        await form.locator("#bot-action-name").fill(action.name);
+        await form.locator("#bot-action-endpoint").fill(action.endpoint_url);
+        await form.locator("#bot-action-auth").selectOption("BEARER");
+        const credential = form.locator("#bot-action-credential");
+        await credential.fill("short");
+        await save.click();
+        await expect(credential).toBeFocused();
+        await expectRejected(credential, t("plugins.form.credential"), t("automation.fields.credential"));
+        expect(writes).toEqual([]);
+      });
+
+      test("routing draft identifies the version, source and collapsed source ID", async ({ page }) => {
+        const writes = await blockWrites(page);
+        await open(page, "routing");
+        await page.getByRole("button", { name: t("routing.versions.new"), exact: true }).click();
+        const form = page.locator("form.routing-editor");
+        const name = form.getByLabel(t("routing.editor.versionName"), { exact: true });
+        const source = form.getByLabel(t("routing.editor.displayName"), { exact: true }).first();
+        await name.fill("   ");
+        await source.clear();
+        const save = await submitInvalid(form, t("routing.editor.create"));
+        await expect(name).toBeFocused();
+        await expectRejected(name, t("routing.editor.versionName"), t("automation.fields.enter"));
+        await expectRejected(source, t("routing.editor.displayName"), t("automation.fields.enter"));
+        await name.fill("Directory draft");
+        await save.click();
+        await expect(source).toBeFocused();
+        await source.fill(directory.name);
+        const advanced = form.getByText(t("routing.editor.advancedSource"), { exact: true }).first();
+        await advanced.click();
+        const sourceId = form.getByLabel(t("routing.editor.sourceId"), { exact: true }).first();
+        await sourceId.fill("Bad ID");
+        await advanced.evaluate((summary) => { summary.closest("details")!.open = false; });
+        await save.click();
+        await expect(sourceId).toBeFocused();
+        await expectRejected(sourceId, t("routing.editor.sourceId"), t("automation.fields.identifier"));
+        expect(writes).toEqual([]);
+      });
+
+      test("flow draft keeps numeric and nested choice checks after correcting its name", async ({ page }) => {
+        const writes = await blockWrites(page);
+        await open(page, "automation");
+        await page.getByRole("button", { name: t("bot.flows.new"), exact: true }).click();
+        const form = page.locator("form.bot-flow-editor");
+        const name = form.getByLabel(t("bot.editor.name"), { exact: true });
+        const steps = form.locator("#bot-flow-max-steps");
+        const prompt = form.locator("#bot-node-welcome-prompt");
+        await name.clear();
+        await steps.fill("1.5");
+        await prompt.clear();
+        const save = await submitInvalid(form, t("bot.editor.save"));
+        await expect(name).toBeFocused();
+        await expectRejected(name, t("bot.editor.name"), t("automation.fields.enter"));
+        await expectRejected(steps, t("bot.editor.maxSteps"), t("automation.fields.integer", {
+          min: formatNumber(1, locale), max: formatNumber(100, locale),
+        }));
+        await expect(steps).toHaveAttribute("aria-describedby", "bot-flow-max-steps-error bot-flow-max-steps-help");
+        await expectRejected(prompt, t("bot.node.question"), t("automation.fields.enter"));
+        await name.fill("Directory flow");
+        await save.click();
+        await expect(steps).toBeFocused();
+        await steps.fill("30");
+        await expect(steps).toHaveAccessibleDescription(t("bot.editor.maxStepsHelp"));
+        await save.click();
+        await expect(prompt).toBeFocused();
+        await prompt.fill(t("bot.starter.support.prompt"));
+        await expect(form.locator(".field-error")).toHaveCount(0);
+        expect(writes).toEqual([]);
+      });
+    });
 
     test("attribution previews placement and keeps edits on conflict", async ({
       page,

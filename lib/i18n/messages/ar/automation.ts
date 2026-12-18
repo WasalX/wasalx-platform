@@ -705,6 +705,31 @@ export const arabicAutomationMessages = {
   "automation.common.reload": "إعادة التحميل",
   "automation.common.readOnly": "للقراءة فقط",
   "automation.common.cancel": "إلغاء",
+  "automation.fields.enter": "أدخل قيمة في هذا الحقل.",
+  "automation.fields.choose": "اختر أحد الخيارات.",
+  "automation.fields.trim": "أزل المسافات من بداية النص ونهايته.",
+  "automation.fields.range": "أدخل عددًا من {min} إلى {max}.",
+  "automation.fields.integer": "أدخل عددًا صحيحًا من {min} إلى {max}.",
+  "automation.fields.increment":
+    "أدخل عددًا من مضاعفات {step} بين {min} و{max}.",
+  "automation.fields.https":
+    "أدخل عنوان HTTPS لا يتجاوز ٢٬٠٤٨ حرفًا من دون بيانات اعتماد أو رابط إلى جزء من الصفحة.",
+  "automation.fields.credential":
+    "أدخل بيانات اعتماد من ١٦ إلى ٤٬٠٩٦ حرفًا من دون أحرف تحكّم أو مسافات في البداية أو النهاية.",
+  "automation.fields.key":
+    "ابدأ بحرف إنجليزي صغير واستخدم حتى ٦٤ حرفًا من الحروف الإنجليزية الصغيرة والأرقام والشرطات والشرطات السفلية.",
+  "automation.fields.actionKey":
+    "ابدأ بحرف إنجليزي صغير واستخدم حتى ٦٤ حرفًا من الحروف الإنجليزية الصغيرة والأرقام والنقاط والشرطات والشرطات السفلية.",
+  "automation.fields.identifier":
+    "ابدأ بحرف إنجليزي صغير واستخدم حتى ١٢٨ حرفًا من الحروف الإنجليزية الصغيرة والأرقام والنقاط والشرطات والشرطات السفلية.",
+  "automation.fields.templateName":
+    "استخدم الحروف الإنجليزية الصغيرة والأرقام والشرطات السفلية فقط.",
+  "automation.fields.templateLanguage":
+    "أدخل رمز لغة مثل ar أو ar_SA.",
+  "automation.fields.flowId":
+    "أدخل ما يصل إلى ٣٢ رقمًا على ألا يكون الرقم الأول صفرًا.",
+  "automation.fields.flowScreen":
+    "ابدأ بحرف إنجليزي واستخدم الحروف الإنجليزية والأرقام والشرطات السفلية فقط.",
   "automation.common.notRecorded": "غير مسجل",
   "automation.common.notAvailable": "غير متاح",
   "automation.common.notStarted": "لم يبدأ",

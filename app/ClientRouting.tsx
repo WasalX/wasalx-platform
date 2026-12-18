@@ -1,5 +1,6 @@
 "use client";
 
+import { EditorField, EditorForm } from "./EditorForm";
 import { draftSupportQueues, type SupportQueueOrigin } from "../lib/client-routing-draft";
 import { clientRoutingQueueWarnings } from "../lib/client-routing-availability";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1179,7 +1180,7 @@ function RoutingDraftEditor({
     void save(event);
   };
   return (
-    <form
+    <EditorForm
       className="panel routing-editor"
       data-unsaved={dirty || undefined}
       onSubmit={submit}
@@ -1198,8 +1199,7 @@ function RoutingDraftEditor({
       <fieldset className="routing-editor-section">
         <legend>{t("routing.editor.versionFallback")}</legend>
         <div className="routing-editor-grid">
-          <label>
-            {t("routing.editor.versionName")}
+          <EditorField label={t("routing.editor.versionName")}>
             <input
               required
               maxLength={160}
@@ -1208,24 +1208,21 @@ function RoutingDraftEditor({
                 updateValue({ ...value, name: event.target.value })
               }
             />
-          </label>
-          <label>
-            {t("routing.editor.fallbackTeam")}
-            <GroupSelect
-              catalog={catalog}
-              value={value.fallback.zammadGroupId}
-              onChange={(zammadGroupId) =>
-                updateValue({
-                  ...value,
-                  fallback: {
-                    ...value.fallback,
-                    zammadGroupId,
-                    ownerId: catalog.owners.some(owner => owner.id === value.fallback.ownerId && owner.groupIds.includes(zammadGroupId)) ? value.fallback.ownerId : undefined,
-                  },
-                })
-              }
-            />
-          </label>
+          </EditorField>
+          <GroupSelect label={t("routing.editor.fallbackTeam")}
+            catalog={catalog}
+            value={value.fallback.zammadGroupId}
+            onChange={(zammadGroupId) =>
+              updateValue({
+                ...value,
+                fallback: {
+                  ...value.fallback,
+                  zammadGroupId,
+                  ownerId: catalog.owners.some(owner => owner.id === value.fallback.ownerId && owner.groupIds.includes(zammadGroupId)) ? value.fallback.ownerId : undefined,
+                },
+              })
+            }
+          />
           <label>
             {t("routing.editor.fallbackOwner")}
             <OwnerSelect
@@ -1279,8 +1276,7 @@ function RoutingDraftEditor({
                 key={`${source.id}-${index}`}
               >
                 <div className="routing-editor-grid">
-                  <label>
-                    {t("routing.editor.displayName")}
+                  <EditorField label={t("routing.editor.displayName")}>
                     <input
                       required
                       maxLength={160}
@@ -1292,7 +1288,7 @@ function RoutingDraftEditor({
                         })
                       }
                     />
-                  </label>
+                  </EditorField>
                   <label>
                     {t("routing.editor.connector")}
                     <select
@@ -1362,8 +1358,12 @@ function RoutingDraftEditor({
                     </select>
                   </label>
                   {source.kind !== "MANUAL" ? (
-                    <label>
-                      {source.kind==="NOTION"?t("routing.editor.connectedWorkspace"):t("routing.editor.connectedService")}
+                    <EditorField
+                      label={t(source.kind === "NOTION" ? "routing.editor.connectedWorkspace" : "routing.editor.connectedService")}
+                      help={integrations.some(integration => integration.provider === source.kind && integration.binding_reference)
+                        ? t("routing.editor.connectedServiceHelp")
+                        : t(source.kind === "NOTION" ? "routing.editor.connectWorkspaceFirst" : "routing.editor.connectServiceFirst")}
+                    >
                       <select
                         required
                         value={source.secretReference ?? ""}
@@ -1378,16 +1378,14 @@ function RoutingDraftEditor({
                         {source.secretReference && !integrations.some(integration => integration.binding_reference === source.secretReference) ? <option value={source.secretReference}>{t("routing.editor.previouslyConfiguredCredential")}</option> : null}
                         {integrations.filter(integration => integration.provider === source.kind && integration.binding_reference).map(integration => <option key={integration.id} value={integration.binding_reference!}>{integration.display_name}</option>)}
                       </select>
-                      <small>{integrations.some(integration=>integration.provider===source.kind&&integration.binding_reference)?t("routing.editor.connectedServiceHelp"):t(source.kind==="NOTION"?"routing.editor.connectWorkspaceFirst":"routing.editor.connectServiceFirst")}</small>
-                    </label>
+                    </EditorField>
                   ) : null}
                   {source.kind !== "MANUAL" ? (
-                    <label>
-                      {source.kind === "NOTION"
+                    <EditorField label={source.kind === "NOTION"
                         ? t("routing.editor.notionUrl")
                         : source.kind === "ZOHO"
                           ? t("routing.editor.zohoUrl")
-                          : t("routing.editor.httpsEndpoint")}
+                          : t("routing.editor.httpsEndpoint")}>
                       <input
                         required
                         type="url"
@@ -1408,12 +1406,11 @@ function RoutingDraftEditor({
                           })
                         }
                       />
-                    </label>
+                    </EditorField>
                   ) : null}
                   {source.syncMode === "SCHEDULED" ||
                   source.syncMode === "HYBRID" ? (
-                    <label>
-                      {t("routing.editor.refreshMinutes")}
+                    <EditorField label={t("routing.editor.refreshMinutes")}>
                       <input
                         required
                         type="number"
@@ -1427,13 +1424,13 @@ function RoutingDraftEditor({
                           })
                         }
                       />
-                    </label>
+                    </EditorField>
                   ) : null}
                 </div>
                 <details className="routing-raw">
                   <summary>{t("routing.editor.advancedSource")}</summary>
                   <div className="routing-editor-grid">
-                    <label>{t("routing.editor.sourceId")}<input required pattern={"[a-z][a-z0-9_.\\-]{0,127}"} dir="ltr" value={source.id} onChange={event=>replaceSource(index,{...source,id:event.target.value})}/></label>
+                    <EditorField label={t("routing.editor.sourceId")}><input required pattern={"[a-z][a-z0-9_.\\-]{0,127}"} dir="ltr" value={source.id} onChange={event=>replaceSource(index,{...source,id:event.target.value})}/></EditorField>
                   </div>
                 </details>
                 <FieldMappings
@@ -1505,8 +1502,7 @@ function RoutingDraftEditor({
               key={`${client.id}-${clientIndex}`}
             >
               <div className="routing-editor-grid">
-                <label>
-                  {t("routing.editor.clientName")}
+                <EditorField label={t("routing.editor.clientName")}>
                   <input
                     required
                     maxLength={160}
@@ -1518,7 +1514,7 @@ function RoutingDraftEditor({
                       })
                     }
                   />
-                </label>
+                </EditorField>
                 <label>
                   {t("routing.editor.ownershipSource")}
                   <select
@@ -1537,20 +1533,17 @@ function RoutingDraftEditor({
                     ))}
                   </select>
                 </label>
-                <label>
-                  {t("routing.editor.supportTeam")}
-                  <GroupSelect
-                    catalog={catalog}
-                    value={client.zammadGroupId}
-                    onChange={(zammadGroupId) =>
-                      replaceClient(clientIndex, {
-                        ...client,
-                        zammadGroupId,
-                        ownerId: catalog.owners.some(owner => owner.id === client.ownerId && owner.groupIds.includes(zammadGroupId)) ? client.ownerId : undefined,
-                      })
-                    }
-                  />
-                </label>
+                <GroupSelect label={t("routing.editor.supportTeam")}
+                  catalog={catalog}
+                  value={client.zammadGroupId}
+                  onChange={(zammadGroupId) =>
+                    replaceClient(clientIndex, {
+                      ...client,
+                      zammadGroupId,
+                      ownerId: catalog.owners.some(owner => owner.id === client.ownerId && owner.groupIds.includes(zammadGroupId)) ? client.ownerId : undefined,
+                    })
+                  }
+                />
                 <label>
                   {t("routing.editor.supportOwner")}
                   <OwnerSelect
@@ -1565,21 +1558,18 @@ function RoutingDraftEditor({
                     }
                   />
                 </label>
-                <label>
-                  {t("routing.editor.escalationGroup")}
-                  <GroupSelect
-                    catalog={catalog}
-                    optional
-                    value={client.escalationGroupId ?? ""}
-                    onChange={(escalationGroupId) =>
-                      replaceClient(clientIndex, {
-                        ...client,
-                        escalationGroupId: escalationGroupId || undefined,
-                        escalationOwnerId: catalog.owners.some(owner => owner.id === client.escalationOwnerId && owner.groupIds.includes(escalationGroupId)) ? client.escalationOwnerId : undefined,
-                      })
-                    }
-                  />
-                </label>
+                <GroupSelect label={t("routing.editor.escalationGroup")}
+                  catalog={catalog}
+                  optional
+                  value={client.escalationGroupId ?? ""}
+                  onChange={(escalationGroupId) =>
+                    replaceClient(clientIndex, {
+                      ...client,
+                      escalationGroupId: escalationGroupId || undefined,
+                      escalationOwnerId: catalog.owners.some(owner => owner.id === client.escalationOwnerId && owner.groupIds.includes(escalationGroupId)) ? client.escalationOwnerId : undefined,
+                    })
+                  }
+                />
                 <label>
                   {t("routing.editor.escalationOwner")}
                   <OwnerSelect
@@ -1597,8 +1587,7 @@ function RoutingDraftEditor({
               </div>
               <details className="routing-raw">
                 <summary>{t("routing.editor.advancedClient")}</summary>
-                <label>
-                  {t("routing.editor.clientId")}
+                <EditorField label={t("routing.editor.clientId")}>
                   <input
                     required
                     pattern={"[a-z][a-z0-9_.\\-]{0,127}"}
@@ -1611,7 +1600,7 @@ function RoutingDraftEditor({
                       })
                     }
                   />
-                </label>
+                </EditorField>
               </details>
               <fieldset className="routing-matchers">
                 <legend>{t("routing.editor.matchValues")}</legend>
@@ -1658,8 +1647,7 @@ function RoutingDraftEditor({
                         <option value="WHATSAPP_GROUP">{t("routing.editor.whatsappGroup")}</option>
                       </select>
                     </label>
-                    <label>
-                      {t("routing.editor.value")}
+                    <EditorField label={t("routing.editor.value")}>
                       <input
                         required
                         dir="ltr"
@@ -1675,7 +1663,7 @@ function RoutingDraftEditor({
                           })
                         }
                       />
-                    </label>
+                    </EditorField>
                     <label>
                       {t("routing.editor.source")}
                       <select
@@ -1699,8 +1687,7 @@ function RoutingDraftEditor({
                       </select>
                     </label>
                     {matcher.kind === "CLIENT_IDENTIFIER" ? (
-                      <label>
-                        {t("routing.editor.namespace")}
+                      <EditorField label={t("routing.editor.namespace")}>
                         <input
                           required
                           dir="ltr"
@@ -1720,11 +1707,10 @@ function RoutingDraftEditor({
                             })
                           }
                         />
-                      </label>
+                      </EditorField>
                     ) : null}
                     {matcher.kind === "WHATSAPP_GROUP" ? (
-                      <label>
-                        {t("routing.editor.connection")}
+                      <EditorField label={t("routing.editor.connection")}>
                         <select
                           required
                           value={matcher.connectionId ?? ""}
@@ -1753,7 +1739,7 @@ function RoutingDraftEditor({
                             </option>
                           ))}
                         </select>
-                      </label>
+                      </EditorField>
                     ) : null}
                     <button
                       type="button"
@@ -1906,7 +1892,7 @@ function RoutingDraftEditor({
           </span>
         </div>
       </ModalDialog> : null}
-    </form>
+    </EditorForm>
   );
 }
 
@@ -1919,13 +1905,13 @@ function FieldMappings({
 }) {
   const { t } = useI18n();
   const entries = Object.entries(value);
+  const [duplicate, setDuplicate] = useState<string | null>(null);
   return (
     <fieldset className="routing-field-mapping">
       <legend>{t("routing.fields.title")}</legend>
       {entries.map(([key, mapped], index) => (
         <div key={`${key}-${index}`}>
-          <label>
-            {t("routing.fields.wasalx")}
+          <EditorField label={t("routing.fields.wasalx")} immediateError={duplicate === key ? t("routing.fields.unique") : null}>
             <input
               required
               pattern={"[a-z][a-z0-9_.\\-]{0,127}"}
@@ -1934,13 +1920,10 @@ function FieldMappings({
               onChange={(event) => {
                 const nextKey = event.currentTarget.value;
                 if (nextKey !== key && Object.hasOwn(value, nextKey)) {
-                  event.currentTarget.setCustomValidity(
-                    t("routing.fields.unique"),
-                  );
-                  event.currentTarget.reportValidity();
+                  setDuplicate(key);
                   return;
                 }
-                event.currentTarget.setCustomValidity("");
+                setDuplicate(null);
                 setValue(
                   Object.fromEntries(
                     entries.map(([entryKey, entryValue], entryIndex) => [
@@ -1951,9 +1934,8 @@ function FieldMappings({
                 );
               }}
             />
-          </label>
-          <label>
-            {t("routing.fields.connector")}
+          </EditorField>
+          <EditorField label={t("routing.fields.connector")}>
             <input
               required
               maxLength={160}
@@ -1962,7 +1944,7 @@ function FieldMappings({
                 setValue({ ...value, [key]: event.target.value })
               }
             />
-          </label>
+          </EditorField>
           <button
             type="button"
             className="button secondary small"
@@ -1996,14 +1978,14 @@ function FieldMappings({
   );
 }
 
-function GroupSelect({catalog,value,onChange,optional=false}:{catalog:RoutingCatalog;value:string;onChange:(value:string)=>void;optional?:boolean}){
+function GroupSelect({label,catalog,value,onChange,optional=false}:{label:string;catalog:RoutingCatalog;value:string;onChange:(value:string)=>void;optional?:boolean}){
   const {t}=useI18n();const groups=catalog.groups.filter(group=>group.active&&group.serviceIdentityCanCreate);const known=groups.some(group=>group.id===value);
-  return <select required={!optional} value={value} onChange={event=>onChange(event.target.value)}>
+  return <EditorField label={label}><select required={!optional} value={value} onChange={event=>onChange(event.target.value)}>
     {optional?<option value="">{t("routing.editor.noEscalationTeam")}</option>:null}
     {!known&&value?<option value={value}>{t("routing.editor.unavailableTeam")}</option>:null}
     {!groups.length&&!value?<option value="">{t("routing.editor.noAvailableTeams")}</option>:null}
     {groups.map(group=><option key={group.id} value={group.id}>{group.name}</option>)}
-  </select>;
+  </select></EditorField>;
 }
 
 function OwnerSelect({catalog,groupId,value,onChange}:{catalog:RoutingCatalog;groupId:string;value:string;onChange:(value:string)=>void}){

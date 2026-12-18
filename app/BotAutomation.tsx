@@ -1,5 +1,6 @@
 "use client";
 
+import { EditorField, EditorForm } from "./EditorForm";
 import { MetaThreadControl } from "./MetaRouting";
 
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
@@ -2704,11 +2705,6 @@ function ActionForm({
       const uniqueKeys=(rows:FieldRow[])=>{const keys=rows.filter(row=>row.key.trim()).map(row=>row.key.trim());return new Set(keys).size===keys.length};
       if(!uniqueKeys(headerRows)||!uniqueKeys(mappingRows))throw new Error();
       setError(null);
-      if(!row.id&&`${pluginKey}.${actionKey}`.length>128){setError(t("plugins.form.keyTooLong"));return;}
-      if (auth === "BEARER" && !integrationReference && !existingSecretReference && !credential) {
-        setError(t("plugins.form.credentialRequired"));
-        return;
-      }
       void save({
         actionKey: row.id ? originalKey : `${pluginKey}.${actionKey}`,
         name,
@@ -2723,14 +2719,14 @@ function ActionForm({
         maxResponseBytes,
         state,
         expectedRevision: row.revision == null ? null : Number(row.revision),
-      }, credential);
+      }, auth === "BEARER" && !integrationReference ? credential : "");
     } catch {
       setError(t("bot.actionForm.jsonError"));
     }
   };
   return (
     <ModalDialog className="modal-backdrop" close={requestClose} aria-labelledby="plugin-action-dialog-title">
-    <form className="modal plugin-action-form bot-action-form" data-unsaved={dirty || undefined} onSubmit={submit}>
+    <EditorForm className="modal plugin-action-form bot-action-form" data-unsaved={dirty || undefined} onSubmit={submit}>
       <div className="modal-head">
         <div>
           <h2 id="plugin-action-dialog-title">{t(row.id ? "bot.actionForm.configure" : "bot.actionForm.new")}</h2>
@@ -2771,33 +2767,35 @@ function ActionForm({
         </p>
       ) : null}
       <div className="bot-form-grid">
-        <label htmlFor="bot-plugin-key">
-          {t("plugins.form.pluginKey")}
+        <EditorField label={t("plugins.form.pluginKey")} help={t("plugins.form.pluginKeyHelp")} formatError={t("automation.fields.key")}>
           <input
             id="bot-plugin-key"
             data-modal-initial-focus
             required
+            dir="ltr"
             pattern={"[a-z][a-z0-9_\\-]{0,63}"}
             value={pluginKey}
             readOnly={Boolean(row.id)}
             onChange={(event) => setPluginKey(event.target.value)}
           />
-          <small>{t("plugins.form.pluginKeyHelp")}</small>
-        </label>
-        <label htmlFor="bot-action-key">
-          {t("plugins.form.actionKey")}
+        </EditorField>
+        <EditorField
+          label={t("plugins.form.actionKey")}
+          help={t("plugins.form.actionKeyHelp", { key: `${pluginKey || "plugin"}.${actionKey || "action"}` })}
+          formatError={t("automation.fields.actionKey")}
+          problem={!row.id && `${pluginKey}.${actionKey}`.length > 128 ? t("plugins.form.keyTooLong") : null}
+        >
           <input
             id="bot-action-key"
             required
+            dir="ltr"
             pattern={"[a-z][a-z0-9_.\\-]{0,63}"}
             value={actionKey}
             readOnly={Boolean(row.id)}
             onChange={(event) => setActionKey(event.target.value)}
           />
-          <small>{t("plugins.form.actionKeyHelp", { key: `${pluginKey || "plugin"}.${actionKey || "action"}` })}</small>
-        </label>
-        <label htmlFor="bot-action-name">
-          {t("bot.actionForm.name")}
+        </EditorField>
+        <EditorField label={t("bot.actionForm.name")} problem={boundedTextProblem(name, 160) === "control" ? t("common.forms.controlCharacters") : null}>
           <input
             id="bot-action-name"
             required
@@ -2805,7 +2803,7 @@ function ActionForm({
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
-        </label>
+        </EditorField>
         <label htmlFor="bot-action-kind">
           {t("bot.actionForm.connector")}
           <select
@@ -2837,18 +2835,18 @@ function ActionForm({
             <option>POST</option>
           </select>
         </label>
-        <label className="bot-form-wide" htmlFor="bot-action-endpoint">
-          {t("bot.actionForm.endpoint")}
+        <EditorField label={t("bot.actionForm.endpoint")} className="bot-form-wide">
           <input
             id="bot-action-endpoint"
             required
             type="url"
+            dir="ltr"
             pattern="https://.*"
             value={endpoint}
             readOnly={kind === "NOTION_CREATE_PAGE"}
             onChange={(event) => setEndpoint(event.target.value)}
           />
-        </label>
+        </EditorField>
         <label htmlFor="bot-action-auth">
           {t("bot.actionForm.auth")}
           <select
@@ -2870,8 +2868,14 @@ function ActionForm({
           <small>{connectedIntegrations.length ? t("plugins.form.connectedAccountHelp") : t("plugins.form.connectAccountHelp")}</small>
           <a className="text-link" href="/app?view=connections" target="_blank" rel="noopener noreferrer">{t("plugins.form.manageConnections")}<span className="sr-only"> {t("plugins.form.opensInNewTab")}</span></a>
         </label> : null}
-        {auth === "BEARER" && !integrationReference ? <label htmlFor="bot-action-credential">
-          {t("plugins.form.credential")}
+        {auth === "BEARER" && !integrationReference ? <EditorField
+          label={t("plugins.form.credential")}
+          help={t(existingSecretReference ? "plugins.form.credentialRotateHelp" : "plugins.form.credentialHelp")}
+          problem={!credential && !existingSecretReference
+            ? t("plugins.form.credentialRequired")
+            : credential && (credential.length < 16 || boundedTextProblem(credential, 4096))
+              ? t("automation.fields.credential") : null}
+        >
           <input
             id="bot-action-credential"
             type="password"
@@ -2883,8 +2887,7 @@ function ActionForm({
             value={credential}
             onChange={(event) => setCredential(event.target.value)}
           />
-          <small>{t(existingSecretReference ? "plugins.form.credentialRotateHelp" : "plugins.form.credentialHelp")}</small>
-        </label> : null}
+        </EditorField> : null}
         <label htmlFor="bot-action-state">
           {t("bot.actionForm.availability")}
           <select
@@ -2896,14 +2899,12 @@ function ActionForm({
             <option value="ACTIVE">{t("automation.status.active")}</option>
           </select>
         </label>
-        <label htmlFor="bot-action-timeout">
-          {t("bot.actionForm.timeout")}
+        <EditorField label={t("bot.actionForm.timeout")}>
           <input id="bot-action-timeout" required type="number" min={1000} max={10000} step={1000} value={timeoutMs} onChange={(event) => setTimeoutMs(Number(event.target.value))} />
-        </label>
-        <label htmlFor="bot-action-response-limit">
-          {t("bot.actionForm.responseLimit")}
+        </EditorField>
+        <EditorField label={t("bot.actionForm.responseLimit")}>
           <input id="bot-action-response-limit" required type="number" min={1024} max={1048576} step={1024} value={maxResponseBytes} onChange={(event) => setMaxResponseBytes(Number(event.target.value))} />
-        </label>
+        </EditorField>
         <fieldset className="bot-form-wide">
           <legend>
           {t("bot.actionForm.headers")}
@@ -2953,7 +2954,7 @@ function ActionForm({
         </button>
       </div>
       </>}
-    </form>
+    </EditorForm>
     </ModalDialog>
   );
 }
@@ -3074,7 +3075,7 @@ function FlowEditor({
     });
   }, [setPresentation]);
   return (
-    <form
+    <EditorForm
       className="panel bot-flow-editor"
       onSubmit={(event) => {
         event.preventDefault();
@@ -3095,8 +3096,7 @@ function FlowEditor({
         <fieldset className="bot-flow-settings">
           <legend>{t("bot.editor.settings")}</legend>
           <div className="bot-form-grid">
-            <label htmlFor="bot-flow-name">
-              {t("bot.editor.name")}
+            <EditorField label={t("bot.editor.name")}>
               <input
                 id="bot-flow-name"
                 name="flow_name"
@@ -3108,9 +3108,8 @@ function FlowEditor({
                   setValue({ ...value, name: event.target.value })
                 }
               />
-            </label>
-            <label htmlFor="bot-flow-start">
-              {t("bot.editor.firstStep")}
+            </EditorField>
+            <EditorField label={t("bot.editor.firstStep")}>
               <select
                 id="bot-flow-start"
                 name="flow_start"
@@ -3126,9 +3125,8 @@ function FlowEditor({
                   </option>
                 ))}
               </select>
-            </label>
-            <label htmlFor="bot-flow-max-steps">
-              {t("bot.editor.maxSteps")}
+            </EditorField>
+            <EditorField label={t("bot.editor.maxSteps")} help={t("bot.editor.maxStepsHelp")}>
               <input
                 id="bot-flow-max-steps"
                 name="max_steps"
@@ -3142,10 +3140,7 @@ function FlowEditor({
                   setValue({ ...value, maxSteps: Number(event.target.value) })
                 }
               />
-              <small>
-                {t("bot.editor.maxStepsHelp")}
-              </small>
-            </label>
+            </EditorField>
             <label htmlFor="bot-flow-direction">
               {t("bot.editor.direction")}
               <select
@@ -3191,11 +3186,9 @@ function FlowEditor({
                 </select>
                 <small id="bot-keep-open-return-help">{t(value.keepOpenPolicy.humanReplyPauseMinutes === null ? "bot.keepOpen.returnOffHelp" : "bot.keepOpen.returnHelp")}</small>
               </label>
-              {value.keepOpenPolicy.humanReplyPauseMinutes !== null ? <label htmlFor="bot-keep-open-minutes">
-                {t("bot.keepOpen.minutes")}
-                <input id="bot-keep-open-minutes" name="human_reply_pause_minutes" type="number" inputMode="numeric" min={1} max={MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES} step={1} required aria-describedby="bot-keep-open-minutes-help" value={value.keepOpenPolicy.humanReplyPauseMinutes || ""} onChange={event => setValue({ ...value, keepOpenPolicy: { ...value.keepOpenPolicy!, humanReplyPauseMinutes: Number(event.target.value) } })}/>
-                <small id="bot-keep-open-minutes-help">{t("bot.keepOpen.minutesHelp", { min: formatNumber(1, locale), max: formatNumber(MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES, locale), default: formatNumber(defaultBotKeepOpenPolicy().humanReplyPauseMinutes!, locale) })}</small>
-              </label> : null}
+              {value.keepOpenPolicy.humanReplyPauseMinutes !== null ? <EditorField label={t("bot.keepOpen.minutes")} help={t("bot.keepOpen.minutesHelp", { min: formatNumber(1, locale), max: formatNumber(MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES, locale), default: formatNumber(defaultBotKeepOpenPolicy().humanReplyPauseMinutes!, locale) })}>
+                <input id="bot-keep-open-minutes" name="human_reply_pause_minutes" type="number" inputMode="numeric" min={1} max={MAX_BOT_HUMAN_REPLY_PAUSE_MINUTES} step={1} required value={value.keepOpenPolicy.humanReplyPauseMinutes || ""} onChange={event => setValue({ ...value, keepOpenPolicy: { ...value.keepOpenPolicy!, humanReplyPauseMinutes: Number(event.target.value) } })}/>
+              </EditorField> : null}
               <label htmlFor="bot-keep-open-menu">
                 {t("bot.keepOpen.mainMenu")}
                 <select id="bot-keep-open-menu" name="customer_main_menu" aria-describedby="bot-keep-open-menu-help" value={String(value.keepOpenPolicy.mainMenu)} onChange={event => setValue({ ...value, keepOpenPolicy: { ...value.keepOpenPolicy!, mainMenu: event.target.value === "true" } })}>
@@ -3351,7 +3344,7 @@ function FlowEditor({
           </div>
         </ModalDialog>
       ) : null}
-    </form>
+    </EditorForm>
   );
 }
 
@@ -3397,11 +3390,14 @@ function BotFlowEntrySettings({ value, setValue, saving, entryError }: {
           </select>
           <small id="bot-welcome-help">{t(choiceStart ? "bot.welcome.help" : "bot.welcome.choiceRequired")}</small>
         </label>
-        {resend != null ? <label htmlFor="bot-welcome-minutes">{t("bot.welcome.minutes")}
+        {resend != null ? <EditorField
+          label={t("bot.welcome.minutes")}
+          problem={!choiceStart ? t("bot.welcome.choiceRequired") : null}
+          help={t("bot.welcome.minutesError", { min: formatNumber(1, locale), max: formatNumber(1440, locale) })}
+        >
           <input id="bot-welcome-minutes" name="welcome_resend_minutes" type="number" inputMode="numeric" min={1} max={1440} step={1} required value={resend || ""}
-            aria-invalid={invalidMinutes || !choiceStart} aria-describedby="bot-welcome-minutes-help" onChange={event => setValue({ ...value, welcomeResendMinutes: Number(event.target.value) })} />
-          <small id="bot-welcome-minutes-help">{t("bot.welcome.minutesError", { min: formatNumber(1, locale), max: formatNumber(1440, locale) })}</small>
-        </label> : null}
+            aria-invalid={invalidMinutes || !choiceStart} onChange={event => setValue({ ...value, welcomeResendMinutes: Number(event.target.value) })} />
+        </EditorField> : null}
         <label className="bot-form-wide" htmlFor="bot-main-menu-node">{t("bot.mainMenu.destination")}
           <select id="bot-main-menu-node" name="main_menu_node" value={value.mainMenuNodeId ?? ""} aria-describedby="bot-main-menu-node-help" onChange={event => setValue({ ...value, mainMenuNodeId: event.target.value || null })}>
             <option value="">{t("bot.mainMenu.start")}</option>
@@ -3418,14 +3414,15 @@ function BotFlowEntrySettings({ value, setValue, saving, entryError }: {
       {entries.map((entry, index) => <fieldset key={entry.id} className="bot-choice-editor" aria-describedby="bot-entry-help">
         <legend>{t("bot.entry.row", { number: formatNumber(index + 1, locale) })}</legend>
         <div className="bot-form-grid">
-          <label className="bot-form-wide" htmlFor={`bot-entry-${entry.id}-aliases`}>{t("bot.entry.aliases")}
-            <textarea id={`bot-entry-${entry.id}-aliases`} name={`${entry.id}_aliases`} dir="auto" required rows={2} value={entry.aliases.join("\n")} aria-invalid={entryError} aria-describedby={entryError ? "bot-entry-help bot-flow-error" : "bot-entry-help"} onChange={event => updateEntry(entry.id, { aliases: event.target.value.split("\n") })} />
-          </label>
-          <label htmlFor={`bot-entry-${entry.id}-target`}>{t("bot.entry.target")}
+          <EditorField label={t("bot.entry.aliases")} className="bot-form-wide"
+            problem={entryError ? t("bot.entry.invalid", { min: formatNumber(1, locale), max: formatNumber(10, locale), length: formatNumber(80, locale) }) : null}>
+            <textarea id={`bot-entry-${entry.id}-aliases`} name={`${entry.id}_aliases`} dir="auto" required rows={2} value={entry.aliases.join("\n")} aria-invalid={entryError} aria-describedby="bot-entry-help" onChange={event => updateEntry(entry.id, { aliases: event.target.value.split("\n") })} />
+          </EditorField>
+          <EditorField label={t("bot.entry.target")}>
             <select id={`bot-entry-${entry.id}-target`} name={`${entry.id}_target`} required value={entry.target} onChange={event => updateEntry(entry.id, { target: event.target.value })}>
               {value.nodes.map(node => <option key={node.id} value={node.id}>{workflowStepLabel(node.id, value, "start", locale, t)}</option>)}
             </select>
-          </label>
+          </EditorField>
           <label htmlFor={`bot-entry-${entry.id}-enabled`}>{t("bot.entry.status")}
             <select id={`bot-entry-${entry.id}-enabled`} name={`${entry.id}_enabled`} value={String(entry.enabled)} onChange={event => updateEntry(entry.id, { enabled: event.target.value === "true" })}>
               <option value="false">{t("bot.entry.disabled")}</option><option value="true">{t("bot.entry.enabled")}</option>
@@ -3549,8 +3546,7 @@ function BotNodeEditor({
       <div className="bot-node-fields">
         {node.type === "send_text" ? (
           <>
-            <label htmlFor={`${id}-text`}>
-              {t("bot.node.message")}
+            <EditorField label={t("bot.node.message")}>
               <textarea
                 id={`${id}-text`}
                 required
@@ -3561,7 +3557,7 @@ function BotNodeEditor({
                   replace({ ...node, text: event.target.value })
                 }
               />
-            </label>
+            </EditorField>
             <NextNodeSelect
               id={`${id}-next`}
               value={node.next}
@@ -3572,13 +3568,12 @@ function BotNodeEditor({
         ) : null}
         {node.type==="send_media"?(
           <>
-            <label htmlFor={`${id}-asset`}>
-              {t("bot.media.file")}
+            <EditorField label={t("bot.media.file")}>
               <select id={`${id}-asset`} required value={node.assetId} onChange={(event)=>replace({...node,assetId:event.target.value})}>
                 <option value="">{t("bot.media.choose")}</option>
                 {mediaAssets.map(asset=><option key={asset.id} value={asset.id}>{asset.filename}</option>)}
               </select>
-            </label>
+            </EditorField>
             <label htmlFor={`${id}-upload`}>
               {t("bot.media.upload")}
               <input id={`${id}-upload`} type="file" disabled={uploading} accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,application/zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.presentationml.presentation,audio/ogg,audio/mpeg,audio/mp4,audio/webm,video/mp4" aria-describedby={`${id}-upload-help`} onChange={async(event)=>{const file=event.target.files?.[0];if(!file)return;setUploading(true);setUploadError("");try{const asset=await uploadMediaAsset(file,node.assetId||undefined);if(asset)replace({...node,assetId:asset.id})}catch(problem){setUploadError(operatorFailureMessage(problem, t("bot.media.uploadFailed")))}finally{setUploading(false);event.target.value=""}}}/>
@@ -3595,8 +3590,7 @@ function BotNodeEditor({
         ):null}
         {node.type === "choice" ? (
           <>
-            <label className="bot-form-wide" htmlFor={`${id}-prompt`}>
-              {t("bot.node.question")}
+            <EditorField label={t("bot.node.question")} className="bot-form-wide">
               <textarea
                 id={`${id}-prompt`}
                 required
@@ -3607,7 +3601,7 @@ function BotNodeEditor({
                   replace({ ...node, prompt: event.target.value })
                 }
               />
-            </label>
+            </EditorField>
             <label htmlFor={`${id}-button-label`}>
               {t("bot.node.listButtonLabel")}
               <input
@@ -3624,8 +3618,7 @@ function BotNodeEditor({
               <legend>{t("bot.node.options")}</legend>
               {node.options.map((option, index) => (
                 <div className="bot-choice-row" key={index}>
-                  <label htmlFor={`${id}-choice-${index}-id`}>
-                    {t("bot.node.optionId")}
+                  <EditorField label={t("bot.node.optionId")} formatError={t("automation.fields.key")}>
                     <input
                       id={`${id}-choice-${index}-id`}
                       required
@@ -3643,9 +3636,8 @@ function BotNodeEditor({
                         })
                       }
                     />
-                  </label>
-                  <label htmlFor={`${id}-choice-${index}-label`}>
-                    {t("bot.node.optionLabel")}
+                  </EditorField>
+                  <EditorField label={t("bot.node.optionLabel")}>
                     <input
                       id={`${id}-choice-${index}-label`}
                       required
@@ -3663,7 +3655,7 @@ function BotNodeEditor({
                         })
                       }
                     />
-                  </label>
+                  </EditorField>
                   <NextNodeSelect
                     id={`${id}-choice-${index}-next`}
                     value={option.next}
@@ -3719,8 +3711,7 @@ function BotNodeEditor({
         ) : null}
         {node.type === "request_location" ? (
           <>
-            <label htmlFor={`${id}-prompt`}>
-              {t("bot.node.requestMessage")}
+            <EditorField label={t("bot.node.requestMessage")}>
               <textarea
                 id={`${id}-prompt`}
                 required
@@ -3731,7 +3722,7 @@ function BotNodeEditor({
                   replace({ ...node, prompt: event.target.value })
                 }
               />
-            </label>
+            </EditorField>
             <NextNodeSelect
               id={`${id}-next`}
               value={node.next}
@@ -3742,8 +3733,7 @@ function BotNodeEditor({
         ) : null}
         {node.type === "send_location" ? (
           <>
-            <label htmlFor={`${id}-latitude`}>
-              {t("bot.node.latitude")}
+            <EditorField label={t("bot.node.latitude")}>
               <input
                 id={`${id}-latitude`}
                 required
@@ -3757,9 +3747,8 @@ function BotNodeEditor({
                   replace({ ...node, latitude: Number(event.target.value) })
                 }
               />
-            </label>
-            <label htmlFor={`${id}-longitude`}>
-              {t("bot.node.longitude")}
+            </EditorField>
+            <EditorField label={t("bot.node.longitude")}>
               <input
                 id={`${id}-longitude`}
                 required
@@ -3773,7 +3762,7 @@ function BotNodeEditor({
                   replace({ ...node, longitude: Number(event.target.value) })
                 }
               />
-            </label>
+            </EditorField>
             <label htmlFor={`${id}-name`}>
               {t("bot.node.locationName")}
               <input
@@ -3808,27 +3797,22 @@ function BotNodeEditor({
         ) : null}
         {node.type === "send_template" ? (
           <>
-            <label htmlFor={`${id}-template-name`}>
-              {t("bot.node.templateName")}
+            <EditorField label={t("bot.node.templateName")} formatError={t("automation.fields.templateName")}>
               <input id={`${id}-template-name`} required pattern="[a-z0-9_]{1,512}" maxLength={512} dir="ltr" value={node.templateName} onChange={(event) => replace({ ...node, templateName: event.target.value })} />
-            </label>
-            <label htmlFor={`${id}-template-language`}>
-              {t("bot.node.templateLanguage")}
+            </EditorField>
+            <EditorField label={t("bot.node.templateLanguage")} formatError={t("automation.fields.templateLanguage")}>
               <input id={`${id}-template-language`} required pattern="[a-z]{2,3}(_[A-Z]{2})?" maxLength={16} dir="ltr" value={node.languageCode} onChange={(event) => replace({ ...node, languageCode: event.target.value })} />
-            </label>
-            <label className="bot-form-wide" htmlFor={`${id}-template-transcript`}>
-              {t("bot.node.templateTranscript")}
+            </EditorField>
+            <EditorField label={t("bot.node.templateTranscript")} className="bot-form-wide" help={t("bot.node.templateTranscriptHelp")}>
               <textarea id={`${id}-template-transcript`} required maxLength={4096} dir="auto" value={node.transcriptText} onChange={(event) => replace({ ...node, transcriptText: event.target.value })} />
-              <small>{t("bot.node.templateTranscriptHelp")}</small>
-            </label>
+            </EditorField>
             <fieldset className="bot-action-inputs">
               <legend>{t("bot.node.templateParameters")}</legend>
               {node.bodyParameters.map((parameter, index) => (
                 <div key={index}>
-                  <label htmlFor={`${id}-template-parameter-${index}`}>
-                    {t("bot.node.templateParameter", { number: formatNumber(index + 1, locale) })}
+                  <EditorField label={t("bot.node.templateParameter", { number: formatNumber(index + 1, locale) })}>
                     <input id={`${id}-template-parameter-${index}`} required maxLength={1024} dir="auto" value={parameter} onChange={(event) => replace({ ...node, bodyParameters: node.bodyParameters.map((value, itemIndex) => itemIndex === index ? event.target.value : value) })} />
-                  </label>
+                  </EditorField>
                   <button type="button" className="button secondary small" onClick={() => replace({ ...node, bodyParameters: node.bodyParameters.filter((_, itemIndex) => itemIndex !== index) })}>{t("bot.node.removeValue")}</button>
                 </div>
               ))}
@@ -3840,35 +3824,29 @@ function BotNodeEditor({
         ) : null}
         {node.type === "whatsapp_flow" ? (
           <>
-            <label htmlFor={`${id}-flow-id`}>
-              {t("bot.node.flowId")}
+            <EditorField label={t("bot.node.flowId")} formatError={t("automation.fields.flowId")}>
               <input id={`${id}-flow-id`} required pattern="[1-9][0-9]{0,31}" maxLength={32} inputMode="numeric" dir="ltr" value={node.flowId} onChange={(event) => replace({ ...node, flowId: event.target.value })} />
-            </label>
-            <label htmlFor={`${id}-flow-screen`}>
-              {t("bot.node.flowScreen")}
+            </EditorField>
+            <EditorField label={t("bot.node.flowScreen")} formatError={t("automation.fields.flowScreen")}>
               <input id={`${id}-flow-screen`} pattern="[A-Za-z][A-Za-z0-9_]{0,63}" maxLength={64} dir="ltr" value={node.screen ?? ""} onChange={(event) => replace({ ...node, screen: event.target.value || undefined })} />
-            </label>
-            <label className="bot-form-wide" htmlFor={`${id}-flow-prompt`}>
-              {t("bot.node.flowPrompt")}
+            </EditorField>
+            <EditorField label={t("bot.node.flowPrompt")} className="bot-form-wide">
               <textarea id={`${id}-flow-prompt`} required maxLength={1024} dir="auto" value={node.prompt} onChange={(event) => replace({ ...node, prompt: event.target.value })} />
-            </label>
-            <label htmlFor={`${id}-flow-button`}>
-              {t("bot.node.flowButton")}
+            </EditorField>
+            <EditorField label={t("bot.node.flowButton")}>
               <input id={`${id}-flow-button`} required maxLength={30} dir="auto" value={node.buttonLabel} onChange={(event) => replace({ ...node, buttonLabel: event.target.value })} />
-            </label>
+            </EditorField>
             <NextNodeSelect id={`${id}-next`} value={node.next} nodes={nodes} onChange={(next) => replace({ ...node, next })} />
             <fieldset className="bot-action-inputs">
               <legend>{t("bot.node.flowData")}</legend>
               {Object.entries(node.data).map(([key, inputValue], index) => (
                 <div key={index}>
-                  <label htmlFor={`${id}-flow-data-${index}-key`}>
-                    {t("bot.node.field")}
+                  <EditorField label={t("bot.node.field")}>
                     <input id={`${id}-flow-data-${index}-key`} required pattern="[a-z][a-z0-9_.\-]{0,127}" dir="ltr" value={key} onChange={(event) => replace({ ...node, data: renameActionInput(node.data, key, event.target.value) })} />
-                  </label>
-                  <label htmlFor={`${id}-flow-data-${index}-value`}>
-                    {t("bot.node.template")}
+                  </EditorField>
+                  <EditorField label={t("bot.node.template")}>
                     <input id={`${id}-flow-data-${index}-value`} required maxLength={2000} dir="auto" value={inputValue} onChange={(event) => replace({ ...node, data: { ...node.data, [key]: event.target.value } })} />
-                  </label>
+                  </EditorField>
                   <button type="button" className="button secondary small" onClick={() => replace({ ...node, data: Object.fromEntries(Object.entries(node.data).filter(([inputKey]) => inputKey !== key)) })}>{t("bot.node.removeValue")}</button>
                 </div>
               ))}
@@ -3879,8 +3857,7 @@ function BotNodeEditor({
         ) : null}
         {node.type === "action" ? (
           <>
-            <label htmlFor={`${id}-action`}>
-              {t("bot.node.action")}
+            <EditorField label={t("bot.node.action")}>
               <select
                 id={`${id}-action`}
                 required
@@ -3908,7 +3885,7 @@ function BotNodeEditor({
                   ))}
                   </optgroup>)}
               </select>
-            </label>
+            </EditorField>
             <NextNodeSelect
               id={`${id}-success`}
               label={t("bot.node.onSuccess")}
@@ -3927,8 +3904,7 @@ function BotNodeEditor({
               <legend>{t("bot.node.requestValues")}</legend>
               {Object.entries(node.input).map(([key, inputValue], index) => (
                 <div key={index}>
-                  <label htmlFor={`${id}-input-${index}-key`}>
-                    {t("bot.node.field")}
+                  <EditorField label={t("bot.node.field")}>
                     <input
                       id={`${id}-input-${index}-key`}
                       required
@@ -3946,9 +3922,8 @@ function BotNodeEditor({
                         })
                       }
                     />
-                  </label>
-                  <label htmlFor={`${id}-input-${index}-value`}>
-                    {t("bot.node.template")}
+                  </EditorField>
+                  <EditorField label={t("bot.node.template")}>
                     <input
                       id={`${id}-input-${index}-value`}
                       required
@@ -3962,7 +3937,7 @@ function BotNodeEditor({
                         })
                       }
                     />
-                  </label>
+                  </EditorField>
                   <button
                     type="button"
                     className="button secondary small"
@@ -4032,8 +4007,7 @@ function BotNodeEditor({
             </label>
             {node.target === "FIXED" ? (
               <>
-              <label htmlFor={`${id}-group`}>
-                {t("bot.node.teamReference")}
+              <EditorField label={t("bot.node.teamReference")}>
                 <select
                   id={`${id}-group`}
                   required
@@ -4045,7 +4019,7 @@ function BotNodeEditor({
                   {!supportTeams.some((team) => team.id === node.zammadGroupId) ? <option value={node.zammadGroupId}>{node.zammadGroupId ? t("bot.node.unavailableTeam") : t("bot.assignments.selectTeam")}</option> : null}
                   {supportTeams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
                 </select>
-              </label>
+              </EditorField>
               <label htmlFor={`${id}-owner`}>
                 {t("bot.node.fixedOwner")}
                 <select id={`${id}-owner`} value={node.zammadOwnerId ?? ""} onChange={event => {
@@ -4075,14 +4049,15 @@ function BotNodeEditor({
               </select>
               <small id={`${id}-main-menu-help`}>{t(mainMenuEnabled ? "bot.mainMenu.handoffHelp" : "bot.mainMenu.enableHelp")}</small>
             </label>
-            {node.mainMenuReturn ? <label className="bot-form-wide" htmlFor={`${id}-main-menu-label`}>
-              {t("bot.mainMenu.label")}
+            {node.mainMenuReturn ? <EditorField
+              label={t("bot.mainMenu.label")}
+              className="bot-form-wide"
+              help={t("bot.mainMenu.labelError", { min: formatNumber(1, locale), max: formatNumber(20, locale) })}
+            >
               <input id={`${id}-main-menu-label`} name={`${node.id}_main_menu_label`} dir="auto" required value={node.mainMenuReturn.label}
                 aria-invalid={!mainMenuEnabled || !node.mainMenuReturn.label || node.mainMenuReturn.label !== node.mainMenuReturn.label.trim() || [...node.mainMenuReturn.label].length > 20}
-                aria-describedby={`${id}-main-menu-label-help`}
                 onChange={event => replace({ ...node, mainMenuReturn: { label: event.target.value } })} />
-              <small id={`${id}-main-menu-label-help`}>{t("bot.mainMenu.labelError", { min: formatNumber(1, locale), max: formatNumber(20, locale) })}</small>
-            </label> : null}
+            </EditorField> : null}
             <label htmlFor={`${id}-priority`}>
               {t("bot.node.priority")}
               <select
@@ -4139,8 +4114,7 @@ function NextNodeSelect({
 }) {
   const { locale, t } = useI18n();
   return (
-    <label htmlFor={id}>
-      {label ?? t("bot.node.next")}
+    <EditorField label={label ?? t("bot.node.next")}>
       <select
         id={id}
         required
@@ -4153,7 +4127,7 @@ function NextNodeSelect({
           </option>
         ))}
       </select>
-    </label>
+    </EditorField>
   );
 }
 

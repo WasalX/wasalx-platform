@@ -722,6 +722,31 @@ export const englishAutomationMessages = {
   "automation.common.reload": "Reload",
   "automation.common.readOnly": "Read only",
   "automation.common.cancel": "Cancel",
+  "automation.fields.enter": "Enter a value for this field.",
+  "automation.fields.choose": "Choose an option.",
+  "automation.fields.trim": "Remove spaces from the beginning and end.",
+  "automation.fields.range": "Enter a number from {min} to {max}.",
+  "automation.fields.integer": "Enter a whole number from {min} to {max}.",
+  "automation.fields.increment":
+    "Enter a multiple of {step} from {min} to {max}.",
+  "automation.fields.https":
+    "Enter an HTTPS address of up to 2,048 characters without credentials or a fragment.",
+  "automation.fields.credential":
+    "Enter a credential of 16 to 4,096 characters without control characters or surrounding spaces.",
+  "automation.fields.key":
+    "Start with a lowercase English letter and use up to 64 lowercase letters, digits, underscores or hyphens.",
+  "automation.fields.actionKey":
+    "Start with a lowercase English letter and use up to 64 lowercase letters, digits, dots, underscores or hyphens.",
+  "automation.fields.identifier":
+    "Start with a lowercase English letter and use up to 128 lowercase letters, digits, dots, underscores or hyphens.",
+  "automation.fields.templateName":
+    "Use only lowercase English letters, digits and underscores.",
+  "automation.fields.templateLanguage":
+    "Enter a language code such as en or en_US.",
+  "automation.fields.flowId":
+    "Enter up to 32 digits starting with a nonzero digit.",
+  "automation.fields.flowScreen":
+    "Start with an English letter and use only English letters, digits and underscores.",
   "automation.common.notRecorded": "Not recorded",
   "automation.common.notAvailable": "Not available",
   "automation.common.notStarted": "Not started",
