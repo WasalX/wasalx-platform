@@ -38,9 +38,33 @@ const artifactSuite = process.env.WASALX_E2E_LOCALES === "en" ? "application-en"
 const artifactRoot = resolve("output", "playwright", artifactSuite, language);
 const resultsDir = resolve(artifactRoot, "results", role);
 
+const englishApplicationSpecs = [
+  "application.spec.ts",
+  "application-meta-access.spec.ts",
+  "application-meta-migration.spec.ts",
+  "application-connections.spec.ts",
+  "application-bot-workflows.spec.ts",
+  "application-routing-plugins.spec.ts",
+  "application-groups-rules.spec.ts",
+  "application-deliveries.spec.ts",
+  "application-governance.spec.ts",
+  "application-roles.spec.ts",
+];
+
+const arabicApplicationSpecs = [
+  "arabic.spec.ts",
+  "arabic-meta-access.spec.ts",
+  "arabic-meta-migration.spec.ts",
+  "arabic-routing.spec.ts",
+  "arabic-connections.spec.ts",
+  "arabic-workflows.spec.ts",
+  "arabic-groups-rules.spec.ts",
+  "arabic-governance.spec.ts",
+];
+
 const tenantSpecs = [
-  language === "ar" ? "arabic.spec.ts" : "application.spec.ts",
-  ...(role === "tenant_owner" ? ["public-site.spec.ts"] : []),
+  ...(language === "ar" ? arabicApplicationSpecs : englishApplicationSpecs),
+  ...(role === "tenant_owner" ? ["public-site.spec.ts", "public-site-surfaces.spec.ts"] : []),
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",
   "meta-account-transition.spec.ts",
@@ -48,6 +72,7 @@ const tenantSpecs = [
   "meta-cost.spec.ts",
   "meta-cost-statements.spec.ts",
   "meta-account-transition-execution.spec.ts",
+  "meta-account-transition-execution-followups.spec.ts",
 ];
 const operatorSpecs = [
   "meta-cost-operator.spec.ts",

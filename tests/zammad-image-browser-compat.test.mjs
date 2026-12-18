@@ -14,13 +14,17 @@ import { startTicketTemplateFixture } from "./fixtures/zammad-ticket-template-fi
 
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { prepareMailboxFixture } from "../scripts/contracts/prepare-mailbox-tls-fixture.mjs";
+import { launchPinnedZammadChromium } from "../scripts/release/zammad-browser-runtime.mjs";
 import { fixtureImage } from "./support/ci-fixture-image.mjs";
 
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-readiness.mjs";
 import { chromium, expect } from "@playwright/test";
 
 const compatibilityPart = process.env.WASALX_ZAMMAD_COMPATIBILITY_PART ?? "all";
-assert(["all", "browser", "native", "upgrade"].includes(compatibilityPart), "Invalid Zammad compatibility part");
+assert(["all", "browser", "browser-1", "browser-2", "native", "upgrade"].includes(compatibilityPart), "Invalid Zammad compatibility part");
+const runLifecycleChecks = compatibilityPart === "all" || compatibilityPart === "browser" || compatibilityPart === "native";
+const runBrowserJourneys = compatibilityPart === "all" || compatibilityPart === "browser" || compatibilityPart === "browser-1";
+const runBrowserMatrix = compatibilityPart === "all" || compatibilityPart === "browser" || compatibilityPart === "browser-2";
 const mailboxImage = fixtureImage("WASALX_CI_MAILBOX_IMAGE");
 const image = process.env.WASALX_ZAMMAD_TEST_IMAGE;
 const imagePattern = /^[a-z0-9][a-z0-9._/:@-]{1,255}$/iu;
@@ -84,15 +88,6 @@ const composeCap = ({ memory, cpus }) => `mem_limit: ${memory}
 
 function composeArgs(directory, project, args) {
   return ["compose", "--project-directory", directory, "--project-name", project, "--file", join(directory, "compose.yaml"), ...args];
-}
-
-function docker(directory, project, ...args) {
-  return execFileSync("docker", composeArgs(directory, project, args), {
-    encoding: "utf8",
-    env: { ...process.env, WASALX_ZAMMAD_TEST_IMAGE: image },
-    timeout: 120_000, killSignal: "SIGKILL",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trim();
 }
 
 async function runCompose(directory, project, args, timeout) {
@@ -698,6 +693,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
   };
   const fixtureEndpointAddress = fixtureEndpoint();
   let browser;
+  let closeBrowser;
   let fixture;
   let templateRuntime;
   let runnerConnected = false;
@@ -924,7 +920,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     const installPackage = (step, ...args) => runRuntimeStep(step, 120_000, ...args, "wasalx-package-install");
 
     await mkdir(evidenceDirectory, { recursive: true });
-    const composeConfiguration = JSON.parse(docker(directory, project, "config", "--format", "json"));
+    const composeConfiguration = JSON.parse(await runCompose(directory, project, ["config", "--format", "json"], 120_000));
     const predecessorEnvironment = composeConfiguration.services["zammad-base-predecessor"].environment;
     assert.ok(predecessorEnvironment.POSTGRESQL_USER);
     assert.equal(predecessorEnvironment.PGUSER, predecessorEnvironment.POSTGRESQL_USER,
@@ -968,113 +964,118 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       if (compatibilityPart === "upgrade") return;
     }
     await runRuntimeStep("Initialize the browser fixture schema", 240_000, "zammad-init");
-    await installPackage("Install the browser fixture's predecessor add-on", "zammad-package-predecessor");
-    const predecessorState = JSON.parse(await runStep("Read the browser predecessor package state", 60_000,
-      "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", `
-        SELECT json_build_object(
-          'version', (SELECT version FROM packages WHERE name = 'wasalx'),
-          'state', (SELECT state FROM packages WHERE name = 'wasalx'),
-          'migrations', COALESCE((SELECT json_agg(version ORDER BY version) FROM package_migrations WHERE name = 'wasalx'), '[]'::json),
-          'columns', COALESCE((SELECT json_agg(column_name ORDER BY column_name) FROM information_schema.columns
-            WHERE table_schema = 'public' AND table_name = 'tickets' AND column_name IN (
-              'wasalx_bot_conversation', 'wasalx_bot_state', 'wasalx_client_routing_version_id',
-              'wasalx_client_id', 'wasalx_client_route_status', 'wasalx_client_route_matched_by'
-            )), '[]'::json)
-        );
-      `,
-    ));
-    assert.deepEqual(predecessorState, {
-      version: predecessorVersion,
-      state: "installed",
-      migrations: [
-        "202608090001", "202608090002", "202608110003", "202608150004", "202608200005",
-        "202608230006", "202608240007", "202608240008", "202608240009",
-      ],
-      columns: [],
-    });
-    const migrationGuard = "WasalX migration reference guard";
-    await runRuntimeStep("Create the migration-reference guard", 120_000, "zammad-package-predecessor", "bundle", "exec", "rails", "runner", `
-      UserInfo.current_user_id = 1
-      guard = Trigger.create!(
-        name: '${migrationGuard}', active: true, execution_condition_mode: 'selective',
-        activator: 'action',
-        condition: { 'ticket.action' => { 'operator' => 'is', 'value' => 'create' } },
-        perform: { 'ticket.priority_id' => { 'value' => Ticket::Priority.order(:id).first.id.to_s } }
-      )
-      guard.update_columns(
-        condition: { 'ticket.wasalx_client_route_matched_by' => { 'operator' => 'is', 'value' => 'EMAIL' } }
-      )
-    `);
-    const blockedUpgrade = await rejectedDocker(() => installPackage("Attempt upgrade with a referenced attribute", "zammad-package"));
-    assert.match(blockedUpgrade, /wasalx_client_route_matched_by/u);
-    assert.match(blockedUpgrade, /WasalX migration reference guard/u);
-    const blockedState = JSON.parse((await runRuntimeStep("Read the blocked upgrade state", 120_000, "zammad-package", "bundle", "exec", "rails", "runner", `
-      require 'json'
-      names = %w[wasalx_client_routing_version_id wasalx_client_id wasalx_client_route_status wasalx_client_route_matched_by]
-      attributes = names.map do |name|
-        attribute = ObjectManager::Attribute.get(object: 'Ticket', name: name)
-        screens = JSON.parse(attribute.screens.to_json)
-        { name: name, active: attribute.active, view_shown: screens.dig('view', '-all-', 'shown') }
-      end
-      package = Package.find_by(name: 'wasalx')
-      puts JSON.generate(receipt: Package::Migration.exists?(name: 'wasalx', version: '202609020014'), package_version: package&.version, package_state: package&.state, attributes: attributes)
-    `)).split("\n").find((line) => line.startsWith("{")) ?? "");
-    assert.equal(blockedState.receipt, false);
-    assert.equal(blockedState.package_version, packagePin.packageVersion);
+    let soleGroupProof;
+    if (runLifecycleChecks) {
+      await installPackage("Install the browser fixture's predecessor add-on", "zammad-package-predecessor");
+      const predecessorState = JSON.parse(await runStep("Read the browser predecessor package state", 60_000,
+        "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", `
+          SELECT json_build_object(
+            'version', (SELECT version FROM packages WHERE name = 'wasalx'),
+            'state', (SELECT state FROM packages WHERE name = 'wasalx'),
+            'migrations', COALESCE((SELECT json_agg(version ORDER BY version) FROM package_migrations WHERE name = 'wasalx'), '[]'::json),
+            'columns', COALESCE((SELECT json_agg(column_name ORDER BY column_name) FROM information_schema.columns
+              WHERE table_schema = 'public' AND table_name = 'tickets' AND column_name IN (
+                'wasalx_bot_conversation', 'wasalx_bot_state', 'wasalx_client_routing_version_id',
+                'wasalx_client_id', 'wasalx_client_route_status', 'wasalx_client_route_matched_by'
+              )), '[]'::json)
+          );
+        `,
+      ));
+      assert.deepEqual(predecessorState, {
+        version: predecessorVersion,
+        state: "installed",
+        migrations: [
+          "202608090001", "202608090002", "202608110003", "202608150004", "202608200005",
+          "202608230006", "202608240007", "202608240008", "202608240009",
+        ],
+        columns: [],
+      });
+      const migrationGuard = "WasalX migration reference guard";
+      await runRuntimeStep("Create the migration-reference guard", 120_000, "zammad-package-predecessor", "bundle", "exec", "rails", "runner", `
+        UserInfo.current_user_id = 1
+        guard = Trigger.create!(
+          name: '${migrationGuard}', active: true, execution_condition_mode: 'selective',
+          activator: 'action',
+          condition: { 'ticket.action' => { 'operator' => 'is', 'value' => 'create' } },
+          perform: { 'ticket.priority_id' => { 'value' => Ticket::Priority.order(:id).first.id.to_s } }
+        )
+        guard.update_columns(
+          condition: { 'ticket.wasalx_client_route_matched_by' => { 'operator' => 'is', 'value' => 'EMAIL' } }
+        )
+      `);
+      const blockedUpgrade = await rejectedDocker(() => installPackage("Attempt upgrade with a referenced attribute", "zammad-package"));
+      assert.match(blockedUpgrade, /wasalx_client_route_matched_by/u);
+      assert.match(blockedUpgrade, /WasalX migration reference guard/u);
+      const blockedState = JSON.parse((await runRuntimeStep("Read the blocked upgrade state", 120_000, "zammad-package", "bundle", "exec", "rails", "runner", `
+        require 'json'
+        names = %w[wasalx_client_routing_version_id wasalx_client_id wasalx_client_route_status wasalx_client_route_matched_by]
+        attributes = names.map do |name|
+          attribute = ObjectManager::Attribute.get(object: 'Ticket', name: name)
+          screens = JSON.parse(attribute.screens.to_json)
+          { name: name, active: attribute.active, view_shown: screens.dig('view', '-all-', 'shown') }
+        end
+        package = Package.find_by(name: 'wasalx')
+        puts JSON.generate(receipt: Package::Migration.exists?(name: 'wasalx', version: '202609020014'), package_version: package&.version, package_state: package&.state, attributes: attributes)
+      `)).split("\n").find((line) => line.startsWith("{")) ?? "");
+      assert.equal(blockedState.receipt, false);
+      assert.equal(blockedState.package_version, packagePin.packageVersion);
 
-    assert.equal(blockedState.package_state, "installed");
-    assert.deepEqual(blockedState.attributes, [
-      "wasalx_client_routing_version_id", "wasalx_client_id", "wasalx_client_route_status", "wasalx_client_route_matched_by",
-    ].map((name) => ({ name, active: true, view_shown: true })));
-    await runRuntimeStep("Remove the migration-reference guard", 120_000, "zammad-package", "bundle", "exec", "rails", "runner",
-      `Trigger.find_by!(name: '${migrationGuard}').destroy!`);
-    await runRuntimeStep("Queue a legacy routing job", 120_000, "zammad-package-predecessor", "bundle", "exec", "rails", "runner", `
-      WasalxTicketRoutingJob.perform_later({})
-      raise 'Disposable routing job was not queued' unless Delayed::Job.where('handler LIKE ?', '%WasalxTicketRoutingJob%').count == 1
-    `);
-    const queuedUpgrade = await rejectedDocker(() => installPackage("Attempt upgrade with a queued routing job", "zammad-package"));
-    assert.match(queuedUpgrade, /routing jobs must finish before package transition/u);
-    await runRuntimeStep("Remove the legacy routing job", 120_000, "zammad-package-predecessor", "bundle", "exec", "rails", "runner",
-      `Delayed::Job.where('handler LIKE ?', '%WasalxTicketRoutingJob%').delete_all`);
-    await installPackage("Upgrade the browser fixture add-on", "zammad-package");
-    // Qualify the initial sole-group callback before any test creates a second group.
-    const soleGroupSource = await readFile(join(process.cwd(), "tests/mailbox-admin-sole-group-native.rb"));
-    const soleGroupOutput = await runRuntimeStep("Verify the native sole-group mailbox behavior", 120_000, "--env", "WASALX_TEST_ISOLATED=1", "zammad-package", "bundle", "exec", "rails", "runner",
-      `require 'base64'; Module.new.module_eval(Base64.decode64('${soleGroupSource.toString("base64")}'), 'mailbox-admin-sole-group-native.rb')`);
-    const soleGroupProof = JSON.parse(soleGroupOutput.split("\n").find(line => line.startsWith('{"mode":"isolated-native-sole-group"')) ?? "");
-    assert.deepEqual(soleGroupProof.proof, ["managed-paused-create-and-edit-preserve-nil-sender", "ordinary-native-callback-retained"]);
-    await writeFile(join(evidenceDirectory, "portal-native-sole-group-mail.json"), JSON.stringify({ evidenceMode: "simulated", image,
-      ...soleGroupProof, testSha256: createHash("sha256").update(soleGroupSource).digest("hex") }, null, 2));
-    const assignmentProof = JSON.parse((await runRuntimeStep("Create the rollback assignment fixture", 120_000, "zammad-package", "bundle", "exec", "rails", "runner", `
-      require 'json'
-      actor = User.find(1)
-      UserInfo.current_user_id = actor.id
-      group_a = Group.order(:id).first
-      group_b = Group.find_or_create_by!(name: 'WasalX assignment revision proof')
-      ticket = Ticket.create!(title: 'Assignment revision rollback proof', group: group_a, customer: actor, created_by: actor, updated_by: actor)
-      ticket.update_columns(group_id: group_b.id)
-      ticket.update_columns(group_id: group_a.id)
-      ticket.reload
-      puts JSON.generate(ticket_id: ticket.id, group_a_id: group_a.id, group_b_id: group_b.id, group_id: ticket.group_id, revision: ticket.wasalx_assignment_revision)
-    `)).split("\n").find((line) => line.startsWith("{")) ?? "");
-    assert.equal(assignmentProof.group_id, assignmentProof.group_a_id);
-    assert.equal(Number(assignmentProof.revision), 2);
-    await installPackage("Roll back the browser fixture add-on", "zammad-package-rollback");
-    for (const value of [assignmentProof.ticket_id, assignmentProof.group_a_id, assignmentProof.group_b_id]) {
-      assert.ok(Number.isSafeInteger(Number(value)) && Number(value) > 0);
+      assert.equal(blockedState.package_state, "installed");
+      assert.deepEqual(blockedState.attributes, [
+        "wasalx_client_routing_version_id", "wasalx_client_id", "wasalx_client_route_status", "wasalx_client_route_matched_by",
+      ].map((name) => ({ name, active: true, view_shown: true })));
+      await runRuntimeStep("Remove the migration-reference guard", 120_000, "zammad-package", "bundle", "exec", "rails", "runner",
+        `Trigger.find_by!(name: '${migrationGuard}').destroy!`);
+      await runRuntimeStep("Queue a legacy routing job", 120_000, "zammad-package-predecessor", "bundle", "exec", "rails", "runner", `
+        WasalxTicketRoutingJob.perform_later({})
+        raise 'Disposable routing job was not queued' unless Delayed::Job.where('handler LIKE ?', '%WasalxTicketRoutingJob%').count == 1
+      `);
+      const queuedUpgrade = await rejectedDocker(() => installPackage("Attempt upgrade with a queued routing job", "zammad-package"));
+      assert.match(queuedUpgrade, /routing jobs must finish before package transition/u);
+      await runRuntimeStep("Remove the legacy routing job", 120_000, "zammad-package-predecessor", "bundle", "exec", "rails", "runner",
+        `Delayed::Job.where('handler LIKE ?', '%WasalxTicketRoutingJob%').delete_all`);
+      await installPackage("Upgrade the browser fixture add-on", "zammad-package");
+      // Qualify the initial sole-group callback before any test creates a second group.
+      const soleGroupSource = await readFile(join(process.cwd(), "tests/mailbox-admin-sole-group-native.rb"));
+      const soleGroupOutput = await runRuntimeStep("Verify the native sole-group mailbox behavior", 120_000, "--env", "WASALX_TEST_ISOLATED=1", "zammad-package", "bundle", "exec", "rails", "runner",
+        `require 'base64'; Module.new.module_eval(Base64.decode64('${soleGroupSource.toString("base64")}'), 'mailbox-admin-sole-group-native.rb')`);
+      soleGroupProof = JSON.parse(soleGroupOutput.split("\n").find(line => line.startsWith('{"mode":"isolated-native-sole-group"')) ?? "");
+      assert.deepEqual(soleGroupProof.proof, ["managed-paused-create-and-edit-preserve-nil-sender", "ordinary-native-callback-retained"]);
+      await writeFile(join(evidenceDirectory, "portal-native-sole-group-mail.json"), JSON.stringify({ evidenceMode: "simulated", image,
+        ...soleGroupProof, testSha256: createHash("sha256").update(soleGroupSource).digest("hex") }, null, 2));
+      const assignmentProof = JSON.parse((await runRuntimeStep("Create the rollback assignment fixture", 120_000, "zammad-package", "bundle", "exec", "rails", "runner", `
+        require 'json'
+        actor = User.find(1)
+        UserInfo.current_user_id = actor.id
+        group_a = Group.order(:id).first
+        group_b = Group.find_or_create_by!(name: 'WasalX assignment revision proof')
+        ticket = Ticket.create!(title: 'Assignment revision rollback proof', group: group_a, customer: actor, created_by: actor, updated_by: actor)
+        ticket.update_columns(group_id: group_b.id)
+        ticket.update_columns(group_id: group_a.id)
+        ticket.reload
+        puts JSON.generate(ticket_id: ticket.id, group_a_id: group_a.id, group_b_id: group_b.id, group_id: ticket.group_id, revision: ticket.wasalx_assignment_revision)
+      `)).split("\n").find((line) => line.startsWith("{")) ?? "");
+      assert.equal(assignmentProof.group_id, assignmentProof.group_a_id);
+      assert.equal(Number(assignmentProof.revision), 2);
+      await installPackage("Roll back the browser fixture add-on", "zammad-package-rollback");
+      for (const value of [assignmentProof.ticket_id, assignmentProof.group_a_id, assignmentProof.group_b_id]) {
+        assert.ok(Number.isSafeInteger(Number(value)) && Number(value) > 0);
+      }
+      const rollbackAssignmentOutput = await runStep("Verify the rolled-back assignment revision", 60_000,
+        "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", `
+        UPDATE tickets SET group_id = ${Number(assignmentProof.group_b_id)} WHERE id = ${Number(assignmentProof.ticket_id)};
+        UPDATE tickets SET group_id = ${Number(assignmentProof.group_a_id)} WHERE id = ${Number(assignmentProof.ticket_id)};
+        UPDATE tickets SET wasalx_assignment_revision = 0 WHERE id = ${Number(assignmentProof.ticket_id)};
+        SELECT json_build_object('group_id', group_id, 'revision', wasalx_assignment_revision)
+          FROM tickets WHERE id = ${Number(assignmentProof.ticket_id)};
+      `);
+      const rollbackAssignmentProof = JSON.parse(rollbackAssignmentOutput.split("\n").find((line) => line.startsWith("{")) ?? "");
+      assert.equal(rollbackAssignmentProof.group_id, assignmentProof.group_a_id);
+      assert.equal(Number(rollbackAssignmentProof.revision), 4);
+      await installPackage("Reinstall the current browser add-on", "zammad-package");
+    } else {
+      await installPackage("Install the current browser add-on", "zammad-package");
     }
-    const rollbackAssignmentOutput = await runStep("Verify the rolled-back assignment revision", 60_000,
-      "exec", "-T", "zammad-postgresql", "psql", "-U", "zammad", "-d", "zammad_production", "-At", "-c", `
-      UPDATE tickets SET group_id = ${Number(assignmentProof.group_b_id)} WHERE id = ${Number(assignmentProof.ticket_id)};
-      UPDATE tickets SET group_id = ${Number(assignmentProof.group_a_id)} WHERE id = ${Number(assignmentProof.ticket_id)};
-      UPDATE tickets SET wasalx_assignment_revision = 0 WHERE id = ${Number(assignmentProof.ticket_id)};
-      SELECT json_build_object('group_id', group_id, 'revision', wasalx_assignment_revision)
-        FROM tickets WHERE id = ${Number(assignmentProof.ticket_id)};
-    `);
-    const rollbackAssignmentProof = JSON.parse(rollbackAssignmentOutput.split("\n").find((line) => line.startsWith("{")) ?? "");
-    assert.equal(rollbackAssignmentProof.group_id, assignmentProof.group_a_id);
-    assert.equal(Number(rollbackAssignmentProof.revision), 4);
-    await installPackage("Reinstall the current browser add-on", "zammad-package");
     const zammadIdentityProof = async () => JSON.parse((await runRuntimeStep(
       "Read the browser bootstrap identities", 120_000, "zammad-bootstrap",
       "bundle", "exec", "rails", "runner", `
@@ -1109,90 +1110,99 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
           end.sort_by { |token| token[:name] }
         )
       `)).split("\n").find((line) => line.startsWith("{")) ?? "");
-    await runRuntimeStep("Create the legacy browser bootstrap identity", 120_000,
-      "-e", `WASALX_ZAMMAD_BOOTSTRAP_EMAIL=${legacyBootstrapEmail}`,
-      "-e", "WASALX_ZAMMAD_BOOTSTRAP_NAME=Legacy Compatibility Administrator",
-      "-e", `WASALX_ZAMMAD_BOOTSTRAP_PASSWORD=${legacyBootstrapPassword}`,
-      "-e", "WASALX_ZAMMAD_BOOTSTRAP_PREVIOUS_EMAIL=",
-      "-e", "WASALX_ZAMMAD_AGENT_EMAIL=",
-      "-e", "WASALX_ZAMMAD_AGENT_NAME=",
-      "-e", "WASALX_ZAMMAD_AGENT_PASSWORD=",
-      "zammad-bootstrap",
-    );
-    const legacyIdentityProof = JSON.parse((await runRuntimeStep(
-      "Read the legacy browser bootstrap identity", 120_000, "zammad-bootstrap",
-      "bundle", "exec", "rails", "runner", `
-        require 'json'
-        owner = User.find_by!(email: '${legacyBootstrapEmail}')
-        tokens = ['WasalX Privacy', 'WasalX Service'].map do |name|
-          token = Token.find_by!(action: 'api', persistent: true, user_id: owner.id, name: name)
-          { id: token.id, name: token.name, user_id: token.user_id }
-        end.sort_by { |token| token[:name] }
-        puts JSON.generate(owner_id: owner.id, current_owner_count: User.where(email: '${bootstrapEmail}').count,
-          legacy_owner_count: User.where(email: '${legacyBootstrapEmail}').count, managed_tokens: tokens)
-      `)).split("\n").find((line) => line.startsWith("{")) ?? "");
-    assert.equal(legacyIdentityProof.current_owner_count, 0);
-    assert.equal(legacyIdentityProof.legacy_owner_count, 1);
-    await runRuntimeStep("Convert the legacy browser bootstrap identity", 120_000, "zammad-bootstrap");
-    const firstIdentityProof = await zammadIdentityProof();
-    await runRuntimeStep("Repeat the browser bootstrap", 120_000, "zammad-bootstrap");
-    const secondIdentityProof = await zammadIdentityProof();
-    assert.deepEqual(secondIdentityProof, firstIdentityProof);
-    assert.notEqual(firstIdentityProof.owner_id, firstIdentityProof.agent_id);
-    groupActorExpectations.set(String(firstIdentityProof.owner_id), true);
-    groupActorExpectations.set(String(firstIdentityProof.agent_id), false);
-    assert.equal(firstIdentityProof.owner_id, legacyIdentityProof.owner_id);
-    assert.deepEqual(
-      firstIdentityProof.managed_tokens.map(({ id, name, user_id }) => ({ id, name, user_id })),
-      legacyIdentityProof.managed_tokens,
-    );
-    assert.deepEqual(firstIdentityProof, {
-      owner_id: firstIdentityProof.owner_id,
-      owner_count: 1,
-      owner_admin: true,
-      owner_ticket_agent: true,
-      oidc_bindings: [["openid_connect", bootstrapSubject, firstIdentityProof.owner_id]],
-      agent_id: firstIdentityProof.agent_id,
-      agent_count: 1,
-      agent_roles: ["Agent"],
-      agent_ticket_agent: true,
-      agent_admin: false,
-      agent_inherited_group_permission: true,
-      group_claims: [[false, false], [true, true]],
-      agent_admin_grants: [],
-      agent_group_access: { [String(firstIdentityProof.operations_id)]: ["full"] },
-      agent_effective_groups: [firstIdentityProof.operations_id],
-      operations_id: firstIdentityProof.operations_id,
-      legacy_owner_count: 0,
-      managed_tokens: ["WasalX Privacy", "WasalX Service"].map((name) => {
-        const token = firstIdentityProof.managed_tokens.find((candidate) => candidate.name === name);
-        return { id: token.id, name, user_id: firstIdentityProof.owner_id, count: 1 };
-      }),
-    });
-    for (const [setup, expected, cleanup] of [
-      [
-        `Authorization.find_by!(provider: 'openid_connect', uid: '${bootstrapSubject}').update!(user_id: ${firstIdentityProof.agent_id})`,
-        "WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT_CONFLICT",
-        `Authorization.find_by!(provider: 'openid_connect', uid: '${bootstrapSubject}').update!(user_id: ${firstIdentityProof.owner_id})`,
-      ],
-      [
-        `Authorization.create!(provider: 'openid_connect', uid: 'foreign-subject', user_id: ${firstIdentityProof.owner_id})`,
-        "WASALX_ZAMMAD_BOOTSTRAP_OIDC_OWNER_CONFLICT",
-        "Authorization.find_by!(provider: 'openid_connect', uid: 'foreign-subject').destroy!",
-      ],
-    ]) {
-      await runRuntimeStep("Create a browser bootstrap conflict", 120_000, "zammad-bootstrap", "bundle", "exec", "rails", "runner",
-        `${setup}; User.find(${firstIdentityProof.owner_id}).update!(firstname: 'Conflict sentinel')`);
-      try {
-        const rejection = await rejectedDocker(() => runRuntimeStep("Attempt browser bootstrap with an OIDC conflict", 120_000, "zammad-bootstrap"));
-        assert.ok(rejection.includes(expected), rejection);
-        await runRuntimeStep("Verify the browser bootstrap conflict preserved the owner", 120_000, "zammad-bootstrap", "bundle", "exec", "rails", "runner",
-          `raise 'Rejected bootstrap changed owner' unless User.find(${firstIdentityProof.owner_id}).firstname == 'Conflict sentinel'`);
-      } finally {
-        await runRuntimeStep("Remove the browser bootstrap conflict", 120_000, "zammad-bootstrap", "bundle", "exec", "rails", "runner", cleanup);
+    let firstIdentityProof;
+    if (runLifecycleChecks) {
+      await runRuntimeStep("Create the legacy browser bootstrap identity", 120_000,
+        "-e", `WASALX_ZAMMAD_BOOTSTRAP_EMAIL=${legacyBootstrapEmail}`,
+        "-e", "WASALX_ZAMMAD_BOOTSTRAP_NAME=Legacy Compatibility Administrator",
+        "-e", `WASALX_ZAMMAD_BOOTSTRAP_PASSWORD=${legacyBootstrapPassword}`,
+        "-e", "WASALX_ZAMMAD_BOOTSTRAP_PREVIOUS_EMAIL=",
+        "-e", "WASALX_ZAMMAD_AGENT_EMAIL=",
+        "-e", "WASALX_ZAMMAD_AGENT_NAME=",
+        "-e", "WASALX_ZAMMAD_AGENT_PASSWORD=",
+        "zammad-bootstrap",
+      );
+      const legacyIdentityProof = JSON.parse((await runRuntimeStep(
+        "Read the legacy browser bootstrap identity", 120_000, "zammad-bootstrap",
+        "bundle", "exec", "rails", "runner", `
+          require 'json'
+          owner = User.find_by!(email: '${legacyBootstrapEmail}')
+          tokens = ['WasalX Privacy', 'WasalX Service'].map do |name|
+            token = Token.find_by!(action: 'api', persistent: true, user_id: owner.id, name: name)
+            { id: token.id, name: token.name, user_id: token.user_id }
+          end.sort_by { |token| token[:name] }
+          puts JSON.generate(owner_id: owner.id, current_owner_count: User.where(email: '${bootstrapEmail}').count,
+            legacy_owner_count: User.where(email: '${legacyBootstrapEmail}').count, managed_tokens: tokens)
+        `)).split("\n").find((line) => line.startsWith("{")) ?? "");
+      assert.equal(legacyIdentityProof.current_owner_count, 0);
+      assert.equal(legacyIdentityProof.legacy_owner_count, 1);
+      await runRuntimeStep("Convert the legacy browser bootstrap identity", 120_000, "zammad-bootstrap");
+      firstIdentityProof = await zammadIdentityProof();
+      await runRuntimeStep("Repeat the browser bootstrap", 120_000, "zammad-bootstrap");
+      const secondIdentityProof = await zammadIdentityProof();
+      assert.deepEqual(secondIdentityProof, firstIdentityProof);
+      assert.notEqual(firstIdentityProof.owner_id, firstIdentityProof.agent_id);
+      groupActorExpectations.set(String(firstIdentityProof.owner_id), true);
+      groupActorExpectations.set(String(firstIdentityProof.agent_id), false);
+      assert.equal(firstIdentityProof.owner_id, legacyIdentityProof.owner_id);
+      assert.deepEqual(
+        firstIdentityProof.managed_tokens.map(({ id, name, user_id }) => ({ id, name, user_id })),
+        legacyIdentityProof.managed_tokens,
+      );
+      assert.deepEqual(firstIdentityProof, {
+        owner_id: firstIdentityProof.owner_id,
+        owner_count: 1,
+        owner_admin: true,
+        owner_ticket_agent: true,
+        oidc_bindings: [["openid_connect", bootstrapSubject, firstIdentityProof.owner_id]],
+        agent_id: firstIdentityProof.agent_id,
+        agent_count: 1,
+        agent_roles: ["Agent"],
+        agent_ticket_agent: true,
+        agent_admin: false,
+        agent_inherited_group_permission: true,
+        group_claims: [[false, false], [true, true]],
+        agent_admin_grants: [],
+        agent_group_access: { [String(firstIdentityProof.operations_id)]: ["full"] },
+        agent_effective_groups: [firstIdentityProof.operations_id],
+        operations_id: firstIdentityProof.operations_id,
+        legacy_owner_count: 0,
+        managed_tokens: ["WasalX Privacy", "WasalX Service"].map((name) => {
+          const token = firstIdentityProof.managed_tokens.find((candidate) => candidate.name === name);
+          return { id: token.id, name, user_id: firstIdentityProof.owner_id, count: 1 };
+        }),
+      });
+      for (const [setup, expected, cleanup] of [
+        [
+          `Authorization.find_by!(provider: 'openid_connect', uid: '${bootstrapSubject}').update!(user_id: ${firstIdentityProof.agent_id})`,
+          "WASALX_ZAMMAD_BOOTSTRAP_OIDC_SUBJECT_CONFLICT",
+          `Authorization.find_by!(provider: 'openid_connect', uid: '${bootstrapSubject}').update!(user_id: ${firstIdentityProof.owner_id})`,
+        ],
+        [
+          `Authorization.create!(provider: 'openid_connect', uid: 'foreign-subject', user_id: ${firstIdentityProof.owner_id})`,
+          "WASALX_ZAMMAD_BOOTSTRAP_OIDC_OWNER_CONFLICT",
+          "Authorization.find_by!(provider: 'openid_connect', uid: 'foreign-subject').destroy!",
+        ],
+      ]) {
+        await runRuntimeStep("Create a browser bootstrap conflict", 120_000, "zammad-bootstrap", "bundle", "exec", "rails", "runner",
+          `${setup}; User.find(${firstIdentityProof.owner_id}).update!(firstname: 'Conflict sentinel')`);
+        try {
+          const rejection = await rejectedDocker(() => runRuntimeStep("Attempt browser bootstrap with an OIDC conflict", 120_000, "zammad-bootstrap"));
+          assert.ok(rejection.includes(expected), rejection);
+          await runRuntimeStep("Verify the browser bootstrap conflict preserved the owner", 120_000, "zammad-bootstrap", "bundle", "exec", "rails", "runner",
+            `raise 'Rejected bootstrap changed owner' unless User.find(${firstIdentityProof.owner_id}).firstname == 'Conflict sentinel'`);
+        } finally {
+          await runRuntimeStep("Remove the browser bootstrap conflict", 120_000, "zammad-bootstrap", "bundle", "exec", "rails", "runner", cleanup);
+        }
+        await runRuntimeStep("Recheck bootstrap after clearing the conflict", 120_000, "zammad-bootstrap");
+        assert.deepEqual(await zammadIdentityProof(), firstIdentityProof);
       }
-      await runRuntimeStep("Recheck bootstrap after clearing the conflict", 120_000, "zammad-bootstrap");
-      assert.deepEqual(await zammadIdentityProof(), firstIdentityProof);
+    } else {
+      await runRuntimeStep("Bootstrap the browser identities", 120_000, "zammad-bootstrap");
+      firstIdentityProof = await zammadIdentityProof();
+      assert.notEqual(firstIdentityProof.owner_id, firstIdentityProof.agent_id);
+      groupActorExpectations.set(String(firstIdentityProof.owner_id), true);
+      groupActorExpectations.set(String(firstIdentityProof.agent_id), false);
     }
     try {
       await runStep("Start Rails, WebSocket, and Nginx for the browser fixture", 270_000,
@@ -1206,35 +1216,37 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
     const zammadAuthority = runnerContainer ? zammadNetworkAuthority : await publishedAddress("zammad-nginx", 8080);
     const zammadOrigin = `http://${zammadAuthority}`;
-    const membershipIntegration = (await readFile(join(process.cwd(), "tests/zammad-membership-integration.rb"))).toString("base64");
-    const membershipIntegrationProof = await runStep("Verify Rails membership integration", 120_000, "exec", "-T", "zammad-railsserver", ...railsIntegrationRunner,
-      `require 'base64'; eval(Base64.decode64('${membershipIntegration}'), TOPLEVEL_BINDING, 'membership-integration.rb')`);
-    assert.match(membershipIntegrationProof, /"explicit_adoption_without_duplicates":true/);
-    assert.match(membershipIntegrationProof, /"role_state_sessions_and_native_groups":true/);
-    assert.match(membershipIntegrationProof, /"foreign_subject_and_service_admin_protection":true/);
-    assert.match(membershipIntegrationProof, /"pending_first_login_without_native_row":true/);
-    assert.match(membershipIntegrationProof, /"native_signed_endpoint_fences":true/);
+    let seed;
+    if (runLifecycleChecks) {
+      const membershipIntegration = (await readFile(join(process.cwd(), "tests/zammad-membership-integration.rb"))).toString("base64");
+      const membershipIntegrationProof = await runStep("Verify Rails membership integration", 120_000, "exec", "-T", "zammad-railsserver", ...railsIntegrationRunner,
+        `require 'base64'; eval(Base64.decode64('${membershipIntegration}'), TOPLEVEL_BINDING, 'membership-integration.rb')`);
+      assert.match(membershipIntegrationProof, /"explicit_adoption_without_duplicates":true/);
+      assert.match(membershipIntegrationProof, /"role_state_sessions_and_native_groups":true/);
+      assert.match(membershipIntegrationProof, /"foreign_subject_and_service_admin_protection":true/);
+      assert.match(membershipIntegrationProof, /"pending_first_login_without_native_row":true/);
+      assert.match(membershipIntegrationProof, /"native_signed_endpoint_fences":true/);
 
-    const legacyIntegration = (await readFile(join(process.cwd(), "tests/zammad-legacy-membership-integration.rb"))).toString("base64");
-    const legacyIntegrationProof = await runStep("Verify the legacy transport in Rails", 120_000, "exec", "-T", "--env", "WASALX_TEST_ISOLATED=1",
-      "zammad-railsserver", "bundle", "exec", "rails", "runner",
-      `require 'base64'; eval(Base64.decode64('${legacyIntegration}'), TOPLEVEL_BINDING, 'legacy-membership-integration.rb')`);
-    for (const assertion of ["native_event_init_destroy_and_core_workflow", "native_timer_queue_and_direct_delivery",
-      "caller_owned_active_and_idle_pool_preserved", "revoked_machine_and_current_control_denials"]) {
-      assert.ok(legacyIntegrationProof.includes(`"${assertion}":true`), assertion);
-    }
+      const legacyIntegration = (await readFile(join(process.cwd(), "tests/zammad-legacy-membership-integration.rb"))).toString("base64");
+      const legacyIntegrationProof = await runStep("Verify the legacy transport in Rails", 120_000, "exec", "-T", "--env", "WASALX_TEST_ISOLATED=1",
+        "zammad-railsserver", "bundle", "exec", "rails", "runner",
+        `require 'base64'; eval(Base64.decode64('${legacyIntegration}'), TOPLEVEL_BINDING, 'legacy-membership-integration.rb')`);
+      for (const assertion of ["native_event_init_destroy_and_core_workflow", "native_timer_queue_and_direct_delivery",
+        "caller_owned_active_and_idle_pool_preserved", "revoked_machine_and_current_control_denials"]) {
+        assert.ok(legacyIntegrationProof.includes(`"${assertion}":true`), assertion);
+      }
 
-    const machineIntegration = (await readFile(join(process.cwd(), "tests/zammad-service-identity-integration.rb"))).toString("base64");
-    const machineIntegrationProof = await runStep("Verify service identity in Rails", 120_000, "exec", "-T", "--env", "WASALX_TEST_ISOLATED=1",
-      "zammad-railsserver", ...railsIntegrationRunner,
-      `require 'base64'; eval(Base64.decode64('${machineIntegration}'), TOPLEVEL_BINDING, 'service-identity-integration.rb')`);
-    for (const assertion of ["prepared_noninteractive_native_permissions", "atomic_stable_bearer_transfer_and_readback",
-      "exact_native_http_scope_and_absence", "reconciliation_current_authority_and_receipt_loss",
-      "offline_startup_without_online_transition", "completed_retirement_rechecked", "retained_063_receipt_startup_and_exact_bind"]) {
-      assert.ok(machineIntegrationProof.includes(`"${assertion}":true`), assertion);
-    }
+      const machineIntegration = (await readFile(join(process.cwd(), "tests/zammad-service-identity-integration.rb"))).toString("base64");
+      const machineIntegrationProof = await runStep("Verify service identity in Rails", 120_000, "exec", "-T", "--env", "WASALX_TEST_ISOLATED=1",
+        "zammad-railsserver", ...railsIntegrationRunner,
+        `require 'base64'; eval(Base64.decode64('${machineIntegration}'), TOPLEVEL_BINDING, 'service-identity-integration.rb')`);
+      for (const assertion of ["prepared_noninteractive_native_permissions", "atomic_stable_bearer_transfer_and_readback",
+        "exact_native_http_scope_and_absence", "reconciliation_current_authority_and_receipt_loss",
+        "offline_startup_without_online_transition", "completed_retirement_rechecked", "retained_063_receipt_startup_and_exact_bind"]) {
+        assert.ok(machineIntegrationProof.includes(`"${assertion}":true`), assertion);
+      }
 
-    const seed = await runStep("Seed the browser fixture", 120_000, "exec", "-T", "zammad-railsserver", ...railsIntegrationRunner, `
+      seed = await runStep("Seed the browser fixture", 120_000, "exec", "-T", "zammad-railsserver", ...railsIntegrationRunner, `
       require 'json'
       require 'digest'
       # Bootstrap runs before Nginx has a host port. Use the runner's authority for the HTTP checks.
@@ -1545,27 +1557,76 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     assert.equal(stagedDeleteResponse.status, 204);
     const deletedStage = await runStep("Verify the staged upload was removed", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner",
       `require 'json'; puts JSON.generate(present: Store.exists?(${JSON.stringify(seeded.staged_store_id)}))`);
-    assert.equal(JSON.parse(deletedStage.split("\n").find((line) => line.startsWith("{")) ?? "").present, false);
-    state.links.push({ messageId: existingMessageId, ticketId: seeded.ticket_id, articleId: seeded.article_id });
-    state.links.push({ messageId: closedMessageId, ticketId: seeded.closed_ticket_id, articleId: seeded.closed_article_id });
+      assert.equal(JSON.parse(deletedStage.split("\n").find((line) => line.startsWith("{")) ?? "").present, false);
+      state.links.push({ messageId: existingMessageId, ticketId: seeded.ticket_id, articleId: seeded.article_id });
+      state.links.push({ messageId: closedMessageId, ticketId: seeded.closed_ticket_id, articleId: seeded.closed_article_id });
 
-    await assertCandidateSource(soleGroupProof.source);
-    if (compatibilityPart === "native") {
-      await runNativeChecks({ directory, evidenceDirectory, runStep, runRuntimeStep, mailboxFixture, soleGroupProof });
-      return;
+      await assertCandidateSource(soleGroupProof.source);
+      if (compatibilityPart === "native") {
+        await runNativeChecks({ directory, evidenceDirectory, runStep, runRuntimeStep, mailboxFixture, soleGroupProof });
+        return;
+      }
+    } else {
+      seed = await runStep("Seed the browser shard fixture", 120_000, "exec", "-T", "zammad-railsserver", ...railsIntegrationRunner, `
+        require 'json'
+        Setting.set('fqdn', '${zammadAuthority}') unless '${zammadAuthority}' == '${zammadNetworkAuthority}'
+        owner = User.find_by!(login: '${bootstrapEmail}')
+        agent = User.find_by!(email: '${agentEmail}')
+        owner.update!(password: '${bootstrapPassword}', login_failed: 0)
+        customer = User.find_or_initialize_by(login: 'fixture-0046@example.test')
+        customer.update!(firstname: 'Compatibility', lastname: 'Customer', email: 'fixture-0046@example.test', active: true, created_by_id: owner.id, updated_by_id: owner.id)
+        group = Group.find_by!(name: 'Operations')
+        routing_group = UserInfo.with_user_id(owner.id) { Group.find_or_create_by!(name: 'WasalX routed assignment proof') }
+        agent.group_ids_access_map = agent.group_ids_access_map.merge(routing_group.id => 'full')
+        agent.save!
+        ticket = Ticket.create!(title: 'Existing shipment SHIP-41', group: group, customer: customer, created_by: customer, updated_by: customer)
+        ticket.update!(wasalx_connection_id: '${connectionId}', wasalx_group_id: '120363118@g.us', wasalx_group_name: 'Riyadh Operations', wasalx_reference: 'SHIP-41', wasalx_provider: 'WAHA', wasalx_correlation_status: 'OPEN', wasalx_delivery_status: 'SENT', wasalx_client_routing_version_id: '52000000-0000-4000-8000-000000000001', wasalx_client_id: 'compat-client', wasalx_client_route_status: 'MATCHED', wasalx_client_route_matched_by: 'EMAIL')
+        article = Ticket::Article.create!(ticket: ticket, sender: Ticket::Article::Sender.find_by!(name: 'Customer'), type: Ticket::Article::Type.find_by!(name: 'wasalx group message'), internal: false, content_type: 'text/plain', body: 'Existing shipment SHIP-41', message_id: '${existingMessageId}', preferences: { 'wasalx_origin' => 'provider', 'wasalx_external_message_id' => '${existingMessageId}' }, created_by: customer, updated_by: customer)
+        closed_ticket = Ticket.create!(title: 'Resolved shipment SHIP-40', group: group, customer: customer, state: Ticket::State.by_category(:closed).first, created_by: customer, updated_by: customer)
+        closed_article = Ticket::Article.create!(ticket: closed_ticket, sender: Ticket::Article::Sender.find_by!(name: 'Customer'), type: Ticket::Article::Type.find_by!(name: 'note'), internal: false, content_type: 'text/plain', body: 'Resolved shipment SHIP-40', created_by: customer, updated_by: customer)
+        ticket.reload.update!(state: Ticket::State.find_by!(name: 'new'))
+        puts JSON.generate(customer_id: customer.id.to_s, ticket_id: ticket.id.to_s, ticket_number: ticket.number.to_s, article_id: article.id.to_s, closed_ticket_id: closed_ticket.id.to_s, closed_ticket_number: closed_ticket.number.to_s, closed_article_id: closed_article.id.to_s)
+        service = Token.find_by!(action: 'api', token: '${serviceToken}')
+        calendar = Calendar.create!(name: 'Group calendar compatibility', timezone: 'America/New_York',
+          business_hours: { sat: { active: true, timeframes: [['23:30', '23:45']] } }, public_holidays: {},
+          created_by_id: owner.id, updated_by_id: owner.id)
+        runtime_user = service.user
+        runtime_user.group_ids_access_map = runtime_user.group_ids_access_map.merge(group.id => 'full', routing_group.id => 'full')
+        runtime_user.save!
+        puts JSON.generate(calendar_routing: {
+          calendarId: calendar.id.to_s, normalGroupId: group.id.to_s,
+          afterHoursGroupId: routing_group.id.to_s, externalGroupId: ticket.wasalx_group_id
+        })
+      `);
+      const seeded = JSON.parse(seed.split("\n").find((line) => line.startsWith("{")) ?? "");
+      Object.assign(state, { customerId: seeded.customer_id, ticketId: seeded.ticket_id, ticketNumber: seeded.ticket_number, articleId: seeded.article_id, closedTicketId: seeded.closed_ticket_id, closedTicketNumber: seeded.closed_ticket_number, closedArticleId: seeded.closed_article_id });
+      state.links.push({ messageId: existingMessageId, ticketId: seeded.ticket_id, articleId: seeded.article_id });
+      state.links.push({ messageId: closedMessageId, ticketId: seeded.closed_ticket_id, articleId: seeded.closed_article_id });
     }
 
     process.stdout.write("[Zammad compatibility] Launch Chromium (deadline 30s)\n");
-    browser = await chromium.launch({ headless: true, timeout: 30_000 });
-    const signIn = async (page, username, loginPassword) => {
+    if (process.env.WASALX_ZAMMAD_PINNED_BROWSER === "1") {
+      ({ browser, close: closeBrowser } = await launchPinnedZammadChromium());
+    } else {
+      browser = await chromium.launch({ headless: true, timeout: 30_000 });
+      closeBrowser = () => browser.close();
+    }
+    const signIn = async (page, username, loginPassword, { locale = "en-us" } = {}) => {
       await page.goto(`${zammadOrigin}/desktop/login`, { waitUntil: "domcontentloaded" });
       assert.equal(await page.getByRole("link", { name: "Register" }).count(), 0);
       await page.getByLabel("Username / Email").fill(username);
       await page.getByLabel("Password").fill(loginPassword);
       await page.getByRole("button", { name: "Sign in" }).click();
-      const betaDisclaimer = page.getByRole("dialog", { name: "New desktop BETA UI" });
+      await page.waitForURL((url) => !url.pathname.endsWith("/login"));
+      const betaDisclaimer = locale === "ar"
+        ? page.getByRole("dialog").first()
+        : page.getByRole("dialog", { name: "New desktop BETA UI" });
       await betaDisclaimer.waitFor({ state: "visible", timeout: 5_000 }).catch(() => undefined);
-      if (await betaDisclaimer.isVisible()) await betaDisclaimer.getByRole("button", { name: "Confirm" }).click();
+      if (await betaDisclaimer.isVisible()) {
+        await (locale === "ar"
+          ? betaDisclaimer.getByRole("button").last()
+          : betaDisclaimer.getByRole("button", { name: "Confirm" })).click();
+      }
     };
     const nativeLocaleFixture = (login, locale) => {
       assert.ok([bootstrapEmail, agentEmail].includes(login));
@@ -1784,11 +1845,46 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       } finally { await adminContext.close(); }
 
     };
-    const legacyGrantUiProofs = [await proveNativeQueueGrant(scenarios[0])];
+    const seedDirectTicket = async ({ title, participant, provider, article, createdAt = null }) => {
+      const timestamp = createdAt === null ? "nil" : JSON.stringify(createdAt);
+      const seeded = await runStep("Seed the ticket template fixture", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner", `
+        require 'json'; original = Ticket.find(${Number(state.ticketId)})
+        t = Ticket.create!(title: ${JSON.stringify(title)}, group_id: original.group_id,
+          customer_id: original.customer_id, state_id: Ticket::State.find_by!(name: 'open').id,
+          created_by_id: original.customer_id, updated_by_id: original.customer_id,
+          created_at: ${timestamp}, updated_at: ${timestamp},
+          wasalx_connection_id: '${connectionId}', wasalx_group_id: ${JSON.stringify(participant)},
+          wasalx_group_name: 'Direct fixture customer', wasalx_provider: ${JSON.stringify(provider)},
+          wasalx_correlation_status: 'OPEN', wasalx_bot_conversation: 'true', wasalx_bot_state: 'HUMAN')
+        direct_article = Ticket::Article.create!(ticket: t, sender: Ticket::Article::Sender.find_by!(name: 'Customer'),
+          type: Ticket::Article::Type.find_by!(name: 'wasalx group message'), internal: false,
+          content_type: 'text/plain', body: ${JSON.stringify(article)}, preferences: { 'wasalx_origin' => 'provider' },
+          created_by_id: original.customer_id, updated_by_id: original.customer_id,
+          created_at: ${timestamp}, updated_at: ${timestamp})
+        # A persisted provider article can legitimately have no native Message-ID.
+        # Clear it after callbacks, then prove the actual GraphQL/browser fallback.
+        direct_article.update_columns(message_id: nil, message_id_md5: nil)
+        raise 'Empty native Message-ID fixture was not persisted' unless direct_article.reload.message_id.nil?
+        puts JSON.generate(id: t.id, article_id: direct_article.id, message_id: direct_article.message_id,
+          customer_id: t.customer_id, number: t.number,
+          ticket_created_at: t.reload.created_at.utc.iso8601(3), article_created_at: direct_article.created_at.utc.iso8601(3))
+      `);
+      const fixture = JSON.parse(seeded.split("\n").find(line => line.startsWith("{")));
+      assert.equal(fixture.message_id, null);
+      return fixture;
+    };
+    const templateTitle = "Direct template ticket";
+    const templateArticle = "Direct template request";
+    const legacyGrantUiProofs = [];
+    const completed = [];
+    let templateFixture;
+    let nativeMobileStorageState;
 
     const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: "Asia/Riyadh" });
     const page = await context.newPage();
     capturePageErrors(page);
+    if (runBrowserJourneys) {
+    legacyGrantUiProofs.push(await proveNativeQueueGrant(scenarios[0]));
     let desktopReplyReset;
     const entryResponse = await fetch(`${zammadOrigin}/?from=wasalx`, { redirect: "manual", signal: AbortSignal.timeout(15_000) });
     assert.equal(entryResponse.status, 302);
@@ -2145,34 +2241,6 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
 
     // Mirror only native ownership fields; this is not a real WasalX bot/provider-engine cycle.
     const directMarker = 'WX-NATIVE-DIRECT-RESET'; const directBody = `تم استلام طلبكم. ${directMarker}`;
-    const seedDirectTicket = async ({ title, participant, provider, article, createdAt = null }) => {
-      const timestamp = createdAt === null ? 'nil' : JSON.stringify(createdAt);
-      const seeded = await runStep("Seed the ticket template fixture", 120_000, "exec", '-T', 'zammad-railsserver', 'bundle', 'exec', 'rails', 'runner', `
-        require 'json'; original = Ticket.find(${Number(state.ticketId)})
-        t = Ticket.create!(title: ${JSON.stringify(title)}, group_id: original.group_id,
-          customer_id: original.customer_id, state_id: Ticket::State.find_by!(name: 'open').id,
-          created_by_id: original.customer_id, updated_by_id: original.customer_id,
-          created_at: ${timestamp}, updated_at: ${timestamp},
-          wasalx_connection_id: '${connectionId}', wasalx_group_id: ${JSON.stringify(participant)},
-          wasalx_group_name: 'Direct fixture customer', wasalx_provider: ${JSON.stringify(provider)},
-          wasalx_correlation_status: 'OPEN', wasalx_bot_conversation: 'true', wasalx_bot_state: 'HUMAN')
-        direct_article = Ticket::Article.create!(ticket: t, sender: Ticket::Article::Sender.find_by!(name: 'Customer'),
-          type: Ticket::Article::Type.find_by!(name: 'wasalx group message'), internal: false,
-          content_type: 'text/plain', body: ${JSON.stringify(article)}, preferences: { 'wasalx_origin' => 'provider' },
-          created_by_id: original.customer_id, updated_by_id: original.customer_id,
-          created_at: ${timestamp}, updated_at: ${timestamp})
-        # A persisted provider article can legitimately have no native Message-ID.
-        # Clear it after callbacks, then prove the actual GraphQL/browser fallback.
-        direct_article.update_columns(message_id: nil, message_id_md5: nil)
-        raise 'Empty native Message-ID fixture was not persisted' unless direct_article.reload.message_id.nil?
-        puts JSON.generate(id: t.id, article_id: direct_article.id, message_id: direct_article.message_id,
-          customer_id: t.customer_id, number: t.number,
-          ticket_created_at: t.reload.created_at.utc.iso8601(3), article_created_at: direct_article.created_at.utc.iso8601(3))
-      `);
-      const fixture = JSON.parse(seeded.split('\n').find(line => line.startsWith('{')));
-      assert.equal(fixture.message_id, null);
-      return fixture;
-    };
     const directFixture = await seedDirectTicket({
       title: 'Direct mounted-form HUMAN', participant: '12125550104@c.us', provider: 'WAHA',
       article: 'Direct fixture request',
@@ -2303,8 +2371,6 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     } finally { page.off('request', recordDirectMutation); }
 
     // Use a fresh META ticket so the preceding closed ticket and its form state stay intact.
-    const templateTitle = 'Direct template ticket';
-    const templateArticle = 'Direct template request';
     await runStep("Create the ticket template fixture database", 60_000,
       "exec", "-T", "zammad-postgresql", "createdb", "-U", "zammad", "wasalx_ticket_templates");
     const platformDbAuthority = runnerContainer ? "zammad-postgresql:5432" : await publishedAddress("zammad-postgresql", 5432);
@@ -2313,7 +2379,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       directory, tenantId, instanceId, connectionId, recipient: templateRecipient, zammadOrigin, serviceToken, signingSecret,
     });
     templateWindowExpiry = templateRuntime.expiresAt.toISOString();
-    const templateFixture = await seedDirectTicket({
+    templateFixture = await seedDirectTicket({
       title: templateTitle, participant: templateRecipient, provider: 'META', article: templateArticle,
       createdAt: templateRuntime.receivedAt.toISOString(),
     });
@@ -2424,7 +2490,6 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       },
     ];
     const refusalCode = 'META_TICKET_TEMPLATE_PAYMENT_RESPONSIBILITY_REQUIRED';
-    const completed = [];
     try {
       for (const labels of locales) {
         await openTemplateComposer(labels);
@@ -2568,7 +2633,6 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       await mobilePage.screenshot({ path: join(evidenceDirectory, `native-mobile-${name}-390.png`), fullPage: false });
       await checkMobileState(`${name}-after-capture`);
     };
-    let nativeMobileStorageState;
     let mobilePhase = "navigation";
     const channelChooser = mobilePage.getByRole("dialog", {
       name: "Dialog window with selections",
@@ -2905,11 +2969,22 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     } finally {
       await mobileContext.close();
     }
+    } else {
+      templateFixture = await seedDirectTicket({
+        title: templateTitle, participant: templateRecipient, provider: "META", article: templateArticle,
+        createdAt: new Date(Date.now() - 2 * 60 * 60_000).toISOString(),
+      });
+      templateWindowExpiry = new Date(Date.parse(templateFixture.ticket_created_at) + serviceWindowDuration).toISOString();
+      state.templateTicketId = templateFixture.id;
+    }
 
+    const followLatestProofs = [];
+    if (runBrowserMatrix) {
     for (const scenario of scenarios.slice(1)) legacyGrantUiProofs.push(await proveNativeQueueGrant(scenario));
     await setNativeLocale(bootstrapEmail, "en-us");
     const captureDirectory = join(evidenceDirectory, "agent-panel");
     await mkdir(captureDirectory, { recursive: true });
+    const capturePaths = [];
     const captureAgentPanel = async (capturePage, scenario) => {
       const locale = scenario.locale === "ar" ? "ar" : "en";
       const arabic = locale === "ar";
@@ -2947,6 +3022,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
           const path = join(captureDirectory, `${screen}-${viewport}-${theme}-${locale}.png`);
           const png = await capturePage.screenshot({ path, animations: "disabled" });
           assert.ok(png.length > 0, `Empty screenshot for ${screen}/${viewport}/${theme}/${locale}`);
+          capturePaths.push(path);
         }
       };
 
@@ -2988,18 +3064,37 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       }
       await capture("zammad-direct-template-action", templateAction);
     };
-    const followLatestProofs = [];
+    let signedInLocale = null;
+    let localeDesktopStorageState;
+    let localeMobileStorageState;
     for (const [index, scenario] of scenarios.entries()) {
       await setNativeLocale(agentEmail, scenario.locale);
+      if (!runBrowserJourneys && signedInLocale !== scenario.locale) {
+        const localeContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: "Asia/Riyadh" });
+        try {
+          const localePage = await localeContext.newPage();
+          capturePageErrors(localePage);
+          await signIn(localePage, agentEmail, agentPassword, { locale: scenario.locale });
+          await localePage.waitForFunction((expected) => document.documentElement.lang === expected, scenario.locale);
+          localeDesktopStorageState = await localeContext.storageState();
+          localeMobileStorageState = { cookies: localeDesktopStorageState.cookies, origins: [] };
+          signedInLocale = scenario.locale;
+        } finally {
+          await localeContext.close();
+        }
+      }
       const liveId = `17000000-0000-4000-8000-${String(index * 2 + 1).padStart(12, "0")}`;
       const incomingId = `17000000-0000-4000-8000-${String(index * 2 + 2).padStart(12, "0")}`;
       const prefix = scenario.locale === "ar" ? "تحديث الشحنة" : "Shipment update";
       state.liveMessages = [{ id: liveId, participant_name: "Native fixture", message_text: `${prefix} ${scenario.name}`,
         from_me: false, provider_timestamp: "2026-08-21T10:00:00.000Z", latest_mutation: null,
         quote_allowed: true, ticket_creatable: false, linked_to_ticket: false }];
+      const matrixStorageState = runBrowserJourneys
+        ? (scenario.mobile ? nativeMobileStorageState : await context.storageState())
+        : (scenario.mobile ? localeMobileStorageState : localeDesktopStorageState);
       const matrixContext = await browser.newContext({ viewport: scenario.viewport, timezoneId: "Asia/Riyadh",
         isMobile: scenario.mobile, hasTouch: scenario.mobile, reducedMotion: "reduce",
-        storageState: scenario.mobile ? nativeMobileStorageState : await context.storageState() });
+        storageState: matrixStorageState });
       const matrixPage = await matrixContext.newPage();
       const matrixStart = state.requests.length;
       const samples = [];
@@ -3103,10 +3198,13 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       } finally { await matrixContext.close(); }
     }
     assert.equal((await readdir(captureDirectory)).filter(name => name.endsWith(".png")).length, 40);
+    const captureManifest = process.env.WASALX_ZAMMAD_CAPTURE_MANIFEST;
+    if (captureManifest) await writeFile(captureManifest, capturePaths.join("\n") + "\n");
     state.liveMessages = [];
     await setNativeLocale(agentEmail, "en-us");
-    const containerIds = docker(directory, project, "ps", "--all", "--quiet").split(/\s+/u).filter(Boolean);
-    const containers = JSON.parse(execFileSync("docker", ["inspect", ...containerIds], { encoding: "utf8", timeout: 20_000, killSignal: "SIGKILL" }));
+    // Keep signal handlers responsive until the owned Chromium container is removed.
+    const containerIds = (await runCompose(directory, project, ["ps", "--all", "--quiet"], 120_000)).split(/\s+/u).filter(Boolean);
+    const containers = JSON.parse((await runDocker(["inspect", ...containerIds], 20_000)).stdout);
     const actualCaps = containers.map(container => {
       const service = container.Config.Labels["com.docker.compose.service"];
       const cap = resourceCaps[service] ?? finiteCap;
@@ -3116,30 +3214,37 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
       return { id: container.Id, service, running: container.State.Running, ...cap };
     });
     await writeFile(join(evidenceDirectory, "resource-caps-actual.json"), JSON.stringify(actualCaps, null, 2));
+    }
 
     await writeFile(join(evidenceDirectory, "evidence.json"), JSON.stringify({
-      candidate: process.env.GITHUB_SHA ?? "local", image,
+      candidate: process.env.GITHUB_SHA ?? "local", image, compatibilityPart,
       requestPaths: state.requests.map((request) => `${request.method} ${request.path}${request.query}`),
       seriousAccessibilityViolations: 0,
       compiledPlugins: { workspaceRoute: true, ticketSidebar: true, ticketArticleAction: true },
-      ticketTemplate: { journeys: completed, provider: "simulated", missingAccountStatus: 409,
-        addonSource: packagePin.commit, packageVersion: packagePin.packageVersion, packageSha256: packagePin.packageSha256 },
-      legacyNativeUsersQueueGrant: legacyGrantUiProofs[0],
+      ...(runBrowserJourneys ? {
+        ticketTemplate: { journeys: completed, provider: "simulated", missingAccountStatus: 409,
+          addonSource: packagePin.commit, packageVersion: packagePin.packageVersion, packageSha256: packagePin.packageSha256 },
+        legacyNativeUsersQueueGrant: legacyGrantUiProofs[0],
+      } : {}),
       nativeLocaleViewportAcceptance: { permissionSaves: legacyGrantUiProofs, groups: followLatestProofs },
-          packageLifecycle: ["predecessor", "current-blocked-by-reference", "current", "rollback", "current"],
+      packageLifecycle: runLifecycleChecks
+        ? ["predecessor", "current-blocked-by-reference", "current", "rollback", "current"]
+        : ["current"],
     }, null, 2));
     await context.close();
     assert.deepEqual(observedGroupActors, new Set(groupActorExpectations.keys()));
-    assert.ok(state.requests.some((request) => request.path.endsWith(`/messages/${createMessageId}/tickets`)));
-    assert.ok(state.requests.some((request) => request.path.endsWith(`/messages/${linkMessageId}/tickets`)));
-    const createdCustomer = await runStep("Read the browser-created customer", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner",
-      `require 'json'; user=User.find_by!(login: '${createCustomerLogin}'); puts JSON.generate(login:user.login,active:user.active,customer:user.permissions?('ticket.customer'))`);
-    assert.deepEqual(JSON.parse(createdCustomer.split("\n").find((line) => line.startsWith("{")) ?? ""), {
-      login: createCustomerLogin, active: true, customer: true,
-    });
+    if (runBrowserJourneys) {
+      assert.ok(state.requests.some((request) => request.path.endsWith(`/messages/${createMessageId}/tickets`)));
+      assert.ok(state.requests.some((request) => request.path.endsWith(`/messages/${linkMessageId}/tickets`)));
+      const createdCustomer = await runStep("Read the browser-created customer", 120_000, "exec", "-T", "zammad-railsserver", "bundle", "exec", "rails", "runner",
+        `require 'json'; user=User.find_by!(login: '${createCustomerLogin}'); puts JSON.generate(login:user.login,active:user.active,customer:user.permissions?('ticket.customer'))`);
+      assert.deepEqual(JSON.parse(createdCustomer.split("\n").find((line) => line.startsWith("{")) ?? ""), {
+        login: createCustomerLogin, active: true, customer: true,
+      });
+    }
     // The final isolated fixture changes service ownership; no browser work may follow it.
-    await browser.close();
-    browser = undefined;
+    await closeBrowser();
+    closeBrowser = undefined;
     if (compatibilityPart === "all") {
       // The native checks change service ownership and must follow all browser work.
       await runNativeChecks({ directory, evidenceDirectory, runStep, runRuntimeStep, mailboxFixture, soleGroupProof });
@@ -3148,7 +3253,7 @@ test("package upgrade, route, and group workspace operate in the immutable Zamma
     primaryError = error;
   } finally {
     await settleNativeCompatibility({ project, directory, runnerContainer, runnerConnected, primaryError,
-      closeBrowser: async () => { if (browser) await browser.close(); },
+      closeBrowser: async () => { await closeBrowser?.(); },
       closeFixture: async () => {
         const closeError = fixture && await new Promise(resolve => fixture.close(resolve));
         await Promise.all(fixtureRequests);

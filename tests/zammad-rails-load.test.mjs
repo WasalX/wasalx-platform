@@ -127,7 +127,7 @@ test("Zammad verifies the architecture-specific OpenSSL APK before offline insta
   assert.match(dockerfile, /for apk_entry in APKINDEX\.tar\.gz "\$apk_name"; do/u);
   const fetch = dockerfile.indexOf('--output "$apk_repository/$apk_arch/$apk_entry" "https://apk.cgr.dev/chainguard/$apk_arch/$apk_entry"');
   const verify = dockerfile.indexOf('"$apk_repository/$apk_arch/$apk_name" | sha256sum --check --strict', fetch);
-  const install = dockerfile.indexOf('apk --no-network --repositories-file /dev/null --repository "$apk_repository" add --no-cache "openssl-dev=${OPENSSL_VERSION}"', verify);
+  const install = dockerfile.indexOf('apk --no-network --repositories-file=/dev/null --repository="$apk_repository" add --no-cache "openssl-dev=${OPENSSL_VERSION}"', verify);
   assert.ok(fetch > 0 && verify > fetch && install > verify, "install the pinned package by version through the signed local index");
   assert.doesNotMatch(dockerfile, /--allow-untrusted|apk add --no-cache ['"]openssl-dev=/u);
 });
