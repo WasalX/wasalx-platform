@@ -9,6 +9,8 @@ import { assertSignedSupportJourneys } from "./support/slice-three-support.fixtu
 import { assertSignedAuditDownloads } from "./support/signed-audit-downloads.mjs";
 import { Pool } from "pg";
 import { assertSignedOperatorBoundary, assertSignedOperatorEmptyQueue } from "./support/signed-platform-operator-journeys.mjs";
+import { assertAuthErrorPagesStartNoSignIn } from "./support/signed-auth-error-pages.fixture.mjs";
+import { assertPlatformLoadingFollowsStoredTheme } from "./support/signed-platform-loading-theme.fixture.mjs";
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { assertSignedOwnerPrivacy } from "./support/signed-owner-privacy.mjs";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
@@ -450,9 +452,12 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       });
     }
 
+    await assertAuthErrorPagesStartNoSignIn(t, { resources, portalOrigin });
+
     // The operator sign-in checks the first tenant. Run it before later journeys seed more tenants.
     await assertSignedOperatorEmptyQueue(t, { resources, portalOrigin, signIn });
     await assertSignedOperatorBoundary(t, { resources, portalOrigin, signIn });
+    await assertPlatformLoadingFollowsStoredTheme(t, { resources, portalOrigin, signIn });
 
     await assertSignedUsageCsv(t, resources, portalOrigin);
     await assertSignedTransitionPaging(t, resources, portalOrigin);

@@ -8,6 +8,7 @@ import {
   readStableLayout,
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
+import { expectNameStartsWithLabel } from "./label-in-name";
 import { waitForTenantView } from "./tenant-view-ready";
 
 type QuickJumpRole = "tenant_admin" | "supervisor" | "agent" | "auditor";
@@ -103,10 +104,15 @@ export function registerQuickJumpJourneys(
       ? t("inbox.title")
       : t(`tenant.navigation.${view}` as MessageKey);
   const viewTitle = (view: string) => t(TENANT_VIEW_TITLES[view]![0]);
+  // includeHidden also reads the aria-hidden key hint into the name, so this
+  // lookup matches the label prefix; the visible trigger's exact name is
+  // asserted in the trigger journey below.
   const trigger = (page: Page) =>
     page.locator(".topbar").getByRole("button", {
-      name: t("tenant.quickJump.triggerLabel"),
-      exact: true,
+      name: new RegExp(
+        `^${t("tenant.quickJump.trigger").replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}`,
+        "u",
+      ),
       includeHidden: true,
     });
   const dialog = (page: Page) =>
@@ -361,7 +367,10 @@ export function registerQuickJumpJourneys(
         return;
       }
       await expect(trigger(page)).toBeVisible();
-      await expect(trigger(page)).toContainText(t("tenant.quickJump.trigger"));
+      await expectNameStartsWithLabel(trigger(page), t("tenant.quickJump.trigger"));
+      await expect(trigger(page)).toHaveAccessibleName(
+        t("tenant.quickJump.trigger"),
+      );
       if (
         await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches)
       ) {

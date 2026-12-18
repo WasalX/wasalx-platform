@@ -7,10 +7,23 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { localeFromLanguageTag, type Locale } from "../lib/i18n/locales.ts";
+import type { Locale } from "../lib/i18n/locales.ts";
+import {
+  recoverySurface,
+  resolveBoundaryLocale,
+  resolveBoundaryTheme,
+  type BoundarySurface,
+  type BoundaryTheme,
+} from "./boundary-resolution.ts";
 
-export type BoundarySurface = "public" | "tenant" | "platform";
-export type BoundaryTheme = "dark" | "light";
+export {
+  recoverySurface,
+  resolveBoundaryLocale,
+  resolveBoundaryTheme,
+  type BoundarySurface,
+  type BoundaryTheme,
+};
+
 export const boundaryLocaleStorageKey = "wasalx:locale";
 type BoundaryPreferenceSeedValue = {
   locale: Locale;
@@ -28,49 +41,6 @@ export function BoundaryPreferenceSeed({
   children: ReactNode;
 }) {
   return createElement(BoundaryPreferenceContext.Provider, { value }, children);
-}
-
-export function recoverySurface(pathname: string): BoundarySurface {
-  if (pathname.startsWith("/platform")) return "platform";
-  if (
-    pathname.startsWith("/app") ||
-    pathname.startsWith("/auth") ||
-    pathname.startsWith("/invitations")
-  )
-    return "tenant";
-  return "public";
-}
-
-export function resolveBoundaryLocale(input: {
-  stored?: string | null;
-  documentLanguage?: string | null;
-  navigatorLanguage?: string | null;
-  documentIsFallback?: boolean;
-}): Locale {
-  return (
-    localeFromLanguageTag(input.stored) ??
-    (input.documentIsFallback
-      ? null
-      : localeFromLanguageTag(input.documentLanguage)) ??
-    localeFromLanguageTag(input.navigatorLanguage) ??
-    localeFromLanguageTag(input.documentLanguage) ??
-    "en"
-  );
-}
-
-export function resolveBoundaryTheme(input: {
-  stored?: string | null;
-  domTheme?: string | null;
-  prefersLight?: boolean;
-  documentIsFallback?: boolean;
-}): BoundaryTheme {
-  if (input.stored === "dark" || input.stored === "light") return input.stored;
-  if (
-    !input.documentIsFallback &&
-    (input.domTheme === "dark" || input.domTheme === "light")
-  )
-    return input.domTheme;
-  return input.prefersLight ? "light" : "dark";
 }
 
 export function rememberBoundaryLocale(locale: Locale) {

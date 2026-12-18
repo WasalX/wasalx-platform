@@ -109,8 +109,8 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   await dialog.getByRole("button", { name: t("tenant.metaSignup.manual"), exact: true }).click();
   const optional = dialog.getByRole("checkbox", { name: t("tenant.setup.review.metaGroupsAccept") });
   await expect(optional).not.toBeChecked();
-  await dialog.getByLabel(t("tenant.setup.meta.phoneId"), { exact: true }).fill("123456789");
-  await dialog.getByLabel(t("tenant.setup.meta.wabaId"), { exact: true }).fill("987654321");
+  await dialog.getByRole("textbox", { name: t("tenant.setup.meta.phoneId"), exact: true }).fill("123456789");
+  await dialog.getByRole("textbox", { name: t("tenant.setup.meta.wabaId"), exact: true }).fill("987654321");
   await dialog.getByLabel(t("tenant.setup.meta.token")).fill("synthetic-browser-token-not-a-credential");
   await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
   for (const [index, status] of [409, 503].entries()) {
@@ -135,12 +135,28 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
     expect(creates).toHaveLength(index + 1);
     expect(successfulCreates).toBe(0);
     await expect(dialog.getByRole("button", { name: t("tenant.setup.actions.view"), exact: true })).toHaveCount(0);
-    await dialog.getByRole("button", { name: t("tenant.setup.actions.back"), exact: true }).click();
-    await expect(dialog.getByLabel(t("tenant.setup.meta.phoneId"), { exact: true })).toHaveValue("123456789");
-    await expect(dialog.getByLabel(t("tenant.setup.meta.wabaId"), { exact: true })).toHaveValue("987654321");
+    const startSetup = dialog.getByRole("button", { name: t("tenant.setup.actions.start"), exact: true });
+    if (index === 0) {
+      await dialog.getByRole("button", { name: t("tenant.setup.actions.back"), exact: true }).click();
+    } else {
+      // #1510: Start setup stays enabled after the token is cleared; pressing it returns to the fields, which name the token.
+      await expect(startSetup).toBeEnabled();
+      await startSetup.click();
+      await expect(dialog.getByRole("heading", { level: 2, name: t("tenant.setup.steps.reviewTitle"), exact: true })).toBeVisible();
+    }
+    await expect(dialog.getByRole("textbox", { name: t("tenant.setup.meta.phoneId"), exact: true })).toHaveValue("123456789");
+    await expect(dialog.getByRole("textbox", { name: t("tenant.setup.meta.wabaId"), exact: true })).toHaveValue("987654321");
     const token = dialog.getByLabel(t("tenant.setup.meta.token"));
     await expect(token).toHaveValue("");
-    await expect(dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true })).toBeDisabled();
+    // #1494: Continue names the cleared token and moves focus to it instead of staying silently disabled.
+    if (index === 0) await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
+    await expect(dialog.locator("#connection-meta-token-error")).toHaveText(t("tenant.setup.fieldErrors.tokenRequired"));
+    await expect(token).toHaveAttribute("aria-describedby", "connection-meta-token-error connection-meta-token-help");
+    await expect(token).toHaveAttribute("aria-invalid", "true");
+    await expect(token).toBeFocused();
+    await expect(token).toHaveAccessibleDescription(new RegExp(`^${t("tenant.setup.fieldErrors.tokenRequired")}`, "u"));
+    // A blocked press never submits the connection.
+    expect(creates).toHaveLength(index + 1);
     await token.fill("synthetic-browser-token-not-a-credential");
     await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
   }
@@ -164,7 +180,7 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   const oldAborted = page.waitForEvent("requestfailed", { predicate: request => request === oldRequest });
   await sync.click();
   expect((await oldAborted).failure()?.errorText).toBe("net::ERR_ABORTED");
-  const subject = details.getByLabel(t("tenant.connection.officialGroups.subject"), { exact: true });
+  const subject = details.getByRole("textbox", { name: t("tenant.connection.officialGroups.subject"), exact: true });
   await expect(subject).toBeVisible();
   releaseOldCapability!();
   await expect.poll(() => oldCapabilitySettled).toBe(true);

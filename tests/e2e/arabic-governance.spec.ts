@@ -1,0 +1,118 @@
+import { expect, test } from "@playwright/test";
+import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
+import {
+  expectBackendError,
+  expectBackendUrlError,
+  installArabicHooks,
+  open,
+  role,
+} from "./arabic-spec.fixture";
+import {
+  auditWorkspaceJourney,
+  registerAuditPagingJourney,
+} from "./audit-workspace.fixture";
+import { registerPrivacySettingsJourneys } from "./privacy-settings.fixture";
+import { registerSettingsControlJourneys } from "./settings-controls.fixture";
+import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
+import {
+  registerSliceThreeAccessJourneys,
+  registerSliceThreeTabletJourneys,
+} from "./slice-three-access.fixture";
+import { registerSliceThreeUiRegressions } from "./slice-three-ui-regressions.fixture";
+import { registerTeamActionJourneys } from "./team-actions.fixture";
+import { captureViewport } from "./viewport-capture";
+import {
+  accountObservationJourney,
+  supportScopeJourney,
+} from "./workspace-access.fixture";
+
+installArabicHooks();
+registerPrivacySettingsJourneys("ar", role);
+registerAuditPagingJourney("ar", role);
+
+test(
+  "Audit uses localized workspace actions and truthful actors with permitted CSV export",
+  { tag: "@tablet" },
+  async ({ page }, testInfo) => {
+    await auditWorkspaceJourney(page, "ar", role, testInfo);
+  },
+);
+
+(role !== "agent" ? test : test.skip)(
+  "Arabic linked account observations warn without changing Source membership",
+  async ({ page }, testInfo) => {
+    await accountObservationJourney(page, testInfo, "ar");
+  },
+);
+
+(role === "tenant_owner" ? test : test.skip)(
+  "support scope preserves department assignment",
+  async ({ page }, testInfo) => {
+    await supportScopeJourney(page, testInfo, "ar");
+  },
+);
+
+if (role === "tenant_owner") {
+  for (const [view, operation, title, expected] of [
+    [
+      "team",
+      "TEAM_LIST",
+      arabicMessages["teamsAdmin.title"],
+      arabicMessages["teamsAdmin.listFailed"],
+    ],
+    [
+      "settings",
+      "MAILBOX_LIST",
+      arabicMessages["mailboxes.title"],
+      arabicMessages["mailboxes.failed"],
+    ],
+  ] as const) {
+    test(`Arabic ${operation} failure uses catalogue text`, async ({
+      page,
+    }, testInfo) => {
+      const englishError = "Could not load the administration records.";
+      const status = 500;
+      await page.route("**/api/inbox", async (route) => {
+        const request = route.request();
+        if (
+          request.method() !== "POST" ||
+          request.postDataJSON().operation !== operation
+        )
+          return route.fallback();
+        expectBackendUrlError(page, request.url(), status);
+        await route.fulfill({ status, json: { error: englishError } });
+      });
+      await open(page, view);
+      if (view === "team") {
+        await page
+          .getByRole("tab", { name: arabicMessages["tenant.team.tabs.teams"] })
+          .click();
+      }
+      if (view === "settings") {
+        await page
+          .getByRole("tab", {
+            name: arabicMessages["tenant.settings.sections.mailboxes"],
+            exact: true,
+          })
+          .click();
+      }
+      const panel = page.getByRole("region", { name: title, exact: true });
+      await expect(panel.getByRole("alert")).toHaveText(expected);
+      await expect(page.getByText(englishError, { exact: false })).toHaveCount(
+        0,
+      );
+      await panel.scrollIntoViewIfNeeded();
+      await testInfo.attach(`${view}-load-error-ar-${testInfo.project.name}`, {
+        body: await captureViewport(page, panel.getByRole("alert")),
+        contentType: "image/png",
+      });
+    });
+  }
+}
+
+registerTeamActionJourneys("ar", role, open);
+registerSliceOneAdminAndAccessJourneys("ar", role, open, expectBackendError);
+registerSliceThreeAccessJourneys("ar", role, open, expectBackendError);
+registerSliceThreeTabletJourneys("ar", role, open);
+registerSliceThreeUiRegressions("ar", role, open, expectBackendError);
+registerSettingsControlJourneys("ar", role, open);

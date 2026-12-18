@@ -27,7 +27,7 @@ export default async function AuthenticationErrorPage({
   const translate = createTranslator(getMessages(locale));
   const detail=translate(reason&&Object.hasOwn(authenticationErrorDetails,reason)?authenticationErrorDetails[reason as keyof typeof authenticationErrorDetails]:"auth.error.default");
   return (
-    <InvitationShell className={styles.page} locale={locale} header={{ home: translate("marketing.navigation.homeAria"), navigation: translate("marketing.navigation.primary"), product: translate("marketing.navigation.product"), signIn: translate("common.actions.signIn"), language: translate("common.locale.label"), languageError: translate("common.errors.generic") }}>
+    <InvitationShell className={styles.page} followTenantTheme locale={locale} header={{ home: translate("marketing.navigation.homeAria"), navigation: translate("marketing.navigation.primary"), product: translate("marketing.navigation.product"), signIn: translate("common.actions.signIn"), language: translate("common.locale.label"), languageError: translate("common.errors.generic") }}>
       <section className={styles.panel}>
         <div aria-hidden="true" className={styles.icon} data-tone="danger"><MarketingIcon name="alert"/></div>
         <h1>{translate(reason === "expired" || reason === "invalid_callback" ? "auth.error.expiredTitle" : "auth.error.title")}</h1>

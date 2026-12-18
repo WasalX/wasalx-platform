@@ -3,6 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { recordStructuredLog, safeRequestId } from "@wasalx/observability";
 import { metaThreadControlBody, type MetaRoutingRole } from "@wasalx/core/meta-routing";
 import { parseWahaTestRecipientAllowlist } from "@wasalx/core/waha-test-recipient-scope";
+import { officialGroupTextProblem } from "@wasalx/core/operator-field-rules";
 import { metaTestSendAllowed } from "@wasalx/core/meta-test-recipient-scope";
 import { MetaAccountRelationError, MetaCredentialMetadataError, verifyMetaAccountRelation, verifyMetaCredentialMetadata, type MetaAccountRelation, type MetaCredentialMetadata } from "@wasalx/core/meta-account-relation";
 
@@ -382,12 +383,9 @@ function validatedUpdate(input: UpdateOfficialGroupInput) {
 }
 
 function groupText(value: unknown, maximum: number, allowEmpty: boolean) {
-  if (typeof value !== "string" || hasUnsafeCharacters(value)) throw invalidInput("The group text is invalid.");
-  const normalized = value.trim().normalize("NFC");
-  if ((!allowEmpty && !normalized) || [...normalized].length > maximum) {
-    throw invalidInput("The group text is invalid.");
-  }
-  return normalized;
+  // The Official groups form checks this same rule before it sends.
+  if (officialGroupTextProblem(value, maximum, allowEmpty) !== null) throw invalidInput("The group text is invalid.");
+  return (value as string).trim().normalize("NFC");
 }
 
 function validatedId(value: unknown, label: string) {
@@ -524,9 +522,3 @@ function hasControlCharacters(value: string) {
   });
 }
 
-function hasUnsafeCharacters(value: string) {
-  return Array.from(value).some((character) => {
-    const code = character.codePointAt(0) ?? 0;
-    return code === 0 || code === 127 || (code < 32 && code !== 9 && code !== 10 && code !== 13);
-  });
-}

@@ -2,6 +2,7 @@ import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser
 import { expect, type ConsoleMessage, type Locator, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
 import { uiErrorMessage } from "../../lib/ui-error";
+import { formatNumber } from "../../lib/i18n/format.ts";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
 import { computedContrast, expectBorderBoundary } from "./control-contrast";
@@ -115,7 +116,7 @@ export async function metaSignupJourney(
     }
     return route.fulfill({ json: current });
   });
-  const open = async () => {
+  const open = async (typedName = "Customer service") => {
     await page.goto("/app?view=connections", { waitUntil: "commit" });
     await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
     const connect = page.getByRole("button", { name: t("tenant.connections.connect"), exact: true });
@@ -125,18 +126,28 @@ export async function metaSignupJourney(
     await dialog.getByLabel(t("tenant.setup.name.label")).fill("x".repeat(101));
     await dialog.getByText(t("tenant.setup.providers.metaTitle"), { exact: true }).click();
     await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveAttribute("maxlength", "100");
-    await expect(dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true })).toBeDisabled();
-    await expect(dialog.getByText(t("tenant.metaSignup.nameHelp"), { exact: true })).toBeVisible();
-    await dialog.getByLabel(t("tenant.setup.name.label")).fill("Customer service");
+    // #1494: Continue stays enabled, names the rejected field and moves focus to it.
     await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
+    const tooLong = t("tenant.setup.fieldErrors.nameTooLong").replace("{max}", formatNumber(100, locale));
+    await expect(dialog.locator("#connection-name-error")).toHaveText(tooLong);
+    await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveAttribute("aria-describedby", "connection-name-error connection-name-help");
+    await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toBeFocused();
+    await expect(dialog.getByText(t("tenant.metaSignup.nameHelp"), { exact: true })).toBeVisible();
+    await dialog.getByLabel(t("tenant.setup.name.label")).fill(typedName);
+    await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveValue(typedName);
+    await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
+    // #1510 review: step 1 and Start check one rule on the trimmed name they send, so a name step 1 accepts always starts.
+    await expect(dialog.locator("#connection-name-error")).toHaveCount(0);
     return dialog;
   };
-  let dialog = await open();
+  // A pasted trailing tab is trimmed away before the name is checked and sent.
+  let dialog = await open("Customer service\t");
   if (!dialog) return;
   await expect(dialog.getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true })).toBeEnabled();
   await dialog.getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true }).evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
   await expect(dialog.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true })).toBeVisible();
   expect(calls.filter(call => call.path === "attempts")).toHaveLength(1);
+  expect(calls.find(call => call.path === "attempts")!.body.name).toBe("Customer service");
   // DESIGN.md: header, body and footer share one 16 px inset; primary actions are violet; the manual route reads as a link.
   const inset = await dialog.locator(".modal-head").evaluate(element => getComputedStyle(element).paddingInlineStart);
   expect(inset).toBe("16px");
@@ -256,12 +267,16 @@ export async function metaSignupJourney(
 
   // An awaiting attempt has no recoverable browser challenge after reload.
   current = initial();
-  dialog = await open();
+  // A trailing form feed is trimmed the same way; starting again sends the trimmed name.
+  dialog = await open("Customer service\f");
   await expect(dialog!.getByText(t("tenant.metaSignup.resumeAuthorization"), { exact: true })).toBeVisible();
   await expect(dialog!.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true })).toHaveCount(0);
   await dialog!.getByRole("button", { name: t("tenant.metaSignup.cancel"), exact: true }).click();
+  const attemptsBeforeStartAgain = calls.filter(call => call.path === "attempts").length;
   await dialog!.getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true }).click();
   await dialog!.getByRole("button", { name: t("tenant.metaSignup.connect"), exact: true }).click();
+  expect(calls.filter(call => call.path === "attempts")).toHaveLength(attemptsBeforeStartAgain + 1);
+  expect(calls.filter(call => call.path === "attempts").at(-1)!.body.name).toBe("Customer service");
   await dialog!.getByRole("button", { name: t("tenant.metaSignup.cancel"), exact: true }).click();
   await expect(dialog!.getByText(t("tenant.metaSignup.status.CANCELLED"), { exact: true })).toBeVisible();
   await page.evaluate(() => (window as unknown as { metaSignupCallbacks: ((value: unknown) => void)[] }).metaSignupCallbacks.at(-1)!({ authResponse: { code: "late-code" } }));

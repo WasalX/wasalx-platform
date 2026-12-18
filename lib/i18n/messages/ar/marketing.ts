@@ -6,7 +6,7 @@ export const arabicMarketingMessages = {
   "marketing.metadata.description":
     "طلبات عملائك من قروبات واتساب وتحويلات البوت والإيميل تصير تذاكر، وفريقك يوزّعها ويردّ ويتابع من مكان واحد.",
   "marketing.navigation.skip": "انتقل للمحتوى",
-  "marketing.navigation.homeAria": "الرئيسية في WasalX",
+  "marketing.navigation.homeAria": "WasalX: الصفحة الرئيسية",
   "marketing.navigation.primary": "التنقل الرئيسي",
   "marketing.navigation.product": "كيف يشتغل",
   "marketing.navigation.contact": "الأسعار والتجربة",

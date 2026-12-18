@@ -221,6 +221,7 @@ export function Connections({
                     <td>
                       <button
                         className="button small"
+                        data-connection-action={String(row.id)}
                         onClick={() => open(String(row.id))}
                         aria-label={t("tenant.connections.viewNamed", {
                           name: String(row.name),

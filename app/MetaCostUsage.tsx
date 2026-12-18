@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import type { MetaCostUsageSnapshot } from "../packages/core/src/meta-cost";
 import { formatDateTime, formatNumber } from "../lib/i18n/format";
 import { useI18n } from "./I18nProvider";
-import { ScrollRegion } from "./tenant-ui";
+import { NativeDateField, ScrollRegion } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import styles from "./MetaCostUsage.module.css";
 import {MetaCostStatements} from "./MetaCostStatements";
@@ -59,10 +59,10 @@ export function MetaCostUsage({open,canExport,platform,management,refreshKey=0}:
   const rows=snapshot?.rows.slice(currentPage*100,(currentPage+1)*100)??[];
   return open?<div className={styles.content}>
       <p className={styles.help}>{t("cost.description")}</p>
-      <div className={styles.filters}>
+      <div className={`${styles.filters} ${styles.period}`}>
         <label>{t("cost.account")}<select value={account} onChange={event=>{setAccount(event.target.value);setPage(0);}}><option value="unattributed">{t("cost.unattributed")}</option>{accounts.map((item,index)=><option key={item.id} value={item.id}>{item.names.join(" / ")||t("cost.accountFallback",{count:formatNumber(index+1,locale)})}</option>)}</select></label>
-        <label>{t("cost.from")}<input type="datetime-local" value={window.from} onChange={event=>{const from=event.currentTarget.value;setWindow(period=>({...period,from}));setPage(0);}}/></label>
-        <label>{t("cost.to")}<input type="datetime-local" value={window.to} onChange={event=>{const to=event.currentTarget.value;setWindow(period=>({...period,to}));setPage(0);}}/></label>
+        <NativeDateField label={t("cost.from")} type="datetime-local" value={window.from} onChange={event=>{const from=event.currentTarget.value;setWindow(period=>({...period,from}));setPage(0);}}/>
+        <NativeDateField label={t("cost.to")} type="datetime-local" value={window.to} onChange={event=>{const to=event.currentTarget.value;setWindow(period=>({...period,to}));setPage(0);}}/>
         {canExport?<button type="button" disabled={loading||downloading||!snapshot||invalid} onClick={()=>void download()}>{t(downloading?"cost.exporting":"cost.export")}</button>:null}
       </div>
       {invalid?<p role="alert">{t("cost.invalidPeriod")}</p>:null}

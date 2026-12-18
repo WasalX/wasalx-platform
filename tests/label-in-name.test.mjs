@@ -1,0 +1,305 @@
+import assert from "node:assert/strict";
+import { readdir, readFile } from "node:fs/promises";
+import test from "node:test";
+import ts from "typescript";
+
+import { arabicMessages } from "../lib/i18n/messages/ar/index.ts";
+import { englishMessages } from "../lib/i18n/messages/en/index.ts";
+import { formatNumber } from "../lib/i18n/format.ts";
+import { interpolateMessage, pluralCategory } from "../lib/i18n/translate.ts";
+
+// WCAG 2.2 SC 2.5.3 Label in Name (#1486): a control that shows text and also
+// carries an aria-label must have a name that starts with the text it shows,
+// so a speech-input user can say what they see. This check covers every
+// statically resolvable case in app/: an aria-label from one t("key") call on a
+// control whose visible text is static JSX text or t("key") calls. Controls
+// whose name or text depends on runtime values are covered in the browser by
+// axe's label-content-name-mismatch rule (expectAxeClean in tests/helpers/axe.ts).
+
+const root = new URL("../", import.meta.url);
+const catalogs = { en: englishMessages, ar: arabicMessages };
+const translators = new Set(["t", "translate"]);
+const controlTags = new Set(["a", "button", "Link", "summary"]);
+const controlRoles = new Set([
+  "button",
+  "checkbox",
+  "link",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "option",
+  "radio",
+  "switch",
+  "tab",
+  "treeitem",
+]);
+
+async function sourceFiles(directory) {
+  const entries = await readdir(new URL(directory, root), {
+    withFileTypes: true,
+  });
+  const files = [];
+  for (const entry of entries) {
+    const path = `${directory}${entry.name}`;
+    if (entry.isDirectory()) files.push(...(await sourceFiles(`${path}/`)));
+    else if (entry.name.endsWith(".tsx")) files.push(path);
+  }
+  return files.sort();
+}
+
+function attribute(element, name) {
+  return element.attributes.properties.find(
+    (property) =>
+      ts.isJsxAttribute(property) && property.name.getText() === name,
+  );
+}
+
+function staticString(attr) {
+  if (!attr?.initializer) return attr ? "true" : undefined;
+  if (ts.isStringLiteral(attr.initializer)) return attr.initializer.text;
+  const expression = attr.initializer.expression;
+  if (expression && ts.isStringLiteralLike(expression)) return expression.text;
+  if (expression && expression.kind === ts.SyntaxKind.TrueKeyword)
+    return "true";
+  return undefined;
+}
+
+function translationKey(expression) {
+  if (
+    expression &&
+    ts.isCallExpression(expression) &&
+    ts.isIdentifier(expression.expression) &&
+    translators.has(expression.expression.text) &&
+    expression.arguments[0] &&
+    ts.isStringLiteralLike(expression.arguments[0])
+  ) {
+    return expression.arguments[0].text;
+  }
+  return undefined;
+}
+
+function hiddenFromSight(element) {
+  if (staticString(attribute(element, "aria-hidden")) === "true") return true;
+  return /(?:^|\s)sr-only(?:\s|$)/u.test(
+    staticString(attribute(element, "className")) ?? "",
+  );
+}
+
+// JSX keeps whitespace inside a line and drops indentation around line breaks.
+function renderedJsxText(raw) {
+  if (!/[\r\n]/u.test(raw)) return raw;
+  const lines = raw.split(/\r\n|\n|\r/u);
+  return lines
+    .map((line, index) => {
+      let text = line;
+      if (index > 0) text = text.replace(/^[ \t]+/u, "");
+      if (index < lines.length - 1) text = text.replace(/[ \t]+$/u, "");
+      return text;
+    })
+    .filter(Boolean)
+    .join(" ");
+}
+
+// Visible text parts in source order, or null when any part is only known at runtime.
+function visibleParts(children) {
+  const parts = [];
+  for (const child of children) {
+    if (ts.isJsxText(child)) {
+      const text = renderedJsxText(child.text);
+      if (text) parts.push({ text });
+    } else if (ts.isJsxExpression(child)) {
+      if (!child.expression) continue;
+      const key = translationKey(child.expression);
+      if (!key) return null;
+      parts.push({ key });
+    } else if (ts.isJsxElement(child)) {
+      if (hiddenFromSight(child.openingElement)) continue;
+      const nested = visibleParts(child.children);
+      if (!nested) return null;
+      parts.push(...nested);
+    } else if (ts.isJsxFragment(child)) {
+      const nested = visibleParts(child.children);
+      if (!nested) return null;
+      parts.push(...nested);
+    }
+    // Self-closing children (icons, images, handles) carry no visible text.
+  }
+  return parts;
+}
+
+function words(value, locale) {
+  return value
+    .normalize("NFKC")
+    .toLocaleLowerCase(locale)
+    .replace(/[\p{P}\p{S}]/gu, " ")
+    .split(/\s+/u)
+    .filter(Boolean)
+    .join(" ");
+}
+
+async function labelledControls() {
+  const controls = [];
+  for (const path of await sourceFiles("app/")) {
+    const source = await readFile(new URL(path, root), "utf8");
+    const file = ts.createSourceFile(
+      path,
+      source,
+      ts.ScriptTarget.Latest,
+      true,
+      ts.ScriptKind.TSX,
+    );
+    const visit = (node) => {
+      if (ts.isJsxElement(node)) {
+        const opening = node.openingElement;
+        const tag = opening.tagName.getText(file);
+        const role = staticString(attribute(opening, "role"));
+        const label = attribute(opening, "aria-label");
+        const labelKey = translationKey(label?.initializer?.expression);
+        if ((controlTags.has(tag) || controlRoles.has(role)) && labelKey) {
+          const parts = visibleParts(node.children);
+          if (parts?.length) {
+            const line =
+              file.getLineAndCharacterOfPosition(opening.getStart(file)).line +
+              1;
+            controls.push({ location: `${path}:${line}`, labelKey, parts });
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  return controls;
+}
+
+test("every statically known control name starts with its visible label in English and Arabic", async () => {
+  const controls = await labelledControls();
+  const checkedKeys = new Set(controls.map((control) => control.labelKey));
+  for (const key of [
+    "tenant.connections.viewNamed",
+    "cases.action.startFor",
+    "bot.entry.removeRow",
+  ]) {
+    assert.ok(
+      checkedKeys.has(key),
+      `${key} must stay within the static label-in-name check`,
+    );
+  }
+  const mismatches = [];
+  for (const { location, labelKey, parts } of controls) {
+    for (const [locale, messages] of Object.entries(catalogs)) {
+      const name = messages[labelKey];
+      const visible = parts
+        .map((part) => part.text ?? messages[part.key])
+        .join("");
+      if (
+        name === undefined ||
+        parts.some((part) => part.key && messages[part.key] === undefined)
+      ) {
+        mismatches.push(
+          `${location} [${locale}] missing catalog entry for ${labelKey} or its visible text`,
+        );
+        continue;
+      }
+      const spokenName = words(name, locale);
+      const spokenLabel = words(visible, locale);
+      // A symbol such as "×" or "•••" is not a spoken label (axe skips it too).
+      if (!spokenLabel) continue;
+      if (
+        spokenName !== spokenLabel &&
+        !spokenName.startsWith(`${spokenLabel} `)
+      ) {
+        mismatches.push(
+          `${location} [${locale}] ${labelKey}: name "${name}" does not start with visible "${visible}"`,
+        );
+      }
+    }
+  }
+  assert.deepEqual(
+    mismatches,
+    [],
+    `Accessible names must start with the visible label:\n${mismatches.join("\n")}`,
+  );
+});
+
+test("the Quick Jump trigger takes its name from its visible label", async () => {
+  const shell = await readFile(new URL("app/WasalXApp.tsx", root), "utf8");
+  const trigger = shell.match(
+    /<button\s[^>]*className=\{quickJumpTriggerStyles\.trigger\}[^]*?<\/button>/u,
+  )?.[0];
+  assert.ok(trigger, "Quick Jump trigger markup");
+  assert.doesNotMatch(trigger, /aria-label=|\btitle=/u);
+  assert.match(trigger, /aria-keyshortcuts="Control\+K Meta\+K"/u);
+  assert.match(
+    trigger,
+    /<span className=\{quickJumpTriggerStyles\.label\}>\{t\("tenant\.quickJump\.trigger"\)\}<\/span>/u,
+  );
+  assert.match(
+    trigger,
+    /<kbd className=\{quickJumpTriggerStyles\.shortcut\} data-shortcut=\{t\("common\.shortcut\.search"\)\} aria-hidden="true" \/>/u,
+  );
+});
+
+test("the Connections nav name starts with its visible label and count in every plural form", () => {
+  for (const [locale, messages] of Object.entries(catalogs)) {
+    const label = messages["tenant.navigation.connections"];
+    for (const category of ["zero", "one", "two", "few", "many", "other"]) {
+      const name =
+        messages[`tenant.navigation.connectionsNeedAction.${category}`];
+      assert.ok(name, `${locale} ${category} form`);
+      assert.ok(
+        words(name, locale).startsWith(`${words(label, locale)} count `),
+        `${locale} ${category}: "${name}" must start with "${label}" and the count`,
+      );
+    }
+  }
+});
+
+test("the Connections nav name uses the plural form the count needs", async () => {
+  const app = await readFile(new URL("app/WasalXApp.tsx", root), "utf8");
+  assert.match(
+    app,
+    /t\(`tenant\.navigation\.connectionsNeedAction\.\$\{pluralCategory\(locale, connectionActionCount\)\}`, \{ count: formatNumber\(connectionActionCount, locale\) \}\)/u,
+  );
+  assert.match(
+    app,
+    /<em>\{formatNumber\(connectionActionCount, locale\)\}<\/em>/u,
+  );
+  // One count for each category the badge can show; the badge is hidden at zero.
+  const expected = {
+    en: [
+      [1, "Connections, 1 needs action"],
+      [2, "Connections, 2 need action"],
+      [12, "Connections, 12 need action"],
+    ],
+    ar: [
+      [1, "الاتصالات: ١ منها يحتاج إلى إجراء"],
+      [2, "الاتصالات: ٢ منها يحتاجان إلى إجراء"],
+      [3, "الاتصالات: ٣ منها تحتاج إلى إجراء"],
+      [11, "الاتصالات: ١١ منها تحتاج إلى إجراء"],
+      [100, "الاتصالات: ١٠٠ منها تحتاج إلى إجراء"],
+    ],
+  };
+  for (const [locale, cases] of Object.entries(expected)) {
+    const messages = catalogs[locale];
+    const categories = new Set();
+    for (const [count, name] of cases) {
+      const category = pluralCategory(locale, count);
+      categories.add(category);
+      assert.equal(
+        interpolateMessage(
+          messages[`tenant.navigation.connectionsNeedAction.${category}`],
+          { count: formatNumber(count, locale) },
+        ),
+        name,
+        `${locale} ${count} (${category})`,
+      );
+    }
+    assert.deepEqual(
+      [...categories].sort(),
+      locale === "ar"
+        ? ["few", "many", "one", "other", "two"]
+        : ["one", "other"],
+    );
+  }
+});

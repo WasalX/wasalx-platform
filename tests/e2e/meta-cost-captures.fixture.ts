@@ -3,6 +3,7 @@ import type {
   MetaCostStatementSummary,
   MetaCostUsageSnapshot,
 } from "../../packages/core/src/meta-cost";
+import { formatNativeDateValue } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import {
@@ -11,6 +12,7 @@ import {
 } from "./journey-captures.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
 import { captureViewport } from "./viewport-capture";
+import { frameDateFields } from "./native-date-frame";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 
 const account = "31000000-0000-4000-8000-000000000001";
@@ -152,6 +154,28 @@ export function registerMetaCostCaptures(
           scale: "css",
         });
       };
+
+      // #1445: the period fields show their values in the page locale below them.
+      const period = (["cost.from", "cost.to"] as const).map((key) =>
+        cost.getByLabel(t(key), { exact: true }),
+      );
+      const periodLines = ["2026-10-01T00:00", "2026-11-01T00:00"].map(
+        (value) => formatNativeDateValue(value, "datetime-local", locale),
+      );
+      const shownLines: Locator[] = [];
+      for (const [index, field] of period.entries()) {
+        await expect(field).toHaveAccessibleDescription(periodLines[index]);
+        const shown = page.locator(
+          `[id="${await field.getAttribute("aria-describedby")}"]`,
+        );
+        await expect(shown).toHaveText(periodLines[index]);
+        shownLines.push(shown);
+      }
+      // Both period inputs and both value lines must be whole in the frame (ratio 1), not
+      // merely touching it: centre the period row, then prove each part again at capture time.
+      const periodParts = [...period, ...shownLines];
+      await frameDateFields(shownLines[1].locator("xpath=../.."), periodParts);
+      await capture("meta-cost-period", shownLines[1], periodParts, periodParts);
 
       const usageRows = table.locator("tbody").getByRole("row");
       const usageAmounts = usage.rows.map((row, index) =>

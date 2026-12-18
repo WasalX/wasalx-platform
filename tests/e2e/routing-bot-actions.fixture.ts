@@ -537,9 +537,41 @@ export function registerRoutingBotActionJourneys(
       const example = t("bot.assignments.attribution.messageExample");
       const label = locale === "ar" ? "الدعم:" : "Support:";
       const agent = `${label} ${t("bot.assignments.attribution.agentExample")}`;
+      // #1510: Save stays enabled; a blank label shows its catalogue error, linked before the help, and takes focus.
+      const prefixError = dialog.locator("#bot-assignment-agent-prefix-error");
+      await expect(dialog.locator("#bot-assignment-agent-prefix-label")).toHaveText(
+        `${t("bot.assignments.attribution.prefix")} ${t("common.forms.required")}`,
+      );
       await prefix.fill("   ");
-      await expect(save).toBeDisabled();
+      await expect(prefixError).toHaveCount(0);
+      await expect(save).toBeEnabled();
+      await save.click();
+      await expect(prefixError).toHaveText(
+        t("bot.assignments.attribution.prefixRequired"),
+      );
+      await expect(prefixError).toBeVisible();
+      expect(
+        await prefixError.evaluate((node) => getComputedStyle(node).direction),
+      ).toBe(locale === "ar" ? "rtl" : "ltr");
+      await expect(prefix).toHaveAttribute("aria-invalid", "true");
+      await expect(prefix).toHaveAttribute(
+        "aria-describedby",
+        "bot-assignment-agent-prefix-error bot-assignment-agent-prefix-help",
+      );
+      await expect(prefix).toHaveAccessibleDescription(
+        new RegExp(`^${t("bot.assignments.attribution.prefixRequired")}`, "u"),
+      );
+      await expect(prefix).toBeFocused();
+      expect(requests).toHaveLength(0);
+      // The server's label rule also rejects a pasted control character; the form names it first.
+      await prefix.fill("Agent\u0001");
+      await expect(prefixError).toHaveText(t("common.forms.controlCharacters"));
+      await save.click();
+      await expect(prefix).toBeFocused();
+      expect(requests).toHaveLength(0);
       await prefix.fill(` ${label} `);
+      await expect(prefixError).toHaveCount(0);
+      await expect(prefix).not.toHaveAttribute("aria-invalid", "true");
       await expect(preview).toHaveText(`${agent}\n${example}`);
       if (locale === "ar") await expect(preview).toHaveCSS("direction", "rtl");
       await placement.selectOption("FOOTER");

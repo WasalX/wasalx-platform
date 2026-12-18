@@ -36,6 +36,27 @@ export function formatDateTime(
   }).format(date);
 }
 
+// A native date, datetime-local or time field shows its value in the browser's own
+// locale, not the page's (#1445). Its value is a wall-clock string in the zone its
+// label names, so formatting it as UTC shows exactly what was chosen. "" when empty
+// or incomplete.
+export function formatNativeDateValue(
+  value: string,
+  type: "date" | "datetime-local" | "time",
+  locale: Locale,
+) {
+  const date = new Date(
+    `${type === "time" ? `1970-01-01T${value}` : type === "date" ? `${value}T00:00` : value}Z`,
+  );
+  return !value || Number.isNaN(date.getTime())
+    ? ""
+    : formatDateTime(date, locale, {
+        dateStyle: type === "time" ? undefined : "medium",
+        timeStyle: type === "date" ? undefined : "short",
+        timeZone: "UTC",
+      });
+}
+
 export function formatNumber(
   value: number,
   locale: Locale,

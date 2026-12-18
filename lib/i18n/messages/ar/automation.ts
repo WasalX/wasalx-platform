@@ -47,7 +47,7 @@ export const arabicAutomationMessages = {
   "bot.entry.disabled": "معطل",
   "bot.entry.enabled": "مفعل",
   "bot.entry.remove": "إزالة الأمر",
-  "bot.entry.removeRow": "إزالة أمر الدخول {number}",
+  "bot.entry.removeRow": "إزالة الأمر {number}",
   "bot.entry.add": "إضافة أمر دخول",
   "bot.entry.point": "نقطة دخول",
   "bot.entry.none": "لا توجد أوامر دخول",
@@ -335,6 +335,7 @@ export const arabicAutomationMessages = {
   "bot.assignments.attribution.help":
     "اختر كيفية إظهار هوية الموظف المعيّن في الرسائل المرسلة من المحادثات المباشرة.",
   "bot.assignments.attribution.prefix": "تسمية الموظف",
+  "bot.assignments.attribution.prefixRequired": "أدخل تسمية الموظف.",
   "bot.assignments.attribution.prefixHelp": "تظهر مباشرة قبل اسم الموظف.",
   "bot.assignments.attribution.placement": "الموضع",
   "bot.assignments.attribution.header": "قبل الرسالة",
@@ -805,7 +806,7 @@ export const arabicAutomationMessages = {
   "routing.integrations.lastTest": "آخر تحقق",
   "routing.integrations.reauthenticate": "التحقق من الهوية",
   "routing.integrations.reconnect": "إعادة الاتصال",
-  "routing.integrations.reconnectNamed": "إعادة ربط {name}",
+  "routing.integrations.reconnectNamed": "إعادة الاتصال: {name}",
   "routing.integrations.recoveryConnecting":
     "لا يزال التفويض جاريا. أكمله في النافذة المفتوحة أو ابدأ مجددًا.",
   "routing.integrations.recoveryRevoked":

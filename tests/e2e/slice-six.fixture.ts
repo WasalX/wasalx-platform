@@ -2,6 +2,7 @@ import { expect, test, type APIRequestContext, type Page } from "@playwright/tes
 import type { Locale } from "../../lib/i18n/locales";
 import { localeMetadata } from "../../lib/i18n/locales";
 import { waitForTenantView } from "./tenant-view-ready";
+import { expectFieldEndButton, expectValueDirection } from "./ui-regression.fixture";
 import { getMessages, type MessageKey } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
@@ -539,7 +540,7 @@ export function registerSliceSixJourneys(
     test("group binding retries after reopening on a stale revision, and history access can be revoked and regranted", async ({
       page,
       request,
-    }) => {
+    }, testInfo) => {
       const initial = await request.get(bindingPath);
       expect(initial.ok()).toBeTruthy();
       const binding = await initial.json();
@@ -557,6 +558,11 @@ export function registerSliceSixJourneys(
         active: true,
         serviceIdentityCanCreate: true,
       };
+      // #1514: synthetic names whose direction differs from the page's in one locale or the other.
+      const directionGroups = [
+        { id: "35", name: "+966 11 000", active: true, serviceIdentityCanCreate: true },
+        { id: "36", name: "مكتب الليل", active: true, serviceIdentityCanCreate: true },
+      ];
       const calendarWrites: unknown[] = [];
       await page.route("**/api/zammad/routing-catalogs", async (route) => {
         const upstream = await route.fetch();
@@ -565,7 +571,7 @@ export function registerSliceSixJourneys(
           response: upstream,
           json: {
             ...catalog,
-            groups: [...catalog.groups, afterHoursGroup],
+            groups: [...catalog.groups, afterHoursGroup, ...directionGroups],
             calendars: [...catalog.calendars, calendar],
           },
         });
@@ -699,14 +705,37 @@ export function registerSliceSixJourneys(
           ["ZAMMAD_CALENDAR", calendar.id, afterHoursGroup.id, "We are closed now."],
         ]);
 
-        await dialog
-          .getByRole("button", {
-            name: t("tenant.group.routing.clear", {
-              field: t("tenant.group.configuration.routing.afterHoursDestination"),
-            }),
-            exact: true,
-          })
-          .click();
+        const clearAfterHours = dialog.getByRole("button", {
+          name: t("tenant.group.routing.clear", {
+            field: t("tenant.group.configuration.routing.afterHoursDestination"),
+          }),
+          exact: true,
+        });
+        if (testInfo.project.name === "mobile-390") {
+          // #1514: on a touch phone the 44 px clear target stays inside the field and off its text and caret for a Latin,
+          // a digit-only and an Arabic-script value, and while the focused field is empty, on English and Arabic pages.
+          const expectClearTarget = async () => {
+            await clearAfterHours.scrollIntoViewIfNeeded();
+            await expectFieldEndButton(afterHoursDestination, clearAfterHours);
+            await expectValueDirection(afterHoursDestination);
+          };
+          await expect(afterHoursDestination).toHaveValue(afterHoursGroup.name);
+          await expectClearTarget();
+          for (const group of directionGroups) {
+            await afterHoursDestination.fill(group.name);
+            await dialog.getByRole("option").filter({ hasText: group.name }).click();
+            await expect(afterHoursDestination).toHaveValue(group.name);
+            await expectClearTarget();
+          }
+          // Choosing an option leaves the field focused, so empty it the way a person clearing the text would.
+          await afterHoursDestination.fill("");
+          await expect(afterHoursDestination).toBeFocused();
+          await expect(afterHoursDestination).toHaveValue("");
+          await expectClearTarget();
+          await afterHoursAcknowledgement.focus();
+          await expect(afterHoursDestination).toHaveValue(directionGroups.at(-1)!.name);
+        }
+        await clearAfterHours.click();
         await afterHoursAcknowledgement.fill("");
         await save.click();
         await expect(

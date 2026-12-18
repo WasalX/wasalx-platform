@@ -339,7 +339,7 @@ export function registerUrlStateJourneys(
 
       // Quick Jump lists the readable Settings sections in their own group and opens the exact tab.
       const trigger = page.getByRole("button", {
-        name: t("tenant.quickJump.triggerLabel"),
+        name: t("tenant.quickJump.trigger"),
         exact: true,
       });
       const dialog = page.getByRole("dialog", {

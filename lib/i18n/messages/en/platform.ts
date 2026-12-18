@@ -441,6 +441,7 @@ export const englishPlatformMessages = {
   "platform.metaTransition.mode.CUSTOMER": "Customer-managed payment",
   "platform.metaTransition.mode.WASALX_MANAGED": "WasalX-managed payment",
   "platform.metaTransition.reviewKind": "Approval to record",
+  "platform.metaTransition.reviewKindRequired": "Choose the approval to record.",
   "platform.metaTransition.evidence": "Reviewed evidence checksum (SHA-256)",
   "platform.metaTransition.originalGrant":
     "The original commercial approval is retained. Its payment source, arrangement and target terms cannot be replaced here.",
