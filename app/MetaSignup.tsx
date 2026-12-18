@@ -15,7 +15,10 @@ import type {
   MetaSignupVariant,
 } from "../lib/meta-signup-contract";
 import { launchMetaSignup, loadMetaSignupSdk } from "../lib/meta-signup-sdk";
-import { metaSignupNameProblem } from "../packages/core/src/operator-field-rules.ts";
+import {
+  CONNECTION_NAME_ERROR,
+  connectionNameProblem,
+} from "../packages/core/src/operator-field-rules.ts";
 import { localizedUiError } from "../lib/ui-error";
 import { useI18n } from "./I18nProvider";
 import { useVisibleRefresh } from "./use-visible-refresh";
@@ -50,6 +53,7 @@ type MetaSignupProps = {
   created: (id: string) => void;
   back: () => void;
   manual?: () => void;
+  onNameRejected?: () => void;
   isTargetConnectionRevoked?: () => boolean;
 } & (
   | {
@@ -84,6 +88,7 @@ function MetaSignupSession({
   created,
   back,
   manual,
+  onNameRejected,
   target,
   isTargetConnectionRevoked,
   purpose = "NEW_NUMBER",
@@ -435,6 +440,18 @@ function MetaSignupSession({
       onResult?.(result);
     } catch (failure) {
       if (!alive.current || version !== generation.current) return;
+      if (
+        path === "attempts" &&
+        onNameRejected &&
+        failure instanceof Error &&
+        "status" in failure &&
+        failure.status === 400 &&
+        "code" in failure &&
+        failure.code === CONNECTION_NAME_ERROR.code
+      ) {
+        onNameRejected();
+        return;
+      }
       setError(localizedUiError(locale, failure).message);
       // Read durable status after a lost response. Never retry an exchange or
       // registration automatically, even when the browser did not see success.
@@ -457,7 +474,7 @@ function MetaSignupSession({
       !capability?.enabled ||
       !sdkReady ||
       // The control API's signup name rule, on the trimmed name this sends (the Connect number step 1 checks the same).
-      metaSignupNameProblem(name.trim()) !== null ||
+      connectionNameProblem(name.trim()) !== null ||
       (attempt && !attempt.canStartAgain)
     )
       return;

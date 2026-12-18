@@ -565,5 +565,5 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
 registerConnectionRecoveryJourneys("en", role, open, expectPathFailure);
 registerConnectionAccessJourneys("en", role, expectPathFailure);
 registerConnectionTabletJourneys("en", role, open);
-registerConnectionFieldErrorJourneys("en", role, open);
+registerConnectionFieldErrorJourneys("en", role, open, expectPathFailure);
 registerConnectionNotFoundJourneys("en", role, expectPathFailure);

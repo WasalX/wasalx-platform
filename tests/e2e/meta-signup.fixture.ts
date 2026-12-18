@@ -8,7 +8,7 @@ import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
 import { computedContrast, expectBorderBoundary } from "./control-contrast";
 import { captureViewport } from "./viewport-capture";
 
-const expectedDenials = new WeakMap<Page, { url: string; status: 403 | 409 }[]>();
+const expectedDenials = new WeakMap<Page, { url: string; status: 400 | 403 | 409 }[]>();
 export function consumeExpectedSignupDenial(page: Page, message: ConsoleMessage) {
   if (!message.text().startsWith("Failed to load resource:")) return false;
   const expected = expectedDenials.get(page);
@@ -41,7 +41,7 @@ export async function metaSignupJourney(
   testInfo: TestInfo,
   capture?: (name: string, subject: Locator, ...details: Locator[]) => Promise<void>,
 ) {
-  const denials: { url: string; status: 403 | 409 }[] = [];
+  const denials: { url: string; status: 400 | 403 | 409 }[] = [];
   expectedDenials.set(page, denials);
   const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
   const t = (key: string) => messages[key]!;
@@ -63,7 +63,7 @@ export async function metaSignupJourney(
   await page.route("https://connect.facebook.net/en_US/sdk.js", route => route.fulfill({ contentType: "text/javascript", body:
     "window.metaSignupCallbacks=[];window.FB={init(){},login(callback){window.metaSignupCallbacks.push(callback);}};" }));
   await page.route("**/api/connections/meta/signup/**", async route => {
-    const deny = (status: 403 | 409, code: string) => {
+    const deny = (status: 400 | 403 | 409, code: string) => {
       denials.push({ url: route.request().url(), status });
       return route.fulfill({ status, json: { code, message: "RAW_PROVIDER_DETAIL_MUST_NOT_RENDER" } });
     };
@@ -79,7 +79,7 @@ export async function metaSignupJourney(
     if (path === "attempts") {
       if (mutationError) {
         const code = mutationError; mutationError = null;
-        return deny(403, code);
+        return deny(code === "CONNECTION_NAME_INVALID" ? 400 : 403, code);
       }
       current = initial();
       return route.fulfill({ json: { ...current, challenge, sdk } });
@@ -125,14 +125,14 @@ export async function metaSignupJourney(
     const dialog = page.getByRole("dialog", { name: t("tenant.setup.ariaLabel") });
     await dialog.getByLabel(t("tenant.setup.name.label")).fill("x".repeat(101));
     await dialog.getByText(t("tenant.setup.providers.metaTitle"), { exact: true }).click();
-    await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveAttribute("maxlength", "100");
+    await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveValue("x".repeat(101));
     // #1494: Continue stays enabled, names the rejected field and moves focus to it.
     await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
     const tooLong = t("tenant.setup.fieldErrors.nameTooLong").replace("{max}", formatNumber(100, locale));
     await expect(dialog.locator("#connection-name-error")).toHaveText(tooLong);
     await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveAttribute("aria-describedby", "connection-name-error connection-name-help");
     await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toBeFocused();
-    await expect(dialog.getByText(t("tenant.metaSignup.nameHelp"), { exact: true })).toBeVisible();
+    await expect(dialog.getByText(t("tenant.setup.name.help").replace("{max}", formatNumber(100, locale)), { exact: true })).toBeVisible();
     await dialog.getByLabel(t("tenant.setup.name.label")).fill(typedName);
     await expect(dialog.getByLabel(t("tenant.setup.name.label"))).toHaveValue(typedName);
     await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
@@ -293,6 +293,14 @@ export async function metaSignupJourney(
   await expect.poll(() => calls.filter(call => call.path.endsWith("/cancel")).length).toBe(cancellations + 1);
   await page.evaluate(() => (window as unknown as { metaSignupCallbacks: ((value: unknown) => void)[] }).metaSignupCallbacks.at(-1)!({ authResponse: { code: "late-after-close" } }));
   expect(calls.filter(call => call.path.endsWith("/exchange"))).toHaveLength(1);
+
+  // A definitive field rejection returns to the editable name without exposing provider details.
+  dialog = await open();
+  mutationError = "CONNECTION_NAME_INVALID";
+  await dialog!.getByRole("button", { name: t("tenant.metaSignup.prepare"), exact: true }).click();
+  await expect(dialog!.getByLabel(t("tenant.setup.name.label"))).toBeFocused();
+  await expect(dialog!.locator("#connection-name-error")).toHaveText(t("tenant.setup.fieldErrors.nameInvalid").replace("{max}", formatNumber(100, locale)));
+  await expect(dialog!).not.toContainText("RAW_PROVIDER_DETAIL_MUST_NOT_RENDER");
 
   // Privileged reauthentication is actionable for both mutations and initial reads.
   dialog = await open();

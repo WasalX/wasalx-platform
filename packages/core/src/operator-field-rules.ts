@@ -97,20 +97,16 @@ export function normalizeInvitationDisplayName(value: unknown) {
   return String(value).trim() || null;
 }
 
-export const CONNECTION_NAME_MAX_LENGTH = 160;
+export const CONNECTION_NAME_MAX_LENGTH = 100;
+export const CONNECTION_NAME_ERROR = {
+  code: "CONNECTION_NAME_INVALID",
+  message: "A valid connection name is required.",
+} as const;
 
-/** A connection name on `POST /api/connections` (linked device, and Meta advanced manual setup): trimmed, 1 to 160 UTF-16 units. */
+/** Every creation path: 1–100 UTF-16 units after trimming, no Unicode Cc in the submitted text. */
 export function connectionNameProblem(value: unknown): FieldProblem | null {
   if (typeof value !== "string" || !value.trim()) return "required";
-  return value.trim().length > CONNECTION_NAME_MAX_LENGTH ? "long" : null;
-}
-
-export const META_SIGNUP_NAME_MAX_LENGTH = 100;
-
-/** A connection name on Meta embedded signup: trimmed, 1 to 100 UTF-16 units, and no Unicode Cc anywhere in the sent text. */
-export function metaSignupNameProblem(value: unknown): FieldProblem | null {
-  if (typeof value !== "string" || !value.trim()) return "required";
-  if (value.trim().length > META_SIGNUP_NAME_MAX_LENGTH) return "long";
+  if (value.trim().length > CONNECTION_NAME_MAX_LENGTH) return "long";
   return /\p{Cc}/u.test(value) ? "control" : null;
 }
 

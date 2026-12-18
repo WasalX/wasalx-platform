@@ -7,7 +7,7 @@ import {readMetaLegacyMigrationPage,readMetaLegacyMigration,requestMetaLegacyMig
 import {parseMetaLifecycleState,metaLifecycleBlockingReasons,recoverMetaLifecycleReasons,assertMetaLifecycleAccess} from "@wasalx/core/meta-account-relation";
 import {metaBillingDiagnosticBinding,metaBillingDiagnosticProofCurrent,publicMetaBillingDiagnostic,unavailableMetaBillingDiagnostic} from "@wasalx/core/meta-billing-diagnostic";
 import {metaLifecyclePayloadSha256} from "@wasalx/core/meta-account-relation";
-import { connectionNameProblem, metaAccessTokenProblem, metaNumericIdProblem } from "@wasalx/core/operator-field-rules";
+import { CONNECTION_NAME_ERROR, connectionNameProblem, metaAccessTokenProblem, metaNumericIdProblem } from "@wasalx/core/operator-field-rules";
 import {
   BadRequestException,
   Body,
@@ -140,6 +140,12 @@ const OPTIMISTIC_STATES: Partial<Record<OperationType, ConnectionState>> = {
   START: "CONNECTING",
   RESTART: "CONNECTING",
 };
+
+// Flag pre-existing names on tenant-scoped reads without renaming a connection or changing replay data.
+function withNameProblem(row: Record<string, unknown> & { id: string }) {
+  const problem = connectionNameProblem(row.name);
+  return problem ? { ...row, name_problem: problem } : row;
+}
 
 @Controller("v1/connections")
 export class ConnectionsController {
@@ -738,7 +744,7 @@ export class ConnectionsController {
         ORDER BY c.created_at DESC,c.id DESC`,
       [tenantId,metaReadinessBinding(),cursor,limit+1],
     );
-    return withListCursor(reply, takeListPage(rows, limit, row => row.id));
+    return withListCursor(reply, takeListPage(rows, limit, row => row.id)).map(withNameProblem);
   }
 
   @Get(":id")
@@ -789,7 +795,7 @@ export class ConnectionsController {
       )
     )[0];
     if (!row) throw new NotFoundException("Connection not found");
-    return row;
+    return withNameProblem(row);
   }
 
   @Post()
@@ -803,8 +809,9 @@ export class ConnectionsController {
     const idempotencyKey = requireIdempotencyKey(idempotencyHeader);
     // The Connect number form checks this same name rule before it sends.
     const provider = body.provider?.toUpperCase() as Provider | undefined;
-    if (connectionNameProblem(body.name) !== null || (provider !== "WAHA" && provider !== "META")) {
-      throw new BadRequestException("A valid name and provider are required");
+    if (connectionNameProblem(body.name) !== null) throw new BadRequestException(CONNECTION_NAME_ERROR);
+    if (provider !== "WAHA" && provider !== "META") {
+      throw new BadRequestException("A valid provider is required");
     }
     const name = (body.name as string).trim();
     if (provider === "META") {

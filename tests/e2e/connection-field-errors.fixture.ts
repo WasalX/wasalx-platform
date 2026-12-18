@@ -16,6 +16,7 @@ export function registerConnectionFieldErrorJourneys(
   locale: Locale,
   role: string,
   open: (page: Page, view: string) => Promise<void>,
+  expectFailure: (page: Page, path: string, status: number) => void,
 ) {
   if (role !== "tenant_admin") return;
   // Error keys are chosen at run time, so the translator takes any message key.
@@ -56,11 +57,15 @@ export function registerConnectionFieldErrorJourneys(
           : { attempt: null },
       }),
     );
-    // A rejected step never submits a connection, and this journey never presses Start setup.
-    let submissions = 0;
+    // A rejected step must not submit. Simulate a field rejection only on Start setup.
+    const submissions: string[] = [];
     await page.route("**/api/connections", async (route) => {
-      if (route.request().method() === "POST") submissions += 1;
-      await route.fallback();
+      if (route.request().method() !== "POST") return route.fallback();
+      submissions.push(route.request().postDataJSON().name);
+      await route.fulfill({
+        status: 400,
+        json: { code: "CONNECTION_NAME_INVALID" },
+      });
     });
     await open(page, "connections");
     await page
@@ -104,11 +109,35 @@ export function registerConnectionFieldErrorJourneys(
     await expect(dialog.locator("#connection-name-error")).toHaveCount(0);
     await expect(name).not.toHaveAttribute("aria-invalid", "true");
 
-    // A Meta name with a control character (a tab) is rejected with its own sentence.
+    // Reject an overlong paste without truncation on the default linked-device path.
+    const longName = (locale === "ar" ? "د" : "x").repeat(101);
+    await name.fill(longName);
+    await expect(name).toHaveValue(longName);
+    await continueButton.click();
+    await expectFieldError(
+      dialog,
+      name,
+      "connection-name-error",
+      t("tenant.setup.fieldErrors.nameTooLong", {
+        max: formatNumber(100, locale),
+      }),
+      "connection-name-error connection-name-help",
+    );
+    await expect(name).toBeFocused();
+
+    // The same embedded tab stays invalid when the provider changes.
     const tabbedName = locale === "ar" ? "خط\tالدعم" : "Support\tline";
     await name.fill(tabbedName);
     await expect(name).toHaveValue(tabbedName);
-    await expect(dialog.locator("#connection-name-error")).toHaveCount(0);
+    await continueButton.click();
+    await expectFieldError(
+      dialog,
+      name,
+      "connection-name-error",
+      t("tenant.setup.fieldErrors.nameControl"),
+      "connection-name-error connection-name-help",
+    );
+    await expect(name).toBeFocused();
     await dialog
       .getByText(t("tenant.setup.providers.metaTitle"), { exact: true })
       .click();
@@ -246,6 +275,29 @@ export function registerConnectionFieldErrorJourneys(
     await expect(dialog.locator("#connection-accept-error")).toHaveCount(0);
     await continueButton.click();
     await expect(heading("tenant.setup.steps.readyTitle")).toBeVisible();
-    expect(submissions).toBe(0);
+    expect(submissions).toHaveLength(0);
+    expectFailure(page, "/api/connections", 400);
+    await dialog
+      .getByRole("button", {
+        name: t("tenant.setup.actions.start"),
+        exact: true,
+      })
+      .click();
+    await expectFieldError(
+      dialog,
+      name,
+      "connection-name-error",
+      t("tenant.setup.fieldErrors.nameInvalid", {
+        max: formatNumber(100, locale),
+      }),
+      "connection-name-error connection-name-help",
+    );
+    await expect(name).toBeFocused();
+    expect(submissions).toEqual([
+      locale === "ar" ? "خط الدعم" : "Support line",
+    ]);
+    await expect(name).toHaveValue(submissions[0]);
+    await name.fill(locale === "ar" ? "خط آخر" : "Another line");
+    await expect(dialog.locator("#connection-name-error")).toHaveCount(0);
   });
 }
