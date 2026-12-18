@@ -65,33 +65,89 @@ test("role pools reject duplicates and invalid ports before launching", async ()
   assert.equal(calls, 0);
 });
 
-test("fixture locale and role combinations have separate registry, log and artifact paths", async (t) => {
-  const env = { ...process.env, WASALX_E2E_LOCALES: "en,ar" };
+// Fixture mode with the given CI setting. An operator page the caller set
+// would drop the webServer the fixture checks read, so it is removed.
+const fixtureEnv = (ci, caller = process.env) => {
+  const env = { ...caller, WASALX_E2E_LOCALES: "en,ar" };
   delete env.WASALX_E2E_PLATFORM_URL;
-  const paths = JSON.parse(execFileSync(process.execPath, [
-    "--experimental-strip-types", "--input-type=module", "-e",
-    `const paths=[]; for(const locale of ['en','ar']) for(const role of ['tenant_owner','tenant_admin']) {
-      process.env.WASALX_E2E_LOCALE=locale; process.env.WASALX_E2E_ROLE=role;
-      const {default:config}=await import('./playwright.application.config.ts?'+locale+'-'+role);
-      paths.push([config.webServer.env.MINIFLARE_REGISTRY_PATH,config.webServer.env.WRANGLER_LOG_PATH,
-        config.outputDir,config.reporter[1][1].outputFolder,
-        config.reporter.find(([name]) => name === 'json')?.[1].outputFile]);
-    } console.log(JSON.stringify(paths));`,
-  ], { cwd: new URL("../", import.meta.url), encoding: "utf8", env }));
+  if (ci === undefined) delete env.CI;
+  else env.CI = ci;
+  return env;
+};
+
+// Reads each config's retries, and with `fixture` each fixture locale and
+// role combination's paths, in one fresh Node process for one CI setting.
+// Every CI setting gets its own process, so no module a config imports,
+// directly or through a helper, keeps another setting's value.
+const readConfigs = (cwd, configs, ci, fixture = "", caller = process.env) => boundedCommand(process.execPath, [
+  "--experimental-strip-types", "--input-type=module", "-e",
+  `const { configs, fixture } = JSON.parse(process.argv[1]);
+  const retries = [];
+  for (const path of configs) retries.push((await import(path)).default.retries);
+  const paths = [];
+  if (fixture) for (const locale of ['en','ar']) for (const role of ['tenant_owner','tenant_admin']) {
+    process.env.WASALX_E2E_LOCALE=locale; process.env.WASALX_E2E_ROLE=role;
+    const {default:config}=await import(fixture+'?'+locale+'-'+role);
+    paths.push([config.webServer.env.MINIFLARE_REGISTRY_PATH,config.webServer.env.WRANGLER_LOG_PATH,
+      config.outputDir,config.reporter[1][1].outputFolder,
+      config.reporter.find(([name]) => name === 'json')?.[1].outputFile]);
+  }
+  console.log(JSON.stringify({ retries, paths }));`,
+  JSON.stringify({ configs, fixture }),
+], { cwd, env: fixtureEnv(ci, caller), timeout: 15_000, windowsHide: true });
+
+// The repository's configs, read once per CI setting on first use, so the
+// retry test reuses the fixture test's CI-unset process and a filtered run
+// spawns only what it reads. Each read starts from a caller that sets an
+// operator page, as an operator-mode `pnpm run test:e2e` does, so the fixture
+// checks keep proving that fixture mode drops it.
+const operatorCaller = { ...process.env, WASALX_E2E_PLATFORM_URL: "http://127.0.0.1:5191/platform" };
+const repositoryConfigs = new Map();
+const readRepositoryConfigs = (ci) => {
+  if (!repositoryConfigs.has(ci)) repositoryConfigs.set(ci, readConfigs(
+    new URL("../", import.meta.url),
+    ["./playwright.application.config.ts", "./playwright.storybook.config.ts"],
+    ci,
+    ci === undefined ? "./playwright.application.config.ts" : "",
+    operatorCaller,
+  ));
+  return repositoryConfigs.get(ci);
+};
+
+const ciSettings = [["unset", undefined], ["true", "true"]];
+// Every config's retries under each CI setting, by setting name.
+const retriesByCi = async (read) => Object.fromEntries(await Promise.all(ciSettings.map(async ([name, ci]) => {
+  const result = await read(ci);
+  assert.equal(result.code, 0, result.output);
+  return [name, JSON.parse(result.stdout).retries];
+})));
+const assertNoRetries = (byCi) => {
+  for (const [name] of ciSettings) assert.ok(byCi[name].every(retries => retries === 0), `CI ${name} retries ${JSON.stringify(byCi[name])}`);
+};
+
+test("fixture locale and role combinations have separate registry, log and artifact paths", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "application-json-report-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const listEnv = { ...fixtureEnv(process.env.CI, operatorCaller), WASALX_E2E_LOCALE: "en", WASALX_E2E_ROLE: "tenant_owner" };
+  delete listEnv.PLAYWRIGHT_JSON_OUTPUT_FILE;
+  const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
+  const config = fileURLToPath(new URL("../playwright.application.config.ts", import.meta.url));
+  // The config imports and the Playwright listing are independent processes, so they run together.
+  const [imported, listed] = await Promise.all([
+    readRepositoryConfigs(undefined),
+    boundedCommand(process.execPath, [cli, "test", "--config", config, "--project", "desktop", "--list", "public-site.spec.ts"], {
+      cwd: directory,
+      env: listEnv,
+      timeout: 15_000,
+      windowsHide: true,
+    }),
+  ]);
+  assert.equal(imported.code, 0, imported.output);
+  const { paths } = JSON.parse(imported.stdout);
   for (let index = 0; index < 4; index++) assert.equal(new Set(paths.map(item => item[index])).size, 4);
   for (const [, , resultsDir, , jsonReport] of paths) assert.equal(jsonReport, join(resultsDir, "report.json"));
 
-  const directory = await mkdtemp(join(tmpdir(), "application-json-report-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  delete env.PLAYWRIGHT_JSON_OUTPUT_FILE;
-  const cli = fileURLToPath(new URL("../node_modules/@playwright/test/cli.js", import.meta.url));
-  const config = fileURLToPath(new URL("../playwright.application.config.ts", import.meta.url));
-  execFileSync(process.execPath, [cli, "test", "--config", config, "--project", "desktop", "--list", "public-site.spec.ts"], {
-    cwd: directory,
-    env: { ...env, WASALX_E2E_LOCALE: "en", WASALX_E2E_ROLE: "tenant_owner" },
-    timeout: 15_000,
-    windowsHide: true,
-  });
+  assert.equal(listed.code, 0, listed.output);
   const reportPath = join(directory, "output", "playwright", "application", "en", "results", "tenant_owner", "report.json");
   const report = JSON.parse(await readFile(reportPath, "utf8"));
   assert.deepEqual(report.errors, []);
@@ -205,7 +261,7 @@ test("qualification commands distinguish exit failures from cancelled or unavail
   assert.equal((await boundedCommand(process.execPath, ["-e", "process.exit(7)"])).code, 7);
   await assert.rejects(boundedCommand("wasalx-missing-test-executable", []), { code: "ENOENT" });
   let childPid;
-  await assert.rejects(boundedCommand(process.execPath, ["-e", "console.log(process.pid); setInterval(() => {}, 1000)"], { timeout: 1_000 }), error => {
+  await assert.rejects(boundedCommand(process.execPath, ["-e", "console.log(process.pid); setInterval(() => {}, 1000)"], { timeout: 500 }), error => {
     childPid = Number(error.stdout?.trim());
     return error.killed === true;
   });
@@ -226,17 +282,21 @@ test("filtered harness runs finish provider TLS setup before fixture cleanup", a
   assert.match(result.output, /# pass 1\b/u);
 });
 
-test("browser suites never automatically repeat an unclassified failure", () => {
-  for (const ci of [undefined, "true"]) {
-    const env = { ...process.env };
-    if (ci) env.CI = ci;
-    else delete env.CI;
-    const retries = JSON.parse(execFileSync(process.execPath, [
-      "--experimental-strip-types", "--input-type=module", "-e",
-      "import app from './playwright.application.config.ts'; import stories from './playwright.storybook.config.ts'; console.log(JSON.stringify([app.retries,stories.retries]));",
-    ], { cwd: new URL("../", import.meta.url), encoding: "utf8", env, timeout: 15_000, windowsHide: true }));
-    assert.deepEqual(retries, [0, 0]);
-  }
+test("browser suites never automatically repeat an unclassified failure", async () => {
+  assertNoRetries(await retriesByCi(readRepositoryConfigs));
+});
+
+test("config retries are read in a fresh process for each CI setting", async (t) => {
+  // A config whose retries come from a helper it imports behind a comment.
+  // One shared module graph would keep the first setting's helper value.
+  const directory = await mkdtemp(join(tmpdir(), "playwright-config-retries-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, "retry-policy.mjs"), "export const retries = process.env.CI ? 1 : 0;\n");
+  await writeFile(join(directory, "playwright.scratch.config.mts"),
+    '/* Shared browser settings */ import { retries } from "./retry-policy.mjs";\nexport default { retries };\n');
+  const byCi = await retriesByCi(ci => readConfigs(directory, ["./playwright.scratch.config.mts"], ci));
+  assert.deepEqual(byCi, { unset: [0], true: [1] });
+  assert.throws(() => assertNoRetries(byCi), /CI true retries \[1\]/u);
 });
 
 
