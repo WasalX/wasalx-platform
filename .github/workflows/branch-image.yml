@@ -10,15 +10,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: wasalx-run-branch-image-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: wasalx-run-branch-image-run-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   queue:
     name: Verify main image admission
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions:
       actions: read
       contents: read
@@ -177,7 +177,7 @@ jobs:
     needs: queue
     name: Publish ${{ matrix.image }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
-    timeout-minutes: ${{ matrix.image == 'connector-worker' && 8 || matrix.image == 'zammad' && 18 || 12 }}
+    timeout-minutes: 16
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -286,7 +286,7 @@ jobs:
     name: Image digest manifest
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'WasalX/wasalx-platform'
     needs: publish
-    timeout-minutes: 5
+    timeout-minutes: 3
     outputs:
       complete: ${{ steps.complete.outputs.complete }}
     runs-on: ubuntu-24.04

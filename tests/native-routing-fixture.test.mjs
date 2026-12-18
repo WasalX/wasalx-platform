@@ -68,6 +68,20 @@ test("routing fixture active changes invalidate the prior readback without chang
   });
 });
 
+test("fixture reset lets a new journey reuse a group toggle key", async () => {
+  const fixture = await fresh();
+  const read = async () => (await fixture.getDashboardData()).groups.find(row => row.id === "grp_riyadh");
+  const group = await read();
+  const pause = () => fixture.toggleGroup(group.id, false, "Fixture test", group.binding_revision, "same-pause");
+  await pause();
+  const paused = await read();
+  assert.equal(paused.enabled, 0);
+  fixture.resetFixtureData();
+  assert.deepEqual(await read(), group);
+  await pause();
+  assert.deepEqual(await read(), paused);
+});
+
 test("routing fixture draft creation has no sync effect, activation publishes new intent", async () => {
   const fixture = await fresh();
   const active = (await fixture.getClientRouting())[0];
