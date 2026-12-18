@@ -1,14 +1,15 @@
-import "./helpers/operator-input-fixtures.mjs";
-process.env.WASALX_RELEASE_EVIDENCE_SCRIPT = "fixture-release-evidence.mjs";
+import { env, lifecycle, native, sha } from "./ci-browser-runtime-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join, resolve } from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
 import test from "node:test";
-import { ALLOWED_GATES, PLAYWRIGHT_IMAGE, applicationCpuLimit, ciRuntime, containerName, cpuSnapshot, dockerArguments, rootlessDataRoot, validateInvocation } from "../scripts/release/ci-browser-runtime.mjs";
+import { ALLOWED_GATES, playwrightFixtureImage, applicationCpuLimit, ciRuntime, containerName, cpuSnapshot, dockerArguments, rootlessDataRoot, validateInvocation } from "../scripts/release/ci-browser-runtime.mjs";
 import { managedEnvironment } from "./helpers/quality-workflow-fixture.mjs";
 import { fixtureStderr } from "./support/bounded-command.mjs";
+
+const { source: PLAYWRIGHT_IMAGE } = playwrightFixtureImage();
 
 test("fake Docker keeps Node warnings outside its exact error protocol", t => {
   const root = mkdtempSync(join(tmpdir(), "wasalx-fake-docker-warnings-"));
@@ -49,14 +50,7 @@ test("managed runtime is explicit exact owner dispatch and cannot impersonate na
 });
 
 
-const sha = "a".repeat(40);
 const command = gate => ["node", "fixture-release-evidence.mjs", "run", "--gate", gate, "--candidate-sha", sha];
-const env = {
-  CI: "true", GITHUB_ACTIONS: "true", GITHUB_SHA: sha, GITHUB_JOB: "browser",
-  GITHUB_WORKFLOW_REF: ("WasalX/WasalX/" + process.env.WASALX_QUALITY_WORKFLOW_PATH + "@refs/pull/90/merge"),
-  GITHUB_RUN_ID: "35440262112", GITHUB_RUN_ATTEMPT: "3", GITHUB_WORKSPACE: "/work/WasalX",
-  RUNNER_OS: "Linux", WASALX_CANDIDATE_TREE: "b".repeat(40), GH_TOKEN: "must-not-cross",
-};
 
 test("CI browser runtime admits only exact local gates in a rootless offline container", () => {
   const dockerRoot = resolve("rootless-docker");
@@ -166,7 +160,7 @@ test("CI browser preparation cannot cold-pull the image", () => {
   const prepare = source.split("function prepare(env) {")[1]?.split("\n}")[0];
   assert(prepare, "browser preparation must exist");
   assert(!prepare.includes('"pull"'), "browser preparation must not pull an image");
-  assert(prepare.indexOf("statfsSync(dockerRootDir)") < prepare.indexOf("inspectImage()"), "free space must be checked before image admission");
+  assert(prepare.indexOf("statfsSync(dockerRootDir)") < prepare.indexOf("inspectImage("), "free space must be checked before image admission");
 });
 
 
@@ -194,145 +188,11 @@ test("database browsers share only their owned offline namespace and CI socket",
   assert.throws(() => dockerArguments({ ...input, dockerCli: "/tmp/docker" }));
 });
 
-
-// Real Bash/Node signals, with an isolated fake daemon: no Docker socket is used.
-async function lifecycle(t, mode, signal) {
-  const root = mkdtempSync(join(tmpdir(), "wasalx-browser-lifecycle-"));
-  const statePath = join(root, "state.json");
-  const actionsPath = join(root, "actions.jsonl");
-  const name = containerName(env);
-  const id = "c".repeat(64);
-  const foreign = { id: "d".repeat(64), running: true };
-  writeFileSync(statePath, JSON.stringify({ own: null, foreign }));
-  writeFileSync(actionsPath, "");
-  writeFileSync(join(root, "docker"), `#!${process.execPath}
-import assert from "node:assert/strict";
-import { appendFileSync, readFileSync, watch, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-const args = process.argv.slice(2);
-const mode = process.env.BROWSER_CASE;
-const path = process.env.BROWSER_STATE;
-const id = ${JSON.stringify(id)};
-const name = ${JSON.stringify(name)};
-const image = ${JSON.stringify(PLAYWRIGHT_IMAGE)};
-const read = () => JSON.parse(readFileSync(path, "utf8"));
-const save = state => writeFileSync(path, JSON.stringify(state));
-appendFileSync(process.env.BROWSER_ACTIONS, JSON.stringify(args) + "\\n");
-if (args[0] === "create") {
-  assert(args.includes("--rm") && args.includes("never") && args.includes(image));
-  if (mode === "create-failure") process.exit(125);
-  const state = read();
-  state.own = { id, running: false };
-  save(state);
-  if (mode === "create-pending") {
-    process.stderr.write("CREATING\\n");
-    watch(dirname(path), () => {});
-  } else process.stdout.write(mode === "malformed-id" ? "bad-id\\n" : id + "\\n");
-} else if (args[0] === "start") {
-  assert.deepEqual(args, ["start", "--attach", id]);
-  const state = read();
-  state.own.running = true;
-  save(state);
-  if (mode === "auto-removed") { state.own = null; save(state); }
-  if (mode === "cli-failure") process.exit(42);
-  if (["auto-removed", "exit-zero-running", "stopped-retained", "wrong-name", "wrong-image", "inspect-failure", "stop-failure"].includes(mode)) process.exit(0);
-  const watcher = watch(dirname(path), () => { if (!read().own?.running) { watcher.close(); process.exit(0); } });
-  process.stdout.write("RUNNING\\n");
-} else if (args[0] === "inspect") {
-  assert.equal(args.at(-1), id);
-  if (args.includes("{{json .HostConfig.NanoCpus}}")) {
-    if (mode === "slow-cpu-inspect") { process.stderr.write("CPU_INSPECTING\\n"); watch(dirname(path), () => {}); }
-    else { process.stdout.write(mode === "invalid-cpu-metadata" ? "0\\n" : "6000000000\\n"); process.exit(0); }
-  } else {
-  if (mode === "inspect-failure") { process.stderr.write("daemon unavailable\\n"); process.exit(1); }
-  const state = read();
-  if (!state.own) { process.stderr.write("Error: No such object: " + id + "\\n"); process.exit(1); }
-  process.stdout.write(JSON.stringify([id, mode === "wrong-name" ? "/foreign" : "/" + name, mode === "wrong-image" ? "foreign-image" : image, state.own.running]));
-  }
-} else if (args[0] === "stop") {
-  assert.deepEqual(args, ["stop", "--time", "1", id]);
-  if (mode === "stop-failure") { process.stderr.write("daemon unavailable\\n"); process.exit(1); }
-  const state = read();
-  if (mode === "stopped-retained") state.own.running = false;
-  else state.own = null;
-  save(state);
-} else if (args[0] === "ps") {
-  assert.deepEqual(args, ["ps", "--all", "--quiet", "--filter", "label=io.wasalx.ci-browser-owner=" + name]);
-  if (mode === "slow-fixtures") watch(dirname(path), () => {});
-  else process.stdout.write("e".repeat(64) + "\\n");
-} else if (args[0] === "rm") {
-  if (args[1] === id) {
-    assert.deepEqual(args, ["rm", id]);
-    const state = read(); assert.equal(state.own.running, false); state.own = null; save(state);
-  } else assert.deepEqual(args, ["rm", "--force", "e".repeat(64)]);
-} else assert.fail("unexpected Docker command");
-`, { mode: 0o700 });
-  const warnings = join(root, "warnings.log");
-  const entry = join(root, "entry.mjs");
-  writeFileSync(entry, `import assert from "node:assert/strict";
-import { runOwnedContainer } from ${JSON.stringify(new URL("../scripts/release/ci-browser-runtime.mjs", import.meta.url).href)};
-const signals = ["SIGINT", "SIGTERM"];
-for (const signal of signals) process.on(signal, () => {});
-const before = signals.map(signal => process.listenerCount(signal));
-try { process.exitCode = await runOwnedContainer(${JSON.stringify(["run", "--rm", "--name", name, "--pull", "never", PLAYWRIGHT_IMAGE])}, ${JSON.stringify(name)}, 8); }
-catch (error) { process.stderr.write(error.message + "\\n"); process.exitCode = 1; }
-assert.deepEqual(signals.map(signal => process.listenerCount(signal)), before);
-`);
-  const child = spawn("bash", ["--noprofile", "--norc", "-c", 'exec "$1" "$2"', "wasalx-browser-test", process.execPath, entry], {
-    env: { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --redirect-warnings=${JSON.stringify(warnings)}`, PATH: `${root}${delimiter}${process.env.PATH}`, BROWSER_CASE: mode, BROWSER_STATE: statePath, BROWSER_ACTIONS: actionsPath },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  t.after(() => {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    rmSync(root, { recursive: true, force: true });
-  });
-  let stdout = "";
-  let stderr = "";
-  let ready;
-  const started = new Promise(done => { ready = done; });
-  child.stdout.on("data", chunk => {
-    stdout += chunk;
-    if (stdout.includes(mode === "create-pending" ? "CREATING\n" : "RUNNING\n")) ready();
-  });
-  child.stderr.on("data", chunk => { stderr += chunk; if ((mode === "create-pending" && stderr.includes("CREATING\n")) || (mode === "slow-cpu-inspect" && stderr.includes("CPU_INSPECTING\n"))) ready(); });
-  const exited = new Promise((done, reject) => { child.once("error", reject); child.once("close", (code, endedBy) => done({ code, signal: endedBy })); });
-  let duration;
-  if (signal) {
-    await Promise.race([started, exited.then(result => assert.fail(`lifecycle exited before ready: ${JSON.stringify(result)} ${stderr}`))]);
-    const start = performance.now();
-    assert(child.kill(signal));
-    await exited;
-    duration = performance.now() - start;
-  }
-  const result = await exited;
-  try { assert.equal(fixtureStderr(readFileSync(warnings, "utf8")), "", "unknown Node warning from fake Docker"); }
-  catch (error) { if (error.code !== "ENOENT") throw error; }
-  const state = JSON.parse(readFileSync(statePath, "utf8"));
-  const actions = readFileSync(actionsPath, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
-  assert.deepEqual(state.foreign, foreign, "another job's container must remain untouched");
-  return { ...result, state, actions, stderr, duration, id };
-}
-
-const native = { skip: process.platform !== "linux", timeout: 15_000 };
-for (const signal of ["SIGINT", "SIGTERM"]) {
-  test(`Bash-entry ${signal} settles only the owned container before fixtures`, native, async t => {
-    const result = await lifecycle(t, "running", signal);
-    assert.equal(result.code, signal === "SIGINT" ? 130 : 143, result.stderr);
-    assert.equal(result.signal, null);
-    assert.equal(result.state.own, null);
-    const stop = result.actions.findIndex(args => args[0] === "stop");
-    const fixtures = result.actions.findIndex(args => args[0] === "ps");
-    assert(stop > 0 && fixtures > stop);
-    assert.equal(result.actions.filter(args => args[0] === "stop").length, 1);
-    assert.equal(result.actions.at(-1)[0], "rm");
-  });
-}
-
 test("attached CLI failure settles the daemon container and preserves its exit status", native, async t => {
   const result = await lifecycle(t, "cli-failure");
   assert.equal(result.code, 42, result.stderr);
   assert.equal(result.state.own, null);
-  assert(result.actions.some(args => args[0] === "stop"));
+  assert(result.actions.some(args => args[0] === "rm" && args.at(-1) === result.id));
 });
 
 test("successful and auto-removed containers both finish exact-owned cleanup", native, async t => {
@@ -340,7 +200,8 @@ test("successful and auto-removed containers both finish exact-owned cleanup", n
     const result = await lifecycle(t, mode);
     assert.equal(result.code, 0, result.stderr);
     assert.equal(result.state.own, null);
-    assert.equal(result.actions.filter(args => args[0] === "stop").length, mode === "auto-removed" ? 0 : 1);
+    const removals = result.actions.filter(args => args[0] === "rm" && args.at(-1) === result.id);
+    assert.equal(removals.length, mode === "auto-removed" ? 0 : 1);
   }
 });
 
@@ -360,33 +221,9 @@ test("invalid created CPU metadata settles ownership before any payload starts",
   assert.match(result.stderr, /Docker CPU limit is unavailable/u);
 });
 
-test("SIGTERM during CPU inspection settles the created container without starting it", native, async t => {
-  const result = await lifecycle(t, "slow-cpu-inspect", "SIGTERM");
-  assert.equal(result.code, 143, result.stderr);
-  assert.equal(result.state.own, null);
-  assert(!result.actions.some(args => args[0] === "start"));
-  assert(result.duration < 2_500, `CPU-inspect cancellation took ${result.duration}ms`);
-});
-
 test("cleanup failure cannot turn a successful attached CLI into success", native, async t => {
-  const result = await lifecycle(t, "stop-failure");
+  const result = await lifecycle(t, "remove-failure");
   assert.equal(result.code, 1);
   assert.match(result.stderr, /settlement is unverified/u);
   assert.equal(result.state.own.running, true);
-});
-
-test("SIGTERM stops the outer container before bounded slow fixture cleanup", native, async t => {
-  const result = await lifecycle(t, "slow-fixtures", "SIGTERM");
-  assert.equal(result.code, 143, result.stderr);
-  assert.equal(result.state.own, null);
-  assert.match(result.stderr, /settlement is unverified/u);
-  assert(result.duration < 2_500, `SIGTERM cleanup took ${result.duration}ms`);
-});
-
-test("cancellation during create never starts or adopts a container by name", native, async t => {
-  const result = await lifecycle(t, "create-pending", "SIGINT");
-  assert.equal(result.code, 130, result.stderr);
-  assert.equal(result.state.own.running, false);
-  assert.match(result.stderr, /full container ID was captured; settlement is unverified/u);
-  assert.deepEqual(result.actions.map(args => args[0]), ["create"]);
 });
