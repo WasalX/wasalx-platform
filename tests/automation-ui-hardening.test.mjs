@@ -154,6 +154,8 @@ test("workflow editor isolates tenant text and formats hint numbers for the loca
   // The canvas mirrors in right-to-left: inputs on the right, outputs on the left.
   assert.match(canvas, /type="target" position=\{data\.rtl \? Position\.Right : Position\.Left\}/u);
   assert.match(canvas, /position=\{data\.rtl \? Position\.Left : Position\.Right\}/u);
+  // The React Flow root stays left-to-right for coordinates; each node's content follows the page (#1532).
+  assert.match(canvas, /<div className="workflow-graph-node" dir=\{data\.rtl \? "rtl" : "ltr"\}>/u, "canvas node content follows the page direction");
   assert.match(canvas, /workflowCanvasPosition\(positions\[node\.id\] \?\? workflowDefaultPosition\(index\), direction\)/u);
   assert.match(canvas, /fitViewOptions=\{phone \? \{ nodes: \[\{ id: definition\.start \}\], minZoom: 0\.75, maxZoom: 1 \} : undefined\}/u);
   // The minimap takes its colours from tokens in both themes.

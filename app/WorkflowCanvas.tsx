@@ -45,7 +45,8 @@ type CanvasNode = Node<CanvasNodeData, "workflow">;
 type PaletteItem = { label: string; type: BotFlowNode["type"] };
 
 const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<CanvasNode>) {
-  return <div className="workflow-graph-node">
+  // The React Flow root stays left-to-right for its coordinates; node content follows the page (#1532).
+  return <div className="workflow-graph-node" dir={data.rtl ? "rtl" : "ltr"}>
     <Handle type="target" position={data.rtl ? Position.Right : Position.Left} />
     <span className="workflow-node-type">{data.title}</span>
     <b><bdi>{data.description}</bdi></b>
