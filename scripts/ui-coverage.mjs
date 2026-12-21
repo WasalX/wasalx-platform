@@ -1261,49 +1261,79 @@ export function uiCoverage({
   };
   const projectsOption = property(options, "projects");
   const projectList = projectsOption?.expression?.expression ?? projectsOption;
-  const projects = projectList?.elements.flatMap((entry) => {
-    const name = property(entry, "name")?.text;
-    const viewport =
-      name === "desktop"
-        ? "desktop"
-        : name?.startsWith("mobile-")
-          ? "phone"
-          : undefined;
-    if (!viewport) return [];
-    const exclude = property(entry, "grepInvert");
-    const regex = (declarations.get(exclude?.getText()) ?? exclude)?.getText();
-    const width = value(
-      property(property(property(entry, "use"), "viewport"), "width"),
-      new Map(),
-    );
-    const delimiter = regex?.lastIndexOf("/");
-    assert(
-      Number.isFinite(width) && (!regex || delimiter > 0),
-      `Unsupported Playwright project ${name}`,
-    );
-    return [
-      {
-        name,
-        viewport,
-        width,
-        exclude: regex
-          ? new RegExp(regex.slice(1, delimiter), regex.slice(delimiter + 1))
-          : /(?!)/u,
-      },
-    ];
-  });
+  function projectsFor(role) {
+    const platform = role === "platform_operator";
+    const bindings = new Map([
+      ["role", role],
+      ["platformUrl", platform],
+    ]);
+    function entries(node) {
+      node = unwrap(node);
+      if (ts.isIdentifier(node)) return entries(declarations.get(node.text));
+      if (ts.isConditionalExpression(node)) {
+        const enabled = value(node.condition, bindings);
+        assert.equal(
+          typeof enabled,
+          "boolean",
+          `Unknown project condition: ${node.condition.getText()}`,
+        );
+        return entries(enabled ? node.whenTrue : node.whenFalse);
+      }
+      if (!ts.isArrayLiteralExpression(node)) return [node];
+      return node.elements.flatMap((entry) =>
+        entries(ts.isSpreadElement(entry) ? entry.expression : entry),
+      );
+    }
+    return entries(projectList).flatMap((entry) => {
+      const name = property(entry, "name")?.text;
+      const viewport =
+        name === "desktop" || name?.startsWith("desktop-")
+          ? "desktop"
+          : name?.startsWith("mobile-")
+            ? "phone"
+            : undefined;
+      if (!viewport) return [];
+      const exclude = property(entry, "grepInvert");
+      const regex = value(
+        declarations.get(exclude?.getText()) ?? exclude,
+        bindings,
+      );
+      const use = property(entry, "use");
+      const width = value(
+        property(
+          property(declarations.get(use?.getText()) ?? use, "viewport"),
+          "width",
+        ),
+        bindings,
+      );
+      assert(
+        Number.isFinite(width) && (!exclude || regex instanceof RegExp),
+        `Unsupported Playwright project ${name}`,
+      );
+      const match =
+        property(entry, "testMatch") ??
+        (platform ? matches.whenTrue : matches.whenFalse);
+      return [
+        {
+          name,
+          viewport,
+          width,
+          exclude: regex ?? /(?!)/u,
+          specs: e2eSpecs(match, role),
+        },
+      ];
+    });
+  }
+  const groups = roles.map((role) => ({ role, projects: projectsFor(role) }));
   assert(
-    roles?.length && projects?.length,
+    groups.length && groups.every(({ projects }) => projects.length),
     "No Playwright tenant roles or desktop/phone projects found",
   );
   const viewports = new Map(
-    projects.map(({ width, viewport }) => [width, viewport]),
+    groups.flatMap(({ projects }) =>
+      projects.map(({ width, viewport }) => [width, viewport]),
+    ),
   );
-  const groups = roles.map((role) => ({
-    role,
-    specs: e2eSpecs(matches.whenFalse, role),
-    projects,
-  }));
   const platformFixture = read("tests/hosted-platform-operator.mjs");
   const platformUrl =
     /WASALX_E2E_PLATFORM_URL:\s*\w+\s*\+\s*["']([^"']+)["']/u.exec(
@@ -1312,8 +1342,10 @@ export function uiCoverage({
   assert(platformUrl, "No fixed path in the hosted platform fixture URL");
   groups.push({
     role: "platform_operator",
-    specs: e2eSpecs(matches.whenTrue),
-    projects: projects.map((project) => ({ ...project, platformUrl })),
+    projects: projectsFor("platform_operator").map((project) => ({
+      ...project,
+      platformUrl,
+    })),
   });
   const visualSpecs = [...sources.keys()].filter((file) =>
     /^tests\/visual\/.*\.spec\.[jt]s$/u.test(file),
@@ -1330,23 +1362,23 @@ export function uiCoverage({
   );
   const visualProject = {
     name: "visual",
+    specs: () => visualSpecs,
     viewport: viewports.get(value(visualWidth, new Map())),
     exclude: /(?!)/u,
   };
   const visualGroups = {
     role: "visual_fixture",
-    specs: () => visualSpecs,
     projects: [visualProject],
   };
 
   const evidenceCache = new Map();
   const rows = [...groups, visualGroups].flatMap(
-    ({ role, specs, projects: selected }) => {
+    ({ role, projects: selected }) => {
       const covered = { desktop: new Set(), phone: new Set() };
       const controls = { desktop: new Set(), phone: new Set() };
       for (const project of selected) {
         for (const locale of Object.keys(messages)) {
-          for (const file of new Set(specs(locale))) {
+          for (const file of new Set(project.specs(locale))) {
             assert(sources.has(file), `Missing Playwright spec ${file}`);
             const { usesRole, usesLocale } = envFlags(file);
             const cacheKey = `${file}\0${project.name}\0${project.viewport}\0${project.platformUrl ?? ""}\0${usesRole ? role : "*"}\0${usesLocale ? locale : "*"}`;

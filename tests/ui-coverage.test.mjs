@@ -133,6 +133,50 @@ test("UI coverage resolves named Playwright spec lists with locale and role spre
   );
 });
 
+test("role-specific projects count only their own spec on the matching viewports", () => {
+  const source = {
+    ...coverageFixtures,
+    "app/groups/page.tsx":
+      "export default function Groups() { return <button>Configure</button>; }",
+    "playwright.application.config.ts": `
+      const tenantRoles = ["tenant_admin", "supervisor"] as const;
+      const desktopUse = { viewport: { width: 1440 } };
+      const phoneUse = { viewport: { width: 390 } };
+      const groupsSpecs = ["groups.spec.ts"];
+      export default defineConfig({
+        testMatch: platformUrl ? [] : [],
+        projects: [
+          { name: "desktop", use: desktopUse },
+          { name: "mobile-390", use: phoneUse },
+          ...(!platformUrl && role === "tenant_admin" ? [
+            { name: "desktop-groups", use: desktopUse, testMatch: groupsSpecs },
+            { name: "mobile-390-groups", use: phoneUse, testMatch: groupsSpecs },
+          ] : []),
+        ],
+      });
+    `,
+    "tests/e2e/groups.spec.ts": `
+      test("configure", async ({ page }) => {
+        await page.goto("/groups");
+        await page.getByRole("button", { name: "Configure" }).click();
+      });
+    `,
+  };
+  const { rows } = uiCoverage({
+    files: Object.keys(source),
+    read: (file) => source[file],
+  });
+  assert.deepEqual(
+    rows
+      .filter((row) => row.coveredControls.size)
+      .map(({ role, viewport }) => [role, viewport]),
+    [
+      ["tenant_admin", "desktop"],
+      ["tenant_admin", "phone"],
+    ],
+  );
+});
+
 function coveredNames(controls, row, withRoute = true) {
   return [...controls]
     .flatMap(([route, entries]) =>

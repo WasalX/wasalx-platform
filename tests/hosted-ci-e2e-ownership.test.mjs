@@ -12,7 +12,10 @@ import {
   publicSiteSpecs,
   transitionOperatorSpec,
 } from "./helpers/tenant-lanes.mjs";
-import { journeyCapturePaths } from "./e2e/journey-captures.mjs";
+import {
+  groupsCaptureFile,
+  journeyCapturePaths,
+} from "./e2e/journey-captures.mjs";
 import {
   commands,
   hostedApplicationOwns,
@@ -253,10 +256,15 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
         `Owner shards must verify every ${locale} capture exactly once`,
       );
       assertCaptureProducers(locale, "tenant-owner", splitCases);
+      assert(!cases.some((row) => row.file === groupsCaptureFile));
+      const adminGroups = discoverBrowserCases({
+        argv,
+        env: { ...env, WASALX_E2E_ROLES: "tenant_admin" },
+      }).filter((row) => row.file === groupsCaptureFile);
       return [
         locale,
         new Set(
-          cases
+          [...cases, ...adminGroups]
             .filter((row) => row.expectedStatus !== "skipped")
             .map((row) => posix.join("tests/e2e", row.file)),
         ),

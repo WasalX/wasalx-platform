@@ -10,6 +10,7 @@ import {
   listedBrowserCases,
 } from "../../scripts/release/browser-shards.mjs";
 import {
+  groupsCaptureFile,
   journeyCapturePaths,
   journeyCaptureProducers,
 } from "../e2e/journey-captures.mjs";
@@ -105,6 +106,23 @@ async function discoverBrowserCaseSets(requests) {
   }
 }
 
+export function groupsCapturePaths(locale) {
+  const screens = [
+    "group-configuration",
+    "group-business-hours",
+    "group-history-grants",
+    "group-invite",
+  ];
+  return ["desktop", "mobile-390"].flatMap((viewport) =>
+    ["light", "dark"].flatMap((theme) =>
+      screens.map(
+        (screen) =>
+          `output/playwright/journey-captures/${screen}-${viewport}-${theme}-${locale}.png`,
+      ),
+    ),
+  );
+}
+
 export async function checkTenantLanes(locale) {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const applicationMatrix = jobs["application-e2e"].strategy.matrix;
@@ -150,9 +168,23 @@ export async function checkTenantLanes(locale) {
     "tenant-admin",
     adminParts.filter((row) => row.id.startsWith(`${locale}/tenant_admin/`)),
   );
+  assert.equal(adminCaptures.length, new Set(adminCaptures).size);
+  const groupsPaths = groupsCapturePaths(locale);
+  for (const [index, { shard }] of adminSuites.entries()) {
+    const groups = discovered[index].filter(
+      (row) => row.file === groupsCaptureFile,
+    );
+    assert(groups.every((row) => row.id.startsWith(`${locale}/tenant_admin/`)));
+    assert.deepEqual(
+      journeyCapturePaths(locale, "tenant-admin", groups).sort(),
+      shard === 3 ? groupsPaths.toSorted() : [],
+      `Unexpected ${locale} Groups captures in shard ${shard}/3`,
+    );
+  }
+  assert(!agentAndAuditor.some((row) => row.file === groupsCaptureFile));
   assert.equal(
     new Set(adminCaptures).size,
-    50,
+    50 + groupsPaths.length,
     `Missing ${locale} administrator captures`,
   );
   assert(

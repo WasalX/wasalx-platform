@@ -102,6 +102,20 @@ const tabletProject = {
   },
 };
 
+const desktopUse = {
+  ...devices["Desktop Chrome"],
+  viewport: { width: 1_440, height: 1_000 },
+};
+const phoneUse = {
+  browserName: "chromium" as const,
+  deviceScaleFactor: 1,
+  hasTouch: true,
+  isMobile: true,
+  viewport: { width: 390, height: 844 },
+};
+// Appended projects keep both Groups viewports on administrator shard 3/3.
+const groupsSpecs = ["groups-captures.spec.ts"];
+
 export default defineConfig({
   testDir: "./tests/e2e",
   testMatch: platformUrl ? operatorSpecs : tenantSpecs,
@@ -146,26 +160,17 @@ export default defineConfig({
       : "retain-on-failure",
   },
   projects: [
-    {
-      name: "desktop",
-      grepInvert: tabletOnly,
-      use: {
-        ...devices["Desktop Chrome"],
-        viewport: { width: 1_440, height: 1_000 },
-      },
-    },
+    { name: "desktop", grepInvert: tabletOnly, use: desktopUse },
     {
       name: "mobile-390",
       grepInvert: /(?:^|\s)@(?:tablet|desktop)-only(?:\s|$)/u,
-      use: {
-        browserName: "chromium" as const,
-        deviceScaleFactor: 1,
-        hasTouch: true,
-        isMobile: true,
-        viewport: { width: 390, height: 844 },
-      },
+      use: phoneUse,
     },
     tabletProject,
+    ...(!platformUrl && role === "tenant_admin" ? [
+      { name: "desktop-groups", testMatch: groupsSpecs, use: desktopUse },
+      { name: "mobile-390-groups", testMatch: groupsSpecs, use: phoneUse },
+    ] : []),
   ].sort(
     (left, right) =>
       Number(right.name === firstProject) - Number(left.name === firstProject),
