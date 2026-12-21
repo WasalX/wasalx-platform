@@ -18,7 +18,8 @@ dev_receipt_query() {
       and (.result | valid_outcome)
       and (.images | type == "array" and length <= 100)
       and (.result == "GATE_FAILED" or (.images | length > 0))
-      and all(.images[]; type == "string" and test("\\Aghcr\\.io/wasalx/[a-z0-9]+(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}\\z"));
+      and all(.images[]; type == "string" and test("\\Aghcr\\.io/wasalx/[a-z0-9]+(?:-[a-z0-9]+)*@sha256:[0-9a-f]{64}\\z"))
+      and (.images | group_by(split("@")[0]) | all(.[]; (unique | length) == 1));
   '"$filter"
 }
 
@@ -145,14 +146,19 @@ record_dev_receipt() {
       .receipts
       | map(
           if (.payload.result | valid_outcome | not) then error("invalid stored dev deployment receipt outcome")
-          elif (.payload | del(.receipt_id) | valid_receipt($commit; $payload.receipt_id)) then .
+          elif (.payload | del(.receipt_id) | valid_receipt($commit; $payload.receipt_id))
+            then .payload.images |= sort
           else error("invalid stored dev deployment receipt") end
         )
       | if group_by(.payload.result) | any(.[]; length > 1)
         then error("duplicate stored dev deployment receipt outcome") else . end
+      # One publication has one manifest. A pre-verification gate failure
+      # contributes no image evidence, but cannot mask stored disagreements.
+      | if ([.[].payload.images, $payload.images] | map(select(length > 0)) | unique | length) > 1
+        then error("conflicting dev deployment receipt images for publication attempt") else . end
       | map(select(.payload.result == $payload.result))
       | if length == 0 then ""
-        elif length == 1 and (.[0].payload | .images |= sort) == $payload then .[0].id
+        elif length == 1 and .[0].payload == $payload then .[0].id
         else error("conflicting dev deployment receipt") end
     ' -er --arg commit "$commit" --argjson payload "$payload" <<< "$history") || return
   if [[ "$current" == true ]]; then

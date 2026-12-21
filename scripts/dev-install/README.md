@@ -47,8 +47,12 @@ workflow recording and opens a private Bug for Delivery when it processes a fail
 For receipts that reach the [deployment workflow](../../.github/workflows/deploy.yml),
 the receiver records each distinct terminal outcome for a CI attempt as a
 separate GitHub deployment. A `DEPLOYED` receipt after a `ROLLED_BACK` receipt
-preserves both outcomes in the deployment history. The
-receiver sorts complete image references before writing or comparing a receipt.
+preserves both outcomes in the deployment history. Each outcome records the
+attempted candidate's images, including on rollback. All nonempty image lists
+for the same publication attempt must agree after sorting complete references,
+including repeated entries. The receiver rejects two digests for one image
+name in any receipt for that attempt. A `GATE_FAILED` receipt can have an empty list
+when verification fails before the agent obtains the images.
 A replay with the same references in a different order reuses its deployment.
 Before selecting by outcome, the receiver checks stored receipts that match
 either the receipt ID or the commit, run and attempt. Both identities must

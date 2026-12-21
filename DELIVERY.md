@@ -167,6 +167,10 @@ The receiver uses one list of `deploy:unattended` deployments in `dev` to identi
 
 For both receipt recording and reconciliation, a stored row that matches the requested receipt ID must also match the deployment SHA, publication run and attempt, and vice versa. A disagreement on any page stops the operation before writes, even if another row matches exactly.
 
+One publication attempt has one image manifest. Each image name must have just one digest, even on the first receipt. Before selecting an outcome, the receiver compares every nonempty image list for that attempt, including the incoming list. It sorts complete references and preserves repeated entries. A different digest, image or count stops recording and reconciliation before any write. Only `GATE_FAILED` may have an empty list when verification has yet to complete. That empty list cannot override other image evidence.
+
+The receiver checks agreement among receipts. It does not import the manifest with a receipt. The sender must compare the candidate's images with the verified manifest before dispatch. The separate DEV manifest job reports digests without creating deployments.
+
 An ordinary replay checks the entire status history of the matching deployment. For `DEPLOYED`, both `success` and `inactive` count as recorded regardless of the description. A failure must name the recorded outcome. Malformed pages, repeated status IDs and contradictory states stop recording. Only a single empty status page permits a recovery write. An ordinary replay cannot retire a verified success.
 
 1. Acquire an exclusive `flock` on the DEV agent's `$STATE_DIRECTORY/tick.lock` and hold it across verification, dispatch and GitHub readback. Use the agent's state directory and keep the locked descriptor open throughout. An overlapping scheduled tick exits before discovery and writes no receipt. Resolve any unfinished install or recovery before proceeding.
