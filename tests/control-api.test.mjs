@@ -147,9 +147,118 @@ test("the installation rejects an invalid Zammad check interval by name", () => 
   }
 });
 
+test("workspace checks refill bounded slots across slow pages in overdue order", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const release = Promise.withResolvers();
+  const due = Array.from({ length: 50 }, (_, i) => ({ tenant_id: String(50 - i), instance_id: i }));
+  const finished = [];
+  const started = [];
+  let active = 0;
+  let peak = 0;
+  let pages = 0;
+  const worker = new CaseWorkspaceHealthWorker({
+    async dueZammadHealthChecks(excluded, _seconds, limit) {
+      pages++;
+      return due.filter(row => !excluded?.includes(row.tenant_id)).slice(0, limit);
+    },
+  }, {}, { intervalSeconds: 60 });
+  t.mock.method(worker, "checkInstance", async ({ instance_id: id }) => {
+    started.push(id);
+    peak = Math.max(peak, ++active);
+    await Promise.resolve();
+    if (id % 16 === 0) await release.promise;
+    finished.push(id);
+    active--;
+  });
+  const draining = worker.drain();
+  try {
+    await worker.drain();
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(25_000);
+    assert.equal(finished.length, 46);
+    assert.equal(pages, 4);
+    assert.deepEqual(started, due.map(row => row.instance_id));
+    assert.equal(peak, 16);
+    assert.equal(active, 4);
+  } finally {
+    release.resolve();
+    await draining;
+    await worker.onModuleDestroy();
+  }
+});
+
+test("a slow probe at the sweep bound leaves other slots free for the next poll", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  const release = Promise.withResolvers();
+  const waiting = Array.from({ length: 120 }, (_, i) => ({ tenant_id: String(i), instance_id: i }));
+  const started = [];
+  const worker = new CaseWorkspaceHealthWorker({
+    async dueZammadHealthChecks(excluded, _seconds, limit) {
+      return waiting.filter(row => !excluded.includes(row.tenant_id)).slice(0, limit);
+    },
+  }, {}, { intervalSeconds: 60 });
+  t.mock.method(worker, "checkInstance", async (instance) => {
+    started.push(instance.instance_id);
+    if (instance.instance_id === 0) await release.promise;
+    waiting.splice(waiting.indexOf(instance), 1);
+  });
+  const first = worker.drain();
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(started.length, 100);
+    t.mock.timers.tick(5000);
+    const next = worker.drain();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(started, Array.from({ length: 120 }, (_, i) => i));
+    release.resolve();
+    await next;
+  } finally {
+    release.resolve();
+    await first;
+    await worker.onModuleDestroy();
+  }
+});
+
+test("late claim cannot use credentials after a second replica reclaims despite wall-clock skew", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 0 });
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  const held = Promise.withResolvers();
+  const requests = [];
+  const tokens = [];
+  const completed = [];
+  const instance = { tenant_id: tenantId, instance_id: instanceId };
+  const lease = {
+    base_url: "https://workspace.example.test", service_secret_reference: secretReference,
+    lease_expires_at: new Date(3_660_000),
+  };
+  t.mock.method(globalThis, "fetch", async (_target, options) => {
+    requests.push(options.headers.authorization);
+    return Response.json({ ...instance, package: { state: "installed" } });
+  });
+  function replica(name, claim) {
+    return new CaseWorkspaceHealthWorker({
+      async rows(_tenant, sql, args) {
+        if (sql.includes("claim_zammad_health_check")) return claim;
+        completed.push([name, args[2]]);
+        return [{ completed: name === "current" }];
+      },
+    }, { async resolveApiToken() { tokens.push(name); return name; } }, { intervalSeconds: 60 });
+  }
+  const late = replica("expired", held.promise).checkInstance(instance);
+  elapsed = 61_000;
+  await replica("current", [{ ...lease, lease_expires_at: new Date(3_721_000) }]).checkInstance(instance);
+  held.resolve([lease]);
+  await late;
+  assert.deepEqual(tokens, ["current"]);
+  assert.deepEqual(requests, ["Token token=current"]);
+  assert.deepEqual(completed, [["current", true]]);
+});
+
 test("timed-out workspace readiness retries with bounded backoff and settles as unhealthy", async (t) => {
   const now = new Date("2026-10-16T10:00:00Z");
   t.mock.timers.enable({ apis: ["Date"], now });
+  t.mock.method(performance, "now", () => 0);
   const timeouts = [];
   const delays = [];
   const completions = [];

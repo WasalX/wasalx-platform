@@ -40,7 +40,25 @@ Keep the value consistent across control API replicas.
 The worker verifies the workspace using the add-on's authenticated service
 readiness endpoint. A successful check refreshes `last_healthy_at`. A failed
 check retains that timestamp and reports `DEGRADED` in the health API while the
-workspace remains eligible for a later check.
+workspace remains eligible for a later check. Changes between `WORKING` and
+`DEGRADED` appear as `workspace.health_changed` in tenant audit history.
+
+When the Helm provisioner is enabled, the chart sets
+`ZAMMAD_HEALTH_SERVICE_SUFFIX` from the release namespace and the cluster DNS
+domain (`managedWaha.clusterDomain`). The worker derives the Service name from
+the tenant UUID. It calls the same-namespace Service on port 80, which forwards
+to the managed nginx pod on TCP 8080 under the existing network policies.
+It never follows redirects or falls back to ingress. Keep the suffix unset for
+external workspaces, which use their registered origin and require HTTPS in
+production. Both paths require an authenticated response with the expected
+tenant ID, instance ID and installed package.
+
+Each API replica selects the most overdue work first and refills up to 16
+concurrent checks as they finish. Every five seconds, an idle scheduler starts
+another sweep of up to 100 tenants, counting any checks still in flight toward
+both limits. PostgreSQL grants a 60-second lease. The worker measures its 30-second outbound budget from before the claim on a
+monotonic clock. A late claim cannot start credential resolution or a request.
+Only the current unexpired lease can finish a check and record a transition.
 
 `GET /v1/health` includes `check_interval_seconds`, `stale_after_seconds`, and
 `stale` in the `zammad` object. A reading more than three intervals old is

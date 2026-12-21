@@ -12,7 +12,8 @@ import { DatabaseService } from "./database.service.js";
 import { ZammadServiceSecretService } from "./zammad-service-secret.service.js";
 
 const pollIntervalMs = 5_000;
-const pageSize = 16;
+const concurrency = 16;
+const sweepLimit = 100;
 const probeBudgetMs = 30_000;
 const requestTimeoutMs = 6_000;
 const maxAttempts = 3;
@@ -22,7 +23,6 @@ type Instance = { tenant_id: string; instance_id: string };
 type Lease = {
   base_url: string;
   service_secret_reference: string;
-  lease_expires_at: Date;
 };
 
 @Injectable()
@@ -32,6 +32,7 @@ export class CaseWorkspaceHealthWorker
   private readonly shutdown = new AbortController();
   private timer?: ReturnType<typeof setInterval>;
   private running = false;
+  private readonly active = new Map<string, Promise<void>>();
 
   constructor(
     private readonly database: DatabaseService,
@@ -45,28 +46,41 @@ export class CaseWorkspaceHealthWorker
     void this.drain();
   }
 
-  onModuleDestroy() {
+  async onModuleDestroy() {
     clearInterval(this.timer);
     this.shutdown.abort();
+    await Promise.all(this.active.values());
   }
 
   async drain() {
     if (this.running || this.shutdown.signal.aborted) return;
     this.running = true;
     const requestId = randomUUID();
+    // Keep slow probes counted across polls without blocking the next sweep.
+    const seen = [...this.active.keys()];
     try {
-      let cursor: string | null = null;
-      while (!this.shutdown.signal.aborted) {
-        const instances: Instance[] = await this.database.dueZammadHealthChecks(
-          cursor,
+      // Bound each sweep even if claims repeatedly fail or more work arrives.
+      while (!this.shutdown.signal.aborted && seen.length < sweepLimit) {
+        if (this.active.size === concurrency)
+          await Promise.race(this.active.values());
+        if (this.shutdown.signal.aborted) break;
+        const limit = Math.min(concurrency, sweepLimit - seen.length);
+        const instances = await this.database.dueZammadHealthChecks(
+          seen,
           this.config.intervalSeconds,
-          pageSize,
+          limit,
         );
-        await Promise.all(
-          instances.map((instance) => this.checkInstance(instance)),
-        );
-        if (instances.length < pageSize) break;
-        cursor = instances.at(-1)!.tenant_id;
+        for (const instance of instances) {
+          if (this.active.size === concurrency)
+            await Promise.race(this.active.values());
+          if (this.shutdown.signal.aborted) break;
+          seen.push(instance.tenant_id);
+          const task = this.checkInstance(instance).finally(() =>
+            this.active.delete(instance.tenant_id),
+          );
+          this.active.set(instance.tenant_id, task);
+        }
+        if (instances.length < limit) break;
       }
     } catch {
       recordStructuredLog("error", "case_workspace_health.discovery_failed", {
@@ -86,13 +100,17 @@ export class CaseWorkspaceHealthWorker
     };
     if (this.shutdown.signal.aborted) return;
     try {
+      // PostgreSQL starts its 60 s lease after the claim begins. Include pool,
+      // lock and response latency in our shorter monotonic outbound budget.
+      const deadline = performance.now() + probeBudgetMs;
       const [lease] = await this.database.rows<Lease>(
         instance.tenant_id,
         "SELECT * FROM app.claim_zammad_health_check($1,$2,$3)",
         [instance.instance_id, leaseId, this.config.intervalSeconds],
       );
       if (!lease || this.shutdown.signal.aborted) return;
-      const healthy = await this.probe(instance, lease);
+      if (performance.now() >= deadline) return;
+      const healthy = await this.probe(instance, lease, deadline);
       if (this.shutdown.signal.aborted) return;
       const [result] = await this.database.rows<{ completed: boolean }>(
         instance.tenant_id,
@@ -121,27 +139,37 @@ export class CaseWorkspaceHealthWorker
     }
   }
 
-  private async probe(instance: Instance, lease: Lease) {
-    const deadline = Math.min(
-      lease.lease_expires_at.getTime(),
-      Date.now() + probeBudgetMs,
-    );
+  private async probe(instance: Instance, lease: Lease, deadline: number) {
     const signal = AbortSignal.any([
       this.shutdown.signal,
-      AbortSignal.timeout(Math.max(0, deadline - Date.now())),
+      AbortSignal.timeout(
+        Math.max(0, Math.floor(deadline - performance.now())),
+      ),
     ]);
     try {
-      const baseUrl = new URL(lease.base_url);
+      const suffix = this.config.serviceSuffix;
+      if (
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(
+          instance.tenant_id,
+        )
+      )
+        return false;
+      // Absolute DNS name avoids search-list fallback outside the Service zone.
+      const baseUrl = suffix
+        ? new URL(
+            `http://zammad-${instance.tenant_id.replaceAll("-", "")}.${suffix}./`,
+          )
+        : new URL(lease.base_url);
       if (
         baseUrl.username ||
         baseUrl.password ||
         (baseUrl.protocol !== "https:" &&
           (baseUrl.protocol !== "http:" ||
-            process.env.NODE_ENV === "production"))
+            (!suffix && process.env.NODE_ENV === "production")))
       ) {
         return false;
       }
-      if (Date.now() >= deadline) return false;
+      if (performance.now() >= deadline) return false;
       signal.throwIfAborted();
       const target = new URL("/api/v1/wasalx/service/readiness", baseUrl);
       const token = await this.secrets.resolveApiToken(
@@ -153,7 +181,7 @@ export class CaseWorkspaceHealthWorker
         signal,
       );
       for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-        if (Date.now() >= deadline || signal.aborted) return false;
+        if (performance.now() >= deadline || signal.aborted) return false;
         const requestSignal = AbortSignal.any([
           signal,
           AbortSignal.timeout(requestTimeoutMs),
@@ -168,7 +196,7 @@ export class CaseWorkspaceHealthWorker
           return (
             result === "healthy" &&
             !requestSignal.aborted &&
-            Date.now() < deadline
+            performance.now() < deadline
           );
         if (attempt < maxAttempts)
           await timers.setTimeout(backoffMs(attempt), undefined, { signal });

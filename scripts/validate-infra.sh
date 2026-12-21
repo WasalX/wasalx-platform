@@ -287,6 +287,29 @@ expect_production_lint_failure() {
   fi
 }
 
+for seconds in 60 3600; do
+  "$HELM" template wasalx infra/helm/wasalx --values "$PRODUCTION_VALUES_FILE" --namespace wasalx \
+    --set "api.zammadHealthCheckIntervalSeconds=$seconds" > "$TOOLS_DIR/health.yaml"
+  grep -Fq "name: ZAMMAD_HEALTH_CHECK_INTERVAL_SECONDS, value: \"$seconds\"" "$TOOLS_DIR/health.yaml"
+done
+for seconds in 59 3601 60.5 true; do
+  expect_production_lint_failure "health-$seconds" --set "api.zammadHealthCheckIntervalSeconds=$seconds"
+done
+expect_production_lint_failure health-string --set-string api.zammadHealthCheckIntervalSeconds=60
+grep -Fq 'name: ZAMMAD_HEALTH_SERVICE_SUFFIX, value: "wasalx.svc.cluster.local"' "$TOOLS_DIR/health.yaml"
+ruby -ryaml - "$TOOLS_DIR/health.yaml" <<'RUBY'
+resources = YAML.load_stream(File.read(ARGV.fetch(0))).compact
+policy = resources.find { |r| r["kind"] == "NetworkPolicy" && r.dig("metadata", "name") == "wasalx-api-traffic" }.fetch("spec")
+api = resources.find { |r| r["kind"] == "Deployment" && r.dig("metadata", "name") == "wasalx-api" }
+labels = api.dig("spec", "template", "metadata", "labels")
+abort "API egress selector mismatch" unless policy.dig("podSelector", "matchLabels").to_a.all? { |k, v| labels[k] == v }
+tenant = { "app.kubernetes.io/managed-by" => "wasalx-workspace-controller", "wasalx.io/plane" => "tenant" }
+allowed = policy.fetch("egress").any? do |rule|
+  rule["to"].include?({ "podSelector" => { "matchLabels" => tenant } }) &&
+    rule["ports"].include?({ "protocol" => "TCP", "port" => 8080 })
+end
+abort "Missing managed workspace egress" unless allowed
+RUBY
 "$HELM" lint infra/helm/wasalx
 if "$HELM" lint infra/helm/wasalx --set environment=production > "$TOOLS_DIR/incomplete-production.log" 2>&1; then
   printf 'production Helm defaults unexpectedly passed the fail-closed schema\n' >&2

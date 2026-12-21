@@ -74,7 +74,7 @@ import {verifyNotionOAuthRecovery,verifyRoutingReconnect} from '../tests/routing
 import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-oauth-upgrade-postgres.mjs";
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
-import { verifyCaseWorkspaceHealth } from "../tests/case-workspace-health-postgres.mjs";
+import { rehearseCaseWorkspaceUpgrade, verifyCaseWorkspaceHealth } from "../tests/case-workspace-health-postgres.mjs";
 
 const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
 const executed = [];
@@ -502,7 +502,17 @@ try{
     const { rows: [legacyReceipt] } = await admin.query(
       insertWorkerModeReceipt, ["fixture-legacy-worker-mode", "a".repeat(320)],
     );
+    const healthMigration = "0221_case_workspace_health.sql";
+    for (const file of migrationFiles.filter(file => file > wahaReceiptMigration && file < healthMigration)) {
+      await writeFile(resolve(protectedPrefix, file), await readFile(new URL(file, controlMigrationsUrl)));
+    }
+    await migrate(protectedPrefix);
+    assert.equal((await admin.query("SELECT max(name) AS latest FROM wasalx_schema_migrations")).rows[0].latest,
+      "0220_meta_transition_list_cursor.sql");
+    const verifyHealthUpgrade = await rehearseCaseWorkspaceUpgrade(admin,
+      await readFile(new URL(healthMigration, controlMigrationsUrl), "utf8"));
     await migrate(controlMigrationsPath);
+    await verifyHealthUpgrade(appUrl);
     assert.deepEqual(
       (await admin.query("SELECT * FROM public.platform_metering_operator_requests WHERE id = $1", [legacyReceipt.id])).rows,
       [legacyReceipt],

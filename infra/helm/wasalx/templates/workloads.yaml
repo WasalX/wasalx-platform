@@ -63,6 +63,7 @@ spec:
             # to this pod.
             - { name: WAHA_ADMIN_SECRET_REFERENCE, value: {{ $root.Values.wahaAdminSecretReference | quote }} }
 {{- if $root.Values.provisioner.enabled }}
+            - { name: ZAMMAD_HEALTH_SERVICE_SUFFIX, value: {{ printf "%s.svc.%s" $root.Release.Namespace $root.Values.managedWaha.clusterDomain | quote }} }
 {{- range $key := list "PROVISIONING_DRIVER_URL" "PROVISIONING_DRIVER_TIMEOUT_MS" "WASALX_ZAMMAD_PACKAGE_VERSION" "WASALX_ZAMMAD_PACKAGE_SHA256" "ZAMMAD_IMAGE_BY_VERSION_JSON" "ZAMMAD_CONFIGURATOR_IMAGE" "ZAMMAD_NGINX_IMAGE" "ZAMMAD_REDIS_IMAGE" "ZAMMAD_MEMCACHED_IMAGE" }}
             - name: {{ $key }}
               valueFrom: { configMapKeyRef: { name: wasalx-runtime, key: {{ $key }} } }
