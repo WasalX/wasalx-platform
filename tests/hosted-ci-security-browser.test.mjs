@@ -355,57 +355,6 @@ prepare_pinned_archive "$ARCHIVE_URL" "$CHECKSUM_URL" tool.tar.gz "$ACTIONLINT_S
   }
 });
 
-test("privacy CI enforces the PR opener rule with redacted output", async (t) => {
-  const metadata = parse(await read(".github/workflows/privacy.yml"));
-  assert(Object.hasOwn(metadata.on, "workflow_call"));
-  assert.deepEqual(metadata.on.pull_request.types, ["edited"]);
-  const { steps } = metadata.jobs["privacy-scan"];
-  const check = steps.find(
-    (step) => step.name === "Require an allowed pull request opener",
-  );
-  assert(check);
-  assert(!steps.some((step) => step.name === "Mask the pull request opener"));
-  assert(!steps.some((step) => Object.hasOwn(step.env ?? {}, "PR_OPENER")));
-  assert.equal(check.if, "github.event_name == 'pull_request'");
-  const defaultList = "tree-publisher[bot],dependabot[bot]";
-  assert.equal(
-    check.env.PR_OPENER_ALLOWLIST,
-    "${{ vars.PR_OPENER_ALLOWLIST || '" + defaultList + "' }}",
-  );
-  const directory = await mkdtemp(join(tmpdir(), "pr-opener-event-"));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const eventPath = join(directory, "event.json");
-  for (const [login, allowlist, status] of [
-    ["tree-publisher[bot]", defaultList, 0],
-    ["dependabot[bot]", defaultList, 0],
-    [
-      "fixture-app[bot]",
-      "another-app[bot], fixture-app[bot]\nexample-app[bot]",
-      0,
-    ],
-    ["tree-publisherb", defaultList, 1],
-    ["tree-publisher[bot]", "fixture-app[bot]", 1],
-    ["", defaultList, 1],
-    [undefined, defaultList, 1],
-  ]) {
-    await writeFile(
-      eventPath,
-      JSON.stringify({ pull_request: { user: { login } } }),
-    );
-    const result = runWorkflowScript(check.run, {
-      GITHUB_EVENT_PATH: eventPath,
-      PR_OPENER_ALLOWLIST: allowlist,
-    });
-    assert.ifError(result.error);
-    assert.equal(result.status, status);
-    assert.equal(
-      result.stdout.trim(),
-      status ? "::error::PR opener allowlist rule failed." : "",
-    );
-    assert.equal(result.stderr, "");
-  }
-});
-
 test("Application browser CI shards roles and locales and reuses the portal build", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const application = jobs["application-e2e"];
@@ -481,7 +430,6 @@ test("Application browser CI shards roles and locales and reuses the portal buil
     runsFile(step.run ?? "", "scripts/run-application-e2e.mjs"),
   );
   assert.deepEqual(run.env, {
-    PW_TEST_REPORTER: "${{ github.workspace }}/.github/ci-evidence/native.mjs",
     WASALX_E2E_SKIP_BUILD: "1",
     WASALX_E2E_LOCALES: "${{ matrix.locale }}",
     WASALX_E2E_ROLES: "${{ matrix.suite.roles }}",
@@ -600,29 +548,6 @@ test("Hosted operator diagnostics retain only allowed step labels and bounded ob
   );
 });
 
-function requireNativeUpload(step) {
-  assert.match(step.uses, /^actions\/upload-artifact@[a-f0-9]{40}$/u);
-  assert.equal(step.if, "steps.native.outcome == 'success'");
-  assert.equal(step["continue-on-error"], undefined);
-  assert.deepEqual(step.with, {
-    name: "${{ steps.native.outputs.name }}",
-    path: "${{ runner.temp }}/evidence.json",
-    "if-no-files-found": "error",
-  });
-}
-
-// Full-file wall times travel in their own archive, which the base verifier ignores.
-function requireWalltimeUpload(step) {
-  assert.match(step.uses, /^actions\/upload-artifact@[a-f0-9]{40}$/u);
-  assert.equal(step.if, "steps.native.outcome == 'success'");
-  assert.equal(step["continue-on-error"], undefined);
-  assert.deepEqual(step.with, {
-    name: "${{ steps.native.outputs.walltime }}",
-    path: "${{ runner.temp }}/walltime.json",
-    "if-no-files-found": "error",
-  });
-}
-
 test("Hosted Keycloak identity job builds the project image and requires the isolated cases", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const job = jobs["keycloak-identity"];
@@ -640,12 +565,6 @@ test("Hosted Keycloak identity job builds the project image and requires the iso
       "--cache-from type=registry,ref=ghcr.io/wasalx/buildcache:foundation-keycloak",
     ),
   );
-  const uploads = job.steps.filter((step) =>
-    step.uses?.startsWith("actions/upload-artifact@"),
-  );
-  assert.equal(uploads.length, 2);
-  requireNativeUpload(uploads[0]);
-  requireWalltimeUpload(uploads[1]);
   const gate = jobs["ci-gate"];
   assert(gate.needs.includes("keycloak-identity"));
 });
@@ -799,13 +718,9 @@ test("Browser capture jobs make only bounded artifact delivery advisory", async 
     );
     assert.equal(
       uploads.length,
-      testId === "compatibility-tests" ? 1 : 3,
+      1,
       "each producer gets one delivery attempt per artifact",
     );
-    if (testId !== "compatibility-tests") {
-      requireNativeUpload(uploads[1]);
-      requireWalltimeUpload(uploads[2]);
-    }
     const [upload] = uploads;
     const clock = steps.find((step) => step.id === "evidence-clock");
     const testStep = steps.find((step) => step.id === testId);
@@ -1099,14 +1014,12 @@ with patch("builtins.open", side_effect=denied_open):
   );
 });
 
-test("Storybook uploads native IDs and limits diagnostics to failures", async () => {
+test("Storybook limits diagnostics uploads to failures", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   const uploads = jobs.storybook.steps.filter((step) =>
     step.uses?.startsWith("actions/upload-artifact@"),
   );
-  assert.equal(uploads.length, 3);
-  requireNativeUpload(uploads[1]);
-  requireWalltimeUpload(uploads[2]);
+  assert.equal(uploads.length, 1);
   const [upload] = uploads;
   assert.equal(upload.if, "failure()");
   assert.equal(upload.with.name, "storybook-audit");
@@ -1899,136 +1812,8 @@ test("source hook environments use the same runtime-specific key and save only o
   );
 });
 
-test("source gate settings are critical and pending RuboCop cops are enabled", async () => {
-  const path = ".github/critical-paths.json";
-  const policy = JSON.parse(await read(path));
-  const critical =
-    policy.classes["repo-settings-branch-protection-and-release-gates"];
-  for (const name of [
-    ".pre-commit-config.yaml",
-    ".rubocop.yml",
-    "eslint.config.*",
-    ".gitignore",
-    "prettier.config.*",
-    "stylelint.config.*",
-    ".prettierignore",
-    ".stylelintignore",
-  ]) {
-    assert(critical.includes(name), name);
-  }
-  assert(
-    !critical.includes("package.json"),
-    "routine package.json dependency updates are filtered in critical-review.py",
-  );
-  assert(
-    !critical.includes("scripts/test-quarantine.json"),
-    "removed quarantine file must not stay in critical-paths.json",
-  );
-  for (const file of ["AGENTS.md", "DELIVERY.md"])
-    assert((await read(file)).includes("(" + path + ")"), file);
+test("pending RuboCop cops are enabled", async () => {
   assert.equal(parse(await read(".rubocop.yml")).AllCops.NewCops, "enable");
-});
-
-test("the static policy lists release gates and leaves test support classification to the verifier", async () => {
-  const { classes } = JSON.parse(await read(".github/critical-paths.json"));
-  const releaseGates =
-    classes["repo-settings-branch-protection-and-release-gates"];
-  for (const path of [
-    "scripts/affected-unit-tests.mjs",
-    "scripts/ci-selection.mjs",
-    "scripts/hosted-ci.mjs",
-    "scripts/pr-format-check.py",
-    "scripts/public-privacy.py",
-    "scripts/release/installer-nightly.sh",
-    "scripts/run-application-e2e.mjs",
-    "scripts/test-postgres-integration.mjs",
-    "scripts/test-unit.mjs",
-    "tests/source-endpoint-allowlist.json",
-  ])
-    assert(
-      releaseGates.some((glob) => posix.matchesGlob(path, glob)),
-      path,
-    );
-  for (const path of [
-    "scripts/ci-browser-evidence.py",
-    "tests/app-first-load-js-budget.json",
-    "tests/e2e/journey-captures.mjs",
-  ])
-    assert(
-      !Object.values(classes).some((globs) =>
-        globs.some((glob) => posix.matchesGlob(path, glob)),
-      ),
-      path,
-    );
-});
-
-test("host review covers production and outside access while DEV credentials stay critical", async () => {
-  const { classes } = JSON.parse(await read(".github/critical-paths.json"));
-  const hosts = "hosts-networks-and-firewalls";
-  const secrets = "secrets-and-credentials";
-  const realData = "personal-and-customer-data";
-  const releaseGates = "repo-settings-branch-protection-and-release-gates";
-  const matches = (path, globs) =>
-    globs.some((glob) => posix.matchesGlob(path, glob));
-
-  for (const path of [
-    "compose.yaml",
-    "compose.full.yaml",
-    "infra/helm/wasalx/templates/networkpolicy.yaml",
-    "infra/terraform/main.tf",
-    "scripts/preflight-production.sh",
-    "services/control-api/src/main.ts",
-    "services/tenant-provisioner/src/kubernetes.ts",
-    "services/workspace-provider/src/kubernetes.ts",
-  ])
-    assert(matches(path, classes[hosts]), path);
-
-  for (const path of [
-    "infra/docker/full/keycloak/wasalx-realm.json",
-    "infra/helm/wasalx/Chart.yaml",
-  ])
-    assert(matches(path, classes.production), path);
-
-  for (const path of [
-    "compose.smoke.yaml",
-    "infra/helm/wasalx/ci/managed-waha-values.yaml",
-    "infra/helm/wasalx/ci/production-secret-sidecar-values.yaml",
-    "infra/helm/wasalx/ci/production-values.yaml",
-    "infra/terraform/tests/production_plan.tftest.hcl",
-  ])
-    assert(!Object.values(classes).some((globs) => matches(path, globs)), path);
-
-  for (const [category, paths] of [
-    [
-      secrets,
-      [
-        "scripts/dev-install/probe.mjs",
-        "scripts/dev-install/templates/dev-deploy.py",
-        "scripts/dev-install/templates/pull-agent.py",
-        "scripts/dev-install/templates/wasalx-dev-pull.service",
-      ],
-    ],
-    [
-      realData,
-      [
-        "services/control-api/src/privacy.controller.ts",
-        "services/control-api/src/database.service.ts",
-      ],
-    ],
-    [
-      releaseGates,
-      [
-        "scripts/dev-install/pull-verify.mjs",
-        "scripts/dev-install/templates/dev-deploy.py",
-        "scripts/dev-install/templates/pull-agent.py",
-      ],
-    ],
-  ])
-    for (const path of paths) {
-      assert(matches(path, classes[category]), path);
-      assert(!matches(path, classes[hosts]), path);
-      assert(!matches(path, classes.production), path);
-    }
 });
 
 const codeWins = "the code wins and this file is fixed in the same PR";

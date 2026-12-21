@@ -6203,17 +6203,6 @@ if(shard!==undefined){
     ));
   }
   verifyPostgresShard(shard,executed);
-  if (process.env.GITHUB_JOB === "integration" && report !== undefined) {
-    const { postgresScenarioGroups } =
-      await import("./postgres-scenario-registry.mjs");
-    const { writeSuite } = await import("../.github/ci-evidence/native.mjs");
-    writeSuite(
-      "postgres",
-      postgresScenarioGroups.flat(),
-      postgresScenarioGroups[shard - 1],
-      executed.map((name) => [name, "pass"]),
-    );
-  }
   if(report!==undefined)await writeFile(report,JSON.stringify({shard,scenarios:executed})+"\n");
 }
 }finally{

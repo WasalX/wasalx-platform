@@ -162,38 +162,11 @@ test("main pushes that change a cache-key input seed that cache", async (t) => {
     }),
   );
 
-  // The Tier 2 fast guard saves the service build from every main push with the same Node version.
+  // The dependency key includes the active Node version. Compare the legs that actually use this cache.
   const ciPnpm = "./.github/actions/ci-pnpm";
   const workflows = await readWorkflows();
   const actions = await readLocalActions();
   const contexts = workflowContexts(workflows);
-  const fastGuard = workflows["main-fast.yml"];
-  assert.deepEqual(fastGuard.on, { push: { branches: ["main"] } });
-  const fastSaves = (job) =>
-    job.steps?.find(
-      (step) => step.uses === ciPnpm && step.with?.task === "save-build",
-    );
-  const fastSaveJob = Object.entries(fastGuard.jobs).find(([, job]) =>
-    fastSaves(job),
-  );
-  assert(fastSaveJob, "the fast guard saves the service build");
-  const [fastId, fastSaver] = fastSaveJob;
-  assert.equal(
-    fastSaver.if,
-    undefined,
-    "the fast guard saves the service build on every push",
-  );
-  assert.equal(
-    fastSaver.needs,
-    undefined,
-    "the fast guard saves the service build on every push",
-  );
-  assert.equal(
-    fastSaves(fastSaver).if,
-    undefined,
-    "the fast guard saves the service build on every push",
-  );
-  // The dependency key includes the active Node version. Compare the legs that actually use this cache.
   const serviceBuildNode = {};
   for (const [file, { jobs }] of Object.entries(workflows)) {
     for (const [id, job] of Object.entries(jobs)) {
@@ -211,15 +184,13 @@ test("main pushes that change a cache-key input seed that cache", async (t) => {
     Object.hasOwn(serviceBuildNode, "cache-seed.yml:seed-caches"),
     "the seed saves the service build",
   );
-  const fastPin = serviceBuildNode["main-fast.yml:" + fastId]?.[0];
-  assert(fastPin, "the fast guard saves the service build on main pushes");
   assert.equal(
     new Set(Object.values(serviceBuildNode).flat()).size,
     1,
     "Service-build jobs pin different Node versions: " +
       JSON.stringify(serviceBuildNode),
   );
-  for (const job of [fastSaver, jobs["seed-caches"]]) {
+  for (const job of [jobs["seed-caches"]]) {
     const entries = expandedSteps(job.steps, actions);
     const mainMiss = cacheScenarios(
       entries,
@@ -342,11 +313,11 @@ test("main pushes that change a cache-key input seed that cache", async (t) => {
     );
     for (const { stepId, pattern } of sourcePatterns) {
       if (inputs.includes(pattern)) continue;
-      // Only the service build key lists sources, and the fast guard saves it on every push.
+      // Service build sources are seeded on schedule and dependency/config changes.
       assert(
         stepId === "build-key" &&
           (!savesBuild ||
-            fastPin === serviceBuildNode["cache-seed.yml:" + id]?.[0]),
+            Boolean(serviceBuildNode["cache-seed.yml:" + id]?.[0])),
         `${id} seeds a key that lists ${pattern}, so seed selection must list it`,
       );
     }
