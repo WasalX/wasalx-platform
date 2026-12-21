@@ -46,3 +46,10 @@ See [docs/development.md](docs/development.md) for full setup and runner details
 - Store and compare timestamps in UTC (display in the user's time zone), bound outbound timeouts and retries with backoff, and include request or trace IDs in logs without personal data.
 - Verify UI changes in both English and Arabic (RTL) in a real browser ([docs/verification.md](docs/verification.md)), and update affected docs in the same PR.
 - Follow [DELIVERY.md](DELIVERY.md) for releases, environments, and deployments.
+
+## Anti-Over-Engineering
+
+- Never add custom agent hooks, git/gh publication wrappers, standing multi-lead schedules, or process-policing CI checks without an explicit owner request.
+- No Prevention Decision Ladder: fix product bugs with product tests; never turn one-off LLM slips into permanent governance scripts or prompt bloat.
+- Rely on native GitHub controls (branch rulesets, Secret Scanning, Push Protection, Environments) and OS/IAM environment isolation rather than custom Python guards.
+- Use plain `git` and `gh` directly.
