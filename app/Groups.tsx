@@ -80,6 +80,7 @@ export function Groups({
   const [connectionFilter, setConnectionFilter] = useState("all");
   const [bulkAction, setBulkAction] = useState<boolean | null>(null);
   const [bulkPending, setBulkPending] = useState(false);
+  const [bulkError, setBulkError] = useState<string | null>(null);
   const [bulkFeedback, setBulkFeedback] = useState<{ tone: "success" | "error"; message: string } | null>(null);
   const [olderRows,setOlderRows]=useState<RecordRow[]>([]);
   const [loadingOlder,setLoadingOlder]=useState(false);
@@ -210,9 +211,15 @@ export function Groups({
     catch(problem){if(isCurrent()&&!isAbortError(problem))setOlderError(operatorFailureMessage(problem, t("common.errors.network")))}finally{if(isCurrent())setLoadingOlder(false);if(groupPageController.current===controller)groupPageController.current=null}
 
   };
+  const closeBulk = () => {
+    if (bulkPending) return;
+    setBulkError(null);
+    setBulkAction(null);
+  };
   const runBulk = async () => {
     if (bulkAction === null || !selected.size || bulkSelectionTooLarge || bulkPending || bulkAction&&selectedActivationCodes.length) return;
     setBulkPending(true);
+    setBulkError(null);
     setBulkFeedback(null);
     try {
       const expectedRevisions=Object.fromEntries(selectedRows.map(row=>[String(row.id),Number(row.binding_revision)]));
@@ -249,7 +256,7 @@ export function Groups({
       setBulkAction(null);
       reload();
     } catch (problem) {
-      setBulkFeedback({ tone: "error", message: operatorFailureMessage(problem, t("tenant.group.bulk.error")) });
+      setBulkError(operatorFailureMessage(problem, t("tenant.group.bulk.error")));
     } finally {
       setBulkPending(false);
     }
@@ -376,7 +383,44 @@ export function Groups({
           onSaved={onSaved}
         />
       ) : null}
-      {bulkAction !== null ? <ModalDialog close={() => setBulkAction(null)} className="modal-backdrop" aria-labelledby="bulk-group-title"><div className="modal bulk-confirm"><div className="modal-head"><div><span className="eyebrow">{t("tenant.group.bulk.eyebrow")}</span><h2 id="bulk-group-title">{t(`${bulkAction ? "tenant.group.bulk.activateTitle" : "tenant.group.bulk.pauseTitle"}${selected.size === 1 ? ".one" : ""}`, { count: formatNumber(selected.size, locale) })}</h2><p>{t(bulkAction ? "tenant.group.bulk.activateBody" : "tenant.group.bulk.pauseBody")}</p></div><button aria-label={t("tenant.group.bulk.cancelLabel")} onClick={() => setBulkAction(null)}>×</button></div><div className="bulk-confirm-list">{selectedRows.slice(0, 5).map((row) => <span key={String(row.id)}><b><bdi dir="auto">{String(row.name)}</bdi></b><small><bdi dir="auto">{groupDestination(row.zammad_group, t)}</bdi></small></span>)}{selectedRows.length > 5 ? <em>{t("tenant.group.bulk.more", { count: formatNumber(selectedRows.length - 5, locale) })}</em> : null}</div><div className="modal-actions"><button className="button secondary" disabled={bulkPending} onClick={() => setBulkAction(null)}>{t("common.actions.cancel")}</button><button className={bulkAction ? "button primary" : "button connection-detail-danger-button"} disabled={bulkPending||bulkAction&&selectedActivationCodes.length>0} onClick={() => void runBulk()}>{t(bulkPending ? "tenant.group.bulk.updating" : bulkAction ? "tenant.group.bulk.activateSelected" : "tenant.group.bulk.pauseSelected")}</button></div></div></ModalDialog> : null}
+      {bulkAction !== null ? (
+        <ModalDialog close={closeBulk} focusVersion={bulkError ?? undefined} className="modal-backdrop" aria-labelledby="bulk-group-title">
+          <div className="modal bulk-confirm">
+            <div className="modal-head">
+              <div>
+                <span className="eyebrow">{t("tenant.group.bulk.eyebrow")}</span>
+                <h2 id="bulk-group-title">{t(`${bulkAction ? "tenant.group.bulk.activateTitle" : "tenant.group.bulk.pauseTitle"}${selected.size === 1 ? ".one" : ""}`, { count: formatNumber(selected.size, locale) })}</h2>
+                <p>{t(bulkAction ? "tenant.group.bulk.activateBody" : "tenant.group.bulk.pauseBody")}</p>
+              </div>
+              <button aria-label={t("tenant.group.bulk.cancelLabel")} disabled={bulkPending} onClick={closeBulk}>×</button>
+            </div>
+            <div className="bulk-confirm-list">
+              {selectedRows.slice(0, 5).map((row) => (
+                <span key={String(row.id)}>
+                  <b><bdi dir="auto">{String(row.name)}</bdi></b>
+                  <small><bdi dir="auto">{groupDestination(row.zammad_group, t)}</bdi></small>
+                </span>
+              ))}
+              {selectedRows.length > 5 ? <em>{t("tenant.group.bulk.more", { count: formatNumber(selectedRows.length - 5, locale) })}</em> : null}
+            </div>
+            {bulkError ? (
+              <div className="bulk-feedback error" role="alert" id="bulk-group-error"><p>{bulkError}</p></div>
+            ) : null}
+            <div className="modal-actions">
+              <button className="button secondary" disabled={bulkPending} onClick={closeBulk}>{t("common.actions.cancel")}</button>
+              <button
+                className={bulkAction ? "button primary" : "button connection-detail-danger-button"}
+                disabled={bulkPending || (bulkAction && selectedActivationCodes.length > 0)}
+                data-modal-initial-focus={bulkError ? "" : undefined}
+                aria-describedby={bulkError ? "bulk-group-error" : undefined}
+                onClick={() => void runBulk()}
+              >
+                {t(bulkPending ? "tenant.group.bulk.updating" : bulkError ? "common.actions.retry" : bulkAction ? "tenant.group.bulk.activateSelected" : "tenant.group.bulk.pauseSelected")}
+              </button>
+            </div>
+          </div>
+        </ModalDialog>
+      ) : null}
     </>
   );
 }

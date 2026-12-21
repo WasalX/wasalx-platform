@@ -9,6 +9,7 @@ import {
 } from "./arabic-spec.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
+import { registerGroupBulkJourneys } from "./group-bulk.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerInboxUrlStateJourneys } from "./inbox-url-state.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
@@ -99,6 +100,7 @@ if (role === "tenant_owner") {
 }
 
 registerGroupInviteJourneys("ar", role, open);
+registerGroupBulkJourneys("ar", role, open, expectBackendError);
 registerQuickJumpJourneys("ar", role, open);
 registerSliceOneJourneys("ar", role, open, expectBackendError);
 registerSliceOneInboxJourneys("ar", role, open, expectBackendError);

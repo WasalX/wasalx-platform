@@ -75,6 +75,12 @@ The tenant API 401 journey (every role but `tenant_owner`, English and Arabic, d
 
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
+## Managed Groups bulk updates
+
+The [Managed Groups bulk journeys](../tests/e2e/group-bulk.fixture.ts) run in administrator and supervisor shard 3/3 in English and Arabic. If the response to a pause is lost, the confirmation dialog announces the localized error and focuses Try again. The keyboard retry must send the original payload and key. The journeys check cancellation, successful two-group activation, partial activation and recovery against the portal's saved states and revisions. A supervisor receives HTTP 403 for both writes with no state change.
+
+The fixture-only group bulk scenario seeds 101 synthetic bindings. The administrator pauses 100 through the UI and reads back every saved revision. Selecting 101 disables both actions. The API must reject 101 with the selection-limit error and leave every binding unchanged.
+
 ## Group invite links
 
 All three portal routes require a tenant administrator or owner. The path takes the WasalX group UUID. The service resolves the connection and provider from that group's tenant. The control API exposes the same routes under `/v1/groups`.
