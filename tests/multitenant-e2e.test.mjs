@@ -144,59 +144,87 @@ test("Platform locators ignore a retained React streaming segment", async (t) =>
   });
 });
 
-test("one OIDC subject switches between isolated tenant sessions fail closed", { timeout: 240_000 }, async (t) => {
+// The first signed parent starts the disposable stores under its own deadline.
+// Clone the migrated schema before either parent seeds or opens a session.
+const suffix = `${process.pid}-${Date.now()}`;
+const pgName = `wasalx-mt-pg-${suffix}`;
+const redisName = `wasalx-mt-redis-${suffix}`;
+let stores;
+
+test.after(async () => {
+  if (!stores) return;
+  const cleanup = await Promise.allSettled([redisName, pgName].map(async name => {
+    await command("docker", ["rm", "-f", name], true);
+    const result = await boundedCommand("docker", ["container", "inspect", name]);
+    assert.ok(result.code !== 0 && /no such (object|container)/iu.test(result.output), `Owned test container cleanup unverified: ${name}`);
+  }));
+  const failures = cleanup.filter(result => result.status === "rejected").map(result => result.reason);
+  if (failures.length) throw new AggregateError(failures, "Owned test container cleanup failed");
+});
+
+async function startTenantStores() {
   const postgresImage = fixtureImage("WASALX_CI_POSTGRES_IMAGE", "postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5");
   const redisImage = fixtureImage("WASALX_CI_REDIS_IMAGE", "redis:8.12.0-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483");
-  const suffix = `${process.pid}-${Date.now()}`;
-  const pgName = `wasalx-mt-pg-${suffix}`;
-  const redisName = `wasalx-mt-redis-${suffix}`;
-  const resources = { browser: undefined, control: undefined, portal: undefined, identity: undefined, admin: undefined, redis: undefined, meta: undefined };
   const redisWasPresent = await succeeds("docker", ["image", "inspect", redisImage]);
+  if (!redisWasPresent) { assert.equal(fixtureNetwork(), null, "preload the pinned Redis image before offline CI"); await command("docker", ["pull", redisImage]); }
+  await command("docker", [
+    "run", "--detach", "--rm", "--name", pgName,
+    "--tmpfs", "/var/lib/postgresql/data:rw,size=512m", "--tmpfs", "/tmp:rw,size=64m",
+    ...fixtureNetworkArgs(5432, await freePort()),
+    "-e", "POSTGRES_DB=wasalx", "-e", "POSTGRES_USER=wasalx", "-e", "POSTGRES_PASSWORD=wasalx-local-admin",
+    ...roleEnvironment().flatMap(([name, value]) => ["-e", `${name}=${value}`]),
+    "-v", `${root}/infra/docker/postgres/init-app-role.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro`,
+    postgresImage, "postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off",
+  ]);
+  await command("docker", [
+    "run", "--detach", "--rm", "--name", redisName, "--tmpfs", "/data:rw,size=64m",
+    ...fixtureNetworkArgs(6379, await freePort()), redisImage,
+    "redis-server", "--appendonly", "no", "--save", "",
+  ]);
+  const postgresPort = await publishedPort(pgName, 5432);
+  const redisPort = await publishedPort(redisName, 6379);
+  const adminOrigin = `postgresql://wasalx:wasalx-local-admin@127.0.0.1:${postgresPort}`;
+  await waitFor(async () => {
+    const client = new Client({ connectionString: adminOrigin + "/postgres" });
+    try { await client.connect(); await client.query("SELECT 1"); return true; }
+    catch { return false; }
+    finally { await client.end().catch(() => undefined); }
+  }, "PostgreSQL");
+  await runProcess(process.execPath, ["services/control-api/dist/cli.js", "migrate", "--path", "services/control-api/migrations"], {
+    DATABASE_ADMIN_URL: adminOrigin + "/wasalx",
+  });
+  const maintenance = new Client({ connectionString: adminOrigin + "/postgres" });
+  await maintenance.connect();
+  try {
+    await maintenance.query("CREATE DATABASE wasalx_sessions TEMPLATE wasalx");
+  } finally {
+    await maintenance.end();
+  }
+  return {
+    postgresPort, redisPort, adminOrigin,
+    images: { postgresImage, redisImage, redisPulled: !redisWasPresent },
+  };
+}
+
+async function withSignedTenantFixture(t, { database, redisDb }, run) {
+  const started = performance.now();
+  stores ??= startTenantStores();
+  const { postgresPort, redisPort, adminOrigin, images } = await stores;
+  const adminUrl = adminOrigin + "/" + database;
+  const runtimeRole = (user, password) => `postgresql://${user}:${password}@127.0.0.1:${postgresPort}/${database}`;
+  const appUrl = runtimeRole("wasalx_runtime", "wasalx-local-app");
+  const redisUrl = `redis://127.0.0.1:${redisPort}/${redisDb}`;
+  const resources = { browser: undefined, control: undefined, portal: undefined, identity: undefined, admin: undefined, redis: undefined, meta: undefined };
   const failures = [];
   try {
-    if (!redisWasPresent) { assert.equal(fixtureNetwork(), null, "preload the pinned Redis image before offline CI"); await command("docker", ["pull", redisImage]); }
-    await command("docker", [
-      "run", "--detach", "--rm", "--name", pgName,
-      "--tmpfs", "/var/lib/postgresql/data:rw,size=512m", "--tmpfs", "/tmp:rw,size=64m",
-      ...fixtureNetworkArgs(5432, await freePort()),
-      "-e", "POSTGRES_DB=wasalx", "-e", "POSTGRES_USER=wasalx", "-e", "POSTGRES_PASSWORD=wasalx-local-admin",
-      ...roleEnvironment().flatMap(([name, value]) => ["-e", `${name}=${value}`]),
-      "-v", `${root}/infra/docker/postgres/init-app-role.sh:/docker-entrypoint-initdb.d/10-app-role.sh:ro`,
-      postgresImage, "postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off",
-    ]);
-    await command("docker", [
-      "run", "--detach", "--rm", "--name", redisName, "--tmpfs", "/data:rw,size=64m",
-      ...fixtureNetworkArgs(6379, await freePort()), redisImage,
-      "redis-server", "--appendonly", "no", "--save", "",
-    ]);
-    const postgresPort = await publishedPort(pgName, 5432);
-    const redisPort = await publishedPort(redisName, 6379);
-    const adminUrl = `postgresql://wasalx:wasalx-local-admin@127.0.0.1:${postgresPort}/wasalx`;
-    const appUrl = `postgresql://wasalx_runtime:wasalx-local-app@127.0.0.1:${postgresPort}/wasalx`;
-    const redisUrl = `redis://127.0.0.1:${redisPort}`;
-    await waitFor(async () => {
-      const client = new Client({ connectionString: adminUrl });
-      try { await client.connect(); await client.query("SELECT 1"); return true; }
-      catch { return false; }
-      finally { await client.end().catch(() => undefined); }
-    }, "PostgreSQL");
-    await runProcess(process.execPath, ["services/control-api/dist/cli.js", "migrate", "--path", "services/control-api/migrations"], {
-      DATABASE_ADMIN_URL: adminUrl,
-    });
     resources.admin = new Client({ connectionString: adminUrl });
     await resources.admin.connect();
     assert.equal((await resources.admin.query("SELECT current_setting('fsync') || '|' || current_setting('synchronous_commit') || '|' || current_setting('full_page_writes') AS settings")).rows[0].settings, "off|off|off", "Disposable PostgreSQL durability settings must be effective");
+    resources.redis = new Redis(redisUrl);
+    assert.equal(await resources.redis.dbsize(), 0, "Signed journeys require an empty Redis database");
     await seed(resources.admin);
 
     resources.identity = await IdentityServer.start();
-    await t.test("identity fixture returns a generic error when its handler fails", async (t) => {
-      t.mock.method(resources.identity, "handle", async () => {
-        throw new Error("Synthetic identity fixture failure");
-      });
-      const response = await fetch(`${resources.identity.origin}/health`, { signal: AbortSignal.timeout(5_000) });
-      assert.equal(response.status, 500);
-      assert.equal(await response.text(), "Internal Server Error");
-    });
     resources.meta = await startSliceSixMetaProvider();
     const controlPort = process.env.WASALX_E2E_CONTROL_PORT ?? await freePort();
     const portalPort = process.env.WASALX_E2E_PORTAL_PORT ?? await freePort();
@@ -223,12 +251,44 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       OIDC_AUTHORIZATION_ENDPOINT: `${resources.identity.origin}/authorize`, OIDC_TOKEN_ENDPOINT: `${resources.identity.origin}/token`,
       OIDC_END_SESSION_ENDPOINT: `${resources.identity.origin}/protocol/openid-connect/logout`,
       OIDC_JWKS_URI: `${resources.identity.origin}/jwks`, OIDC_REDIRECT_URI: `${portalOrigin}/auth/callback`,
-      OTEL_SDK_DISABLED: "true", WRANGLER_LOG_PATH: `/tmp/wasalx-mt-${suffix}.log`,
-      MINIFLARE_REGISTRY_PATH: `/tmp/wasalx-mt-${suffix}-registry`,
+      OTEL_SDK_DISABLED: "true", WRANGLER_LOG_PATH: `/tmp/wasalx-mt-${suffix}-${database}.log`,
+      MINIFLARE_REGISTRY_PATH: `/tmp/wasalx-mt-${suffix}-${database}-registry`,
     });
     await waitHttp(`${portalOrigin}/api/health`, "portal", resources.portal);
-    resources.redis = new Redis(redisUrl);
     resources.browser = await chromium.launch({ executablePath: await browserPath(), headless: true });
+    const ready = performance.now();
+    t.diagnostic(`Signed tenant fixture ready in ${Math.round(ready - started)} ms`);
+    await run({ resources, portalOrigin, controlOrigin, redisUrl, runtimeRole, adminUrl, appUrl, images });
+    t.diagnostic(`Signed tenant journeys completed in ${Math.round(performance.now() - ready)} ms`);
+  } catch (error) {
+    failures.push(error);
+  } finally {
+    await resources.browser?.close().catch(() => undefined);
+    await resources.redis?.quit().catch(() => undefined);
+    await resources.admin?.end().catch(() => undefined);
+    await stop(resources.portal);
+    await stop(resources.control);
+    await resources.identity?.close().catch(() => undefined);
+    await resources.meta?.close().catch(error => failures.push(error));
+  }
+  if (failures.length) {
+    for (const failure of failures) process.stderr.write(`${failure?.stack ?? String(failure)}\n`);
+    throw new AggregateError(failures, "Multitenant test or owned cleanup failed; inspect each cause");
+  }
+}
+
+test("one OIDC subject switches between isolated tenant sessions fail closed", { timeout: 240_000 }, async (t) => {
+  await withSignedTenantFixture(t, { database: "wasalx_sessions", redisDb: 1 }, async ({
+    resources, portalOrigin, controlOrigin, redisUrl, images,
+  }) => {
+    await t.test("identity fixture returns a generic error when its handler fails", async (t) => {
+      t.mock.method(resources.identity, "handle", async () => {
+        throw new Error("Synthetic identity fixture failure");
+      });
+      const response = await fetch(`${resources.identity.origin}/health`, { signal: AbortSignal.timeout(5_000) });
+      assert.equal(response.status, 500);
+      assert.equal(await response.text(), "Internal Server Error");
+    });
     const context = await resources.browser.newContext();
     const page = await context.newPage();
 
@@ -332,6 +392,16 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       OIDC_REDIRECT_URI: "https://portal.wasalx.test/auth/callback",
     });
     await context.close();
+    await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
+      (page, action) => waitForApplication(page, resources, action));
+    process.stdout.write(`${JSON.stringify({ ...images, sessionRotated: true, oldSessionDeleted: true })}\n`);
+  });
+});
+
+test("signed tenant routes enforce role and workspace boundaries", { timeout: 240_000 }, async (t) => {
+  await withSignedTenantFixture(t, { database: "wasalx", redisDb: 0 }, async ({
+    resources, portalOrigin, controlOrigin, runtimeRole, adminUrl, appUrl,
+  }) => {
     await assertSliceOneRoutes(resources, portalOrigin);
     await assertSignedTeamRoutes(t, resources, portalOrigin);
     await assertSignedTeamBrowserJourneys(t, resources, portalOrigin, tenantA, "30000000-0000-4000-8000-000000000003");
@@ -340,7 +410,6 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       portalSession, tenantId: tenantB, foreignTenantId: tenantA,
       readEffects: () => tenantWriteEvidence(resources.admin, ["audit_events", "meta_messaging_accounts"]),
     });
-    const runtimeRole = (user, password) => `postgresql://${user}:${password}@127.0.0.1:${postgresPort}/wasalx`;
     const rolePasswords = Object.fromEntries(roleEnvironment());
     await assertSignedMetaCostIsolation(t, resources, portalOrigin, {
       portalSession, tenantId: tenantB,
@@ -354,35 +423,11 @@ test("one OIDC subject switches between isolated tenant sessions fail closed", {
       },
     });
     await assertSignedSliceSixRoutes(t, resources, portalOrigin);
-    await assertSignedSessionJourneys(t, resources, portalOrigin, tenantA, tenantB, portalSession,
-      (page, action) => waitForApplication(page, resources, action));
     await assertSignedReviewSummary(t, resources, portalOrigin, tenantA, connectionA, "30000000-0000-4000-8000-000000000003");
     await assertSignedReviewPaging(t, resources, portalOrigin, tenantA, connectionA);
     await assertSignedWorkspaceAccessPaging(t, resources, portalOrigin, tenantB, "30000000-0000-4000-8000-000000000003");
     await assertWorkspacePaging(resources, portalOrigin);
-
-    process.stdout.write(`${JSON.stringify({ postgresImage, redisImage, redisPulled: !redisWasPresent, sessionRotated: true, oldSessionDeleted: true })}\n`);
-  } catch (error) {
-    failures.push(error);
-  } finally {
-    await resources.browser?.close().catch(() => undefined);
-    await resources.redis?.quit().catch(() => undefined);
-    await resources.admin?.end().catch(() => undefined);
-    await stop(resources.portal);
-    await stop(resources.control);
-    await resources.identity?.close().catch(() => undefined);
-    await resources.meta?.close().catch(error => failures.push(error));
-    const cleanup = await Promise.allSettled([redisName, pgName].map(async name => {
-      await command("docker", ["rm", "-f", name], true);
-      const result = await boundedCommand("docker", ["container", "inspect", name]);
-      assert.ok(result.code !== 0 && /no such (object|container)/iu.test(result.output), `Owned test container cleanup unverified: ${name}`);
-    }));
-    failures.push(...cleanup.filter(result => result.status === "rejected").map(result => result.reason));
-  }
-  if (failures.length) {
-    for (const failure of failures) process.stderr.write(`${failure?.stack ?? String(failure)}\n`);
-    throw new AggregateError(failures, "Multitenant test or owned cleanup failed; inspect each cause");
-  }
+  });
 });
 
 const diagnosedPaths = new Set(["/auth/callback", "/api/workspaces"]);
@@ -462,10 +507,6 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
   const caseId = randomUUID(), olderId = randomUUID();
   const groupId = randomUUID(), familyId = randomUUID(), ruleId = randomUUID(), bindingId = randomUUID();
   const ownerId = "30000000-0000-4000-8000-000000000003";
-  const secondOwner = randomUUID();
-  // Keep an active owner when the synthetic OIDC subject's Beta membership changes.
-  await admin.query("INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,'fixture-beta-owner','beta-owner@example.test','Beta Fixture Owner')", [secondOwner]);
-  await admin.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner')", [tenantB, secondOwner]);
   await admin.query(`INSERT INTO whatsapp_groups (id,tenant_id,connection_id,external_group_id,display_name)
     VALUES ($1,$2,$3,'fixture-0027@example.test','Case fixture group')`, [groupId, tenantB, connectionB]);
   await admin.query("INSERT INTO rule_families (id,tenant_id,name,created_by) VALUES ($1,$2,'Case fixture rules',$3)", [familyId, tenantB, ownerId]);
@@ -2574,6 +2615,12 @@ async function seed(client) {
       ('${connectionA}','${tenantA}','ALPHA-ONLY-CONNECTION','WAHA','GOWS','WORKING','secret://alpha/waha',now()),
       ('${connectionB}','${tenantB}','BETA-ONLY-CONNECTION','WAHA','GOWS','WORKING','secret://beta/waha',now());
   `);
+  // Both the session matrix and the route tests change the subject's Beta role.
+  await withFixtureTenant(client, tenantB, async () => {
+    const secondOwner = randomUUID();
+    await client.query("INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1,'fixture-beta-owner','beta-owner@example.test','Beta Fixture Owner')", [secondOwner]);
+    await client.query("INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'tenant_owner')", [tenantB, secondOwner]);
+  });
 }
 
 function roleEnvironment() {
