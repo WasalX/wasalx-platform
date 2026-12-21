@@ -268,7 +268,7 @@ test("group invite capability, retrieval and confirmed reset use the scoped no-s
     result = { supported, eligible };
     assert.equal(await groupInviteCapability(id, signal), allowed);
   }
-  for (status of [202, 404, 503]) {
+  for (status of [202, 403, 404, 503]) {
     result = { supported: true, eligible: true };
     assert.equal(await groupInviteCapability(id, signal), false);
   }
