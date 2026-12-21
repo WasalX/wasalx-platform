@@ -48,7 +48,7 @@ RUN node scripts/build-zammad-package.mjs \
     && rm /tmp/wasalx-package.sha256
 
 # Reuse the hardened runtime and unaffected zlib pin used by the other services.
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS runtime
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:08fde33c72c0d405d41a7176291e445d12572ce9adc8fe494aa0be6e92f826a5 AS runtime
 COPY infra/docker/full/keycloak/apk-add-with-retry.sh /tmp/apk-add-with-retry.sh
 RUN /bin/sh /tmp/apk-add-with-retry.sh 'libcrypto3=3.6.5-r1' 'libssl3=3.6.5-r1' \
       'libstdc++=16.2.0-r1' \

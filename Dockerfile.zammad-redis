@@ -1,1 +1,1 @@
-FROM cgr.dev/chainguard/redis:latest@sha256:2329d6b780f49c6ff7a1531e6cf7fb57be88bd8f90c867b2e9648a54d4671539
+FROM cgr.dev/chainguard/redis:latest@sha256:afda7821972937dbf56338a470068b47b5da29f683974ddaccc02f650fee7b44
