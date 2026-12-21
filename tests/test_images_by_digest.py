@@ -211,6 +211,122 @@ class FakeCosign:
         return False
 
 
+class RecoveryEvidenceTests(unittest.TestCase):
+    def check_evidence(self, expected, observed, files=()):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [Path(directory) / name for name in ("expected", "observed", "manifest", "receipt")]
+            for path, value in zip(paths, [json.dumps(expected).encode(), json.dumps(observed).encode(), *files]):
+                path.write_bytes(value)
+            command = [sys.executable, "-I", "-B", str(RELEASE / "check-recovery-evidence.py"),
+                       *map(str, paths[:2 + len(files)])]
+            response = subprocess.run(command, capture_output=True, text=True, check=False)
+            self.assertIn(response.returncode, (0, 1), response.stderr)
+            return json.loads(response.stdout)
+
+    def evidence(self, workflow, commit):
+        expected = {
+            "workflow": f".github/workflows/{workflow}.yml",
+            "workflowSha": commit,
+            "codeSha": commit,
+            "subjectSha": commit,
+            "job": "job",
+            "step": "step",
+        }
+        run = {"id": 12, "run_attempt": 1, "path": expected["workflow"], "head_sha": commit, "status": "completed"}
+        job = {"id": 34, "run_id": 12, "run_attempt": 1, "head_sha": commit, "status": "completed", "name": "job",
+               "steps": [{"name": "step", "status": "completed", "conclusion": "failure"}]}
+        return expected, {**expected, "runRecord": run, "jobRecord": job}
+
+    def with_outcome(self, observed, outcome):
+        candidate = copy.deepcopy(observed)
+        candidate["jobRecord"]["steps"][0]["conclusion"] = outcome
+        if "alias" in candidate and outcome == "failure":
+            candidate["alias"]["effect"] = "failed"
+        return candidate
+
+    def test_rejects_a_result_borrowed_from_another_attempt_or_step(self):
+        expected, observed = self.evidence("main-fast", "a" * 40)
+        self.assertEqual(self.check_evidence(expected, observed)["result"], "failed")
+        job = observed["jobRecord"]
+        for mismatched_job in ({**job, "run_attempt": 2}, {**job, "head_sha": "b" * 40},
+                               {**job, "steps": job["steps"] * 2}):
+            with self.subTest(job=mismatched_job):
+                self.assertEqual(self.check_evidence(
+                    expected, {**observed, "jobRecord": mismatched_job},
+                )["result"], "unverified")
+
+    def test_publication_recovery_distinguishes_failure_success_and_different_execution(self):
+        subject, workflow, executing = "a" * 40, "b" * 40, "c" * 40
+        manifest = json.dumps({"commit": subject, "images": {"portal": {"digest": "sha256:" + "d" * 64}}}).encode()
+        manifest_hash = images.sha256(manifest)
+        receipt = json.dumps({"runId": "56", "runAttempt": "2", "manifestSha256": manifest_hash}).encode()
+        publication = {
+            "run": 56, "attempt": 2, "artifact": 78,
+            "manifestSha256": manifest_hash, "receiptSha256": images.sha256(receipt),
+        }
+        for workflow_name in ("nightly-install", "main-image-aliases"):
+            expected, observed = self.evidence(workflow_name, subject)
+            expected["publication"] = observed["publication"] = publication
+            if workflow_name == "main-image-aliases":
+                expected["alias"] = {"image": "portal", "operation": "write"}
+                observed["alias"] = {"image": "portal", "revision": subject,
+                                     "digest": "sha256:" + "d" * 64, "effect": "advanced"}
+            files = (manifest, receipt)
+            for outcome, result in (("failure", "failed"), ("success", "passed"), ("skipped", "unverified")):
+                with self.subTest(workflow=workflow_name, outcome=outcome):
+                    candidate = self.with_outcome(observed, outcome)
+                    self.assertEqual(self.check_evidence(expected, candidate, files)["result"], result)
+            observed = self.with_outcome(observed, "success")
+            for mismatch in ({"workflowSha": workflow}, {"codeSha": executing},
+                             {"publication": {**publication, "artifact": 79}}):
+                with self.subTest(workflow=workflow_name, mismatch=mismatch):
+                    self.assertEqual(self.check_evidence(expected, {**observed, **mismatch}, files)["result"],
+                                     "unverified")
+            self.assertEqual(self.check_evidence(expected, observed, (manifest + b" ", receipt))["result"],
+                             "unverified")
+            self.assertEqual(self.check_evidence(expected, observed)["result"], "unverified")
+            if workflow_name == "main-image-aliases":
+                for effect in ("verified", "kept"):
+                    skipped_write = {**observed, "alias": {**observed["alias"], "effect": effect}}
+                    self.assertEqual(self.check_evidence(expected, skipped_write, files)["result"], "unverified")
+                unrelated_failure = self.with_outcome(observed, "failure")
+                unrelated_failure["alias"]["image"] = "worker"
+                self.assertEqual(self.check_evidence(expected, unrelated_failure, files)["result"], "unverified")
+
+    def test_codeql_does_not_borrow_outcome_when_ref_or_analysis_changes(self):
+        subject, descendant = "a" * 40, "b" * 40
+        ref = "refs/heads/main"
+        for workflow in ("ci", "codeql"):
+            expected, observed = self.evidence(workflow, subject)
+            if workflow == "ci":
+                expected["job"] = observed["job"] = "code-scanning-gate"
+                observed["jobRecord"]["name"] = expected["job"]
+            analysis_key = f".github/workflows/{workflow}.yml:analyze"
+            category = "/language:actions"
+            expected["scan"] = {"ref": ref, "analysisKey": analysis_key, "categories": [category]}
+            analysis = {"ref": ref, "commit_sha": subject, "analysis_key": analysis_key, "category": category,
+                        "tool": {"name": "CodeQL"}, "error": "", "id": 91}
+            snapshot = {"ref": ref, "commit": subject, "analyses": [analysis]}
+            scan = {"alertRef": ref, "before": snapshot, "after": snapshot, "alerts": []}
+            blocker = {"number": 1, "rule": {"id": "fixture-rule", "security_severity_level": "high"}}
+            observed["scan"] = scan
+            self.assertEqual(self.check_evidence(expected, observed)["result"], "unverified")
+            self.assertEqual(self.check_evidence(
+                expected, {**observed, "scan": {**scan, "alerts": [blocker]}},
+            )["result"], "failed")
+            self.assertEqual(self.check_evidence(expected, self.with_outcome(observed, "success"))["result"], "passed")
+            for after in ({**snapshot, "commit": descendant},
+                          {**snapshot, "analyses": [{**analysis, "id": 92}]}):
+                for reported in ("success", "failure"):
+                    with self.subTest(workflow=workflow, after=after, reported=reported):
+                        changed = {**scan, "after": after, "alerts": [blocker] if reported == "failure" else []}
+                        candidate = {**self.with_outcome(observed, reported), "scan": changed}
+                        self.assertEqual(self.check_evidence(expected, candidate)["result"], "superseded")
+            self.assertEqual(self.check_evidence(
+                expected, {**observed, "scan": {**scan, "before": {**snapshot, "analyses": []}}},
+            )["result"], "unverified")
+
+
 class Tier3PromotionTests(unittest.TestCase):
     commit = "a" * 40
     repo = "WasalX/wasalx-platform"

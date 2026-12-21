@@ -1,6 +1,6 @@
 # WasalX delivery
 
-Follows engineering standard r54.
+Follows engineering standard r55.
 
 WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime alerts. WasalX QA owns test and journey evidence. Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime incidents.
 
@@ -11,7 +11,7 @@ WasalX Delivery owns CI admission, releases, deployments, rollback, and runtime 
 - Changes in a [critical class](.github/critical-paths.json), including non-dependency `package.json` changes and weakened test coverage, need one independent full-diff review. The verifier checks manifest contents against the Git blob IDs in the merge-base and head trees, then compares non-dependency keys and values as written, including whitespace within those fields. Routine dependency updates merge on green required CI and `dependency-review`. The reviewer returns all findings together. Fix and test each finding and its class before pushing again.
 - The project App posts the review as `VERDICT: GO <sha>` or `VERDICT: NO_GO <sha>` using the full reviewed head SHA. The base-branch verifier accepts a GO only while the reviewed critical files match the PR head. The same reviewer re-checks fixes after a NO_GO and any changed critical files after a GO. A GO whose first line names the PR's current head from a reviewer listed in `reviewerAccountIds` automatically re-runs that head's failed `ci-gate` job through the [verdict rerun workflow](.github/workflows/verdict-rerun.yml), when no other job in its latest CI run failed. The workflow logs why it skipped any other verdict comment. A GO posted before that run's `ci-gate` job starts needs no rerun, because `ci-gate` reads it when it runs.
 - Re-run the failed `ci-gate` by hand only where the workflow skips or fails: a GO naming an older head whose critical files match the current head, posted after that head's CI finished; a failed rerun API call; or a GO posted after `ci-gate` failed while other jobs in its run were still running. First check that the GO names the head, or an older head with matching critical files, and that no other job failed, then re-run only the `ci-gate` job. When other jobs failed too, fix them instead; their next run runs `ci-gate` again.
-- Enable auto-merge when opening PRs that leave workflows untouched. Required CI enforces listed reviews. For workflow edits, wait for a GO on the current head before enabling auto-merge and switch it off again before a later push. Use the reviewed project GitHub App for agent pushes, PRs, and reruns.
+- Enable auto-merge when opening PRs that leave workflows untouched. Required CI enforces listed reviews. For workflow edits, wait for a GO on the current head before enabling auto-merge and switch it off again before a later push. Run `gh pr merge "$pr" -R "$repo" --auto --squash --match-head-commit "$head"` through the reviewed project GitHub App with `contents=write,pull_requests=write,workflows=write`. Read back the auto-merge request or the resulting squash because the command can merge immediately. Follow the [manual revert procedure](docs/runbooks/red-main-recovery.md#revert-on-the-tested-base) for an incident revert. Use the reviewed App for agent pushes, PRs, and reruns.
 
 ## Checks
 
@@ -100,9 +100,9 @@ The selector runs at the checkout root so its Git pathspecs cover the same files
 
 ### Revert-first red main runbook
 
-1. If Tier 2 or Tier 3 fails on `main`, Delivery records the failing job, test, run, and SHA. Bisect from the last green run, including commits whose Tier 2 runs were superseded.
-2. Open a revert PR through Tier 1 and aim to land it within 15 minutes.
-3. File a bug with the failing run and route it to the owning lead. Verify the affected tier is green on reverted `main`, then land the forward fix with regression coverage.
+Delivery uses the [red-main recovery procedure](docs/runbooks/red-main-recovery.md) to identify a
+usable failing endpoint, verify the tested base for a revert, and confirm the affected tier on the
+recovery revision. The procedure includes the prerequisites for using the App to merge a revert.
 
 ### Source checks
 
