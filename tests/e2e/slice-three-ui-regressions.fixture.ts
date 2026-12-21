@@ -58,9 +58,18 @@ export function registerSliceThreeUiRegressions(
   // #1321 + #1345: Overview attention links navigate directly to target connection, delivery, and review queue.
   async function verifyOverviewAttention(page: Page) {
     await open(page, "overview");
-    const attention = page.locator(
+    const overview = await waitForTenantView(page, "overview");
+    const attention = overview.locator(
       'section[aria-labelledby="overview-attention-title"]',
     );
+    // Model the hidden server-streamed copy that can coexist with the live view.
+    await attention.evaluate((section) => {
+      const fragment = document.createElement("div");
+      fragment.hidden = true;
+      fragment.id = "S:1482";
+      fragment.appendChild(section.cloneNode(true));
+      document.body.appendChild(fragment);
+    });
     await expect(attention.locator("#overview-attention-title")).toHaveText(
       t("tenant.overview.attention.title"),
     );
@@ -119,10 +128,10 @@ export function registerSliceThreeUiRegressions(
       .first();
     await expect(openReviewsButton).toBeVisible();
     await openReviewsButton.click();
-    await waitForTenantView(page, "deliveries");
+    const deliveries = await waitForTenantView(page, "deliveries");
     await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]workspace=review(?:&|$)/u);
-    const workspaceSwitch = page.getByRole("group", {
+    const workspaceSwitch = deliveries.getByRole("group", {
       name: t("tenant.deliveries.workspaceLabel"),
       exact: true,
     });
@@ -160,7 +169,7 @@ export function registerSliceThreeUiRegressions(
 
     try {
       await open(page, "inbox");
-      const main = page.locator("#main-content");
+      const main = await waitForTenantView(page, "inbox");
       const alert = main.getByRole("alert");
       await expect(alert).toBeVisible();
 
@@ -187,10 +196,10 @@ export function registerSliceThreeUiRegressions(
         await expect(openTeam).toBeVisible();
         await page.unroute("**/api/inbox", denyInboxRoute);
         await openTeam.click();
-        await waitForTenantView(page, "team");
+        const team = await waitForTenantView(page, "team");
         await expect(page).toHaveURL(/[?&]view=team(?:&|$)/u);
         await expect(
-          page.getByRole("heading", {
+          team.getByRole("heading", {
             level: 1,
             name: t("tenant.title.team"),
           }),
@@ -556,9 +565,9 @@ export function registerSliceThreeUiRegressions(
 
     try {
       await page.goto("/app?view=inbox&workspace=groups");
-      await waitForTenantView(page, "inbox");
+      const inbox = await waitForTenantView(page, "inbox");
 
-      const layout = page.locator(".wx-group-layout");
+      const layout = inbox.locator(".wx-group-layout");
       const listPane = layout.locator("aside.wx-group-list");
       const expectedEmpty = t(isOwner ? "groups.emptyOwner" : "groups.empty");
       const otherEmpty = t(isOwner ? "groups.empty" : "groups.emptyOwner");
@@ -583,7 +592,7 @@ export function registerSliceThreeUiRegressions(
         t(isOwner ? "groups.deniedOwner" : "groups.denied"),
       );
       await expect(
-        page.locator('.wx-group > .wx-group-feedback[role="alert"]'),
+        inbox.locator('.wx-group > .wx-group-feedback[role="alert"]'),
       ).toHaveCount(0);
       await expect(
         listPane.getByText(expectedEmpty, { exact: true }),
@@ -601,7 +610,7 @@ export function registerSliceThreeUiRegressions(
       await expect(inlineAlert).toBeVisible();
       await expect(inlineAlert).toContainText(t("groups.serviceUnavailable"));
       await expect(
-        page.locator('.wx-group > .wx-group-feedback[role="alert"]'),
+        inbox.locator('.wx-group > .wx-group-feedback[role="alert"]'),
       ).toHaveCount(0);
       await expect(
         listPane.getByText(expectedEmpty, { exact: true }),
@@ -619,7 +628,8 @@ export function registerSliceThreeUiRegressions(
   // #1318: Empty Groups hides select-all header and checkbox and restores them when cleared.
   async function verifyEmptyGroupsSelectAll(page: Page) {
     await open(page, "groups");
-    const table = page.locator("table.group-table");
+    const groups = await waitForTenantView(page, "groups");
+    const table = groups.locator("table.group-table");
     const selectAllHeader = table.locator("thead th.select-column");
     const selectAllCheckbox = table.getByRole("checkbox", {
       name: t("tenant.group.selection.selectVisible"),
@@ -629,7 +639,7 @@ export function registerSliceThreeUiRegressions(
     await expect(selectAllHeader).toHaveCount(1);
     await expect(selectAllCheckbox).toBeVisible();
 
-    const groupSearch = page.getByLabel(t("tenant.group.search"), {
+    const groupSearch = groups.getByLabel(t("tenant.group.search"), {
       exact: true,
     });
     await groupSearch.fill("no-matching-group-1318");

@@ -1,5 +1,6 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
+import { waitForTenantView } from "./tenant-view-ready";
 import type { DepartmentDefaultPolicy, NativeRoutingSyncCommand, NativeRoutingSyncStatus } from "../../packages/core/src/native-routing-contract.ts";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
@@ -175,9 +176,9 @@ export async function fixedHandoffOwnerJourney(page: Page, testInfo: TestInfo, l
     await route.continue();
   });
   await page.goto("/app?view=automation");
-  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
-  const panel = page.locator("#bot-panel-flows");
-  const editor = page.locator("form.panel.bot-flow-editor");
+  const automation = await waitForTenantView(page, "automation");
+  const panel = automation.locator("#bot-panel-flows");
+  const editor = automation.locator("form.panel.bot-flow-editor");
   const target = editor.locator("#bot-node-handoff-target");
   const owner = editor.locator("#bot-node-handoff-owner");
   const group = editor.locator("#bot-node-handoff-group");

@@ -1,3 +1,4 @@
+import { tenantWorkspace } from "./tenant-view-ready";
 import { expect, test } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
@@ -14,7 +15,6 @@ import { registerSliceFourTabletJourneys } from "./slice-four-tablet.fixture";
 import { registerSliceFourJourneys } from "./slice-four.fixture";
 import { ticketEventWorkflowJourney } from "./ticket-event-workflows.fixture";
 import { registerWorkflowOutputJourneys } from "./workflow-output.fixture";
-
 installArabicHooks();
 
 // #821. The tenant administrator shard owns this pass; the owner shards stay out of it (#527).
@@ -42,7 +42,7 @@ installArabicHooks();
       })
       .click();
     await expect(
-      page.getByRole("heading", {
+      tenantWorkspace(page).getByRole("heading", {
         name: arabicMessages["bot.editor.title"],
         exact: true,
       }),
@@ -66,12 +66,12 @@ installArabicHooks();
     ).toHaveAttribute("dir", "auto");
     // Hint numbers use the shared Arabic formatter.
     const number = (value: number) => formatNumber(value, "ar");
-    await expect(page.locator("#bot-keep-open-minutes-help")).toHaveText(
+    await expect(tenantWorkspace(page).locator("#bot-keep-open-minutes-help")).toHaveText(
       arabicMessages["bot.keepOpen.minutesHelp"]!.replace("{min}", number(1))
         .replace("{max}", number(1440))
         .replace("{default}", number(120)),
     );
-    await expect(page.locator("#bot-keep-open-minutes-help")).not.toContainText(
+    await expect(tenantWorkspace(page).locator("#bot-keep-open-minutes-help")).not.toContainText(
       /[0-9]/u,
     );
     if (testInfo.project.name === "mobile-390") {

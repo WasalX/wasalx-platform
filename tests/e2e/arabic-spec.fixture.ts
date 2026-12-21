@@ -193,10 +193,10 @@ export async function open(page: Page, view: string) {
   await page.goto(view === "overview" ? "/app" : `/app?view=${view}`);
   await expect(page.locator("html")).toHaveAttribute("lang", "ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
-  await waitForTenantView(page, view);
+  const workspace = await waitForTenantView(page, view);
   const title = arabicMessages[titleKey[view]];
   await expect(
-    page.getByRole("heading", { level: 1, name: title }),
+    workspace.getByRole("heading", { level: 1, name: title }),
   ).toBeVisible();
   await expect(page).toHaveTitle(`${title} · WasalX`);
 }

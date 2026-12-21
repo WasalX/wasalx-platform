@@ -1,5 +1,6 @@
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
+import { waitForTenantView } from "./tenant-view-ready";
 import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { englishAutomationMessages } from "../../lib/i18n/messages/en/automation.ts";
 import { arabicAutomationMessages } from "../../lib/i18n/messages/ar/automation.ts";
@@ -66,7 +67,7 @@ export async function ticketEventWorkflowJourney(page: Page, testInfo: TestInfo,
   const t = (key: string) => messages[`ticketEvent.${key}`]!;
   const { versions, bindings, writes, groupId } = await installTicketEventWorkflows(page);
   await page.goto("/app?view=automation");
-  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  const automation = await waitForTenantView(page, "automation");
   const flowsTab = page.getByRole("tab", { name: messages["bot.tabs.flows"], exact: true });
   const assignmentsTab = page.getByRole("tab", { name: messages["bot.tabs.assignments"], exact: true });
   const ticketWorkflowsTab = page.getByRole("tab", { name: t("workspace.tab"), exact: true });
@@ -80,7 +81,7 @@ export async function ticketEventWorkflowJourney(page: Page, testInfo: TestInfo,
   await flowsTab.press("ArrowRight");
   await expect(ticketWorkflowsTab).toBeFocused();
   await expect(ticketWorkflowsTab).toHaveAttribute("aria-selected", "true");
-  const panel = page.locator("#bot-panel-ticket-events");
+  const panel = automation.locator("#bot-panel-ticket-events");
   const initialBinding = panel.getByRole("region", { name: t("workspace.bindings"), exact: true });
   await expect(initialBinding.getByRole("combobox", { name: t("workspace.mode"), exact: true })).toHaveValue("LEGACY");
   await expect(initialBinding.getByText(t("workspace.effectiveLegacy"), { exact: true })).toBeVisible();
@@ -146,8 +147,8 @@ export async function ticketEventWorkflowJourney(page: Page, testInfo: TestInfo,
   await expect(panel.getByText(t("workspace.published"), { exact: true })).toBeVisible();
   expect(bindings.find(row => row.whatsapp_group_id === null)?.flow_version_id).toBe(versions[1]!.flow_version_id);
   expect(writes.map(write => write.path.endsWith("/activate") ? "publish" : write.path.endsWith("/clone") ? "clone" : write.path.endsWith("/ticket-events") ? "bind" : "create")).toEqual(["create", "publish", "bind", "bind", "bind", "clone", "publish"]);
-  await page.locator("#bot-tab-flows").click();
-  await expect(page.locator("#bot-panel-flows .bot-version-list")).not.toContainText("Ticket reference workflow");
+  await automation.locator("#bot-tab-flows").click();
+  await expect(automation.locator("#bot-panel-flows .bot-version-list")).not.toContainText("Ticket reference workflow");
   await page.getByRole("tab", { name: t("workspace.tab"), exact: true }).click();
   // This remains a local UI fixture: one configured reaction expands only against real case history at runtime.
   const beforeClosureWrites = writes.length;

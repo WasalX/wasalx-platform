@@ -3,6 +3,7 @@ import { BOT_CONVERSATION_PAGE_SIZE } from "../../lib/bot-conversations";
 import { languageTag, type Locale } from "../../lib/i18n/locales";
 import { getMessages, type MessageKey } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
+import { waitForTenantView } from "./tenant-view-ready";
 
 const observedAt = "2026-11-28T23:30:00.000Z";
 const clockTime = new Date("2026-11-29T00:00:00.000Z");
@@ -541,16 +542,17 @@ export function registerSliceFourJourneys(
         expectFailure(page, "/api/inbox", 409);
         await openCase.click();
         await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
+        const inbox = await waitForTenantView(page, "inbox");
         await expect(page.getByRole("alert")).toContainText(t("inbox.failed"));
         await expect(
-          page.getByRole("heading", { name: ticket.title, exact: true }),
+          inbox.getByRole("heading", { name: ticket.title, exact: true }),
         ).toHaveCount(0);
         await page.goBack();
         await expect(openCase).toBeVisible();
         expect(opened).toEqual([ticket.id]);
         await openCase.click();
         await expect(
-          page.getByRole("heading", {
+          inbox.getByRole("heading", {
             level: 2,
             name: ticket.title,
             exact: true,

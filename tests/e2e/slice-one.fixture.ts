@@ -5,7 +5,7 @@ import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectNameStartsWithLabel } from "./label-in-name";
 import { expectTouchTarget } from "./ui-regression.fixture";
-
+import { waitForTenantView } from "./tenant-view-ready";
 const capturedAt = "2026-11-28T18:30:00.000-05:00";
 const clockTime = new Date("2026-11-29T00:00:00.000Z");
 const casesPath = "/api/cases";
@@ -208,8 +208,9 @@ export function registerSliceOneJourneys(
           await expect(page).toHaveURL(
             new RegExp(`[?&]view=inbox(?:&|$).*ticket=${number}(?:&|$)`, "u"),
           );
+          const inbox = await waitForTenantView(page, "inbox");
           await expect(
-            page.getByRole("heading", { name: ticket.title, exact: true }),
+            inbox.getByRole("heading", { name: ticket.title, exact: true }),
           ).toBeVisible();
           const history = page.locator('[data-article-id="1"]');
           await expect(history).toContainText(article.body);

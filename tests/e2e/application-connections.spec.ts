@@ -414,7 +414,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
     await open(page);
     await navigateFromSidebar(page, "Connections", testInfo.project.name);
     await expect(
-      page.getByRole("heading", { level: 1, name: "Connections" }),
+      (await waitForTenantView(page, "connections")).getByRole("heading", { level: 1, name: "Connections" }),
     ).toBeVisible();
 
     await expect(
