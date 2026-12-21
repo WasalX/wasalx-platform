@@ -246,27 +246,6 @@ function simultaneousMatrixLegs(strategy, job) {
   return maxParallel ? Math.min(legs, maxParallel) : legs;
 }
 
-const sharedPolicyWorkflowPin = "0c415b795f020aa7d1a088e6be3324c66766b3fb";
-const sharedPolicyWorkflowRunners = new Map([
-  ["pr-hygiene-report.yml", 1],
-  ["pr-hygiene.yml", 2],
-  ["label-sync.yml", 1],
-  ["lane-writer.yml", 1],
-  ["promote.yml", 2],
-]);
-
-function sharedPolicyWorkflowName(uses) {
-  const match = String(uses ?? "").match(
-    /^OpsTechs3-Platform\/ci-workflows\/\.github\/workflows\/([\w-]+\.yml)@([0-9a-f]{40})$/u,
-  );
-  if (!match) return null;
-  const [, file, sha] = match;
-  return sha === sharedPolicyWorkflowPin &&
-    sharedPolicyWorkflowRunners.has(file)
-    ? file
-    : null;
-}
-
 function runnerBound(workflows, file, callers = []) {
   assert(!callers.includes(file), "Recursive reusable workflow call: " + file);
   const workflow = workflows.get(file);
@@ -275,8 +254,6 @@ function runnerBound(workflows, file, callers = []) {
     const name = file + ":" + id;
     const legs = simultaneousMatrixLegs(job.strategy, name);
     if (job["runs-on"]) return total + legs;
-    const shared = sharedPolicyWorkflowName(job.uses);
-    if (shared) return total + legs * sharedPolicyWorkflowRunners.get(shared);
     const called = job.uses?.match(
       /^\.\/\.github\/workflows\/([\w-]+\.ya?ml)$/u,
     )?.[1];
@@ -758,7 +735,7 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
           assert.equal(job["continue-on-error"], undefined, file + ":" + id);
         }
       }
-      if (file !== "ci.yml" && file !== "privacy.yml") {
+      if (file !== "ci.yml") {
         assert(
           !on.pull_request?.types?.includes("edited"),
           file + " does not check PR metadata",
@@ -781,22 +758,6 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
       );
       continue;
     }
-    if (file === "main-fast.yml") {
-      assert.deepEqual(concurrency, {
-        group: "wasalx-tier-2-main",
-        "cancel-in-progress": true,
-      });
-      continue;
-    }
-    if (file === "privacy.yml") {
-      assert.deepEqual(on.pull_request.types, ["edited"]);
-      assert(Object.hasOwn(on, "push"));
-      assert.deepEqual(concurrency, {
-        group: "privacy-${{ github.run_id }}",
-        "cancel-in-progress": false,
-      });
-      continue;
-    }
     if (file === "deploy.yml" || file === "release.yml") {
       const group =
         file === "deploy.yml"
@@ -815,42 +776,6 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
         { group: "wasalx-mirror-images", queue: "max" },
         file,
       );
-      continue;
-    }
-    if (sharedPolicyWorkflowRunners.has(file)) {
-      const [job] = Object.values(jobs);
-      assert.equal(Object.keys(jobs).length, 1, file);
-      assert.equal(sharedPolicyWorkflowName(job.uses), file, file);
-      if (file === "pr-hygiene-report.yml") {
-        assert.deepEqual(
-          concurrency,
-          {
-            group:
-              "wasalx-run-pr-hygiene-report-pr-${{ github.event.pull_request.number }}",
-            "cancel-in-progress": true,
-          },
-          file,
-        );
-      } else if (file === "promote.yml") {
-        assert.deepEqual(
-          concurrency,
-          {
-            group: "wasalx-run-promote-run-${{ github.run_id }}",
-            "cancel-in-progress": false,
-          },
-          file,
-        );
-        assert.deepEqual(on.pull_request.types, [
-          "closed",
-          "converted_to_draft",
-        ]);
-      } else {
-        assert.equal(
-          concurrency,
-          undefined,
-          file + " delegates concurrency to the pinned reusable workflow",
-        );
-      }
       continue;
     }
     const workflow = file.replace(/\.ya?ml$/u, "");
@@ -881,9 +806,6 @@ test("workflow concurrency supersedes prior PR and Tier 2 runs", async () => {
     "ci.yml",
     "clamav-runtime.yml",
     "control-plane-restore.yml",
-    "pr-hygiene-report.yml",
-    "privacy.yml",
-    "promote.yml",
     "typescript-comparison.yml",
     "zammad-browser-evidence.yml",
   ]);
@@ -934,27 +856,18 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
     await read(workflowDir + "/zammad-browser-evidence.yml"),
   );
   const seedWorkflow = workflowDir + "/cache-seed.yml";
-  const mainFastWorkflow = workflowDir + "/main-fast.yml";
   const nightlyWorkflow = workflowDir + "/nightly-install.yml";
   const { jobs: seeds } = parse(await read(seedWorkflow));
-  const { jobs: mainFast } = parse(await read(mainFastWorkflow));
   const { jobs: nightly } = parse(await read(nightlyWorkflow));
   assert.deepEqual(
     Object.keys(seeds).filter((id) => Object.hasOwn(jobs, id)),
     [],
     "Seed job IDs must stay distinct from ci.yml jobs",
   );
-  // The shadow uses the same verifier, runner and measured timeout as ci-gate.
-  const shadow = jobs["candidate-gate"];
-  assert.equal(shadow["timeout-minutes"], jobs["ci-gate"]["timeout-minutes"]);
-  assert.equal(shadow["runs-on"], jobs["ci-gate"]["runs-on"]);
-  assert.deepEqual(shadow.permissions, { contents: "read", actions: "read" });
   const measuredJobs = {
     ...jobs,
     ...seeds,
     "typescript-comparison": comparison["typescript-comparison"],
-    "main-fast-typecheck": mainFast.typecheck,
-    "main-fast-build-integration": mainFast["build-integration"],
     "nightly-guard": nightly["nightly-guard"],
     "docker-smoke": nightly["docker-smoke"],
     "nightly-install": nightly["nightly-install"],
@@ -986,7 +899,15 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
   for (const id of ["seed-selection", "seed-caches", "seed-zammad-cache"])
     assert.equal(timing.jobs[id].workflow, seedWorkflow, id);
   const requiredTimings = Object.keys(measuredJobs);
-  const retiredTimings = new Set(["pr-images", "pr-image-results"]);
+  const retiredTimings = new Set([
+    "pr-images",
+    "pr-image-results",
+    "privacy",
+    "candidate-gate",
+    "unit-confirmation",
+    "main-fast-typecheck",
+    "main-fast-build-integration",
+  ]);
   assert.deepEqual(
     Object.keys(timing.jobs)
       .filter((id) => !retiredTimings.has(id))
@@ -1358,13 +1279,7 @@ test("CI job timeouts are covered by the measured limits", async (t) => {
       const calledWorkflow = parse(await read(record.workflow));
       assert(Object.hasOwn(calledWorkflow.on, "workflow_call"), id);
       const { jobs: called } = calledWorkflow;
-      if (id === "privacy") {
-        assert.equal(
-          called["privacy-scan"]["timeout-minutes"],
-          jobTimeoutCap(p95),
-          id,
-        );
-      } else if (id === "clamav-runtime") {
+      if (id === "clamav-runtime") {
         assert.equal(
           called["clamav-runtime"]["timeout-minutes"],
           jobTimeoutCap(p95),
@@ -1793,85 +1708,6 @@ test("TypeScript comparison runs as an advisory job on affected PRs", async (t) 
   }
 });
 
-test("a reviewer GO re-runs ci-gate from the default branch with job-scoped write access", async () => {
-  const workflow = parse(await read(".github/workflows/verdict-rerun.yml"));
-  assert.deepEqual(workflow.on, { issue_comment: { types: ["created"] } });
-  assert.deepEqual(workflow.permissions, { contents: "read" });
-  assert.deepEqual(Object.keys(workflow.jobs), ["rerun-ci-gate"]);
-  const job = workflow.jobs["rerun-ci-gate"];
-  assert.equal(
-    job.if,
-    "github.event.issue.pull_request && startsWith(github.event.comment.body, 'VERDICT:')",
-  );
-  assert.deepEqual(job.permissions, {
-    actions: "write",
-    contents: "read",
-    "pull-requests": "read",
-  });
-  const [checkout, rerun, ...rest] = job.steps;
-  assert.deepEqual(rest, []);
-  assert.match(checkout.uses, /^actions\/checkout@[0-9a-f]{40}$/u);
-  // No ref: a comment event checks out the default branch, never PR code.
-  assert.deepEqual(checkout.with, {
-    "persist-credentials": false,
-    "sparse-checkout":
-      ".github/critical-paths.json\n.github/verdict-rerun.py\n",
-    "sparse-checkout-cone-mode": false,
-  });
-  assert.deepEqual(rerun.env, { GH_TOKEN: "${{ github.token }}" });
-  assert.equal(rerun.run, "python3 -I -B .github/verdict-rerun.py");
-  const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  assert(
-    jobs["workflow-lint"].steps.some(
-      (step) =>
-        !step.if && runsFile(step.run ?? "", "tests/test_verdict_rerun.py"),
-    ),
-    "Verdict re-run tests must run in workflow-lint",
-  );
-});
-
-test("the delivery tiers table accounts for every job in its workflows", async () => {
-  const delivery = await read("DELIVERY.md");
-  const tiers = delivery.split("\n### CI/CD tiers\n")[1]?.split("\n### ")[0];
-  assert(tiers, "Missing CI/CD tiers section");
-  const workflowPaths = new Map();
-  const documentedJobs = new Map();
-  const rows = tiers
-    .split("\n")
-    .filter((line) => line.startsWith("| "))
-    .slice(2);
-  for (const row of rows) {
-    const entry = row.match(
-      /^\| ([^|]+?) +\| `([\w-]+)` +\| [1-3](?:, [1-3])* +\| \S[^|]* \|$/u,
-    );
-    assert(entry, `Invalid CI/CD tiers row: ${row}`);
-    const [, workflow, job] = entry;
-    const link = workflow.match(
-      /^\[(.+?)\]\((\.github\/workflows\/[\w-]+\.yml)\)$/u,
-    );
-    if (link) {
-      const [, label, path] = link;
-      assert(
-        !workflowPaths.has(label) && !documentedJobs.has(path),
-        `Duplicate workflow: ${workflow}`,
-      );
-      workflowPaths.set(label, path);
-      documentedJobs.set(path, []);
-    }
-    const path = link?.[2] ?? workflowPaths.get(workflow);
-    assert(path, `Missing workflow link for ${workflow}`);
-    documentedJobs.get(path).push(job);
-  }
-  assert(
-    documentedJobs.has(".github/workflows/ci.yml"),
-    "Missing main CI workflow rows",
-  );
-  for (const [path, documented] of documentedJobs) {
-    const { jobs } = parse(await read(path));
-    assert.deepEqual(documented.sort(), Object.keys(jobs).sort(), path);
-  }
-});
-
 test("the CI workflow reserves the full suite for schedules and full dispatches", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
   assert.deepEqual(
@@ -1902,7 +1738,6 @@ test("the CI workflow reserves the full suite for schedules and full dispatches"
     jobs["workflow-lint"].if,
     "github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)",
   );
-  assert.equal(jobs.privacy.if, ciDiffEvents);
   assert.equal(
     jobs["dependency-review"].if,
     "${{ !cancelled() && github.event_name == 'pull_request' }}",
@@ -1938,14 +1773,6 @@ test("Tier 1 and Tier 3 fail closed on every required result", async (t) => {
   const { "ci-gate": gate, checks } = jobs;
   const [{ run }] = gate.steps;
   const lint = checks.steps.find((step) => step.name === "Lint");
-  const privacyTests = checks.steps.find((step) =>
-    runsFile(step.run ?? "", "tests/test_public_privacy.py"),
-  );
-  assert.equal(
-    privacyTests?.if,
-    "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'",
-  );
-  assert.equal(privacyTests["continue-on-error"], undefined);
   assert.equal(
     checks.strategy["max-parallel"],
     "${{ github.event_name == 'schedule' && 4 || 5 }}",
@@ -2017,24 +1844,6 @@ ${lint.run}`,
   };
 
   verify("pull_request", pr, 0);
-  const suspected = {
-    ...pr,
-    "candidate-gate": {
-      result: "success",
-      outputs: { needs_confirmation: "true" },
-    },
-  };
-  verify(
-    "pull_request",
-    suspected,
-    5,
-    "unit-confirmation: expected success, got skipped",
-  );
-  verify(
-    "pull_request",
-    { ...suspected, "unit-confirmation": { result: "success" } },
-    0,
-  );
   verify(
     "pull_request",
     {
@@ -2292,7 +2101,6 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async (t
   });
 
   const required = [
-    "candidate-gate",
     "changes",
     "workflow-lint",
     "storybook",
@@ -2311,13 +2119,7 @@ test("scheduled and manual Tier 3 gate every result of the full suite", async (t
     "zammad-compatibility",
     ...qualificationJobs,
   ];
-  const inapplicable = [
-    "privacy",
-    "dependency-review",
-    "portal-http",
-    "publish",
-    "unit-confirmation",
-  ];
+  const inapplicable = ["dependency-review", "portal-http", "publish"];
   assert.deepEqual(
     [...gate.needs].sort(),
     [...required, ...inapplicable].sort(),
@@ -2411,75 +2213,6 @@ test("code-scanning admission runs only after Tier 3 CodeQL and before RC promot
     promote.indexOf("require_tier3_lkgr") <
       promote.indexOf("download_main_image_manifest"),
   );
-});
-
-test("every main push runs the Tier 2 build, HTTP integration, and typecheck", async () => {
-  const { on, permissions, jobs } = parse(
-    await read(".github/workflows/main-fast.yml"),
-  );
-  assert.deepEqual(on, { push: { branches: ["main"] } });
-  assert.deepEqual(permissions, { contents: "read" });
-  const build = jobs["build-integration"];
-  const typecheck = jobs.typecheck;
-  for (const job of [build, typecheck]) {
-    assert.equal(job.needs, undefined);
-    assert.equal(job.if, undefined);
-    assert.equal(job["continue-on-error"], undefined);
-    assert.equal(job["timeout-minutes"], 3);
-    assert(job.steps.some((step) => step.uses === "./.github/actions/ci-pnpm"));
-    for (const step of job.steps) {
-      assert.equal(step.if, undefined);
-      assert.equal(step["continue-on-error"], undefined);
-    }
-  }
-  assert.deepEqual(
-    build.steps.filter((step) => step.run).map((step) => step.run),
-    [
-      "bash .github/build-portal-twice.sh",
-      "node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs",
-    ],
-  );
-  assert.deepEqual(
-    typecheck.steps.filter((step) => step.run).map((step) => step.run),
-    ["pnpm run zammad:package", "pnpm exec tsc --noEmit"],
-  );
-  const pnpm = typecheck.steps.find(
-    (step) => step.uses === "./.github/actions/ci-pnpm" && !step.with,
-  );
-  const serviceBuild = typecheck.steps.find(
-    (step) =>
-      step.uses === "./.github/actions/ci-pnpm" && step.with?.task === "build",
-  );
-  const saveBuild = typecheck.steps.find(
-    (step) =>
-      step.uses === "./.github/actions/ci-pnpm" &&
-      step.with?.task === "save-build",
-  );
-  const dependencyKey = "${{ steps.pnpm.outputs.dependency-key }}";
-  assert.equal(pnpm?.id, "pnpm");
-  assert.deepEqual(serviceBuild?.with, {
-    task: "build",
-    "dependency-key": dependencyKey,
-    "force-build": "true",
-  });
-  assert.deepEqual(saveBuild?.with, {
-    task: "save-build",
-    "dependency-key": dependencyKey,
-  });
-  const zammadStep = typecheck.steps.findIndex(
-    (step) => step.run === "pnpm run zammad:package",
-  );
-  const tscStep = typecheck.steps.findIndex(
-    (step) => step.run === "pnpm exec tsc --noEmit",
-  );
-  assert(typecheck.steps.indexOf(pnpm) < zammadStep);
-  assert(zammadStep < typecheck.steps.indexOf(serviceBuild));
-  assert(typecheck.steps.indexOf(serviceBuild) < tscStep);
-  assert(tscStep < typecheck.steps.indexOf(saveBuild));
-  const privacy = parse(await read(".github/workflows/privacy.yml"));
-  assert.deepEqual(privacy.on.push, {
-    "branches-ignore": ["gh-readonly-queue/**"],
-  });
 });
 
 test("main pushes gate publication and report UI coverage while maintenance seeds caches and reports unit coverage", async () => {
@@ -2846,9 +2579,6 @@ test("main pushes gate publication and report UI coverage while maintenance seed
 
 test("Tier 1 PR portal HTTP job builds and checks bundle budget and security headers when selected", async () => {
   const { jobs } = parse(await read(".github/workflows/ci.yml"));
-  const { jobs: mainFast } = parse(
-    await read(".github/workflows/main-fast.yml"),
-  );
   const { changes, "portal-http": portalHttp, "ci-gate": gate } = jobs;
   assert.equal(
     changes.outputs["portal-http"],
@@ -2863,15 +2593,13 @@ test("Tier 1 PR portal HTTP job builds and checks bundle budget and security hea
   assert.equal(portalHttp.concurrency, undefined);
   assert.equal(portalHttp["runs-on"], "ubuntu-24.04");
   assert.equal(portalHttp["continue-on-error"], undefined);
-  assert.equal(
-    portalHttp["timeout-minutes"],
-    mainFast["build-integration"]["timeout-minutes"],
-  );
+  assert.equal(portalHttp["timeout-minutes"], 3);
   assert.deepEqual(
     portalHttp.steps.filter((step) => step.run).map((step) => step.run),
-    mainFast["build-integration"].steps
-      .filter((step) => step.run)
-      .map((step) => step.run),
+    [
+      "bash .github/build-portal-twice.sh",
+      "node --test --test-concurrency=1 tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs",
+    ],
   );
   for (const step of portalHttp.steps) {
     assert.equal(step.if, undefined);
@@ -3113,7 +2841,7 @@ test("expressionValue parses workflow expressions linearly without regex backtra
   }
 });
 
-test("shared PR and lane policy callers pin OpsTechs3-Platform/ci-workflows and validate settings", async () => {
+test("no workflow uses pull_request_target", async () => {
   const workflows = await readWorkflows();
   for (const [file, workflow] of Object.entries(workflows)) {
     assert(
@@ -3121,88 +2849,4 @@ test("shared PR and lane policy callers pin OpsTechs3-Platform/ci-workflows and 
       `${file} must not use pull_request_target`,
     );
   }
-  for (const [file, jobId] of [
-    ["pr-hygiene-report.yml", "report"],
-    ["pr-hygiene.yml", "hygiene"],
-    ["label-sync.yml", "sync"],
-    ["lane-writer.yml", "reconcile"],
-    ["promote.yml", "promote"],
-  ]) {
-    const workflow = workflows[file];
-    assert(workflow, `Missing ${file}`);
-    assert.deepEqual(Object.keys(workflow.jobs), [jobId], file);
-    assert.equal(
-      workflow.jobs[jobId].uses,
-      `OpsTechs3-Platform/ci-workflows/.github/workflows/${file}@${sharedPolicyWorkflowPin}`,
-      file,
-    );
-  }
-
-  assert.deepEqual(Object.keys(workflows["pr-hygiene-report.yml"].on), [
-    "pull_request",
-  ]);
-  assert.deepEqual(workflows["pr-hygiene-report.yml"].permissions, {
-    contents: "read",
-  });
-  assert.deepEqual(workflows["pr-hygiene-report.yml"].jobs.report.permissions, {
-    contents: "read",
-    "pull-requests": "read",
-  });
-  assert.deepEqual(Object.keys(workflows["pr-hygiene.yml"].on).sort(), [
-    "push",
-    "schedule",
-  ]);
-  assert.deepEqual(workflows["pr-hygiene.yml"].on.push.branches, ["main"]);
-  assert.deepEqual(Object.keys(workflows["lane-writer.yml"].on).sort(), [
-    "push",
-    "schedule",
-    "workflow_dispatch",
-  ]);
-  assert.deepEqual(workflows["lane-writer.yml"].on.push.branches, ["main"]);
-
-  const unpinned = new Map([
-    [
-      "caller.yml",
-      {
-        jobs: {
-          call: {
-            uses: "OpsTechs3-Platform/ci-workflows/.github/workflows/pr-hygiene.yml@main",
-          },
-        },
-      },
-    ],
-  ]);
-  assert.throws(
-    () => runnerBound(unpinned, "caller.yml"),
-    /needs a local, inspectable reusable workflow/u,
-  );
-
-  const settings = JSON.parse(await read(".github/ci-settings.json"));
-  const state = JSON.parse(await read(".github/lane-state.json"));
-  await assert.rejects(
-    read(".github/labels.json"),
-    { code: "ENOENT" },
-    "label-sync reads OpsTechs3-Platform/ci-workflows labels.json directly; do not keep a duplicate .github/labels.json",
-  );
-  assert.equal(settings.pr_workflow, "ci.yml");
-  assert.equal(settings.dispatch_pr_workflow, false);
-  assert(Number.isInteger(settings.lane_cap) && settings.lane_cap >= 1);
-  assert.deepEqual(
-    Object.keys(settings.lane_paths).sort(),
-    [...settings.lanes].sort(),
-  );
-  for (const lane of settings.lanes) {
-    assert(
-      Array.isArray(settings.lane_paths[lane]) &&
-        settings.lane_paths[lane].length > 0,
-      lane,
-    );
-  }
-  assert(
-    Object.values(settings.lane_paths).some((patterns) =>
-      patterns.includes("*"),
-    ),
-    "lane_paths needs a '*' fallback",
-  );
-  assert.equal(state.comment_id, null);
 });

@@ -125,7 +125,6 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
   const jobs = {
     ...workflowJobs.get(".github/workflows/ci.yml"),
     ...workflowJobs.get(".github/workflows/nightly-install.yml"),
-    ...workflowJobs.get(".github/workflows/privacy.yml"),
   };
   const runText = (job) =>
     (job.steps ?? []).map((step) => step.run ?? "").join("\n");

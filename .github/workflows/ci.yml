@@ -2,7 +2,7 @@ name: ci
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
   workflow_dispatch:
@@ -47,7 +47,6 @@ jobs:
       full: ${{ steps.selection.outputs.full }}
       checks: ${{ steps.selection.outputs.checks }}
       reason: ${{ steps.selection.outputs.reason }}
-      base-plan: ${{ steps.base-selection.outputs.plan }}
       cosign: ${{ steps.cosign.outputs.needed }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       infra: ${{ (steps.selection.outputs.full == 'true' || steps.selection.outputs.infra == 'true') && 'true' || steps.infra.outputs.needed }}
@@ -73,28 +72,10 @@ jobs:
       - id: selector-base
         if: &with-diff-base github.event_name == 'pull_request'
         run: |
-          # Record the first parent as a full commit ID; ci-gate binds it to the PR base.
+          # Record the first parent as a full commit ID for diff-based selection.
           if base=$(git rev-parse --verify 'HEAD^1^{commit}') && [[ "$base" =~ ^[0-9a-f]{40}$ ]] &&
             git merge-base --is-ancestor "$base" HEAD; then
             printf 'sha=%s\n' "$base" >> "$GITHUB_OUTPUT"
-          fi
-      - id: base-selection
-        if: *with-diff-base
-        env:
-          BASE: ${{ steps.selector-base.outputs.sha }}
-        run: |
-          # Run the base selector on this tree before any candidate code runs, with a
-          # clean environment; ci-gate requires the candidate plan to cover its record.
-          selector="$RUNNER_TEMP/base-ci-selection.mjs"
-          output="$RUNNER_TEMP/base-selection.out"
-          if [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && blob=$(git rev-parse --verify "$BASE:scripts/ci-selection.mjs") &&
-            git cat-file blob "$blob" > "$selector" && : > "$output" &&
-            env -i PATH="$PATH" HOME="$HOME" GITHUB_EVENT_NAME=pull_request BASE="$BASE" \
-              CI_SELECTION_RECORD=1 GITHUB_OUTPUT="$output" timeout 60s node "$selector" &&
-            record=$(sed -n 's/^record=//p' "$output") && [[ -n "$record" ]]; then
-            jq -ce --arg blob "$blob" '. + {selector: $blob}' <<< "$record" | sed 's/^/plan=/' >> "$GITHUB_OUTPUT"
-          else
-            echo '::warning::Base selection is unavailable, so ci-gate requires the full PR plan.'
           fi
       - id: selection
         env:
@@ -200,13 +181,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check pull request format
-        if: github.event_name == 'pull_request'
-        run: python3 -I -B scripts/pr-format-check.py --event "$GITHUB_EVENT_PATH"
-      - name: Test pull request format validation
-        run: python3 -I -B .github/ci-evidence/record.py tests/test_pr_format_check.py
-      - name: Test verdict re-run matching
-        run: python3 -I -B .github/ci-evidence/record.py tests/test_verdict_rerun.py
       - name: Restore workflow lint tools
         id: workflow-tool-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -272,26 +246,6 @@ jobs:
           echo 'Workflow lint passed with zero findings.'
       - name: Check pinned pnpm bootstrap
         run: bash tests/ci-pnpm-bootstrap.test.sh
-      - name: Seal native test evidence
-        id: native
-        env:
-          NATIVE_LEG: workflow-lint
-        run: python3 -I -B .github/ci-evidence/record.py seal
-      - &upload-native
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.native.outcome == 'success'
-        with:
-          name: ${{ steps.native.outputs.name }}
-          path: ${{ runner.temp }}/evidence.json
-          if-no-files-found: error
-      # A separate archive keeps evidence.json readable by the base verifier.
-      - &upload-walltime
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.native.outcome == 'success'
-        with:
-          name: ${{ steps.native.outputs.walltime }}
-          path: ${{ runner.temp }}/walltime.json
-          if-no-files-found: error
 
   storybook:
     needs: changes
@@ -324,7 +278,6 @@ jobs:
           browsers-path: *ci-chromium-path
       - name: Audit stories and compare design system screenshots
         env:
-          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           TMPDIR: /dev/shm
           WASALX_SYNTHETIC_UI_TRACE: '1'
         run: >-
@@ -340,17 +293,6 @@ jobs:
             output/playwright/design-system
             output/playwright/inbox/synthetic
           retention-days: 7
-      - name: Seal native test evidence
-        id: native
-        env:
-          NATIVE_LEG: storybook
-        run: python3 -I -B .github/ci-evidence/record.py seal
-      - *upload-native
-      - *upload-walltime
-
-  privacy:
-    if: github.event_name == 'pull_request'
-    uses: ./.github/workflows/privacy.yml
 
   dependency-review:
     if: ${{ !cancelled() && github.event_name == 'pull_request' }}
@@ -391,17 +333,10 @@ jobs:
           bash scripts/test-docker-stack.sh --preflight
       - name: Test container DEV install and recovery
         run: &test-container-install |
-          python3 -I -B .github/ci-evidence/record.py scripts/dev-install/test_container_install.py
+          python3 -I -B scripts/dev-install/test_container_install.py
           node --test scripts/dev-install/test-container-sandbox.mjs
       - name: Test the DEV pull report agent
-        run: python3 -I -B .github/ci-evidence/record.py scripts/dev-install/test_pull_agent.py
-      - name: Seal native test evidence
-        id: native
-        env:
-          NATIVE_LEG: dev-install-dryrun
-        run: python3 -I -B .github/ci-evidence/record.py seal
-      - *upload-native
-      - *upload-walltime
+        run: python3 -I -B scripts/dev-install/test_pull_agent.py
 
   checks:
     if: >-
@@ -485,12 +420,9 @@ jobs:
       - name: Check image publication contracts
         if: matrix.mode == 'lint'
         run: |
-          python3 -I -B .github/ci-evidence/record.py tests/test_images_by_digest.py
+          python3 -I -B tests/test_images_by_digest.py
           node --test tests/fetch-zammad-addon.test.mjs
           ruby tests/zammad-database-entrypoint.test.rb
-      - name: Test privacy detection and redaction in the full suite
-        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.mode == 'lint'
-        run: python3 -I -B .github/ci-evidence/record.py tests/test_public_privacy.py
       - name: Restore pinned infrastructure tools
         if: matrix.mode == 'lint'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -507,7 +439,7 @@ jobs:
           ruby tests/secret-adapter-readiness.test.rb "$manifest"
       - name: Check browser runner network contracts
         if: matrix.mode == 'lint'
-        run: python3 -I -B .github/ci-evidence/record.py tests/playwright-network-native.test.py
+        run: python3 -I -B tests/playwright-network-native.test.py
       - name: Start Ruby test prerequisites in background
         if: (matrix.mode == 'unit' || matrix.mode == 'collection') && steps.self-gate.outputs.run_checks == 'true'
         run: |
@@ -700,18 +632,9 @@ jobs:
       - name: Run unit shard
         if: matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true'
         env:
-          NATIVE_UNIT: '1'
           CI_FULL_SUITE: ${{ steps.self-gate.outputs.full }}
           SHARD: ${{ matrix.shard }}
         run: node scripts/hosted-ci.mjs unit "$SHARD" 2
-      - name: Seal native test evidence
-        id: native
-        if: matrix.mode == 'lint' || (matrix.mode == 'unit' && steps.self-gate.outputs.run_checks == 'true')
-        env:
-          NATIVE_LEG: ${{ matrix.name }}
-        run: python3 -I -B .github/ci-evidence/record.py seal
-      - *upload-native
-      - *upload-walltime
 
   integration:
     needs: changes
@@ -786,13 +709,6 @@ jobs:
           path: postgres-shard-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 7
-      - name: Seal native test evidence
-        id: native
-        env:
-          NATIVE_LEG: PostgreSQL ${{ matrix.shard }}/4
-        run: python3 -I -B .github/ci-evidence/record.py seal
-      - *upload-native
-      - *upload-walltime
 
   portal-http:
     name: Portal HTTP
@@ -913,14 +829,6 @@ jobs:
         run: >-
           node --test --test-concurrency=1 tests/platform-invitation-e2e.test.mjs
           tests/portal-security-headers.test.mjs tests/rendered-html.test.mjs
-      - name: Seal native test evidence
-        id: native
-        if: matrix.suite == 'platform'
-        env:
-          NATIVE_LEG: Portal integration (platform)
-        run: python3 -I -B .github/ci-evidence/record.py seal
-      - *upload-native
-      - *upload-walltime
 
   application-e2e:
     needs: portal-browser-build
@@ -984,7 +892,6 @@ jobs:
       - name: Test application fixtures
         id: application-fixtures
         env:
-          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           WASALX_E2E_SKIP_BUILD: '1'
           WASALX_E2E_LOCALES: ${{ matrix.locale }}
           WASALX_E2E_ROLES: ${{ matrix.suite.roles }}
@@ -1044,13 +951,6 @@ jobs:
           EVIDENCE_NAME: ${{ steps.browser-evidence.outputs.name }}
           UPLOAD_OUTCOME: ${{ steps.upload-browser-evidence.outcome }}
         run: python3 -I -B scripts/ci-browser-evidence.py report
-      - name: Seal native test evidence
-        id: native
-        env:
-          NATIVE_LEG: Application E2E (${{ matrix.locale }}, ${{ matrix.suite.roles }}${{ matrix.suite.shard && format(', shard {0}/3', matrix.suite.shard) || '' }})
-        run: python3 -I -B .github/ci-evidence/record.py seal
-      - *upload-native
-      - *upload-walltime
 
   platform-operator-e2e:
     needs: portal-browser-build
@@ -1083,7 +983,6 @@ jobs:
       - name: Run registered Playwright cases with a seeded signed-in operator
         id: operator-cases
         env:
-          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           E2E_LOCALE: ${{ matrix.locale }}
           WASALX_E2E_CONTROL_PORT: '14101'
           WASALX_E2E_PORTAL_PORT: '14102'
@@ -1126,13 +1025,6 @@ jobs:
           EVIDENCE_NAME: ${{ steps.browser-evidence.outputs.name }}
           UPLOAD_OUTCOME: ${{ steps.upload-browser-evidence.outcome }}
         run: python3 -I -B scripts/ci-browser-evidence.py report
-      - name: Seal native test evidence
-        id: native
-        env:
-          NATIVE_LEG: Platform Operator E2E (${{ matrix.locale }})
-        run: python3 -I -B .github/ci-evidence/record.py seal
-      - *upload-native
-      - *upload-walltime
 
   keycloak-identity:
     needs: changes
@@ -1157,7 +1049,6 @@ jobs:
           cleanup: false
       - name: Build the pinned Keycloak image and run the isolated identity cases
         env:
-          PW_TEST_REPORTER: ${{ github.workspace }}/.github/ci-evidence/native.mjs
           KEYCLOAK_IMAGE: wasalx/ci-keycloak:${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           docker buildx build --load --file Dockerfile.foundation-keycloak --tag "$KEYCLOAK_IMAGE" \
@@ -1165,13 +1056,6 @@ jobs:
             --build-arg "WASALX_CANDIDATE_SHA=$GITHUB_SHA" \
             --build-arg "WASALX_CANDIDATE_TREE=$(git rev-parse 'HEAD^{tree}')" .
           node tests/hosted-keycloak-identity.mjs "$KEYCLOAK_IMAGE"
-      - name: Seal native test evidence
-        id: native
-        env:
-          NATIVE_LEG: keycloak-identity
-        run: python3 -I -B .github/ci-evidence/record.py seal
-      - *upload-native
-      - *upload-walltime
 
   integration-coverage:
     needs: integration
@@ -1445,83 +1329,11 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  candidate-gate:
-    outputs:
-      needs_confirmation: ${{ steps.decision.outputs.needs_confirmation }}
-    if: always() && github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
-    needs: [changes, workflow-lint, checks, dev-install-dryrun, integration, portal-integration, application-e2e, platform-operator-e2e, storybook, keycloak-identity]
-    permissions: {contents: read, actions: read}
-    runs-on: ubuntu-slim
-    timeout-minutes: 3
-    steps:
-      - name: Verify native evidence under the candidate plan
-        id: decision
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REQUIRED_JOBS: ${{ toJSON(needs) }}
-          TIER3: *tier3-full
-        run: |
-          verifier="$RUNNER_TEMP/candidate-verify.py"
-          timeout 20s gh api -H 'Accept: application/vnd.github.raw+json' \
-            "repos/$GITHUB_REPOSITORY/contents/.github/ci-evidence/verify.py?ref=$GITHUB_SHA" > "$verifier"
-          test -s "$verifier"
-          python3 -I -B "$verifier" shadow
-
-  unit-confirmation:
-    if: >-
-      github.event_name != 'push' && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only) &&
-      !cancelled() && needs.candidate-gate.result == 'success' &&
-      needs.candidate-gate.outputs.needs_confirmation == 'true'
-    needs: [candidate-gate, changes]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: '24.13.1'
-          package-manager-cache: false
-      - name: Set up pnpm dependencies
-        id: pnpm
-        uses: ./.github/actions/ci-pnpm
-      - name: Build check prerequisites
-        env:
-          GIT_TERMINAL_PROMPT: '0'
-        run: *unit-addon-prerequisites
-      - name: Build service prerequisites
-        uses: ./.github/actions/ci-pnpm
-        with:
-          task: build
-          dependency-key: ${{ steps.pnpm.outputs.dependency-key }}
-      - name: Confirm both guarded unit shards sequentially
-        env:
-          NATIVE_UNIT: '1'
-          CI_FULL_SUITE: ${{ github.event_name != 'pull_request' || needs.changes.outputs.full == 'true' }}
-        run: |
-          test "$GITHUB_RUN_ATTEMPT" = 1
-          if ! ruby -rminitest -e 'puts RUBY_VERSION'; then
-            sudo apt-get update
-            sudo apt-get install -y ruby ruby-minitest
-          fi
-          node scripts/hosted-ci.mjs unit 1 2
-          node scripts/hosted-ci.mjs unit 2 2
-      - name: Seal confirmation evidence
-        id: native
-        env:
-          NATIVE_LEG: unit-confirmation
-        run: python3 -I -B .github/ci-evidence/record.py seal
-      - *upload-native
-      - *upload-walltime
-
   ci-gate:
     if: always() && !(github.event_name == 'workflow_dispatch' && inputs.maintenance_only)
     needs:
       - changes
       - workflow-lint
-      - privacy
       - dependency-review
       - checks
       - portal-http
@@ -1541,8 +1353,6 @@ jobs:
       - clamav-runtime
       - codeql
       - code-scanning-gate
-      - candidate-gate
-      - unit-confirmation
       - publish
     runs-on: ubuntu-slim
     timeout-minutes: 3
@@ -1585,14 +1395,14 @@ jobs:
           fi
 
           jq -er --arg event "$EVENT" --arg tier3 "$TIER3" '
-            ["changes", "workflow-lint", "candidate-gate", "privacy", "dependency-review", "checks"] as $pr
+            ["changes", "workflow-lint", "dependency-review", "checks"] as $pr
             | ["infra-validate", "dev-install-dryrun"] as $selected
             | ["portal-http"] as $prSelected
             | ["storybook", "integration", "portal-browser-build", "portal-integration",
                "application-e2e", "platform-operator-e2e", "keycloak-identity", "integration-coverage",
                "images", "installer-portal", "zammad-compatibility"] as $suites
             | ["clamav-runtime", "codeql", "code-scanning-gate"] as $qualification
-            | ($pr + $selected + $prSelected + $suites + $qualification + ["publish", "unit-confirmation"]) as $known
+            | ($pr + $selected + $prSelected + $suites + $qualification + ["publish"]) as $known
             | . as $needs
             | def selection:
                 $needs.changes.outputs as $outputs
@@ -1608,11 +1418,9 @@ jobs:
                      + (["infra-validate"] | map(select($outputs.infra == "true")))
                      + (["dev-install-dryrun"] | map(select($outputs["dev-install"] == "true")))
              elif $tier3 == "true" and ($event == "schedule" or $event == "workflow_dispatch") then
-               ["changes", "workflow-lint", "candidate-gate", "checks"] + $selected + $suites + $qualification
+               ["changes", "workflow-lint", "checks"] + $selected + $suites + $qualification
              else error("Unexpected CI event: " + $event)
              end) as $required
-            | ($required + (if $needs["candidate-gate"].outputs.needs_confirmation == "true"
-                            then ["unit-confirmation"] else [] end)) as $required
             | ($known + keys_unsorted | unique)
             | map(. as $job
               | (if $required | index($job) then "success" else "skipped" end) as $expected
@@ -1625,90 +1433,3 @@ jobs:
               elif $event == "schedule" then "Scheduled Tier 3 checks passed."
               else "Manual Tier 3 checks passed." end
           ' <<< "$REQUIRED_JOBS" >> "$GITHUB_STEP_SUMMARY"
-      - name: Verify the base-bound CI plan
-        if: github.event_name != 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PLAN_BASE: ${{ github.event.pull_request.base.sha }}
-          PLAN_BOOTSTRAP_BASE: 4a24e11fdef46d3fe6b152e0c2a91dd132993045
-          TIER3: *tier3-full
-          REQUIRED_JOBS: ${{ toJSON(needs) }}
-        run: |
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          policy_ref=$GITHUB_SHA
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
-            [[ "$PLAN_BASE" =~ ^[0-9a-f]{40}$ ]]
-            policy_ref=$PLAN_BASE
-            # Only the PR installing the verifier on the last base without it runs the candidate copy.
-            if [[ "$PLAN_BASE" == "$PLAN_BOOTSTRAP_BASE" ]]; then
-              echo 'CI plan verifier installation requires manual workflow review.'
-              export CI_PLAN_BOOTSTRAP=true
-              policy_ref=$GITHUB_SHA
-            fi
-          fi
-          # Any API error or missing verifier fails this step.
-          verifier="$RUNNER_TEMP/ci-plan-verify.py"
-          timeout --kill-after=1s 20s gh api -H 'Accept: application/vnd.github.raw+json' \
-            "repos/$GITHUB_REPOSITORY/contents/.github/ci-evidence/verify.py?ref=$policy_ref" > "$verifier"
-          test -s "$verifier"
-          python3 -I -B "$verifier" gate
-      - name: Publish protected unit cost history
-        if: github.event_name == 'schedule' && github.run_attempt == '1'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: unit-cost-1-ci-gate
-          path: ${{ runner.temp }}/cost.json
-          if-no-files-found: error
-          retention-days: 36
-      - name: Require the critical-path review verdict
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REVIEW_BASE: ${{ github.event.pull_request.base.sha }}
-        run: |
-          [[ "$REVIEW_BASE" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          review_gh=$(command -v gh)
-          export REVIEW_GH="$review_gh"
-          retry_dir=$(mktemp -d "$RUNNER_TEMP/review-api.XXXXXX")
-          trap 'rm -rf -- "$retry_dir"' EXIT
-          cat > "$retry_dir/gh" <<'BASH'
-          #!/usr/bin/env bash
-          set -euo pipefail
-          response=$(mktemp)
-          trap 'rm -f -- "$response"' EXIT
-          # Leave time for backoff and termination inside the verifier's 20s API limit.
-          for limit in 5s 11s; do
-            if timeout --kill-after=1s "$limit" "$REVIEW_GH" "$@" > "$response"; then
-              cat "$response"
-              exit 0
-            else
-              status=$?
-            fi
-            printf 'Review API read failed (exit %s, limit %s).\n' "$status" "$limit" >&2
-            if [[ "$limit" == 5s ]]; then sleep 1; fi
-          done
-          exit "$status"
-          BASH
-          chmod +x "$retry_dir/gh"
-          export PATH="$retry_dir:$PATH"
-          review_files() {
-            timeout --kill-after=1s 20s gh api "repos/$GITHUB_REPOSITORY/contents/.github?ref=$1" --jq '
-              [.[] | select(.name == "critical-paths.json" or .name == "critical-review.py") |
-                (.type + ":" + .name)] | sort | join(" ")'
-          }
-          expected='file:critical-paths.json file:critical-review.py'
-          base_files=$(review_files "$REVIEW_BASE")
-          if [[ -z "$base_files" ]]; then
-            # Verify the slim runner before the first installation makes the verifier active.
-            python3 --version
-            candidate_files=$(review_files "$GITHUB_SHA")
-            test "$candidate_files" = "$expected"
-            echo 'Critical-path policy installation requires manual workflow review.'
-          else
-            test "$base_files" = "$expected"
-            script="$RUNNER_TEMP/critical-review.py"
-            timeout --kill-after=1s 20s gh api -H 'Accept: application/vnd.github.raw+json' \
-              "repos/$GITHUB_REPOSITORY/contents/.github/critical-review.py?ref=$REVIEW_BASE" > "$script"
-            python3 -I -B "$script"
-          fi

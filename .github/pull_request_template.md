@@ -1,9 +1,9 @@
-Closes #<!-- issue number, or replace this line with Refs #n or No issue: <reason> -->
+## Summary
 
-What: <!-- Summarize the change. -->
+<!-- What changed and why? -->
 
-Why: <!-- Explain why it is needed. -->
+Closes #<!-- issue number, or remove if none -->
 
-Test: <!-- Name the test or include verification evidence. -->
+## Verification
 
-Changelog: <!-- Add one user-facing line, or write none. -->
+<!-- Commands run or verification evidence -->

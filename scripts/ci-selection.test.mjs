@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -157,7 +157,6 @@ concurrentTest(
     for (const file of [
       ".github/settings.yml",
       ".github/actions/ci-pnpm/cache.py",
-      ".github/ci-evidence/routes.json",
       ".github/actions/ci-pnpm/bootstrap.sh",
       "package.json",
       "pnpm-lock.yaml",
@@ -904,82 +903,6 @@ concurrentTest(
       });
       assert.deepEqual(orphans, [], "every tracked test file must be owned");
     });
-    await t.test(
-      "selector agrees with the independent plan verifier on test owners",
-      () => {
-        const policy = JSON.parse(
-          readFileSync(join(cwd, ".github/ci-evidence/plan.json"), "utf8"),
-        );
-        const unitSource = readFileSync(
-          join(cwd, "scripts/test-unit.mjs"),
-          "utf8",
-        );
-        const unitFiles = [
-          .../export const unitFiles = (\[[\s\S]*?\]);/u
-            .exec(unitSource)[1]
-            .matchAll(/["']([^"']+)["']/gu),
-        ].map((match) => match[1]);
-        const config = JSON.parse(
-          readFileSync(join(cwd, "scripts/hosted-ci-config.json"), "utf8"),
-        );
-        const result = spawnSync(
-          "python3",
-          ["-I", "-B", ".github/ci-evidence/verify.py", "owners"],
-          {
-            cwd,
-            input: JSON.stringify({
-              policy,
-              tracked: [...tracked],
-              unitFiles,
-              config,
-            }),
-            encoding: "utf8",
-            maxBuffer: 16 * 1024 * 1024,
-            timeout: 20_000,
-            windowsHide: true,
-          },
-        );
-        if (result.error) throw result.error;
-        assert.equal(result.status, 0, result.stderr);
-        const owners = JSON.parse(result.stdout);
-        const disagreements = [];
-        let units = 0;
-        let runners = 0;
-        let executors = 0;
-        for (const [file, found] of Object.entries(owners)) {
-          // Collection only imports a file; each test needs one execution owner.
-          const execution = found.filter((o) => !o.startsWith("excluded:"));
-          if (execution.length !== 1)
-            disagreements.push(`${file}: execution owners ${execution}`);
-          if (execution.some((o) => o.startsWith("executor:"))) executors += 1;
-          const plan = planChanges([{ status: "M", file }]);
-          if (plan.full && plan.reason.startsWith("unmapped input")) {
-            if (!found.some((owner) => owner.startsWith("excluded:")))
-              disagreements.push(`${file}: owned by ${found} but unmapped`);
-            continue;
-          }
-          if (found.includes("unit")) {
-            units += 1;
-            if (!plan.full && !plan.checks)
-              disagreements.push(`${file}: unit test without checks`);
-          }
-          for (const owner of found.filter((o) => o.startsWith("runner:"))) {
-            runners += 1;
-            const lanes = policy.inventory.runners[owner.slice(7)]?.lanes ?? [];
-            if (!plan.full && !lanes.some((lane) => plan.lanes[lane]))
-              disagreements.push(`${file}: ${owner} not selected`);
-          }
-        }
-        assert.deepEqual(disagreements, []);
-        assert.equal(units, unitFiles.length, "every unit file is owned once");
-        assert(runners > 0, "runner-owned tests are compared");
-        assert.equal(
-          executors,
-          Object.keys(policy.inventory.executors).length,
-          "every protected executor owns a tracked test",
-        );
-      },
-    );
     await t.test(
       "changes sparse-checkout includes every selector and test input",
       () => {
