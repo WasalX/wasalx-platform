@@ -130,3 +130,12 @@ test("Arabic Meta external routing preserves exact lost-response recovery and se
 );
 
 registerRoutingBotActionJourneys("ar", role, open, expectBackendError);
+
+// Issue 1531. Imported and registered last so no browserApplicability site in this file moves.
+import { nativeRoutingEditorFocusJourney } from "./native-routing-sync.fixture";
+
+test("Arabic queue defaults editor keeps keyboard focus when it opens, cancels and saves", async ({
+  page,
+}) => {
+  await nativeRoutingEditorFocusJourney(page, "ar", role, expectBackendError);
+});

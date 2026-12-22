@@ -313,3 +313,12 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
 
 registerRoutingBotActionJourneys("en", role, open, expectPathFailure);
 registerSliceSixJourneys("en", role, open, expectPathFailure);
+
+// Issue 1531. Imported and registered last so no browserApplicability site in this file moves.
+import { nativeRoutingEditorFocusJourney } from "./native-routing-sync.fixture";
+
+test("queue defaults editor keeps keyboard focus when it opens, cancels and saves", async ({
+  page,
+}) => {
+  await nativeRoutingEditorFocusJourney(page, "en", role, expectPathFailure);
+});
