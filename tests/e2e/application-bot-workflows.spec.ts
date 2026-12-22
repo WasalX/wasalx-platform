@@ -494,10 +494,10 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(workflowCanvas).toBeVisible();
     await expect(workflowCanvas.getByLabel("Workflow minimap")).toBeVisible();
     const firstCanvasNode = workflowCanvas
-      .getByRole("button", { name: /^Edit .+ node$/u })
+      .getByRole("button", { name: /^\d+\. .+, edit node$/u })
       .first();
     const secondCanvasNode = workflowCanvas
-      .getByRole("button", { name: /^Edit .+ node$/u })
+      .getByRole("button", { name: /^\d+\. .+, edit node$/u })
       .nth(1);
     await pressWhenReady(firstCanvasNode, "Enter");
     await expect(firstCanvasNode).toHaveClass(/selected/u);
@@ -540,7 +540,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     ).toHaveValue("CLIENT_PRIMARY");
     const recoveredCanvasNodes = page
       .getByRole("region", { name: "Interactive workflow graph" })
-      .getByRole("button", { name: /^Edit .+ node$/u });
+      .getByRole("button", { name: /^\d+\. .+, edit node$/u });
     await expect(recoveredCanvasNodes).toHaveCount(3);
     expect(
       await Promise.all(

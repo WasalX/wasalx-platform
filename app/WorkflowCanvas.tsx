@@ -2,7 +2,7 @@
 
 import "@xyflow/react/dist/style.css";
 
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Background,
   Controls,
@@ -44,17 +44,21 @@ type CanvasNodeData = {
 type CanvasNode = Node<CanvasNodeData, "workflow">;
 type PaletteItem = { label: string; type: BotFlowNode["type"] };
 
+// axe's label-in-name check reads the node's texts as one string, trimming
+// each element's text, and needs it inside the node's name (#1508). The spaces
+// between the elements keep their words apart; the flex column does not render
+// them.
 const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<CanvasNode>) {
   return <div className="workflow-graph-node">
     <Handle type="target" position={data.rtl ? Position.Right : Position.Left} />
-    <span className="workflow-node-type">{data.title}</span>
-    <b><bdi>{data.description}</bdi></b>
-    {data.start ? <small className="workflow-start-badge">{data.startLabel}</small> : null}
-    {data.entryLabel ? <small className="workflow-start-badge">{data.entryLabel}</small> : null}
+    <span className="workflow-node-type">{data.title}</span>{" "}
+    <b><bdi>{data.description}</bdi></b>{" "}
+    {data.start ? <small className="workflow-start-badge">{data.startLabel}</small> : null}{" "}
+    {data.entryLabel ? <small className="workflow-start-badge">{data.entryLabel}</small> : null}{" "}
     {data.overlay ? <small className={`workflow-node-overlay status status-${overlayTone(data.overlay.state)}`}>
       <i aria-hidden="true" />{data.overlay.label}
     </small> : null}
-    {data.outputs.map((output, index) => <span className="workflow-output" key={output.handle}>
+    {data.outputs.map((output, index) => <Fragment key={output.handle}>{" "}<span className="workflow-output">
       <small dir="auto">{output.label}</small>
       <Handle
         aria-label={output.label}
@@ -63,7 +67,7 @@ const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<CanvasNode>)
         style={{ top: `${((index + 1) / (data.outputs.length + 1)) * 100}%` }}
         type="source"
       />
-    </span>)}
+    </span></Fragment>)}
   </div>;
 });
 
@@ -109,24 +113,32 @@ export function WorkflowCanvas({
     const entryLabel = definition.entryCommands?.some(entry => entry.target === node.id) ? t("bot.entry.point") : undefined;
     const overlayState = executionOverlays[node.id];
     const overlay = overlayState ? { state: overlayState, label: overlayLabels[overlayState] } : undefined;
+    const title = stepLabel(node.id);
+    const description = describeNode(node);
+    const start = node.id === definition.start;
+    const outputs = transitions.map((transition) => ({
+      handle: transition.handle,
+      label: transition.label ?? t(`bot.canvas.${transition.kind}`),
+    }));
+    // WCAG 2.5.3 Label in Name (#1508): the name starts with the step title, the
+    // node's heading, carries the rest of its visible text in reading order,
+    // and ends with the action, so speech input and axe find what the node shows.
+    const visibleText = [title, description, start ? t("bot.node.first") : undefined, entryLabel, overlay?.label, ...outputs.map((output) => output.label)];
     return {
       id: node.id,
       type: "workflow",
       position: workflowCanvasPosition(positions[node.id] ?? workflowDefaultPosition(index), direction),
       data: {
         rtl: direction === "rtl",
-        title: stepLabel(node.id),
-        description: describeNode(node),
-        start: node.id === definition.start,
+        title,
+        description,
+        start,
         startLabel: t("bot.node.first"),
         entryLabel,
         overlay,
-        outputs: transitions.map((transition) => ({
-          handle: transition.handle,
-          label: transition.label ?? t(`bot.canvas.${transition.kind}`),
-        })),
+        outputs,
       },
-      ariaLabel: [t("bot.canvas.edit", { name: stepLabel(node.id) }), entryLabel, overlay?.label].filter(Boolean).join(" · "),
+      ariaLabel: t("bot.canvas.edit", { content: visibleText.filter(Boolean).join(t("bot.canvas.textSeparator")) }),
       ariaRole: "button",
       domAttributes: { "aria-roledescription": t("bot.canvas.nodeRole") },
     };

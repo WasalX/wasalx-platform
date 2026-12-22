@@ -19,6 +19,8 @@ import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
 import { frameDateFields } from "./native-date-frame";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
+import { expectAxeClean } from "../helpers/axe";
+import { expectNameStartsWithLabel } from "./label-in-name";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
 const t = createTranslator(getMessages(locale));
@@ -480,6 +482,66 @@ test("a support cancellation conflict reloads the open request", async ({
     t("platform.feedback.conflict"),
   );
   await expect(cancel).toHaveCount(0);
+});
+
+// WCAG 2.5.3 Label in Name (#1508): while the request loads, the button keeps
+// showing "Review", which its name starts with, and reports that it is busy.
+test("the support Review button keeps its label while the request loads", async ({
+  page,
+}) => {
+  const overviewResponse = await page.request.get(`${api}/operations/overview`);
+  expect(overviewResponse.ok()).toBe(true);
+  const overview = (await overviewResponse.json()) as PlatformOverview;
+  const request = {
+    id: "73000000-0000-4000-8000-000000000097",
+    tenant_id: process.env.WASALX_E2E_PLATFORM_TENANT_ID!,
+    tenant_name: tenantName!,
+    state: "PENDING",
+    scope: "OPERATIONAL_METADATA",
+    reason: "Fixture support request",
+    requested_duration_seconds: 900,
+    requested_at: createdAt,
+    request_expires_at: "2026-11-29T12:00:00.000Z",
+    version: 1,
+  };
+  let releaseDetail!: () => void;
+  const detailReleased = new Promise<void>((resolve) => {
+    releaseDetail = resolve;
+  });
+  await page.route(`**${api}/operations/overview`, (route) =>
+    route.fulfill({ json: { ...overview, support_requests: [request] } }),
+  );
+  await page.route(`**${api}/support-access/${request.id}`, async (route) => {
+    await detailReleased;
+    return route.fulfill({ json: request });
+  });
+
+  await page.clock.runFor(30_100);
+  // axe schedules its checks with timers, which a paused page clock holds.
+  await page.clock.resume();
+  const label = t("platform.support.inspect");
+  const review = page
+    .locator("#support")
+    .getByRole("button", {
+      name: t("platform.support.inspectLabel", { tenant: tenantName! }),
+      exact: true,
+    });
+  await expectNameStartsWithLabel(review, label);
+  await expect(review).not.toHaveAttribute("aria-busy");
+  await expectAxeClean(page);
+
+  await review.click();
+  await expect(review).toHaveAttribute("aria-busy", "true");
+  await expect(review).toBeDisabled();
+  await expect(review).toHaveText(label);
+  await expectNameStartsWithLabel(review, label);
+  await expectAxeClean(page);
+
+  releaseDetail();
+  await expect(
+    page.getByRole("dialog", { name: tenantName!, exact: true }),
+  ).toBeVisible();
+  await expect(review).not.toHaveAttribute("aria-busy");
 });
 
 test("a worker conflict followed by a failed reload shows no success notice", async ({
