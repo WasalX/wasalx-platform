@@ -8,7 +8,7 @@ import { createTranslator } from "../lib/i18n/translate.ts";
 import { authorizationUrl, oidcLogoutUrl } from "../lib/oidc.ts";
 import { invitationAuthorizationUrl } from "../lib/invitation-oidc.ts";
 import { platformAuthorizationUrl, platformOidcLogoutUrl } from "../lib/platform-oidc.ts";
-import { recoverySurface, resolveBoundaryLocale, resolveBoundaryTheme } from "../app/boundary-resolution.ts";
+import { boundaryTheme, recoverySurface, resolveBoundaryLocale, resolveBoundaryTheme } from "../app/boundary-resolution.ts";
 
 const files = {
   layout: new URL("../app/layout.tsx", import.meta.url),
@@ -52,16 +52,31 @@ test("server document and metadata resolve one request locale without hydration 
   assert.equal(arabic("tenant.navigation.overview"), "نظرة عامة");
 });
 
+test("only a valid theme cookie overrides the system on first paint", async () => {
+  assert.equal(boundaryTheme(undefined, undefined), undefined);
+  assert.equal(boundaryTheme("system", "unknown"), undefined);
+  assert.equal(boundaryTheme("invalid", "light"), "light");
+  assert.equal(boundaryTheme("dark", "light"), "dark");
+  assert.equal(boundaryTheme("light", "dark"), "light");
+  const layout = await readFile(files.layout, "utf8");
+  for (const surface of ["tenant", "platform"]) {
+    const name = surface === "tenant" ? "wasalx_theme" : "wasalx_platform_theme";
+    assert.ok(layout.includes(`const ${surface}Theme = boundaryTheme(`));
+    assert.ok(layout.indexOf(`"__Host-${name}"`) < layout.indexOf(`"${name}"`));
+  }
+});
+
 test("tenant startup has localized loading and safe recovery boundaries", async () => {
   const [loading, error] = await Promise.all([
     readFile(files.tenantLoading, "utf8"),
     readFile(files.tenantError, "utf8"),
   ]);
-  assert.match(loading, /\bconst\s+\[\s*locale\s*,\s*cookieStore\s*,?\s*\]\s*=\s*await\s+Promise\.all\(\s*\[\s*getRequestLocale\(\s*\)\s*,\s*cookies\(\s*\)\s*,?\s*\]\s*,?\s*\)/u);
+  assert.match(loading, /const locale = await getRequestLocale\(\)/u);
+  assert.match(loading, /<BoundaryThemeScope\s+aria-busy="true"/u);
+  assert.doesNotMatch(loading, /theme-|cookies\(/u);
   assert.match(loading, /createTranslator\(getMessages\(locale\)\)/u);
   assert.match(loading, /dir=\{textDirection\(locale\)\}/u);
   assert.match(loading, /lang=\{locale\}/u);
-  assert.match(loading, /\bvalue\s*===\s*"dark"\s*\|\|\s*value\s*===\s*"light"/u);
   assert.match(loading, /aria-busy="true"/u);
   assert.match(loading, /tenant\.loading\.workspace/u);
   assert.match(error, /tenant\.boundary\.error\.heading/u);

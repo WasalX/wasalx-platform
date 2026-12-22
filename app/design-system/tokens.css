@@ -71,80 +71,68 @@
 }
 
 /* The root canvas takes the theme too, so overscroll and the area past the content never show the browser default. */
+html:has(.theme-system),
+.theme-system {
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:has(.theme-system),
+  .theme-system {
+    color-scheme: dark;
+  }
+}
+
 html:has(.theme-dark),
 .theme-dark {
-  --wx-color-page: #09090b;
-  --wx-color-sidebar: #0d0d0f;
-  --wx-color-surface: #111113;
-  --wx-color-surface-raised: #161619;
-  --wx-color-surface-selected: #1d1d21;
-  --wx-color-border: #29292e;
-  --wx-color-border-strong: #3a3a42;
-  --wx-color-text: #f3f3f5;
-  --wx-color-text-muted: #92929d;
-  --wx-color-text-subtle: #85858f;
-  --wx-color-accent: #8c7cf4;
-  --wx-color-accent-strong: #6d5ce7;
-  --wx-color-accent-solid: #6d5ce7;
-  --wx-color-accent-solid-hover: #6557d8;
-  --wx-color-success: #45c58a;
-  --wx-color-warning: #f3ad4e;
-  --wx-color-danger: #f06b6b;
-  --wx-color-danger-solid: #954242;
-  --wx-color-on-solid: #ffffff;
-  --wx-color-qr-surface: #ffffff;
-  --wx-color-provider-waha: #22a06b;
-  --wx-color-provider-meta: #1769e0;
-  --wx-color-brand-start: #a595ff;
-  --wx-color-brand-end: #6650db;
-  --wx-color-accent-wash: rgb(124 105 239 / 12%);
-  --wx-color-overlay: rgb(0 0 0 / 72%);
-  --wx-color-shadow: rgb(0 0 0 / 45%);
-  --wx-color-control-shadow: rgb(0 0 0 / 8%);
-  --wx-color-inset: rgb(255 255 255 / 25%);
-  --wx-color-inset-subtle: rgb(255 255 255 / 2.5%);
-  --wx-color-avatar-border: rgb(128 110 240 / 30%);
-  --wx-shadow-dialog: 0 1.5rem 5rem var(--wx-color-shadow);
   color-scheme: dark;
 }
 
 html:has(.theme-light),
 .theme-light {
-  --wx-color-page: #f7f7f8;
-  --wx-color-sidebar: #ffffff;
-  --wx-color-surface: #ffffff;
-  --wx-color-surface-raised: #f7f7f8;
-  --wx-color-surface-selected: #efeff1;
-  --wx-color-border: #e4e4e7;
-  --wx-color-border-strong: #cfcfd5;
-  --wx-color-text: #18181b;
-  --wx-color-text-muted: #696970;
-  --wx-color-text-subtle: #6f6f76;
-  --wx-color-accent: #6557d8;
-  --wx-color-accent-strong: #5141c8;
-  --wx-color-accent-solid: #6557d8;
-  --wx-color-accent-solid-hover: #5141c8;
-  --wx-color-success: #14744d;
-  --wx-color-warning: #965608;
-  --wx-color-danger: #b73737;
-  --wx-color-danger-solid: #7b2a2a;
-  --wx-color-on-solid: #ffffff;
-  --wx-color-qr-surface: #ffffff;
-  --wx-color-provider-waha: #16855a;
-  --wx-color-provider-meta: #1769e0;
-  --wx-color-brand-start: #7968e8;
-  --wx-color-brand-end: #5141c8;
-  --wx-color-accent-wash: rgb(101 87 216 / 9%);
-  --wx-color-overlay: rgb(23 23 28 / 52%);
-  --wx-color-shadow: rgb(23 23 28 / 12%);
-  --wx-color-control-shadow: rgb(23 23 28 / 8%);
-  --wx-color-inset: rgb(255 255 255 / 30%);
-  --wx-color-inset-subtle: rgb(23 23 28 / 3%);
-  --wx-color-avatar-border: rgb(101 87 216 / 30%);
-  --wx-shadow-dialog: 0 1.5rem 5rem var(--wx-color-shadow);
   color-scheme: light;
 }
 
+/* The browser resolves the same palette for explicit choices and for the pre-hydration system theme. */
+html:has(.theme-system, .theme-dark, .theme-light),
+.theme-system,
+.theme-dark,
+.theme-light {
+  --wx-color-page: light-dark(#f7f7f8, #09090b);
+  --wx-color-sidebar: light-dark(#ffffff, #0d0d0f);
+  --wx-color-surface: light-dark(#ffffff, #111113);
+  --wx-color-surface-raised: light-dark(#f7f7f8, #161619);
+  --wx-color-surface-selected: light-dark(#efeff1, #1d1d21);
+  --wx-color-border: light-dark(#e4e4e7, #29292e);
+  --wx-color-border-strong: light-dark(#cfcfd5, #3a3a42);
+  --wx-color-text: light-dark(#18181b, #f3f3f5);
+  --wx-color-text-muted: light-dark(#696970, #92929d);
+  --wx-color-text-subtle: light-dark(#6f6f76, #85858f);
+  --wx-color-accent: light-dark(#6557d8, #8c7cf4);
+  --wx-color-accent-strong: light-dark(#5141c8, #6d5ce7);
+  --wx-color-accent-solid: light-dark(#6557d8, #6d5ce7);
+  --wx-color-accent-solid-hover: light-dark(#5141c8, #6557d8);
+  --wx-color-success: light-dark(#14744d, #45c58a);
+  --wx-color-warning: light-dark(#965608, #f3ad4e);
+  --wx-color-danger: light-dark(#b73737, #f06b6b);
+  --wx-color-danger-solid: light-dark(#7b2a2a, #954242);
+  --wx-color-on-solid: #ffffff;
+  --wx-color-qr-surface: #ffffff;
+  --wx-color-provider-waha: light-dark(#16855a, #22a06b);
+  --wx-color-provider-meta: #1769e0;
+  --wx-color-brand-start: light-dark(#7968e8, #a595ff);
+  --wx-color-brand-end: light-dark(#5141c8, #6650db);
+  --wx-color-accent-wash: light-dark(rgb(101 87 216 / 9%), rgb(124 105 239 / 12%));
+  --wx-color-overlay: light-dark(rgb(23 23 28 / 52%), rgb(0 0 0 / 72%));
+  --wx-color-shadow: light-dark(rgb(23 23 28 / 12%), rgb(0 0 0 / 45%));
+  --wx-color-control-shadow: light-dark(rgb(23 23 28 / 8%), rgb(0 0 0 / 8%));
+  --wx-color-inset: light-dark(rgb(255 255 255 / 30%), rgb(255 255 255 / 25%));
+  --wx-color-inset-subtle: light-dark(rgb(23 23 28 / 3%), rgb(255 255 255 / 2.5%));
+  --wx-color-avatar-border: light-dark(rgb(101 87 216 / 30%), rgb(128 110 240 / 30%));
+  --wx-shadow-dialog: 0 1.5rem 5rem var(--wx-color-shadow);
+}
+
+.theme-system,
 .theme-dark,
 .theme-light {
   --bg: var(--wx-color-page);

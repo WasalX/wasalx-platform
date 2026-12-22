@@ -490,9 +490,14 @@ test("operator shell remains operable on mobile and protects in-progress work", 
   assert.match(cssSource, /place-items:safe center/u);
 });
 
-test("operator preferences persist and unknown states fail to localized safe copy", () => {
-  assert.match(componentSource, /localStorage\.getItem\(PLATFORM_THEME_KEY\)/u);
-  assert.match(componentSource, /rememberBoundaryTheme\("platform",next\)/u);
+test("operator preferences persist and unknown states fail to localized safe copy", async () => {
+  const preferences = await readFile(new URL("../app/boundary-preferences.ts", import.meta.url), "utf8");
+  assert.match(componentSource, /useShellTheme\("platform", initialTheme\)/u);
+  assert.match(componentSource, /onClick=\{toggleTheme\}/u);
+  assert.match(preferences, /platform: "wasalx-platform-theme"/u);
+  assert.match(preferences, /localStorage\.getItem\(themeKeys\[surface\]\)/u);
+  assert.match(preferences, /rememberBoundaryTheme\(surface, next\)/u);
+  assert.match(preferences, /localStorage\.setItem\(themeKeys\[surface\], theme\)/u);
   assert.match(componentSource, /t\("platform\.states\.unavailable"\)/u);
   assert.equal(englishPlatformMessages["platform.states.unavailable"], "Status unavailable");
   assert.equal(arabicPlatformMessages["platform.states.unavailable"], "الحالة غير متاحة");
