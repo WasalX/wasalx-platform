@@ -818,6 +818,41 @@ export function registerSliceSixJourneys(
   }
 
   if (role === "tenant_owner") {
+    test("ticket routing sync aligns with the group configuration sections", async ({
+      page,
+    }) => {
+      await open(page, "groups");
+      await expect(page.locator("html")).toHaveAttribute("dir", localeMetadata[locale].direction);
+      const name = "Riyadh · Last mile";
+      await page.getByRole("button", {
+        name: t("tenant.group.configureNamed", { name }),
+        exact: true,
+      }).click();
+      const dialog = page.getByRole("dialog", { name, exact: true });
+      const measure = async (title: string) => {
+        const region = dialog.getByRole("region", { name: title, exact: true });
+        await expect(region.getByRole("heading", { name: title, exact: true })).toBeVisible();
+        return region.evaluate((section) => {
+          // Exclude the drawer border and any scrollbar in the form.
+          const body = section.closest(".group-drawer, .group-config-form")!;
+          const left = body.getBoundingClientRect().left + body.clientLeft;
+          const box = section.getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(section.querySelector("h2, h3")!);
+          const heading = text.getBoundingClientRect();
+          return {
+            insets: [box.left - left, left + body.clientWidth - box.right],
+            textStart: getComputedStyle(section).direction === "rtl" ? heading.right : heading.left,
+          };
+        });
+      };
+      const context = await measure(t("tenant.group.configuration.context.title"));
+      const sync = await measure(t("nativeRouting.title"));
+      expect(context.insets).toEqual([16, 16]);
+      expect(sync.insets).toEqual(context.insets);
+      expect(Math.abs(sync.textStart - context.textStart)).toBeLessThanOrEqual(1);
+    });
+
     test("mailbox editing validates address and port and reconciles a stale draft before retry", async ({
       page,
     }) => {
