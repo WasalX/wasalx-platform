@@ -9,7 +9,7 @@ import { ListPagingControl, useListPaging } from "./list-paging";
 import { listAccessDenied } from "../lib/list-page.ts";
 import { MAX_LIST_PAGE_SIZE as DELIVERY_PAGE_SIZE } from "../packages/core/src/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
-import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, WideTable, ScrollRegion, REVIEW_REASON_KEYS, reviewOriginalReason, reviewReason, reviewState, deliveryRetriesAutomatically, deliveryNoteClass, deliveryHoldReason, DeliveryTable } from "./tenant-ui";
+import { type RecordRow, RelativeTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, DetailNotFound, Empty, WideTable, ScrollRegion, REVIEW_REASON_KEYS, reviewOriginalReason, reviewReason, reviewState, deliveryRetriesAutomatically, deliveryNoteClass, deliveryHoldReason, DeliveryTable } from "./tenant-ui";
 import { isCurrentUrlView, readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
 const DELIVERY_FILTERS = ["all", "failed", "delivered", "queued"] as const;
@@ -302,13 +302,49 @@ function DeliveryDetailDrawer({id,close,canRetry=false,mutationHeaders={}}:{id:s
   const {locale,t}=useI18n();
   const [detail,setDetail]=useState<(RecordRow&{receipts?:RecordRow[];delivery_attempts?:RecordRow[]})|null>(null);
   const [loading,setLoading]=useState(true);const[error,setError]=useState<string|null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [mutationPending,setMutationPending]=useState(false);
   const loadFence=useRef(createLatestRequestFence());
-  const load=useCallback(async(background=false,signal?:AbortSignal)=>{const request=loadFence.current.begin();const isCurrent=()=>!signal?.aborted&&loadFence.current.isCurrent(request);if(!background)setLoading(true);try{const response=await fetch(`/api/deliveries/${encodeURIComponent(id)}`,{cache:"no-store",signal});if(!response.ok)throw operatorLocalFailure(await apiError(response));const value=await response.json() as RecordRow&{receipts?:RecordRow[];delivery_attempts?:RecordRow[]};if(!isCurrent())return;setDetail(value);setError(null)}catch(problem){if(isCurrent()&&!isAbortError(problem)&&!background)setError(operatorFailureMessage(problem, t("tenant.deliveries.errors.details")))}finally{if(!background&&isCurrent())setLoading(false)}},[id,t]);
+  const load = useCallback(async (background = false, signal?: AbortSignal) => {
+    const request = loadFence.current.begin();
+    const isCurrent = () => !signal?.aborted && loadFence.current.isCurrent(request);
+    if (!background) setLoading(true);
+    try {
+      const response = await fetch(`/api/deliveries/${encodeURIComponent(id)}`, { cache: "no-store", signal });
+      if (!isCurrent()) return;
+      if (response.status === 404) {
+        setDetail(null);
+        setError(null);
+        setNotFound(true);
+        return;
+      }
+      if (!response.ok) throw operatorLocalFailure(await apiError(response));
+      const value = await response.json() as RecordRow & { receipts?: RecordRow[]; delivery_attempts?: RecordRow[] };
+      if (!isCurrent()) return;
+      setDetail(value);
+      setNotFound(false);
+      setError(null);
+    } catch (problem) {
+      if (isCurrent() && !isAbortError(problem) && !background) {
+        setError(operatorFailureMessage(problem, t("tenant.deliveries.errors.details")));
+      }
+    } finally {
+      if (!background && isCurrent()) setLoading(false);
+    }
+  }, [id, t]);
   useEffect(()=>{const fence=loadFence.current;const controller=new AbortController();const timer=window.setTimeout(()=>void load(false,controller.signal),0);return()=>{controller.abort();window.clearTimeout(timer);fence.invalidate()}},[load]);
-  useVisibleRefresh(signal=>load(true,signal));
-return <ModalDialog close={mutationPending?()=>{}:close} className="modal-backdrop group-drawer-backdrop" aria-labelledby="delivery-detail-title" onMouseDown={event=>{if(!mutationPending&&event.target===event.currentTarget)close()}}><div className="modal group-drawer operational-drawer"><div className="modal-head group-drawer-head"><div><span className="eyebrow">{t("tenant.deliveries.detail.eyebrow")}</span><h2 id="delivery-detail-title">{t("tenant.deliveries.detail.title")}</h2><p>{t("tenant.deliveries.detail.body")}</p></div><button disabled={mutationPending} aria-label={t("tenant.deliveries.detail.close")} onClick={close}>×</button></div>
-    {loading?<div className="review-loading" role="status"><span/><span/><b>{t("tenant.deliveries.detail.loading")}</b></div>:error?<div className="connection-detail-error" role="alert"><span>!</span><div><b>{t("tenant.deliveries.detail.unavailable")}</b><p>{error}</p><button className="button small" onClick={()=>void load()}>{t("tenant.deliveries.actions.retry")}</button></div></div>:detail?<ScrollRegion className="operational-drawer-body" aria-labelledby="delivery-detail-title">
+  useVisibleRefresh(signal => load(true, signal), !loading && !notFound && !mutationPending);
+  return <ModalDialog
+    returnFocus={() => document.querySelector<HTMLElement>(`[data-delivery-action="${CSS.escape(id)}"]`)}
+    close={mutationPending?()=>{}:close} className="modal-backdrop group-drawer-backdrop" aria-labelledby="delivery-detail-title" onMouseDown={event=>{if(!mutationPending&&event.target===event.currentTarget)close()}}><div className="modal group-drawer operational-drawer"><div className="modal-head group-drawer-head"><div><span className="eyebrow">{t("tenant.deliveries.detail.eyebrow")}</span><h2 id="delivery-detail-title">{t("tenant.deliveries.detail.title")}</h2><p>{t("tenant.deliveries.detail.body")}</p></div><button disabled={mutationPending} aria-label={t("tenant.deliveries.detail.close")} onClick={close}>×</button></div>
+    {notFound ? (
+      <DetailNotFound
+        title={t("tenant.deliveries.detail.notFoundTitle")}
+        body={t("tenant.deliveries.detail.notFoundBody")}
+        backLabel={t("tenant.deliveries.detail.back")}
+        close={close}
+      />
+    ) : loading?<div className="review-loading" role="status"><span/><span/><b>{t("tenant.deliveries.detail.loading")}</b></div>:error?<div className="connection-detail-error" role="alert"><span>!</span><div><b>{t("tenant.deliveries.detail.unavailable")}</b><p>{error}</p><button className="button small" onClick={()=>void load()}>{t("tenant.deliveries.actions.retry")}</button></div></div>:detail?<ScrollRegion className="operational-drawer-body" aria-labelledby="delivery-detail-title">
 <section className="connection-detail-section"><div className="connection-detail-section-head"><div><h3>{t("tenant.deliveries.detail.currentState")}</h3><p>{t("tenant.deliveries.detail.currentStateBody")}</p></div><Status value={detail.state}/></div><dl className="connection-detail-facts"><div><dt>{t("tenant.deliveries.detail.channel")}</dt><dd>{t("inbox.channel.whatsapp")}</dd></div><div><dt>{t("tenant.deliveries.table.group")}</dt><dd><bdi>{String(detail.group_name)}</bdi></dd></div><div><dt>{t("tenant.deliveries.detail.attempts")}</dt><dd>{formatNumber(Number(detail.attempts),locale)}</dd></div>{detail.hold_reason?<><div><dt>{t("tenant.deliveries.hold.reasonLabel")}</dt><dd>{deliveryHoldReason(detail,t)}</dd></div>{detail.available_at&&detail.hold_reason!=="WAITING_FOR_EARLIER_DELIVERY"?<div><dt>{t("tenant.deliveries.hold.nextAttempt")}</dt><dd><RelativeTime value={detail.available_at}/></dd></div>:null}{detail.hold_expires_at&&detail.hold_reason!=="WAITING_FOR_EARLIER_DELIVERY"?<div><dt>{t("tenant.deliveries.hold.expires")}</dt><dd><RelativeTime value={detail.hold_expires_at}/></dd></div>:null}</>:null}</dl>{detail.safe_error?<p className={`connection-detail-operation-error ${deliveryNoteClass(detail.state)}`}>{t(deliveryFailureGuidance(detail)??(deliveryRetriesAutomatically(detail.state)?"tenant.deliveries.automaticRetry":"tenant.errors.deliveryReview"))}</p>:null}</section>
       {detail.ordering_predecessor_id?<a className="button secondary" href={`/app?view=deliveries&delivery=${encodeURIComponent(String(detail.ordering_predecessor_id))}`}>{t("tenant.deliveries.hold.inspectEarlier")}</a>:null}
       {canRetry?<DeliveryStopRetry detail={detail} mutationHeaders={mutationHeaders} changed={async()=>{setDetail(current=>current?{...current,manual_retry_allowed:false,retry_stopped:true}:current);await load(true)}} busy={setMutationPending}/>:detail.retry_stopped?<p className="tag">{t("tenant.deliveries.stopRetry.stopped")}</p>:null}

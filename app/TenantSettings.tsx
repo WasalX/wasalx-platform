@@ -10,7 +10,7 @@ import { useVisibleRefresh } from "./use-visible-refresh";
 import { ListPagingControl, useListPaging } from "./list-paging";
 import { listAccessDenied } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
-import { RelativeTime, exactTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, Empty, NativeDateField, WideTable } from "./tenant-ui";
+import { RelativeTime, exactTime, type TenantTranslator, apiError, requiresPrivilegedReauthentication, privilegedStepUpHref, Status, DetailNotFound, Empty, NativeDateField, WideTable } from "./tenant-ui";
 import { useDialogCloseGuard, DirtyCloseConfirmation } from "./dialog-close-guard";
 import { isCurrentUrlView, readUrlEnumParam, readWindowSearch, syncUrlViewParams } from "./url-view-state";
 
@@ -717,9 +717,44 @@ export function PrivacyRequestDialog({requestType,mutationHeaders,close,complete
 function PrivacyRetryDialog({request,busy,close,retry}:{request:PrivacyRequest;busy:boolean;close:()=>void;retry:(confirmation:string|undefined,idempotencyKey:string)=>Promise<void>}){const {t}=useI18n();const [confirmation,setConfirmation]=useState("");const [idempotencyKey]=useState(()=>crypto.randomUUID());const isDelete=request.request_type==="DELETE";const phrase=request.scope_type==="TENANT"?"DELETE TENANT DATA":"DELETE";return <ModalDialog close={close} className="modal-backdrop" aria-labelledby="privacy-retry-title"><div className="modal privacy-confirm-dialog"><div className="modal-head"><div><span className="eyebrow">{t("tenant.privacy.retry.eyebrow")}</span><h2 id="privacy-retry-title">{t(isDelete?"tenant.privacy.retry.deleteTitle":"tenant.privacy.retry.exportTitle")}</h2><p>{t("tenant.privacy.retry.body")}</p></div><button aria-label={t("tenant.privacy.retry.cancelAria")} onClick={close}>×</button></div>{request.safe_error?<div className="settings-feedback error"><span aria-hidden="true">!</span><p>{t("tenant.errors.privacyReview")}</p></div>:null}{isDelete?<><div className="privacy-danger-note"><span aria-hidden="true">!</span><p><b>{t("tenant.privacy.retry.authRequired")}</b><small>{t("tenant.privacy.retry.authRequiredBody")}</small></p></div><label className="privacy-confirm-input">{t("tenant.privacy.requestDialog.typeToConfirm")} <code dir="ltr"><bdi>{phrase}</bdi></code><input dir="ltr" aria-label={t("tenant.privacy.requestDialog.confirmationAria",{phrase})} value={confirmation} onChange={event=>setConfirmation(event.target.value)} autoComplete="off" spellCheck={false}/></label></>:<div className="privacy-export-contract"><span aria-hidden="true">↻</span><p><b>{t("tenant.privacy.retry.safeExport")}</b><small>{t("tenant.privacy.retry.safeExportBody")}</small></p></div>}<div className="modal-actions"><button className="button secondary" onClick={close}>{t("tenant.privacy.action.cancel")}</button><button className={isDelete?"button connection-detail-danger-button":"button primary"} disabled={busy||(isDelete&&confirmation!==phrase)} onClick={()=>void retry(isDelete?confirmation:undefined,idempotencyKey)}>{busy?t("tenant.privacy.action.scheduling"):t("tenant.privacy.action.retryRequest")}</button></div></div></ModalDialog>}
 
 function PrivacyRequestDetail({id,close}:{id:string;close:()=>void}) {
-  const {locale,t}=useI18n();const [detail,setDetail]=useState<PrivacyRequest|null>(null);const [loading,setLoading]=useState(true);const [error,setError]=useState<string|null>(null);
-  const load=useCallback(async()=>{setLoading(true);setError(null);try{const response=await fetch(`/api/privacy/requests/${encodeURIComponent(id)}`,{cache:"no-store"});if(!response.ok)throw operatorLocalFailure(await apiError(response));setDetail(await response.json() as PrivacyRequest)}catch(loadError){setError(operatorFailureMessage(loadError, t("tenant.privacy.error.loadDetail")))}finally{setLoading(false)}},[id,t]);
-  useEffect(()=>{const timer=window.setTimeout(()=>void load(),0);return()=>window.clearTimeout(timer)},[load]);
+  const { locale, t } = useI18n();
+  const [result, setResult] = useState<
+    | { state: "loading" | "notFound" }
+    | { state: "error"; message: string }
+    | { state: "loaded"; detail: PrivacyRequest }
+  >({ state: "loading" });
+  const detail = result.state === "loaded" ? result.detail : null;
+  const loadFence = useRef(createLatestRequestFence());
+  const load = useCallback(async (signal?: AbortSignal) => {
+    const request = loadFence.current.begin();
+    const isCurrent = () => !signal?.aborted && loadFence.current.isCurrent(request);
+    setResult({ state: "loading" });
+    try {
+      const response = await fetch(`/api/privacy/requests/${encodeURIComponent(id)}`, { cache: "no-store", signal });
+      if (!isCurrent()) return;
+      if (response.status === 404) {
+        setResult({ state: "notFound" });
+        return;
+      }
+      if (!response.ok) throw operatorLocalFailure(await apiError(response));
+      const value = await response.json() as PrivacyRequest;
+      if (isCurrent()) setResult({ state: "loaded", detail: value });
+    } catch (error) {
+      if (isCurrent() && !isAbortError(error)) {
+        setResult({ state: "error", message: operatorFailureMessage(error, t("tenant.privacy.error.loadDetail")) });
+      }
+    }
+  }, [id, t]);
+  useEffect(() => {
+    const fence = loadFence.current;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => void load(controller.signal), 0);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      fence.invalidate();
+    };
+  }, [load]);
   const scopeNames:Record<string,string>={TENANT:t("tenant.privacy.scope.tenant"),ZAMMAD_TICKET:t("tenant.privacy.scope.case"),REFERENCE:t("tenant.privacy.scope.reference"),PARTICIPANT:t("tenant.privacy.scope.participant"),GROUP_BINDING:t("tenant.privacy.scope.group"),WHATSAPP_GROUP:t("tenant.privacy.scope.groupHistory"),ZAMMAD_USER:t("tenant.privacy.scope.user")};
   const requestNames:Record<string,string>={EXPORT:t("tenant.privacy.request.export"),DELETE:t("tenant.privacy.request.delete")};
   const stageNames:Record<string,string>={PENDING:t("tenant.privacy.stage.pending"),DISCOVER:t("tenant.privacy.stage.discovery"),DISCOVERY:t("tenant.privacy.stage.discovery"),WRITE_ARTIFACT:t("tenant.privacy.stage.writeArtifact"),COMPLETED:t("tenant.privacy.stage.completed")};
@@ -727,7 +762,21 @@ function PrivacyRequestDetail({id,close}:{id:string;close:()=>void}) {
   const summaryEntries=Object.entries(detail?.summary??{}).filter(([key,value])=>key in summaryNames&&typeof value==="number"&&Number.isFinite(value));
   const retainedFinance=[detail?.summary?.metaCostSourcesRetained,detail?.summary?.metaCostRecordsRetained].some(value=>typeof value==="number"&&Number.isFinite(value)&&value>0);
   const financeReviewRequired=["FINANCE_SOURCE_REVIEW_REQUIRED","FINANCE_RETENTION_REVIEW_REQUIRED"].includes(detail?.error_code??"");
-  return <ModalDialog close={close} className="modal-backdrop" aria-labelledby="privacy-detail-title"><div className="modal privacy-detail-dialog"><div className="modal-head"><div><span className="eyebrow">{t("tenant.privacy.detail.eyebrow")}</span><h2 id="privacy-detail-title">{t("tenant.privacy.detail.title")}</h2><p>{t("tenant.privacy.detail.body")}</p></div><button aria-label={t("tenant.privacy.detail.closeAria")} onClick={close}>×</button></div>{loading?<div className="privacy-detail-loading" aria-busy="true"><p className="sr-only" role="status" aria-label={t("tenant.privacy.detail.loading")}>{t("tenant.privacy.detail.loading")}</p><span aria-hidden="true" className="group-skeleton"/><span aria-hidden="true" className="group-skeleton"/></div>:error?<section className="settings-load-error" role="alert"><span aria-hidden="true">!</span><div><b>{t("tenant.privacy.detail.unavailable")}</b><p>{error}</p><button className="button small" onClick={()=>void load()}>{t("tenant.privacy.common.tryAgain")}</button></div></section>:detail?<><dl className="privacy-detail-facts"><div><dt>{t("tenant.privacy.detail.type")}</dt><dd>{requestNames[detail.request_type]??t("tenant.privacy.common.unavailable")}</dd></div><div><dt>{t("tenant.privacy.detail.state")}</dt><dd><Status value={detail.state}/></dd></div><div><dt>{t("tenant.privacy.table.scope")}</dt><dd>{scopeNames[detail.scope_type]??t("tenant.privacy.common.unavailable")}</dd></div><div><dt>{t("tenant.privacy.detail.scopeValue")}</dt><dd className={privacyScopeRestricted(detail.scope_type,detail.scope_value)?undefined:"mono"}><bdi>{privacyScopeReadback(detail.scope_type,detail.scope_value,t)}</bdi></dd></div><div><dt>{t("tenant.privacy.detail.stage")}</dt><dd>{stageNames[String(detail.stage??"PENDING").toUpperCase()]??t("tenant.privacy.common.unavailable")}</dd></div><div><dt>{t("tenant.privacy.detail.attempts")}</dt><dd>{formatNumber(detail.attempts??0,locale)} / {formatNumber(detail.max_attempts??8,locale)}</dd></div><div><dt>{t("tenant.privacy.detail.created")}</dt><dd>{exactTime(detail.created_at,locale,t("tenant.time.invalid"))}</dd></div><div><dt>{t("tenant.privacy.table.updated")}</dt><dd>{exactTime(detail.updated_at,locale,t("tenant.time.invalid"))}</dd></div></dl>{detail.safe_error?<div className="settings-feedback error"><span aria-hidden="true">!</span><p>{t(financeReviewRequired?"cost.statement.financePrivacyReview":"tenant.errors.privacyReview")}</p></div>:null}<div className="privacy-detail-summary"><b>{t("tenant.privacy.detail.summary")}</b>{retainedFinance?<p>{t("cost.statement.financePrivacyRetained")}</p>:null}{summaryEntries.length?<dl>{summaryEntries.map(([key,value])=><div key={key}><dt>{summaryNames[key]}</dt><dd>{key==="byte_size"?formatBytes(value as number,locale):formatNumber(value as number,locale)}</dd></div>)}</dl>:<p>{t("tenant.privacy.detail.noSummary")}</p>}</div></>:null}<div className="modal-actions"><button className="button secondary" onClick={close}>{t("tenant.privacy.action.close")}</button></div></div></ModalDialog>
+  return <ModalDialog close={close} className="modal-backdrop" aria-labelledby="privacy-detail-title"><div className="modal privacy-detail-dialog"><div className="modal-head"><div><span className="eyebrow">{t("tenant.privacy.detail.eyebrow")}</span><h2 id="privacy-detail-title">{t("tenant.privacy.detail.title")}</h2><p>{t("tenant.privacy.detail.body")}</p></div><button aria-label={t("tenant.privacy.detail.closeAria")} onClick={close}>×</button></div>
+    {result.state === "notFound" ? (
+      <DetailNotFound
+        title={t("tenant.privacy.detail.notFoundTitle")}
+        body={t("tenant.privacy.detail.notFoundBody")}
+        backLabel={t("tenant.privacy.detail.back")}
+        close={close}
+      />
+    ) : result.state === "loading" ? (
+      <div className="privacy-detail-loading" aria-busy="true"><p className="sr-only" role="status" aria-label={t("tenant.privacy.detail.loading")}>{t("tenant.privacy.detail.loading")}</p><span aria-hidden="true" className="group-skeleton"/><span aria-hidden="true" className="group-skeleton"/></div>
+    ) : result.state === "error" ? (
+      <section className="settings-load-error" role="alert"><span aria-hidden="true">!</span><div><b>{t("tenant.privacy.detail.unavailable")}</b><p>{result.message}</p><button className="button small" onClick={()=>void load()}>{t("tenant.privacy.common.tryAgain")}</button></div></section>
+    ) : detail?<><dl className="privacy-detail-facts"><div><dt>{t("tenant.privacy.detail.type")}</dt><dd>{requestNames[detail.request_type]??t("tenant.privacy.common.unavailable")}</dd></div><div><dt>{t("tenant.privacy.detail.state")}</dt><dd><Status value={detail.state}/></dd></div><div><dt>{t("tenant.privacy.table.scope")}</dt><dd>{scopeNames[detail.scope_type]??t("tenant.privacy.common.unavailable")}</dd></div><div><dt>{t("tenant.privacy.detail.scopeValue")}</dt><dd className={privacyScopeRestricted(detail.scope_type,detail.scope_value)?undefined:"mono"}><bdi>{privacyScopeReadback(detail.scope_type,detail.scope_value,t)}</bdi></dd></div><div><dt>{t("tenant.privacy.detail.stage")}</dt><dd>{stageNames[String(detail.stage??"PENDING").toUpperCase()]??t("tenant.privacy.common.unavailable")}</dd></div><div><dt>{t("tenant.privacy.detail.attempts")}</dt><dd>{formatNumber(detail.attempts??0,locale)} / {formatNumber(detail.max_attempts??8,locale)}</dd></div><div><dt>{t("tenant.privacy.detail.created")}</dt><dd>{exactTime(detail.created_at,locale,t("tenant.time.invalid"))}</dd></div><div><dt>{t("tenant.privacy.table.updated")}</dt><dd>{exactTime(detail.updated_at,locale,t("tenant.time.invalid"))}</dd></div></dl>{detail.safe_error?<div className="settings-feedback error"><span aria-hidden="true">!</span><p>{t(financeReviewRequired?"cost.statement.financePrivacyReview":"tenant.errors.privacyReview")}</p></div>:null}<div className="privacy-detail-summary"><b>{t("tenant.privacy.detail.summary")}</b>{retainedFinance?<p>{t("cost.statement.financePrivacyRetained")}</p>:null}{summaryEntries.length?<dl>{summaryEntries.map(([key,value])=><div key={key}><dt>{summaryNames[key]}</dt><dd>{key==="byte_size"?formatBytes(value as number,locale):formatNumber(value as number,locale)}</dd></div>)}</dl>:<p>{t("tenant.privacy.detail.noSummary")}</p>}</div></>:null}
+    {result.state !== "notFound" && <div className="modal-actions"><button className="button secondary" onClick={close}>{t("tenant.privacy.action.close")}</button></div>}
+  </div></ModalDialog>
 }
 
 function formatBytes(value:number|null,locale:"en"|"ar"){if(value==null)return"—";const units=["byte","kilobyte","megabyte"] as const;const unitIndex=value<1024?0:value<1024*1024?1:2;return formatNumber(value/1024**unitIndex,locale,{style:"unit",unit:units[unitIndex],unitDisplay:"short",maximumFractionDigits:unitIndex?1:0})}

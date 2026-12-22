@@ -1587,6 +1587,10 @@ export const arabicTenantMessages = {
   "tenant.privacy.detail.title": "تفاصيل طلب الخصوصية",
   "tenant.privacy.detail.type": "النوع",
   "tenant.privacy.detail.unavailable": "تفاصيل الطلب غير متاحة",
+  "tenant.privacy.detail.notFoundTitle": "تعذّر العثور على طلب الخصوصية هذا",
+  "tenant.privacy.detail.notFoundBody":
+    "ربما حُذف الطلب أو كان تابعًا لمساحة عمل أخرى.",
+  "tenant.privacy.detail.back": "العودة إلى طلبات الخصوصية",
   "tenant.privacy.download.body":
     "مدة الرابط: {seconds} ثانية. تنتهي صلاحية الملف المخزن بصورة مستقلة وفق سياسة المستأجر.",
   "tenant.privacy.download.previewVerified": "تم التحقق من الرابط النموذجي",
@@ -2097,6 +2101,10 @@ export const arabicTenantMessages = {
   "tenant.deliveries.detail.close": "إغلاق تفاصيل التسليم",
   "tenant.deliveries.detail.loading": "جارٍ تحميل أدلة التسليم…",
   "tenant.deliveries.detail.unavailable": "أدلة التسليم غير متاحة",
+  "tenant.deliveries.detail.notFoundTitle": "تعذّر العثور على سجل التسليم هذا",
+  "tenant.deliveries.detail.notFoundBody":
+    "ربما حُذف سجل التسليم أو كان تابعًا لمساحة عمل أخرى.",
+  "tenant.deliveries.detail.back": "العودة إلى قائمة التسليم",
   "tenant.deliveries.detail.currentState": "حالة التسليم الحالية",
   "tenant.deliveries.detail.currentStateBody":
     "الحالة المؤكدة المستخدمة لردود الدعم وتسليم الرسائل.",
@@ -2987,8 +2995,9 @@ export const arabicTenantMessages = {
   "tenant.group.configuration.noRuleSets":
     "لا تتوفر مجموعات قواعد. أنشئ مجموعة قواعد وفعّلها قبل تفعيل هذه المجموعة.",
   "tenant.group.configuration.notFoundBody":
-    "ربما أزيلت المجموعة أو لا تنتمي إلى مساحة العمل الحالية.",
+    "ربما أُزيلت المجموعة أو كانت تابعة لمساحة عمل أخرى.",
   "tenant.group.configuration.notFoundTitle": "المجموعة غير موجودة",
+  "tenant.group.configuration.back": "العودة إلى المجموعات",
   "tenant.group.configuration.readOnlyBody":
     " يمكنك مراجعة هذه الإعدادات، لكن دورك في مساحة العمل لا يسمح بتغييرها.",
   "tenant.group.configuration.readOnlyTitle": "للقراءة فقط.",
