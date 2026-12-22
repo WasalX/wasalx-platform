@@ -1,3 +1,5 @@
+import { CaseWorkspaceHealthWorker } from "../services/control-api/dist/case-workspace-health.worker.js";
+import { CaseWorkspaceHealthConfig } from "../services/control-api/dist/case-workspace-health.config.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -200,6 +202,58 @@ test("client-encrypted tenant backups omit KMS projections and retain scoped sto
   assert.equal(env.some((entry) => entry.name === "BACKUP_S3_KMS_KEY_REFERENCE"), false);
   assert.equal(env.some((entry) => entry.name === "ZAMMAD_SERVICE_TOKEN"), false);
   assert.ok(buildExternalSecret(ws, controllerConfig()).spec.data.some((entry) => entry.secretKey === "BACKUP_S3_KMS_KEY_REFERENCE"));
+});
+
+test("managed readiness authenticates only to the tenant Service behind the API network policy", async (t) => {
+  const key = "ZAMMAD_HEALTH_SERVICE_SUFFIX";
+  const prior = process.env[key];
+  t.after(() => {
+    if (prior === undefined) delete process.env[key];
+    else process.env[key] = prior;
+  });
+  const requests = [];
+  const outcomes = [];
+  const instance = { tenant_id: tenantId, instance_id: zammadInstanceId };
+  const resources = buildActiveResources(workspace("zammad"), controllerConfig());
+  const nginx = resources.deployments.find(entry => entry.spec.template.spec.containers[0].name === "nginx");
+  const service = resources.services.find(entry => entry.metadata.name === nginx.metadata.name);
+  const labels = nginx.spec.template.metadata.labels;
+  for (const [name, value] of Object.entries(service.spec.selector)) assert.equal(labels[name], value);
+  assert.equal(labels["wasalx.io/tenant"], tenantId);
+  assert.equal(labels["wasalx.io/plane"], "tenant");
+  assert.equal(labels["app.kubernetes.io/managed-by"], "wasalx-workspace-controller");
+  const port = service.spec.ports.find(entry => entry.port === 80);
+  const target = nginx.spec.template.spec.containers[0].ports.find(entry => entry.name === port.targetPort);
+  assert.equal(target.containerPort, 8080);
+  assert.ok(resources.networkPolicy.spec.ingress.some(rule =>
+    rule.ports?.some(entry => entry.port === target.containerPort) &&
+    rule.from.some(source => source.podSelector?.matchLabels["wasalx.io/plane"] === "control" &&
+      source.podSelector.matchExpressions.some(expr => expr.values.includes("wasalx-api")))));
+  process.env[key] = `${service.metadata.namespace}.svc.cluster.local`;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    requests.push([url.href, options.headers.authorization, options.redirect]);
+    return Response.json({ ...instance, package: { state: "installed" } });
+  });
+  const worker = new CaseWorkspaceHealthWorker({
+    async rows(_scope, sql, args) {
+      if (sql.includes("claim_zammad_health_check")) return [{
+        base_url: "https://other-workspace.example.test", service_secret_reference: "fixture",
+        lease_expires_at: new Date(8640000000000000),
+      }];
+      outcomes.push(args[2]);
+      return [{ completed: true }];
+    },
+  }, { async resolveApiToken() { return "synthetic"; } }, new CaseWorkspaceHealthConfig());
+  await worker.checkInstance(instance);
+  assert.deepEqual(requests, [[
+    `http://${service.metadata.name}.${service.metadata.namespace}.svc.cluster.local./api/v1/wasalx/service/readiness`,
+    "Token token=synthetic", "error",
+  ]]);
+  assert.deepEqual(outcomes, [true]);
+  for (const invalid of ["", "example.test", "ns.svc.cluster.local@other", "ns.svc.cluster.local/path"]) {
+    process.env[key] = invalid;
+    assert.throws(() => new CaseWorkspaceHealthConfig(), /ZAMMAD_HEALTH_SERVICE_SUFFIX/);
+  }
 });
 
 test("resource builder emits isolated runtime resources and only secret-manager references", () => {

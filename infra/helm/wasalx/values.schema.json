@@ -510,7 +510,10 @@
     "api": {
       "allOf": [
         { "$ref": "#/definitions/workload" },
-        { "type": "object", "required": ["cleanupSecretName"], "properties": { "cleanupSecretName": { "$ref": "#/definitions/secretName" } } }
+        { "type": "object", "required": ["cleanupSecretName"], "properties": {
+          "cleanupSecretName": { "$ref": "#/definitions/secretName" },
+          "zammadHealthCheckIntervalSeconds": { "type": ["integer", "null"], "minimum": 60, "maximum": 3600 }
+        } }
       ]
     },
     "worker": { "$ref": "#/definitions/workload" },
