@@ -76,3 +76,6 @@ test(
     await expectAxeClean(page);
   },
 );
+
+import { registerCaseWorkspaceHealthJourneys } from "./case-workspace-health.fixture";
+registerCaseWorkspaceHealthJourneys("ar", role, open);

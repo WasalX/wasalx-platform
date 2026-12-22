@@ -355,3 +355,6 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await expect(page.getByRole("heading", { name: "Access requests" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Review" }).first()).toBeVisible();
 });
+
+import { registerCaseWorkspaceHealthJourneys } from "./case-workspace-health.fixture";
+registerCaseWorkspaceHealthJourneys("en", role, open);

@@ -237,3 +237,33 @@ export function deliveryFailureGuidance(
     ? "tenant.deliveries.windowClosedGuidance"
     : null;
 }
+
+/**
+ * The Overview case workspace row. Only a failing workspace state needs
+ * attention. Any other state is verified only when the workspace was set up or
+ * resumed, because nothing re-checks it on a schedule yet (#1511), so it is
+ * never presented as a live "Working" reading (#1491).
+ */
+export function caseWorkspaceHealth(state: unknown): "attention" | "verifiedAtSetup" {
+  const normalized = String(state ?? "").trim().toUpperCase();
+  return normalized && normalized !== "WORKING" ? "attention" : "verifiedAtSetup";
+}
+
+/**
+ * The shell status (top-bar environment and sidebar health card). Live
+ * connection and delivery health comes from the reported status; the case
+ * workspace is verified only at setup or resume until #1511, so it never turns
+ * the status green on its own (#1491). A failing case workspace is danger, a
+ * clear status with a setup-only case workspace is neutral, anything else is
+ * warning.
+ */
+export function shellHealth(
+  reportedStatus: unknown,
+  caseWorkspaceState: unknown,
+): { coreHealthy: boolean; tone: "danger" | "neutral" | "warning" } {
+  const reported = String(reportedStatus ?? "").toLowerCase();
+  const state = String(caseWorkspaceState ?? "").trim().toUpperCase();
+  const coreHealthy = ["operational", "healthy", "ok"].includes(reported) && state === "WORKING";
+  const tone = caseWorkspaceHealth(state) === "attention" ? "danger" : coreHealthy ? "neutral" : "warning";
+  return { coreHealthy, tone };
+}

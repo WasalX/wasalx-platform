@@ -22,7 +22,7 @@ import { pluralCategory } from "../lib/i18n/translate.ts";
 import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { readBoundedJson } from "../lib/bounded-json.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
-import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, unmatchedReviewItems, type ReviewSummary } from "../lib/operator-ui.ts";
+import { caseWorkspaceHealth, shellHealth, operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, unmatchedReviewItems, type ReviewSummary } from "../lib/operator-ui.ts";
 import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { listPagePath } from "../lib/list-page.ts";
@@ -859,16 +859,14 @@ function TenantWasalXApp({
     if(!await verifyWorkspaces(signal))return;
     if(await loadDashboard(signal))await loadOpenReviews(signal);
   }, !signingOut && expiredSessionReturnTo === null && !connectionModal);
-  const reportedHealth = String(liveData.health?.status ?? "").toLowerCase();
   const zammadState = String((liveData.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase();
-  const coreHealthy = (reportedHealth === "operational" || reportedHealth === "healthy" || reportedHealth === "ok") && zammadState === "WORKING";
-  const healthTone = zammadState && zammadState !== "WORKING" ? "danger" : coreHealthy ? "success" : "warning";
+  const { coreHealthy, tone: healthTone } = shellHealth(liveData.health?.status, zammadState);
   const environment = runtime === "FIXTURE"
     ? { label: t("tenant.environment.previewReadOnly"), tone: "neutral" }
     : runtime === "CONTROL_PLANE"
       ? dashboardFreshness === "stale"
         ? { label: t("tenant.environment.lastConfirmed"), tone: "warning" }
-        : { label: coreHealthy ? t("tenant.environment.live") : t("tenant.environment.liveAttention"), tone: healthTone }
+        : { label: coreHealthy ? t("tenant.environment.liveVerifiedAtSetup") : t("tenant.environment.liveAttention"), tone: healthTone }
       : { label: t("tenant.environment.previewOffline"), tone: "neutral" };
   const visibleViewIds = visibleNavigation.map(([id]) => id).join(",");
   const applyNavigationTarget = useCallback((nextView: string, target: NavigationTarget = {}) => {
@@ -1294,7 +1292,7 @@ function TenantWasalXApp({
                         { count: formatNumber(connectionActionCount, locale) },
                       )
                     : coreHealthy
-                      ? t("tenant.health.allServicesReady")
+                      ? t("tenant.health.caseVerifiedAtSetup")
                       : t("tenant.health.reviewSystemHealth")}
               </small>
             </span>
@@ -1678,7 +1676,7 @@ function Overview({
   const attentionConnections = data.connections.filter((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
   const connectionIssues = attentionConnections.length;
   const zammadState=String(zammadHealth.state??"").toUpperCase();
-  const zammadIssue=Boolean(zammadState)&&zammadState!=="WORKING";
+  const zammadIssue=caseWorkspaceHealth(zammadState)==="attention";
   const attention=deliveryIssues+reviewIssues+connectionIssues+(zammadIssue?1:0);
   const attentionItems: Array<{
     id: string;
@@ -1937,7 +1935,12 @@ function Overview({
           </div>
           <div className="health-list">
             <Health name={t("tenant.health.incomingActivity")} value={duration(inboxHealth.queue_age_seconds, locale)} detail={t("tenant.health.oldestAcceptedMessage")} warn={Number(inboxHealth.queue_age_seconds??0)>60}/>
-            <Health name={t("tenant.health.caseWorkspace")} value={zammadIssue?t("tenant.status.needsAttention"):t("tenant.status.working")} detail={zammadHealth.last_healthy_at?<><span>{t("tenant.health.lastHealthy")} </span><RelativeTime value={zammadHealth.last_healthy_at} pastOnly/></>:t("tenant.health.noRecentUpdate")} warn={zammadIssue}/>
+            {zammadIssue ? (
+              <Health name={t("tenant.health.caseWorkspace")} value={t("tenant.status.needsAttention")} detail={zammadHealth.last_healthy_at?<><span>{t("tenant.health.lastHealthy")} </span><RelativeTime value={zammadHealth.last_healthy_at} pastOnly/></>:t("tenant.health.noRecentUpdate")} warn/>
+            ) : (
+              // Nothing re-checks the case workspace after setup or resume yet (#1511), so its reading is not shown as a live "Working" state (#1491).
+              <Health name={t("tenant.health.caseWorkspace")} detail={zammadHealth.last_healthy_at?<>{t("tenant.health.verifiedAtSetup")}{" · "}<RelativeTime value={zammadHealth.last_healthy_at} pastOnly/></>:t("tenant.health.noRecentUpdate")} neutral/>
+            )}
             <Health name={t("tenant.health.pendingDeliveries")} value={duration(deliveryHealth.queue_age_seconds, locale)} detail={t("tenant.overview.oldestPendingDelivery")} warn={Number(deliveryHealth.queue_age_seconds??0)>60}/>
             {noConnections ? (
               <div className="health-row">
@@ -2012,22 +2015,26 @@ function Health({
   value,
   detail,
   warn = false,
+  neutral = false,
 }: {
   name: string;
-  value: string;
+  value?: string;
   detail: React.ReactNode;
   warn?: boolean;
+  /** A reading that is neither confirmed working nor failing: a plain dot, and the detail text carries the meaning. */
+  neutral?: boolean;
 }) {
+  const tone = warn ? "warn" : neutral ? "neutral" : "";
   return (
     <div className="health-row">
-      <span className={`health-icon ${warn ? "warn" : ""}`} aria-hidden="true">
-        {warn ? "!" : "✓"}
+      <span className={`health-icon ${tone}`} aria-hidden="true">
+        {warn ? "!" : neutral ? <i /> : "✓"}
       </span>
       <span>
         <b>{name}</b>
         <small>{detail}</small>
       </span>
-      <strong>{value}</strong>
+      {value === undefined ? null : <strong>{value}</strong>}
     </div>
   );
 }
