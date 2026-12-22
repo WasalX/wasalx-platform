@@ -152,9 +152,18 @@ export async function checkTenantLanes(locale) {
   );
   assert.equal(
     new Set(adminCaptures).size,
-    50,
+    54,
     `Missing ${locale} administrator captures`,
   );
+  for (const frame of ["support-access-narrow", "team-access-members-narrow"]) {
+    for (const theme of ["light", "dark"]) {
+      assert(
+        adminCaptures.includes(
+          `output/playwright/journey-captures/${frame}-tablet-820-${theme}-${locale}.png`,
+        ),
+      );
+    }
+  }
   assert(
     adminCaptures.includes(
       `output/playwright/journey-captures/tenant-quick-jump-desktop-light-${locale}.png`,

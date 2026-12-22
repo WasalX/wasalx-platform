@@ -1230,6 +1230,11 @@ with ZipFile(sys.argv[1]) as archive:
         ),
       ),
     );
+    for (const theme of ["light", "dark"]) {
+      platformPaths.push(
+        `output/playwright/journey-captures/platform-console-narrow-tablet-820-${theme}-${locale}.png`,
+      );
+    }
     assert(!platformPaths.some((path) => allPaths.includes(path)));
     for (const shard of [...viewports, "platform"]) {
       const paths = journeyCapturePaths(locale, shard);
@@ -1302,6 +1307,14 @@ with ZipFile(sys.argv[1]) as archive:
             ),
           )
         : [];
+      if (project === "desktop") {
+        for (const theme of ["light", "dark"]) {
+          paths.push(
+            `output/playwright/journey-captures/support-access-narrow-tablet-820-${theme}-${locale}.png`,
+            `output/playwright/journey-captures/team-access-members-narrow-tablet-820-${theme}-${locale}.png`,
+          );
+        }
+      }
       for (const path of paths) {
         assert(!allPaths.includes(path) && !platformPaths.includes(path));
         await writeFile(join(directory, path), "synthetic capture");
