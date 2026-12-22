@@ -15,7 +15,9 @@ test("workflow editing protects recovery drafts and manages operator focus", asy
   assert.match(bot, /serializedValue === initialSnapshot \? cancel\(\) : setConfirmDiscard\(true\)/u);
   assert.match(bot, /aria-labelledby="bot-discard-draft-title"/u);
   assert.match(bot, /id="bot-flow-editor-title" tabIndex=\{-1\}/u);
-  assert.match(bot, /editorReturnFocus\.current\?\.focus\(\{ preventScroll: true \}\)/u);
+  assert.match(bot, /rememberEditorFocus = useEditorReturnFocus\(editor !== null\)/u);
+  assert.match(bot, /rememberEditorFocus\(\s*sourceId \? `bot-flow-version-/u);
+  assert.match(bot, /event\.target\.closest\("\.workflow-graph"\)/u);
   assert.match(bot, /<small aria-hidden="true">/u);
   assert.match(bot, /className="sr-only" role="status" aria-live="polite">\{savedSnapshot === serializedValue \? t\("bot\.editor\.draftSaved"\) : ""\}/u);
   assert.match(canvas, /className="workflow-palette" role="group"/u);
@@ -65,7 +67,8 @@ test("routing editor focus and sync errors are operator-safe", async () => {
   const routing = await read("app/ClientRouting.tsx");
 
   assert.match(routing, /id="routing-editor-title" tabIndex=\{-1\}/u);
-  assert.match(routing, /editorReturnFocus\.current\?\.focus\(\{ preventScroll: true \}\)/u);
+  assert.match(routing, /rememberEditorFocus = useEditorReturnFocus\(editor !== null\)/u);
+  assert.match(routing, /rememberEditorFocus\(\s*selected \? `routing-version-[^;]+;\s*setBusy\(true\)/u);
   assert.match(routing, /t\("routing\.sources\.syncFailed"\)/u);
   assert.doesNotMatch(routing, /String\(state\.safe_error \?\? state\.latest_job_safe_error\)/u);
   assert.match(routing, /const canonicalRaw = useMemo\(\(\) => JSON\.stringify\(value, null, 2\), \[value\]\)/u);
@@ -85,6 +88,19 @@ test("routing editor focus and sync errors are operator-safe", async () => {
   // The version date sits on its own line, so no visible separator precedes it (#599).
   assert.doesNotMatch(routing, /<span aria-hidden="true"> · <\/span>\s*<small>\s*<span className="sr-only">\{t\("routing\.versions\.createdAt"\)\}/u);
   assert.match(routing, /<span className="sr-only">\{t\("routing\.versions\.createdAt"\)\} <\/span>\s*<bdi>/u);
+});
+
+test("inline editors share the dialog focus origin and restore a usable target", async () => {
+  const modal = await read("app/ModalDialog.tsx");
+  const ticket = await read("app/TicketEventWorkflows.tsx");
+  assert.match(ticket, /rememberEditorFocus = useEditorReturnFocus\(draft !== null\)/u);
+  assert.match(ticket, /rememberEditorFocus\(\s*sourceId \? `ticket-event-version-/u);
+  assert.match(modal, /active !== document\.body &&\s*active !== document\.documentElement/u);
+  const hook = modal.slice(modal.indexOf("export function useEditorReturnFocus"), modal.indexOf("export function closeEditorOnEscape"));
+  assert.match(hook, /origin: focusOrigin\(\)/u);
+  assert.match(hook, /const heading = document\.querySelector<HTMLElement>\("main h1"\)/u);
+  assert.match(hook, /for \(const target of \[origin, row, heading\]\)/u);
+  assert.match(hook, /target\.focus\(\{ preventScroll: true \}\);\s*if \(document\.activeElement === target\)/u);
 });
 
 test("new automation hardening copy is complete in English and Arabic", async () => {

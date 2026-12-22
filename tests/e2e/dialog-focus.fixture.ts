@@ -34,6 +34,114 @@ export function registerDialogFocusJourneys(
     ).toBe(true);
   }
 
+  // #1517. Links select a view or tab. Opening a draft is a separate action.
+  for (const editor of [
+    {
+      name: "routing",
+      view: "routing",
+      open: t("routing.versions.new"),
+      title: t("routing.editor.title"),
+      field: t("routing.editor.versionName"),
+      close: t("automation.common.cancel"),
+      discard: t("routing.editor.discard"),
+    },
+    {
+      name: "bot flow",
+      view: "automation",
+      open: t("bot.flow.clone"),
+      title: t("bot.editor.title"),
+      field: t("bot.editor.name"),
+      close: t("bot.editor.close"),
+      discard: t("bot.editor.discard"),
+    },
+    {
+      name: "ticket workflow",
+      view: "automation",
+      tab: "ticket-events",
+      open: t("ticketEvent.workspace.create"),
+      title: t("ticketEvent.workspace.draft"),
+      field: t("ticketEvent.name"),
+      close: t("automation.common.cancel"),
+      discard: t("bot.editor.discard"),
+    },
+  ]) {
+    test(`${editor.name} editor returns focus after a link, reload and keyboard open`, async ({
+      page,
+    }) => {
+      const ticket = editor.tab === "ticket-events";
+      if (ticket) {
+        await page.route("**/api/bot-flows/ticket-events", (route) =>
+          route.fulfill({ json: { bindings: [], groups: [], members: [] } }),
+        );
+      }
+      const tab = editor.tab ? `&tab=${editor.tab}` : "";
+      await page.goto(`/app?view=${editor.view}${tab}`);
+      const workspace = await waitForTenantView(page, editor.view);
+      const trigger = workspace.getByRole("button", {
+        name: editor.open,
+        exact: true,
+      });
+      const heading = page.getByRole("heading", {
+        name: editor.title,
+        exact: true,
+      });
+      const panel = workspace.locator(".panel").filter({ has: heading });
+      const fallback = ticket
+        ? workspace.getByRole("heading", { level: 1 })
+        : workspace
+            .locator(".bot-version-list")
+            .getByRole("button", { pressed: true });
+
+      for (const reload of [false, true]) {
+        if (reload) {
+          await page.reload();
+          await waitForTenantView(page, editor.view);
+        }
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        await expect(trigger).toBeVisible();
+        await expect(trigger).toBeEnabled();
+        // Dispatch without a pointer focus transfer to exercise the missing origin.
+        await page.evaluate(() => {
+          if (document.activeElement instanceof HTMLElement)
+            document.activeElement.blur();
+        });
+        await expect(page.locator("body")).toBeFocused();
+        await trigger.dispatchEvent("click");
+        await expect(heading).toBeFocused();
+        if (reload) await page.keyboard.press("Escape");
+        else
+          await panel
+            .getByRole("button", { name: editor.close, exact: true })
+            .click();
+        await expect(heading).toHaveCount(0);
+        await expectFocusOn(page, fallback);
+        await expect(fallback).toBeInViewport();
+      }
+
+      await pressWhenReady(trigger, "Enter");
+      await expect(heading).toBeFocused();
+      const field = panel.getByRole("textbox", {
+        name: editor.field,
+        exact: true,
+      });
+      await field.fill("Synthetic draft");
+      await page.keyboard.press("Escape");
+      const confirmation = page.getByRole(ticket ? "alertdialog" : "dialog");
+      await expect(confirmation).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(confirmation).toHaveCount(0);
+      await expect(field).toHaveValue("Synthetic draft");
+      await expectFocusOn(page, field);
+      await page.keyboard.press("Escape");
+      await confirmation
+        .getByRole("button", { name: editor.discard, exact: true })
+        .click();
+      await expect(heading).toHaveCount(0);
+      await expectFocusOn(page, trigger);
+      await expect(trigger).toBeInViewport();
+    });
+  }
+
   async function openConnectionLink(page: Page, id: string, reload = false) {
     await page.goto(`/app?view=connections&connection=${id}`);
     if (reload) await page.reload();

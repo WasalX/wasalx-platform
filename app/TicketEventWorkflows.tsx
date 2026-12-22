@@ -21,7 +21,11 @@ import {
   operatorResponseFailure,
 } from "../lib/operator-ui.ts";
 import { useI18n } from "./I18nProvider.tsx";
-import { InlineConfirmation } from "./ModalDialog.tsx";
+import {
+  closeEditorOnEscape,
+  InlineConfirmation,
+  useEditorReturnFocus,
+} from "./ModalDialog.tsx";
 import {
   TicketEventEditor,
   TicketEventPreviewPanel,
@@ -114,7 +118,7 @@ export function TicketEventWorkflows({
   const [event, setEvent] = useState<TicketEvent>("reference_received");
   const [bindingDraft, setBindingDraft] = useState<BindingDraft | null>(null);
   const intents = useRef(new Map<string, string>());
-  const returnFocus = useRef<HTMLElement | null>(null);
+  const rememberEditorFocus = useEditorReturnFocus(draft !== null);
   const requestBusy = useRef(false);
   const rows = flows.filter(isTicketEventFlowRow);
   const selected = selectedId || String(rows[0]?.flow_version_id ?? "");
@@ -256,10 +260,9 @@ export function TicketEventWorkflows({
       recoveryWritable = false;
       setNotice(t("ticketEvent.workspace.recoveryUnavailable"));
     }
-    returnFocus.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
+    rememberEditorFocus(
+      sourceId ? `ticket-event-version-${sourceId}` : undefined,
+    );
     setDraft({
       definition: recovered,
       sourceId,
@@ -281,7 +284,11 @@ export function TicketEventWorkflows({
       }
     setDraft(null);
     setDiscard(false);
-    window.requestAnimationFrame(() => returnFocus.current?.focus());
+  }
+  function requestClose() {
+    if (!draft || saving) return;
+    if (draftText === draft.initial) closeDraft();
+    else setDiscard(true);
   }
   function checkMembers(definition: TicketEventDefinition) {
     if (
@@ -530,6 +537,7 @@ export function TicketEventWorkflows({
             {rows.map((row) => (
               <button
                 key={String(row.flow_version_id)}
+                id={`ticket-event-version-${String(row.flow_version_id)}`}
                 type="button"
                 className={
                   String(row.flow_version_id) === selected ? "selected" : ""
@@ -721,7 +729,10 @@ export function TicketEventWorkflows({
         </section>
       </div>
       {draft ? (
-        <div className="panel bot-flow-editor">
+        <div
+          className="panel bot-flow-editor"
+          onKeyDown={(event) => closeEditorOnEscape(event, requestClose)}
+        >
           <form id={`${id}-draft`} onSubmit={saveDraft}>
             <div className="panel-heading">
               <div>
@@ -747,9 +758,7 @@ export function TicketEventWorkflows({
               type="button"
               className="button secondary"
               disabled={saving}
-              onClick={() =>
-                draftText === draft.initial ? closeDraft() : setDiscard(true)
-              }
+              onClick={requestClose}
             >
               {t("automation.common.cancel")}
             </button>
