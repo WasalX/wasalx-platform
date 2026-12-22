@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { createLatestRequestFence } from "../lib/operator-ui";
@@ -127,7 +128,10 @@ export function MetaBillingDiagnostics({
           <button
             type="button"
             className="button secondary"
-            disabled={pending || loading}
+            disabled={loading}
+            aria-busy={pending || undefined}
+            aria-disabled={pending || undefined}
+            onClickCapture={guardBusyButton}
             onClick={() => void check()}
           >
             {t(

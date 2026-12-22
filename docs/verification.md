@@ -75,6 +75,26 @@ The tenant API 401 journey (every role but `tenant_owner`, English and Arabic, d
 
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
+### Keyboard focus during requests
+
+The [connection journeys](../tests/e2e/connection-not-found.fixture.ts) use a held clock and simulated responses in the English and Arabic administrator runs at desktop and 390 px. Hold Start and Disconnect open, repeat Enter, Space and a click, and check for exactly one request. The trigger keeps focus until acceptance. The result then takes focus, including when the confirmation disappears. On failure, Start keeps focus. Retry uses the same request key and leaves focus on Close if the operator moved there.
+
+The [busy button inventory](https://github.com/WasalX/wasalx-platform/issues/1529) also covers buttons disabled through a fieldset or a shared flag such as `blocked`. The following actions outside connection details still need separate checks. Changing every `disabled` to `aria-disabled` would also enable unrelated controls and change which fields submit.
+
+| Other actions in `app/` | Why the connection result alone cannot cover them |
+| --- | --- |
+| `Audit` older rows and export, `CaseLifecycle` older rows and detach, `MailboxAdministration` paging and retry, `tenant-ui` retry and reveal | The last page, a successful reveal or a closed confirmation can remove the trigger. Check the first new row, revealed value or return target. |
+| `Inbox`, `GroupInbox` and `TicketInbox` refresh, paging, reconciliation, attachment and voice actions, source opening, previews, create, send and ticket updates | Reads and writes share locks with the composer. Check the active conversation and draft after each result. `AttachmentFilePicker` delegates to the native chooser. |
+| `Groups` toggle, paging, bulk changes, catalogue, grants, history and binding saves, `GroupInvite` obtain and reset | Row updates, confirmations and invite recovery have distinct return targets. The invite section already restores focus after completion. |
+| `TeamAccess` invite, resend, revoke, member changes and support decisions, `WorkspaceAccess` load, review, paging and save, `ServiceAccess` reload, recovery and apply, `SupportTeams` detail, paging, recovery, save and grant | Locks also cover other rows and edit fields. Verify both permission changes and return focus when an editor closes. |
+| `MailboxSettings` load, paging, recovery, save, verify, activation and signature, `NativeRoutingSync` refresh, check, retry and save, `TenantSettings` saves, lookup, recovery, privacy requests, download and release | A submitted form can become read-only or lose its save action. Check fieldset locks, implicit submit and the new readback. |
+| `ClientRouting` credential, source, version, test, validation and activation actions, `Rules` load, test, clone, comparison, operation and save, `BotAutomation` paging, retry, activation, conversation commands, assignment, restore, qualification, upload and save, `TicketEventWorkflows` load, save, publish, refresh and binding | Editors share busy state with previews and confirmations. Check the active version, selection and next available action. |
+| `MetaCostUsage` and `MetaCostStatements` downloads, platform `MetaCostManagement` and `MetaCostStatementManagement` reload, transfer, reservation, review, publication and recovery | A transfer or write can lock a whole form. Verify the selected period, download and confirmation state. |
+| Platform `PlatformConsole` tenant and support reads, paging, changes and cancellation, `MetaTransitionOperator` reads, review and submit, `MetaDeletionReview` load, find, decision and retry, public `MetaDeletionStatus` lookup | These use separate operator or public sessions and can replace the selected record. Exercise them in their own signed or public journeys. |
+| `LocaleSwitcher` language change, `WasalXApp` and `PlatformConsole` sign-out | Successful navigation replaces the document. Check pending and failed navigation separately from focus after reload. |
+
+Validation-only controls, synchronous editor limits and demo controls are outside this inventory. The workspace picker and shared list pager already use focusable unavailable actions.
+
 ## Group invite links
 
 All three portal routes require a tenant administrator or owner. The path takes the WasalX group UUID. The service resolves the connection and provider from that group's tenant. The control API exposes the same routes under `/v1/groups`.

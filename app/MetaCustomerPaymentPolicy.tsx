@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { ScrollRegion } from "./tenant-ui";
@@ -606,7 +607,10 @@ function CustomerPaymentPolicySession({
             <button
               type="button"
               className="button secondary"
-              disabled={!canSubmit || busy || reading}
+              disabled={!busy && (!canSubmit || reading)}
+              aria-busy={busy || undefined}
+              aria-disabled={busy || undefined}
+              onClickCapture={guardBusyButton}
               onClick={() => void select()}
             >
               {t("tenant.connection.paymentPolicy.select")}

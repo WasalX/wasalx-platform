@@ -1,4 +1,5 @@
 "use client";
+import { guardBusyButton } from "./design-system/primitives";
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type {
@@ -431,7 +432,10 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
               <button
                 className="button secondary"
                 type="button"
-                disabled={!confirmStop || loading || stopping || uncertain}
+                disabled={!confirmStop || loading || uncertain}
+                aria-busy={stopping || undefined}
+                aria-disabled={stopping || undefined}
+                onClickCapture={guardBusyButton}
                 onClick={() => void stop()}
               >
                 {t(
@@ -448,7 +452,10 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
         <button
           type="button"
           className="button secondary"
-          disabled={loading || stopping}
+          disabled={stopping}
+          aria-busy={loading || undefined}
+          aria-disabled={loading || undefined}
+          onClickCapture={guardBusyButton}
           onClick={refresh}
         >
           {t("tenant.metaCoexistence.refresh")}
@@ -457,7 +464,10 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
           <button
             type="button"
             className="button secondary"
-            disabled={contentLoading || loading || stopping}
+            disabled={loading || stopping}
+            aria-busy={contentLoading || undefined}
+            aria-disabled={contentLoading || undefined}
+            onClickCapture={guardBusyButton}
             onClick={() => void loadContacts()}
           >
             {t("tenant.metaCoexistence.view")}
@@ -480,7 +490,10 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
                   <button
                     className="button secondary"
                     type="button"
-                    disabled={contentLoading || stopping}
+                    disabled={stopping}
+                    aria-busy={contentLoading || undefined}
+                    aria-disabled={contentLoading || undefined}
+                    onClickCapture={guardBusyButton}
                     onClick={() => void loadMessages(contact)}
                   >
                     <bdi>{contact.name ?? contact.phone}</bdi>
@@ -499,7 +512,10 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
             <button
               type="button"
               className="button secondary"
-              disabled={contentLoading || stopping}
+              disabled={stopping}
+              aria-busy={contentLoading || undefined}
+              aria-disabled={contentLoading || undefined}
+              onClickCapture={guardBusyButton}
               onClick={() => void loadContacts(contacts.nextCursor!)}
             >
               {t("tenant.metaCoexistence.more")}
@@ -565,7 +581,10 @@ function CoexistenceSession({ connectionId, mutationHeaders }: Props) {
             <button
               type="button"
               className="button secondary"
-              disabled={contentLoading || stopping}
+              disabled={stopping}
+              aria-busy={contentLoading || undefined}
+              aria-disabled={contentLoading || undefined}
+              onClickCapture={guardBusyButton}
               onClick={() => void loadMessages(thread, messages.nextCursor!)}
             >
               {t("tenant.metaCoexistence.more")}
