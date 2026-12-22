@@ -3,6 +3,7 @@ import { workspaceAccessJourney } from "./workspace-access.fixture";
 import { registerOperationsScreenshots } from "./operations-screenshots.fixture";
 import { expectAxeClean } from "../helpers/axe";
 import { captureTenantDesign } from "./design-evidence.fixture";
+import { withCaseCardCheck } from "./phone-table";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import {
   expectNetworkFailure,
@@ -19,7 +20,6 @@ import { expect, test } from "@playwright/test";
 
 installApplicationHooks();
 if (role === "tenant_owner") registerOperationsScreenshots("en");
-
 (role !== "agent" ? test : test.skip)("workspace membership linking preserves explicit review and access boundaries", async ({ page }, testInfo) => {
   await workspaceAccessJourney(page, testInfo, "en", role === "tenant_owner");
 });
@@ -27,7 +27,7 @@ if (role === "tenant_owner") registerOperationsScreenshots("en");
 if (role === "tenant_owner") {
   registerConnectionListJourneys("en", open);
   test("owner captures tenant surfaces in light and dark", async ({ page }, testInfo) => {
-    await captureTenantDesign(page, testInfo, "en", open);
+    await captureTenantDesign(page, testInfo, "en", withCaseCardCheck(open));
   });
 }
 

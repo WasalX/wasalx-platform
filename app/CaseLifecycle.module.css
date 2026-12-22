@@ -77,8 +77,10 @@
   font: 500 var(--wx-font-size-1) var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
-.table {
-  min-width: 980px;
+@media (width > 760px) {
+  .table {
+    min-width: 980px;
+  }
 }
 .action {
   text-align: end;
@@ -316,6 +318,23 @@
   }
 }
 @media (max-width: 760px) {
+  .table tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "reference state"
+      "ticket group"
+      "generation updated"
+      "actions actions";
+    overflow-wrap: anywhere;
+  }
+  .table td:nth-child(1) { grid-area: reference; }
+  .table td:nth-child(2) { grid-area: ticket; }
+  .table td:nth-child(3) { grid-area: group; }
+  .table td:nth-child(4) { grid-area: generation; }
+  .table td:nth-child(5) { grid-area: state; justify-self: end; }
+  .table td:nth-child(6) { grid-area: updated; }
+  .table .action { grid-area: actions; }
+  .table time { white-space: nowrap; }
   .summary {
     grid-template-columns: 1fr;
   }

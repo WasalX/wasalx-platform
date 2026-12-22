@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, matchesGlob, posix } from "node:path";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
-import { sourceText } from "./helpers/css-source.mjs";
+import { canonicalCss, sourceText } from "./helpers/css-source.mjs";
 import ts from "typescript";
 import { parse } from "yaml";
 
@@ -1253,9 +1253,13 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
   assert.match(tablesRule, /status, primary value \(such as an amount\) or row actions would scroll off screen stacks each row/u, "a primary value such as an amount stacks like a status or row action");
   const cssRules = (css) => [...css.replace(/\/\*[\s\S]*?\*\//gu, "").matchAll(/([^{}]+)\{([^{}]*)\}/gu)].map(([, selector, body]) => ({ selectors: selector.split(",").map((part) => part.trim()), body }));
   // Cells of different heights start at the top of their card row, so labels on one row line up (issue 1458).
-  const cardRows = cssRules(await read("app/globals.css")).filter((rule) => rule.selectors.includes(".stacked-table tbody tr") && /display:grid/u.test(rule.body));
-  assert.equal(cardRows.length, 1, "app/globals.css has one .stacked-table phone card rule");
-  assert.match(cardRows[0].body, /(?:^|;)align-items:start(?:;|$)/u, "stacked-table cards align their cells to the top of each row");
+  const rules = [
+    ...cssRules(canonicalCss(await read("app/design-system/primitives.css"))),
+    ...cssRules(await read("app/globals.css")),
+  ];
+  const gridRows = rules.filter((rule) => rule.selectors.includes(".stacked-table tbody tr") && /display:grid/u.test(rule.body));
+  assert.equal(gridRows.length, 1, "the portal and Storybook share one .stacked-table phone card rule");
+  assert.match(gridRows[0].body, /(?:^|;)align-items:start(?:;|$)/u, "stacked-table cards align their cells to the top of each row");
   // Each listed table: its component, the class on its <table> and the stylesheet that places its cells on the card.
   for (const [file, name, sheet] of [
     ["app/tenant-ui.tsx", "delivery-table", "app/globals.css"],
@@ -1270,6 +1274,11 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
     ["app/TenantSettings.tsx", "privacy-holds-table", "app/globals.css"],
     ["app/TenantSettings.tsx", "privacy-requests-table", "app/globals.css"],
     ["app/Deliveries.tsx", "review-table", "app/globals.css"],
+    ["app/CaseLifecycle.tsx", "table", "app/CaseLifecycle.module.css"],
+    ["app/platform/PlatformConsole.tsx", "tenantsTable", "app/platform/PlatformConsole.module.css"],
+    ["app/MetaCustomerPaymentPolicy.tsx", "rateTable", "app/MetaCostUsage.module.css"],
+    ["app/platform/MetaCostManagement.tsx", "previewTable", "app/MetaCostUsage.module.css"],
+    ["app/design-system/primitives.tsx", "wx-queue-table", "app/design-system/primitives.css"],
   ]) {
     const className = sheet.endsWith(".module.css") ? `\${styles.${name}}` : name;
     const tables = [...(await read(file)).matchAll(/<table\b[^>]*>/gu)].map(([tag]) => tag).filter((tag) => tag.includes(className));

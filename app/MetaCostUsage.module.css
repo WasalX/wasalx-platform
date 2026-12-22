@@ -54,5 +54,31 @@
 .selection label{flex-direction:row;align-items:start}
 .selection small{display:block;color:var(--wx-color-text-muted)}
 @media(max-width:640px){.filters label,.period>:global(.native-date-field){flex-basis:100%}.period>button{margin-block-start:0}.content{padding-inline:var(--wx-space-3)}.totals li{align-items:start;flex-direction:column}}
+@media (max-width: 760px) {
+  .rateTable caption, .previewTable caption { display: block; }
+  .previewTable td { min-width: 0; padding: 0; border: 0; }
+  .rateTable tbody tr, .previewTable tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-wrap: anywhere;
+  }
+  .rateTable tbody tr {
+    grid-template-areas: "category category" "price price" "pricing billable" "schedule schedule" "market tier";
+  }
+  .previewTable tbody tr {
+    grid-template-areas: "category category" "price price" "market market";
+  }
+  .rateTable td:first-child, .previewTable td:first-child { grid-area: category; }
+  .rateTable td:nth-child(2) { grid-area: pricing; }
+  .rateTable td:nth-child(3) { grid-area: billable; }
+  .rateTable td:nth-child(4) { grid-area: schedule; }
+  .rateTable td:nth-child(5), .previewTable td:nth-child(2) { grid-area: market; }
+  .rateTable td:nth-child(6) { grid-area: tier; }
+  .rateTable td:last-child, .previewTable td:last-child {
+    grid-area: price;
+    color: var(--wx-color-text);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+}
 /* Phones: each cost row is a shared .stacked-table card with its amount right after its time or period (DESIGN.md "Tables"). */
 @media(max-width:760px){.usageTable caption,.statementTable caption,.adjustmentTable caption{display:block}.usageTable td,.statementTable td,.adjustmentTable td{min-width:0;padding:0;border:0}.usageTable tbody tr,.statementTable tbody tr{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"time time" "amount amount" "basis state"}.adjustmentTable tbody tr{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-areas:"amount treatment"}.usageTable td:nth-child(1),.statementTable td:nth-child(1){grid-area:time}.usageTable td:nth-child(2),.statementTable td:nth-child(2){grid-area:basis}.usageTable td:nth-child(3),.statementTable td:nth-child(4){grid-area:state}.usageTable td:nth-child(4),.statementTable td:nth-child(3),.adjustmentTable td:nth-child(1){grid-area:amount;color:var(--wx-color-text);font-weight:600}.adjustmentTable td:nth-child(2){grid-area:treatment}}

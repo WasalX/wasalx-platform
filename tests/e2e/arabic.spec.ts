@@ -9,12 +9,12 @@ import {
 } from "./arabic-spec.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import { captureTenantDesign } from "./design-evidence.fixture";
+import { withCaseCardCheck } from "./phone-table";
 import { registerOperationsScreenshots } from "./operations-screenshots.fixture";
 import { workspaceAccessJourney } from "./workspace-access.fixture";
 
 installArabicHooks();
 if (role === "tenant_owner") registerOperationsScreenshots("ar");
-
 (role !== "agent" ? test : test.skip)(
   "workspace membership linking preserves explicit review and access boundaries",
   async ({ page }, testInfo) => {
@@ -27,7 +27,7 @@ if (role === "tenant_owner") {
   test("owner captures tenant surfaces in light and dark", async ({
     page,
   }, testInfo) => {
-    await captureTenantDesign(page, testInfo, "ar", open);
+    await captureTenantDesign(page, testInfo, "ar", withCaseCardCheck(open));
   });
 }
 

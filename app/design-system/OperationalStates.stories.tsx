@@ -1,4 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { formatNumber } from "../../lib/i18n/format";
+import { textDirection, type Locale } from "../../lib/i18n/locales";
+import { getMessages } from "../../lib/i18n/messages";
 import { DataPanel, OperationalState, type DataRow } from "./primitives";
 
 const sparseRows: DataRow[] = [
@@ -33,6 +36,30 @@ const denseRows: DataRow[] = [
   { reference: "ABC0001249", destination: "Riyadh dispatch", state: "Working" },
   { reference: "ABC0001250", destination: "Jeddah returns", state: "Retrying" },
 ];
+
+function DeliveryQueue({ density, locale = "en" }: { density: "dense" | "sparse"; locale?: Locale }) {
+  const messages = getMessages(locale);
+  const rows = density === "dense" ? denseRows : sparseRows;
+  const title = density === "dense" ? "Dense delivery queue" : "Sparse delivery queue";
+  return (
+    <DataPanel
+      density={density}
+      rows={rows}
+      title={locale === "en" ? title : messages["tenant.title.deliveries"]}
+      labels={{
+        reference: messages["cases.table.reference"],
+        destination: messages["tenant.deliveries.table.group"],
+        state: messages["cases.table.state"],
+        count: locale === "en" ? `${rows.length} records` : formatNumber(rows.length, locale),
+        statuses: {
+          Working: messages["tenant.status.working"],
+          Retrying: messages["tenant.status.retrying"],
+          "Action required": messages["tenant.status.actionRequired"],
+        },
+      }}
+    />
+  );
+}
 
 function EmptyState() {
   return (
@@ -100,12 +127,8 @@ function OperationalStateMatrix() {
           title="Loading workspace"
         />
         <EmptyState />
-        <DataPanel rows={sparseRows} title="Sparse delivery queue" />
-        <DataPanel
-          density="dense"
-          rows={denseRows}
-          title="Dense delivery queue"
-        />
+        <DeliveryQueue density="sparse" />
+        <DeliveryQueue density="dense" />
         <PartialFailureState />
         <FatalErrorState />
         <RecoveryState />
@@ -139,14 +162,12 @@ type Story = StoryObj<typeof meta>;
 export const Loading: Story = {};
 
 export const Empty: Story = { render: () => <EmptyState /> };
-export const Sparse: Story = {
-  render: () => <DataPanel rows={sparseRows} title="Sparse delivery queue" />,
-};
-export const Dense: Story = {
-  render: () => (
-    <DataPanel density="dense" rows={denseRows} title="Dense delivery queue" />
-  ),
-};
+function queueStory(density: "dense" | "sparse", auditLocale: unknown) {
+  const locale = auditLocale === "ar" ? "ar" : "en";
+  return <div lang={locale} dir={textDirection(locale)}><DeliveryQueue density={density} locale={locale} /></div>;
+}
+export const Sparse: Story = { render: (_, { globals }) => queueStory("sparse", globals.auditLocale) };
+export const Dense: Story = { render: (_, { globals }) => queueStory("dense", globals.auditLocale) };
 export const PartialFailure: Story = { render: () => <PartialFailureState /> };
 export const FatalError: Story = { render: () => <FatalErrorState /> };
 export const Recovery: Story = { render: () => <RecoveryState /> };

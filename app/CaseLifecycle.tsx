@@ -247,15 +247,15 @@ export function CaseLifecycle({
       {error ? <div className={styles.loadError} role="alert"><span>!</span><div><b>{t("cases.unavailable")}</b><p>{error}</p></div><button className="button small" onClick={() => void load()}>{t("cases.tryAgain")}</button></div> : null}
       {loading ? <div className={styles.skeleton} aria-busy="true"><p className="sr-only" role="status" aria-label={t("cases.loading")}>{t("cases.loading")}</p><span aria-hidden="true" /><span aria-hidden="true" /><span aria-hidden="true" /></div> : null}
       {!loading && !error && visible.length ? <WideTable>
-        <table className={styles.table}>
+        <table className={`stacked-table ${styles.table}`}>
         <thead><tr><th>{t("cases.table.reference")}</th><th>{t("cases.table.ticket")}</th><th>{t("cases.table.group")}</th><th>{t("cases.table.generation")}</th><th>{t("cases.table.state")}</th><th>{t("cases.table.updated")}</th><th><span className="sr-only">{t("cases.table.actions")}</span></th></tr></thead>
         <tbody>{visible.map((row) => <tr key={row.id} aria-current={targetFilterActive && row.id === targetedCase?.id ? "true" : undefined}>
-          <td><b className="mono"><bdi>{row.normalized_reference}</bdi></b></td>
-          <td>{openTicket ? <button type="button" className={`${styles.ticketLink} ticket`} onClick={() => openTicket(row.zammad_ticket_number)} aria-label={t("cases.action.open", { ticket: `#${row.zammad_ticket_number}` })}><bdi>#{row.zammad_ticket_number}</bdi></button> : <b className="ticket"><bdi>#{row.zammad_ticket_number}</bdi></b>}</td>
-          <td><b><bdi dir="auto">{row.group_name}</bdi></b></td>
-          <td><b>{t("cases.generation", { generation: formatNumber(Number(row.generation), locale) })}</b><small>{t(row.predecessor_correlation_id ? "cases.generation.prior" : row.replaced_by_correlation_id ? "cases.generation.replacement" : "cases.generation.original")}</small></td>
+          <td data-label={t("cases.table.reference")}><b className="mono"><bdi>{row.normalized_reference}</bdi></b></td>
+          <td data-label={t("cases.table.ticket")}>{openTicket ? <button type="button" className={`${styles.ticketLink} ticket`} onClick={() => openTicket(row.zammad_ticket_number)} aria-label={t("cases.action.open", { ticket: `#${row.zammad_ticket_number}` })}><bdi>#{row.zammad_ticket_number}</bdi></button> : <b className="ticket"><bdi>#{row.zammad_ticket_number}</bdi></b>}</td>
+          <td data-label={t("cases.table.group")}><b><bdi dir="auto">{row.group_name}</bdi></b></td>
+          <td data-label={t("cases.table.generation")}><b>{t("cases.generation", { generation: formatNumber(Number(row.generation), locale) })}</b><small>{t(row.predecessor_correlation_id ? "cases.generation.prior" : row.replaced_by_correlation_id ? "cases.generation.replacement" : "cases.generation.original")}</small></td>
           <td><CaseState value={row.state} /></td>
-          <td><b>{relativeTime(row.updated_at, locale, renderedAt, t)}</b><small>{row.detached_at ? t("cases.updated.detached", { time: relativeTime(row.detached_at, locale, renderedAt, t) }) : t("cases.updated.synced")}</small></td>
+          <td data-label={t("cases.table.updated")}><b><time dateTime={row.updated_at}>{relativeTime(row.updated_at, locale, renderedAt, t)}</time></b><small>{row.detached_at ? t("cases.updated.detached", { time: relativeTime(row.detached_at, locale, renderedAt, t) }) : t("cases.updated.synced")}</small></td>
           <td className={styles.action}>{row.state !== "DETACHED" && canDetach ? <button className="button small secondary" aria-label={t("cases.action.startFor", { reference: isolate(row.normalized_reference), ticket: isolate(`#${row.zammad_ticket_number}`) })} onClick={() => openDetach(row)}>{t("cases.action.start")}</button> : <span>{t(row.state === "DETACHED" ? "cases.action.history" : "cases.action.readOnly")}</span>}</td>
         </tr>)}</tbody>
       </table></WideTable> : null}
