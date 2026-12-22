@@ -28,7 +28,7 @@
     "test:workspace-provider": "pnpm --filter @wasalx/workspace-provider run build && node --test tests/workspace-provider.test.mjs tests/workspace-provider-infra.test.mjs",
     "typecheck": "pnpm run build:services && tsc --noEmit",
     "check:changed": "node scripts/check-changed.mjs",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern storybook-static --ignore-pattern test-results --ignore-pattern output",
+    "lint": "node scripts/check-browser-applicability.mjs && eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern storybook-static --ignore-pattern test-results --ignore-pattern output",
     "format": "prettier --write",
     "format:check": "prettier --check",
     "db:generate": "drizzle-kit generate",
