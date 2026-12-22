@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
+import { readStableLayout } from "../helpers/browser-readiness.mjs";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 
 const clock = new Date("2026-11-29T00:00:00.000Z");
@@ -205,4 +206,116 @@ export function registerWorkflowOutputJourneys(
       .getByRole("button", { name: t("bot.editor.close"), exact: true })
       .click();
   });
+
+  // #1532: the canvas mirrors as a graph in Arabic, and each node's content
+  // follows the page direction too. Text starts at the inline start and each
+  // output label sits beside the handle it names. English stays as it was.
+  // Tagged for the tablet project, so desktop, phone and tablet all run it.
+  test(
+    "workflow canvas node content follows the page direction",
+    { tag: "@tablet" },
+    async ({ page }) => {
+      const dir = locale === "ar" ? "rtl" : "ltr";
+      await page.clock.setFixedTime(clock);
+      await open(page, "automation");
+      await page
+        .getByRole("button", { name: t("bot.flows.new"), exact: true })
+        .click();
+      await expect(
+        page.getByRole("heading", { name: t("bot.editor.title"), exact: true }),
+      ).toBeFocused();
+      const nodes = page.locator(".workflow-graph .react-flow__node");
+      await expect(nodes).toHaveCount(3);
+      // The graph itself keeps its mirroring: inputs at the inline start,
+      // outputs at the inline end.
+      const [input, output] =
+        dir === "rtl" ? ["right", "left"] : ["left", "right"];
+      await expect(nodes.locator(".react-flow__handle.target")).toHaveCount(3);
+      for (const handle of await nodes
+        .locator(".react-flow__handle.target")
+        .all()) {
+        await expect(handle).toHaveClass(
+          new RegExp(`react-flow__handle-${input}`, "u"),
+        );
+      }
+      for (const handle of await nodes
+        .locator(".react-flow__handle.source")
+        .all()) {
+        await expect(handle).toHaveClass(
+          new RegExp(`react-flow__handle-${output}`, "u"),
+        );
+      }
+      const layout = await readStableLayout(page, () =>
+        nodes.locator(".workflow-graph-node").evaluateAll((elements, dir) => {
+          const rtl = dir === "rtl";
+          return elements.map((element) => {
+            const style = getComputedStyle(element);
+            const box = element.getBoundingClientRect();
+            // Measure in CSS pixels, whatever the canvas zoom.
+            const scale = box.width / (element as HTMLElement).offsetWidth;
+            const inset =
+              parseFloat(rtl ? style.borderRightWidth : style.borderLeftWidth) +
+              parseFloat(rtl ? style.paddingRight : style.paddingLeft);
+            const start = rtl
+              ? box.right / scale - inset
+              : box.left / scale + inset;
+            const edge = (rect: DOMRect) =>
+              (rtl ? rect.right : rect.left) / scale;
+            // The step label and summary fill the node's width, so their text
+            // must start at the inline start. The badge is a padded pill sized
+            // to its text, so its box starts there instead.
+            const textStart = (target: Element) => {
+              if (target.matches(".workflow-start-badge"))
+                return edge(target.getBoundingClientRect());
+              const range = document.createRange();
+              range.selectNodeContents(target);
+              return edge(range.getBoundingClientRect());
+            };
+            return {
+              direction: style.direction,
+              textOffsets: [
+                ...element.querySelectorAll(
+                  ":scope > .workflow-node-type, :scope > b, :scope > .workflow-start-badge",
+                ),
+              ].map((target) =>
+                Math.round(Math.abs(textStart(target) - start)),
+              ),
+              outputs: [...element.querySelectorAll(".workflow-output")].map(
+                (row) => {
+                  const label = row
+                    .querySelector("small")!
+                    .getBoundingClientRect();
+                  const handle = row
+                    .querySelector(".react-flow__handle")!
+                    .getBoundingClientRect();
+                  const middle = (handle.top + handle.bottom) / 2;
+                  return {
+                    gap: Math.round(
+                      (rtl
+                        ? label.left - handle.right
+                        : handle.left - label.right) / scale,
+                    ),
+                    level: middle >= label.top && middle <= label.bottom,
+                  };
+                },
+              ),
+            };
+          });
+        }, dir),
+      );
+      expect(layout.flatMap((node) => node.outputs).length).toBeGreaterThan(0);
+      for (const node of layout) {
+        expect(node.direction).toBe(dir);
+        // Step label, summary and badge start at the node's inline start.
+        for (const offset of node.textOffsets)
+          expect(offset).toBeLessThanOrEqual(1);
+        for (const row of node.outputs) {
+          // The label ends just before its handle, on the handle's row.
+          expect(row.gap).toBeGreaterThanOrEqual(0);
+          expect(row.gap).toBeLessThanOrEqual(8);
+          expect(row.level).toBe(true);
+        }
+      }
+    },
+  );
 }
