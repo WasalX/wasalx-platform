@@ -11,6 +11,9 @@ export const adminCaptureTitle =
   "Tenant administrator captures support and team access";
 export const metaCostCaptureTitle =
   "Tenant administrator captures Meta cost usage and statements";
+export const mailboxJourneySpec = "tenant-mailboxes.spec.ts";
+export const mailboxJourneyTitle = "Tenant owner manages and reconciles a customer mailbox in both themes";
+export const emailMatcherTitle = "rejects a malformed routing draft and names the rejected client row";
 
 const tenantDesign = {
   ...standardCapture,
@@ -41,12 +44,28 @@ const metaCostCapture = {
   file: "meta-cost-captures.fixture.ts",
   title: (theme) => `${metaCostCaptureTitle} in ${theme}`,
 };
+const mailboxCapture = {
+  ...standardCapture,
+  file: mailboxJourneySpec,
+  title: () => mailboxJourneyTitle,
+};
 
 const publicSiteSpec = "public-site.spec.ts";
 const publicAccessTitle = () => "public access pages keep safe invitation fallbacks and keyboard navigation";
 const authErrorCapture = { ...standardCapture, file: publicSiteSpec, title: publicAccessTitle };
 
+const emailCapture = {
+  ...standardCapture,
+  file: "slice-one-admin-access.fixture.ts",
+  title: (theme) => `${emailMatcherTitle} in ${theme}`,
+};
 const applicationCaptures = {
+  "mailbox-empty": mailboxCapture,
+  "mailbox-paged": mailboxCapture,
+  "mailbox-activation-blocked": mailboxCapture,
+  "mailbox-signature-saved": mailboxCapture,
+  "mailbox-change-unconfirmed": mailboxCapture,
+  "mailbox-activation-control": mailboxCapture,
   "workspace-access-ready": {
     ...standardCapture,
     title: () => "workspace membership linking preserves explicit review and access boundaries",
@@ -105,6 +124,8 @@ const adminCaptures = {
   "meta-cost-period": metaCostCapture,
   "meta-cost-usage": metaCostCapture,
   "meta-cost-statements": metaCostCapture,
+  "client-routing-email-rejected": emailCapture,
+  "client-routing-email-field": emailCapture,
 };
 const captures = { ...applicationCaptures, ...platformCaptures, ...adminCaptures };
 const captureSets = {
@@ -174,8 +195,8 @@ export function journeyCapturePaths(locale, shard, cases = []) {
         cases.some(
           ({ project, file }) =>
             project === owner &&
-            (producer === publicSiteSpec
-              ? file === publicSiteSpec
+            (producer === publicSiteSpec || producer === mailboxJourneySpec
+              ? file === producer
               : file === "application.spec.ts" || file === "arabic.spec.ts"),
         ))
         ? themes.map((theme) =>

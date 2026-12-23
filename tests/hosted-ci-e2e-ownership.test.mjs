@@ -12,7 +12,11 @@ import {
   publicSiteSpecs,
   transitionOperatorSpec,
 } from "./helpers/tenant-lanes.mjs";
-import { journeyCapturePaths } from "./e2e/journey-captures.mjs";
+import {
+  emailMatcherTitle,
+  journeyCapturePaths,
+  mailboxJourneySpec,
+} from "./e2e/journey-captures.mjs";
 import {
   commands,
   hostedApplicationOwns,
@@ -220,6 +224,13 @@ test("tracked tests belong to a named CI runner or the test allowlist", async (t
         cases.every((row) => row.file !== transitionOperatorSpec),
         `Transition operator cases appeared in the ${locale} owner lane`,
       );
+      assert(cases.every((row) => !row.title.startsWith(emailMatcherTitle)));
+      const mailboxes = cases.filter((row) => row.file === mailboxJourneySpec);
+      assert.deepEqual(
+        mailboxes.map((row) => row.project).sort(),
+        ["desktop", "mobile-390"],
+      );
+      assert(mailboxes.every((row) => row.expectedStatus === "passed"));
       const publicCases = cases.filter((row) => publicSiteSpecs.has(row.file));
       assert.deepEqual(
         new Set(publicCases.map((row) => row.project)),
