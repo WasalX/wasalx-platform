@@ -22,7 +22,7 @@ export type InboxRecipientDelivery = {
   state: "CLEAR" | "RECENT_FAILURE" | "UNCONFIRMED";
   reason: "INVALID_ADDRESS" | "BOUNCE_OR_DELIVERY_FAILURE" | null;
 };
-export type InboxDetail = InboxTicket & {
+export type InboxDetail = InboxTicket & Partial<import("./conversations-contract").ConversationDetail> & {
   teams: Array<{ id: string; name: string }>;
   owner_team_id: string;
   upload_constraints: InboxUploadConstraints;
