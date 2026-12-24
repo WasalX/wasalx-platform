@@ -125,6 +125,29 @@ test("conversation tags and fields need conversation write access, not workspace
   }
 });
 
+test("conversation starts need write access to send and only read access to look up", async t => {
+  const input = { operation_id: tenantId };
+  const sends = [{ operation: "CONVERSATION_START", input }, { operation: "TICKET_TEMPLATE_SEND", input },
+    { operation: "CONVERSATION_START_RECEIPT", input: { ...input, action: "CANCEL_IF_UNADMITTED" } },
+    { operation: "TICKET_TEMPLATE_RECEIPT", input: { ...input, action: "CANCEL_IF_UNADMITTED" } }];
+  const reads = [{ operation: "CONVERSATION_START_OPTIONS", input: {} }, { operation: "TICKET_TEMPLATE_LIST", input: { ticket_id: "42" } },
+    { operation: "CONVERSATION_START_RECEIPT", input: { ...input, action: "LOOKUP" } }];
+  const denied = controller(t);
+  let native = t.mock.method(globalThis, "fetch", async () => assert.fail("denied request reached Zammad"));
+  for (const request of sends)
+    await assert.rejects(() => denied.instance.execute({ principal: { ...principal, role: "auditor" } }, request), error => error.getStatus() === 403);
+  assert.deepEqual(denied.queries, []);
+  native.mock.restore();
+  // Access revoked while Zammad answered: a send stays recoverable, a lookup is refused.
+  for (const requests of [sends, reads]) for (const request of requests) {
+    const { instance } = controller(t, [actor, undefined]);
+    native = t.mock.method(globalThis, "fetch", async () => Response.json({ state: "APPLIED" }));
+    await assert.rejects(() => instance.execute({ principal }, request), error => requests === sends
+      ? error.getStatus() === 503 && error.getResponse().code === "WORKSPACE_OUTCOME_UNKNOWN" : error.getStatus() === 403, request.operation);
+    native.mock.restore();
+  }
+});
+
 test("workspace request rejects actor injection, unknown operations and oversized input", () => {
   assert.deepEqual(validateWorkspaceRequest(body), body);
   for (const value of [null, [], { ...body, actor: "admin" }, { operation: "DELETE", input: {} },

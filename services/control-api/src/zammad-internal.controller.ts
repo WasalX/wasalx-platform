@@ -2,6 +2,7 @@ import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import { assertMetaCredentialProof } from '@wasalx/core/meta-account-relation';
 import { approvedTicketTemplate } from '@wasalx/core/meta-template-continuity';
 import { assertDirectNativeBarrier } from '@wasalx/core/direct-keep-open';
+import { bindStartedConversation, conversationStartOptions, prepareConversationStart, requireTemplateAccount, templateWindowOpen } from './conversation-starts.js';
 import { MetaCredentialService } from './meta-credential.service.js';
 import { MetaGroupsClientFactory } from './meta-groups.client.js';
 import {assertMetaDirectEffectCurrent} from '@wasalx/core/meta-direct-identity';
@@ -29,6 +30,7 @@ type OutboundAttachment={id?:string|number;filename?:string;content_type?:string
 type OutboundBody={native_reply_intent_id?:string;tenant_id?:string;connection_id?:string;group_id?:string;ticket_id?:string|number;article_id?:string|number;body?:string;content_type?:string;reply_to_message_id?:string;reply_to_article_id?:string|number;idempotency_key?:string;internal?:boolean;agent?:{id?:string|number;display_name?:string};attachments?:OutboundAttachment[]};
 type TicketTemplateBody={tenant_id?:string;connection_id?:string;group_id?:string;ticket_id?:string|number;
   request_token?:string;delivery_id?:string;template_id?:string;template_sha256?:string;parameters?:unknown};
+type ConversationStartBody=TicketTemplateBody&{ticket_number?:string;customer_id?:string|number;query?:string;phone?:string};
 type ValidAttachment={id:number;filename:string;mimeType:string;byteSize:number};
 export type QueuedOutboundAttachment=
   |{source:"ARTICLE";id:number;filename:string;mimeType:string;byteSize:number}
@@ -518,7 +520,7 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     return this.database.withTenant(claims.tenantId,async client=>{
       await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId:input.ticketId});
       const context=await this.ticketTemplateContext(client,claims,input);
-      const open=await customerWindowOpen(client,input);
+      const open=await templateWindowOpen(client,{...input,conversationId:context.id});
       if(open!==false)return {window:open===true?"OPEN":"UNKNOWN",templates:[]};
       return {window:"CLOSED",templates:await this.approvedTemplates(client,claims,input,context)};
     });
@@ -527,6 +529,10 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
   @Post("ticket-templates/send")
   async sendTicketTemplate(@Headers("authorization")authorization:string|undefined,@Body()body:TicketTemplateBody,@Req()request?:ZammadServiceRequest){
     const claims=await this.claims(authorization,"zammad:outbound",request);
+    return this.queueTicketTemplate(claims,body);
+  }
+
+  private async queueTicketTemplate(claims:ZammadClaims,body:TicketTemplateBody,start?:{ticketNumber:string;customerId:string}){
     const input=validateTicketTemplateTarget(body,claims);
     const {request_token:token,template_id:id,template_sha256:sha256,parameters}=body;
     if(typeof token!=="string"||!UUID.test(token)||typeof id!=="string"||!/^[0-9]{1,32}$/u.test(id)
@@ -540,6 +546,8 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     );
     const result=await this.database.withTenant(claims.tenantId,async client=>{
       await lockTicketCommand(client,{tenantId:claims.tenantId,ticketId:input.ticketId,instanceId:claims.instanceId});
+      if(start)await bindStartedConversation(client,{tenantId:claims.tenantId,instanceId:claims.instanceId,userId:claims.userId!,
+        connectionId:input.connectionId,chatId:input.groupId,ticketId:input.ticketId,...start,requestId:idempotencyKey});
       const context=await this.ticketTemplateContext(client,claims,input);
       const queueInput:QueueOutboundInput={tenantId:claims.tenantId,connectionId:input.connectionId,
         groupBindingId:null,workspaceGroupId:null,botConversationId:context.id,externalChatId:input.groupId,
@@ -550,17 +558,12 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
       if(accepted)return {id:accepted.id,state:accepted.state};
       await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId:input.ticketId});
       await assertDirectNativeBarrier(client,{tenantId:claims.tenantId,conversationId:context.id});
-      if(await customerWindowOpen(client,input)!==false)throw new ConflictException("The closed customer-service window could not be verified");
+      if(await templateWindowOpen(client,{...input,conversationId:context.id})!==false)throw new ConflictException("The closed customer-service window could not be verified");
       const templates=await this.approvedTemplates(client,claims,input,context);
       const template=templates.find(item=>item.id===id&&item.semanticSha256===sha256);
       if(!template||parameters.length!==template.parameterCount)throw new ConflictException("The approved template or its parameters changed");
-      if(await customerWindowOpen(client,input)!==false)throw new ConflictException("The closed customer-service window changed");
-      const account=(await client.query<{retired:boolean}>("SELECT retired FROM app.lock_meta_ticket_template_account_status($1,$2)",
-        [input.connectionId,context.account_id])).rows[0];
-      if(!account)throw new ConflictException({code:"META_TICKET_TEMPLATE_PAYMENT_RESPONSIBILITY_REQUIRED",
-        message:"Set payment responsibility for this Meta account before sending a template."});
-      if(account.retired)throw new ConflictException({code:"META_TICKET_TEMPLATE_ACCOUNT_RETIRED",
-        message:"This Meta account is retired. Ask a workspace administrator to review account access before sending a template."});
+      if(await templateWindowOpen(client,{...input,conversationId:context.id})!==false)throw new ConflictException("The closed customer-service window changed");
+      await requireTemplateAccount(client,input.connectionId,context.account_id);
       // The provider renders the approved body. Keep the ticket status free of parameter values.
       const queued=await queueOutboundParts(client,{...queueInput,body:template.name,templateContent:{type:"template",name:template.name,
         languageCode:template.language,bodyParameters:parameters,ticketTemplateId:id,ticketTemplateSha256:sha256}});
@@ -570,6 +573,38 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     });
     await this.drain.wake(claims.tenantId);
     return result;
+  }
+
+  @Post("conversation-starts/options")
+  async conversationStartOptions(@Headers("authorization")authorization:string|undefined,@Body()body:ConversationStartBody,@Req()request?:ZammadServiceRequest){
+    const claims=await this.claims(authorization,"zammad:outbound",request);
+    requireTenantAgent(body,claims);
+    const {connection_id:connectionId,query=""}=body;
+    if((connectionId!==undefined&&(typeof connectionId!=="string"||!UUID.test(connectionId)))||typeof query!=="string"||query.length>160||hasControl(query))
+      throw new BadRequestException("Invalid conversation start request");
+    return this.database.withTenant(claims.tenantId,client=>conversationStartOptions(client,
+      {tenantId:claims.tenantId,connectionId:connectionId?.toLowerCase(),query:query.trim()},{credentials:this.metaCredentials,clients:this.metaClients}));
+  }
+
+  @Post("conversation-starts/prepare")
+  async prepareConversationStart(@Headers("authorization")authorization:string|undefined,@Body()body:ConversationStartBody,@Req()request?:ZammadServiceRequest){
+    const claims=await this.claims(authorization,"zammad:outbound",request);
+    requireTenantAgent(body,claims);
+    const {connection_id:connectionId,phone,template_id:id,template_sha256:sha256,parameters}=body;
+    if(typeof connectionId!=="string"||!UUID.test(connectionId)||typeof phone!=="string"||!/^\+[1-9][0-9]{6,14}$/u.test(phone)
+      ||typeof id!=="string"||!/^[0-9]{1,32}$/u.test(id)||typeof sha256!=="string"||!/^[a-f0-9]{64}$/u.test(sha256)
+      ||!Array.isArray(parameters)||parameters.length>20)throw new BadRequestException("Invalid conversation start request");
+    return this.database.withTenant(claims.tenantId,client=>prepareConversationStart(client,{tenantId:claims.tenantId,
+      connectionId:connectionId.toLowerCase(),phone,templateId:id,templateSha256:sha256,parameterCount:parameters.length},
+      {credentials:this.metaCredentials,clients:this.metaClients}));
+  }
+
+  @Post("conversation-starts/send")
+  async sendConversationStart(@Headers("authorization")authorization:string|undefined,@Body()body:ConversationStartBody,@Req()request?:ZammadServiceRequest){
+    const claims=await this.claims(authorization,"zammad:outbound",request);
+    const ticketNumber=body?.ticket_number;
+    if(typeof ticketNumber!=="string"||!/^[0-9]{1,32}$/u.test(ticketNumber))throw new BadRequestException("Invalid conversation start request");
+    return this.queueTicketTemplate(claims,body,{ticketNumber,customerId:String(positiveIdentifier(body.customer_id,"Customer ID"))});
   }
 
   @Post("ticket-templates/status")
@@ -958,8 +993,11 @@ function ticketTemplateKey(claims:ZammadClaims,ticketId:string,token:string){
   return `ticket-template:${claims.instanceId}:${ticketId}:${claims.userId}:${token.toLowerCase()}`;
 }
 
-function validateTicketTemplateTarget(body:TicketTemplateBody,claims:ZammadClaims){
+function requireTenantAgent(body:{tenant_id?:string}|undefined,claims:ZammadClaims){
   if(!claims.userId||body?.tenant_id!==claims.tenantId)throw new UnauthorizedException("A matching Zammad agent identity is required");
+}
+function validateTicketTemplateTarget(body:TicketTemplateBody,claims:ZammadClaims){
+  requireTenantAgent(body,claims);
   if(typeof body.connection_id!=="string"||!UUID.test(body.connection_id)||typeof body.group_id!=="string"||
     !body.group_id||body.group_id.length>512||hasControl(body.group_id))throw new BadRequestException("Invalid ticket template destination");
   return {connectionId:body.connection_id,groupId:body.group_id,ticketId:String(positiveIdentifier(body.ticket_id,"Ticket ID"))};
