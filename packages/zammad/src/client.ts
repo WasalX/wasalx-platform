@@ -127,6 +127,16 @@ export class ZammadClient{
   }
   closeDirectCustomerTicket(ticketId:number,commandId:string){return this.request<unknown>('/api/v1/wasalx/tickets/'+ticketId+'/customer-closes/'+commandId,{method:'POST',body:'{}'});}
   readDirectCustomerCloseReceipt(ticketId:number,commandId:string){return this.request<unknown>('/api/v1/wasalx/tickets/'+ticketId+'/customer-closes/'+commandId);}
+  /** Offers a lone 1 to 5 to the add-on. False leaves the message on its normal path, also when an older add-on has no such route. */
+  async captureRating(ticketId:number,input:{article_id:string;connection_id:string;chat_id:string;message_id:string;text:string;received_at:string}):Promise<boolean>{
+    try{
+      const result=await this.request<{captured?:unknown}>(`/api/v1/wasalx/tickets/${ticketId}/rating-answers`,{method:"POST",body:JSON.stringify(input)});
+      return result.captured===true;
+    }catch(error){
+      if(error instanceof ZammadError&&error.status===404)return false;
+      throw error;
+    }
+  }
   updateTicket(ticketId:number,changes:Record<string,unknown>):Promise<ZammadTicket>{return this.request(`/api/v1/tickets/${ticketId}`,{method:"PUT",body:JSON.stringify(changes)})}
   async getTicket(ticketId:number):Promise<ZammadTicket>{
     if(!Number.isSafeInteger(ticketId)||ticketId<=0)throw new ZammadError("Invalid Zammad ticket ID",false);

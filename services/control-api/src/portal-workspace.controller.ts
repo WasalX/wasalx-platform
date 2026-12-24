@@ -25,7 +25,9 @@ const READS = new Set(["CONVERSATION_LIST",
   "PRIVACY_TARGET", "CHECK", "LIST", "SHOW", "ARTICLES", "ATTACHMENT", "GROUP_MEDIA", "RECEIPT", "CREATE_OPTIONS", "CREATE_RECEIPT", "ARTICLE_CONTENT", "SOURCE_CONTEXT", "PREVIEW", "GROUP_CHECK", "GROUP_LIST", "GROUP_SHOW",
   "GROUP_MESSAGES", "GROUP_CONTEXT", "GROUP_PARTICIPANTS", "GROUP_TICKETS", "GROUP_TEAMS", "GROUP_RECEIPT", "GROUP_TICKET_RECEIPT",
   "IDENTITY_STATUS", "IDENTITY_RECEIPT", "TEAM_LIST", "TEAM_SHOW", "TEAM_RECEIPT", "MAILBOX_LIST", "MAILBOX_SHOW", "MAILBOX_VERIFY_STATUS", "MAILBOX_SIGNATURE_SHOW", "MAILBOX_RECEIPT",
-  ...SETUP_LISTS, "SETUP_RECEIPT", "CONVERSATION_FIELDS_SHOW", "AVAILABILITY_SHOW"]);
+  ...SETUP_LISTS, "SETUP_RECEIPT", "CONVERSATION_FIELDS_SHOW", "AVAILABILITY_SHOW",
+  "WAITING_SUMMARY", "REPORT_SUMMARY", "RATING_SHOW"]);
+const REPORT_ROLES = new Set(["tenant_owner", "tenant_admin", "supervisor"]);
 const WRITES = new Set(["IDENTITY_INITIALIZE", "IDENTITY_PREPARE", "IDENTITY_GRANT", "IDENTITY_BIND", "IDENTITY_COMPLETE", "REPLY", "UPDATE", "CREATE_TICKET", "REMOVE_UPLOAD", "GROUP_REMOVE_UPLOAD", "GROUP_READ", "GROUP_SEND", "GROUP_REACTION", "GROUP_CREATE_TICKET",
   "GROUP_LINK_TICKET", "GROUP_REPAIR_TICKET_LINK", "TEAM_CREATE", "TEAM_SAVE", "TEAM_GRANT_SAVE",
   "MAILBOX_CREATE", "MAILBOX_SAVE", "MAILBOX_VERIFY_START", "MAILBOX_VERIFY_RECHECK", "MAILBOX_ACTIVATE", "MAILBOX_PAUSE", "MAILBOX_SIGNATURE_SAVE",
@@ -84,6 +86,10 @@ export class PortalWorkspaceController {
       await this.database.withTenant(request.principal.tenantId,
         client => requirePrivilegedAuthentication(client, request.principal, "changing workspace settings"));
       await refuseGroupSetupDeletion(this.database, request.principal.tenantId, body.operation, body.input);
+    }
+    if (body.operation === "REPORT_SUMMARY" && !REPORT_ROLES.has(request.principal.role)) throw new ForbiddenException("Reports are unavailable");
+    if (body.operation === "RATING_SHOW" && !can(request.principal.role, "settings:read")) {
+      throw new ForbiddenException("Customer rating is unavailable");
     }
     const identity = body.operation.startsWith("IDENTITY_");
     if (identity) {

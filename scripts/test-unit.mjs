@@ -220,6 +220,7 @@ export const unitFiles = [
   "tests/client-routing.test.ts",
   "tests/client-routing-control-api.test.mjs",
   "tests/native-membership.test.mjs",
+  "tests/portal-reports.test.mjs",
   "tests/portal-workspace.test.mjs",
   "tests/conversations-contract.test.ts",
   "tests/portal-hours.test.mjs",

@@ -985,6 +985,15 @@ export class InboundRepository{
     });
   }
 
+  /** The ticket article behind the last message of a chat, only when a person's message was delivered last. */
+  async lastDeliveredTicketArticle(event:InboundEvent,externalChatId:string){return this.tenant(event.tenantId,async client=>{
+    const row=(await client.query<{ticket_id:string;article_id:string|null;delivered:boolean}>(`SELECT zammad_ticket_id AS ticket_id,zammad_article_id AS article_id,
+        (state IN ('SENT','DELIVERED','READ') AND direct_origin='HUMAN' AND delivery_origin='TICKET' AND content_redacted_at IS NULL) AS delivered
+      FROM delivery_outbox WHERE tenant_id=$1 AND connection_id=$2 AND external_chat_id=$3
+      ORDER BY created_at DESC,id DESC LIMIT 1`,[event.tenantId,event.connectionId,externalChatId])).rows[0];
+    return row?.delivered&&row.ticket_id&&row.article_id?{ticketId:row.ticket_id,articleId:row.article_id}:null;
+  })}
+
   async processDirectMessage(
     event:InboundEvent,
     context:DirectBotContext,

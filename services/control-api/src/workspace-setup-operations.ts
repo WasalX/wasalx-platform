@@ -9,9 +9,10 @@ export const SETUP_WRITES = [
   "SAVED_REPLY_CREATE", "SAVED_REPLY_SAVE", "SAVED_REPLY_DELETE",
   "HOURS_CREATE", "HOURS_SAVE", "HOURS_DELETE",
   "TARGET_CREATE", "TARGET_SAVE", "TARGET_DELETE",
+  "RATING_SAVE",
 ] as const;
 
-const lists = new Set<string>(SETUP_LISTS);
+const managed = new Set<string>([...SETUP_LISTS, "RATING_SHOW"]);
 const writes = new Set<string>(SETUP_WRITES);
 
 export function changesWorkspaceSetup({ operation, input }: { operation: string; input: Record<string, unknown> }) {
@@ -20,7 +21,7 @@ export function changesWorkspaceSetup({ operation, input }: { operation: string;
 
 /** The native account may hold a wider permission than the portal role, so both must agree. */
 export function limitSetupManagement(operation: string, result: unknown, role: TenantRole) {
-  return lists.has(operation) && result && typeof result === "object"
+  return managed.has(operation) && result && typeof result === "object"
     ? { ...result, can_manage: (result as { can_manage?: unknown }).can_manage === true && can(role, "settings:write") }
     : result;
 }
