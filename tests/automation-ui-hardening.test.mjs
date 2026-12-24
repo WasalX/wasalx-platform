@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
 import { sourceText } from "./helpers/css-source.mjs";
 
 const read = async (path) => sourceText(path, await readFile(new URL(`../${path}`, import.meta.url), "utf8"));
 
 test("workflow editing protects recovery drafts and manages operator focus", async () => {
   const [bot, canvas] = await Promise.all([
-    read("app/BotAutomation.tsx"),
+    readBotsSource(),
     read("app/WorkflowCanvas.tsx"),
   ]);
 
@@ -32,7 +33,7 @@ test("workflow editing protects recovery drafts and manages operator focus", asy
 });
 
 test("automation validation and assignment blockers stay actionable and field-associated", async () => {
-  const bot = await read("app/BotAutomation.tsx");
+  const bot = await readBotsSource();
 
   assert.match(bot, /aria-errormessage=\{variablesError \? "bot-simulator-variables-error" : undefined\}/u);
   assert.match(bot, /id="bot-simulator-variables-error"[\s\S]*role="alert"/u);
@@ -127,7 +128,7 @@ test("new automation hardening copy is complete in English and Arabic", async ()
 });
 
 test("plugin retries preserve the logical operation key", async () => {
-  const bot = await read("app/BotAutomation.tsx");
+  const bot = await readBotsSource();
 
   assert.match(bot, /saveIntent = useRef<\{ fingerprint: string; credentialKey: string; actionKey: string \} \| null>/u);
   assert.match(bot, /"idempotency-key": intent\.credentialKey/u);
@@ -138,7 +139,7 @@ test("plugin retries preserve the logical operation key", async () => {
 
 test("workflow editor isolates tenant text and formats hint numbers for the locale (#821)", async () => {
   const [bot, canvas, styles, { arabicMessages, englishMessages }] = await Promise.all([
-    read("app/BotAutomation.tsx"),
+    readBotsSource(),
     read("app/WorkflowCanvas.tsx"),
     read("app/globals.css"),
     import("../lib/i18n/messages/index.ts"),

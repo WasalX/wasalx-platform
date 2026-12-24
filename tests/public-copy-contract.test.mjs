@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { botsFiles } from "./helpers/bots-source.mjs";
 import { tenantPortalFiles } from "./helpers/tenant-portal-source.mjs";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
@@ -12,7 +13,7 @@ test("focused marketing skip link keeps contrasting foreground above the anchor 
 
 const tenantFacingFiles = [
   ...tenantPortalFiles,
-  "app/BotAutomation.tsx",
+  ...botsFiles,
   "app/CaseLifecycle.tsx",
   "app/ClientRouting.tsx",
   "app/layout.tsx",

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
 
 const root = new URL("../", import.meta.url);
-const source = await readFile(new URL("app/BotAutomation.tsx", root), "utf8");
+const source = await readBotsSource();
 const english = await readFile(new URL("lib/i18n/messages/en/automation.ts", root), "utf8");
 const arabic = await readFile(new URL("lib/i18n/messages/ar/automation.ts", root), "utf8");
 const qualificationStartProxy = await readFile(new URL("app/api/bot-flows/actions/[actionKey]/qualifications/route.ts", root), "utf8");

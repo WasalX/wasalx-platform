@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 
 import { arabicAutomationMessages } from "../lib/i18n/messages/ar/automation.ts";
@@ -60,7 +61,7 @@ test("Arabic operator copy interpolates identifiers without losing the localized
 
 test("localized operator surfaces declare direction, use native formatters, and keep case CSS logical", async () => {
   const [bot, routing, cases, styles] = await Promise.all([
-    readFile(new URL("../app/BotAutomation.tsx", import.meta.url), "utf8"),
+    readBotsSource(),
     readFile(new URL("../app/ClientRouting.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/CaseLifecycle.tsx", import.meta.url), "utf8"),
     readFile(
@@ -93,7 +94,7 @@ test("localized operator surfaces declare direction, use native formatters, and 
 
 test("operator failures and unknown states never expose raw internal copy", async () => {
   const [bot, routing, cases, shell, styles, operatorUi] = await Promise.all([
-    readFile(new URL("../app/BotAutomation.tsx", import.meta.url), "utf8"),
+    readBotsSource(),
     readFile(new URL("../app/ClientRouting.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/CaseLifecycle.tsx", import.meta.url), "utf8"),
     readTenantPortalSource(),
@@ -137,13 +138,13 @@ test("operator failures and unknown states never expose raw internal copy", asyn
 
 test("workflow counts use singular English and retain disabled and legacy states", async () => {
   const [source, ts, format] = await Promise.all([
-    readFile(new URL("../app/BotAutomation.tsx", import.meta.url), "utf8"),
+    readBotsSource(),
     import("typescript"), import("../lib/i18n/format.ts"),
   ]);
   const parsed = ts.default.createSourceFile("BotAutomation.tsx", source, ts.default.ScriptTarget.Latest, true, ts.default.ScriptKind.TSX);
   const declaration = parsed.statements.find(node => ts.default.isFunctionDeclaration(node) && node.name?.text === "keepOpenPolicySummary");
   assert.ok(declaration);
-  const compiled = ts.default.transpileModule(declaration.getText(parsed), { compilerOptions: { target: ts.default.ScriptTarget.ES2022 } }).outputText;
+  const compiled = ts.default.transpileModule(declaration.getText(parsed).replace(/^export /u, ""), { compilerOptions: { target: ts.default.ScriptTarget.ES2022 } }).outputText;
   const summary = new Function("formatNumber", `${compiled};return keepOpenPolicySummary;`)(format.formatNumber);
   for (const [locale, dictionary] of [["en", englishAutomationMessages], ["ar", arabicAutomationMessages]]) {
     const t = createTranslator(dictionary);
@@ -165,7 +166,7 @@ test("workflow counts use singular English and retain disabled and legacy states
 
 test("workflow step labels disambiguate duplicate types and use each version's own order", async () => {
   const [source, ts, format] = await Promise.all([
-    readFile(new URL("../app/BotAutomation.tsx", import.meta.url), "utf8"),
+    readBotsSource(),
     import("typescript"), import("../lib/i18n/format.ts"),
   ]);
   const parsed = ts.default.createSourceFile("BotAutomation.tsx", source, ts.default.ScriptTarget.Latest, true, ts.default.ScriptKind.TSX);
@@ -173,7 +174,7 @@ test("workflow step labels disambiguate duplicate types and use each version's o
   const declarations = names.map(name => {
     const declaration = parsed.statements.find(node => ts.default.isFunctionDeclaration(node) && node.name?.text === name);
     assert.ok(declaration, name);
-    return declaration.getText(parsed);
+    return declaration.getText(parsed).replace(/^export /u, "");
   });
   const compiled = ts.default.transpileModule(declarations.join("\n"), { compilerOptions: { target: ts.default.ScriptTarget.ES2022 } }).outputText;
   const helpers = new Function("formatNumber", `${compiled};return {workflowStepLabel,nodeDescription,comparisonSettingValue,isolate};`)(format.formatNumber);

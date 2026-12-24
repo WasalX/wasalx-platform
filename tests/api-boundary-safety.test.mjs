@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -34,7 +35,7 @@ test("array list pages preserve tied rows, signal the last page, and reject inva
 
 test("logical UI retries retain one idempotency key through every bridge", async () => {
   const [botUi, routingUi, botRoute, bridge, botController, botService, retryRoute, deliveries] = await Promise.all([
-    read("app/BotAutomation.tsx"), read("app/ClientRouting.tsx"),
+    readBotsSource(), read("app/ClientRouting.tsx"),
     read("app/api/bot-flows/assignments/[id]/state/route.ts"), read("lib/control-plane-data.ts"),
     read("services/control-api/src/bot-flows.controller.ts"), read("services/control-api/src/bot-flows.service.ts"),
     read("app/api/deliveries/[id]/retry/route.ts"), read("services/control-api/src/deliveries.controller.ts"),
