@@ -7,6 +7,7 @@ import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
+import { refuseGroupSetupDeletion, withGroupSetupUsage } from "./portal-hours-usage.js";
 import { can } from "./rbac.js";
 import type { AuthenticatedRequest, Principal } from "./types.js";
 import { ZammadServiceSecretService } from "./zammad-service-secret.service.js";
@@ -21,10 +22,12 @@ const IDENTITY_PURPOSE = "wasalx.service-identity.v1";
 const IDENTITY_PATH = "/api/v1/wasalx/service/identity";
 const READS = new Set(["PRIVACY_TARGET", "CHECK", "LIST", "SHOW", "ARTICLES", "ATTACHMENT", "GROUP_MEDIA", "RECEIPT", "CREATE_OPTIONS", "CREATE_RECEIPT", "ARTICLE_CONTENT", "SOURCE_CONTEXT", "PREVIEW", "GROUP_CHECK", "GROUP_LIST", "GROUP_SHOW",
   "GROUP_MESSAGES", "GROUP_CONTEXT", "GROUP_PARTICIPANTS", "GROUP_TICKETS", "GROUP_TEAMS", "GROUP_RECEIPT", "GROUP_TICKET_RECEIPT",
-  "IDENTITY_STATUS", "IDENTITY_RECEIPT", "TEAM_LIST", "TEAM_SHOW", "TEAM_RECEIPT", "MAILBOX_LIST", "MAILBOX_SHOW", "MAILBOX_VERIFY_STATUS", "MAILBOX_SIGNATURE_SHOW", "MAILBOX_RECEIPT"]);
+  "IDENTITY_STATUS", "IDENTITY_RECEIPT", "TEAM_LIST", "TEAM_SHOW", "TEAM_RECEIPT", "MAILBOX_LIST", "MAILBOX_SHOW", "MAILBOX_VERIFY_STATUS", "MAILBOX_SIGNATURE_SHOW", "MAILBOX_RECEIPT",
+  "HOURS_LIST", "TARGET_LIST", "AVAILABILITY_SHOW"]);
 const WRITES = new Set(["IDENTITY_INITIALIZE", "IDENTITY_PREPARE", "IDENTITY_GRANT", "IDENTITY_BIND", "IDENTITY_COMPLETE", "REPLY", "UPDATE", "CREATE_TICKET", "REMOVE_UPLOAD", "GROUP_REMOVE_UPLOAD", "GROUP_READ", "GROUP_SEND", "GROUP_REACTION", "GROUP_CREATE_TICKET",
   "GROUP_LINK_TICKET", "GROUP_REPAIR_TICKET_LINK", "TEAM_CREATE", "TEAM_SAVE", "TEAM_GRANT_SAVE",
-  "MAILBOX_CREATE", "MAILBOX_SAVE", "MAILBOX_VERIFY_START", "MAILBOX_VERIFY_RECHECK", "MAILBOX_ACTIVATE", "MAILBOX_PAUSE", "MAILBOX_SIGNATURE_SAVE"]);
+  "MAILBOX_CREATE", "MAILBOX_SAVE", "MAILBOX_VERIFY_START", "MAILBOX_VERIFY_RECHECK", "MAILBOX_ACTIVATE", "MAILBOX_PAUSE", "MAILBOX_SIGNATURE_SAVE",
+  "HOURS_CREATE", "HOURS_SAVE", "HOURS_DELETE", "TARGET_CREATE", "TARGET_SAVE", "TARGET_DELETE", "AVAILABILITY_SAVE"]);
 function writesWorkspace(body: WorkspaceRequest) {
   return body.operation === "IDENTITY_RECEIPT" && body.input.action === "CANCEL_IF_UNADMITTED" || WRITES.has(body.operation) || ["RECEIPT", "CREATE_RECEIPT", "GROUP_RECEIPT", "GROUP_TICKET_RECEIPT"].includes(body.operation) && body.input.action !== "LOOKUP"
     || ["TEAM_RECEIPT", "MAILBOX_RECEIPT"].includes(body.operation) && body.input.cancel_if_missing === true;
@@ -73,6 +76,12 @@ export class PortalWorkspaceController {
       if (!can(request.principal.role, writesWorkspace(body) ? "settings:write" : "settings:read")) throw new ForbiddenException("Customer email administration is unavailable");
       if (writesWorkspace(body)) await this.database.withTenant(request.principal.tenantId,
         client => requirePrivilegedAuthentication(client, request.principal, "changing customer email"));
+    }
+    if (/^(?:HOURS|TARGET)_/u.test(body.operation)) {
+      if (!can(request.principal.role, writesWorkspace(body) ? "settings:write" : "settings:read")) throw new ForbiddenException("Working hours administration is unavailable");
+      if (writesWorkspace(body)) await this.database.withTenant(request.principal.tenantId,
+        client => requirePrivilegedAuthentication(client, request.principal, "changing working hours"));
+      await refuseGroupSetupDeletion(this.database, request.principal.tenantId, body.operation, body.input);
     }
     const identity = body.operation.startsWith("IDENTITY_");
     if (identity) {
@@ -125,7 +134,7 @@ export class PortalWorkspaceController {
         failure?.code === "GROUP_OPERATION_REJECTED" && failure.group_id === body.input.group_id &&
         failure.operation_id === body.input.request_token && failure.state === "NOT_APPLIED" && failure.effect === "NONE" && failure.terminal === true;
       const reauthentication = response.status === 403 && failure?.code === "REAUTHENTICATION_REQUIRED" &&
-        writesWorkspace(body) && (body.operation.startsWith("TEAM_") || body.operation.startsWith("MAILBOX_") || identity);
+        writesWorkspace(body) && (body.operation.startsWith("TEAM_") || body.operation.startsWith("MAILBOX_") || /^(?:HOURS|TARGET)_/u.test(body.operation) || identity);
       if (reauthentication || groupDenied || rejected) {
         const current = identity ? await this.identityActor(request.principal) : await this.actor(request.principal);
         if (current.instance_id !== actor.instance_id || current.native_user_id !== actor.native_user_id || String(current.revision) !== String(actor.revision))
@@ -193,7 +202,7 @@ export class PortalWorkspaceController {
         } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
       })()), { type: inline ? nativeType : "application/octet-stream", disposition: inline ? "inline" : "attachment", length });
     }
-    return result;
+    return withGroupSetupUsage(this.database, request.principal, body.operation, result);
   }
 
   @Post("upload")

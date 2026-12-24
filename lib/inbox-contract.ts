@@ -29,7 +29,7 @@ export type InboxDetail = InboxTicket & {
   recipient_delivery?: InboxRecipientDelivery | null;
   can_update: boolean;
   can_reply: boolean;
-  owners: Array<{ id: string; name: string }>;
+  owners: Array<{ id: string; name: string; available?: boolean }>;
   states: Array<{ id: string; name: string; closed: boolean }>;
 };
 export type InboxArticle = {
@@ -77,7 +77,7 @@ export type InboxUploadConstraints = {
 };
 export type InboxCreateOptions = {
   groups: { id: string; name: string }[];
-  owners: { id: string; name: string }[];
+  owners: { id: string; name: string; available?: boolean }[];
   states: { id: string; name: string; closed: boolean }[];
   customers: { id: string; name: string; email: string | null }[];
   can_create: boolean;
