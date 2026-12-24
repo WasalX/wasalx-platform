@@ -69,6 +69,62 @@ test("mailbox writes deny each non-owner role before native delegation", async (
   assert.deepEqual(queries, []);
 });
 
+const setupWrites = ["TAG_CREATE", "TAG_SAVE", "TAG_DELETE", "FIELD_CREATE", "FIELD_SAVE", "FIELD_DELETE",
+  "SAVED_REPLY_CREATE", "SAVED_REPLY_SAVE", "SAVED_REPLY_DELETE"].map(operation => ({ operation, input: { operation_id: tenantId } }))
+  .concat({ operation: "SETUP_RECEIPT", input: { operation_id: tenantId, kind: "TAG_CREATE", cancel_if_missing: true } });
+
+test("workspace setup writes deny each non-owner role and stale authentication before native delegation", async t => {
+  const { instance, queries } = controller(t);
+  const native = t.mock.method(globalThis, "fetch", async () => assert.fail("denied setup write reached Zammad"));
+  for (const action of setupWrites) {
+    for (const role of ["tenant_admin", "supervisor", "agent", "auditor"])
+      await assert.rejects(() => instance.execute({ principal: { ...principal, role } }, action), error => error.getStatus() === 403 &&
+        error.message === (role === "auditor" ? "Workspace access is unavailable" : "Workspace settings are unavailable"), `${action.operation} ${role}`);
+    for (const stale of [{ authenticatedAt: Math.floor(Date.now() / 1000) - 3_600 }, { authenticationMethods: ["pwd"] }])
+      await assert.rejects(() => instance.execute({ principal: { ...principal, role: "tenant_owner", ...stale } }, action), action.operation);
+  }
+  assert.equal(native.mock.callCount(), 0);
+  assert.deepEqual(queries, []);
+});
+
+test("workspace setup writes preserve native reauthentication and unknown outcomes for a current owner", async t => {
+  const owner = { ...principal, role: "tenant_owner" };
+  for (const action of setupWrites) {
+    const { instance } = controller(t);
+    const mock = t.mock.method(globalThis, "fetch", async () => Response.json({ code: "REAUTHENTICATION_REQUIRED" }, { status: 403 }));
+    await assert.rejects(() => instance.execute({ principal: owner }, action), error => error.getResponse().code === "REAUTHENTICATION_REQUIRED");
+    mock.mock.restore();
+    const lost = controller(t, [actor, undefined]);
+    const applied = t.mock.method(globalThis, "fetch", async () => Response.json({ state: "APPLIED", id: "7" }));
+    await assert.rejects(() => lost.instance.execute({ principal: owner }, action),
+      error => error.getStatus() === 503 && error.getResponse().code === "WORKSPACE_OUTCOME_UNKNOWN");
+    mock.mock.restore(); applied.mock.restore();
+  }
+});
+
+test("setup lists are readable by staff and offer management only with both native and portal permission", async t => {
+  for (const operation of ["TAG_LIST", "FIELD_LIST", "SAVED_REPLY_LIST"])
+    for (const [role, native, expected] of [["tenant_owner", true, true], ["tenant_owner", false, false],
+      ["tenant_admin", true, false], ["agent", false, false]]) {
+      const { instance } = controller(t);
+      const mock = t.mock.method(globalThis, "fetch", async () => Response.json({ items: [], can_manage: native }));
+      assert.deepEqual(await instance.execute({ principal: { ...principal, role } }, { operation, input: {} }), { items: [], can_manage: expected });
+      mock.mock.restore();
+    }
+});
+
+test("conversation tags and fields need conversation write access, not workspace administration", async t => {
+  for (const operation of ["CONVERSATION_TAGS_SAVE", "CONVERSATION_FIELDS_SAVE"]) {
+    const action = { operation, input: { operation_id: tenantId, ticket_id: "42" } };
+    const { instance } = controller(t);
+    const mock = t.mock.method(globalThis, "fetch", async () => Response.json({ state: "APPLIED" }));
+    await assert.rejects(() => instance.execute({ principal: { ...principal, role: "auditor" } }, action), error => error.getStatus() === 403);
+    assert.equal(mock.mock.callCount(), 0);
+    assert.deepEqual(await instance.execute({ principal }, action), { state: "APPLIED" });
+    mock.mock.restore();
+  }
+});
+
 test("workspace request rejects actor injection, unknown operations and oversized input", () => {
   assert.deepEqual(validateWorkspaceRequest(body), body);
   for (const value of [null, [], { ...body, actor: "admin" }, { operation: "DELETE", input: {} },
