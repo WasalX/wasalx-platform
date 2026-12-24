@@ -1,0 +1,131 @@
+import type { ReactNode, Ref } from "react";
+import type { IconName } from "../MarketingIcon";
+import type { WorkspaceExecutor } from "../settings/workspace-executor";
+import type { Conversation, MessageDeliveryState } from "../../lib/conversations-contract";
+import type { InboxDetail } from "../../lib/inbox-contract";
+
+/** Props shared by the private, email and group conversation screens. */
+export type MenuAction = {
+  id: string;
+  icon?: IconName;
+  label: string;
+  danger?: boolean;
+  disabled?: boolean;
+  onSelect: () => void;
+};
+
+export type MessageBubbleProps = {
+  /** Customer messages stand at the start; team, bot and notes at the end. */
+  side: "customer" | "team" | "bot" | "note";
+  author?: string;
+  /** Shown only when the author changes. */
+  showAuthor?: boolean;
+  /** Email subject line and recipients, folded away by default. */
+  overline?: ReactNode;
+  children: ReactNode;
+  time: string;
+  delivery?: MessageDeliveryState | null;
+  quote?: { author: string; text: string; onOpen?: () => void };
+  /** Photos, files and voice notes. */
+  attachments?: ReactNode;
+  /** Under the bubble: case chips, "Not sent" with its retry, reactions. */
+  footer?: ReactNode;
+  menu?: readonly MenuAction[];
+  highlighted?: boolean;
+  id?: string;
+};
+
+export type ThreadMarkerProps = {
+  kind: "day" | "new" | "event";
+  children: ReactNode;
+};
+
+export type ConversationHeaderProps = {
+  name: string;
+  group?: boolean;
+  /** Waiting time, bot or closed state, then the case number. */
+  status?: ReactNode;
+  headingRef?: Ref<HTMLHeadingElement>;
+  onBack: () => void;
+  actions?: ReactNode;
+  menu?: readonly MenuAction[];
+  onDetails?: () => void;
+  detailsOpen?: boolean;
+};
+
+export type ComposerProps = {
+  id: string;
+  mode: "reply" | "note";
+  /** Leave out where notes do not exist. */
+  onModeChange?: (mode: "reply" | "note") => void;
+  replyDisabled?: boolean;
+  value: string;
+  onChange: (value: string) => void;
+  onSubmit: () => void;
+  placeholder: string;
+  label: string;
+  maxLength?: number;
+  canSend: boolean;
+  /** Shown as text, never only by a disabled button. */
+  blockedReason?: string;
+  busy: boolean;
+  disabled: boolean;
+  /** For example "Send and close". */
+  sendMenu?: readonly MenuAction[];
+  /** Quick reply chips, quote, staged files, warnings. */
+  above?: ReactNode;
+  /** Icon buttons: attach, saved replies, emoji, voice. */
+  tools?: ReactNode;
+  /** Replaces the text field, for example while recording. */
+  replacement?: ReactNode;
+  inputRef?: Ref<HTMLTextAreaElement>;
+};
+
+export type SavedReplyPickerProps = {
+  execute: WorkspaceExecutor;
+  teamId?: string;
+  values: { customer: string; agent: string; case: string };
+  disabled?: boolean;
+  /** Receives the text with its placeholders filled. */
+  onPick: (text: string) => void;
+};
+
+export type TemplateReplyProps = {
+  execute: WorkspaceExecutor;
+  recoveryScope: string;
+  ticketId: string;
+  canWrite: boolean;
+  onSent: () => void;
+};
+
+export type ConversationDetailsProps = {
+  execute: WorkspaceExecutor;
+  detail: InboxDetail;
+  canWrite: boolean;
+  busy: boolean;
+  onOwnerChange: (ownerId: string) => void;
+  onTeamChange: (teamId: string) => void;
+  onStateChange: (stateId: string) => void;
+  /** Reload the conversation after tags or fields were saved. */
+  onChanged: () => void;
+  onClose: () => void;
+};
+
+export type NewConversationProps = {
+  execute: WorkspaceExecutor;
+  recoveryScope: string;
+  onOpened: (ticketNumber: string) => void;
+  onClose: () => void;
+  /** Opens the existing form for a case by email or phone. */
+  onNewCase?: () => void;
+};
+
+export type ConversationListProps = {
+  execute: WorkspaceExecutor;
+  scope: string;
+  active: boolean;
+  canWrite: boolean;
+  selected: { ticket: string | null; group: string | null };
+  onOpen: (conversation: Conversation) => void;
+  onNew?: () => void;
+};
