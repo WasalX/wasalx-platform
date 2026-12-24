@@ -14,27 +14,28 @@ import {
 import type { ChatGPTUser } from "./chatgpt-auth";
 import { LocaleSwitcher } from "./LocaleSwitcher";
 import { MetaCostDisclosure } from "./MetaCostDisclosure";
-import type { TriggerRule } from "../lib/domain";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
+import { HomeOverview } from "./Home";
+import { NotificationCenter } from "./NotificationCenter";
+import { issueDeliveries, type DashboardData, type NavigationTarget } from "./dashboard-data";
 import { formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { pluralCategory } from "../lib/i18n/translate.ts";
 import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnReturn, trackAccessCheck } from "../lib/shell-validation";
 import { readBoundedJson } from "../lib/bounded-json.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
-import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, unmatchedReviewItems, type ReviewSummary } from "../lib/operator-ui.ts";
+import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, type ReviewSummary } from "../lib/operator-ui.ts";
 import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { listPagePath } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/bot-conversations";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
-import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { rememberBoundaryTheme, useBoundaryPreferences } from "./boundary-preferences.ts";
 import { BoundaryThemeScope } from "./boundary-router.ts";
 import { canAccessTenantView, hasOpenModalDialog } from "./quick-jump-access.ts";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
-import { type RecordRow, type ConnectionDetailRow, connectionNotReadyReasonKey, isDuplicateIdentityRejection, RelativeTime, duration, apiError, statusPresentation, Empty, WorkspaceLoading, SectionLoading, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
+import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, apiError, WorkspaceLoading, SectionLoading, safeNavigationTarget } from "./tenant-ui";
 import { readUrlQueryParam } from "./url-view-state";
 
 const InboxWorkspace = lazy(async () => ({ default: (await import("./InboxWorkspace")).InboxWorkspace }));
@@ -64,32 +65,10 @@ const TeamAccess = lazy(async () => ({ default: (await import("./TeamAccess")).T
 const SupportAccess = lazy(async () => ({ default: (await import("./TeamAccess")).SupportAccess }));
 const QuickJumpDialog = lazy(async () => ({ default: (await import("./QuickJumpDialog")).QuickJumpDialog }));
 
-type NavigationTarget = {
-  connection?: string;
-  delivery?: string;
-  ticket?: string;
-  group?: string;
-  message?: string;
-  workspace?: "review" | "groups";
-  review?: string;
-  tab?: string;
-};
 type ToastNotice = {
   message: string;
   retry?: () => void;
   tone: "error" | "success";
-};
-type DashboardData = {
-  tenant: RecordRow;
-  connections: RecordRow[];
-  groups: RecordRow[];
-  rules: TriggerRule[];
-  deliveries: RecordRow[];
-  audit: RecordRow[];
-  reviews?: RecordRow[];
-  reviewSummary?: ReviewSummary | null;
-  reviewQueueAvailable?: boolean;
-  health?: RecordRow;
 };
 type WorkspaceOption = {
   id: string;
@@ -117,10 +96,6 @@ function closeWorkspacePicker(event: ReactKeyboardEvent<HTMLElement>) {
   details.open = false;
   details.querySelector("summary")?.focus();
 }
-
-const connectionNeedsAttention = (row: RecordRow) =>
-  ["CONNECTING", "ACTION_REQUIRED", "FAILED", "DEGRADED"].includes(connectionDisplayState(row))
-  || (connectionDisplayState(row) === "WORKING" && !connectionIsReady(row));
 
 const NAV = [
   ["overview", "tenant.navigation.overview", "group"],
@@ -182,16 +157,6 @@ const SIDEBAR_PIN_KEY = "wasalx.sidebar.pinned";
 const LOCALE_FOCUS_KEY = "wasalx.locale.restore-focus";
 
 
-function issueDeliveries(data: DashboardData) {
-  return data.deliveries.filter((delivery) =>
-    String(delivery.state).includes("FAILED") || String(delivery.state) === "OUTCOME_UNKNOWN"
-  );
-}
-
-function unmatchedReviews(data: DashboardData) {
-  return unmatchedReviewItems(issueDeliveries(data), data.reviews ?? []);
-}
-
 const NAVIGATION_TARGET_KEYS = ["connection", "delivery", "ticket", "group", "message", "workspace", "review"] as const;
 
 function navigationUrl(currentHref: string, nextView: string, target: NavigationTarget = {}) {
@@ -248,122 +213,6 @@ function SessionExpired({
         </a>
       </section>
     </main>
-  );
-}
-
-function NotificationCenter({
-  data,
-  navigate,
-  canReadReview,
-}: {
-  data: DashboardData;
-  navigate: (view: string, target?: NavigationTarget) => void;
-  canReadReview: boolean;
-}) {
-  const { t, locale } = useI18n();
-  const [open, setOpen] = useState(false);
-  const container = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const close = useCallback((restoreFocus = false) => {
-    setOpen(false);
-    if (restoreFocus) window.requestAnimationFrame(() => trigger.current?.focus());
-  }, []);
-  const items = [
-    ...data.connections
-      .filter((connection) =>
-        ["ACTION_REQUIRED", "FAILED", "DEGRADED"].includes(String(connection.state)) &&
-        !isDuplicateIdentityRejection(connection.action_reason)
-      )
-      .map((connection) => ({
-        id: `connection-${String(connection.id)}`,
-        title: t("tenant.notifications.connectionAttention", { name: String(connection.name) }),
-        body: t("tenant.notifications.connectionAttentionBody"),
-        view: "connections",
-        target: { connection: String(connection.id) },
-        tone: "warning",
-      })),
-    ...issueDeliveries(data)
-      .map((delivery) => ({
-        id: `delivery-${String(delivery.id)}`,
-        title: t("tenant.notifications.deliveryReview", { reference: typeof delivery.ticket_number === "string" ? delivery.ticket_number : t("tenant.deliveries.table.noCase") }),
-        body: t("tenant.notifications.deliveryReviewBody"),
-        view: "deliveries",
-        target: canReadReview && String(delivery.state) === "OUTCOME_UNKNOWN" && safeNavigationTarget(typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null, "review")
-          ? { workspace: "review" as const, review: String(delivery.outcome_review_id) }
-          : { delivery: String(delivery.id) },
-        tone: "danger",
-      })),
-    ...(canReadReview
-      ? [
-          ...unmatchedReviews(data).map((review) => ({
-            id: `review-${String(review.id)}`,
-            title: reviewReason(review, t),
-            body: t("tenant.notifications.reviewQueueBody"),
-            view: "deliveries",
-            target: { workspace: "review" as const, review: String(review.id) },
-            tone: "warning",
-          })),
-        ]
-      : []),
-    ...(canReadReview && data.reviewQueueAvailable === false
-      ? [{
-          id: "review-queue-unavailable",
-          title: t("tenant.notifications.reviewQueueUnavailable"),
-          body: t("tenant.notifications.reviewQueueUnavailableBody"),
-          view: "deliveries",
-          target: { workspace: "review" as const },
-          tone: "danger",
-        }]
-      : []),
-    ...(String((data.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase() &&
-    String((data.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase() !== "WORKING"
-      ? [{
-          id: "case-health",
-          title: t("tenant.health.caseAttention"),
-          body: t("tenant.notifications.caseAttentionBody"),
-          view: "overview",
-          target: {},
-          tone: "danger",
-        }]
-      : []),
-  ];
-  useEffect(() => {
-    if (!open) return;
-    const dismiss = (event: PointerEvent) => {
-      if (!container.current?.contains(event.target as Node)) close();
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        close(true);
-      }
-    };
-    document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [close, open]);
-  return (
-    <div className="notification-center" ref={container}>
-      <button
-        ref={trigger}
-        className="icon-button notification"
-        aria-label={t(items.length === 1 ? "tenant.notifications.countOne" : "tenant.notifications.count", { count: formatNumber(items.length, locale) })}
-        aria-expanded={open}
-        aria-controls="operational-notifications"
-        onClick={() => setOpen((value) => !value)}
-      >
-        <MarketingIcon name="bell" />{items.length ? <i /> : null}
-      </button>
-      {open ? (
-        <section id="operational-notifications" className="notification-panel" aria-labelledby="operational-notifications-title">
-          <header><span><h2 id="operational-notifications-title">{t("tenant.notifications.title")}</h2><small>{items.length ? t(items.length === 1 ? "tenant.notifications.needReview.one" : "tenant.notifications.needReview", { count: formatNumber(items.length, locale) }) : t("tenant.notifications.none")}</small></span><button className="text-button" onClick={() => close(true)}>{t("common.actions.close")}</button></header>
-          {items.length ? <div className="notification-list">{items.map((item) => <button key={item.id} onClick={() => { close(true); navigate(item.view, item.target); }}><span className={`notification-mark ${item.tone}`} /><span><b><bdi>{item.title}</bdi></b><small>{item.body}</small></span><span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span></button>)}</div> : <Empty title={t("tenant.notifications.allClear")} body={t("tenant.notifications.allClearBody")} />}
-        </section>
-      ) : null}
-    </div>
   );
 }
 
@@ -1371,7 +1220,7 @@ function TenantWasalXApp({
             ) : null}
             {view === "overview" && (
               <WorkspaceView view={view}>
-                <Overview
+                <HomeOverview
                   data={dashboardData}
                   navigate={navigate}
                   onConnect={canConfigure ? () => setConnectionModal(true) : undefined}
@@ -1635,399 +1484,5 @@ function TenantWasalXApp({
       </div>
       </div>
     </>
-  );
-}
-
-function Overview({
-  data,
-  navigate,
-  onConnect,
-  canConfigure,
-  canReadCases,
-  canReadReview,
-  canManageTeam,
-}: {
-  data: DashboardData;
-  navigate: (view: string, target?: NavigationTarget) => void;
-  onConnect?: () => void;
-  canConfigure: boolean;
-  canReadCases: boolean;
-  canReadReview: boolean;
-  canManageTeam: boolean;
-}) {
-  const { t, locale } = useI18n();
-  const working = data.connections.filter((connection) => connectionIsReady(connection)).length;
-  const noConnections = data.connections.length === 0;
-  const noneWorking = data.connections.length > 0 && working === 0;
-  const activeGroups = data.groups.filter((g) => Boolean(g.enabled)).length;
-  const health=data.health??{};const deliveryHealth=(health.deliveries as RecordRow|undefined)??{};const inboxHealth=(health.inbox as RecordRow|undefined)??{};const zammadHealth=(health.zammad as RecordRow|undefined)??{};
-  const attentionDeliveries = issueDeliveries(data);
-  const deliveryIssues = Math.max(attentionDeliveries.length, Number(deliveryHealth.terminal ?? 0) + Number(deliveryHealth.outcome_unknown ?? 0));
-  const successful=data.deliveries.filter((d)=>["SENT","DELIVERED","READ"].includes(String(d.state))).length;
-  const inProgressDeliveries = Number(
-    deliveryHealth.pending ??
-      data.deliveries.filter((d) =>
-        ["QUEUED", "HELD", "SENDING", "PENDING", "FAILED_RETRYABLE"].includes(String(d.state)),
-      ).length,
-  );
-  const success=data.deliveries.length?Math.round(successful/data.deliveries.length*1000)/10:null;
-  const openUnmatchedReviews = canReadReview ? unmatchedReviews(data) : [];
-  const reviewIssues = canReadReview
-    ? (data.reviewSummary ? data.reviewSummary.attention : openUnmatchedReviews.length)
-    : 0;
-  const attentionConnections = data.connections.filter((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
-  const connectionIssues = attentionConnections.length;
-  const zammadState=String(zammadHealth.state??"").toUpperCase();
-  const zammadIssue=Boolean(zammadState)&&zammadState!=="WORKING";
-  const attention=deliveryIssues+reviewIssues+connectionIssues+(zammadIssue?1:0);
-  const attentionItems: Array<{
-    id: string;
-    title: ReactNode;
-    detail: string;
-    tone: "warning" | "danger";
-    actionLabel: string;
-    onOpen: () => void;
-  }> = [
-    ...attentionConnections.map((connection) => {
-      const state = connectionDisplayState(connection);
-      const notReadyWorking = state === "WORKING" && !connectionIsReady(connection);
-      const [statusKey, presentedTone] = statusPresentation(state);
-      return {
-        id: `connection-${String(connection.id)}`,
-        title: <bdi>{String(connection.name)}</bdi>,
-        detail: t(notReadyWorking ? connectionNotReadyReasonKey(connection) : statusKey),
-        tone: notReadyWorking ? ("warning" as const) : presentedTone === "danger" ? ("danger" as const) : ("warning" as const),
-        actionLabel: t("tenant.overview.attention.viewConnection"),
-        onOpen: () => navigate("connections", { connection: String(connection.id) }),
-      };
-    }),
-    ...attentionDeliveries.map((delivery) => {
-      const review = canReadReview
-        ? safeNavigationTarget(
-            typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null,
-            "review",
-          )
-        : null;
-      const [statusKey] = statusPresentation(delivery.state);
-      const reference =
-        typeof delivery.ticket_number === "string" && delivery.ticket_number
-          ? delivery.ticket_number
-          : t("tenant.deliveries.table.noCase");
-      return {
-        id: `delivery-${String(delivery.id)}`,
-        title: t("tenant.notifications.deliveryReview", { reference }),
-        detail: t(statusKey),
-        tone: String(delivery.state) === "OUTCOME_UNKNOWN" ? ("warning" as const) : ("danger" as const),
-        actionLabel: t("tenant.overview.attention.viewDelivery"),
-        onOpen: () =>
-          navigate(
-            "deliveries",
-            canReadReview && review ? { workspace: "review", review } : { delivery: String(delivery.id) },
-          ),
-      };
-    }),
-    ...(canReadReview && openUnmatchedReviews.length > 0
-      ? openUnmatchedReviews.map((review) => ({
-          id: `review-${String(review.id)}`,
-          title: reviewReason(review, t),
-          detail: t("tenant.status.actionRequired"),
-          tone: "warning" as const,
-          actionLabel: t("tenant.overview.attention.openReviews"),
-          onOpen: () => navigate("deliveries", { workspace: "review", review: String(review.id) }),
-        }))
-      : canReadReview && reviewIssues > 0
-        ? [
-            {
-              id: "review-queue-summary",
-              title: t("tenant.notifications.operatorReview"),
-              detail: t("tenant.status.supervisorAction"),
-              tone: "warning" as const,
-              actionLabel: t("tenant.overview.attention.openReviews"),
-              onOpen: () => navigate("deliveries", { workspace: "review" }),
-            },
-          ]
-        : []),
-    ...(zammadIssue
-      ? [
-          {
-            id: "case-workspace-health",
-            title: t("tenant.health.caseAttention"),
-            detail: t("tenant.notifications.caseAttentionBody"),
-            tone: "danger" as const,
-            actionLabel: canManageTeam
-              ? t("tenant.actions.openTeamAccess")
-              : t("tenant.actions.viewDetails"),
-            onOpen: () => {
-              if (canManageTeam) navigate("team");
-              else document.getElementById("system-health")?.scrollIntoView({ block: "center" });
-            },
-          },
-        ]
-      : []),
-  ];
-  const visibleAttentionItems = attentionItems.slice(0, 5);
-  const hiddenAttentionCount = attentionItems.length - visibleAttentionItems.length;
-  const openAttention = () => {
-    const delivery = data.deliveries.find((row) => String(row.state).includes("FAILED") || String(row.state) === "OUTCOME_UNKNOWN");
-    const connection = data.connections.find((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
-    if (delivery) {
-      const review = canReadReview
-        ? safeNavigationTarget(typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null, "review")
-        : null;
-      navigate("deliveries", canReadReview && review ? { workspace: "review", review } : { delivery: String(delivery.id) });
-    }
-    else if (canReadReview && reviewIssues) navigate("deliveries", { workspace: "review" });
-    else if (connection) navigate("connections", { connection: String(connection.id) });
-    else document.getElementById("system-health")?.scrollIntoView({ block: "center" });
-  };
-  return (
-    <>
-      <div className="metrics">
-        <button type="button" onClick={() => navigate("connections")} className="metric">
-          <span>
-            {t("tenant.overview.workingConnections")}
-          </span>
-          <strong>
-            {formatNumber(working, locale)}
-            <small> / {formatNumber(data.connections.length, locale)}</small>
-          </strong>
-          <footer>
-            <b className={noConnections ? "" : connectionIssues || noneWorking ? "warning-text" : "positive"}>
-              {noConnections
-                ? t("tenant.overview.noNumbersConnected")
-                : connectionIssues
-                  ? t(
-                      connectionIssues === 1
-                        ? "tenant.overview.requireAction.one"
-                        : "tenant.overview.requireAction",
-                      { count: formatNumber(connectionIssues, locale) },
-                    )
-                  : noneWorking?t("tenant.health.noWorkingConnections"):t("tenant.overview.healthy")}
-            </b>
-            <span>
-              {t(noConnections && canConfigure ? "tenant.overview.openConnections" : "tenant.actions.viewAll")}{" "}
-              <span className="reading-arrow" aria-hidden="true">
-                <MarketingIcon name="arrow" />
-              </span>
-            </span>
-          </footer>
-        </button>
-        <button type="button" onClick={() => navigate("groups")} className="metric">
-          <span>
-            {t("tenant.overview.activeGroups")}
-          </span>
-          <strong>{formatNumber(activeGroups, locale)}</strong>
-          <footer>
-            <b>{t("tenant.overview.bindingsConfigured", { count: formatNumber(data.groups.filter(group=>group.zammad_group&&group.zammad_group!=="Not configured").length, locale) })}</b>
-            <span>{t("tenant.actions.manage")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span></span>
-          </footer>
-        </button>
-        <button type="button" onClick={() => navigate("deliveries")} className="metric">
-          <span>
-            {t("tenant.overview.deliverySuccess")}
-          </span>
-          <strong>{success===null?"—":formatNumber(success / 100, locale, { style:"percent", maximumFractionDigits:1 })}</strong>
-          <footer>
-            <b className="positive">{t("tenant.overview.successfulCount", { count: formatNumber(successful, locale) })}</b>
-            <span>{t("tenant.overview.retainedCount", { count: formatNumber(data.deliveries.length, locale) })}</span>
-          </footer>
-        </button>
-        <button
-          type="button"
-          onClick={openAttention}
-          className={`metric ${attention ? "attention" : ""}`}
-        >
-          <span>
-            {t("tenant.overview.needsAttention")}
-          </span>
-          <strong>{formatNumber(attention, locale)}</strong>
-          <footer>
-            <b className={attention?"warning-text":"positive"}>{t(attention?"tenant.status.actionRequired":"tenant.overview.healthy")}</b>
-            <span>{t("tenant.actions.resolve")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span></span>
-          </footer>
-        </button>
-      </div>
-      {noConnections && canConfigure && onConnect ? (
-        <section
-          className="panel recent connections-panel overview-setup-panel"
-          aria-labelledby="overview-connect-setup-title"
-        >
-          <div className="panel-heading">
-            <div>
-              <h2 id="overview-connect-setup-title">
-                {t("tenant.overview.noNumbersConnected")}
-              </h2>
-              <p>{t("tenant.connections.messagingHelp")}</p>
-            </div>
-            <button
-              className="button primary icon-action connect-number-action"
-              type="button"
-              aria-label={t("tenant.connections.connect")}
-              title={t("tenant.connections.connect")}
-              onClick={onConnect}
-            >
-              <MarketingIcon name="plus" />
-              <span className="connect-number-action-label">
-                {t("tenant.connections.connect")}
-              </span>
-            </button>
-          </div>
-        </section>
-      ) : null}
-      {visibleAttentionItems.length > 0 ? (
-        <section className="panel recent" aria-labelledby="overview-attention-title">
-          <div className="panel-heading">
-            <div>
-              <h2 id="overview-attention-title">{t("tenant.overview.attention.title")}</h2>
-              <p>{t("tenant.overview.attention.description")}</p>
-            </div>
-            {hiddenAttentionCount > 0 ? (
-              <span className="tag">
-                {t(
-                  hiddenAttentionCount === 1
-                    ? "tenant.overview.attention.more.one"
-                    : "tenant.overview.attention.more",
-                  { count: formatNumber(hiddenAttentionCount, locale) },
-                )}
-              </span>
-            ) : null}
-          </div>
-          <div className="health-list">
-            {visibleAttentionItems.map((item) => (
-              <div className="health-row" key={item.id}>
-                <span className="health-icon warn" aria-hidden="true">!</span>
-                <span>
-                  <b>{item.title}</b>
-                  <small className={item.tone === "danger" ? "danger-text" : "warning-text"}>
-                    {item.detail}
-                  </small>
-                </span>
-                <button type="button" className="text-button" onClick={item.onOpen}>
-                  {item.actionLabel}{" "}
-                  <span className="reading-arrow" aria-hidden="true">
-                    <MarketingIcon name="arrow" />
-                  </span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-      <div className="overview-grid">
-        <section className="panel activity-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>{t("tenant.overview.deliveryWindow")}</h2>
-              <p>{t("tenant.overview.deliveryWindowDescription")}</p>
-            </div>
-          </div>
-          <div className="health-list">
-            <Health name={t("tenant.status.successful")} value={formatNumber(Number(deliveryHealth.successful??successful),locale)} detail={t("tenant.status.sentDeliveredRead")}/>
-            <Health name={t("tenant.status.needsReview")} value={formatNumber(deliveryIssues+reviewIssues,locale)} detail={t("tenant.status.supervisorAction")} warn={deliveryIssues+reviewIssues>0}/>
-            <Health name={t("tenant.overview.inProgressDeliveries")} value={formatNumber(inProgressDeliveries, locale)} detail={t("tenant.status.pendingSendingRetrying")}/>
-            <Health name={t("tenant.overview.totalRetained")} value={formatNumber(Number(deliveryHealth.total??data.deliveries.length),locale)} detail={t("tenant.overview.currentWindow")}/>
-          </div>
-        </section>
-        <section className="panel" id="system-health">
-          <div className="panel-heading">
-            <div>
-              <h2>{t("tenant.health.title")}</h2>
-              <p>{t("tenant.health.description")}</p>
-            </div>
-          </div>
-          <div className="health-list">
-            <Health name={t("tenant.health.incomingActivity")} value={duration(inboxHealth.queue_age_seconds, locale)} detail={t("tenant.health.oldestAcceptedMessage")} warn={Number(inboxHealth.queue_age_seconds??0)>60}/>
-            <Health name={t("tenant.health.caseWorkspace")} value={zammadIssue?t("tenant.status.needsAttention"):t("tenant.status.working")} detail={zammadHealth.last_healthy_at?<><span>{t("tenant.health.lastHealthy")} </span><RelativeTime value={zammadHealth.last_healthy_at} pastOnly/></>:t("tenant.health.noRecentUpdate")} warn={zammadIssue}/>
-            <Health name={t("tenant.health.pendingDeliveries")} value={duration(deliveryHealth.queue_age_seconds, locale)} detail={t("tenant.overview.oldestPendingDelivery")} warn={Number(deliveryHealth.queue_age_seconds??0)>60}/>
-            {noConnections ? (
-              <div className="health-row">
-                <span className="rule-index" aria-hidden="true">—</span>
-                <span>
-                  <b>{t("tenant.health.whatsAppConnections")}</b>
-                  <small>
-                    <span className="status status-neutral">
-                      <i aria-hidden="true" />
-                      {t("tenant.overview.noNumbersConnected")}
-                    </span>
-                  </small>
-                </span>
-                <button type="button" className="text-button" onClick={() => navigate("connections")}>
-                  {t(canConfigure ? "tenant.overview.openConnections" : "tenant.actions.viewAll")}{" "}
-                  <span className="reading-arrow" aria-hidden="true">
-                    <MarketingIcon name="arrow" />
-                  </span>
-                </button>
-              </div>
-            ) : (
-              <Health
-                name={t("tenant.health.whatsAppConnections")}
-                value={`${formatNumber(working, locale)} / ${formatNumber(data.connections.length, locale)}`}
-                detail={
-                  connectionIssues
-                    ? t(
-                        connectionIssues === 1
-                          ? "tenant.health.requireRecovery.one"
-                          : "tenant.health.requireRecovery",
-                        { count: formatNumber(connectionIssues, locale) },
-                      )
-                    : noneWorking
-                      ? t("tenant.health.noWorkingConnections")
-                      : t("tenant.health.noConnectionIncidents")
-                }
-                warn={connectionIssues>0||noneWorking}
-              />
-            )}
-          </div>
-        </section>
-      </div>
-      <section className="panel recent">
-        <div className="panel-heading">
-          <div>
-            <h2>{t("tenant.overview.recentDeliveries")}</h2>
-            <p>{t("tenant.overview.recentDeliveriesDescription")}</p>
-          </div>
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => navigate("deliveries")}
-          >
-            {t("tenant.overview.viewAllDeliveries")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span>
-          </button>
-        </div>
-        {data.deliveries.length ? (
-          <DeliveryTable rows={data.deliveries.slice(0, 4)} compact openCase={canReadCases ? (ticket) => navigate("inbox", { ticket }) : undefined} />
-        ) : (
-          <Empty
-            title={t("tenant.deliveries.empty.title")}
-            body={t("tenant.deliveries.empty.body")}
-          />
-        )}
-      </section>
-    </>
-  );
-}
-
-function Health({
-  name,
-  value,
-  detail,
-  warn = false,
-}: {
-  name: string;
-  value: string;
-  detail: React.ReactNode;
-  warn?: boolean;
-}) {
-  return (
-    <div className="health-row">
-      <span className={`health-icon ${warn ? "warn" : ""}`} aria-hidden="true">
-        {warn ? "!" : "✓"}
-      </span>
-      <span>
-        <b>{name}</b>
-        <small>{detail}</small>
-      </span>
-      <strong>{value}</strong>
-    </div>
   );
 }

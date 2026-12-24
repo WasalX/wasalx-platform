@@ -8,6 +8,21 @@ import { arabicInvitationMessages } from "./invitation.ts";
 import { arabicMarketingMessages } from "./marketing.ts";
 import { arabicPlatformMessages } from "./platform.ts";
 import { arabicTenantMessages } from "./tenant.ts";
+import { arabicShellMessages } from "./shell.ts";
+import { arabicInboxListMessages } from "./inbox-list.ts";
+import { arabicConversationMessages } from "./conversation.ts";
+import { arabicGroupChatMessages } from "./group-chat.ts";
+import { arabicDetailsMessages } from "./details.ts";
+import { arabicHomeMessages } from "./home.ts";
+import { arabicChannelsMessages } from "./channels.ts";
+import { arabicGroupSetupMessages } from "./group-setup.ts";
+import { arabicOfficialNumberMessages } from "./official-number.ts";
+import { arabicBotsMessages } from "./bots.ts";
+import { arabicLibraryMessages } from "./library.ts";
+import { arabicPeopleMessages } from "./people.ts";
+import { arabicWorkspaceSetupMessages } from "./workspace-setup.ts";
+import { arabicSecurityMessages } from "./security.ts";
+import { arabicEntryMessages } from "./entry.ts";
 
 export const arabicMessages = {
   ...arabicCommonMessages,
@@ -18,4 +33,19 @@ export const arabicMessages = {
   ...arabicMarketingMessages,
   ...arabicPlatformMessages,
   ...arabicTenantMessages,
+  ...arabicShellMessages,
+  ...arabicInboxListMessages,
+  ...arabicConversationMessages,
+  ...arabicGroupChatMessages,
+  ...arabicDetailsMessages,
+  ...arabicHomeMessages,
+  ...arabicChannelsMessages,
+  ...arabicGroupSetupMessages,
+  ...arabicOfficialNumberMessages,
+  ...arabicBotsMessages,
+  ...arabicLibraryMessages,
+  ...arabicPeopleMessages,
+  ...arabicWorkspaceSetupMessages,
+  ...arabicSecurityMessages,
+  ...arabicEntryMessages,
 } as const satisfies DictionaryFor<typeof englishMessages>;

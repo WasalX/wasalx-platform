@@ -62,7 +62,7 @@ main { grid-column:2; min-width:0; }
 .icon-button { width:32px; height:32px; display:grid; place-items:center; background:transparent; border:1px solid var(--border); color:var(--muted); border-radius:var(--wx-radius-control); }
 .icon-button:hover { background:var(--surface-2); color:var(--text); border-color:var(--border-strong); }
 .notification { position:relative; }.notification i { position:absolute; width:5px;height:5px;background:var(--danger);border-radius:50%;inset-inline-end:var(--wx-space-2);top:6px; }
-.button { min-height:34px; border:1px solid var(--border-strong); background:var(--surface-2); color:var(--text); border-radius:var(--wx-radius-control); padding:0 var(--wx-space-3); font-weight:550; font-size:var(--wx-font-size-1); box-shadow:0 1px 1px var(--wx-color-control-shadow); }
+.button { min-height:var(--wx-control-height); border:1px solid var(--border-strong); background:var(--surface); color:var(--text); border-radius:var(--wx-radius-control); padding:0 var(--wx-space-3); font-weight:500; font-size:var(--wx-font-size-3); box-shadow:0 1px 1px var(--wx-color-control-shadow); }
 .button:hover { background:var(--surface-3); border-color:color-mix(in srgb,var(--border-strong),var(--text) 15%); }
 
 /* A link styled as a button lays out as a box, so its minimum sizes apply in a block flow as they do on a button; zero specificity leaves any layout rule in charge (DESIGN.md touch targets). */

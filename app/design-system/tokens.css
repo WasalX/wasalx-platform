@@ -22,8 +22,8 @@
   --wx-line-height-default: 1.43;
   --wx-line-height-relaxed: 1.6;
   --wx-weight-regular: 400;
-  --wx-weight-medium: 550;
-  --wx-weight-semibold: 650;
+  --wx-weight-medium: 500;
+  --wx-weight-semibold: 600;
 
   /* Spacing: the only spacing values allowed in new component code. */
   --wx-space-1: 0.25rem;
@@ -36,15 +36,18 @@
   --wx-space-16: 4rem;
 
   /* Shape and layout */
-  --wx-radius-control: 0.375rem;
-  --wx-radius-panel: 0.5rem;
-  --wx-radius-dialog: 0.75rem;
+  --wx-radius-tag: 0.375rem;
+  --wx-radius-control: 0.5rem;
+  --wx-radius-panel: 0.75rem;
+  --wx-radius-dialog: 0.875rem;
   --wx-control-height: 2.25rem;
+  --wx-control-height-touch: 2.75rem;
   --wx-icon-size: 1.5rem;
   --wx-icon-size-inline: 1rem;
-  --wx-sidebar-width: 15rem;
+  --wx-sidebar-width: 5.25rem;
   --wx-topbar-height: 3.5rem;
-  --wx-content-max: 90rem;
+  --wx-content-max: 80rem;
+  --wx-phone-nav-height: 4.75rem;
 
   /* Motion */
   --wx-duration-fast: 120ms;
@@ -74,17 +77,17 @@
 html:has(.theme-dark),
 .theme-dark {
   --wx-color-page: #09090b;
-  --wx-color-sidebar: #0d0d0f;
+  --wx-color-sidebar: #09090b;
   --wx-color-surface: #111113;
   --wx-color-surface-raised: #161619;
-  --wx-color-surface-selected: #1d1d21;
+  --wx-color-surface-selected: #24223a;
   --wx-color-border: #29292e;
   --wx-color-border-strong: #3a3a42;
   --wx-color-text: #f3f3f5;
   --wx-color-text-muted: #92929d;
   --wx-color-text-subtle: #85858f;
   --wx-color-accent: #8c7cf4;
-  --wx-color-accent-strong: #6d5ce7;
+  --wx-color-accent-strong: #c3baff;
   --wx-color-accent-solid: #6d5ce7;
   --wx-color-accent-solid-hover: #6557d8;
   --wx-color-success: #45c58a;
@@ -95,8 +98,8 @@ html:has(.theme-dark),
   --wx-color-qr-surface: #ffffff;
   --wx-color-provider-waha: #22a06b;
   --wx-color-provider-meta: #1769e0;
-  --wx-color-brand-start: #a595ff;
-  --wx-color-brand-end: #6650db;
+  --wx-color-brand-start: #6d5ce7;
+  --wx-color-brand-end: #6d5ce7;
   --wx-color-accent-wash: rgb(124 105 239 / 12%);
   --wx-color-overlay: rgb(0 0 0 / 72%);
   --wx-color-shadow: rgb(0 0 0 / 45%);
@@ -105,43 +108,99 @@ html:has(.theme-dark),
   --wx-color-inset-subtle: rgb(255 255 255 / 2.5%);
   --wx-color-avatar-border: rgb(128 110 240 / 30%);
   --wx-shadow-dialog: 0 1.5rem 5rem var(--wx-color-shadow);
+
+  /* Conversation wall, field borders and the tag palette: soft background, text on it, solid mark. */
+  --wx-color-wall: #0d0d10;
+  --wx-color-border-field: #6f6f7b;
+  --wx-hue-violet-soft: #2a2646;
+  --wx-hue-violet-text: #c3baff;
+  --wx-hue-violet-solid: #8c7cf4;
+  --wx-hue-teal-soft: #16322a;
+  --wx-hue-teal-text: #8fdcbc;
+  --wx-hue-teal-solid: #3fa883;
+  --wx-hue-amber-soft: #3a2c12;
+  --wx-hue-amber-text: #f2c879;
+  --wx-hue-amber-solid: #c9923a;
+  --wx-hue-coral-soft: #42211c;
+  --wx-hue-coral-text: #f6aa9c;
+  --wx-hue-coral-solid: #dd6b59;
+  --wx-hue-sky-soft: #1a2f44;
+  --wx-hue-sky-text: #a5cbf1;
+  --wx-hue-sky-solid: #5a97d3;
+  --wx-hue-pink-soft: #3a2233;
+  --wx-hue-pink-text: #e9b1d4;
+  --wx-hue-pink-solid: #b86f9b;
+  --wx-hue-lime-soft: #2b311a;
+  --wx-hue-lime-text: #c8d68c;
+  --wx-hue-lime-solid: #8fa33f;
+  --wx-hue-gray-soft: #2a2a30;
+  --wx-hue-gray-text: #c6c6cf;
+  --wx-hue-gray-solid: #8f8f9a;
   color-scheme: dark;
 }
 
 html:has(.theme-light),
 .theme-light {
-  --wx-color-page: #f7f7f8;
-  --wx-color-sidebar: #ffffff;
+  --wx-color-page: #f4f4f6;
+  --wx-color-sidebar: #f4f4f6;
   --wx-color-surface: #ffffff;
-  --wx-color-surface-raised: #f7f7f8;
-  --wx-color-surface-selected: #efeff1;
-  --wx-color-border: #e4e4e7;
-  --wx-color-border-strong: #cfcfd5;
+  --wx-color-surface-raised: #fafafb;
+  --wx-color-surface-selected: #f1f0fa;
+  --wx-color-border: #e5e5ea;
+  --wx-color-border-strong: #cfcfd7;
   --wx-color-text: #18181b;
-  --wx-color-text-muted: #696970;
-  --wx-color-text-subtle: #6f6f76;
-  --wx-color-accent: #6557d8;
-  --wx-color-accent-strong: #5141c8;
-  --wx-color-accent-solid: #6557d8;
-  --wx-color-accent-solid-hover: #5141c8;
-  --wx-color-success: #14744d;
-  --wx-color-warning: #965608;
-  --wx-color-danger: #b73737;
-  --wx-color-danger-solid: #7b2a2a;
+  --wx-color-text-muted: #5c5c68;
+  --wx-color-text-subtle: #5c5c68;
+  --wx-color-accent: #5b4bd6;
+  --wx-color-accent-strong: #4a3bbd;
+  --wx-color-accent-solid: #5b4bd6;
+  --wx-color-accent-solid-hover: #4a3bbd;
+  --wx-color-success: #17604a;
+  --wx-color-warning: #76490a;
+  --wx-color-danger: #9a3020;
+  --wx-color-danger-solid: #9a3020;
   --wx-color-on-solid: #ffffff;
   --wx-color-qr-surface: #ffffff;
   --wx-color-provider-waha: #16855a;
   --wx-color-provider-meta: #1769e0;
-  --wx-color-brand-start: #7968e8;
-  --wx-color-brand-end: #5141c8;
-  --wx-color-accent-wash: rgb(101 87 216 / 9%);
+  --wx-color-brand-start: #5b4bd6;
+  --wx-color-brand-end: #5b4bd6;
+  --wx-color-accent-wash: rgb(91 75 214 / 9%);
   --wx-color-overlay: rgb(23 23 28 / 52%);
   --wx-color-shadow: rgb(23 23 28 / 12%);
   --wx-color-control-shadow: rgb(23 23 28 / 8%);
   --wx-color-inset: rgb(255 255 255 / 30%);
   --wx-color-inset-subtle: rgb(23 23 28 / 3%);
-  --wx-color-avatar-border: rgb(101 87 216 / 30%);
+  --wx-color-avatar-border: rgb(91 75 214 / 30%);
   --wx-shadow-dialog: 0 1.5rem 5rem var(--wx-color-shadow);
+
+  /* Conversation wall, field borders and the tag palette: soft background, text on it, solid mark. */
+  --wx-color-wall: #fafafb;
+  --wx-color-border-field: #8b8b97;
+  --wx-hue-violet-soft: #ecebf9;
+  --wx-hue-violet-text: #4a3bbd;
+  --wx-hue-violet-solid: #5b4bd6;
+  --wx-hue-teal-soft: #e4f3ec;
+  --wx-hue-teal-text: #17604a;
+  --wx-hue-teal-solid: #2b8c6a;
+  --wx-hue-amber-soft: #faf0d9;
+  --wx-hue-amber-text: #76490a;
+  --wx-hue-amber-solid: #c2841a;
+  --wx-hue-coral-soft: #fae7e3;
+  --wx-hue-coral-text: #9a3020;
+  --wx-hue-coral-solid: #c94f3d;
+  --wx-hue-sky-soft: #e6eff9;
+  --wx-hue-sky-text: #235280;
+  --wx-hue-sky-solid: #3b7bbb;
+  --wx-hue-pink-soft: #f4e9f0;
+  --wx-hue-pink-text: #79345e;
+  --wx-hue-pink-solid: #a35585;
+  --wx-hue-lime-soft: #edf1e0;
+  --wx-hue-lime-text: #4b591e;
+  --wx-hue-lime-solid: #788c33;
+  --wx-hue-gray-soft: #ededf1;
+  --wx-hue-gray-text: #45454f;
+  --wx-hue-gray-solid: #85858f;
   color-scheme: light;
 }
 

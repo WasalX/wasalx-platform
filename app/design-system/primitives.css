@@ -14,11 +14,11 @@
   gap: var(--wx-space-2);
   border: 1px solid var(--wx-color-border-strong);
   border-radius: var(--wx-radius-control);
-  background: var(--wx-color-surface-raised);
+  background: var(--wx-color-surface);
   box-shadow: 0 1px 1px var(--wx-color-control-shadow);
   color: var(--wx-color-text);
   padding: 0 var(--wx-space-3);
-  font: var(--wx-weight-medium) var(--wx-font-size-1) /
+  font: var(--wx-weight-medium) var(--wx-font-size-3) /
     var(--wx-line-height-default) var(--wx-font-sans);
   cursor: pointer;
   transition:
