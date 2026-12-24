@@ -90,7 +90,7 @@ export type InboxUploadConstraints = {
 };
 export type InboxCreateOptions = {
   groups: { id: string; name: string }[];
-  owners: { id: string; name: string }[];
+  owners: { id: string; name: string; available?: boolean }[];
   states: { id: string; name: string; closed: boolean }[];
   customers: { id: string; name: string; email: string | null }[];
   can_create: boolean;

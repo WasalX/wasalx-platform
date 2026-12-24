@@ -7,6 +7,7 @@ import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
+import { refuseGroupSetupDeletion, withGroupSetupUsage } from "./portal-hours-usage.js";
 import { can } from "./rbac.js";
 import type { AuthenticatedRequest, Principal } from "./types.js";
 import { ZammadServiceSecretService } from "./zammad-service-secret.service.js";
@@ -24,11 +25,11 @@ const READS = new Set(["CONVERSATION_LIST",
   "PRIVACY_TARGET", "CHECK", "LIST", "SHOW", "ARTICLES", "ATTACHMENT", "GROUP_MEDIA", "RECEIPT", "CREATE_OPTIONS", "CREATE_RECEIPT", "ARTICLE_CONTENT", "SOURCE_CONTEXT", "PREVIEW", "GROUP_CHECK", "GROUP_LIST", "GROUP_SHOW",
   "GROUP_MESSAGES", "GROUP_CONTEXT", "GROUP_PARTICIPANTS", "GROUP_TICKETS", "GROUP_TEAMS", "GROUP_RECEIPT", "GROUP_TICKET_RECEIPT",
   "IDENTITY_STATUS", "IDENTITY_RECEIPT", "TEAM_LIST", "TEAM_SHOW", "TEAM_RECEIPT", "MAILBOX_LIST", "MAILBOX_SHOW", "MAILBOX_VERIFY_STATUS", "MAILBOX_SIGNATURE_SHOW", "MAILBOX_RECEIPT",
-  ...SETUP_LISTS, "SETUP_RECEIPT", "CONVERSATION_FIELDS_SHOW"]);
+  ...SETUP_LISTS, "SETUP_RECEIPT", "CONVERSATION_FIELDS_SHOW", "AVAILABILITY_SHOW"]);
 const WRITES = new Set(["IDENTITY_INITIALIZE", "IDENTITY_PREPARE", "IDENTITY_GRANT", "IDENTITY_BIND", "IDENTITY_COMPLETE", "REPLY", "UPDATE", "CREATE_TICKET", "REMOVE_UPLOAD", "GROUP_REMOVE_UPLOAD", "GROUP_READ", "GROUP_SEND", "GROUP_REACTION", "GROUP_CREATE_TICKET",
   "GROUP_LINK_TICKET", "GROUP_REPAIR_TICKET_LINK", "TEAM_CREATE", "TEAM_SAVE", "TEAM_GRANT_SAVE",
   "MAILBOX_CREATE", "MAILBOX_SAVE", "MAILBOX_VERIFY_START", "MAILBOX_VERIFY_RECHECK", "MAILBOX_ACTIVATE", "MAILBOX_PAUSE", "MAILBOX_SIGNATURE_SAVE",
-  ...SETUP_WRITES, "CONVERSATION_TAGS_SAVE", "CONVERSATION_FIELDS_SAVE"]);
+  ...SETUP_WRITES, "CONVERSATION_TAGS_SAVE", "CONVERSATION_FIELDS_SAVE", "AVAILABILITY_SAVE"]);
 function writesWorkspace(body: WorkspaceRequest) {
   return body.operation === "IDENTITY_RECEIPT" && body.input.action === "CANCEL_IF_UNADMITTED" || WRITES.has(body.operation) || ["RECEIPT", "CREATE_RECEIPT", "GROUP_RECEIPT", "GROUP_TICKET_RECEIPT"].includes(body.operation) && body.input.action !== "LOOKUP"
     || ["TEAM_RECEIPT", "MAILBOX_RECEIPT"].includes(body.operation) && body.input.cancel_if_missing === true || changesWorkspaceSetup(body);
@@ -82,6 +83,7 @@ export class PortalWorkspaceController {
       if (!can(request.principal.role, "settings:write")) throw new ForbiddenException("Workspace settings are unavailable");
       await this.database.withTenant(request.principal.tenantId,
         client => requirePrivilegedAuthentication(client, request.principal, "changing workspace settings"));
+      await refuseGroupSetupDeletion(this.database, request.principal.tenantId, body.operation, body.input);
     }
     const identity = body.operation.startsWith("IDENTITY_");
     if (identity) {
@@ -202,7 +204,7 @@ export class PortalWorkspaceController {
         } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
       })()), { type: inline ? nativeType : "application/octet-stream", disposition: inline ? "inline" : "attachment", length });
     }
-    return limitSetupManagement(body.operation, result, request.principal.role);
+    return withGroupSetupUsage(this.database, request.principal, body.operation, limitSetupManagement(body.operation, result, request.principal.role));
   }
 
   @Post("upload")

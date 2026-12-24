@@ -222,6 +222,7 @@ export const unitFiles = [
   "tests/native-membership.test.mjs",
   "tests/portal-workspace.test.mjs",
   "tests/conversations-contract.test.ts",
+  "tests/portal-hours.test.mjs",
   "tests/simulation-service-identity.test.mjs",
   "tests/current-portal-stage-bindings.test.mjs",
   "tests/service-access-contract.test.mjs",
