@@ -103,6 +103,20 @@ test("delegation binds exact principal, purpose, method, path and serialized req
   }
 });
 
+test("the conversation list is a staff read that forwards its filters unchanged", async t => {
+  const { instance } = controller(t);
+  const input = { view: "waiting", kind: "group", query: "هدى", limit: 20 };
+  const page = { items: [], next_cursor: null, counts: { waiting: 0, mine: 0, all: 0 } };
+  const native = t.mock.method(globalThis, "fetch", async (_url, options) => {
+    const envelope = JSON.parse(options.body);
+    assert.equal(envelope.operation, "CONVERSATION_LIST");
+    assert.deepEqual(envelope.input, input);
+    return Response.json(page);
+  });
+  assert.deepEqual(await instance.execute({ principal }, { operation: "CONVERSATION_LIST", input }), page);
+  assert.equal(native.mock.callCount(), 1);
+});
+
 test("missing mapping and mapping drift deny content without falling back to service identity", async t => {
   const missing = controller(t, [null, { working: true }]);
   let calls = 0;

@@ -45,7 +45,7 @@ type EmailRoutingBody={tenant_id?:string;instance_id?:string;ticket_id?:string|n
 type EmailRoutingAcknowledgementBody={tenant_id?:string;instance_id?:string;route_id?:string;ticket_id?:string|number;article_id?:string|number;idempotency_key?:string;application_status?:string;observed_group_id?:string|number;observed_owner_id?:string|number|null};
 type EmailRouteRow={id:string;zammad_instance_id:string|null;source_article_id:string|null;request_sha256:string|null;client_routing_version_id:string|null;client_route_status:"MATCHED"|"FALLBACK"|"UNCONFIGURED";client_id:string|null;client_route_matched_by:"EMAIL"|"DOMAIN"|"CLIENT_IDENTIFIER"|"FALLBACK"|null;definition:unknown|null};
 type EmailRouteApplicationRow={route_id:string;idempotency_key:string;request_sha256:string;application_status:"APPLIED"|"MANUAL_OVERRIDE";observed_group_id:string;observed_owner_id:string|null};
-type TicketContextRow={ticket_id:string;connection_id:string;provider:"WAHA"|"META";connection_state:string;binding_state:string;group_name:string;correlation_state:string;bot_state?:string|null;last_customer_message_at?:string|Date|null;last_heartbeat_at:string|Date|null;last_provider_event_at:string|Date|null;delivery_id:string|null;zammad_article_id:string|null;delivery_state:string|null;delivery_updated_at:string|Date|null;manual_retry_allowed:boolean|null};
+type TicketContextRow={ticket_id:string;connection_id:string;connection_name:string;provider:"WAHA"|"META";connection_state:string;binding_state:string;group_name:string;correlation_state:string;bot_state?:string|null;last_customer_message_at?:string|Date|null;last_heartbeat_at:string|Date|null;last_provider_event_at:string|Date|null;delivery_id:string|null;zammad_article_id:string|null;delivery_state:string|null;delivery_updated_at:string|Date|null;manual_retry_allowed:boolean|null};
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const PROVIDER_CONTEXT_STATES=new Set(["WAHA","META"]);
 const CONNECTION_CONTEXT_STATES=new Set(["PROVISIONING","AWAITING_AUTH","CONNECTING","WORKING","DEGRADED","ACTION_REQUIRED","FAILED","PAUSED","REVOKED"]);
@@ -194,7 +194,7 @@ export class ZammadInternalController{
          ORDER BY (correlation.state<>'DETACHED') DESC,correlation.generation DESC
          LIMIT 1
       )
-      SELECT correlation.zammad_ticket_id AS ticket_id,connection.id AS connection_id,
+      SELECT correlation.zammad_ticket_id AS ticket_id,connection.id AS connection_id,connection.name AS connection_name,
              connection.provider,connection.state AS connection_state,binding.state AS binding_state,
              COALESCE(group_record.wasalx_name,group_record.display_name) AS group_name,
              correlation.state AS correlation_state,
@@ -221,7 +221,7 @@ export class ZammadInternalController{
         ) latest_delivery ON true`,[claims.tenantId,ticketId])).rows[0];
       if(group)return group;
       const workspace=(await client.query<TicketContextRow>(`SELECT link.zammad_ticket_id AS ticket_id,
-             connection.id AS connection_id,connection.provider,connection.state AS connection_state,
+             connection.id AS connection_id,connection.name AS connection_name,connection.provider,connection.state AS connection_state,
              'ACTIVE'::text AS binding_state,COALESCE(group_record.wasalx_name,group_record.display_name) AS group_name,
              'OPEN'::text AS correlation_state,connection.last_heartbeat_at,connection.last_provider_event_at,
              latest_delivery.id AS delivery_id,latest_delivery.zammad_article_id,
@@ -250,7 +250,7 @@ export class ZammadInternalController{
        ORDER BY link.created_at DESC,link.id DESC LIMIT 1`,[claims.tenantId,ticketId])).rows[0];
       if(workspace)return workspace;
       return(await client.query<TicketContextRow>(`SELECT conversation.zammad_ticket_id AS ticket_id,
-             connection.id AS connection_id,connection.provider,connection.state AS connection_state,
+             connection.id AS connection_id,connection.name AS connection_name,connection.provider,connection.state AS connection_state,
              'ACTIVE'::text AS binding_state,'Private WhatsApp conversation'::text AS group_name,
              CASE WHEN conversation.state='RESOLVED' THEN 'RESOLVED' ELSE 'OPEN' END AS correlation_state,
              conversation.state AS bot_state,
@@ -296,6 +296,7 @@ export class ZammadInternalController{
     return{
       ticket_id:context.ticket_id,
       connection_id:context.connection_id,
+      connection_name:context.connection_name,
       provider,
       connection_state:contextEnum(context.connection_state,CONNECTION_CONTEXT_STATES,"connection state"),
       binding_state:contextEnum(context.binding_state,BINDING_CONTEXT_STATES,"binding state"),
@@ -313,6 +314,19 @@ export class ZammadInternalController{
       delivery_retry_allowed:retryAllowed(context.delivery_state,context.manual_retry_allowed),
       delivery_retry_requires_confirmation:false,
     };
+  }
+  @Get("tickets/:ticketId/deliveries")async ticketDeliveries(@Headers("authorization")authorization:string|undefined,@Param("ticketId")ticketIdValue:string,
+    @Query("article_ids")articleIdsValue:string|undefined,@Req()request?:ZammadServiceRequest){
+    const claims=await this.claims(authorization,"zammad:context",request);
+    const ticketId=String(positiveIdentifier(ticketIdValue,"Ticket ID"));
+    const articleIds=(articleIdsValue??"").split(",").map(value=>String(positiveIdentifier(value,"Article ID")));
+    if(articleIds.length>20||new Set(articleIds).size!==articleIds.length)throw new BadRequestException("Article IDs are invalid");
+    const rows=await this.database.rows<{article_id:string;states:string[]}>(claims.tenantId,`SELECT zammad_article_id AS article_id,
+      array_agg(DISTINCT state) AS states FROM delivery_outbox
+      WHERE tenant_id=$1 AND zammad_ticket_id=$2 AND zammad_article_id=ANY($3::text[]) AND content_redacted_at IS NULL
+        AND content_type<>'application/vnd.wasalx.whatsapp-reaction'
+      GROUP BY zammad_article_id`,[claims.tenantId,ticketId,articleIds]);
+    return{items:rows.map(row=>({article_id:row.article_id,state:articleDeliveryState(row.states)}))};
   }
 @Post('direct-native-intents/:operationId/absent')
 async absentDirectNativeIntent(@Headers('authorization')authorization:string|undefined,@Param('operationId')operationId:string,
@@ -747,6 +761,12 @@ function contextText(value:string,label:string){
   const normalized=value.normalize("NFC").replace(/[\p{Cc}\p{Cf}]/gu," ").replace(/\s+/g," ").trim();
   if(!normalized)throw new Error(`Stored WasalX ${label} is invalid`);
   return normalized.slice(0,200);
+}
+// One article can have several message parts: the worst or least advanced part is what staff must see.
+function articleDeliveryState(states:string[]){
+  if(states.some(state=>state==="FAILED_TERMINAL"||state==="BLOCKED"))return"FAILED";
+  if(states.some(state=>state==="OUTCOME_UNKNOWN"||!DELIVERY_CONTEXT_STATES.has(state)))return"UNKNOWN";
+  return["SENT","DELIVERED","READ"].find(state=>states.includes(state)&&states.every(other=>["SENT","DELIVERED","READ"].includes(other)))??"QUEUED";
 }
 function retryAllowed(state:string|null,manualRetryAllowed:boolean|null){return state==="FAILED_RETRYABLE"||(state==="FAILED_TERMINAL"&&manualRetryAllowed===true)}
 function validateRetry(body:RetryBody,claims:ZammadClaims){

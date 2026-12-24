@@ -1,3 +1,8 @@
+import type {
+  ConversationDetail,
+  MessageDeliveryState,
+} from "./conversations-contract";
+
 export type InboxTicket = {
   id: string;
   number: string;
@@ -22,16 +27,17 @@ export type InboxRecipientDelivery = {
   state: "CLEAR" | "RECENT_FAILURE" | "UNCONFIRMED";
   reason: "INVALID_ADDRESS" | "BOUNCE_OR_DELIVERY_FAILURE" | null;
 };
-export type InboxDetail = InboxTicket & Partial<import("./conversations-contract").ConversationDetail> & {
-  teams: Array<{ id: string; name: string }>;
-  owner_team_id: string;
-  upload_constraints: InboxUploadConstraints;
-  recipient_delivery?: InboxRecipientDelivery | null;
-  can_update: boolean;
-  can_reply: boolean;
-  owners: Array<{ id: string; name: string }>;
-  states: Array<{ id: string; name: string; closed: boolean }>;
-};
+export type InboxDetail = InboxTicket &
+  Partial<ConversationDetail> & {
+    teams: Array<{ id: string; name: string }>;
+    owner_team_id: string;
+    upload_constraints: InboxUploadConstraints;
+    recipient_delivery?: InboxRecipientDelivery | null;
+    can_update: boolean;
+    can_reply: boolean;
+    owners: Array<{ id: string; name: string; available?: boolean }>;
+    states: Array<{ id: string; name: string; closed: boolean }>;
+  };
 export type InboxArticle = {
   id: string;
   has_source?: boolean;
@@ -44,12 +50,19 @@ export type InboxArticle = {
   sender: string;
   created_at: string;
   delivery?: InboxEmailDelivery | null;
-  attachments: Array<{ id: string; filename: string; size: number }>;
+  delivery_state?: MessageDeliveryState | null;
+  attachments: Array<{
+    id: string;
+    filename: string;
+    size: number;
+    mime_type?: string | null;
+  }>;
 };
 export type InboxPage<T> = { items: T[]; next_cursor: string | null };
 export type InboxOperation =
   | "CHECK"
   | "LIST"
+  | "CONVERSATION_LIST"
   | "SHOW"
   | "ARTICLES"
   | "REPLY"

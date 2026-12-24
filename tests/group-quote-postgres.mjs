@@ -13,6 +13,76 @@ import { ZammadInternalController } from "../services/control-api/dist/zammad-in
 // Called inside the existing PostgreSQL gate; all fixtures are rolled back.
 export async function verifyGroupQuoteProjection(client, tenantId) {
   for (const provider of ['WAHA','META']) await verifyProviderQuote(client,tenantId,provider);
+  await verifyGroupConversations(client,tenantId);
+}
+
+// The staff inbox lists only accessible chats, ordered by last message, with a stable cursor.
+async function verifyGroupConversations(client, tenantId) {
+  const connectionId=randomUUID(),instanceId="11000000-0000-4000-8000-000000000001",updatedBy="10100000-0000-4000-8000-000000000001";
+  const ids=Array.from({length:4},()=>randomUUID()).sort();
+  const [first,second,hidden,disabled]=ids;
+  const external=id=>`1203630000${ids.indexOf(id)}7777@g.us`;
+  await client.query("BEGIN");
+  try {
+    await client.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
+    await client.query("INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference) VALUES($1,$2,'Inbox line','WAHA','GOWS','WORKING',$3)",[connectionId,tenantId,`secret://${tenantId}/connections/${connectionId}`]);
+    await client.query("UPDATE tenant_settings SET group_workspace_enabled=true WHERE tenant_id=$1",[tenantId]);
+    for(const id of ids){
+      await client.query("INSERT INTO whatsapp_groups(id,tenant_id,connection_id,external_group_id,display_name) VALUES($1,$2,$3,$4,$5)",[id,tenantId,connectionId,external(id),`Inbox chat ${ids.indexOf(id)}`]);
+      await client.query("INSERT INTO group_workspace_settings(tenant_id,whatsapp_group_id,capture_enabled,enabled_at,retention_days,visibility,updated_by) VALUES($1,$2,$3,$4,30,$5,$6)",
+        [tenantId,id,id!==disabled,id===disabled?null:"2026-12-01T00:00:00Z",id===hidden?"RESTRICTED":"ALL_AGENTS",updatedBy]);
+    }
+    await client.query("INSERT INTO group_workspace_grants(tenant_id,whatsapp_group_id,subject_type,subject_external_id,created_by) VALUES($1,$2,'TEAM','99',$4),($1,$3,'TEAM','5',$4)",[tenantId,hidden,second,updatedBy]);
+    const message=async(id,at,text,fromMe=false)=>{
+      const messageId=randomUUID();
+      await client.query("INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status) VALUES($1,$2,$3,'WAHA',$4,'message','{}',$4,'PROCESSED')",[messageId,tenantId,connectionId,messageId]);
+      await client.query(`INSERT INTO normalized_messages(id,tenant_id,event_inbox_id,connection_id,external_message_id,external_group_id,external_participant_id,participant_name,message_text,
+        provider_timestamp,provider_metadata,processing_status,history_captured_at,from_me) VALUES($1,$2,$1,$3,$4,$5,'12025550121@c.us','Synthetic sender',$6,$7,'{}','COMPLETE',$7,$8)`,
+        [messageId,tenantId,connectionId,`inbox-${messageId}`,external(id),text,at,fromMe]);
+    };
+    await message(first,"2026-12-02T10:00:00.000001Z","First question");
+    await message(first,"2026-12-02T10:05:00.000002Z","Second question");
+    await message(second,"2026-12-02T10:01:00Z","Earlier question");
+    await message(hidden,"2026-12-02T11:00:00Z","Private to another team");
+    await client.query("INSERT INTO delivery_outbox(id,tenant_id,connection_id,group_workspace_group_id,message_body,content_type,idempotency_key,state,delivery_origin,created_at) VALUES($1,$2,$3,$4,'Staff answer','text/plain',$5,'FAILED_TERMINAL','GROUP_WORKSPACE','2026-12-02T10:05:00.000002Z')",
+      [randomUUID(),tenantId,connectionId,second,`inbox-${randomUUID()}`]);
+    const claims={tenantId,userId:"77",groupIds:["5"],groupAdmin:false,instanceId};
+    const controller=new ZammadGroupWorkspaceController({rows:async(scope,sql,params)=>{
+      assert.equal(scope,tenantId);
+      await client.query("SET LOCAL ROLE wasalx_app");
+      try{return(await client.query(sql,params)).rows}finally{await client.query("RESET ROLE")}
+    }},{verify:async()=>claims},{});
+    const list=filter=>controller.conversations("test",{limit:50,connection_id:connectionId,...filter});
+    const all=await list({});
+    assert.deepEqual(all.items.map(item=>item.id),[second,first],"equal instants fall back to the identifier");
+    assert.deepEqual(all.counts,{waiting:2,mine:0,all:2});
+    assert(!JSON.stringify(all).includes(hidden)&&!JSON.stringify(all).includes("Private to another team")&&!JSON.stringify(all.covered).includes(external(hidden)),"a chat of another team is not disclosed");
+    assert(!JSON.stringify(all.covered).includes(external(disabled)),"a chat without capture keeps its cases in the list");
+    assert.deepEqual(all.items[1],{id:first,connection_id:connectionId,connection_name:"Inbox line",name:"Inbox chat 0",team_id:null,mine:false,
+      preview:"Second question",author:"Synthetic sender",last_sender:"customer",last_at:"2026-12-02T10:05:00.000002Z",
+      waiting_since:"2026-12-02T10:00:00.000001Z",unread_count:2,delivery_failed:false});
+    assert.deepEqual([all.items[0].preview,all.items[0].last_sender,all.items[0].author,all.items[0].team_id,all.items[0].delivery_failed],["Staff answer","agent",null,"5",true]);
+    const page=await list({limit:1});
+    assert.deepEqual(page.items.map(item=>item.id),[second]);
+    assert.deepEqual((await list({limit:1,before:{at:page.items[0].last_at,id:page.items[0].id}})).items.map(item=>item.id),[first]);
+    assert.deepEqual((await list({before:{at:page.items[0].last_at,id:null}})).items.map(item=>item.id),[second,first],"cases at the same instant come first");
+    assert.deepEqual((await list({view:"MINE",owned:[{connection_id:connectionId,external_group_id:external(first)},{connection_id:connectionId,external_group_id:external(hidden)}]})).items.map(item=>item.id),[first],
+      "owning a case marks the chat, but never grants access to it");
+    assert.deepEqual((await list({team_id:"5"})).items.map(item=>item.id),[second]);
+    assert.deepEqual((await list({team_id:"99"})).items,[]);
+    assert.deepEqual((await list({unassigned:true})).items.map(item=>item.id),[first]);
+    assert.deepEqual((await list({query:"CHAT 1"})).items.map(item=>item.id),[second]);
+    assert.deepEqual((await list({query:"%"})).items,[]);
+    const last=(await client.query("SELECT id FROM normalized_messages WHERE tenant_id=$1 AND external_group_id=$2 ORDER BY provider_timestamp DESC LIMIT 1",[tenantId,external(first)])).rows[0].id;
+    await client.query("INSERT INTO group_workspace_read_cursors(tenant_id,zammad_instance_id,zammad_user_id,whatsapp_group_id,last_message_id,read_at) VALUES($1,$2,'77',$3,$4,now())",[tenantId,instanceId,first,last]);
+    const read=await list({view:"WAITING"});
+    assert.deepEqual(read.items.map(item=>item.id),[second]);
+    assert.deepEqual(read.counts,{waiting:1,mine:0,all:2});
+    const names=await list({limit:0});
+    assert.deepEqual([names.items,names.counts],[[],{waiting:0,mine:0,all:0}]);
+    assert.deepEqual(names.covered.map(item=>item.external_group_id).filter(value=>ids.map(external).includes(value)).sort(),[external(first),external(second)].sort());
+    assert.equal(names.connections.find(item=>item.id===connectionId)?.name,"Inbox line");
+  } finally { await client.query("ROLLBACK"); }
 }
 
 async function verifyProviderQuote(client, tenantId, provider) {
