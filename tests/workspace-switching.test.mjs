@@ -81,11 +81,12 @@ test("workspace discovery returns only authenticated membership metadata", async
 });
 
 test("workspace BFF is no-store, subject-bound, minimal, and switches through session rotation", async () => {
-  const [route, app, login, callback] = await Promise.all([
+  const [route, app, login, callback, switcher] = await Promise.all([
     readFile(new URL("../app/api/workspaces/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/WasalXApp.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/auth/login/route.ts", import.meta.url), "utf8"),
     readFile(new URL("../app/auth/callback/route.ts", import.meta.url), "utf8"),
+    readFile(new URL("../app/WorkspaceSwitcher.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(route, /discovery\.subject !== session\.subject/);
   assert.match(route, /private, no-store/);
@@ -95,10 +96,11 @@ test("workspace BFF is no-store, subject-bound, minimal, and switches through se
   assert.match(login, /tenantId:current\?\.tenantId\?\?url\.searchParams\.get\("tenant_id"\)/);
   assert.match(callback, /deleteStoredPortalSession\(previousSessionId\)/);
   assert.match(app, /installShellFetch\(window, \{\s*tenantId: String\(initialData\.tenant\.id\),\s*role,/u);
-  assert.match(app, /workspaceLoadState==="failed"/u);
-  assert.match(app, /<details className="workspace-select"/u);
-  assert.match(app, /aria-current=\{workspace\.current\?"true":undefined\}/u);
-  assert.match(app, /aria-label=\{workspace\.name\}/u);
-  assert.doesNotMatch(app, /<select[\s\S]*id="workspace-select"/u);
+  assert.match(app, /loadState=\{workspaceLoadState\}/u);
+  assert.match(switcher, /loadState==="failed"/u);
+  assert.match(switcher, /<details className="workspace-select"/u);
+  assert.match(switcher, /aria-current=\{workspace\.current\?"true":undefined\}/u);
+  assert.match(switcher, /aria-label=\{workspace\.name\}/u);
+  assert.doesNotMatch(app + switcher, /<select[\s\S]*id="workspace-select"/u);
   assert.doesNotMatch(app, /setWorkspaces\(\[\]\)/u);
 });

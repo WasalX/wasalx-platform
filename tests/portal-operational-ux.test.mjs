@@ -322,7 +322,7 @@ test("tenant shell fails closed on expiry and keeps every place reachable at eac
   assert.match(source, /window\s*\.addEventListener\(\s*"pagehide"\s*,\s*maskShell\s*,?\s*\)/u);
   assert.match(source, /window\s*\.addEventListener\(\s*"pageshow"\s*,\s*restore\s*,?\s*\)/u);
   assert.match(source, /workspaceLoadFence\.current\.invalidate\(\)/u);
-  assert.match(source, /\bif\s*\(\s*!\s*\(?\s*await\s+verifyWorkspaces\(\s*signal\s*,?\s*\)\s*\)?\s*\)\s*return;[\s\S]{0,100}\bif\s*\(\s*await\s+loadDashboard\(\s*signal\s*,?\s*\)\s*\)/u);
+  assert.match(source, /\bif\s*\(\s*!\s*\(?\s*await\s+\(accessCheck\.current\?\?verifyWorkspaces\(\s*signal\s*,?\s*\)\s*\)\s*\)\s*return;[\s\S]{0,100}\bif\s*\(\s*await\s+loadDashboard\(\s*signal\s*,?\s*\)\s*\)/u);
   assert.match(source, /data-shell-validation=\{shellValidationState\}/u);
   assert.match(source, /inert=\{\s*shellValidationState\s*!==\s*"ready"\s*\|\|\s*undefined\s*\}/u);
   assert.match(styles, /\[data-shell-validation="checking"\]>\.app-shell/u);

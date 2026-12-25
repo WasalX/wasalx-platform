@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -68,7 +69,7 @@ function withCaseLinks(
 }
 
 /** Mount with a key per conversation: the scroll position belongs to one conversation. */
-export function Thread({
+export const Thread = memo(function Thread({
   articles,
   canLoadOlder,
   detail,
@@ -399,7 +400,7 @@ export function Thread({
       ) : null}
     </div>
   );
-}
+});
 
 /** The mail server's answer. The tick says "sent"; the text keeps what is not known. */
 function EmailDelivery({ article }: { article: InboxArticle }) {

@@ -2,10 +2,8 @@ import { useMemo, useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { getMessages } from "../../lib/i18n/messages";
 import { I18nProvider } from "../I18nProvider";
-import {
-  NewConversation,
-  UnconfirmedConversationNotice,
-} from "../conversation/NewConversation";
+import { NewConversation } from "../conversation/NewConversation";
+import { UnconfirmedConversationNotice } from "../conversation/UnconfirmedConversationNotice";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import { Button } from "./primitives";
 import "../globals.css";

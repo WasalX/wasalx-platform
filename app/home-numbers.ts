@@ -79,10 +79,12 @@ export function useHomeNumbers(
             today: today.totals,
             week: week.totals,
           }));
-        } catch {
+        } catch (problem) {
+          if (signal?.aborted) return;
+          // A server without reports answers the same way every time, so ask it less often too.
+          if (refused(problem)) reportedAt.current = Date.now();
           // Without a report Home leaves these numbers out.
-          if (!signal?.aborted)
-            setNumbers((current) => ({ ...current, today: null, week: null }));
+          setNumbers((current) => ({ ...current, today: null, week: null }));
         }
       };
       const waiting = async () => {

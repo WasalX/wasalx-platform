@@ -1289,7 +1289,7 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
   assert.match(cardRows[0].body, /(?:^|;)align-items:start(?:;|$)/u, "stacked-table cards align their cells to the top of each row");
   // Each listed table: its component, the class on its <table> and the stylesheet that places its cells on the card.
   for (const [file, name, sheet] of [
-    ["app/tenant-ui.tsx", "delivery-table", "app/globals.css"],
+    ["app/DeliveryTable.tsx", "delivery-table", "app/globals.css"],
     ["app/Groups.tsx", "group-table", "app/globals.css"],
     ["app/TeamAccess.tsx", "team-members-table", "app/TeamAccess.css"],
     ["app/customers/CustomerList.tsx", "routing-table", "app/globals.css"],

@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
@@ -1277,6 +1278,62 @@ export function Inbox({
     window.requestAnimationFrame(() => field.current?.focus());
   };
 
+  // The history keeps the same handlers, so writing a reply does not draw every message again.
+  const history = {
+    download,
+    nextConversation,
+    older,
+    openSource,
+    readAttachment,
+    reopen: () => setClosed(false),
+    retry,
+    selectTicket,
+  };
+  const latestHistory = useRef(history);
+  useLayoutEffect(() => {
+    latestHistory.current = history;
+  });
+  const [onHistory] = useState(() => ({
+    download: (article: InboxArticle, file: Attachment) =>
+      void latestHistory.current.download(article, file),
+    next: () => void latestHistory.current.nextConversation(),
+    older: () => void latestHistory.current.older(),
+    openCase: (number: string) => latestHistory.current.selectTicket(number),
+    openSource: (article: InboxArticle) =>
+      void latestHistory.current.openSource(article),
+    readAttachment: (
+      article: InboxArticle,
+      file: Attachment,
+      signal?: AbortSignal,
+    ) => latestHistory.current.readAttachment(article, file, signal),
+    reopen: () => latestHistory.current.reopen(),
+    retry: (article: InboxArticle) => latestHistory.current.retry(article),
+  }));
+  const closed = detail?.closed === true;
+  const canReopen = canUpdate && Boolean(openState);
+  const closedCard = useMemo(
+    () =>
+      closed ? (
+        <div className={styles.done} role="status">
+          <span aria-hidden="true">
+            <MarketingIcon name="check" />
+          </span>
+          <b>{t("conversation.caseClosed")}</b>
+          <div>
+            {canReopen ? (
+              <Button disabled={locked} onClick={onHistory.reopen}>
+                {t("conversation.reopen")}
+              </Button>
+            ) : null}
+            <Button disabled={busy} onClick={onHistory.next} variant="primary">
+              {t("conversation.next")}
+            </Button>
+          </div>
+        </div>
+      ) : undefined,
+    [busy, canReopen, closed, locked, onHistory, t],
+  );
+
   const refreshFailed = () =>
     setError({ text: t("inbox.savedRefreshFailed"), refresh: true });
 
@@ -1696,44 +1753,18 @@ export function Inbox({
               articles={articles}
               canLoadOlder={Boolean(articleCursor)}
               detail={detail}
-              end={
-                detail.closed ? (
-                  <div className={styles.done} role="status">
-                    <span aria-hidden="true">
-                      <MarketingIcon name="check" />
-                    </span>
-                    <b>{t("conversation.caseClosed")}</b>
-                    <div>
-                      {canUpdate && openState ? (
-                        <Button
-                          disabled={locked}
-                          onClick={() => setClosed(false)}
-                        >
-                          {t("conversation.reopen")}
-                        </Button>
-                      ) : null}
-                      <Button
-                        disabled={busy}
-                        onClick={() => void nextConversation()}
-                        variant="primary"
-                      >
-                        {t("conversation.next")}
-                      </Button>
-                    </div>
-                  </div>
-                ) : undefined
-              }
+              end={closedCard}
               key={`${scope}:${detail.id}`}
-              loadAttachment={readAttachment}
+              loadAttachment={onHistory.readAttachment}
               loadingOlder={loadingOlder}
               now={now}
-              onDownload={(article, file) => void download(article, file)}
-              onOlder={() => void older()}
-              onOpenCase={selectTicket}
-              onRetry={canUpdate && detail.can_reply ? retry : undefined}
-              onSource={
-                selectSource ? (article) => void openSource(article) : undefined
+              onDownload={onHistory.download}
+              onOlder={onHistory.older}
+              onOpenCase={onHistory.openCase}
+              onRetry={
+                canUpdate && detail.can_reply ? onHistory.retry : undefined
               }
+              onSource={selectSource ? onHistory.openSource : undefined}
               pending={outgoingHere}
               readFull={readFull}
               scope={scope}

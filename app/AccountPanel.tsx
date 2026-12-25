@@ -60,6 +60,9 @@ function AvailabilityRow({ execute }: { execute: WorkspaceExecutor }) {
   );
 }
 
+// The shell loads both at once, only when the account page opens.
+export { WorkspaceSwitcher } from "./WorkspaceSwitcher";
+
 /** What the avatar opens: person, workspace, availability, language, appearance, sign out. */
 export function AccountPanel(props: {
   person: { name: string; email: string; role: string; initials: string };

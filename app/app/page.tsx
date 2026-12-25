@@ -6,6 +6,7 @@ import { PortalSessionError } from "../../lib/portal-session";
 import { portalFixturePersona } from "../../lib/fixture-role";
 import { textDirection } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
+import { getWorkspaceMessages } from "../../lib/i18n/messages/workspace.ts";
 import { getRequestLocale } from "../../lib/i18n/request-locale.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { tenantViewTitle } from "../../lib/tenant-view-titles.ts";
@@ -28,11 +29,11 @@ export default async function TenantApplicationPage({ searchParams }: { searchPa
   const [locale, query] = await Promise.all([getRequestLocale(), searchParams]);
   const initialView = Array.isArray(query.view) ? query.view[0] : query.view;
   const initialTab = Array.isArray(query.tab) ? query.tab[0] : query.tab;
-  const i18n = { locale, messages: getMessages(locale), renderedAt: new Date().getTime() };
+  const i18n = { locale, messages: getWorkspaceMessages(locale), renderedAt: new Date().getTime() };
   if (isControlPlaneBackend()) {
     const { dashboard, session } = await loadControlPlanePage(appReturnPath(query));
     if (!dashboard || !session) {
-      const t=createTranslator(i18n.messages);
+      const t=createTranslator(getMessages(locale));
       return <BoundaryThemeScope className="portal-session-expired" lang={locale} dir={textDirection(locale)}><section role="alert"><span aria-hidden="true"><MarketingIcon name="lock"/></span><h1>{t("tenant.accessDenied.heading")}</h1><p>{t("tenant.accessDenied.description")}</p><a className="button primary" href="/auth/login?prompt=login&return_to=/app">{t("tenant.session.signIn")}</a></section></BoundaryThemeScope>;
     }
     return <I18nProvider {...i18n}><WasalXApp initialData={dashboard} initialView={initialView} initialTab={initialTab} user={{ userId: session.userId, displayName: session.displayName, email: session.email, fullName: session.displayName, csrfToken: session.csrfToken, role: session.role }} /></I18nProvider>;
