@@ -163,6 +163,14 @@ const SETTINGS_SECTION_SPECS: ReadonlyArray<
   ["replies", "message", "shell.settings.replies"],
   ["tags", "tag", "shell.settings.tags"],
   ["rating", "heart", "shell.settings.rating"],
+  [
+    "developer",
+    "link",
+    "shell.settings.developer",
+    "developer.area.keys",
+    "developer.area.webhooks",
+    "developer.area.reference",
+  ],
 ];
 
 export function buildQuickJumpCommands({

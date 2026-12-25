@@ -5,10 +5,22 @@ import { can, isTenantRole } from "../lib/tenant-permissions.ts";
 /** The five places of the product. Each groups views; view ids and their links stay as they were. */
 export const PLACES = [
   { id: "inbox", icon: "inbox", views: ["inbox"] },
-  { id: "home", icon: "home", views: ["overview", "deliveries", "cases", "reports"] },
+  {
+    id: "home",
+    icon: "home",
+    views: ["overview", "deliveries", "cases", "reports"],
+  },
   { id: "channels", icon: "phone", views: ["connections", "groups"] },
-  { id: "automation", icon: "bolt", views: ["library", "automation", "rules", "routing", "plugins"] },
-  { id: "settings", icon: "sliders", views: ["settings", "team", "support", "audit"] },
+  {
+    id: "automation",
+    icon: "bolt",
+    views: ["library", "automation", "rules", "routing", "plugins"],
+  },
+  {
+    id: "settings",
+    icon: "sliders",
+    views: ["settings", "team", "support", "audit"],
+  },
 ] as const satisfies readonly {
   id: string;
   icon: IconName;
@@ -27,6 +39,7 @@ export type SettingsSectionId =
   | "replies"
   | "tags"
   | "rating"
+  | "developer"
   | "signIn"
   | "privacy"
   | "support"
@@ -47,6 +60,7 @@ export const SETTINGS_GROUPS = [
       { id: "general", icon: "box", view: "settings" },
       { id: "people", icon: "user", view: "team" },
       { id: "teams", icon: "people", view: "team", tab: "teams" },
+      { id: "developer", icon: "link", view: "settings", tab: "developer" },
     ],
   },
   {
@@ -69,7 +83,10 @@ export const SETTINGS_GROUPS = [
       { id: "audit", icon: "list", view: "audit" },
     ],
   },
-] as const satisfies readonly { id: string; sections: readonly SettingsSection[] }[];
+] as const satisfies readonly {
+  id: string;
+  sections: readonly SettingsSection[];
+}[];
 
 export const SETTINGS_TABS = [
   "general",
@@ -83,6 +100,7 @@ export const SETTINGS_TABS = [
   "replies",
   "tags",
   "rating",
+  "developer",
 ] as const;
 
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
@@ -110,6 +128,8 @@ export function canAccessSettingsTab(
       return !isPrivateDemo && can(role, "ticket:read");
     case "privacy":
       return can(role, "privacy:read");
+    case "developer":
+      return !isPrivateDemo && can(role, "developer:read");
     case "mailboxes":
       return !isPrivateDemo && can(role, "settings:write");
     default:
@@ -151,7 +171,9 @@ function canAccessSettingsSection(
   if (section.view === "settings")
     return canAccessSettingsTab(section.tab ?? "general", role, isPrivateDemo);
   if (!canAccessTenantView(section.view, role, isPrivateDemo)) return false;
-  return section.id !== "teams" || (isTenantRole(role) && can(role, "team:write"));
+  return (
+    section.id !== "teams" || (isTenantRole(role) && can(role, "team:write"))
+  );
 }
 
 export function visibleSettingsGroups(role: unknown, isPrivateDemo: boolean) {

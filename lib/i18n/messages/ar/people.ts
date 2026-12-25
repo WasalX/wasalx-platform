@@ -41,6 +41,7 @@ export const arabicPeopleMessages = {
   "people.roles.can.automation": "تغيير البوتات والقواعد",
   "people.roles.can.people": "دعوة الأشخاص وإدارتهم",
   "people.roles.can.settings": "تغيير إعدادات مساحة العمل وتسجيل الدخول",
+  "people.roles.can.developer": "إدارة مفاتيح API والإشعارات الآلية",
   "people.roles.can.privacy": "ضبط قواعد البيانات وتصديرها وحذفها",
   "people.roles.can.support": "السماح لدعم WasalX بالاطلاع",
   "people.roles.can.costs": "تصدير التكاليف",

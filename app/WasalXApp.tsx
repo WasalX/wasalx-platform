@@ -75,6 +75,7 @@ const AutomationLibrary = lazy(async () => ({ default: (await import("./Automati
 const WorkspaceSwitcher = lazy(async () => ({ default: (await import("./AccountPanel")).WorkspaceSwitcher }));
 const LanguageControl = lazy(async () => ({ default: (await import("./LanguageControl")).LanguageControl }));
 const AccountPanel = lazy(async () => ({ default: (await import("./AccountPanel")).AccountPanel }));
+const Developer = lazy(async () => ({ default: (await import("./settings/developer/Developer")).Developer }));
 const WorkingHours = lazy(async () => ({ default: (await import("./settings/WorkingHours")).WorkingHours }));
 const ReplyTargets = lazy(async () => ({ default: (await import("./settings/ReplyTargets")).ReplyTargets }));
 const SavedReplies = lazy(async () => ({ default: (await import("./settings/SavedReplies")).SavedReplies }));
@@ -156,7 +157,7 @@ function navigationUrl(currentHref: string, nextView: string, target: Navigation
   } else if (nextView !== "inbox") {
     // `tab` names the open bot section, the open rule or the group filter, so a reload or a link keeps it.
     if (nextView !== "automation" && nextView !== "rules" && nextView !== "groups") url.searchParams.delete("tab");
-    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit") {
+    if ((nextView !== "deliveries" || target.workspace === "review" || Boolean(target.review)) && nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && !(nextView === "settings" && target.tab === "developer")) {
       url.searchParams.delete("filter");
     }
     if (nextView !== "groups" && nextView !== "cases" && nextView !== "audit" && nextView !== "team") url.searchParams.delete("q");
@@ -1386,7 +1387,12 @@ function TenantWasalXApp({
                 <SetupScreen key={`${inboxScope}:${settingsTab}`} execute={executeWorkspace} recoveryScope={inboxRecoveryScope} />
               </WorkspaceView>
             )}
-            {view === "settings" && canReadSettings && !SetupScreen && (
+            {view === "settings" && settingsTab === "developer" && (
+              <WorkspaceView view={view}>
+                <Developer key={inboxScope} mutationHeaders={mutationHeaders} role={role} />
+              </WorkspaceView>
+            )}
+            {view === "settings" && canReadSettings && !SetupScreen && settingsTab !== "developer" && (
               <WorkspaceView view={view}>
               <Settings key={inboxScope} recoveryScope={inboxRecoveryScope}
                 editable={canWriteSettings}

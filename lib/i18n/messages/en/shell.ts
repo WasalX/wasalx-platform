@@ -27,6 +27,7 @@ export const englishShellMessages = {
   "shell.settings.replies": "Saved replies",
   "shell.settings.tags": "Tags and fields",
   "shell.settings.rating": "Customer rating",
+  "shell.settings.developer": "API and webhooks",
   "shell.settings.signIn": "Sign-in",
   "shell.settings.privacy": "Privacy",
   "shell.settings.support": "Support access",

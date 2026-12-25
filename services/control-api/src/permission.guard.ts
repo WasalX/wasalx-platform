@@ -15,13 +15,13 @@ export class PermissionGuard implements CanActivate {
 
   canActivate(context: ExecutionContext) {
     const targets = [context.getHandler(), context.getClass()];
-    const scope = this.reflector.getAllAndOverride<string>(API_KEY_ROUTE, targets);
+    const permission = this.reflector.getAllAndOverride<Permission>(PERMISSION, targets);
+    const scope = permission === undefined ? this.reflector.getAllAndOverride<string>(API_KEY_ROUTE, targets) : undefined;
     if (scope !== undefined) {
       if (context.switchToHttp().getRequest<ApiKeyRequest>().apiKey?.scopes.includes(scope)) return true;
       recordAuthorizationAnomaly("tenant_api", "api_key_scope_denied");
       throw new ForbiddenException(`The API key lacks the ${scope} permission`);
     }
-    const permission = this.reflector.getAllAndOverride<Permission>(PERMISSION, targets);
     if (permission === undefined && this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE, targets) === true) {
       return true;
     }

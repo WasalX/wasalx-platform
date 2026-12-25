@@ -221,7 +221,7 @@
   {"file": "0220_meta_transition_list_cursor.sql", "sha256": "c574b77d3387e628c43d26d9e595061c9d87b7890f6a31057710adddba22f54d", "destructive": false},
   {"file": "0221_agent_conversation_starts.sql", "sha256": "1544a24715dd677266c69b250af171b7f47314ce4cc6ee32f2770e94ad7e41da", "destructive": false},
   {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false},
-  {"file": "0285_api_keys.sql", "sha256": "a40ebe9a6e52e51d913b77ad3fbe42fe0929e5bb972bdc50de08df765667a436", "destructive": false},
-  {"file": "0286_outgoing_webhooks.sql", "sha256": "2b8b0f74506dcfaa818c5ba6b4104f7f4628f719a58a29bbb42889a95445e4e7", "destructive": false},
-  {"file": "0287_case_timeline_index.sql", "sha256": "eb0ea725b166a7a0bd59fec2b4f0792c5316447172229c200dc44f12eef766af", "destructive": false}
+  {"file": "0223_api_keys.sql", "sha256": "012f5845ec11d72977d312bf9dfdafe9e8cba37e7113506ba54f4bba06d0bca4", "destructive": false},
+  {"file": "0224_outgoing_webhooks.sql", "sha256": "2b8b0f74506dcfaa818c5ba6b4104f7f4628f719a58a29bbb42889a95445e4e7", "destructive": false},
+  {"file": "0225_case_timeline_index.sql", "sha256": "eb0ea725b166a7a0bd59fec2b4f0792c5316447172229c200dc44f12eef766af", "destructive": false}
 ]

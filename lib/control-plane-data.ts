@@ -2,6 +2,7 @@ import { WORKSPACE_INLINE_MEDIA_TYPES } from "../packages/core/src/media";
 import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from "../packages/core/src/group-invite";
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
 import { listPagePath, type ListQuery } from "./list-page.ts";
+import type { DeveloperMethod } from "./developer-contract.ts";
 import {metaTariffQueryString,type MetaTariffQuery,type MetaTariffPage,type MetaPolicySelection} from '../packages/core/src/meta-billing-policy-contract';
 import { cookies } from "next/headers";
 import type { NativeRoutingSyncCommand, NativeRoutingSyncStatus } from "../packages/core/src/native-routing-contract";
@@ -1266,4 +1267,13 @@ export async function portalInboxUploadRequest(expected: { userId: string; tenan
     throw new ControlPlaneError("File staging is unavailable", response.status);
   }
   return readBoundedJson<unknown>(response, 16_384);
+}
+
+export async function developerRequest(
+  method: DeveloperMethod, path: string, query: ListQuery, body?: Record<string, unknown>,
+): Promise<ListPage<unknown> | Record<string, unknown>> {
+  const session = await currentPortalSession();
+  const target = `/v1/developer/${path}`;
+  if (method === "GET") return callListPage<unknown>(session, target, query);
+  return call<Record<string, unknown>>(session, target, { method, ...(body ? { body: JSON.stringify(body) } : {}) });
 }

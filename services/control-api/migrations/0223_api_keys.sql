@@ -29,7 +29,9 @@ ALTER TABLE api_keys FORCE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation ON api_keys
   USING (tenant_id=app.current_tenant_id()) WITH CHECK (tenant_id=app.current_tenant_id());
 REVOKE ALL ON api_keys FROM wasalx_app;
-GRANT SELECT,INSERT ON api_keys TO wasalx_app;
+GRANT INSERT ON api_keys TO wasalx_app;
+-- The application can store a digest but never read one back.
+GRANT SELECT (id,tenant_id,name,key_hint,scopes,expires_at,last_used_at,created_by,created_at,revoked_at) ON api_keys TO wasalx_app;
 GRANT UPDATE (last_used_at,revoked_at) ON api_keys TO wasalx_app;
 
 GRANT USAGE ON SCHEMA public,app TO wasalx_developer_executor;

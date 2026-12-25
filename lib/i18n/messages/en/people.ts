@@ -42,6 +42,7 @@ export const englishPeopleMessages = {
   "people.roles.can.automation": "Change bots and rules",
   "people.roles.can.people": "Invite and manage people",
   "people.roles.can.settings": "Change workspace and sign-in settings",
+  "people.roles.can.developer": "Manage API keys and webhooks",
   "people.roles.can.privacy": "Set data rules, export and delete data",
   "people.roles.can.support": "Allow WasalX support to look in",
   "people.roles.can.costs": "Export costs",

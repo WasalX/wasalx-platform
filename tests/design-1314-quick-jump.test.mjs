@@ -225,12 +225,12 @@ const SETUP_TABS = ["hours", "targets", "replies", "tags", "rating"];
 const PROFILE_TABS = ["general", "identity", "security", "groupHistory"];
 // "teams" is the Teams section, which lives in the team view.
 const EXPECTED_LIVE_SETTINGS_TABS = {
-  tenant_owner: [...PROFILE_TABS, "privacy", "mailboxes", ...SETUP_TABS, "teams"],
-  tenant_admin: [...PROFILE_TABS, "privacy", ...SETUP_TABS, "teams"],
+  tenant_owner: [...PROFILE_TABS, "privacy", "mailboxes", ...SETUP_TABS, "developer", "teams"],
+  tenant_admin: [...PROFILE_TABS, "privacy", ...SETUP_TABS, "developer", "teams"],
   supervisor: [...PROFILE_TABS, ...SETUP_TABS],
   agent: [],
   // The inbox service that holds conversation setup refuses an auditor.
-  auditor: [...PROFILE_TABS, "privacy"],
+  auditor: [...PROFILE_TABS, "privacy", "developer"],
 };
 
 const EXPECTED_DEMO_SETTINGS_TABS = {
