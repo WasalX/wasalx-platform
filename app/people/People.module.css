@@ -90,6 +90,7 @@
   padding-inline: var(--wx-space-2);
   font-size: var(--wx-font-size-2);
   font-weight: var(--wx-weight-medium);
+  white-space: nowrap;
 }
 .active:global(.status) {
   display: inline-flex;
@@ -468,14 +469,17 @@
   }
 }
 
-/* Five role columns do not fit beside the settings menu on a tablet. */
-@media (width <= 1000px) {
+@media (760px < width <= 1000px) {
   .search {
     flex-wrap: wrap;
   }
   .search > :first-child {
     flex-basis: 100%;
   }
+}
+
+/* Five role columns do not fit beside the settings menu on a tablet. */
+@media (width <= 1000px) {
   .rolesWide {
     display: none;
   }

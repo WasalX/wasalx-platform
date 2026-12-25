@@ -834,7 +834,7 @@ export function registerTeamActionJourneys(
       await expect(line.getByText(t("teamsAdmin.active"), { exact: true })).toBeVisible();
       await line.getByRole("button", { name: "Synthetic customer support", exact: true }).click();
       // The open team takes the place of the list and focus moves to its name.
-      const openTeam = supportTeams.getByRole("heading", { name: "Synthetic customer support", exact: true });
+      const openTeam = page.locator("#main-content").getByRole("heading", { name: "Synthetic customer support", exact: true });
       await expect(openTeam).toBeFocused();
       await expect(line).toHaveCount(0);
       const teamName = supportTeams.getByRole("textbox", {
