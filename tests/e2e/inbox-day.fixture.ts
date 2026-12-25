@@ -59,7 +59,7 @@ type Row = InboxTicket & { waiting_since: string | null; tags: string[] };
 async function installDay(page: Page, locale: Locale) {
   const text = texts[locale];
   await page.clock.setFixedTime(new Date(now));
-  // Newest first, as the server lists them: the longest wait stands last.
+  // Newest first, as the server lists them; its waiting view starts with the longest wait.
   const rows: Row[] = [2, 20, 95].map((minutes, index) => ({
     id: String(51 + index),
     number: String(1051 + index),
@@ -144,11 +144,9 @@ async function installDay(page: Page, locale: Locale) {
       case "CONVERSATION_LIST":
         return json(
           listed(
-            rows.filter(
-              (row) =>
-                row.closed === Boolean(input.closed) &&
-                (input.view !== "waiting" || row.waiting_since),
-            ),
+            input.view === "waiting"
+              ? rows.filter((row) => !row.closed && row.waiting_since).reverse()
+              : rows.filter((row) => row.closed === Boolean(input.closed)),
           ),
         );
       case "LIST":
@@ -353,12 +351,12 @@ export function registerInboxDayJourney(
       await expect(page).toHaveURL(/[?&]filter=waiting(?:&|$)/u);
       const rows = list.locator("[data-conversation]");
       await expect(rows).toHaveCount(3);
-      const oldest = rows.filter({
-        hasText: t("inboxList.waiting", {
+      const oldest = rows.first();
+      await expect(oldest).toContainText(
+        t("inboxList.waiting", {
           time: shortDuration(95 * 60_000, locale),
         }),
-      });
-      await expect(oldest).toHaveCount(1);
+      );
       await expect(oldest).toContainText(text.people[2]);
       await oldest.click();
       await expect(heading(text.people[2])).toBeVisible();

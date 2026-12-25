@@ -202,6 +202,28 @@ test("a refresh keeps the identity of unchanged rows and drops repeats", () => {
   );
 });
 
+test("rows keep the server order, and a conversation that moved keeps only its last place", () => {
+  const row = (id, waiting_since, last_at) => ({
+    ...conversationFromTicket({ ...ticket, id, number: `10${id}` }),
+    waiting_since,
+    last_at,
+  });
+  const at = (minute) => `2026-12-01T08:${minute}:00.000000Z`;
+  const oldest = row("1", at("01"), at("50"));
+  const second = row("2", at("05"), at("06"));
+  const third = row("3", at("10"), at("40"));
+  // The oldest one was answered and wrote again before the next page was read.
+  const again = { ...oldest, waiting_since: at("55"), last_at: at("55") };
+  assert.deepEqual(
+    reconcileConversations([oldest, second], [oldest, second, third]),
+    [oldest, second, third],
+  );
+  assert.deepEqual(
+    reconcileConversations([oldest, second], [oldest, second, third, again]),
+    [second, third, again],
+  );
+});
+
 test("waiting time grows from minutes to days and marks a long wait", () => {
   const now = Date.parse("2026-12-01T12:00:00.000Z");
   const wait = (minutes) =>

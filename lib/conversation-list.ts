@@ -173,17 +173,20 @@ export function openConversationRow(
 export const conversationKey = (item: Pick<Conversation, "kind" | "id">) =>
   item.kind === "group" ? `group:${item.id}` : `case:${item.id}`;
 
-/** Unchanged rows keep their identity, so a refresh draws only what changed. */
+/** Unchanged rows keep their identity, so a refresh draws only what changed.
+ * Rows keep the order of the server. A conversation that a later page lists again
+ * moved while the pages were read, for example to the end of the waiting list, so its last place counts. */
 export function reconcileConversations(
   before: readonly Conversation[],
   next: readonly Conversation[],
 ): Conversation[] {
   const known = new Map(before.map((item) => [conversationKey(item), item]));
-  const seen = new Set<string>();
-  return next.flatMap((item) => {
+  const last = new Map(
+    next.map((item, index) => [conversationKey(item), index]),
+  );
+  return next.flatMap((item, index) => {
     const key = conversationKey(item);
-    if (seen.has(key)) return [];
-    seen.add(key);
+    if (last.get(key) !== index) return [];
     const old = known.get(key);
     return [old && JSON.stringify(old) === JSON.stringify(item) ? old : item];
   });

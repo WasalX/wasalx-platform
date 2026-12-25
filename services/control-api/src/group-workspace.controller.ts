@@ -134,6 +134,7 @@ const groupUnreadJoinSql=(group:string,userParam:string,instanceParam:string)=>`
           ) ORDER BY message.provider_timestamp,message.id LIMIT ${GROUP_WORKSPACE_UNREAD_LIMIT}
       ) unread_messages) unread ON true`;
 const CONVERSATION_VIEWS=new Set(["ALL","WAITING","MINE"]);
+const CONVERSATION_ORDERS=new Set(["LAST_MESSAGE","LONGEST_WAIT"]);
 const CONVERSATION_COUNT_LIMIT=1000;
 const CONVERSATION_GROUP_LIMIT=5000;
 const UTC_MICROSECONDS=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/u;
@@ -448,11 +449,12 @@ export class ZammadGroupWorkspaceController{
     return{items,next_cursor:rows.length>limit?items.at(-1)?.id??null:null};
   }
 
-  // The staff inbox merges these chats with native cases, so ordering and cursors follow the last message.
+  // The staff inbox merges these chats with native cases, so ordering and cursors follow the last message or the longest wait.
   @Post("conversations")
   async conversations(@Headers("authorization")authorization:string|undefined,@Body()body:Record<string,unknown>,@Req()request?:ZammadServiceRequest){
     const claims=await this.agent(authorization,request);
     const filter=conversationFilter(body);
+    const [key,after,direction]=filter.order==="LONGEST_WAIT"?["unread_since",">","ASC"]:["last_at","<","DESC"];
     const row=(await this.database.rows<{items:unknown[];waiting:number;mine:number;total:number;covered:unknown[];connections:unknown[]}>(claims.tenantId,`WITH accessible AS MATERIALIZED (
       SELECT g.id,g.tenant_id,g.connection_id,g.external_group_id,workspace.enabled_at,
         COALESCE(g.wasalx_name,g.display_name) AS name,connection.name AS connection_name,
@@ -502,14 +504,14 @@ export class ZammadGroupWorkspaceController{
         AND ($10::text IS NULL OR strpos(lower(g.name),lower($10))>0)
     ), page AS (
       SELECT * FROM activity WHERE ($11='ALL' OR ($11='WAITING' AND unread_count>0) OR ($11='MINE' AND mine))
-        AND ($12::timestamptz IS NULL OR last_at<$12 OR (last_at=$12 AND ($13::uuid IS NULL OR id<$13)))
-      ORDER BY last_at DESC,id DESC LIMIT $14
+        AND ($12::timestamptz IS NULL OR ${key}${after}$12 OR (${key}=$12 AND ($13::uuid IS NULL OR id${after}$13)))
+      ORDER BY ${key} ${direction},id ${direction} LIMIT $14
     ) SELECT
       (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',id,'connection_id',connection_id,'connection_name',connection_name,'name',name,
         'team_id',team_id,'mine',mine,'preview',left(body,1000),'author',CASE WHEN from_me THEN NULL ELSE author END,
         'last_sender',CASE WHEN from_me IS NULL THEN NULL WHEN from_me THEN 'agent' ELSE 'customer' END,
         'last_at',${utcSql("last_at")},'waiting_since',${utcSql("unread_since")},'unread_count',unread_count,
-        'delivery_failed',delivery_failed) ORDER BY last_at DESC,id DESC),'[]'::jsonb) FROM page) AS items,
+        'delivery_failed',delivery_failed) ORDER BY ${key} ${direction},id ${direction}),'[]'::jsonb) FROM page) AS items,
       (SELECT LEAST(count(*),${CONVERSATION_COUNT_LIMIT})::integer FROM activity WHERE unread_count>0) AS waiting,
       (SELECT LEAST(count(*),${CONVERSATION_COUNT_LIMIT})::integer FROM activity WHERE mine) AS mine,
       (SELECT LEAST(count(*),${CONVERSATION_COUNT_LIMIT})::integer FROM activity) AS total,
@@ -1318,7 +1320,7 @@ export class ZammadGroupWorkspaceController{
 function conversationFilter(body:Record<string,unknown>){
   const invalid=()=>new BadRequestException("Conversation filter is invalid");
   if(!body||typeof body!=="object"||Array.isArray(body))throw invalid();
-  const keys=new Set(["limit","view","unassigned","team_id","connection_id","query","before","owned"]);
+  const keys=new Set(["limit","view","unassigned","team_id","connection_id","query","before","owned","order"]);
   if(Object.keys(body).some(key=>!keys.has(key)))throw invalid();
   if(body.connection_id!==undefined)assertUuid(String(body.connection_id),"Connection ID");
   const query=body.query===undefined?null:conversationSearch(body.query,160);
@@ -1329,9 +1331,12 @@ function conversationFilter(body:Record<string,unknown>){
     if(before.id!==undefined&&before.id!==null){assertUuid(String(before.id),"Conversation cursor");beforeId=String(before.id)}
     beforeAt=before.at;
   }
+  const view=oneOf(body.view??"ALL",CONVERSATION_VIEWS,"view"),order=oneOf(body.order??"LAST_MESSAGE",CONVERSATION_ORDERS,"order");
+  // Only a waiting chat has a wait to order by.
+  if(order==="LONGEST_WAIT"&&view!=="WAITING")throw invalid();
   const owned=body.owned??[];
   if(!Array.isArray(owned)||owned.length>200)throw invalid();
-  return{limit:integer(body.limit,0,101,"limit"),view:oneOf(body.view??"ALL",CONVERSATION_VIEWS,"view"),
+  return{limit:integer(body.limit,0,101,"limit"),view,order,
     unassigned:body.unassigned===undefined?false:requireBoolean(body.unassigned,"unassigned"),
     teamId:body.team_id===undefined?null:positiveId(body.team_id,"Team ID"),connectionId:body.connection_id===undefined?null:String(body.connection_id),
     query,beforeAt,beforeId,owned:owned.map((value:unknown)=>{

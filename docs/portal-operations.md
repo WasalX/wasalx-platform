@@ -27,4 +27,6 @@ The signed-in portal reads and changes conversations through `POST /api/inbox` w
 - Changes that need `settings:write` also need a recent strong sign-in. `SETUP_RECEIPT` returns the result of any of them; with `cancel_if_missing` it stops a change that never arrived.
 - `HOURS_LIST`, `TARGET_LIST` and `RATING_SHOW` need `settings:read`. `REPORT_SUMMARY` is for owners, administrators and supervisors and covers at most 92 days.
 - The counts in `CONVERSATION_LIST` stop at 1,000.
+- `CONVERSATION_LIST` with `view: "waiting"` starts with the conversation that has waited longest, over cases and group chats. The wait of a case starts at the first customer message after the last staff or bot message, the wait of a group chat at the first message the person has not read. Every other view starts with the newest message. This order needs both a current add-on and a current control API; until both are updated the waiting view keeps the newest message first.
+- `next_cursor` keeps the order of its first page. A cursor of the waiting order is refused in another view.
 - `CONVERSATION_START` works only from an official number, with an approved template. The [release guide](release.md) describes its limits.
