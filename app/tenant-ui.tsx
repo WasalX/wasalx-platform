@@ -107,7 +107,7 @@ export function isOpaqueIdentifier(value: unknown) {
 }
 
 export function requiresPrivilegedReauthentication(message: string | null) {
-  return Boolean(message && /reauthenticate|authentication|sign in again|recent sign-in|أعد التحقق/i.test(message));
+  return Boolean(message && /reauthenticate|authentication|sign in again|recent sign-in|سجّل الدخول مرة أخرى/i.test(message));
 }
 
 export function privilegedStepUpHref(returnTo: string) {

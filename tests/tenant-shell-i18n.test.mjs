@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 
+import { arabicCommonMessages } from "../lib/i18n/messages/ar/common.ts";
+import { englishCommonMessages } from "../lib/i18n/messages/en/common.ts";
 import { arabicShellMessages } from "../lib/i18n/messages/ar/shell.ts";
 import { englishShellMessages } from "../lib/i18n/messages/en/shell.ts";
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
@@ -135,7 +137,9 @@ test("tenant shell uses the locale provider, explicit render time, and document 
 test("tenant errors are mapped to stable localized copy instead of raw provider detail", async () => {
   const source = readTenantPortalSource();
   assert.match(source, /localizedUiError\(locale, \{ status: response\.status, code: body\.code \}\)\.message/u);
-  assert.match(source, /سجّل الدخول مرة أخرى/u);
+  const signInAgain = new RegExp(source.match(/function requiresPrivilegedReauthentication[\s\S]*?message && \/(.+?)\/i\.test/u)[1], "iu");
+  assert.match(createTranslator(englishCommonMessages)("common.errors.reauthenticationRequired"), signInAgain);
+  assert.match(createTranslator(arabicCommonMessages)("common.errors.reauthenticationRequired"), signInAgain);
   assert.doesNotMatch(source, /body\.(?:message|error)/u);
   assert.doesNotMatch(source, /\{String\((?:detail\.)?(?:action_reason|latest_operation_safe_error|safe_error|error_message)\)\}/u);
   assert.doesNotMatch(source, /<p>\{(?:request|detail)\.safe_error\}<\/p>/u);
