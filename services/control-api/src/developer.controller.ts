@@ -26,6 +26,7 @@ import {
   MAX_ACTIVE_API_KEYS,
   MAX_WEBHOOK_ENDPOINTS,
   parseWebhookUrl,
+  WEBHOOK_ALERT_FAILURES,
   WEBHOOK_SECRET_OVERLAP_HOURS,
   WEBHOOK_SECRET_PREFIX,
   WEBHOOK_TEST_EVENT,
@@ -43,6 +44,7 @@ import {
   withListCursor,
   type ListPageQuery,
 } from "./list-pagination.js";
+import { resolveNotification } from "./notifications.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import { can } from "./rbac.js";
@@ -56,6 +58,7 @@ type EndpointRow = {
   event_types: string[];
   state: "ACTIVE" | "PAUSED";
   version: string | number;
+  consecutive_failures: number;
 };
 const KEY_COLUMNS =
   "item.id,item.name,item.key_hint,item.scopes,item.expires_at,item.last_used_at,item.created_at,item.revoked_at";
@@ -312,6 +315,8 @@ export class DeveloperController {
           [principal.tenantId, id, url, description, eventTypes, input.state],
         )
       ).rows[0]!;
+      if (previous.url !== url || previous.state !== input.state)
+        await resolveFailureAlert(client, previous);
       await this.audit(
         client,
         request,
@@ -338,6 +343,7 @@ export class DeveloperController {
         "DELETE FROM webhook_endpoints WHERE tenant_id=$1 AND id=$2",
         [principal.tenantId, id],
       );
+      await resolveFailureAlert(client, previous);
       await this.audit(
         client,
         request,
@@ -572,6 +578,15 @@ async function lockEndpoint(
   ).rows[0];
   if (!row) throw new NotFoundException("Webhook was not found");
   return row;
+}
+
+/** The worker raises this alert; a new address, a pause or a deletion ends the problem. */
+async function resolveFailureAlert(client: PoolClient, endpoint: EndpointRow) {
+  if (endpoint.consecutive_failures >= WEBHOOK_ALERT_FAILURES)
+    await resolveNotification(client, {
+      kind: "webhook.failing",
+      key: endpoint.id,
+    });
 }
 
 function requireActive(endpoint: EndpointRow) {

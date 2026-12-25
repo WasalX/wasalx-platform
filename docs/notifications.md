@@ -12,7 +12,7 @@ Raise an alert in the transaction that changes the data. In the control API, cal
 
 ## Add a kind
 
-Add one entry to [packages/core/src/notifications.ts](../packages/core/src/notifications.ts) with the permission that receives it, who gets email by default, the screen it opens, and the English and Arabic text. No migration is needed. The portal and the emails use the same entry.
+Add one entry to [packages/core/src/notifications.ts](../packages/core/src/notifications.ts) with the permission that receives it, who gets email by default, the screen (and its section, if any) it opens, and the English and Arabic text. No migration is needed. The portal and the emails use the same entry.
 
 ## Delivery
 

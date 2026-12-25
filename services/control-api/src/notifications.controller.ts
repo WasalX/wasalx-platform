@@ -184,14 +184,20 @@ function presentNotification({
   params,
   ...row
 }: NotificationRow) {
-  const { category, view, target }: NotificationKindDefinition =
+  const { category, view, tab, target }: NotificationKindDefinition =
     notificationKinds[kind];
   return {
     ...row,
     kind,
     category,
     view,
-    target: target ? { [target]: dedupe_key } : null,
+    target:
+      tab || target
+        ? {
+            ...(tab ? { tab } : {}),
+            ...(target ? { [target]: dedupe_key } : {}),
+          }
+        : null,
     text: {
       en: notificationText(kind, "en", params, row.occurrences),
       ar: notificationText(kind, "ar", params, row.occurrences),

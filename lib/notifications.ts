@@ -3,7 +3,7 @@ export type StoredAlert = {
   id: string;
   category: string;
   view: string;
-  target: { connection?: string } | null;
+  target: { tab?: string; connection?: string } | null;
   raised_at: string;
   read_at: string | null;
   resolved_at: string | null;
