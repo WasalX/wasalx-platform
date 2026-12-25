@@ -336,6 +336,10 @@
   .bubble[data-has-menu] {
     -webkit-touch-callout: none;
     user-select: none;
+
+    /* Safari only reads the prefixed name. */
+    /* stylelint-disable-next-line property-no-vendor-prefix */
+    -webkit-user-select: none;
   }
 
   /* Out of sight and out of the way, but still there for screen readers and keyboards. */

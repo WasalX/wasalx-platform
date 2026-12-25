@@ -77,10 +77,12 @@ const hundredths = (form: FormData, name: string) =>
   Math.round(Number(form.get(name)) * 100);
 
 export function PlatformBilling({
+  canManage,
   operator,
   picker,
   tenantId,
 }: {
+  canManage: boolean;
   operator: Operator;
   picker: ReactNode;
   tenantId?: string;
@@ -205,7 +207,8 @@ export function PlatformBilling({
                   </p>
                 ))}
                 <div className={billingStyles.actions}>
-                  {catalog?.plans.some((plan) => plan.state === "ACTIVE") ? (
+                  {canManage &&
+                  catalog?.plans.some((plan) => plan.state === "ACTIVE") ? (
                     <button
                       className={styles.primaryButton}
                       onClick={() =>
@@ -216,7 +219,7 @@ export function PlatformBilling({
                       {t("operatorBilling.assign")}
                     </button>
                   ) : null}
-                  {live ? (
+                  {canManage && live ? (
                     <button
                       className={`${styles.secondaryButton} ${styles.dangerAction}`}
                       onClick={() => setDialog({ kind: "end", account: shown })}
@@ -248,13 +251,15 @@ export function PlatformBilling({
       {section === "plans" && catalog ? (
         <Panel
           action={
-            <button
-              className={styles.primaryButton}
-              onClick={() => setDialog({ kind: "plan", plan: null })}
-              type="button"
-            >
-              {t("operatorBilling.plan.new")}
-            </button>
+            canManage ? (
+              <button
+                className={styles.primaryButton}
+                onClick={() => setDialog({ kind: "plan", plan: null })}
+                type="button"
+              >
+                {t("operatorBilling.plan.new")}
+              </button>
+            ) : null
           }
           title={t("operatorBilling.section.plans")}
         >
@@ -290,16 +295,18 @@ export function PlatformBilling({
                     features={plan.current.features}
                     limits={plan.current.limits}
                   />
-                  <button
-                    aria-label={t("operatorBilling.plan.edit", {
-                      plan: planName(plan.current, locale),
-                    })}
-                    className={styles.secondaryButton}
-                    onClick={() => setDialog({ kind: "plan", plan })}
-                    type="button"
-                  >
-                    {t("billing.details.edit")}
-                  </button>
+                  {canManage ? (
+                    <button
+                      aria-label={t("operatorBilling.plan.edit", {
+                        plan: planName(plan.current, locale),
+                      })}
+                      className={styles.secondaryButton}
+                      onClick={() => setDialog({ kind: "plan", plan })}
+                      type="button"
+                    >
+                      {t("billing.details.edit")}
+                    </button>
+                  ) : null}
                 </li>
               ))}
             </ul>
@@ -310,6 +317,7 @@ export function PlatformBilling({
       ) : null}
       {section === "settings" && catalog ? (
         <SettingsForm
+          canManage={canManage}
           key={catalog.settings.version}
           save={save}
           settings={catalog.settings}
@@ -341,6 +349,7 @@ export function PlatformBilling({
       ) : null}
       {dialog?.kind === "invoice" ? (
         <InvoiceDialog
+          canManage={canManage}
           close={() => setDialog(null)}
           invoice={dialog.invoice}
           save={save}
@@ -851,7 +860,7 @@ function PlanDialog({
           const chosen = current?.features.find((item) => item.key === key);
           return (
             <label key={key}>
-              {t(`platformSettings.feature.${key}`)}
+              {t(`billing.feature.${key}`)}
               <select
                 defaultValue={
                   chosen ? (chosen.included ? "INCLUDED" : "EXCLUDED") : ""
@@ -1013,10 +1022,12 @@ function EndDialog({
 }
 
 function InvoiceDialog({
+  canManage,
   close,
   invoice,
   save,
 }: {
+  canManage: boolean;
   close: () => void;
   invoice: BillingInvoice;
   save: Save;
@@ -1162,7 +1173,7 @@ function InvoiceDialog({
               {t("operatorBilling.eInvoice")}
             </a>
           ) : null}
-          {open ? (
+          {canManage && open ? (
             <>
               {invoice.paidMinor === 0 ? (
                 <button
@@ -1189,9 +1200,11 @@ function InvoiceDialog({
 }
 
 function SettingsForm({
+  canManage,
   save,
   settings,
 }: {
+  canManage: boolean;
   save: Save;
   settings: BillingSettings;
 }) {
@@ -1226,192 +1239,196 @@ function SettingsForm({
         });
       }}
     >
-      <div className={styles.panelHeader}>
-        <h2>{t("operatorBilling.section.settings")}</h2>
-      </div>
-      {error ? (
-        <div className={styles.dialogFeedback} role="alert">
-          {error}
+      <fieldset className={billingStyles.fields} disabled={!canManage}>
+        <div className={styles.panelHeader}>
+          <h2>{t("operatorBilling.section.settings")}</h2>
         </div>
-      ) : null}
-      <div className={styles.formGrid}>
-        <label>
-          {t("operatorBilling.settings.seller")}
-          <input
-            defaultValue={settings.sellerName}
-            dir="auto"
-            maxLength={200}
-            name="sellerName"
-          />
-        </label>
-        <PartyFields
-          details={{
-            taxNumber: settings.sellerTaxNumber,
-            registrationNumber: settings.sellerRegistrationNumber,
-            address: settings.sellerAddress,
-          }}
-          party="seller"
-        />
-        <label>
-          {t("operatorBilling.settings.tax")}
-          <input
-            defaultValue={settings.taxBasisPoints / 100}
-            dir="ltr"
-            max={100}
-            min={0}
-            name="tax"
-            required
-            step="0.01"
-            type="number"
-          />
-        </label>
-        <label>
-          {t("operatorBilling.settings.abroad")}
-          <select
-            aria-describedby="billing-abroad"
-            name="abroadTaxTreatment"
-            onChange={(event) => setAbroad(event.target.value)}
-            value={abroad}
-          >
-            {BILLING_TAX_TREATMENTS.map((treatment) => (
-              <option key={treatment} value={treatment}>
-                {t(`operatorBilling.settings.abroad.${treatment}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p
-          className={`${styles.wide} ${billingStyles.muted}`}
-          id="billing-abroad"
-        >
-          {t("operatorBilling.settings.abroadHelp")}
-        </p>
-        <div
-          className={`${styles.formGrid} ${styles.wide} ${billingStyles.nested}`}
-          hidden={abroad !== "OUT_OF_SCOPE"}
-        >
+        {error ? (
+          <div className={styles.dialogFeedback} role="alert">
+            {error}
+          </div>
+        ) : null}
+        <div className={styles.formGrid}>
           <label>
-            {t("operatorBilling.settings.reasonEn")}
+            {t("operatorBilling.settings.seller")}
             <input
-              defaultValue={settings.outOfScopeReasonEn}
+              defaultValue={settings.sellerName}
+              dir="auto"
+              maxLength={200}
+              name="sellerName"
+            />
+          </label>
+          <PartyFields
+            details={{
+              taxNumber: settings.sellerTaxNumber,
+              registrationNumber: settings.sellerRegistrationNumber,
+              address: settings.sellerAddress,
+            }}
+            party="seller"
+          />
+          <label>
+            {t("operatorBilling.settings.tax")}
+            <input
+              defaultValue={settings.taxBasisPoints / 100}
               dir="ltr"
-              maxLength={200}
-              name="outOfScopeReasonEn"
+              max={100}
+              min={0}
+              name="tax"
+              required
+              step="0.01"
+              type="number"
+            />
+          </label>
+          <label>
+            {t("operatorBilling.settings.abroad")}
+            <select
+              aria-describedby="billing-abroad"
+              name="abroadTaxTreatment"
+              onChange={(event) => setAbroad(event.target.value)}
+              value={abroad}
+            >
+              {BILLING_TAX_TREATMENTS.map((treatment) => (
+                <option key={treatment} value={treatment}>
+                  {t(`operatorBilling.settings.abroad.${treatment}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p
+            className={`${styles.wide} ${billingStyles.muted}`}
+            id="billing-abroad"
+          >
+            {t("operatorBilling.settings.abroadHelp")}
+          </p>
+          <div
+            className={`${styles.formGrid} ${styles.wide} ${billingStyles.nested}`}
+            hidden={abroad !== "OUT_OF_SCOPE"}
+          >
+            <label>
+              {t("operatorBilling.settings.reasonEn")}
+              <input
+                defaultValue={settings.outOfScopeReasonEn}
+                dir="ltr"
+                maxLength={200}
+                name="outOfScopeReasonEn"
+                required
+              />
+            </label>
+            <label>
+              {t("operatorBilling.settings.reasonAr")}
+              <input
+                defaultValue={settings.outOfScopeReasonAr}
+                dir="rtl"
+                maxLength={200}
+                name="outOfScopeReasonAr"
+                required
+              />
+            </label>
+          </div>
+          <label>
+            {t("operatorBilling.settings.sarPerUsd")}
+            <input
+              defaultValue={settings.sarPerUsd}
+              dir="ltr"
+              max={99}
+              min={0.0001}
+              name="sarPerUsd"
+              required
+              step="0.0001"
+              type="number"
+            />
+          </label>
+          <label>
+            {t("operatorBilling.settings.dueDays")}
+            <input
+              defaultValue={settings.paymentDueDays}
+              dir="ltr"
+              max={180}
+              min={0}
+              name="dueDays"
+              required
+              step={1}
+              type="number"
+            />
+          </label>
+          <label>
+            {t("operatorBilling.settings.recordYears")}
+            <input
+              aria-describedby="billing-record-years"
+              defaultValue={settings.recordRetentionYears}
+              dir="ltr"
+              max={BILLING_RECORD_YEARS.maximum}
+              min={BILLING_RECORD_YEARS.minimum}
+              name="recordYears"
+              required
+              step={1}
+              type="number"
+            />
+          </label>
+          <label>
+            {t("operatorBilling.settings.prefix")}
+            <input
+              defaultValue={settings.invoicePrefix}
+              dir="ltr"
+              maxLength={12}
+              name="invoicePrefix"
+              pattern="[A-Za-z0-9\-]+"
               required
             />
           </label>
           <label>
-            {t("operatorBilling.settings.reasonAr")}
-            <input
-              defaultValue={settings.outOfScopeReasonAr}
-              dir="rtl"
-              maxLength={200}
-              name="outOfScopeReasonAr"
-              required
+            {t("operatorBilling.settings.provider")}
+            <select
+              defaultValue={settings.paymentProvider}
+              name="paymentProvider"
+            >
+              {BILLING_PAYMENT_PROVIDERS.map((provider) => (
+                <option key={provider} value={provider}>
+                  {t(`operatorBilling.settings.provider.${provider}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={styles.wide}>
+            {t("operatorBilling.settings.instructionsEn")}
+            <textarea
+              defaultValue={settings.paymentInstructionsEn}
+              dir="ltr"
+              maxLength={2_000}
+              name="paymentInstructionsEn"
+              rows={3}
             />
           </label>
-        </div>
-        <label>
-          {t("operatorBilling.settings.sarPerUsd")}
-          <input
-            defaultValue={settings.sarPerUsd}
-            dir="ltr"
-            max={99}
-            min={0.0001}
-            name="sarPerUsd"
-            required
-            step="0.0001"
-            type="number"
-          />
-        </label>
-        <label>
-          {t("operatorBilling.settings.dueDays")}
-          <input
-            defaultValue={settings.paymentDueDays}
-            dir="ltr"
-            max={180}
-            min={0}
-            name="dueDays"
-            required
-            step={1}
-            type="number"
-          />
-        </label>
-        <label>
-          {t("operatorBilling.settings.recordYears")}
-          <input
-            aria-describedby="billing-record-years"
-            defaultValue={settings.recordRetentionYears}
-            dir="ltr"
-            max={BILLING_RECORD_YEARS.maximum}
-            min={BILLING_RECORD_YEARS.minimum}
-            name="recordYears"
-            required
-            step={1}
-            type="number"
-          />
-        </label>
-        <label>
-          {t("operatorBilling.settings.prefix")}
-          <input
-            defaultValue={settings.invoicePrefix}
-            dir="ltr"
-            maxLength={12}
-            name="invoicePrefix"
-            pattern="[A-Za-z0-9\-]+"
-            required
-          />
-        </label>
-        <label>
-          {t("operatorBilling.settings.provider")}
-          <select
-            defaultValue={settings.paymentProvider}
-            name="paymentProvider"
+          <label className={styles.wide}>
+            {t("operatorBilling.settings.instructionsAr")}
+            <textarea
+              defaultValue={settings.paymentInstructionsAr}
+              dir="rtl"
+              maxLength={2_000}
+              name="paymentInstructionsAr"
+              rows={3}
+            />
+          </label>
+          <p
+            className={`${styles.wide} ${billingStyles.muted}`}
+            id="billing-record-years"
           >
-            {BILLING_PAYMENT_PROVIDERS.map((provider) => (
-              <option key={provider} value={provider}>
-                {t(`operatorBilling.settings.provider.${provider}`)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={styles.wide}>
-          {t("operatorBilling.settings.instructionsEn")}
-          <textarea
-            defaultValue={settings.paymentInstructionsEn}
-            dir="ltr"
-            maxLength={2_000}
-            name="paymentInstructionsEn"
-            rows={3}
-          />
-        </label>
-        <label className={styles.wide}>
-          {t("operatorBilling.settings.instructionsAr")}
-          <textarea
-            defaultValue={settings.paymentInstructionsAr}
-            dir="rtl"
-            maxLength={2_000}
-            name="paymentInstructionsAr"
-            rows={3}
-          />
-        </label>
-        <p
-          className={`${styles.wide} ${billingStyles.muted}`}
-          id="billing-record-years"
-        >
-          {t("operatorBilling.settings.recordYearsHelp", {
-            minimum: BILLING_RECORD_YEARS.minimum,
-          })}
-        </p>
-        <p className={`${styles.wide} ${billingStyles.muted}`}>
-          {t("operatorBilling.settings.note")}
-        </p>
-      </div>
-      <footer className={styles.dialogActions}>
-        <button className={styles.primaryButton} disabled={saving}>
-          {t("billing.save")}
-        </button>
-      </footer>
+            {t("operatorBilling.settings.recordYearsHelp", {
+              minimum: BILLING_RECORD_YEARS.minimum,
+            })}
+          </p>
+          <p className={`${styles.wide} ${billingStyles.muted}`}>
+            {t("operatorBilling.settings.note")}
+          </p>
+        </div>
+        <footer className={styles.dialogActions}>
+          {canManage ? (
+            <button className={styles.primaryButton} disabled={saving}>
+              {t("billing.save")}
+            </button>
+          ) : null}
+        </footer>
+      </fieldset>
     </form>
   );
 }

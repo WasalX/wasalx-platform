@@ -106,4 +106,10 @@ export const englishBillingMessages = {
   "billing.method.CASH": "Cash",
   "billing.method.CARD": "Card",
   "billing.method.OTHER": "Other",
+  "billing.feature.meta.guided-signup": "Guided WhatsApp signup",
+  "billing.feature.meta.coexistence": "WhatsApp Business app alongside WasalX",
+  "billing.feature.routing.external-connectors": "Data services",
+  "billing.feature.routing.customer": "Customer routing changes",
+  "billing.feature.automation.plugin-actions": "Plugin action changes",
+  "billing.feature.reports": "Reports",
 } as const satisfies MessageDictionary;

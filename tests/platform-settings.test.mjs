@@ -14,8 +14,8 @@ import { FeaturesController } from "../services/control-api/dist/features.contro
 import { PlatformSettingsController } from "../services/control-api/dist/platform-settings.controller.js";
 import { PlatformSettingsService } from "../services/control-api/dist/platform-settings.service.js";
 import { WebhookSecretResolutionError } from "../services/control-api/dist/webhook-secret.service.js";
-import { arabicPlatformSettingsMessages } from "../lib/i18n/messages/ar/platform-settings.ts";
-import { englishPlatformSettingsMessages } from "../lib/i18n/messages/en/platform-settings.ts";
+import { arabicMessages } from "../lib/i18n/messages/ar/index.ts";
+import { englishMessages } from "../lib/i18n/messages/en/index.ts";
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const request = {
@@ -99,15 +99,12 @@ test("a feature keeps the state its server variable gave it until someone change
 
 test("every feature has a name and an explanation in both languages", () => {
   for (const key of PRODUCT_FEATURES.keys())
-    for (const suffix of ["", ".help"])
-      for (const messages of [
-        englishPlatformSettingsMessages,
-        arabicPlatformSettingsMessages,
+    for (const messages of [englishMessages, arabicMessages])
+      for (const text of [
+        `billing.feature.${key}`,
+        `platformSettings.feature.${key}.help`,
       ])
-        assert.ok(
-          messages[`platformSettings.feature.${key}${suffix}`],
-          `${key}${suffix}`,
-        );
+        assert.ok(messages[text], text);
 });
 
 test("a route refuses a workspace without its feature, and the portal can read what is on", async () => {

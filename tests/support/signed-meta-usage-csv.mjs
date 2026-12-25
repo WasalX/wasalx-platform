@@ -193,6 +193,12 @@ export async function assertSignedUsageCsv(
             const fromField = workspace.getByLabel(copy["cost.from"], {
               exact: true,
             });
+            await workspace
+              .getByRole("combobox", {
+                name: copy["officialAdmin.costs.month"],
+                exact: true,
+              })
+              .selectOption("custom");
             await expect(fromField).toHaveValue(fixture.from.slice(0, 16));
             await expect(
               workspace.getByLabel(copy["cost.to"], { exact: true }),

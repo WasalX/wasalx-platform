@@ -52,6 +52,7 @@ import { listLimit } from "./list-pagination.js";
 import { Requires } from "./permission.guard.js";
 import {
   PlatformOperatorGuard,
+  RequiresPlatform,
   PlatformOperatorOnly,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
@@ -330,6 +331,7 @@ export class PlatformBillingController {
   }
 
   @Post("plans")
+  @RequiresPlatform("costs:manage")
   savePlan(
     @Req() request: PlatformOperatorRequest,
     @Headers("idempotency-key") key: string | undefined,
@@ -341,6 +343,7 @@ export class PlatformBillingController {
   }
 
   @Post("settings")
+  @RequiresPlatform("costs:manage")
   saveSettings(
     @Req() request: PlatformOperatorRequest,
     @Headers("idempotency-key") key: string | undefined,
@@ -352,6 +355,7 @@ export class PlatformBillingController {
   }
 
   @Post("tenants/:tenantId/subscription")
+  @RequiresPlatform("costs:manage")
   setSubscription(
     @Req() request: PlatformOperatorRequest,
     @Headers("idempotency-key") key: string | undefined,
@@ -364,6 +368,7 @@ export class PlatformBillingController {
   }
 
   @Post("tenants/:tenantId/cancellation")
+  @RequiresPlatform("costs:manage")
   cancel(
     @Req() request: PlatformOperatorRequest,
     @Headers("idempotency-key") key: string | undefined,
@@ -376,6 +381,7 @@ export class PlatformBillingController {
   }
 
   @Post("tenants/:tenantId/invoices/:invoiceId/payments")
+  @RequiresPlatform("costs:manage")
   recordPayment(
     @Req() request: PlatformOperatorRequest,
     @Headers("idempotency-key") key: string | undefined,
@@ -390,6 +396,7 @@ export class PlatformBillingController {
   }
 
   @Post("tenants/:tenantId/invoices/:invoiceId/void")
+  @RequiresPlatform("costs:manage")
   voidInvoice(
     @Req() request: PlatformOperatorRequest,
     @Headers("idempotency-key") key: string | undefined,

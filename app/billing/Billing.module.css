@@ -457,3 +457,8 @@
     justify-self: start;
   }
 }
+
+/* Groups a form's fields so they can all be read-only; it adds no box of its own. */
+.fields {
+  display: contents;
+}

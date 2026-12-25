@@ -4,6 +4,7 @@ import { defaultLocale, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { I18nProvider } from "../I18nProvider";
 import { PlatformConsole } from "../platform/PlatformConsole";
+import { permissionsForPlatformRoles } from "../../packages/core/src/platform-permissions.ts";
 import "../globals.css";
 import type {
   PlatformOverview,
@@ -112,6 +113,7 @@ const tenants: TenantOperationsPage = {
       name: "Northstar Group",
       slug: "northstar",
       tenant_state: "ACTIVE",
+      allowed_actions: ["SUSPEND"],
       operation_id: "20000000-0000-4000-8000-000000000001",
       action: "PROVISION",
       status: "COMPLETE",
@@ -212,6 +214,8 @@ const tenants: TenantOperationsPage = {
 };
 
 const operator = {
+  subject: "storybook-operator",
+  permissions: permissionsForPlatformRoles(["platform_owner"]),
   displayName: "Lina Al-Faraj",
   email: "lina.ops@wasalx.example",
   authenticatedAt: Math.floor((now - 60_000) / 1_000),

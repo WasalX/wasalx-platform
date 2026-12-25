@@ -16,6 +16,7 @@ import { isMetaAppId } from "./meta-webhook-apps.js";
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
+  RequiresPlatform,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
 import { PlatformSettingsService } from "./platform-settings.service.js";
@@ -37,12 +38,14 @@ const PAGE_SIZE = 50;
 export class PlatformSettingsController {
   constructor(private readonly settings: PlatformSettingsService) {}
 
+  @RequiresPlatform("settings:manage")
   @Get("features")
   @Header("Cache-Control", "no-store")
   features() {
     return this.settings.features();
   }
 
+  @RequiresPlatform("settings:manage")
   @Get("features/:key/workspaces")
   @Header("Cache-Control", "no-store")
   workspaces(
@@ -58,6 +61,7 @@ export class PlatformSettingsController {
     );
   }
 
+  @RequiresPlatform("settings:manage")
   @Get("features/:key/history")
   @Header("Cache-Control", "no-store")
   history(@Param("key") key: string, @Query("cursor") cursor?: unknown) {
@@ -67,6 +71,7 @@ export class PlatformSettingsController {
     });
   }
 
+  @RequiresPlatform("settings:manage")
   @Put("features/:key")
   setMode(
     @Req() request: PlatformOperatorRequest,
@@ -84,6 +89,7 @@ export class PlatformSettingsController {
     );
   }
 
+  @RequiresPlatform("settings:manage")
   @Put("features/:key/workspaces/:tenantId")
   setWorkspace(
     @Req() request: PlatformOperatorRequest,
@@ -104,12 +110,14 @@ export class PlatformSettingsController {
     );
   }
 
+  @RequiresPlatform("settings:manage")
   @Get("meta-apps")
   @Header("Cache-Control", "no-store")
   metaApps() {
     return this.settings.metaApps();
   }
 
+  @RequiresPlatform("settings:manage")
   @Put("meta-apps/:appId")
   saveMetaApp(
     @Req() request: PlatformOperatorRequest,

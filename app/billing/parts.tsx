@@ -427,7 +427,7 @@ export function PlanLimits({
             included
               ? "billing.plan.featureIncluded"
               : "billing.plan.featureExcluded",
-            { name: t(`platformSettings.feature.${key}`) },
+            { name: t(`billing.feature.${key}`) },
           )}
         </li>
       ))}

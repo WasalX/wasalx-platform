@@ -17,6 +17,13 @@ const bash = process.platform === "win32"
     .filter((candidate): candidate is string => Boolean(candidate)).find(existsSync) ?? "bash"
   : "bash";
 
+test("the base development stack publishes ports on loopback only", async () => {
+  const { services } = parseYaml(await read("compose.yaml"));
+  const published = Object.values(services as Record<string, { ports?: string[] }>).flatMap((service) => service.ports ?? []);
+  assert.ok(published.length >= 2);
+  for (const port of published) assert.match(port, /^127\.0\.0\.1:/u);
+});
+
 test("CI and Zammad fixture image pins match Compose", async () => {
   const { services } = parseYaml(await read("compose.yaml"));
   const fullCompose = parseYaml(await read("compose.full.yaml"), { merge: true, logLevel: "error" });
@@ -1844,6 +1851,7 @@ test("Helm exposes bounded platform OIDC and metering runtime configuration", as
     "PLATFORM_OPERATOR_OIDC_CLIENT_ID",
     "PLATFORM_OPERATOR_OIDC_REDIRECT_URI",
     "PLATFORM_OPERATOR_MAX_AUTH_AGE_SECONDS",
+    "PLATFORM_OWNER_EMAIL",
     "OIDC_PRIVILEGED_ACR_VALUES",
     "OIDC_PRIVILEGED_MFA_AMR_VALUES",
     "METERING_CATCHUP_PERIODS_PER_TICK",

@@ -104,4 +104,10 @@ export const arabicBillingMessages = {
   "billing.method.CASH": "نقدًا",
   "billing.method.CARD": "بطاقة",
   "billing.method.OTHER": "طريقة أخرى",
+  "billing.feature.meta.guided-signup": "الربط الموجّه مع واتساب",
+  "billing.feature.meta.coexistence": "تطبيق واتساب للأعمال مع WasalX",
+  "billing.feature.routing.external-connectors": "خدمات البيانات",
+  "billing.feature.routing.customer": "تغييرات توجيه العملاء",
+  "billing.feature.automation.plugin-actions": "تغييرات إجراءات الإضافات",
+  "billing.feature.reports": "التقارير",
 } as const satisfies MessageDictionary;

@@ -148,7 +148,7 @@ function FeatureSettings({ operator }: { operator: Operator }) {
       <ListState loading={!data} failed={failed} retry={() => void reload()} />
       <div className={`${tools.list} ${tools.inset}`}>
         {data?.items.map((feature) => {
-          const name = t(`platformSettings.feature.${feature.key}`),
+          const name = t(`billing.feature.${feature.key}`),
             expanded = open === feature.key;
           const action = t(
             expanded ? "platformSettings.close" : "platformSettings.change",

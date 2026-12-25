@@ -16,7 +16,10 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/export$/iu,
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/statements(?:\/[0-9a-f-]{36})?$/iu,
       /^tenants\/[0-9a-f-]{36}\/provisioning$/iu,
+      /^tenants\/[0-9a-f-]{36}\/closure$/iu,
       /^waha-workers$/u,
+      /^waha-outbound-safety$/u,
+      /^operators(?:\/me)?$/u,
       /^support-access\/[0-9a-f-]{36}$/iu,
       /^support-access\/[0-9a-f-]{36}\/overview$/iu,
     ],
@@ -29,6 +32,7 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^tenants\/[0-9a-f-]{36}\/provisioning\/retry$/iu,
       /^tenants\/[0-9a-f-]{36}\/suspend$/iu,
       /^tenants\/[0-9a-f-]{36}\/resume$/iu,
+      /^tenants\/[0-9a-f-]{36}\/closure(?:\/(?:cancel|retry))?$/iu,
       /^support-access$/u,
       /^support-access\/[0-9a-f-]{36}\/cancel$/iu,
       /^metering\/rates$/u,
@@ -47,8 +51,9 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^settings\/features\/[a-z0-9._-]{1,128}\/workspaces\/[0-9a-f-]{36}$/iu,
       /^settings\/meta-apps\/[0-9]{5,32}$/u,
       /^metering\/tenants\/[0-9a-f-]{36}\/quotas\/[A-Z_]+$/u,
+      /^operators\/[A-Za-z0-9][A-Za-z0-9._:|@-]{0,254}\/roles$/u,
     ],
-    PATCH: [/^waha-workers\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/mode$/u],
+    PATCH: [/^waha-workers\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\/mode$/u, /^waha-outbound-safety$/u],
   };
   return (routes[method] ?? []).some((pattern) => pattern.test(path));
 }

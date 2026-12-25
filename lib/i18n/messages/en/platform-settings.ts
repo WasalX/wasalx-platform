@@ -17,23 +17,16 @@ export const englishPlatformSettingsMessages = {
   "platformSettings.changed":
     "Someone else changed this. The latest setting is shown.",
   "platformSettings.more": "Show more",
-  "platformSettings.feature.meta.guided-signup": "Guided WhatsApp signup",
   "platformSettings.feature.meta.guided-signup.help":
     "Connect a number by signing in with Meta.",
-  "platformSettings.feature.meta.coexistence":
-    "WhatsApp Business app alongside WasalX",
   "platformSettings.feature.meta.coexistence.help":
     "Keep using the app on a connected number. Needs guided signup.",
-  "platformSettings.feature.routing.external-connectors": "Data services",
   "platformSettings.feature.routing.external-connectors.help":
     "Read customer routing data from Notion, Zoho or a web address.",
-  "platformSettings.feature.routing.customer": "Customer routing changes",
   "platformSettings.feature.routing.customer.help":
     "Edit and publish customer routing. Existing routing keeps working when this is off.",
-  "platformSettings.feature.automation.plugin-actions": "Plugin action changes",
   "platformSettings.feature.automation.plugin-actions.help":
     "Add and edit plugin actions. Existing actions keep working when this is off.",
-  "platformSettings.feature.reports": "Reports",
   "platformSettings.feature.reports.help": "Open the reports screen.",
   "platformSettings.state.defaultOn": "On by default",
   "platformSettings.state.defaultOff": "Off by default",

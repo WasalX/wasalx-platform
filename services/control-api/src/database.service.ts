@@ -17,7 +17,7 @@ function planLimitError(error:unknown){
 @Injectable()
 export class DatabaseService implements OnModuleDestroy {
   private readonly pool:Pool;
-  constructor(){const connectionString=process.env.DATABASE_URL;if(!connectionString)throw new Error("DATABASE_URL is required");this.pool=new Pool({connectionString,max:Number(process.env.DATABASE_POOL_SIZE??20),statement_timeout:15_000,application_name:"wasalx-control-api"})}
+  constructor(){const connectionString=process.env.DATABASE_URL;if(!connectionString)throw new Error("DATABASE_URL is required");this.pool=new Pool({connectionString,/* Compiling plans costs more than these short reads take. */options:"-c jit=off",max:Number(process.env.DATABASE_POOL_SIZE??20),statement_timeout:15_000,application_name:"wasalx-control-api"})}
   async withTenant<T>(tenantId:string,operation:(client:PoolClient)=>Promise<T>){const client=await this.pool.connect();try{await client.query("BEGIN");await setMetaTestPhoneTransaction(client,tenantId);const result=await operation(client);await client.query("COMMIT");return result}catch(error){await client.query("ROLLBACK");throw planLimitError(error)??error}finally{client.release()}}
   async ready(){const result=await this.pool.query<{ok:number}>("SELECT 1 AS ok");return result.rows[0]?.ok===1}
   async pendingNativeMembershipTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_native_membership_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}

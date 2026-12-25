@@ -1441,6 +1441,8 @@ export const arabicTenantMessages = {
   "tenant.deliveries.preview.body":
     "افتح مساحة عمل فعلية لعرض تفاصيل الرسائل وإعادة المحاولة.",
   "tenant.deliveries.errors.reveal": "تعذر عرض الرسالة.",
+  "tenant.deliveries.errors.revealAccess":
+    "يمكنك قراءة هذه الرسالة فقط إذا كان بإمكانك فتح محادثتها. اطلب الوصول من مسؤول مساحة العمل.",
   "tenant.deliveries.errors.reviewQueue": "تعذر تحميل القائمة.",
   "tenant.deliveries.errors.details": "تعذر تحميل تفاصيل الرسالة.",
   "tenant.deliveries.errors.reviewDetails": "تعذر تحميل هذا العنصر.",

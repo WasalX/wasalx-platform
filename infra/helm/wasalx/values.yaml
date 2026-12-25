@@ -140,9 +140,21 @@ platformOperatorOidc:
   clientId: "wasalx-platform-portal"
   redirectUri: "https://app.example.com/platform/auth/callback"
   maxAuthAgeSeconds: "900"
+  # The operator who becomes the first platform owner. Used only while there is no owner.
+  ownerEmail: ""
 metering:
   catchupPeriodsPerTick: "4"
   reconcileIntervalMs: "60000"
+# Request limits for the control API, counted in Redis across replicas.
+# trustedProxyHops is the number of proxies between the internet and the API
+# (for example 2 for cloudflared plus an ingress that appends to
+# X-Forwarded-For). If it is too low, the public limit sees only a private
+# proxy address and does not apply.
+apiRateLimits:
+  trustedProxyHops: "1"
+  memberPerMinute: "1200"
+  invitationsPerHour: "200"
+  publicFailuresPerMinute: "120"
 
 # Independent daily logical recovery artifact. Production must replace the
 # image with its published digest, provide a backup-only database login and
@@ -206,8 +218,8 @@ provisioner:
   reconcilerServiceAccountNamespace: ""
   workspaceBaseDomain: "support.example.com"
   oidcIssuer: "https://identity.example.com/realms/wasalx"
-  packageVersion: "0.5.102"
-  packageSha256: "284bcc2718ffa36028bb3062f3b11242ec072ffe3d538e48f16bb35df1dc3063"
+  packageVersion: "0.5.103"
+  packageSha256: "86a5fa34049b13847f38185a06a4ea33c810f63f92ee57031b8863a3a451df0a"
 
   reconcileTimeoutMs: "45000"
   driverTimeoutMs: "60000"

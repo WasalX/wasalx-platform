@@ -78,7 +78,7 @@ x-full-zammad-environment: &full-zammad-environment
 
 x-full-zammad-service: &full-zammad-service
   profiles: [full]
-  image: wasalx/zammad:7.2.3-wasalx-0.5.102
+  image: wasalx/zammad:7.2.3-wasalx-0.5.103
 
   build:
     context: .
@@ -88,8 +88,8 @@ x-full-zammad-service: &full-zammad-service
       NODE_IMAGE: node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d
       COMMIT_SHA: ${COMMIT_SHA:-unknown}
       WASALX_CANDIDATE_TREE: ${WASALX_CANDIDATE_TREE:-unfrozen}
-      WASALX_PACKAGE_VERSION: "0.5.102"
-      WASALX_PACKAGE_SHA256: 284bcc2718ffa36028bb3062f3b11242ec072ffe3d538e48f16bb35df1dc3063
+      WASALX_PACKAGE_VERSION: "0.5.103"
+      WASALX_PACKAGE_SHA256: 86a5fa34049b13847f38185a06a4ea33c810f63f92ee57031b8863a3a451df0a
 
   init: true
   mem_limit: 1g
@@ -276,8 +276,8 @@ services:
       METERING_RECONCILE_INTERVAL_MS: "60000"
       PROVISIONING_DRIVER_URL: ${WASALX_PROVISIONING_DRIVER_URL:-}
       PROVISIONING_DRIVER_JWT_SECRET: ${WASALX_PROVISIONING_DRIVER_JWT_SECRET:-}
-      WASALX_ZAMMAD_PACKAGE_VERSION: ${WASALX_ZAMMAD_PACKAGE_VERSION:-0.5.102}
-      WASALX_ZAMMAD_PACKAGE_SHA256: ${WASALX_ZAMMAD_PACKAGE_SHA256:-284bcc2718ffa36028bb3062f3b11242ec072ffe3d538e48f16bb35df1dc3063}
+      WASALX_ZAMMAD_PACKAGE_VERSION: ${WASALX_ZAMMAD_PACKAGE_VERSION:-0.5.103}
+      WASALX_ZAMMAD_PACKAGE_SHA256: ${WASALX_ZAMMAD_PACKAGE_SHA256:-86a5fa34049b13847f38185a06a4ea33c810f63f92ee57031b8863a3a451df0a}
 
       ZAMMAD_CONFIGURATOR_IMAGE: ${WASALX_ZAMMAD_CONFIGURATOR_IMAGE:-}
       ZAMMAD_NGINX_IMAGE: ${WASALX_ZAMMAD_NGINX_IMAGE:-}
@@ -292,6 +292,7 @@ services:
       PLATFORM_OPERATOR_OIDC_AUDIENCE: wasalx-platform-api
       PLATFORM_OPERATOR_OIDC_JWKS_URI: http://keycloak:8080/realms/wasalx-platform/protocol/openid-connect/certs
       PLATFORM_OPERATOR_MAX_AUTH_AGE_SECONDS: "900"
+      PLATFORM_OWNER_EMAIL: ${WASALX_FULL_PLATFORM_OWNER_EMAIL:-fixture-0007@example.test}
       ALLOW_INSECURE_PLATFORM_OPERATOR_OIDC: "true"
       INVITATION_TOKEN_ENCRYPTION_PUBLIC_KEY: ${WASALX_INVITATION_TOKEN_PUBLIC_KEY:?Set WASALX_INVITATION_TOKEN_PUBLIC_KEY}
       INVITATION_TOKEN_KEY_VERSION: ${WASALX_INVITATION_TOKEN_KEY_VERSION:-local-v1}
@@ -1171,8 +1172,8 @@ services:
         node --version;
         pg_dump --version;
         printf '%s  %s\n'
-        '284bcc2718ffa36028bb3062f3b11242ec072ffe3d538e48f16bb35df1dc3063'
-        '/app/artifacts/wasalx-0.5.102.zpm' | sha256sum --check --strict
+        '86a5fa34049b13847f38185a06a4ea33c810f63f92ee57031b8863a3a451df0a'
+        '/app/artifacts/wasalx-0.5.103.zpm' | sha256sum --check --strict
 
     user: "1000:1000"
     read_only: true
