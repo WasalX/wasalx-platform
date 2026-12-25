@@ -812,6 +812,7 @@ concurrentTest(
       ],
       "tests/helpers/public-browser-trace.py": ["application-e2e", "storybook"],
       "tests/helpers/quality-workflow-fixture.mjs": [],
+      "tests/helpers/setup-workspace.mjs": ["application-e2e"],
       "tests/helpers/synthetic-browser-trace.mjs": ["storybook"],
       "tests/helpers/tenant-lanes.mjs": [],
       "tests/helpers/tenant-portal-source.mjs": [],
