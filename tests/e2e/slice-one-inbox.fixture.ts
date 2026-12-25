@@ -259,7 +259,7 @@ async function installInbox(
           ? { owner_id: input.owner_id, owner: "Synthetic agent" }
           : {}),
         ...(input.state_id
-          ? { closed: input.state_id === "4", state: "closed" }
+          ? { closed: input.state_id === "4", state: input.state_id === "4" ? "closed" : "open" }
           : {}),
         updated_at: changedAt,
       };
@@ -840,6 +840,44 @@ export function registerSliceOneInboxJourneys(
       expect(fixture.sends[0]).toMatchObject({
         body: "Synthetic takeover reply, changed",
       });
+    });
+
+    test("sends and closes with one choice, then reopens", async ({ page }) => {
+      const fixture = await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      await start(page);
+      await message(page).fill("Synthetic last reply");
+      if ((page.viewportSize()?.width ?? 0) === 390)
+        await page
+          .getByRole("button", {
+            name: t("conversationPieces.composer.add"),
+            exact: true,
+          })
+          .click();
+      await page
+        .getByRole("button", {
+          name: t("conversationPieces.composer.sendOptions"),
+          exact: true,
+        })
+        .filter({ visible: true })
+        .click();
+      await page
+        .getByRole("menuitem", {
+          name: t("conversation.sendAndClose", { number: first.number }),
+        })
+        .click();
+      await expect(
+        page.getByText(t("conversation.caseClosed"), { exact: true }),
+      ).toBeVisible();
+      expect(fixture.operations.slice(-2)).toEqual(["REPLY", "UPDATE"]);
+      expect(fixture.updates.map((input) => input.state_id)).toEqual(["4"]);
+      await page
+        .getByRole("button", { name: t("conversation.reopen"), exact: true })
+        .first()
+        .click();
+      await expect(message(page)).toBeEnabled();
+      expect(fixture.updates.map((input) => input.state_id)).toEqual(["4", "2"]);
     });
 
     test("assigns at once and recovers an unknown result without a second write", async ({
