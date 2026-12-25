@@ -11,7 +11,7 @@
 .older:disabled { opacity: 0.6; cursor: progress; }
 .subject { display: flex; align-items: center; gap: var(--wx-space-2); margin: 0 0 var(--wx-space-3); font-size: var(--wx-font-size-4); font-weight: var(--wx-weight-semibold); overflow-wrap: anywhere; }
 .subject svg { inline-size: 1.125rem; block-size: 1.125rem; flex: none; }
-.jump { position: absolute; z-index: 1; inset-block-end: var(--wx-space-3); inset-inline-end: var(--wx-space-4); display: inline-flex; min-block-size: var(--wx-control-height); align-items: center; gap: var(--wx-space-2); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-control-height); background: var(--wx-color-surface); box-shadow: 0 0.25rem 1rem var(--wx-color-control-shadow); color: var(--wx-color-text); padding-inline: var(--wx-space-3) var(--wx-space-4); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); cursor: pointer; }
+.jump { position: absolute; z-index: 1; inset-block-end: var(--wx-space-3); inset-inline-end: var(--wx-space-4); display: inline-flex; min-block-size: var(--wx-control-height); align-items: center; gap: var(--wx-space-2); border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-dialog); background: var(--wx-color-surface); box-shadow: var(--wx-shadow-dialog); color: var(--wx-color-text); padding-inline: var(--wx-space-3) var(--wx-space-4); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); cursor: pointer; }
 .jump svg { inline-size: var(--wx-icon-size-inline); block-size: var(--wx-icon-size-inline); }
 .caseLink { min-block-size: 0; border: 0; background: transparent; color: inherit; padding: 0; font: inherit; font-weight: var(--wx-weight-semibold); text-decoration: underline; text-underline-offset: 0.15em; cursor: pointer; }
 .failed { display: inline-flex; align-items: center; gap: var(--wx-space-1); color: var(--wx-hue-coral-text); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); }
@@ -35,7 +35,7 @@
 .voice > :last-child { margin-inline-start: auto; }
 .voiceClock { display: inline-flex; align-items: center; gap: var(--wx-space-2); font-weight: var(--wx-weight-semibold); font-variant-numeric: tabular-nums; }
 .voiceClock > i { inline-size: 0.625rem; block-size: 0.625rem; border-radius: 50%; background: var(--wx-hue-coral-solid); }
-.voiceBars { display: flex; min-inline-size: 0; block-size: 1.25rem; flex: 0 1 auto; align-items: center; gap: 0.125rem; overflow: hidden; }
+.voiceBars { display: flex; min-inline-size: 0; block-size: 1.25rem; flex: 0 1 auto; align-items: center; gap: 1px; overflow: hidden; }
 .voiceBars i { inline-size: 0.1875rem; flex: none; border-radius: var(--wx-radius-tag); background: var(--wx-color-accent); }
 
 
