@@ -128,6 +128,7 @@ export const arabicAccountMessages = {
     "منح شخصًا الوصول إلى سجل مجموعة",
   "auditLog.action.group_workspace.access_revoked":
     "أزال الوصول إلى سجل مجموعة",
+  "auditLog.action.group_workspace.note_added": "أضاف ملاحظة للفريق في مجموعة",
   "auditLog.action.group_workspace.details_updated":
     "غيّر مسؤول مجموعة أو وسومها أو ملاحظتها",
   "auditLog.action.rule_set.created": "أنشأ قاعدة",

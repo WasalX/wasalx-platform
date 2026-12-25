@@ -226,6 +226,7 @@ export const unitFiles = [
   "tests/conversation-pieces.test.ts",
   "tests/open-conversation.test.ts",
   "tests/group-about.test.ts",
+  "tests/group-notes.test.mjs",
   "tests/group-chat-logic.test.ts",
   "tests/agent-ticket-destination.test.ts",
   "tests/plugin-operator-ui.test.mjs",

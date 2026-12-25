@@ -8,6 +8,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 import { formatNumber } from "../../lib/i18n/format";
 import { IconButton } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
@@ -35,6 +36,7 @@ export function Composer({
   label,
   maxLength,
   mode,
+  noteOpen = false,
   onChange,
   onModeChange,
   onSubmit,
@@ -79,7 +81,8 @@ export function Composer({
         : "conversationPieces.composer.send",
   );
   const switchMode = (next: "reply" | "note", toText: boolean) => {
-    onModeChange?.(next);
+    // The field may be closed for one mode only, so it changes before it takes the focus.
+    flushSync(() => onModeChange?.(next));
     if (toText) boxRef.current?.querySelector("textarea")?.focus();
   };
   const send = () => {
@@ -147,7 +150,7 @@ export function Composer({
                 : "conversationPieces.composer.add",
             )}
             className={styles.add}
-            disabled={disabled}
+            disabled={disabled && !noteOpen}
             onClick={() => setTrayOpen(!trayOpen)}
             onMouseDown={keepFocus}
             ref={addRef}
@@ -202,7 +205,9 @@ export function Composer({
               <button
                 aria-pressed={mode === option}
                 disabled={
-                  disabled || busy || (option === "reply" && replyDisabled)
+                  busy ||
+                  (disabled && !(noteOpen && option === "note")) ||
+                  (option === "reply" && replyDisabled)
                 }
                 key={option}
                 onClick={(event) =>
@@ -235,7 +240,7 @@ export function Composer({
               {canNote ? (
                 <IconButton
                   className={styles.phoneOnly}
-                  disabled={busy || disabled}
+                  disabled={busy || (disabled && !noteOpen)}
                   icon="lock"
                   label={t("conversationPieces.composer.note")}
                   onClick={() => switchMode("note", true)}

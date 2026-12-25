@@ -4,6 +4,7 @@ import type { Locale } from "../../lib/i18n/locales";
 import type {
   GroupDeliveryState,
   GroupMessage,
+  GroupNote,
   GroupParticipant,
   GroupTicket,
 } from "./group-types";
@@ -36,9 +37,10 @@ export const mentionUsable = (
   textLength + person.mention_token.length + 3 <= 4096 &&
   !chosen.some((item) => item.id === person.id);
 
-export type ThreadItem = {
-  message: GroupMessage;
-  /** Set on the first message of each calendar day in the reader's zone. */
+export type ThreadItem = (
+  { message: GroupMessage; note: null } | { message: null; note: GroupNote }
+) & {
+  /** Set on the first item of each calendar day in the reader's zone. */
   day: string | null;
   isNew: boolean;
   showAuthor: boolean;
@@ -47,24 +49,70 @@ export type ThreadItem = {
 const author = (message: GroupMessage) =>
   `${message.from_me ? "team" : "customer"}:${message.sender_phone ?? ""}:${message.participant_name ?? ""}`;
 
-/** Oldest first, with one name for each run of messages and a divider for each day. */
+/**
+ * Oldest first, with one name for each run of messages and a divider for each day.
+ * Each note stands after the messages that came before it.
+ */
 export function threadItems(
   newestFirst: readonly GroupMessage[],
   newFrom: string | null,
   dayOf: (instant: string) => string,
+  notes: readonly GroupNote[] = [],
 ): ThreadItem[] {
-  let previous: GroupMessage | null = null;
+  let previous: string | null = null;
   let day: string | null = null;
-  return [...newestFirst].reverse().map((message) => {
-    const current = dayOf(message.provider_timestamp);
+  const items: ThreadItem[] = [];
+  const add = (
+    entry: Pick<ThreadItem, "message" | "note">,
+    at: string,
+    by: string,
+    isNew: boolean,
+  ) => {
+    const current = dayOf(at);
     const newDay = current !== day;
-    const isNew = message.id === newFrom;
-    const showAuthor =
-      newDay || isNew || !previous || author(previous) !== author(message);
-    previous = message;
+    items.push({
+      ...entry,
+      day: newDay ? current : null,
+      isNew,
+      showAuthor: newDay || isNew || previous !== by,
+    } as ThreadItem);
+    previous = by;
     day = current;
-    return { message, day: newDay ? current : null, isNew, showAuthor };
-  });
+  };
+  const waiting = [...notes].reverse();
+  const addNotes = (before: number) => {
+    while (waiting[0] && Date.parse(waiting[0].created_at) < before) {
+      const note = waiting.shift()!;
+      add(
+        { message: null, note },
+        note.created_at,
+        `note:${note.author}`,
+        false,
+      );
+    }
+  };
+  for (const message of [...newestFirst].reverse()) {
+    addNotes(Date.parse(message.provider_timestamp));
+    add(
+      { message, note: null },
+      message.provider_timestamp,
+      author(message),
+      message.id === newFrom,
+    );
+  }
+  addNotes(Infinity);
+  return items;
+}
+
+/** Newest first, each note once. */
+export function joinNotes(
+  shown: readonly GroupNote[],
+  more: readonly GroupNote[],
+) {
+  const byId = new Map([...shown, ...more].map((note) => [note.id, note]));
+  return [...byId.values()].sort(
+    (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
+  );
 }
 
 /** The first of the last `unread` customer messages, or null when it is not loaded. */

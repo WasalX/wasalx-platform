@@ -141,6 +141,8 @@ export const englishAccountMessages = {
     "gave a person access to group history",
   "auditLog.action.group_workspace.access_revoked":
     "removed access to group history",
+  "auditLog.action.group_workspace.note_added":
+    "added a note for the team in a group",
   "auditLog.action.group_workspace.details_updated":
     "changed the owner, tags or note of a group",
   "auditLog.action.rule_set.created": "created a rule",

@@ -61,6 +61,15 @@ export type GroupMessage = {
   media_mime_type: string | null;
   media_available: boolean;
 };
+/** A note for staff. It never goes to WhatsApp. */
+export type GroupNote = {
+  id: string;
+  author: string;
+  text: string;
+  created_at: string;
+};
+/** Older servers leave the notes out; then the chat has none. */
+export type GroupMessagePage = Page<GroupMessage> & { notes?: GroupNote[] };
 export type GroupTicket = {
   ticket_number: string;
   title: string;

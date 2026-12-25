@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { MediaUploadAdmission, WORKSPACE_INLINE_MEDIA_TYPES } from "@wasalx/core/media";
 import { readWorkspaceUpload, validateWorkspaceUpload, WORKSPACE_UPLOAD_TYPE } from "./workspace-binary.js";
 import { appendAudit, appendOperationAudit } from "./audit.js";
+import { addGroupNote, withGroupNotes } from "./group-notes.js";
 import { requireFeature } from "./feature.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
@@ -30,7 +31,7 @@ const READS = new Set(["CONVERSATION_LIST",
   "WAITING_SUMMARY", "REPORT_SUMMARY", "RATING_SHOW", "TARGET_ALERTS_SHOW",
   "CONVERSATION_START_OPTIONS", "CONVERSATION_START_RECEIPT", "TICKET_TEMPLATE_LIST", "TICKET_TEMPLATE_RECEIPT"]);
 const REPORT_ROLES = new Set(["tenant_owner", "tenant_admin", "supervisor"]);
-const WRITES = new Set(["IDENTITY_INITIALIZE", "IDENTITY_PREPARE", "IDENTITY_GRANT", "IDENTITY_BIND", "IDENTITY_COMPLETE", "REPLY", "UPDATE", "CREATE_TICKET", "REMOVE_UPLOAD", "GROUP_REMOVE_UPLOAD", "GROUP_READ", "GROUP_SEND", "GROUP_REACTION", "GROUP_CREATE_TICKET",
+const WRITES = new Set(["IDENTITY_INITIALIZE", "IDENTITY_PREPARE", "IDENTITY_GRANT", "IDENTITY_BIND", "IDENTITY_COMPLETE", "REPLY", "UPDATE", "CREATE_TICKET", "REMOVE_UPLOAD", "GROUP_REMOVE_UPLOAD", "GROUP_READ", "GROUP_SEND", "GROUP_NOTE", "GROUP_REACTION", "GROUP_CREATE_TICKET",
   "GROUP_LINK_TICKET", "GROUP_REPAIR_TICKET_LINK", "TEAM_CREATE", "TEAM_SAVE", "TEAM_GRANT_SAVE",
   "MAILBOX_CREATE", "MAILBOX_SAVE", "MAILBOX_VERIFY_START", "MAILBOX_VERIFY_RECHECK", "MAILBOX_ACTIVATE", "MAILBOX_PAUSE", "MAILBOX_SIGNATURE_SAVE",
   ...SETUP_WRITES, "CONVERSATION_TAGS_SAVE", "CONVERSATION_FIELDS_SAVE", "AVAILABILITY_SAVE", "CONVERSATION_START", "TICKET_TEMPLATE_SEND"]);
@@ -85,8 +86,11 @@ export class PortalWorkspaceController {
     return false;
   }
 
-  private async run(request: AuthenticatedRequest, body: WorkspaceRequest) {
+  private async run(request: AuthenticatedRequest, body: WorkspaceRequest): Promise<unknown> {
     if (writesWorkspace(body) && !can(request.principal.role, "ticket:write")) throw new ForbiddenException("Workspace access is unavailable");
+    // A note stays here: the help desk, which sends the replies, is only asked who may open the group.
+    if (body.operation === "GROUP_NOTE") return addGroupNote(this.database, request, body.input,
+      groupId => this.run(request, { operation: "GROUP_CHECK", input: { group_id: groupId } }));
     if (body.operation.startsWith("TEAM_")) {
       if (!can(request.principal.role, writesWorkspace(body) ? "team:write" : "team:read")) throw new ForbiddenException("Team administration is unavailable");
       if (writesWorkspace(body)) await this.database.withTenant(request.principal.tenantId,
@@ -239,6 +243,7 @@ export class PortalWorkspaceController {
         } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
       })()), { type: inline ? nativeType : "application/octet-stream", disposition: inline ? "inline" : "attachment", length });
     }
+    result = await withGroupNotes(this.database, request.principal, body.operation, body.input, result);
     return withGroupSetupUsage(this.database, request.principal, body.operation, limitSetupManagement(body.operation, result, request.principal.role));
   }
 

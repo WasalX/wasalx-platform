@@ -117,6 +117,14 @@ export async function verifyWorkspaceClosure({
     for (const id of [tenantId, other]) await seedGroupDetails(asTenant, id);
     const groupDetails = async (id) =>
       asTenant(id, "SELECT note FROM group_details WHERE tenant_id=$1", [id]);
+    const groupNotes = async (id) =>
+      (
+        await asTenant(
+          id,
+          "SELECT body FROM group_notes WHERE tenant_id=$1 ORDER BY body",
+          [id],
+        )
+      ).map((row) => row.body);
     const presentation = async (id) =>
       (
         await asTenant(
@@ -175,11 +183,31 @@ export async function verifyWorkspaceClosure({
     await drain(tenantId);
     assert.equal(objects.size, 1);
     const [bytes] = objects.values();
-    const [exportedGroup] = JSON.parse(new TextDecoder().decode(bytes)).local
-      .groupDetails;
+    const exported = JSON.parse(new TextDecoder().decode(bytes)).local;
+    const [exportedGroup] = exported.groupDetails;
     assert.equal(exportedGroup.group_name, "Closing group");
     assert.deepEqual(exportedGroup.tags, ["VIP"]);
     assert.equal(exportedGroup.note, "Private group note");
+    // The worker also ran the daily cleanup: a note leaves with the group's messages, unless a legal hold keeps the group.
+    assert.deepEqual(await groupNotes(tenantId), [
+      "Kept by a legal hold",
+      "Recent note",
+    ]);
+    const recent = exported.groupNotes.find(
+      (item) => item.body === "Recent note",
+    );
+    assert.equal(recent.author_name, "Synthetic writer");
+    assert.equal(
+      recent.whatsapp_group_id,
+      exportedGroup.whatsapp_group_id,
+      "The export holds the notes too",
+    );
+    await asTenant(
+      tenantId,
+      `UPDATE privacy_legal_holds SET state='RELEASED',released_at=now(),released_by=created_by
+        WHERE tenant_id=$1 AND scope_type='WHATSAPP_GROUP'`,
+      [tenantId],
+    );
     assert.equal(await advance(), 1);
     const grace = await closureOf(tenantId);
     assert.equal(grace.state, "GRACE");
@@ -285,6 +313,8 @@ export async function verifyWorkspaceClosure({
     assert.equal(objects.size, 0, "The erasure removes the exports too");
     assert.deepEqual(await groupDetails(tenantId), []);
     assert.equal((await groupDetails(other)).length, 1);
+    assert.deepEqual(await groupNotes(tenantId), []);
+    assert.equal((await groupNotes(other)).length, 3);
     assert.equal(await advance(), 1);
     assert.equal((await closureOf(tenantId)).state, "STOPPING");
 
@@ -867,5 +897,43 @@ async function seedGroupDetails(asTenant, tenantId) {
     tenantId,
     "INSERT INTO group_details (tenant_id,whatsapp_group_id,tags,note) VALUES ($1,$2,'{VIP}','Private group note')",
     [tenantId, groupId],
+  );
+
+  const heldGroupId = randomUUID();
+  await asTenant(
+    tenantId,
+    "INSERT INTO whatsapp_groups (id,tenant_id,connection_id,external_group_id,display_name) VALUES ($1,$2,$3,$4,'Held group')",
+    [heldGroupId, tenantId, connectionId, `${heldGroupId}@g.us`],
+  );
+  for (const [id, body, days] of [
+    [groupId, "Recent note", 1],
+    [groupId, "Expired note", 31],
+    [heldGroupId, "Kept by a legal hold", 31],
+  ]) {
+    await asTenant(
+      tenantId,
+      `INSERT INTO group_workspace_settings (tenant_id,whatsapp_group_id,capture_enabled,enabled_at,retention_days,visibility,updated_by)
+       SELECT $1,$2,true,now()-interval '60 days',30,'ALL_AGENTS',user_id FROM tenant_memberships WHERE tenant_id=$1 LIMIT 1
+       ON CONFLICT DO NOTHING`,
+      [tenantId, id],
+    );
+    await asTenant(
+      tenantId,
+      `INSERT INTO group_notes (tenant_id,id,whatsapp_group_id,author_name,body,created_at)
+       VALUES ($1,$2,$3,'Synthetic writer',$4,now()-make_interval(days=>$5))`,
+      [tenantId, randomUUID(), id, body, days],
+    );
+  }
+  await asTenant(
+    tenantId,
+    `INSERT INTO privacy_legal_holds (tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+     SELECT $1,'WHATSAPP_GROUP',$2,repeat('b',64),'Synthetic hold',user_id FROM tenant_memberships WHERE tenant_id=$1 LIMIT 1`,
+    [tenantId, heldGroupId],
+  );
+  await asTenant(
+    tenantId,
+    `INSERT INTO retention_policies (tenant_id,resolved_case_days,media_days,next_sweep_at) VALUES ($1,30,30,now()-interval '1 hour')
+     ON CONFLICT (tenant_id) DO UPDATE SET next_sweep_at=EXCLUDED.next_sweep_at`,
+    [tenantId],
   );
 }

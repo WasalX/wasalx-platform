@@ -131,6 +131,7 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.group_workspace.access_granted",
     "auditLog.action.group_workspace.access_revoked",
     "auditLog.action.group_workspace.details_updated",
+    "auditLog.action.group_workspace.note_added",
     "auditLog.action.rule_set.created",
     "auditLog.action.rule_set.cloned",
     "auditLog.action.rule_set.activated",
