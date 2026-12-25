@@ -80,7 +80,7 @@ const overview: PlatformOverview = {
     {
       id: "30000000-0000-4000-8000-000000000001",
       tenant_id: "10000000-0000-4000-8000-000000000001",
-      tenant_name: "Northstar Logistics",
+      tenant_name: "Northstar Group",
       state: "APPROVED",
       scope: "OPERATIONAL_METADATA",
       reason: "Investigating repeated WAHA heartbeat loss.",
@@ -92,7 +92,7 @@ const overview: PlatformOverview = {
     {
       id: "30000000-0000-4000-8000-000000000002",
       tenant_id: "10000000-0000-4000-8000-000000000002",
-      tenant_name: "Apex Field Services",
+      tenant_name: "Cedar Foods",
       state: "PENDING",
       scope: "OPERATIONAL_METADATA",
       reason: "Validating a delayed provisioning health step.",
@@ -108,7 +108,7 @@ const tenants: TenantOperationsPage = {
   items: [
     {
       tenant_id: "10000000-0000-4000-8000-000000000001",
-      name: "Northstar Logistics",
+      name: "Northstar Group",
       slug: "northstar",
       tenant_state: "ACTIVE",
       operation_id: "20000000-0000-4000-8000-000000000001",
@@ -137,7 +137,7 @@ const tenants: TenantOperationsPage = {
     },
     {
       tenant_id: "10000000-0000-4000-8000-000000000002",
-      name: "Apex Field Services",
+      name: "Cedar Foods",
       slug: "apex-field",
       tenant_state: "PROVISIONING",
       operation_id: "20000000-0000-4000-8000-000000000002",
@@ -162,7 +162,7 @@ const tenants: TenantOperationsPage = {
     },
     {
       tenant_id: "10000000-0000-4000-8000-000000000003",
-      name: "Rimal Distribution",
+      name: "Blue Harbor Clinics",
       slug: "rimal",
       tenant_state: "PROVISIONING",
       operation_id: "20000000-0000-4000-8000-000000000003",
@@ -192,7 +192,7 @@ const tenants: TenantOperationsPage = {
     },
     {
       tenant_id: "10000000-0000-4000-8000-000000000004",
-      name: "Safwa Maintenance",
+      name: "Palm Studio",
       slug: "safwa",
       tenant_state: "SUSPENDED",
       operation_id: "20000000-0000-4000-8000-000000000004",
