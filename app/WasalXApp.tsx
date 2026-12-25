@@ -19,7 +19,7 @@ import { MetaCostDisclosure } from "./MetaCostDisclosure";
 import { NotificationCenter } from "./NotificationCenter";
 import { PAGE_ACTIONS_ID, PAGE_RECORD_ID } from "./PageActions";
 import { DASHBOARD_VIEW_HEADER, dashboardCovers, dashboardScope } from "../lib/dashboard-scope.ts";
-import { attentionCount, issueDeliveries, type DashboardData, type NavigationTarget } from "./dashboard-data";
+import { attentionCount, issueDeliveryCount, type DashboardData, type NavigationTarget } from "./dashboard-data";
 import { formatInitials } from "../lib/i18n/format.ts";
 import { Avatar, Tag } from "./design-system/kit.tsx";
 import type { WaitingSummary } from "../lib/reports-contract.ts";
@@ -1428,7 +1428,7 @@ function TenantWasalXApp({
               navigation={visibleNavigation}
               workspaces={workspaces}
               canSwitchWorkspace={Boolean(workspacePage && !signingOut && shellValidationState === "ready")}
-              attentionDeliveryCount={issueDeliveries(dashboardData).length}
+              attentionDeliveryCount={issueDeliveryCount(dashboardData)}
               openReviewCount={reviewSummary?.open ?? openReviews.length}
               onNavigate={(targetView, target) => navigate(targetView, target)}
               onSwitchWorkspace={switchWorkspace}

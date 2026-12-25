@@ -23,6 +23,7 @@ import type {
 import {
   attentionItems,
   attentionTotal,
+  hasSentDeliveries,
   shortWait,
   type AttentionItem,
   type DashboardData,
@@ -95,7 +96,7 @@ export function HomeScreen({
   // A group number does nothing until its first group is on. Official numbers need no group.
   const noGroups =
     idle &&
-    data.deliveries.length === 0 &&
+    !hasSentDeliveries(data) &&
     !data.groups.some((group) => Boolean(group.enabled)) &&
     data.connections.every((row) => row.provider === "WAHA");
   const setup =

@@ -31,19 +31,20 @@ test("a page or refresh leaves out the rows its view does not read", () => {
   const home = scopeDashboard(data, "home");
   assert.deepEqual(home.groups, [{ id: "g1", enabled: true }]);
   assert.equal(home.audit.length, 4);
+  const lists = scopeDashboard(data, "lists");
+  assert.deepEqual(ids(lists.deliveries), ["d0", "d2", "d3"]);
+  assert.deepEqual(
+    [lists.groups, lists.rules, lists.audit],
+    [data.groups, data.rules, data.audit],
+  );
   assert.deepEqual(scopeDashboard(data, "full"), { ...data, scope: "full" });
 });
 
 test("a view shows its rows only when they were loaded", () => {
-  for (const view of [
-    "audit",
-    "connections",
-    "deliveries",
-    "groups",
-    "library",
-    "rules",
-  ])
-    assert.equal(dashboardScope(view), "full", view);
+  for (const view of ["audit", "connections", "groups", "library", "rules"])
+    assert.equal(dashboardScope(view), "lists", view);
+  assert.equal(dashboardScope("deliveries"), "full");
+  assert.equal(dashboardCovers("lists", "full"), false);
   assert.equal(dashboardScope("inbox"), "shell");
   // An address without a view, or with an unknown one, can open Home.
   for (const view of [undefined, null, "", "overview", "unknown"])
@@ -100,9 +101,11 @@ test("the server asks only for what the open view needs", async (t) => {
   });
   process.env.CONTROL_API_URL = "http://control.invalid";
   const asked = [];
+  let deliveryQuery;
   t.mock.method(globalThis, "fetch", async (url) => {
-    const { pathname } = new URL(url);
+    const { pathname, search } = new URL(url);
     asked.push(pathname.replace("/v1/", ""));
+    if (pathname === "/v1/deliveries") deliveryQuery = search;
     return Response.json(/health|workspace$/u.test(pathname) ? {} : []);
   });
   const { getDashboardData } = await import(bridge);
@@ -113,7 +116,11 @@ test("the server asks only for what the open view needs", async (t) => {
     return asked.toSorted();
   };
   const always = ["connections", "deliveries", "health", "settings/workspace"];
+  const everything = [...always, "audit-events", "groups", "rule-sets"];
   assert.deepEqual(await read("tenant_owner", "shell"), always);
+  assert.equal(deliveryQuery, "?attention=true&limit=5");
+  assert.deepEqual(await read("tenant_owner", "lists"), everything.toSorted());
+  assert.equal(deliveryQuery, "?attention=true&limit=5");
   assert.deepEqual(
     await read("tenant_owner", "home"),
     [...always, "groups"].toSorted(),
@@ -124,6 +131,7 @@ test("the server asks only for what the open view needs", async (t) => {
   );
   assert.deepEqual(
     await read("tenant_owner", undefined),
-    [...always, "audit-events", "groups", "rule-sets"].toSorted(),
+    everything.toSorted(),
   );
+  assert.equal(deliveryQuery, "", "the message list reads every message");
 });

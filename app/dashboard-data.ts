@@ -1,4 +1,8 @@
-import type { DashboardScope } from "../lib/dashboard-scope.ts";
+import {
+  isProblemDelivery,
+  LISTED_PROBLEMS,
+  type DashboardScope,
+} from "../lib/dashboard-scope.ts";
 import type { TriggerRule } from "../lib/domain";
 import {
   connectionDisplayState,
@@ -55,16 +59,37 @@ export const connectionNeedsAttention = (row: RecordRow) =>
   ) ||
   (connectionDisplayState(row) === "WORKING" && !connectionIsReady(row));
 
-export function issueDeliveries(data: DashboardData) {
-  return data.deliveries.filter(
-    (delivery) =>
-      String(delivery.state).includes("FAILED") ||
-      String(delivery.state) === "OUTCOME_UNKNOWN",
+/** The newest problem deliveries; a view other than the message list loads only the ones that are listed. */
+export const issueDeliveries = (data: DashboardData) =>
+  data.deliveries.filter(isProblemDelivery);
+
+/** Every problem delivery in the workspace, loaded or not. */
+export function issueDeliveryCount(data: DashboardData) {
+  const health = (data.health?.deliveries as RecordRow | undefined) ?? {};
+  return Math.max(
+    issueDeliveries(data).length,
+    // An API from before `attention` leaves out the ones that it will try again.
+    Number(
+      health.attention ??
+        Number(health.terminal ?? 0) + Number(health.outcome_unknown ?? 0),
+    ),
   );
 }
 
+export const hasSentDeliveries = (data: DashboardData) =>
+  Number(
+    (data.health?.deliveries as RecordRow | undefined)?.total ??
+      data.deliveries.length,
+  ) > 0;
+
 export function unmatchedReviews(data: DashboardData) {
-  return unmatchedReviewItems(issueDeliveries(data), data.reviews ?? []);
+  // A review of a problem delivery is already listed or counted with that delivery.
+  return unmatchedReviewItems(
+    issueDeliveries(data),
+    (data.reviews ?? []).filter(
+      (row) => !isProblemDelivery({ state: row.delivery_state }),
+    ),
+  );
 }
 
 export type AttentionItem = {
@@ -80,8 +105,6 @@ export type AttentionItem = {
   action?: { label: string; view: string; target?: NavigationTarget };
 };
 
-/** Problems of one kind that are listed one by one; the rest share one item. */
-const LISTED = 5;
 /** A message queue is late when its oldest message waited longer than this. */
 const LATE_SECONDS = 60;
 /** Keeps a customer or number name in its own direction inside a sentence. */
@@ -186,12 +209,8 @@ export function attentionItems(
     });
 
   const deliveries = issueDeliveries(data);
-  const deliveryTotal = Math.max(
-    deliveries.length,
-    Number(deliveryHealth.terminal ?? 0) +
-      Number(deliveryHealth.outcome_unknown ?? 0),
-  );
-  for (const row of deliveries.slice(0, LISTED)) {
+  const deliveryTotal = issueDeliveryCount(data);
+  for (const row of deliveries.slice(0, LISTED_PROBLEMS)) {
     const unknown = String(row.state) === "OUTCOME_UNKNOWN";
     const review = canReadReview
       ? safeNavigationTarget(
@@ -222,7 +241,8 @@ export function attentionItems(
       },
     });
   }
-  const moreDeliveries = deliveryTotal - Math.min(deliveries.length, LISTED);
+  const moreDeliveries =
+    deliveryTotal - Math.min(deliveries.length, LISTED_PROBLEMS);
   if (moreDeliveries > 0)
     items.push({
       id: "deliveries-more",
@@ -246,7 +266,7 @@ export function attentionItems(
       reviews.length,
       data.reviewSummary?.attention ?? 0,
     );
-    for (const row of reviews.slice(0, LISTED))
+    for (const row of reviews.slice(0, LISTED_PROBLEMS))
       items.push({
         id: `review-${String(row.id)}`,
         kind: "message",
@@ -265,7 +285,7 @@ export function attentionItems(
           target: { workspace: "review", review: String(row.id) },
         },
       });
-    const moreReviews = reviewTotal - Math.min(reviews.length, LISTED);
+    const moreReviews = reviewTotal - Math.min(reviews.length, LISTED_PROBLEMS);
     if (moreReviews > 0)
       items.push({
         id: "reviews-more",

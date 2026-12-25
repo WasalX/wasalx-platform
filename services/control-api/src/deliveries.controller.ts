@@ -23,7 +23,7 @@ import { PortalWorkspaceController } from "./portal-workspace.controller.js";
 import { TenantDrainService } from "./tenant-drain.service.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { requireOperationKey, withOperationReceipt } from "./idempotent-operation.js";
-import { deliveryHoldExpiresAtSql,deliveryHoldReasonSql,deliveryOrderingPredecessorSql } from "./delivery-presentation.js";
+import { DELIVERY_ATTENTION_STATES_SQL,deliveryHoldExpiresAtSql,deliveryHoldReasonSql,deliveryOrderingPredecessorSql } from "./delivery-presentation.js";
 import { can } from "./rbac.js";
 import { parseListLimit } from "@wasalx/core/list-page";
 
@@ -44,8 +44,10 @@ export class DeliveriesController {
     @Req() request: AuthenticatedRequest,
     @Query("before") before?: string,
     @Query("limit") limitValue?: string,
+    @Query("attention") attention?: string,
   ) {
     if (before !== undefined && !UUID.test(before)) throw new BadRequestException("Delivery cursor is invalid");
+    if (attention !== undefined && attention !== "true") throw new BadRequestException("Delivery filter is invalid");
     const limit = parseListLimit(limitValue);
     if (limit === null) throw new BadRequestException("Delivery limit is invalid");
     return this.database.rows(
@@ -148,6 +150,7 @@ export class DeliveriesController {
         ) receipt ON true
         WHERE d.tenant_id = $1
           AND ($2::uuid IS NULL OR (d.created_at,d.id)<(SELECT created_at,id FROM cursor))
+          ${attention ? `AND d.state IN ${DELIVERY_ATTENTION_STATES_SQL}` : ""}
         ORDER BY d.created_at DESC,d.id DESC
         LIMIT $3`,
       [request.principal.tenantId, before ?? null, limit],

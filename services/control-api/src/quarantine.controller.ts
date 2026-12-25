@@ -16,6 +16,7 @@ import type { FastifyReply } from "fastify";
 import type { PoolClient } from "pg";
 import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
+import { DELIVERY_ATTENTION_STATES_SQL } from "./delivery-presentation.js";
 import { Requires } from "./permission.guard.js";
 import { RuleTestService } from "./rule-test.service.js";
 import { TenantDrainService } from "./tenant-drain.service.js";
@@ -100,7 +101,7 @@ export class QuarantineController{
          count(*)::int AS open,
          count(*) FILTER (
            WHERE d.id IS NULL
-              OR d.state NOT IN ('FAILED_RETRYABLE','FAILED_TERMINAL','OUTCOME_UNKNOWN')
+              OR d.state NOT IN ${DELIVERY_ATTENTION_STATES_SQL}
          )::int AS attention
        FROM quarantine_records q
        LEFT JOIN delivery_outbox d

@@ -1,5 +1,6 @@
 import { Controller, Get, Req } from "@nestjs/common";
 import { DatabaseService } from "./database.service.js";
+import { DELIVERY_ATTENTION_STATES_SQL } from "./delivery-presentation.js";
 import { Requires } from "./permission.guard.js";
 import type { AuthenticatedRequest } from "./types.js";
 
@@ -12,6 +13,7 @@ type HealthRow = {
   deliveries_successful: number;
   deliveries_terminal: number;
   deliveries_unknown: number;
+  deliveries_attention: number;
   inbox_queue_age_seconds: number;
   delivery_queue_age_seconds: number;
   zammad_state: string | null;
@@ -35,6 +37,7 @@ export class TenantHealthController {
           COALESCE(sum(total) FILTER (WHERE state IN ('SENT','DELIVERED','READ')),0)::int AS successful,
           COALESCE(sum(total) FILTER (WHERE state='FAILED_TERMINAL'),0)::int AS terminal,
           COALESCE(sum(total) FILTER (WHERE state='OUTCOME_UNKNOWN'),0)::int AS unknown,
+          COALESCE(sum(total) FILTER (WHERE state IN ${DELIVERY_ATTENTION_STATES_SQL}),0)::int AS attention,
           min(oldest) FILTER (WHERE state IN ('QUEUED','SENDING','FAILED_RETRYABLE')) AS oldest_pending
           FROM delivery_states
       ) SELECT
@@ -46,6 +49,7 @@ export class TenantHealthController {
       delivery_health.successful AS deliveries_successful,
       delivery_health.terminal AS deliveries_terminal,
       delivery_health.unknown AS deliveries_unknown,
+      delivery_health.attention AS deliveries_attention,
       COALESCE((SELECT extract(epoch FROM now()-min(received_at))::int FROM event_inbox WHERE tenant_id=$1 AND status IN ('ACCEPTED','PROCESSING')),0) AS inbox_queue_age_seconds,
       COALESCE(extract(epoch FROM now()-delivery_health.oldest_pending)::int,0) AS delivery_queue_age_seconds,
       (SELECT state FROM zammad_instances WHERE tenant_id=$1 LIMIT 1) AS zammad_state,
@@ -75,6 +79,7 @@ export class TenantHealthController {
         successful: value.deliveries_successful,
         terminal: value.deliveries_terminal,
         outcome_unknown: value.deliveries_unknown,
+        attention: value.deliveries_attention,
         success_rate: successRate,
         queue_age_seconds: value.delivery_queue_age_seconds,
       },

@@ -336,6 +336,39 @@ test("every open review counts, also those beyond the first page", () => {
   assert.equal(dashboard.attentionTotal(items("agent", data({ health }))), 9);
 });
 
+test("problems beyond the listed messages count once, from the workspace total", () => {
+  const source = data({
+    deliveries: Array.from({ length: 5 }, (_, index) => ({
+      id: uuid(300 + index),
+      state: "FAILED_TERMINAL",
+    })),
+    health: {
+      zammad: { state: "WORKING" },
+      deliveries: { total: 900, attention: 40, terminal: 30 },
+    },
+    // This review belongs to a problem message that was not loaded.
+    reviews: [
+      {
+        id: uuid(400),
+        state: "OPEN",
+        reason_code: "MEDIA_TOO_LARGE",
+        ticket_number: "#1",
+        delivery_state: "OUTCOME_UNKNOWN",
+      },
+    ],
+    reviewSummary: { open: 1, attention: 0 },
+  });
+  const list = items("supervisor", source);
+  assert.equal(list.length, 6);
+  assert.equal(list.at(-1).id, "deliveries-more");
+  assert.equal(list.at(-1).count, 35);
+  assert.equal(dashboard.attentionTotal(list), 40);
+  assert.equal(dashboard.issueDeliveryCount(source), 40);
+  const sent = { deliveries: { total: 1, attention: 0 } };
+  assert.equal(dashboard.hasSentDeliveries(data({ health: sent })), true);
+  assert.equal(dashboard.hasSentDeliveries(data({ health: {} })), false);
+});
+
 test("a late queue and a workspace without a working number are never called fine", () => {
   const queue = (seconds) =>
     items(
