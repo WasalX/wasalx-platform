@@ -137,7 +137,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     if (moved.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
     moved.current = false;
     // The places scroll sideways on a phone; keep the open one in sight.
-    document.querySelector('#platform-navigation [aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    document.querySelector("#platform-navigation [aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [view]);
 
   useLayoutEffect(() => {

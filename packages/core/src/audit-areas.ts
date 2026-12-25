@@ -18,7 +18,7 @@ export const AUDIT_AREA_ROOTS = {
   privacy: ["privacy"],
   connection: ["connection", "meta", "waha", "whatsapp"],
   group: ["group"],
-  routing: ["client"],
+  routing: ["client", "routing"],
   rule: ["rule", "ticket"],
   bot: ["bot", "conversation"],
   plugin: ["bot_action"],
