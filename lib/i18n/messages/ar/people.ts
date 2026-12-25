@@ -94,6 +94,7 @@ export const arabicPeopleMessages = {
   "people.roles.may.billing:write": "تغيير الباقة وبيانات الفوترة",
   "people.roles.may.notification:own":
     "عرض التنبيهات الخاصة واختيار ما يصل منها",
+  "people.roles.may.release:read": "قراءة الجديد في WasalX",
   "people.roles.may.settings:read": "عرض إعدادات مساحة العمل",
   "people.roles.may.settings:write":
     "تغيير إعدادات مساحة العمل والبريد وتسجيل الدخول",

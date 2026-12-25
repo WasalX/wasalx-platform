@@ -1,6 +1,7 @@
 import { verifyQualificationFixtures } from "../tests/qualification-fixtures-postgres.mjs";
 import {verifyOwnerInvitation} from "../tests/owner-invitation-postgres.mjs";
 import {verifyCompanySignIn} from "../tests/company-sign-in-postgres.mjs";
+import { verifyProductReleases } from "../tests/product-releases-postgres.mjs";
 import {verifyCurrentOperatorLocks} from "../tests/current-operator-locks-postgres.mjs";
 import {verifyMetaNumberRelease} from "../tests/meta-number-release-postgres.mjs";
 import {verifyMetaPublicTariffAcceptance} from '../tests/meta-public-tariff-acceptance-postgres.mjs';
@@ -6218,6 +6219,7 @@ if (shouldRun("workspaceClosure")) {
       PROVISIONING_DATABASE_URL:provisioningUrl.toString(),SUPPORT_ACCESS_DATABASE_URL:supportUrl.toString(),
       PLATFORM_OPERATIONS_DATABASE_URL:platformOperationsUrl.toString(),
     })],
+    ["productReleases",()=>verifyProductReleases(adminUrl,appUrl,platformOperationsUrl.toString())],
     ["qualificationFixtures", () => verifyQualificationFixtures(adminUrl, appUrl)],
     ["metaDeletion",()=>verifyMetaDeletionPostgres(adminUrl,appUrl,connectorWorkerConfig,platformOperationsUrl.toString(),cleanupUrl.toString())],
     ["metaPricingObservations",()=>verifyMetaPricingReceipts(adminUrl,connectorWorkerConfig,appUrl)],

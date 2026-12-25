@@ -632,6 +632,12 @@ export async function getSupportAccessRequests(query: ListQuery){
   return { items: [], next_cursor: null };
 }
 
+export async function getReleases(query: ListQuery){
+  if(fixtureMode)return fixtureListPage(await (await fixture()).getReleases(), query);
+  if(controlPlaneMode)return(await controlPlane()).getReleases(query);
+  return { items: [], next_cursor: null };
+}
+
 export async function decideSupportAccess(id:string,action:"approve"|"deny"|"revoke",input:Record<string,unknown>,actor:string){
   if(fixtureMode)return(await fixture()).decideSupportAccess(id,action,input,actor);
   if(controlPlaneMode)return(await controlPlane()).decideSupportAccess(id,action,input);

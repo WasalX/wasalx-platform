@@ -79,6 +79,7 @@ const AutomationLibrary = lazy(async () => ({ default: (await import("./Automati
 const WorkspaceSwitcher = lazy(async () => ({ default: (await import("./AccountPanel")).WorkspaceSwitcher }));
 const LanguageControl = lazy(async () => ({ default: (await import("./LanguageControl")).LanguageControl }));
 const AccountPanel = lazy(async () => ({ default: (await import("./AccountPanel")).AccountPanel }));
+const Releases = lazy(async () => ({ default: (await import("./Releases")).Releases }));
 const WorkingHours = lazy(async () => ({ default: (await import("./settings/WorkingHours")).WorkingHours }));
 const ReplyTargets = lazy(async () => ({ default: (await import("./settings/ReplyTargets")).ReplyTargets }));
 const SavedReplies = lazy(async () => ({ default: (await import("./settings/SavedReplies")).SavedReplies }));
@@ -119,6 +120,7 @@ const NAV = [
   ["billing", "shell.settings.billing", "money"],
   ["support", "shell.settings.support", "support"],
   ["audit", "shell.settings.audit", "list"],
+  ["releases", "shell.settings.releases", "bell"],
   ["settings", "shell.place.settings", "sliders"],
 ] as const;
 
@@ -296,6 +298,7 @@ function TenantWasalXApp({
   const canReadCases = !isPrivateDemo && can(role, "case:read");
   const canDetachCases = can(role, "case:detach");
   const canAudit = can(role, "audit:read");
+  const canReadReleases = canAccessTenantView("releases", role, isPrivateDemo);
   const canExportAudit = can(role, "audit:export");
   const canReadReview = !isPrivateDemo && can(role, "review:read");
   const canReadSettings = can(role, "settings:read");
@@ -1046,6 +1049,8 @@ function TenantWasalXApp({
   }, [canOpenQuickJump, connectionModal, quickJumpOpen, selectedConnectionId]);
 
   const place = placeOf(view);
+  // An agent may open "What's new" without having the Settings place.
+  const settingsPlace = places.some((item) => item.id === "settings");
   const placeViews = places.find((item) => item.id === place)?.views ?? [];
   const settingsSection = settingsSectionOf(view, sectionTab, role, isPrivateDemo);
   // On phones Settings opens as a list; choosing a section adds its tab to the address.
@@ -1154,6 +1159,7 @@ function TenantWasalXApp({
                   availability={canAnswer ? executeAvailability : undefined}
                   contactEmail={typeof liveData.tenant.contact_email === "string" ? liveData.tenant.contact_email : null}
                   mutationHeaders={mutationHeaders}
+                  onOpenReleases={canReadReleases ? () => navigate("releases") : undefined}
                   signingOut={signingOut}
                   onSignOut={() => void signOut()}
                 />
@@ -1164,7 +1170,7 @@ function TenantWasalXApp({
           <div className={styles.page} hidden={accountOpen}>
             <div className={`page-heading ${styles.heading}`}>
               {place === "settings" ? (
-                <button type="button" className={styles.back} aria-label={t("shell.back")} title={t("shell.back")} onClick={() => navigate("settings")}><MarketingIcon name="chevronstart" /></button>
+                <button type="button" className={styles.back} aria-label={t("shell.back")} title={t("shell.back")} onClick={() => navigate(settingsPlace ? "settings" : landing)}><MarketingIcon name="chevronstart" /></button>
               ) : null}
               <h1 ref={pageHeadingRef} tabIndex={-1}>
                 {settingsRoot ? <><span className={styles.wideTitle}>{heading}</span><span className={styles.phoneTitle}>{t("shell.place.settings")}</span></> : heading}
@@ -1178,7 +1184,7 @@ function TenantWasalXApp({
               ) : null}
               <div id={PAGE_ACTIONS_ID} className={styles.actions} />
             </div>
-            {place === "settings" ? (
+            {place === "settings" && settingsPlace ? (
               <SettingsNavigation groups={visibleSettingsGroups(role, isPrivateDemo)} current={settingsSection} navigate={navigate}
                 account={<button type="button" className={styles.person} onClick={openAccount}><Avatar initials={userInitials} name={user.displayName} /><b dir="auto" title={user.displayName}>{user.displayName}</b><span className={styles.settingsChevron} aria-hidden="true"><MarketingIcon name="chevronend" /></span></button>} />
             ) : placeViews.length > 1 && placeViews.includes(view as TenantViewId) ? (
@@ -1414,6 +1420,11 @@ function TenantWasalXApp({
                   showDiagnostics={role === "auditor"}
                   canExport={canExportAudit}
                 />
+              </WorkspaceView>
+            )}
+            {view === "releases" && canReadReleases && (
+              <WorkspaceView view={view}>
+                <Releases />
               </WorkspaceView>
             )}
             {view === "settings" && SetupScreen && (

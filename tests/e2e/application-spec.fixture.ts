@@ -47,6 +47,7 @@ export const titles: Record<string, string> = {
   billing: "Billing",
   support: "Support access",
   audit: "Audit log",
+  releases: "What's new",
   settings: "General",
 };
 
@@ -107,6 +108,7 @@ export const placesByRole: Record<
     ...security,
     "Support access": "support",
     "Audit log": "audit",
+    "What's new": "releases",
   };
   return {
     tenant_owner: all({ ...admin, Email: "settings" }),
@@ -118,6 +120,7 @@ export const placesByRole: Record<
       ...setup,
       "Sign-in": "settings",
       "Audit log": "audit",
+      "What's new": "releases",
     }),
     agent: [
       ["Inbox", { Inbox: "inbox" }],
@@ -137,6 +140,7 @@ export const placesByRole: Record<
           ...security,
           "Support access": "support",
           "Audit log": "audit",
+          "What's new": "releases",
         },
       ],
     ],

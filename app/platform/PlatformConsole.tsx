@@ -16,6 +16,7 @@ import { MetaTransitionOperator } from "./MetaTransitionOperator";
 import { OwnerInvitation } from "./OwnerInvitation";
 import { platformFailureCode, platformRequest } from "../../lib/platform-client";
 import { PlatformSettings } from "./PlatformSettings";
+import { ReleaseManagement } from "./ReleaseManagement";
 import { PlatformMetaCosts } from "./MetaCostManagement";
 import { OperatorRoles } from "./OperatorRoles";
 import { Dialog, DialogActions, type DialogProps } from "./PlatformDialog";
@@ -51,6 +52,7 @@ const PLATFORM_PLACES = [
   { id: "audit", icon: "clock", label: "operator.navigation.auditShort" },
   { id: "operators", icon: "people", label: "operator.navigation.operators", needs: "operators:manage" },
   { id: "settings", icon: "sliders", label: "operator.navigation.settings", needs: "settings:manage" },
+  { id: "releases", icon: "bell", label: "operator.navigation.releases" },
 ] as const satisfies readonly { id: string; icon: IconName; label: string; needs?: PlatformPermission }[];
 type PlatformPlace = typeof PLATFORM_PLACES[number]["id"];
 /** The address names the place and, for workspaces, billing and costs, one workspace: `#tenants/<id>`. */
@@ -498,6 +500,9 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
               <PlatformBilling canManage={can("costs:manage")} operator={operator} tenantId={view.tenantId} picker={<TenantSelect tenants={tenants.items} opened={openedTenant} value={view.tenantId ?? ""} change={(tenantId) => { window.location.hash = `billing/${tenantId}`; }} />} />
             </section>
           ) : null}
+          <section className={styles.stack} id="releases" hidden={view.place !== "releases"} aria-label={t("operator.navigation.releases")}>
+            <ReleaseManagement operator={operator} canManage={can("settings:manage")} active={view.place === "releases"} />
+          </section>
 
           {/* Costs and reviews stay mounted once opened: they hold requests whose result is not confirmed yet. */}
           <section className={styles.stack} id="costs" hidden={view.place !== "costs"} aria-label={t("operator.navigation.costs")}>
@@ -667,6 +672,7 @@ const PLACE_TITLES = {
   audit: "operator.navigation.audit",
   operators: "operator.navigation.operators",
   settings: "operator.navigation.settings",
+  releases: "operator.navigation.releases",
 } as const satisfies Record<PlatformPlace, string>;
 
 function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { operator: Operator; signingOut: boolean; signOut: () => Promise<void>; theme: "dark" | "light"; toggleTheme: () => void }) {

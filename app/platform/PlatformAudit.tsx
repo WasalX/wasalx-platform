@@ -90,6 +90,11 @@ const NAMED_ACTIONS = new Set([
   "billing.invoices_inspected",
   "billing.closed_workspace_cleared",
   "billing.records_expired",
+  "release.created",
+  "release.updated",
+  "release.published",
+  "release.unpublished",
+  "release.deleted",
 ]);
 
 function filterQuery(

@@ -4,6 +4,7 @@ import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from ".
 import { scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
 import type { AlertPreference, StoredAlertPage } from "./notifications.ts";
+import type { ProductRelease } from "../packages/core/src/product-release.ts";
 import { listPagePath, type ListQuery } from "./list-page.ts";
 import {metaTariffQueryString,type MetaTariffQuery,type MetaTariffPage,type MetaPolicySelection} from '../packages/core/src/meta-billing-policy-contract';
 import { cookies } from "next/headers";
@@ -951,6 +952,10 @@ export async function workspaceAccess(input: Record<string, unknown>) {
 
 export async function getSupportAccessRequests(query: ListQuery) {
   return callListPage<Row>(await currentPortalSession(), "/v1/support-access", query);
+}
+
+export async function getReleases(query: ListQuery) {
+  return callListPage<ProductRelease>(await currentPortalSession(), "/v1/releases", query);
 }
 
 export async function decideSupportAccess(

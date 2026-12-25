@@ -33,6 +33,7 @@ const expectedViews: Record<QuickJumpRole, readonly string[]> = {
     "billing",
     "support",
     "audit",
+    "releases",
     "settings",
   ],
   supervisor: [
@@ -50,6 +51,7 @@ const expectedViews: Record<QuickJumpRole, readonly string[]> = {
     "plugins",
     "team",
     "audit",
+    "releases",
     "settings",
   ],
   agent: [
@@ -63,6 +65,7 @@ const expectedViews: Record<QuickJumpRole, readonly string[]> = {
     "rules",
     "routing",
     "plugins",
+    "releases",
   ],
   auditor: [
     "overview",
@@ -79,6 +82,7 @@ const expectedViews: Record<QuickJumpRole, readonly string[]> = {
     "billing",
     "support",
     "audit",
+    "releases",
     "settings",
   ],
 };
@@ -147,6 +151,7 @@ export function registerQuickJumpJourneys(
     billing: "shell.settings.billing",
     support: "shell.settings.support",
     audit: "shell.settings.audit",
+    releases: "shell.settings.releases",
     settings: "shell.place.settings",
   };
   const navigationLabel = (view: string): string =>

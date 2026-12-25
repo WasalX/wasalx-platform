@@ -43,6 +43,7 @@ const VIEWS: Record<string, string[]> = {
       "team",
       "support",
       "audit",
+      "releases",
     ].map((view) => viewPath(view, "tenant_admin")),
     "/app?view=team&tab=teams",
     ...SETTINGS_TABS.map((tab) => `/app?view=settings&tab=${tab}`),

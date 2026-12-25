@@ -24,6 +24,7 @@ export const arabicShellMessages = {
   "shell.settings.roles": "الأدوار",
   "shell.settings.teams": "الفرق",
   "shell.settings.billing": "الفوترة",
+  "shell.settings.releases": "ما الجديد",
   "shell.settings.email": "البريد",
   "shell.settings.hours": "ساعات العمل",
   "shell.settings.targets": "أهداف الرد",

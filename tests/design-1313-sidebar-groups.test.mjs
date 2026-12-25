@@ -98,7 +98,8 @@ test("Settings shows only the sections a role may open and keeps older links", (
     sections("supervisor"),
     owner.filter((id) => !["teams", "billing", "email", "privacy", "support"].includes(id)),
   );
-  assert.deepEqual(sections("agent"), []);
+  // Release notes are for everyone; agents open them from their account page.
+  assert.deepEqual(sections("agent"), ["releases"]);
   assert.deepEqual(
     sections("auditor"),
     // The inbox service that holds conversation setup refuses an auditor.
@@ -124,6 +125,7 @@ test("Settings shows only the sections a role may open and keeps older links", (
   assert.equal(at("billing", null), "billing");
   assert.equal(at("support", null), "support");
   assert.equal(at("audit", null), "audit");
+  assert.equal(at("releases", null, "agent"), "releases");
   for (const { id } of SETTINGS_GROUPS) {
     assert.ok(englishShellMessages[`shell.settingsGroup.${id}`]);
     assert.ok(arabicShellMessages[`shell.settingsGroup.${id}`]);

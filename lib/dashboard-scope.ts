@@ -18,6 +18,7 @@ const SHELL_VIEWS = new Set([
   "cases",
   "inbox",
   "plugins",
+  "releases",
   "reports",
   "routing",
   "settings",

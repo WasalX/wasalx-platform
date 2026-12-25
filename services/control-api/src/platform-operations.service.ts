@@ -13,6 +13,7 @@ import {
   type PlatformTenantFilter,
   type PlatformUsageWindow,
 } from "./platform-operations.repository.js";
+import type { ProductReleaseInput } from "@wasalx/core/product-release";
 import type { PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
 
 @Injectable()
@@ -58,6 +59,22 @@ export class PlatformOperationsService {
   }
   withdrawMetaRuntime(receiptId:string,operator:PlatformOperatorPrincipal,requestId:string){
     return this.execute(()=>this.repository.withdrawMetaRuntime(receiptId,operator,requestId));
+  }
+
+  releases(cursor: string | null, limit: number) {
+    return this.execute(() => this.repository.releases(cursor, limit));
+  }
+  workspaceVersions(cursor: string | null, limit: number) {
+    return this.execute(() => this.repository.workspaceVersions(cursor, limit));
+  }
+  saveRelease(id: string, expectedVersion: number | null, release: ProductReleaseInput, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.execute(() => this.repository.saveRelease(id, expectedVersion, release, operator, requestId));
+  }
+  setReleaseState(id: string, expectedVersion: number, state: "DRAFT" | "PUBLISHED", operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.execute(() => this.repository.setReleaseState(id, expectedVersion, state, operator, requestId));
+  }
+  deleteRelease(id: string, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.execute(() => this.repository.deleteRelease(id, expectedVersion, operator, requestId));
   }
 
   overview(operator: PlatformOperatorPrincipal, requestId: string) {

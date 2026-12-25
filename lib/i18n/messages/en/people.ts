@@ -94,6 +94,7 @@ export const englishPeopleMessages = {
   "people.roles.may.billing:export": "Export invoices and WhatsApp costs",
   "people.roles.may.billing:write": "Change the plan and billing details",
   "people.roles.may.notification:own": "See own alerts and choose which to get",
+  "people.roles.may.release:read": "Read what is new in WasalX",
   "people.roles.may.settings:read": "See workspace settings",
   "people.roles.may.settings:write":
     "Change workspace, email and sign-in settings",

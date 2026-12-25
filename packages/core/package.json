@@ -259,6 +259,10 @@
     "./feature-flags": {
       "types": "./dist/feature-flags.d.ts",
       "default": "./dist/feature-flags.js"
+    },
+    "./product-release": {
+      "types": "./dist/product-release.d.ts",
+      "default": "./dist/product-release.js"
     }
   },
   "files": [

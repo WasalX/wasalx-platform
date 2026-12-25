@@ -18,6 +18,7 @@
     "src/notifications.ts",
     "src/billing.ts",
     "src/list-page.ts",
+    "src/product-release.ts",
     "src/business-hours.ts",
     "src/display-time-zone.ts",
     "src/meta-marketing-preferences.ts",

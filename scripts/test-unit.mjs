@@ -52,6 +52,7 @@ export function unitConcurrency(env = process.env) {
 export const unitFiles = [
   "tests/billing-api.test.mjs",
   "tests/channel-state.test.mjs",
+  "tests/product-releases.test.mjs",
   "tests/conversation-setup.test.ts",
   "tests/customers.test.ts",
   "tests/message-template-contract.test.mjs",

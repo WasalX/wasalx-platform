@@ -1079,6 +1079,8 @@ export function registerSliceSixJourneys(
       await openSettingsSection(page, "security");
       // Only allowed lengths can be chosen, and each one is at least 15 minutes and at most a day.
       const session = page.locator("#session-timeout");
+      // The lengths load with the settings, so wait for them before reading.
+      await expect(session.locator('option[value="1440"]')).toBeAttached();
       const minutes = await session
         .locator("option")
         .evaluateAll((options) =>

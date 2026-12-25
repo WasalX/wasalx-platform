@@ -27,6 +27,7 @@ const clientSurfaces = [
   "../app/platform/SendingStop.tsx",
   "../app/platform/WaitingForRole.tsx",
   "../app/platform/WorkspaceClosing.tsx",
+  "../app/platform/ReleaseManagement.tsx",
 ];
 
 const placeholders = (message) =>

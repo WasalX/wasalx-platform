@@ -28,6 +28,8 @@ export function AccountPanel(props: {
   /** Who to ask about this workspace, when it names someone. */
   contactEmail?: string | null;
   mutationHeaders: Record<string, string>;
+  /** Absent where there are no release notes to read. */
+  onOpenReleases?: () => void;
   signingOut: boolean;
   onSignOut: () => void;
 }) {
@@ -88,6 +90,12 @@ export function AccountPanel(props: {
             <span aria-hidden="true" />
           </button>
         </div>
+        {props.onOpenReleases ? (
+          <div className={styles.setting}>
+            <span>{t("shell.settings.releases")}</span>
+            <Button onClick={props.onOpenReleases}>{t("releases.open")}</Button>
+          </div>
+        ) : null}
       </Card>
       <AlertPreferences mutationHeaders={props.mutationHeaders} />
       <Card aria-labelledby="account-workspaces" className={styles.workspaces}>

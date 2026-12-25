@@ -21,6 +21,7 @@ export const TENANT_VIEW_TITLES: Record<
   billing: ["shell.settings.billing", "tenant.description.billing"],
   support: ["shell.settings.support", "tenant.description.support"],
   audit: ["shell.settings.audit", "tenant.description.audit"],
+  releases: ["shell.settings.releases", "releases.description"],
   settings: ["shell.place.settings", "tenant.description.settings"],
 };
 

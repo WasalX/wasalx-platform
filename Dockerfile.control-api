@@ -60,6 +60,7 @@ ARG WASALX_CANDIDATE_SHA=unfrozen
 ARG WASALX_CANDIDATE_TREE=unfrozen
 LABEL org.opencontainers.image.revision="${WASALX_CANDIDATE_SHA}" \
       io.wasalx.source.tree="${WASALX_CANDIDATE_TREE}"
+ENV WASALX_SOURCE_REVISION="${WASALX_CANDIDATE_SHA}"
 USER 65532:65532
 EXPOSE 3001
 HEALTHCHECK --interval=20s --timeout=10s --start-period=60s --retries=5 \

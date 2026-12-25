@@ -2,6 +2,7 @@ import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import { Pool } from "pg";
 import type { PlatformRole } from "@wasalx/core/platform-permissions";
 import type { PlatformOperatorIdentity, PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
+import type { ProductReleaseInput } from "@wasalx/core/product-release";
 import type {MetaRoutingOperatorDto,MetaRoutingReviewResult} from '@wasalx/core/meta-routing-contract';
 
 export type PlatformTenantFilter = {
@@ -176,6 +177,28 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
 
   async advanceWorkspaceClosures() {
     return this.jsonFunction("SELECT app.advance_workspace_closures() AS result", []);
+  }
+
+  async releases(cursor: string | null, limit: number) {
+    return this.jsonFunction("SELECT app.operator_list_releases($1,$2) AS result", [cursor, limit]);
+  }
+  async workspaceVersions(cursor: string | null, limit: number) {
+    return this.jsonFunction("SELECT app.operator_list_workspace_versions($1,$2) AS result", [cursor, limit]);
+  }
+  async saveRelease(id: string, expectedVersion: number | null, release: ProductReleaseInput, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction(
+      "SELECT app.operator_save_release($1,$2,$3,$4,$5,$6::date,$7,$8,$9::jsonb,$10,$11) AS result",
+      [id, expectedVersion, ...release.number.split(".").map(Number), release.releasedOn,
+        release.title.en, release.title.ar, JSON.stringify(release.notes), operator.subject, requestId],
+    );
+  }
+  async setReleaseState(id: string, expectedVersion: number, state: "DRAFT" | "PUBLISHED", operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_set_release_state($1,$2,$3,$4,$5) AS result",
+      [id, expectedVersion, state, operator.subject, requestId]);
+  }
+  async deleteRelease(id: string, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_delete_release($1,$2,$3,$4) AS result",
+      [id, expectedVersion, operator.subject, requestId]);
   }
 
   async overview(operator: PlatformOperatorPrincipal, requestId: string) {
