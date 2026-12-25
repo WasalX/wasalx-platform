@@ -1,8 +1,16 @@
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { localeMetadata } from "../../lib/i18n/locales";
-import { waitForTenantView } from "./tenant-view-ready";
-import { expectFieldEndButton, expectValueDirection } from "./ui-regression.fixture";
+import { openSettingsSection, waitForTenantView } from "./tenant-view-ready";
+import {
+  expectFieldEndButton,
+  expectValueDirection,
+} from "./ui-regression.fixture";
 import { getMessages, type MessageKey } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
@@ -56,7 +64,13 @@ export function registerSliceSixJourneys(
 
   if (role === "tenant_admin") {
     test.describe("Group business hours", () => {
-      const saveCalendar = async ({ page, request }: { page: Page; request: APIRequestContext }) => {
+      const saveCalendar = async ({
+        page,
+        request,
+      }: {
+        page: Page;
+        request: APIRequestContext;
+      }) => {
         const initial = await request.get(bindingPath);
         expect(initial.ok()).toBeTruthy();
         const binding = await initial.json();
@@ -79,30 +93,47 @@ export function registerSliceSixJourneys(
         await page.clock.setFixedTime(beforeMidnight);
         await open(page, "groups");
         await expect(page.locator("html")).toHaveAttribute("lang", locale);
-        await expect(page.locator("html")).toHaveAttribute("dir", localeMetadata[locale].direction);
+        await expect(page.locator("html")).toHaveAttribute(
+          "dir",
+          localeMetadata[locale].direction,
+        );
         const workspace = await waitForTenantView(page, "groups");
         const groupName = binding.display_name || binding.provider_display_name;
-        await workspace.getByRole("button", {
-          name: t("tenant.group.configureNamed", { name: groupName }),
+        await workspace
+          .getByRole("button", {
+            name: t("tenant.group.configureNamed", { name: groupName }),
+            exact: true,
+          })
+          .click();
+        const dialog = page.getByRole("dialog", {
+          name: groupName,
           exact: true,
-        }).click();
-        const dialog = page.getByRole("dialog", { name: groupName, exact: true });
-        await dialog.locator("#group-business-hours").selectOption("ZAMMAD_CALENDAR");
-        await dialog.locator("#group-business-hours-calendar").fill(calendar.name);
-        const option = dialog.getByRole("option").filter({ hasText: calendar.name });
+        });
+        await dialog
+          .locator("#group-business-hours")
+          .selectOption("ZAMMAD_CALENDAR");
+        await dialog
+          .locator("#group-business-hours-calendar")
+          .fill(calendar.name);
+        const option = dialog
+          .getByRole("option")
+          .filter({ hasText: calendar.name });
         await expect(option).toContainText(calendar.timezone);
         await option.click();
         const save = dialog.getByRole("button", {
-          name: t(binding.binding_state === "ACTIVE"
-            ? "tenant.group.configuration.footer.saveActivate"
-            : "tenant.group.configuration.footer.save"),
+          name: t(
+            binding.binding_state === "ACTIVE"
+              ? "tenant.group.configuration.footer.saveActivate"
+              : "tenant.group.configuration.footer.save",
+          ),
           exact: true,
         });
         await expect(save).toBeEnabled();
         const [response] = await Promise.all([
-          page.waitForResponse((result) =>
-            new URL(result.url()).pathname === bindingPath &&
-            result.request().method() === "PUT"
+          page.waitForResponse(
+            (result) =>
+              new URL(result.url()).pathname === bindingPath &&
+              result.request().method() === "PUT",
           ),
           save.click(),
         ]);
@@ -120,10 +151,15 @@ export function registerSliceSixJourneys(
             workingHours: { sun: [["00:00", "00:15"]] as const },
             holidays: new Set<string>(),
           };
-          const currentInstant = async () => new Date(await page.evaluate(() => Date.now()));
-          expect(isWithinBusinessHours(hours, await currentInstant())).toBe(false);
+          const currentInstant = async () =>
+            new Date(await page.evaluate(() => Date.now()));
+          expect(isWithinBusinessHours(hours, await currentInstant())).toBe(
+            false,
+          );
           await page.clock.setFixedTime(new Date("2026-11-29T05:00:00.000Z"));
-          expect(isWithinBusinessHours(hours, await currentInstant())).toBe(true);
+          expect(isWithinBusinessHours(hours, await currentInstant())).toBe(
+            true,
+          );
         } finally {
           const restore = await request.put(bindingPath, {
             headers: { "idempotency-key": crypto.randomUUID() },
@@ -131,19 +167,28 @@ export function registerSliceSixJourneys(
               ...response.request().postDataJSON(),
               businessHoursMode: binding.business_hours_mode,
               businessHoursCalendarId: binding.business_hours_calendar_id,
-              afterHoursZammadGroupId: binding.after_hours_zammad_group_id ?? null,
-              afterHoursAcknowledgementTemplate: binding.after_hours_acknowledgement_template ?? null,
+              afterHoursZammadGroupId:
+                binding.after_hours_zammad_group_id ?? null,
+              afterHoursAcknowledgementTemplate:
+                binding.after_hours_acknowledgement_template ?? null,
               expectedRevision: (await response.json()).revision ?? 0,
             },
           });
           expect(restore.ok()).toBeTruthy();
         }
       };
-      test("saved New York calendar opens at local Sunday midnight @desktop-only", saveCalendar);
-      test("touch calendar", { tag: "@tablet" }, async ({ page, request }, testInfo) => {
-        test.skip(testInfo.project.name === "desktop");
-        await saveCalendar({ page, request });
-      });
+      test(
+        "saved New York calendar opens at local Sunday midnight @desktop-only",
+        saveCalendar,
+      );
+      test(
+        "touch calendar",
+        { tag: "@tablet" },
+        async ({ page, request }, testInfo) => {
+          test.skip(testInfo.project.name === "desktop");
+          await saveCalendar({ page, request });
+        },
+      );
     });
 
     test(
@@ -560,8 +605,18 @@ export function registerSliceSixJourneys(
       };
       // #1514: synthetic names whose direction differs from the page's in one locale or the other.
       const directionGroups = [
-        { id: "35", name: "+966 11 000", active: true, serviceIdentityCanCreate: true },
-        { id: "36", name: "مكتب الليل", active: true, serviceIdentityCanCreate: true },
+        {
+          id: "35",
+          name: "+966 11 000",
+          active: true,
+          serviceIdentityCanCreate: true,
+        },
+        {
+          id: "36",
+          name: "مكتب الليل",
+          active: true,
+          serviceIdentityCanCreate: true,
+        },
       ];
       const calendarWrites: unknown[] = [];
       await page.route("**/api/zammad/routing-catalogs", async (route) => {
@@ -701,13 +756,25 @@ export function registerSliceSixJourneys(
         expect(keys[1]).toBeTruthy();
         expect(keys[1]).not.toBe(keys[0]);
         expect(calendarWrites).toEqual([
-          ["ZAMMAD_CALENDAR", calendar.id, afterHoursGroup.id, "We are closed now."],
-          ["ZAMMAD_CALENDAR", calendar.id, afterHoursGroup.id, "We are closed now."],
+          [
+            "ZAMMAD_CALENDAR",
+            calendar.id,
+            afterHoursGroup.id,
+            "We are closed now.",
+          ],
+          [
+            "ZAMMAD_CALENDAR",
+            calendar.id,
+            afterHoursGroup.id,
+            "We are closed now.",
+          ],
         ]);
 
         const clearAfterHours = dialog.getByRole("button", {
           name: t("tenant.group.routing.clear", {
-            field: t("tenant.group.configuration.routing.afterHoursDestination"),
+            field: t(
+              "tenant.group.configuration.routing.afterHoursDestination",
+            ),
           }),
           exact: true,
         });
@@ -723,7 +790,10 @@ export function registerSliceSixJourneys(
           await expectClearTarget();
           for (const group of directionGroups) {
             await afterHoursDestination.fill(group.name);
-            await dialog.getByRole("option").filter({ hasText: group.name }).click();
+            await dialog
+              .getByRole("option")
+              .filter({ hasText: group.name })
+              .click();
             await expect(afterHoursDestination).toHaveValue(group.name);
             await expectClearTarget();
           }
@@ -733,7 +803,9 @@ export function registerSliceSixJourneys(
           await expect(afterHoursDestination).toHaveValue("");
           await expectClearTarget();
           await afterHoursAcknowledgement.focus();
-          await expect(afterHoursDestination).toHaveValue(directionGroups.at(-1)!.name);
+          await expect(afterHoursDestination).toHaveValue(
+            directionGroups.at(-1)!.name,
+          );
         }
         await clearAfterHours.click();
         await afterHoursAcknowledgement.fill("");
@@ -845,12 +917,7 @@ export function registerSliceSixJourneys(
         return route.fulfill({ json: fixture.execute(operation, input) });
       });
       await open(page, "settings");
-      await page
-        .getByRole("tab", {
-          name: t("tenant.settings.sections.mailboxes"),
-          exact: true,
-        })
-        .click();
+      await openSettingsSection(page, "mailboxes");
       const region = page.getByRole("region", { name: t("mailboxes.title") });
       const openMailbox = region
         .getByRole("button")
@@ -966,7 +1033,7 @@ export function registerSliceSixJourneys(
         .click();
       const name = page.locator("#workspace-name");
       const slug = page.locator("#workspace-slug");
-      const save = page.getByRole("tabpanel").getByRole("button", {
+      const save = page.getByRole("button", {
         name: t("tenant.settings.actions.save"),
         exact: true,
       });
@@ -987,19 +1054,19 @@ export function registerSliceSixJourneys(
       ).toBeVisible();
       await expect(save).toBeDisabled();
       await discard.click();
-      await page
-        .getByRole("tab", {
-          name: t("tenant.settings.sections.security"),
-          exact: true,
-        })
-        .click();
-      await page.locator("#session-timeout").fill("14");
-      await expect(
-        page.getByText(t("tenant.settings.validation.session"), {
-          exact: true,
-        }),
-      ).toBeVisible();
-      await expect(save).toBeDisabled();
+      await openSettingsSection(page, "security");
+      // Only allowed lengths can be chosen, and each one is at least 15 minutes and at most a day.
+      const session = page.locator("#session-timeout");
+      const minutes = await session
+        .locator("option")
+        .evaluateAll((options) =>
+          options.map((option) => Number((option as HTMLOptionElement).value)),
+        );
+      expect(Math.min(...minutes)).toBe(15);
+      expect(Math.max(...minutes)).toBe(1440);
+      await expect(save).toHaveCount(0);
+      await session.selectOption("15");
+      await expect(save).toBeEnabled();
       await discard.click();
 
       let version = profile.version;
@@ -1023,12 +1090,7 @@ export function registerSliceSixJourneys(
           json: { ...profile, name: savedName, version },
         });
       });
-      await page
-        .getByRole("tab", {
-          name: t("tenant.settings.sections.general"),
-          exact: true,
-        })
-        .click();
+      await openSettingsSection(page, "general");
       const draft = "Slice Six Settings";
       await name.fill(draft);
       version += 1;
@@ -1079,14 +1141,15 @@ export function registerSliceSixJourneys(
           : [1, 3650];
       try {
         await open(page, "settings");
+        await openSettingsSection(page, "groupHistory");
         await page
-          .getByRole("tab", {
-            name: t("tenant.settings.sections.groupHistory"),
+          .getByRole("button", {
+            name: t("security.privacy.edit"),
             exact: true,
           })
           .click();
         const retention = page.locator("#group-history-default-retention");
-        const save = page.getByRole("tabpanel").getByRole("button", {
+        const save = page.locator("#settings-panel").getByRole("button", {
           name: t("tenant.settings.actions.save"),
           exact: true,
         });

@@ -239,7 +239,7 @@ test("app source has no fullwidth plus, which has no glyph in the app fonts, and
     if (/\.(?:[cm]?[jt]sx?|css|json|md|html)$/u.test(path) && (await read(path)).includes("＋")) found.push(path);
   }
   assert.deepEqual(found, [], 'use <MarketingIcon name="plus" /> instead of U+FF0B');
-  const [icon, app, connections, rules, team, settings, globals] = await Promise.all(["app/MarketingIcon.tsx", "app/WasalXApp.tsx", "app/Connections.tsx", "app/Rules.tsx", "app/TeamAccess.tsx", "app/TenantSettings.tsx", "app/globals.css"].map(read));
+  const [icon, app, connections, rules, team, settings, globals] = await Promise.all(["app/MarketingIcon.tsx", "app/WasalXApp.tsx", "app/Connections.tsx", "app/Rules.tsx", "app/TeamAccess.tsx", "app/settings/Privacy.tsx", "app/globals.css"].map(read));
   assert.equal(marketingIconPaths(icon).get("plus"), "M12 5v14M5 12h14");
   assert.match(icon, /aria-hidden="true"/u);
   for (const [name, source] of Object.entries({ app, connections, rules, team, settings })) assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>/u, `${name} uses the shared plus icon`);
@@ -559,7 +559,7 @@ test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565",
     assert.match(source, /<MarketingIcon\s+name="plus"\s*\/>\s*<span\s+className="connect-number-action-label"\s*>/u, `${name}: Connect number uses the shared plus icon and its label`);
   }
   assert.match(app, /<b\s+dir="auto"\s+title=\{\s*user\.displayName\s*\}\s*>\s*\{\s*user\.displayName\s*\}\s*<\/b>/u, "the truncating name element takes its own direction and keeps the full name as its title");
-  assert.match(settings, /<div\s+className="input-prefix"\s+dir="ltr"\s*>/u, "the slug URL reads left to right in Arabic too");
+  assert.match(settings, /<div\s+className=\{`input-prefix [^`]*`\}\s+dir="ltr"\s*>/u, "the slug URL reads left to right in Arabic too");
   for (const key of ["setupRequired", "templateReview", "loading", "empty"]) {
     assert.match(mailbox, new RegExp(String.raw`<p className="workspace-access-state"[^>]*>\{t\("mailboxes\.${key}"\)\}`, "u"), `mailboxes.${key} sits in the padded muted body`);
   }
@@ -1267,8 +1267,6 @@ test("tables listed in DESIGN.md Tables keep the shared .stacked-table phone car
     ["app/MetaCostUsage.tsx", "usageTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "statementTable", "app/MetaCostUsage.module.css"],
     ["app/MetaCostStatements.tsx", "adjustmentTable", "app/MetaCostUsage.module.css"],
-    ["app/TenantSettings.tsx", "privacy-holds-table", "app/globals.css"],
-    ["app/TenantSettings.tsx", "privacy-requests-table", "app/globals.css"],
     ["app/Deliveries.tsx", "review-table", "app/globals.css"],
   ]) {
     const className = sheet.endsWith(".module.css") ? `\${styles.${name}}` : name;
@@ -1341,7 +1339,7 @@ test("every native date or time field in app/ shows its value once in the page l
     visit(file);
   }
   assert.deepEqual(violations, [], "a native date or time field uses NativeDateField so its value shows in the page locale");
-  for (const site of ["app/MetaCostUsage.tsx", "app/Audit.tsx", "app/TenantSettings.tsx", "app/platform/PlatformConsole.tsx"]) {
+  for (const site of ["app/MetaCostUsage.tsx", "app/Audit.tsx", "app/settings/Privacy.tsx", "app/platform/PlatformConsole.tsx"]) {
     assert.ok(users.has(site), `${site} uses NativeDateField`);
   }
 });

@@ -97,15 +97,15 @@ test("TicketEventEditor uses desktop and coarse sizing", async () => {
   );
 });
 
-test("TenantSettings hides decorative privacy table icons", async () => {
-  const settings = await read("app/TenantSettings.tsx");
+test("Privacy rows use the shared decorative icon tile, hidden from assistive technology", async () => {
+  const [privacy, kit] = await Promise.all([
+    read("app/settings/Privacy.tsx"),
+    read("app/design-system/kit.tsx"),
+  ]);
+  assert.equal(privacy.match(/<IconTile\b/gu)?.length, 2);
   assert.match(
-    settings,
-    /<span className=\{`privacy-request-icon mirror-rtl \$\{request\.request_type\.toLowerCase\(\)\}`\} aria-hidden="true">/u,
-  );
-  assert.match(
-    settings,
-    /<span className="privacy-scope-icon" aria-hidden="true">/u,
+    kit.slice(kit.indexOf("export function IconTile("), kit.indexOf("/** An icon-only button.")),
+    /<span\s+aria-hidden="true"/u,
   );
 });
 
@@ -517,6 +517,7 @@ test("Arabic product copy standardizes on WasalX, Platform search avoids slug ja
     arAuth,
     arInvitation,
     settings,
+    privacy,
     audit,
     globals,
   ] = await Promise.all([
@@ -529,6 +530,7 @@ test("Arabic product copy standardizes on WasalX, Platform search avoids slug ja
     read("lib/i18n/messages/ar/auth.ts"),
     read("lib/i18n/messages/ar/invitation.ts"),
     read("app/TenantSettings.tsx"),
+    read("app/settings/Privacy.tsx"),
     read("app/Audit.tsx"),
     read("app/globals.css"),
   ]);
@@ -575,15 +577,15 @@ test("Arabic product copy standardizes on WasalX, Platform search avoids slug ja
   );
   assert.match(
     settings,
-    /<div className="settings-secret-boundary settings-wide"><span aria-hidden="true"><MarketingIcon name="shield" \/><\/span>/u,
+    /className=\{styles\.owner\}>\s*<MarketingIcon name="lock" \/>/u,
   );
   assert.match(
-    settings,
-    /<span className="privacy-scope-icon" aria-hidden="true"><MarketingIcon name="shield" \/><\/span>/u,
+    privacy,
+    /lead=\{<IconTile icon="lock" hue="amber" \/>\}/u,
   );
   assert.match(
-    settings,
-    /<div className="privacy-export-contract"><span aria-hidden="true"><MarketingIcon name="shield" \/><\/span>/u,
+    privacy,
+    /<div className="privacy-export-contract">\s*<span aria-hidden="true">\s*<MarketingIcon name="shield" \/>\s*<\/span>/u,
   );
   assert.match(
     audit,

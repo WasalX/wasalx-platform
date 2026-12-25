@@ -598,13 +598,7 @@ export async function assertSignedSliceFiveJourneys(t, resources, origin) {
               await page.clock.setFixedTime(
                 new Date("2026-11-26T12:00:00.000Z"),
               );
-              await page.goto(origin + "/app?view=settings");
-              await page
-                .getByRole("tab", {
-                  name: copy["tenant.settings.sections.privacy"],
-                  exact: true,
-                })
-                .click();
+              await page.goto(origin + "/app?view=settings&tab=privacy");
               await page
                 .getByRole("button", {
                   name: copy["tenant.privacy.action.createHold"],
@@ -627,7 +621,7 @@ export async function assertSignedSliceFiveJourneys(t, resources, origin) {
                   exact: true,
                 })
                 .click();
-              const row = page.getByRole("row").filter({ hasText: reference });
+              const row = page.getByRole("listitem").filter({ hasText: reference });
               await expect(row).toBeVisible();
 
               await page
@@ -844,26 +838,20 @@ export async function assertSignedPrivacyPaging(
           const page = await context.newPage();
           try {
             await page.clock.setFixedTime(new Date("2026-11-26T12:00:00.000Z"));
-            await page.goto(origin + "/app?view=settings");
+            await page.goto(origin + "/app?view=settings&tab=privacy");
             await expect(page.locator("html")).toHaveAttribute(
               "dir",
               locale === "ar" ? "rtl" : "ltr",
             );
-            await page
-              .getByRole("tab", {
-                name: copy["tenant.settings.sections.privacy"],
-                exact: true,
-              })
-              .click();
-            const section = page.locator("section.privacy-panel").filter({
+            const section = page.locator("#settings-panel section").filter({
               has: page.getByRole("heading", {
                 name: copy["tenant.privacy." + list + ".title"],
                 exact: true,
               }),
             });
-            const rows = section.getByRole("row");
+            const rows = section.getByRole("listitem");
             const oldest = section.getByText(prefix + "1", { exact: true });
-            await expect(rows).toHaveCount(201);
+            await expect(rows).toHaveCount(200);
             await expect(oldest).toHaveCount(0);
             const more = section.getByRole("button", {
               name: copy["tenant.metaCoexistence.more"],
@@ -871,7 +859,7 @@ export async function assertSignedPrivacyPaging(
             });
             await more.click({ timeout: 5_000 });
             await expect(oldest).toBeVisible();
-            await expect(rows).toHaveCount(202);
+            await expect(rows).toHaveCount(201);
             await expect(rows.last()).toContainText(prefix + "1");
             await expect(more).toHaveCount(0);
 

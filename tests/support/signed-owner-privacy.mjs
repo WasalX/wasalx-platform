@@ -209,17 +209,11 @@ export async function assertSignedOwnerPrivacy(
         const copy = getMessages(locale);
         const newPrivacyPage = async () => {
           const page = await context.newPage();
-          await page.goto(origin + "/app?view=settings");
+          await page.goto(origin + "/app?view=settings&tab=privacy");
           await expect(page.locator("html")).toHaveAttribute(
             "dir",
             locale === "ar" ? "rtl" : "ltr",
           );
-          await page
-            .getByRole("tab", {
-              name: copy["tenant.settings.sections.privacy"],
-              exact: true,
-            })
-            .click();
           assert.equal(await page.evaluate(() => window.innerWidth), 390);
           return page;
         };
@@ -280,7 +274,7 @@ export async function assertSignedOwnerPrivacy(
               let refreshed = await newPrivacyPage();
               const row = () =>
                 refreshed
-                  .getByRole("row")
+                  .getByRole("listitem")
                   .filter({ hasText: exportParticipant });
               await privacyButton(row(), copy, "retry").click();
               const retry = refreshed.getByRole("dialog", {
@@ -316,7 +310,9 @@ export async function assertSignedOwnerPrivacy(
               await refreshed.close();
               refreshed = await newPrivacyPage();
               try {
-                await privacyButton(row(), copy, "inspect").click();
+                await row()
+                  .getByRole("button", { name: new RegExp(exportParticipant, "u") })
+                  .click();
                 const detail = refreshed.getByRole("dialog", {
                   name: copy["tenant.privacy.detail.title"],
                   exact: true,
@@ -479,7 +475,7 @@ export async function assertSignedOwnerPrivacy(
               const refreshed = await newPrivacyPage();
               try {
                 const row = refreshed
-                  .getByRole("row")
+                  .getByRole("listitem")
                   .filter({ hasText: deleteParticipant });
                 await expect(
                   row.getByText(copy["tenant.status.completed"], {

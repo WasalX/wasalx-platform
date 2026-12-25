@@ -1,3 +1,4 @@
+import { openSettingsSection } from "./tenant-view-ready";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   auditWorkspaceJourney,
@@ -39,7 +40,7 @@ test(
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "settings");
-    const workspaceName = page.getByLabel("Workspace name", { exact: true });
+    const workspaceName = page.getByLabel("Name", { exact: true });
     await workspaceName.fill("Northstar Logistics draft");
 
     const stayClick = navigationLink(page, "Overview").click();
@@ -67,16 +68,14 @@ test(
   "privacy panel fits narrow viewports and reaches every action",
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "mobile-390");
-    await open(page, "settings");
-    await page.getByRole("tab", { name: "Privacy & retention" }).click();
-    const panel = page.getByRole("tabpanel");
+    const panel = await openSettingsSection(page, "privacy");
     for (const language of ["English", "العربية"]) {
       if (language !== "English") {
         await page.getByRole("button", { name: language }).click();
         // #569: the switch reloads the document; wait for the Arabic one before reading the panel.
         await expect(page.locator("html")).toHaveAttribute("lang", "ar");
       }
-      await expect(panel.getByRole("table")).toHaveCount(2);
+      await expect(panel.getByRole("list")).toHaveCount(2);
       for (const width of [390, 320]) {
         await page.setViewportSize({ width, height: 844 });
         const box = await readyBoundingBox(panel);
@@ -96,4 +95,4 @@ test(
 );
 
 registerTeamActionJourneys("en", role, open);
-registerSettingsControlJourneys("en", role, open);
+registerSettingsControlJourneys("en", role);

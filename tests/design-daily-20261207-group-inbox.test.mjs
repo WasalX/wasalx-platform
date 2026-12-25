@@ -302,23 +302,14 @@ test("Form selects use logical RTL chevron inset with forced-colors fallback (#1
   );
 });
 
-test("Settings tablist arrow keys are RTL-aware, Privacy inputs set dir=ltr, eyebrow is uppercase, glyphs hidden, and close guard wired (#1376)", async () => {
+test("Privacy inputs set dir=ltr, eyebrow is uppercase, glyphs hidden, and close guard wired (#1376)", async () => {
   const [settings, globals] = await Promise.all([
-    read("app/TenantSettings.tsx"),
+    read("app/settings/Privacy.tsx"),
     read("app/globals.css"),
   ]);
 
-  assert.match(
-    settings,
-    /const isRtl=window\.getComputedStyle\(event\.currentTarget\)\.direction==="rtl"\|\|document\.documentElement\.dir==="rtl";/u,
-  );
-  assert.match(
-    settings,
-    /const step=event\.key==="ArrowDown"\?1:event\.key==="ArrowUp"\?-1:event\.key==="ArrowRight"\?\(isRtl\?-1:1\):\(isRtl\?1:-1\);/u,
-  );
-
   const confirmInputs = settings.match(
-    /<label className="privacy-confirm-input">[\s\S]*?<input dir="ltr"/gu,
+    /<label className="privacy-confirm-input">[\s\S]*?<input\s+dir="ltr"/gu,
   );
   assert.equal(confirmInputs?.length, 2);
 
@@ -329,11 +320,11 @@ test("Settings tablist arrow keys are RTL-aware, Privacy inputs set dir=ltr, eye
 
   assert.match(
     settings,
-    /canManageHolds\?<button className="button secondary icon-action"[\s\S]*?t\("tenant\.privacy\.action\.createHold"\)/u,
+    /canManageHolds \? \(\s*<Button\s+className=\{styles\.add\}[\s\S]*?<MarketingIcon name="plus" \/>\s*\{t\("tenant\.privacy\.action\.createHold"\)/u,
   );
   assert.doesNotMatch(
     settings,
-    /canManageHolds\?<button className="button primary icon-action"/u,
+    /canManageHolds \? \(\s*<Button\b[^>]*variant="primary"/u,
   );
 
   assert.doesNotMatch(
@@ -353,19 +344,19 @@ test("Settings tablist arrow keys are RTL-aware, Privacy inputs set dir=ltr, eye
   for (const dialogSource of [holdDialog, requestDialog]) {
     assert.match(
       dialogSource,
-      /const closeGuard=useDialogCloseGuard\(close,saving,draftDirty,/u,
+      /const closeGuard\s*=\s*useDialogCloseGuard\(\s*close,\s*saving,\s*draftDirty,/u,
     );
     assert.match(
       dialogSource,
-      /<ModalDialog close=\{closeGuard\.requestClose\}/u,
+      /<ModalDialog\s+close=\{closeGuard\.requestClose\}/u,
     );
     assert.match(
       dialogSource,
-      /data-unsaved=\{closeGuard\.dirty\|\|undefined\}/u,
+      /data-unsaved=\{closeGuard\.dirty\s*\|\|\s*undefined\}/u,
     );
     assert.match(
       dialogSource,
-      /<DirtyCloseConfirmation guard=\{closeGuard\}\/>/u,
+      /<DirtyCloseConfirmation guard=\{closeGuard\}\s*\/>/u,
     );
     const closeTriggers =
       dialogSource.match(/onClick=\{closeGuard\.requestClose\}/gu) ?? [];

@@ -458,14 +458,14 @@ test("member mutations prevent self-lockout and removal of the last active owner
 test("portal tenant administration has full states, recovery, accessibility, and no-store BFFs", async () => {
   for (const key of [
     "tenant.navigation.team", "tenant.settings.errors.unavailable", "tenant.settings.actions.reload",
-    "tenant.settings.state.unsaved", "tenant.settings.identity.enforceTitle", "tenant.settings.security.pendingTitle",
+    "tenant.settings.actions.discard", "tenant.settings.identity.enforceTitle", "tenant.settings.security.pendingTitle",
     "tenant.team.invite.title", "tenant.team.member.removeTitle", "tenant.team.protected", "tenant.settings.readOnly.title",
     "tenant.settings.general.disclosureHelp",
   ]) assert.match(app, new RegExp(key.replaceAll(".", "\\.")));
   for (const evidence of ["workspace-disclosure", "sso-provider", "session-timeout", "beforeunload"])
     assert.match(app, new RegExp(evidence));
   for (const copy of [
-    "Team & access", "Workspace settings unavailable", "Request enforced workspace SSO",
+    "Team & access", "Settings unavailable", "Everyone must use it",
     "Invite a team member", "Saving different text creates a new disclosure version",
     "Activating a group alone never sends it",
   ]) assert.match(tenantMessages, new RegExp(copy));
