@@ -51,7 +51,7 @@ export function registerSliceOneJourneys(
           (value) => localStorage.setItem("wasalx.theme", value),
           theme,
         );
-        for (const view of ["overview", "cases"] as const) {
+        for (const view of ["deliveries", "cases"] as const) {
           await open(page, view);
           await expect(page.locator("[data-application-ready]")).toHaveClass(
             `theme-${theme}`,

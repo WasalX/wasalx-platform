@@ -228,6 +228,12 @@
 button.rowTitle {
   min-block-size: 0;
 }
+/* The taller touch target must not push the detail line away. */
+@media (any-pointer: coarse) {
+  button.rowTitle {
+    margin-block: calc(-1 * var(--wx-space-2));
+  }
+}
 /* The title's hit area is the whole row; tags and actions stay above it. */
 button.rowTitle::after {
   content: "";

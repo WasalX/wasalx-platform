@@ -729,7 +729,7 @@ export function ToolForm({
                             : t("plugins.form.connectAccountHelp")}
                         </small>
                         <a
-                          className="text-link"
+                          className="text-button"
                           href="/app?view=connections"
                           target="_blank"
                           rel="noopener noreferrer"

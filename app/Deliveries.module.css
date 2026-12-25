@@ -14,14 +14,25 @@
   padding: 0;
 }
 .controls > :global(.toolbar) > :global(.search) {
+  block-size: var(--wx-control-height-touch);
   max-inline-size: none;
   background: var(--surface);
+}
+.controls > :global(.toolbar) > :global(.search) input {
+  font-size: var(--wx-font-size-4);
 }
 
 .note {
   display: block;
   margin-block-start: var(--wx-space-1);
   color: var(--hue-text);
+}
+/* Tablets keep names and buttons whole; a table that is still too wide scrolls. */
+.messages td:first-child {
+  min-inline-size: 7rem;
+}
+.messages :global(.delivery-row-actions .button) {
+  white-space: nowrap;
 }
 .messages .note {
   color: var(--hue-text);
@@ -230,6 +241,9 @@
   font-size: var(--wx-font-size-3);
 }
 
+.reviewSection > :global(a.button) {
+  text-decoration: none;
+}
 .reviewSection > :global(.button) {
   margin: var(--wx-space-4);
 }
@@ -263,6 +277,12 @@
   white-space: normal;
 }
 
+@media (min-width: 761px) and (max-width: 1100px) {
+  .messages :is(th, td):not(:first-child) {
+    padding-inline: var(--wx-space-2);
+  }
+}
+
 @media (max-width: 760px) {
   .controls {
     flex-direction: column;
@@ -277,6 +297,9 @@
   .messages :is(:global(.redacted-message), :global(.revealed-message)) {
     flex-flow: row wrap;
     align-items: center;
+  }
+  .messages td:first-child {
+    min-inline-size: 0;
   }
   .messages td:nth-child(n + 4) {
     align-self: center;

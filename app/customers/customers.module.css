@@ -170,6 +170,10 @@
   vertical-align: middle;
 }
 
+.table.table tbody tr:last-child > * {
+  border-block-end: 0;
+}
+
 .table.table small {
   display: block;
   margin-block-start: var(--wx-space-1);
@@ -206,6 +210,19 @@
   font-weight: var(--wx-weight-semibold);
   text-align: start;
   overflow-wrap: anywhere;
+}
+
+/* "Everyone else" sits in the same column as the round customer avatars. */
+.customer > span:first-child {
+  border-radius: 50%;
+}
+
+.customer > svg {
+  display: none;
+}
+
+[dir="rtl"] .customer > svg {
+  transform: scaleX(-1);
 }
 
 /* The name's hit area is the whole row. */
@@ -574,6 +591,48 @@
 
   .search.search {
     max-inline-size: none;
+  }
+
+  /* For people who can open a customer, a row is the name and the team; the rest is one tap away. */
+  .table.table[data-compact] tbody tr {
+    grid-template: "client" "route" / minmax(0, 1fr);
+    row-gap: 0;
+    padding-inline: 0;
+  }
+
+  .table.table[data-compact] tbody tr > td:nth-child(even) {
+    display: none;
+  }
+
+  .table.table[data-compact] tbody tr > td:nth-child(3) {
+    display: flex;
+    align-items: center;
+  }
+
+  .table.table[data-compact] tbody td > small {
+    margin-block: 0;
+    margin-inline-start: var(--wx-space-2);
+  }
+
+  /* Lines the team up with the name, past the avatar. */
+  .table.table[data-compact] tbody tr > td:nth-child(3)::before {
+    inline-size: calc(2.375rem + var(--wx-space-3));
+    flex: none;
+    margin: 0;
+    content: "";
+  }
+
+  .customer.customer button {
+    margin-block: calc(-1 * var(--wx-space-2));
+    flex: 1;
+  }
+
+  .customer > svg {
+    display: block;
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+    flex: none;
+    color: var(--muted);
   }
 
   .publish {
