@@ -39,14 +39,17 @@ installApplicationHooks();
       await route.fulfill({ response, json: [ended, current] });
     });
     await open(page, "cases");
-    const past = page.getByText("Past links", { exact: true }).locator("..");
-    await expect(past.locator("strong")).toHaveText("1");
+    const cases = page.getByRole("region", { name: "Cases", exact: true });
+    const ended = cases.getByRole("row").filter({ hasText: "Link ended" });
+    await expect(ended).toHaveCount(1);
     await expect(
       page.getByText("Link ended now", { exact: true }),
     ).toBeVisible();
     linked = true;
     await page.reload();
-    await expect(past.locator("strong")).toHaveText("1");
+    await page.getByRole("button", { name: "Ended", exact: true }).click();
+    await expect(ended).toHaveCount(1);
+    await expect(cases.getByRole("row")).toHaveCount(2);
 
     await page.route("**/api/team", async (route) => {
       const response = await route.fetch();

@@ -959,7 +959,10 @@ export async function verifyRuleModalLabels(
     "modal.digitLength",
     "modal.representativeMessage",
   ]) {
-    await expect(dialog.getByLabel(t(label))).toBeVisible();
+    // The step section is named with the same words; the label must reach a field.
+    await expect(
+      dialog.getByLabel(t(label)).and(page.locator("input, select, textarea")),
+    ).toBeVisible();
   }
   const matcher = dialog.getByRole("combobox", {
     name: t("modal.matcherType"),
@@ -973,7 +976,7 @@ export async function verifyRuleModalLabels(
   await expect(
     dialog.getByRole("textbox", { name: t("modal.safeExpression") }),
   ).toBeVisible();
-  await dialog.getByRole("checkbox", { name: t("command.enable") }).check();
+  await dialog.getByRole("switch", { name: t("command.enable") }).check();
   await expect(
     dialog.getByRole("combobox", { name: t("command.action") }),
   ).toBeVisible();
