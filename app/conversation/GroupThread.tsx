@@ -386,7 +386,7 @@ function GroupRow({
     footer.push(
       <span
         key="reactions"
-        role="group"
+        role="toolbar"
         aria-label={t("groups.chooseReaction")}
         className="wx-group-reactions"
         onKeyDown={(event) => {

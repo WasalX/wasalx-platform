@@ -604,12 +604,12 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   };
   const showMessage = (id: string) => { setDetailsOverlay(false); void run(() => loadMessages(undefined, undefined, id)); };
   // Optional helpers of the shared pieces. Their failures never clear the chat; the group checks above do that.
-  const execute: WorkspaceExecutor = useCallback(async (operation, input, signal) => {
+  const execute: WorkspaceExecutor = useCallback(async <T,>(operation: string, input: Record<string, unknown>, signal?: AbortSignal) => {
     const response = await fetch("/api/inbox", { method: "POST", cache: "no-store", signal,
       headers: { ...mutationHeaders, "content-type": "application/json" }, body: JSON.stringify({ operation, input }) });
     const value = await response.json().catch(() => null);
     if (!response.ok) throw Object.assign(new Error("Workspace request failed"), { status: response.status, code: (value as { code?: string } | null)?.code });
-    return value;
+    return value as T;
   }, [mutationHeaders]);
   const groupName = group?.name ?? "";
   useEffect(() => {
