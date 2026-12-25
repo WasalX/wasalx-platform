@@ -437,6 +437,59 @@ export function registerTeamActionJourneys(
     expect(box !== null && box.x >= 0 && box.x + box.width <= geometry.clientWidth).toBe(true);
   });
 
+  test("People shows each person's teams and access, matched by account and never in part", async ({ page }) => {
+    const namesake = { ...member, id: "32000000-0000-4000-8000-000000000065", user_id: "32000000-0000-4000-8000-000000000066", email: "namesake@example.test" };
+    const data = teamData(true);
+    data.members.push(namesake);
+    const names = ["Support fixture", "Billing fixture", "Escalations fixture"];
+    // The namesake is only in the first team; the help desk's own name and address for a person are not used.
+    const access: Record<string, string[][]> = {
+      [member.user_id]: [["read", "create", "change", "overview"], ["read", "overview"], []],
+      [namesake.user_id]: [["read"], [], []],
+    };
+    let cutOff = false;
+    const reads: string[] = [];
+    await page.route("**/api/inbox", (route) => {
+      const { operation, input } = route.request().postDataJSON() ?? {};
+      const team = (index: number) => ({ id: String(index + 1), name: names[index]!, note: "", active: true, version: "1" });
+      if (operation === "TEAM_LIST") {
+        reads.push(operation);
+        return route.fulfill({ json: { items: names.map((_, index) => team(index)), next_cursor: cutOff ? "3" : null } });
+      }
+      if (operation !== "TEAM_SHOW") return route.fallback();
+      reads.push(operation);
+      const index = Number(input.team_id) - 1;
+      return route.fulfill({
+        json: {
+          ...team(index), can_manage: true, can_grant: true, members_next_cursor: null,
+          members: Object.entries(access).map(([id, rows]) => ({ id, name: "Another name", email: "another@example.test", version: "1", direct_access: [], effective_access: rows[index], editable: true })),
+        },
+      });
+    });
+    await openTeam(page, data);
+    const two = (messages as Readonly<Record<string, string>>)[`workspaceSetup.targets.teams.${locale === "ar" ? "two" : "other"}`]!
+      .replace("{count}", formatNumber(2, locale));
+    await expect(memberRow(page).getByRole("cell", { name: two, exact: true })).toBeVisible();
+    await expect(page.getByRole("row").filter({ hasText: namesake.email }).getByRole("cell", { name: names[0]!, exact: true })).toBeVisible();
+    expect(reads.filter((operation) => operation === "TEAM_SHOW").length % names.length, "one read per team, none per person").toBe(0);
+
+    const panel = await manageMember(page);
+    const row = (name: string) => panel.locator("dl > div").filter({ hasText: name });
+    await expect(row(names[0]!)).toContainText(t("people.access.readAndReply"));
+    await expect(row(names[1]!).locator("dd")).toHaveText(t("teams.readShort"));
+    await expect(row(names[2]!)).toHaveCount(0);
+    await panel.getByRole("button", { name: t("tenant.team.member.close"), exact: true }).click();
+
+    cutOff = true;
+    reads.length = 0;
+    await page.reload();
+    await expect(memberRow(page)).toBeVisible();
+    await expect.poll(() => reads).toContain("TEAM_LIST");
+    await expect(page.getByRole("columnheader", { name: t("teamsAdmin.title"), exact: true })).toHaveCount(0);
+    await expect(memberRow(page)).not.toContainText(two);
+    expect(reads).not.toContain("TEAM_SHOW");
+  });
+
   test("a link to the roles opens them as their own section, with a way to People", async ({ page }) => {
     await page.goto("/app?view=team&tab=roles");
     const main = page.locator("#main-content");

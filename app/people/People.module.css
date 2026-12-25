@@ -52,6 +52,21 @@
   transform: scaleX(-1);
 }
 
+/* The column keeps its width and the row its height while the teams are read. */
+.people table[data-teams] th:nth-child(3) {
+  inline-size: 22%;
+}
+
+.teams > :is(bdi, span) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+  overflow-wrap: anywhere;
+}
+
 /* Three columns fit beside the settings menu on a tablet. */
 .people table {
   min-inline-size: 0;
@@ -306,6 +321,11 @@
   text-align: end;
 }
 
+.reservedTeams {
+  block-size: 9rem;
+  overflow-y: auto;
+}
+
 .drawer.drawer {
   inline-size: min(30rem, 100%);
 }
@@ -557,6 +577,11 @@
     padding-block: 0;
   }
 
+  .teams > :is(bdi, span) {
+    -webkit-line-clamp: 1;
+    line-height: 1.5rem;
+  }
+
   .status {
     align-items: center;
     flex-flow: row wrap;
@@ -595,6 +620,20 @@
 
   .search > :first-child {
     flex-basis: 100%;
+  }
+
+  /* With teams there are four columns; tighter cells leave the name its room. */
+  .people table[data-teams] :is(th, td) {
+    padding-inline: var(--wx-space-2);
+  }
+
+  .people table[data-teams] :is(th, td):first-child {
+    min-inline-size: 11.5rem;
+    padding-inline-start: var(--wx-space-3);
+  }
+
+  .people table[data-teams] th:nth-child(3) {
+    inline-size: 17%;
   }
 }
 

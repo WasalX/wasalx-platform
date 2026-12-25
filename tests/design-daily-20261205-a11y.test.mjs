@@ -127,7 +127,7 @@ test("TeamAccess shows Teams alone, People by default, and lazy panels without l
   const teamsIndex = team.indexOf('if (showsTeams) return <div className="team-layout">{supportTeams}</div>;');
   const rolesIndex = team.indexOf("if (showsRoles)");
   const accountsIndex = team.indexOf('activeTab === "accounts" ? (');
-  const peopleIndex = team.indexOf("<PeopleTable>");
+  const peopleIndex = team.indexOf("<PeopleTable ");
   assert.ok(teamsIndex > 0, "Teams renders the supportTeams slot alone");
   assert.ok(rolesIndex > teamsIndex && accountsIndex > rolesIndex && peopleIndex > accountsIndex, "roles and accounts each replace the people list");
   assert.doesNotMatch(team, /role="tab(?:list|panel)?"/u, "Settings lists People and Teams, so the screen has no second tab strip");

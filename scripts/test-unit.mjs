@@ -441,6 +441,7 @@ export const unitFiles = [
   "tests/i18n-server-surfaces.test.mjs",
   "tests/installer-held-stack.test.mjs",
   "tests/installer-held.test.mjs",
+  "tests/member-teams.test.ts",
   "tests/meta-choice-current.test.mjs",
   "tests/meta-media-integrity.test.mjs",
   "tests/meta-number-release-intent.test.ts",
