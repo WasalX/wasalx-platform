@@ -8,10 +8,11 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import type {
-  InboxCreateInput,
-  InboxCreateOptions,
-  InboxUpload,
+import {
+  NATIVE_BODY_LIMIT,
+  type InboxCreateInput,
+  type InboxCreateOptions,
+  type InboxUpload,
 } from "../../lib/inbox-contract";
 import {
   createStorageKey,
@@ -650,7 +651,7 @@ export function NewCaseForm({
             {...field}
             dir="auto"
             disabled={locked}
-            maxLength={4096}
+            maxLength={NATIVE_BODY_LIMIT}
             onChange={(event) => setBody(event.target.value)}
             required={!files.length}
             rows={5}

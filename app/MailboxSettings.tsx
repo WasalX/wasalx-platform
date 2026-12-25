@@ -13,7 +13,7 @@ import { MailboxSignature, type Signature } from "./email-setup/MailboxSignature
 import { MailboxTest } from "./email-setup/MailboxTest";
 import { withAddress, withTeam } from "./email-setup/defaults";
 import styles from "./teams/AdminPages.module.css";
-import type { MailboxConfig, MailboxExecute, MailboxRow } from "../lib/mailbox-contract";
+import { keepsSavedPassword, type MailboxConfig, type MailboxExecute, type MailboxRow } from "../lib/mailbox-contract";
 
 type Receipt = { state: "APPLIED" | "CANCELLED" | "UNKNOWN"; mailbox_id?: string };
 type Intent = { operation_id: string; kind: string; mailbox_id?: string; team_id?: string };
@@ -239,7 +239,9 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
   const locked = disabled || Boolean(selected?.active) || selected?.editable === false;
   const setServer = (direction: "inbound" | "outbound", value: Partial<MailboxConfig["inbound"]>) => setConfig(current => ({ ...current, [direction]: { ...current[direction], ...value } }));
   const fields = (direction: "inbound" | "outbound") => {
-    const saved = direction === "inbound" ? selected?.inbound_credential_configured : selected?.outbound_credential_configured;
+    const configured = direction === "inbound" ? selected?.inbound_credential_configured : selected?.outbound_credential_configured;
+    const saved = configured && keepsSavedPassword(selected?.config[direction], config[direction]);
+    const again = configured && !saved ? `mailbox-${direction}-password-again` : undefined;
     return <Card as="div"><fieldset className={styles.plainSet} disabled={locked}><legend className={styles.groupTitle}>{t(direction === "inbound" ? "mailboxes.inbound" : "mailboxes.outbound")}</legend>
       <div className={styles.fields}>
         <div className={`${styles.fields} ${styles.server}`}>
@@ -248,8 +250,9 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
         </div>
         <div className={`${styles.fields} ${styles.pair}`} data-keep="true">
           <Field label={t("mailboxes.user")}><input required dir="ltr" value={config[direction].user} maxLength={320} autoComplete="off" onChange={event => setServer(direction, { user: event.target.value })}/></Field>
-          <Field label={t("mailboxes.password")}><input type="password" autoComplete="new-password" maxLength={4096} value={passwords[direction]} placeholder={saved ? t("mailboxes.passwordHelp") : undefined} required={!saved} onChange={event => setPasswords(current => ({ ...current, [direction]: event.target.value }))}/></Field>
+          <Field label={t("mailboxes.password")}><input type="password" autoComplete="new-password" maxLength={4096} value={passwords[direction]} placeholder={saved ? t("mailboxes.passwordHelp") : undefined} required={!saved} aria-describedby={again} onChange={event => setPasswords(current => ({ ...current, [direction]: event.target.value }))}/></Field>
         </div>
+        {again ? <p id={again} className={styles.hint} role="status">{t("mailboxes.passwordAgain")}</p> : null}
       </div>
       {/* A field the browser rejects must be visible for its message. */}
       <details className={styles.moreSettings} onInvalidCapture={event => { event.currentTarget.open = true; }}><summary>{t("emailSetup.moreSettings")}</summary>

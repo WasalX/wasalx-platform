@@ -17,6 +17,13 @@ export type InboxTicket = {
   customer: string | null;
   channel: "whatsapp" | "email" | "other";
 };
+/** The add-on accepts longer text where WhatsApp's own limit does not apply. */
+export const WHATSAPP_BODY_LIMIT = 4_096;
+export const NATIVE_BODY_LIMIT = 20_000;
+export const messageBodyLimit = (
+  channel: InboxTicket["channel"],
+  note: boolean,
+) => (note || channel === "email" ? NATIVE_BODY_LIMIT : WHATSAPP_BODY_LIMIT);
 export type InboxEmailDelivery = {
   state: "SENT" | "UNCONFIRMED";
   attempts: number | null;
@@ -248,7 +255,7 @@ export function parseInboxDrafts(raw: string | null): Record<string, string> {
         !/^[1-9][0-9]{0,15}:(?:reply|note)$/u.test(key) ||
         typeof text !== "string" ||
         !text.trim() ||
-        text.length > 4096,
+        text.length > NATIVE_BODY_LIMIT,
     )
   )
     throw new Error("Invalid draft recovery");
