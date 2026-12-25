@@ -267,7 +267,13 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
     } else {
       await page.route("**/api/inbox", async (route) => {
         expect(route.request().method()).toBe("POST");
-        expect(route.request().postDataJSON()).toEqual({ operation: "CONVERSATION_LIST", input: { view: "all", limit: 50 } });
+        const read = route.request().postDataJSON();
+        // The shell counts waiting conversations for the Inbox badge beside the list's own read.
+        if (read.operation === "WAITING_SUMMARY") {
+          expect(read.input).toEqual({});
+          return route.fallback();
+        }
+        expect(read).toEqual({ operation: "CONVERSATION_LIST", input: { view: "all", limit: 50 } });
         await route.fulfill({ json: { items: [], next_cursor: null, counts: { waiting: 0, mine: 0, all: 0 } } });
       });
       await inbox.click();
