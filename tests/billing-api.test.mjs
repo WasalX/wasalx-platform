@@ -85,6 +85,9 @@ const settings = {
   paymentInstructionsEn: "",
   paymentInstructionsAr: "",
   taxBasisPoints: 0,
+  abroadTaxTreatment: "STANDARD",
+  outOfScopeReasonEn: "Synthetic reason",
+  outOfScopeReasonAr: "سبب",
   sarPerUsd: 3.75,
   paymentDueDays: 14,
   recordRetentionYears: 10,
@@ -206,6 +209,8 @@ test("billing input takes exactly the known fields and safe amounts", () => {
     { taxBasisPoints: 1_500 },
     { ...seller, sellerAddress: { ...address, country: "AE" } },
     { sarPerUsd: 0 },
+    { abroadTaxTreatment: "EXEMPT" },
+    { outOfScopeReasonAr: "" },
     { recordRetentionYears: 5 },
     { paymentProvider: "UNKNOWN" },
     { invoicePrefix: "inv/" },
@@ -435,6 +440,32 @@ test("the e-invoice file states both currencies, and a credit note names its inv
     "<cbc:InstructionNote>Wrong plan &lt;1 &amp; 2&gt;</cbc:InstructionNote>",
   ])
     assert.ok(credit.includes(part), part);
+});
+
+test("an invoice without tax gives ZATCA's category and the reason", () => {
+  const untaxed = {
+    ...voided,
+    taxBasisPoints: 0,
+    taxMinor: 0,
+    totalMinor: voided.subtotalMinor,
+    taxReason: { en: "Synthetic reason", ar: "سبب" },
+  };
+  const xml = (taxTreatment) =>
+    eInvoiceXml(issuedDocument({ ...untaxed, taxTreatment }, "invoice"));
+  const zero = xml("ZERO_RATED");
+  for (const part of [
+    'name="0100100">388<',
+    "<cac:TaxCategory><cbc:ID>Z</cbc:ID><cbc:Percent>0.00</cbc:Percent><cbc:TaxExemptionReasonCode>VATEX-SA-33</cbc:TaxExemptionReasonCode><cbc:TaxExemptionReason>سبب | Synthetic reason</cbc:TaxExemptionReason><cac:TaxScheme>",
+    "<cac:ClassifiedTaxCategory><cbc:ID>Z</cbc:ID><cbc:Percent>0.00</cbc:Percent><cac:TaxScheme>",
+  ])
+    assert.ok(zero.includes(part), part);
+  const outside = xml("OUT_OF_SCOPE");
+  for (const part of [
+    'name="0100000">388<',
+    "<cac:TaxCategory><cbc:ID>O</cbc:ID><cbc:TaxExemptionReasonCode>VATEX-SA-OOS<",
+  ])
+    assert.ok(outside.includes(part), part);
+  assert.ok(!outside.includes("cbc:Percent"));
 });
 
 test("PDFs are made for invoices and credit notes, and a missing document is refused", async () => {

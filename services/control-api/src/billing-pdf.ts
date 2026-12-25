@@ -295,6 +295,10 @@ export async function billingPdf(document: IssuedDocument): Promise<Buffer> {
     [`ضريبة القيمة المضافة (${rate})`, `VAT (${rate})`],
     money(invoice.taxMinor),
   );
+  if (invoice.taxReason) {
+    fact(["سبب عدم فرض الضريبة", ""], invoice.taxReason.ar);
+    fact(["", "Why no VAT is charged"], invoice.taxReason.en);
+  }
   fact(
     ["الإجمالي شامل الضريبة", "Total including VAT"],
     money(invoice.totalMinor),

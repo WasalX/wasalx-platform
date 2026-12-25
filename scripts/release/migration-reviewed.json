@@ -221,5 +221,5 @@
   {"file": "0220_meta_transition_list_cursor.sql", "sha256": "c574b77d3387e628c43d26d9e595061c9d87b7890f6a31057710adddba22f54d", "destructive": false},
   {"file": "0221_agent_conversation_starts.sql", "sha256": "1544a24715dd677266c69b250af171b7f47314ce4cc6ee32f2770e94ad7e41da", "destructive": false},
   {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false},
-  {"file": "0223_billing.sql", "sha256": "0748c3920443d3d2a23dd42f4e7316b13aa055a8078d60e7329d25a8e70a440a", "destructive": false}
+  {"file": "0223_billing.sql", "sha256": "6c563cdaf9e25520d842b443071b165353e79f628f5af0796db97edaf1edd464", "destructive": false}
 ]

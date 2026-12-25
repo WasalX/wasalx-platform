@@ -72,6 +72,14 @@ export const arabicOperatorBillingMessages = {
   "operatorBilling.settings.instructionsEn": "طريقة الدفع بالإنجليزية",
   "operatorBilling.settings.instructionsAr": "طريقة الدفع بالعربية",
   "operatorBilling.settings.tax": "نسبة الضريبة (%)",
+  "operatorBilling.settings.abroad": "العملاء خارج البلد",
+  "operatorBilling.settings.abroad.STANDARD": "نسبة الضريبة نفسها",
+  "operatorBilling.settings.abroad.ZERO_RATED": "نسبة صفرية (تصدير خدمات)",
+  "operatorBilling.settings.abroad.OUT_OF_SCOPE": "بدون ضريبة (خارج نطاقها)",
+  "operatorBilling.settings.abroadHelp":
+    "ينطبق على العملاء الذين عنوان فواتيرهم خارج بلدك. تطبيق النسبة نفسها هو الخيار الآمن حتى يؤكد محاسبك غير ذلك.",
+  "operatorBilling.settings.reasonEn": "سبب عدم تطبيق الضريبة بالإنجليزية",
+  "operatorBilling.settings.reasonAr": "سبب عدم تطبيق الضريبة بالعربية",
   "operatorBilling.settings.sarPerUsd": "الريالات لكل دولار أمريكي",
   "operatorBilling.settings.dueDays": "أيام السداد",
   "operatorBilling.settings.recordYears":

@@ -14,6 +14,7 @@ import {
   BILLING_PAYMENT_METHODS,
   BILLING_PAYMENT_PROVIDERS,
   BILLING_RECORD_YEARS,
+  BILLING_TAX_TREATMENTS,
   billingEInvoiceProblems,
   type BillingAccount,
   type BillingCatalog,
@@ -1158,6 +1159,7 @@ function SettingsForm({
   settings: BillingSettings;
 }) {
   const { t } = useI18n();
+  const [abroad, setAbroad] = useState<string>(settings.abroadTaxTreatment);
   const { error, saving, submit } = useSave(save);
   return (
     <form
@@ -1175,6 +1177,9 @@ function SettingsForm({
           paymentInstructionsEn: text(form, "paymentInstructionsEn"),
           paymentInstructionsAr: text(form, "paymentInstructionsAr"),
           taxBasisPoints: hundredths(form, "tax"),
+          abroadTaxTreatment: text(form, "abroadTaxTreatment"),
+          outOfScopeReasonEn: text(form, "outOfScopeReasonEn"),
+          outOfScopeReasonAr: text(form, "outOfScopeReasonAr"),
           sarPerUsd: Number(form.get("sarPerUsd")),
           paymentDueDays: whole(form, "dueDays"),
           recordRetentionYears: whole(form, "recordYears"),
@@ -1223,6 +1228,52 @@ function SettingsForm({
             type="number"
           />
         </label>
+        <label>
+          {t("operatorBilling.settings.abroad")}
+          <select
+            aria-describedby="billing-abroad"
+            name="abroadTaxTreatment"
+            onChange={(event) => setAbroad(event.target.value)}
+            value={abroad}
+          >
+            {BILLING_TAX_TREATMENTS.map((treatment) => (
+              <option key={treatment} value={treatment}>
+                {t(`operatorBilling.settings.abroad.${treatment}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p
+          className={`${styles.wide} ${billingStyles.muted}`}
+          id="billing-abroad"
+        >
+          {t("operatorBilling.settings.abroadHelp")}
+        </p>
+        <div
+          className={`${styles.formGrid} ${styles.wide} ${billingStyles.nested}`}
+          hidden={abroad !== "OUT_OF_SCOPE"}
+        >
+          <label>
+            {t("operatorBilling.settings.reasonEn")}
+            <input
+              defaultValue={settings.outOfScopeReasonEn}
+              dir="ltr"
+              maxLength={200}
+              name="outOfScopeReasonEn"
+              required
+            />
+          </label>
+          <label>
+            {t("operatorBilling.settings.reasonAr")}
+            <input
+              defaultValue={settings.outOfScopeReasonAr}
+              dir="rtl"
+              maxLength={200}
+              name="outOfScopeReasonAr"
+              required
+            />
+          </label>
+        </div>
         <label>
           {t("operatorBilling.settings.sarPerUsd")}
           <input

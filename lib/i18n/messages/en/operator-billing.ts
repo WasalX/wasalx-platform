@@ -74,6 +74,15 @@ export const englishOperatorBillingMessages = {
   "operatorBilling.settings.instructionsEn": "How to pay, English",
   "operatorBilling.settings.instructionsAr": "How to pay, Arabic",
   "operatorBilling.settings.tax": "Tax rate (%)",
+  "operatorBilling.settings.abroad": "Customers abroad",
+  "operatorBilling.settings.abroad.STANDARD": "Same tax rate",
+  "operatorBilling.settings.abroad.ZERO_RATED":
+    "Zero rate (export of services)",
+  "operatorBilling.settings.abroad.OUT_OF_SCOPE": "No tax (outside its scope)",
+  "operatorBilling.settings.abroadHelp":
+    "Applies to customers whose billing address is outside your country. Charging the same rate is the safe choice until your accountant confirms another.",
+  "operatorBilling.settings.reasonEn": "Why no tax applies, English",
+  "operatorBilling.settings.reasonAr": "Why no tax applies, Arabic",
   "operatorBilling.settings.sarPerUsd": "Riyals per US dollar",
   "operatorBilling.settings.dueDays": "Days to pay",
   "operatorBilling.settings.recordYears":

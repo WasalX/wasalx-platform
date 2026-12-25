@@ -29,7 +29,17 @@ Not built, because it needs a registration. After a one-time code from the Fatoo
 2. Give each document its counter and the hash of the one before it, in issue order, and store them with the file that was sent.
 3. Send each file for clearance before the invoice is shared, store ZATCA's answer, and show the QR code it returns in place of tags 1 to 5. The final document is PDF/A-3 with the cleared XML inside, or the XML itself.
 
-The rate applies to every customer. Zero-rated or exempt sales, such as some sales to customers abroad, need an exemption reason and are not supported yet.
+### Customers abroad
+
+One rate applies at home. For a customer whose billing country differs from the seller's, `abroad_tax_treatment` in the billing settings decides, when the invoice is issued:
+
+| Setting                 | Invoice                                     | E-invoice category                      |
+| ----------------------- | ------------------------------------------- | --------------------------------------- |
+| Same tax rate (default) | The normal rate                             | `S`                                     |
+| Zero rate               | 0%, "Export of services"                    | `Z`, `VATEX-SA-33`, marked as an export |
+| No tax                  | 0%, with the reason written in the settings | `O`, `VATEX-SA-OOS`                     |
+
+A customer with no known country, or with a Saudi VAT number, pays the normal rate. Which one is right is a question for an accountant: [ZATCA's guideline](https://zatca.gov.sa/en/HelpCenter/guidelines/Documents/Guideline-On-Supplies-of-Services-to-Non-GCC-Residents-under-VAT-Provisions.pdf) treats electronic services and customers in other Gulf states differently. The setting covers all customers abroad alike.
 
 ## Connecting a payment service
 
