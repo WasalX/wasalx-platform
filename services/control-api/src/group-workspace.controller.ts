@@ -146,6 +146,10 @@ const latestGroupDeliverySql=(join:string,match:string)=>`(SELECT delivery.creat
           AND delivery.content_type<>'${GROUP_REACTION_CONTENT_TYPE}'
           AND (btrim(delivery.message_body)<>'' OR EXISTS (SELECT 1 FROM delivery_media media
             WHERE media.tenant_id=delivery.tenant_id AND media.delivery_id=delivery.id))
+          AND NOT EXISTS (SELECT 1 FROM normalized_messages echo WHERE echo.tenant_id=delivery.tenant_id
+            AND echo.connection_id=delivery.connection_id AND echo.external_group_id=g.external_group_id
+            AND echo.external_message_id=delivery.external_message_id
+            AND echo.history_captured_at IS NOT NULL AND echo.provider_timestamp>=g.enabled_at)
         ORDER BY delivery.created_at DESC,delivery.id DESC LIMIT 1)`;
 
 // Full authorized identity scope keeps off-page matches ambiguous.

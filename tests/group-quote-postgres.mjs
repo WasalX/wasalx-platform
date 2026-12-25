@@ -82,6 +82,17 @@ async function verifyGroupConversations(client, tenantId) {
     assert.deepEqual([names.items,names.counts],[[],{waiting:0,mine:0,all:0}]);
     assert.deepEqual(names.covered.map(item=>item.external_group_id).filter(value=>ids.map(external).includes(value)).sort(),[external(first),external(second)].sort());
     assert.equal(names.connections.find(item=>item.id===connectionId)?.name,"Inbox line");
+    // Provider time has whole seconds, so the sent copy can look older than its delivery row.
+    const sentId=`inbox-${randomUUID()}`,echoId=randomUUID();
+    await client.query("INSERT INTO delivery_outbox(id,tenant_id,connection_id,group_workspace_group_id,message_body,content_type,idempotency_key,state,delivery_origin,created_at,external_message_id) VALUES($1,$2,$3,$4,'Sent by mistake','text/plain',$5,'SENT','GROUP_WORKSPACE','2026-12-02T10:06:00.5Z',$6)",
+      [randomUUID(),tenantId,connectionId,first,`inbox-${randomUUID()}`,sentId]);
+    assert.equal((await list({})).items.find(item=>item.id===first).preview,"Sent by mistake");
+    await client.query("INSERT INTO event_inbox(id,tenant_id,connection_id,provider,provider_event_id,event_type,payload,payload_sha256,status) VALUES($1,$2,$3,'WAHA',$4,'message','{}',$4,'PROCESSED')",[echoId,tenantId,connectionId,echoId]);
+    await client.query(`INSERT INTO normalized_messages(id,tenant_id,event_inbox_id,connection_id,external_message_id,external_group_id,external_participant_id,participant_name,message_text,
+      provider_timestamp,provider_metadata,processing_status,history_captured_at,from_me) VALUES($1,$2,$1,$3,$4,$5,'12025550120@c.us','Inbox line','Sent by mistake',
+      '2026-12-02T10:06:00Z','{"mutations":[{"kind":"REVOKED"}]}','COMPLETE',now(),true)`,[echoId,tenantId,connectionId,sentId,external(first)]);
+    const deleted=(await list({})).items.find(item=>item.id===first);
+    assert.deepEqual([deleted.preview,deleted.last_sender],[null,"agent"],"a message deleted for everyone leaves no text in the list");
   } finally { await client.query("ROLLBACK"); }
 }
 

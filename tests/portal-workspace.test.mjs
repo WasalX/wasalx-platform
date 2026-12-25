@@ -162,6 +162,17 @@ test("conversation starts need write access to send and only read access to look
   }
 });
 
+test("a late native validation failure of a WhatsApp send stays unknown and is never reported as not sent", async t => {
+  for (const [operation, status] of [["CONVERSATION_START", 503], ["TICKET_TEMPLATE_SEND", 503], ["REPLY", 400]]) {
+    const { instance } = controller(t);
+    const native = t.mock.method(globalThis, "fetch", async () => Response.json({ error: "Validation failed" }, { status: 422 }));
+    await assert.rejects(() => instance.execute({ principal }, { operation, input: { operation_id: tenantId } }),
+      error => error.getStatus() === status && (status === 400 || error.getResponse().code === "WORKSPACE_OUTCOME_UNKNOWN"), operation);
+    assert.equal(native.mock.callCount(), 1);
+    native.mock.restore();
+  }
+});
+
 test("workspace request rejects actor injection, unknown operations and oversized input", () => {
   assert.deepEqual(validateWorkspaceRequest(body), body);
   for (const value of [null, [], { ...body, actor: "admin" }, { operation: "DELETE", input: {} },
