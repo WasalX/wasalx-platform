@@ -16,7 +16,9 @@ import { platformOperatorRecoveryScope } from "../../lib/platform-operator-recov
 import { platformOidcConfiguration } from "../../lib/platform-oidc.ts";
 import { PlatformConsole } from "./PlatformConsole";
 import { PlatformLoading } from "./PlatformLoading";
+import { WaitingForRole } from "./WaitingForRole";
 import type {
+  PlatformOperatorAccess,
   PlatformOverview,
   TenantOperationsPage,
 } from "./platform-types";
@@ -54,12 +56,15 @@ async function PlatformView({ locale, returnTo, session }: {
 }) {
   const data = await loadPlatformData(session);
   if (!data) redirect(platformLoginPath(returnTo));
-  const { overview, tenants } = data;
+  if ("waiting" in data) return <WaitingForRole email={session.email} locale={locale} />;
+  const { access, overview, tenants } = data;
   return <I18nProvider locale={locale} messages={getMessages(locale)} renderedAt={new Date(overview.generated_at).getTime()}>
     <PlatformConsole
         initialOverview={overview}
         initialTenants={tenants}
         operator={{
+          subject: access.subject,
+          permissions: access.permissions,
           displayName: session.displayName,
           email: session.email,
           authenticatedAt: session.authenticatedAt,
@@ -82,6 +87,9 @@ async function loadPlatformSession(sessionId: string) {
 
 async function loadPlatformData(session: Awaited<ReturnType<typeof loadStoredPlatformSession>>) {
   try {
+    // Roles come first: an operator without one may read nothing else.
+    const access = await platformFetch<PlatformOperatorAccess>(session.accessToken, "operators/me");
+    if (!access.permissions.includes("platform:read")) return { waiting: true as const };
     const [overview, tenants] = await Promise.all([
       platformFetch<PlatformOverview>(session.accessToken, "operations/overview"),
       platformFetch<TenantOperationsPage>(
@@ -89,7 +97,7 @@ async function loadPlatformData(session: Awaited<ReturnType<typeof loadStoredPla
         "operations/tenants?limit=50",
       ),
     ]);
-    return { overview, tenants };
+    return { access, overview, tenants };
   } catch (error) {
     if (
       error instanceof PlatformPortalSessionError ||
