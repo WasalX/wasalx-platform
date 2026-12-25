@@ -523,6 +523,11 @@ export function registerConnectionListJourneys(
     for (const theme of ["dark", "light"] as const) {
       if (theme === "light") {
         await setTheme(page, "light");
+        // A phone reloads the list on its way back, so it needs the fixture's refresh again.
+        await page.evaluate(() => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await expect(heldState).toBeVisible();
       }
       await expect(application).toHaveCSS("color-scheme", theme);
       await expect
