@@ -88,6 +88,9 @@ export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: 
   } else await expect(section.getByRole("button", { name: t("declare"), exact: true })).toHaveCount(0);
   configuration = { ...configuration, observed: { current: false, disposition: "REVOKED", observedAt: new Date().toISOString(), mode: "SIMULATED", scope: "PHONE_OVERRIDE", roles: ["escalation", "marketing"], targets: [], threadControlEnabled: true } };
   await section.getByRole("button", { name: t("refresh"), exact: true }).click();
+  await expect(section.getByText(t("proofBoundary"), { exact: true })).toBeHidden();
+  await section.getByText(t("review"), { exact: true }).click();
+  await expect(section.getByText(t("proofBoundary"), { exact: true })).toBeVisible();
   // Role lists use the active locale's list punctuation, never a fixed separator.
   await expect(section.getByText(formatList([t("role.escalation"), t("role.marketing")], locale), { exact: true })).toBeVisible();
   await expect(section.getByText(t("revoked"), { exact: true })).toBeVisible();

@@ -1,0 +1,142 @@
+/* Calm card used by every section of an official WhatsApp number. */
+.panel {
+  display: grid;
+  gap: var(--wx-space-3);
+  min-width: 0;
+  padding: var(--wx-space-4);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-2) var(--wx-space-3);
+}
+
+.head h3,
+.panel h4 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  line-height: var(--wx-line-height-compact);
+}
+
+.head h3 {
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.panel h4 {
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.panel p {
+  max-inline-size: 72ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.panel .strong {
+  color: var(--text);
+}
+
+.facts {
+  margin: 0;
+}
+
+.facts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-1) var(--wx-space-4);
+  padding-block: var(--wx-space-3);
+  border-block-end: 1px solid var(--border);
+  font-size: var(--wx-font-size-3);
+}
+
+.facts > div:last-child {
+  border-block-end: 0;
+}
+
+.facts dt {
+  flex: 0 1 auto;
+  color: var(--muted);
+}
+
+.facts dd {
+  min-width: 0;
+  margin: 0;
+  font-weight: var(--wx-weight-medium);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.fold {
+  border-block-start: 1px solid var(--border);
+}
+
+.fold > summary {
+  padding-block: var(--wx-space-3);
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+  cursor: pointer;
+}
+
+.fold > summary:hover {
+  color: var(--text);
+}
+
+.fold > div {
+  display: grid;
+  gap: var(--wx-space-3);
+  padding-block-end: var(--wx-space-2);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+}
+
+.actions > :global(.button) {
+  min-height: var(--wx-control-height);
+  white-space: normal;
+}
+
+.alert {
+  display: grid;
+  justify-items: start;
+  gap: var(--wx-space-2);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-hue-coral-soft);
+  padding: var(--wx-space-3);
+}
+
+.panel .alert p {
+  color: var(--wx-hue-coral-text);
+}
+
+.list {
+  display: grid;
+  gap: var(--wx-space-1);
+  margin: 0;
+  padding-inline-start: var(--wx-space-4);
+  font-size: var(--wx-font-size-3);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .actions > :global(.button) {
+    flex: 1 1 100%;
+  }
+}
+@media (any-pointer: coarse) {
+  .actions > :global(.button) {
+    min-height: var(--wx-control-height-touch);
+  }
+}
