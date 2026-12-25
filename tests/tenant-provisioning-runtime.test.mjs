@@ -121,6 +121,7 @@ test("platform operator claims require the dedicated role, MFA, and recent authe
       email: "operator@example.test",
       displayName: "Platform Operator",
       authenticatedAt: now - 60,
+      emailVerified: false,
     },
   );
   assert.throws(

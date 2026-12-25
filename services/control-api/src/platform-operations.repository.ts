@@ -104,10 +104,10 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     return this.jsonFunction("SELECT app.operator_review_meta_deletion_receipt($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",[input.id,input.expectedVersion,input.state,input.reason,input.evidenceSha256,input.key,input.operator.subject,input.requestId,input.refusalPolicyUrl??null]);
   }
 
-  async resolveOperatorRoles(operator: PlatformOperatorIdentity, requestId: string) {
+  async resolveOperatorRoles(operator: PlatformOperatorIdentity, namedOwner: boolean, requestId: string) {
     const result = await this.requiredPool().query<{ roles: string[] }>(
-      "SELECT app.resolve_platform_operator($1,$2,$3,$4) AS roles",
-      [operator.subject, operator.email, operator.displayName, requestId],
+      "SELECT app.resolve_platform_operator($1,$2,$3,$4,$5) AS roles",
+      [operator.subject, operator.email, operator.displayName, namedOwner, requestId],
     );
     return result.rows[0]?.roles ?? [];
   }

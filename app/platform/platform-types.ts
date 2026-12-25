@@ -154,8 +154,9 @@ export type PlatformOperatorAccess = { subject: string; roles: PlatformRole[]; p
 
 export type PlatformOperatorAccount = {
   subject: string;
-  email: string;
-  display_name: string;
+  /** Missing until the operator signs in for the first time since roles were added. */
+  email: string | null;
+  display_name: string | null;
   roles: PlatformRole[];
   version: number | string;
   last_seen_at: string;

@@ -45,6 +45,7 @@ export const arabicOperatorMessages = {
   "operator.navigation.operators": "المشغّلون",
   "operator.roles.help": "يظهر الشخص هنا بعد أن يسجّل الدخول مرة واحدة بحساب مشغّل. لا يرى أي شيء حتى تمنحه دورًا.",
   "operator.roles.none": "بانتظار دور",
+  "operator.roles.earlier": "مشغّل سابق لم يسجّل الدخول منذ بدء العمل بالأدوار",
   "operator.roles.lastSeen": "آخر ظهور {time}",
   "operator.roles.change": "تغيير الأدوار",
   "operator.roles.changeLabel": "تغيير الأدوار: {name}",

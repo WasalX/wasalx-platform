@@ -140,6 +140,8 @@ platformOperatorOidc:
   clientId: "wasalx-platform-portal"
   redirectUri: "https://app.example.com/platform/auth/callback"
   maxAuthAgeSeconds: "900"
+  # The operator who becomes the first platform owner. Used only while there is no owner.
+  ownerEmail: ""
 metering:
   catchupPeriodsPerTick: "4"
   reconcileIntervalMs: "60000"

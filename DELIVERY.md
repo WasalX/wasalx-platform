@@ -55,7 +55,9 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 
 ### First platform owner
 
-The first person to sign in to the operators' console after an install or upgrade becomes the platform owner, so sign in with the intended owner account before anyone else. Everyone after that waits until an owner gives them a role under Operators. The last owner cannot be removed. If every owner account is lost, a database administrator can restore one by setting `roles` to `{platform_owner}` on that person's row in `platform_operators`.
+Before the install or upgrade, set `PLATFORM_OWNER_EMAIL` (`platformOperatorOidc.ownerEmail` in Helm, `WASALX_FULL_PLATFORM_OWNER_EMAIL` in the full Compose stack) to the operator account that should own the platform. That operator becomes the owner at their next sign-in, if the identity provider has verified the email. The setting is used only while there is no owner, and nobody becomes the owner by signing in first.
+
+On an upgrade, operators with an action in the operator audit history keep what they could do before. Only an owner can give roles or close a workspace. Anyone new waits until an owner gives them a role under Operators. The last owner cannot be removed. If every owner account is lost, a database administrator can clear `platform_owner` from those rows in `platform_operators`, and the operator named in the setting becomes the owner at their next sign-in.
 
 ### Production backup and restore evidence
 

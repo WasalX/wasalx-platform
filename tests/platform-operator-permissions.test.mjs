@@ -13,6 +13,7 @@ import {
   PLATFORM_OPERATOR_ROUTE,
   PLATFORM_PERMISSION,
   PlatformOperatorGuard,
+  isNamedPlatformOwner,
 } from "../services/control-api/dist/platform-operator-auth.js";
 import { PlatformWahaOutboundSafetyController } from "../services/control-api/dist/waha-outbound-safety.controller.js";
 import { WorkspaceClosureController } from "../services/control-api/dist/workspace-closure.controller.js";
@@ -143,4 +144,13 @@ test("the guard refuses a missing permission and unavailable roles", async () =>
     open(null, PlatformOperatorsController, "me", "GET"),
     status(503),
   );
+});
+
+test("only the named operator with a verified email can become the first owner", () => {
+  const identity = { email: "Owner@example.test", emailVerified: true };
+  assert.equal(isNamedPlatformOwner(identity, " owner@example.test "), true);
+  assert.equal(isNamedPlatformOwner({ ...identity, emailVerified: false }, "owner@example.test"), false);
+  assert.equal(isNamedPlatformOwner(identity, "other@example.test"), false);
+  assert.equal(isNamedPlatformOwner(identity, ""), false);
+  assert.equal(isNamedPlatformOwner({ email: "", emailVerified: true }, " "), false);
 });

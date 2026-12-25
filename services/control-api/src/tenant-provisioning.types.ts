@@ -35,6 +35,7 @@ export type PlatformOperatorIdentity = {
   email: string;
   displayName: string;
   authenticatedAt: number;
+  emailVerified: boolean;
 };
 
 export type PlatformOperatorPrincipal = PlatformOperatorIdentity & {

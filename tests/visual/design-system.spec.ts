@@ -133,6 +133,7 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     const operators = [
       { subject: "storybook-operator", email: "lina.ops@wasalx.example", display_name: "Lina Al-Faraj", roles: ["platform_owner"], version: 1, last_seen_at: new Date().toISOString() },
       { subject: "new-operator", email: "new.ops@wasalx.example", display_name: "Sami Example", roles: [] as string[], version: 1, last_seen_at: new Date().toISOString() },
+      { subject: "earlier-operator", email: null, display_name: null, roles: ["workspace_manager", "support", "finance", "reviewer"], version: 1, last_seen_at: "2026-11-02T09:00:00Z" },
     ];
     let sending = { enabled: true, version: 4, reason: "Initial setting", updatedAt: "2026-12-01T09:00:00Z" };
     let closure: Record<string, unknown> | null = null;
@@ -184,6 +185,7 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     const button = (scope: typeof root, key: Parameters<typeof t>[0]) => scope.getByRole("button", { name: t(key), exact: true });
 
     await expect(root.getByText(t("operator.roles.none"), { exact: true })).toBeVisible();
+    await expect(root.getByText(t("operator.roles.earlier"), { exact: true })).toBeVisible();
     await evidence("operators");
     await root.getByRole("button", { name: t("operator.roles.changeLabel", { name: "Sami Example" }), exact: true }).click();
     await dialog.getByRole("checkbox", { name: t("operator.role.support") }).check();

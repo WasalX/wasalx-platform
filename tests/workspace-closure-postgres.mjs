@@ -304,25 +304,11 @@ export async function verifyWorkspaceClosure({
 
 async function verifyRoles({ admin, platform, call, refused }) {
   await admin.query("DELETE FROM platform_operators");
-  const signIn = (subject) =>
-    call(
-      platform,
-      "resolve_platform_operator",
-      subject,
-      `${subject}@example.invalid`,
-      subject,
-      "sign-in",
-    );
-  assert.deepEqual(
-    await signIn(owner),
-    ["platform_owner"],
-    "The first operator becomes the owner",
-  );
-  assert.deepEqual(
-    await signIn(newcomer),
-    [],
-    "Later operators start without access",
-  );
+  const signIn = (subject, namedOwner = false) =>
+    call(platform, "resolve_platform_operator", subject, `${subject}@example.invalid`, subject, namedOwner, "sign-in");
+  assert.deepEqual(await signIn(newcomer), [], "Signing in first does not make an owner");
+  assert.deepEqual(await signIn(owner, true), ["platform_owner"], "The named operator becomes the owner");
+  assert.deepEqual(await signIn(newcomer, true), [], "Naming someone else changes nothing once there is an owner");
   const setRoles = (subject, version, roles, actor) =>
     call(
       platform,

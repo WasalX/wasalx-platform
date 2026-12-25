@@ -220,6 +220,7 @@
   .navigation a:focus-visible { outline-offset: -2px; }
   .navigation a[aria-current="page"] { border-block-end-color: var(--wx-color-accent-solid); background: transparent; }
   .navigation svg,.wideLabel { display: none; }
+  .operatorList article>.supportActions { grid-column: 2; justify-content: flex-start; }
   .phoneLabel { display: inline; }
   .account { position: absolute; inset-block: var(--wx-space-4) auto; inset-inline: auto var(--wx-space-3); inline-size: auto; padding: 0; }
   .accountButton { justify-content: center; padding: 0; }

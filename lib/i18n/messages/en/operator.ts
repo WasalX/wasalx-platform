@@ -45,6 +45,7 @@ export const englishOperatorMessages = {
   "operator.navigation.operators": "Operators",
   "operator.roles.help": "Someone appears here after signing in once with an operator account. They can see nothing until you give them a role.",
   "operator.roles.none": "Waiting for a role",
+  "operator.roles.earlier": "Earlier operator, not signed in since roles began",
   "operator.roles.lastSeen": "Seen {time}",
   "operator.roles.change": "Change roles",
   "operator.roles.changeLabel": "Change roles for {name}",

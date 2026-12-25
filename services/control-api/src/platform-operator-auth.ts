@@ -8,11 +8,7 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import {
-  createRemoteJWKSet,
-  jwtVerify,
-  type JWTPayload,
-} from "jose";
+import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import type {
   PlatformOperatorIdentity,
@@ -26,14 +22,16 @@ import {
 import { PlatformOperationsRepository } from "./platform-operations.repository.js";
 
 export const PLATFORM_OPERATOR_ROUTE = "wasalx:platform-operator";
-export const PlatformOperatorOnly = () => SetMetadata(PLATFORM_OPERATOR_ROUTE, true);
+export const PlatformOperatorOnly = () =>
+  SetMetadata(PLATFORM_OPERATOR_ROUTE, true);
 /** Every platform route that changes something names its permission; an unmarked GET needs `platform:read`. */
 export const PLATFORM_PERMISSION = "wasalx:platform-permission";
 export const RequiresPlatform = (permission: PlatformPermission) =>
   SetMetadata(PLATFORM_PERMISSION, permission);
 /** For the one route that tells a signed-in operator which roles they hold, even none. */
 export const PLATFORM_ANY_OPERATOR = "wasalx:platform-any-operator";
-export const AnyPlatformOperator = () => SetMetadata(PLATFORM_ANY_OPERATOR, true);
+export const AnyPlatformOperator = () =>
+  SetMetadata(PLATFORM_ANY_OPERATOR, true);
 export const SkipTenantAuthentication = () => SetMetadata(PUBLIC_ROUTE, true);
 
 @Injectable()
@@ -56,11 +54,7 @@ export class PlatformOperatorAuthService {
     );
     const ordinaryAudience = process.env.OIDC_AUDIENCE;
     let configured = false;
-    if (
-      this.issuer &&
-      this.audience &&
-      this.audience !== ordinaryAudience
-    ) {
+    if (this.issuer && this.audience && this.audience !== ordinaryAudience) {
       try {
         const issuer = new URL(this.issuer);
         const jwks = new URL(
@@ -89,7 +83,9 @@ export class PlatformOperatorAuthService {
       );
     }
     if (!authorization?.startsWith("Bearer ")) {
-      throw new UnauthorizedException("Platform operator bearer token is required");
+      throw new UnauthorizedException(
+        "Platform operator bearer token is required",
+      );
     }
     let payload: JWTPayload;
     try {
@@ -124,9 +120,14 @@ export class PlatformOperatorGuard implements CanActivate {
       [context.getHandler(), context.getClass()],
     );
     if (!required) return true;
-    const request = context.switchToHttp().getRequest<PlatformOperatorRequest>();
+    const request = context
+      .switchToHttp()
+      .getRequest<PlatformOperatorRequest>();
     if (request.headers["x-wasalx-tenant-id"] !== undefined) {
-      recordAuthorizationAnomaly("service_api", "operator_tenant_header_forbidden");
+      recordAuthorizationAnomaly(
+        "service_api",
+        "operator_tenant_header_forbidden",
+      );
       throw new UnauthorizedException(
         "Platform operator requests must not use tenant-session headers",
       );
@@ -144,20 +145,36 @@ export class PlatformOperatorGuard implements CanActivate {
     // Roles are read on every request, so a removed role stops working at once.
     let roles: string[];
     try {
-      roles = await this.operations.resolveOperatorRoles(identity, String(request.id));
+      roles = await this.operations.resolveOperatorRoles(
+        identity,
+        isNamedPlatformOwner(identity),
+        String(request.id),
+      );
     } catch {
-      throw new ServiceUnavailableException("Operator roles are temporarily unavailable");
+      throw new ServiceUnavailableException(
+        "Operator roles are temporarily unavailable",
+      );
     }
     const permissions = permissionsForPlatformRoles(roles);
     request.platformOperator = { ...identity, roles, permissions };
-    if (this.reflector.get<boolean>(PLATFORM_ANY_OPERATOR, context.getHandler()) === true) return true;
+    if (
+      this.reflector.get<boolean>(
+        PLATFORM_ANY_OPERATOR,
+        context.getHandler(),
+      ) === true
+    )
+      return true;
     const permission =
-      this.reflector.get<PlatformPermission>(PLATFORM_PERMISSION, context.getHandler()) ??
-      (request.method === "GET" ? "platform:read" : undefined);
+      this.reflector.get<PlatformPermission>(
+        PLATFORM_PERMISSION,
+        context.getHandler(),
+      ) ?? (request.method === "GET" ? "platform:read" : undefined);
     if (!permission || !permissions.includes(permission)) {
       recordAuthorizationAnomaly("service_api", "permission_denied");
       throw new ForbiddenException(
-        permission ? `Missing permission ${permission}` : "Route permission is required",
+        permission
+          ? `Missing permission ${permission}`
+          : "Route permission is required",
       );
     }
     return true;
@@ -169,11 +186,11 @@ export function assertPlatformOperatorClaims(
   now: number,
   maxAuthenticationAge: number,
 ): PlatformOperatorIdentity {
-  const realmAccess = payload.realm_access as
-    | { roles?: unknown }
-    | undefined;
+  const realmAccess = payload.realm_access as { roles?: unknown } | undefined;
   const realmRoles = Array.isArray(realmAccess?.roles)
-    ? realmAccess.roles.filter((role): role is string => typeof role === "string")
+    ? realmAccess.roles.filter(
+        (role): role is string => typeof role === "string",
+      )
     : [];
   if (
     payload.platform_role !== "platform_operator" &&
@@ -182,7 +199,9 @@ export function assertPlatformOperatorClaims(
     throw new UnauthorizedException("Platform operator role is required");
   }
   const methods = Array.isArray(payload.amr)
-    ? payload.amr.filter((method): method is string => typeof method === "string")
+    ? payload.amr.filter(
+        (method): method is string => typeof method === "string",
+      )
     : [];
   if (!methods.some((method) => ["mfa", "otp", "hwk"].includes(method))) {
     throw new UnauthorizedException("Platform operator MFA is required");
@@ -212,7 +231,21 @@ export function assertPlatformOperatorClaims(
         ? payload.name
         : payload.email,
     authenticatedAt: payload.auth_time,
+    emailVerified: payload.email_verified === true,
   };
+}
+
+/** The installation names its first owner by email; the identity provider must have verified that email. */
+export function isNamedPlatformOwner(
+  identity: PlatformOperatorIdentity,
+  ownerEmail = process.env.PLATFORM_OWNER_EMAIL,
+) {
+  const named = ownerEmail?.trim().toLowerCase();
+  return (
+    Boolean(named) &&
+    identity.emailVerified &&
+    identity.email.trim().toLowerCase() === named
+  );
 }
 
 function boundedInteger(

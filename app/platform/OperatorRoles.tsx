@@ -33,6 +33,10 @@ export function OperatorRoles({
   const [feedback, setFeedback] = useState<string>();
   const { csrfToken } = operator;
 
+  // Someone who worked here before roles existed has no name until they sign in again.
+  const nameOf = (account: PlatformOperatorAccount) =>
+    account.display_name ?? t("operator.roles.earlier");
+
   const load = useCallback(
     async (cursor?: string, signal?: AbortSignal) => {
       try {
@@ -118,7 +122,7 @@ export function OperatorRoles({
         </div>
       ) : null}
       <p className={styles.count}>{t("operator.roles.help")}</p>
-      <div className={`${styles.panel} ${styles.supportList}`}>
+      <div className={`${styles.panel} ${styles.supportList} ${styles.operatorList}`}>
         {page?.items.map((account) => (
           <article key={account.subject}>
             <IconTile
@@ -126,9 +130,13 @@ export function OperatorRoles({
               hue={account.roles.length ? "violet" : "amber"}
             />
             <span>
-              <b dir="auto">{account.display_name}</b>
+              <b dir="auto">{nameOf(account)}</b>
               <small>
-                <bdi dir="ltr">{account.email}</bdi> ·{" "}
+                {account.email ? (
+                  <>
+                    <bdi dir="ltr">{account.email}</bdi> ·{" "}
+                  </>
+                ) : null}
                 {t("operator.roles.lastSeen", {
                   time: formatRelativeTime(
                     account.last_seen_at,
@@ -154,7 +162,7 @@ export function OperatorRoles({
                 type="button"
                 className={styles.secondaryButton}
                 aria-label={t("operator.roles.changeLabel", {
-                  name: account.display_name,
+                  name: nameOf(account),
                 })}
                 onClick={() => {
                   setFeedback(undefined);
@@ -195,9 +203,9 @@ export function OperatorRoles({
       </div>
       {editing ? (
         <Dialog
-          context={editing.email}
+          context={editing.email ?? undefined}
           title={t("operator.roles.dialogTitle", {
-            name: editing.display_name,
+            name: nameOf(editing),
           })}
           busy={busy}
           feedback={feedback}
