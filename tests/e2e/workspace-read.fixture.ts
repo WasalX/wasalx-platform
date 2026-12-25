@@ -1,12 +1,17 @@
 import type { Page } from "@playwright/test";
+import type { Availability } from "../../lib/hours-contract.ts";
+import type { WaitingSummary } from "../../lib/reports-contract.ts";
 import type { IdentityStatus } from "../../lib/service-access-contract.ts";
 
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
 /** Synthetic sibling-panel reads only. No native authorization or mutation evidence. */
-export function workspaceReadFixture(role: string, method: string, body: unknown): { items: never[]; next_cursor: null } | { allowed: true } | { items: never[]; next_cursor: null; can_create: false; mail_ready: false } | IdentityStatus | null {
+export function workspaceReadFixture(role: string, method: string, body: unknown): { items: never[]; next_cursor: null } | { allowed: true } | { items: never[]; next_cursor: null; can_create: false; mail_ready: false } | WaitingSummary | Availability | IdentityStatus | null {
   if (method !== "POST" || !record(body) || Object.keys(body).sort().join() !== "input,operation" || !record(body.input)) return null;
   const input = body.input;
   if (["tenant_owner", "tenant_admin", "supervisor", "agent"].includes(role)) {
+    // The shell's own reads: the Inbox count and the person's availability.
+    if (body.operation === "WAITING_SUMMARY" && Object.keys(input).length === 0) return { teams: [], totals: { waiting: 0, open: 0, unassigned: 0, answered_today: 0 }, longest: [] };
+    if (body.operation === "AVAILABILITY_SHOW" && Object.keys(input).length === 0) return { available: false, since: null };
     if (body.operation === "CHECK" && Object.keys(input).length === 0) return { allowed: true };
     if (body.operation === "LIST" && Object.keys(input).sort().join() === "limit,state" && input.limit === 50 && input.state === "open") return { items: [], next_cursor: null };
   }

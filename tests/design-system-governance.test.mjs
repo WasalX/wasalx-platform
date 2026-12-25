@@ -613,7 +613,7 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
   assert.match(phone, /\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*border-bottom:2px solid transparent;[^}]*white-space:nowrap/u, "the phone Settings menu is a one-line tab strip");
   assert.doesNotMatch(globals, /\.settings-nav[^{]*\{display:grid/u, "no Settings menu grid on phones");
   assert.match(globals, /\.workspace-switcher b\{[^}]*overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/u, "a workspace name is one line ending in an ellipsis (issue 1014)");
-  assert.match(await read("app/Shell.module.css"), /\.placeIcon em \{[^}]*min-inline-size:\s*1\.25rem;\s*block-size:\s*1\.25rem;/u, "a count is at least as wide as it is tall");
+  assert.match(await read("app/Shell.module.css"), /\.places em \{[^}]*min-inline-size:\s*1\.25rem;\s*block-size:\s*1\.25rem;/u, "a count is at least as wide as it is tall");
   assert.match(globals, /\.input-prefix\{display:flex;align-items:center;/u);
   assert.match(globals, /\.settings-fields \.input-prefix input\{height:34px;border:0\}/u, "the slug input has no border inside its group");
 });

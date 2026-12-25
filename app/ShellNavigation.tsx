@@ -105,15 +105,17 @@ export function PlacesNavigation({
           >
             <span className={styles.placeIcon}>
               <MarketingIcon name={place.icon} />
-              {countLabel ? (
-                <em aria-hidden="true">
-                  {count > 99
-                    ? `${formatNumber(99, locale)}+`
-                    : formatNumber(count, locale)}
-                </em>
-              ) : null}
             </span>
             <span>{label}</span>
+            {/* After the label, so the visible text reads as the name does. */}
+            {countLabel ? " " : null}
+            {countLabel ? (
+              <em aria-hidden="true">
+                {count > 99
+                  ? `${formatNumber(99, locale)}+`
+                  : formatNumber(count, locale)}
+              </em>
+            ) : null}
           </ViewLink>
         );
       })}

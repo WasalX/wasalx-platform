@@ -396,8 +396,9 @@ export function registerConnectionListJourneys(
     // Only the Returns desk needs action, so the badge and name say one, in the form the plural rule picks.
     const actionCount = formatNumber(1, locale);
     await expect(channelsLink.locator("em")).toHaveText(actionCount);
-    await expect(channelsLink).toHaveText(
-      new RegExp(`${messages["shell.place.channels"]}$`, "u"),
+    await expectNameStartsWithLabel(
+      channelsLink,
+      `${messages["shell.place.channels"]} ${actionCount}`,
     );
     await expect(channelsLink).toHaveAccessibleName(
       interpolateMessage(

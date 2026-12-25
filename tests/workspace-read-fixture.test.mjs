@@ -47,3 +47,9 @@ test("Settings sibling reads are inert and limited to the current owner-only pay
  for(const input of [{before:"1"},{limit:100},{unexpected:true}])assert.equal(workspaceReadFixture("tenant_owner","POST",request("MAILBOX_LIST",input)),null);
  for(const operation of ["MAILBOX_CREATE","MAILBOX_SAVE","MAILBOX_VERIFY_START","MAILBOX_VERIFY_STATUS","MAILBOX_ACTIVATE","MAILBOX_PAUSE","MAILBOX_RECEIPT","MAILBOX_SIGNATURE_SHOW","MAILBOX_SIGNATURE_SAVE"])assert.equal(workspaceReadFixture("tenant_owner","POST",request(operation)),null);
 });
+
+test("the shell's count and availability reads are empty, exact and closed to roles without conversations",()=>{
+ for(const role of ["tenant_owner","tenant_admin","supervisor","agent"]){assert.deepEqual(workspaceReadFixture(role,"POST",request("WAITING_SUMMARY")).totals,{waiting:0,open:0,unassigned:0,answered_today:0});assert.deepEqual(workspaceReadFixture(role,"POST",request("AVAILABILITY_SHOW")),{available:false,since:null});
+ for(const operation of ["WAITING_SUMMARY","AVAILABILITY_SHOW"])assert.equal(workspaceReadFixture(role,"POST",request(operation,{unexpected:true})),null);assert.equal(workspaceReadFixture(role,"POST",request("AVAILABILITY_SAVE",{available:true})),null);}
+ for(const role of ["auditor","unknown"])for(const operation of ["WAITING_SUMMARY","AVAILABILITY_SHOW"])assert.equal(workspaceReadFixture(role,"POST",request(operation)),null);
+});

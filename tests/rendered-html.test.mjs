@@ -69,7 +69,7 @@ test("includes semantic navigation without promotional social images", async () 
   const html = await (await render()).text();
   assert.doesNotMatch(html, /wasalx-social\.png/);
   assert.match(html, /aria-label="Primary navigation"/);
-  assert.match(html, /aria-label="Your account"/);
+  assert.match(html, /title="Your account"/);
 });
 
 test("rules sample keeps an explicit accessible label with prefilled text", async () => {

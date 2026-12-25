@@ -196,10 +196,15 @@ export function installApplicationHooks() {
   });
 }
 
+/** Agents reach most views by link only, and such a view is named by itself. */
 export async function open(page: Page, view = "overview") {
   await page.goto(viewPath(view, role));
   await expect(
-    page.getByRole("heading", { level: 1, name: titles[view], exact: true }),
+    page.getByRole("heading", {
+      level: 1,
+      name: (role === "agent" ? documentTitles : titles)[view],
+      exact: true,
+    }),
   ).toBeVisible();
   await waitForTenantView(page, view);
   await expect(page).toHaveTitle(`${documentTitles[view]} · WasalX`);

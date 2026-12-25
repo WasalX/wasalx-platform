@@ -199,11 +199,15 @@ export async function open(page: Page, view: string) {
   await expect(page.locator("html")).toHaveAttribute("lang", "ar");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
   await waitForTenantView(page, view);
-  const title = arabicMessages[titleKey[view]];
-  await expect(
-    page.getByRole("heading", { level: 1, name: title }),
-  ).toBeVisible();
   const documentTitle =
-    view === "settings" ? title : arabicMessages[TENANT_VIEW_TITLES[view][0]];
+    arabicMessages[
+      view === "settings" ? titleKey[view] : TENANT_VIEW_TITLES[view][0]
+    ];
+  // Agents reach most views by link only, and such a view is named by itself.
+  const title =
+    role === "agent" ? documentTitle : arabicMessages[titleKey[view]];
+  await expect(
+    page.getByRole("heading", { level: 1, name: title, exact: true }),
+  ).toHaveCount(1);
   await expect(page).toHaveTitle(`${documentTitle} · WasalX`);
 }

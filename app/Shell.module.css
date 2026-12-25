@@ -45,6 +45,7 @@
 }
 
 .places a {
+  position: relative;
   display: flex;
   min-inline-size: 0;
   flex-direction: column;
@@ -75,7 +76,6 @@
 }
 
 .placeIcon {
-  position: relative;
   display: grid;
   inline-size: 2.75rem;
   block-size: var(--wx-control-height);
@@ -97,10 +97,10 @@
 }
 
 /* At least as wide as it is tall, so one digit makes a circle. */
-.placeIcon em {
+.places em {
   position: absolute;
   inset-block-start: calc(-1 * var(--wx-space-1));
-  inset-inline-end: calc(-1 * var(--wx-space-1));
+  inset-inline-start: calc(50% + var(--wx-space-2));
   box-sizing: border-box;
   min-inline-size: 1.25rem;
   block-size: 1.25rem;
@@ -499,7 +499,7 @@
     block-size: 1.875rem;
   }
 
-  .placeIcon em {
+  .places em {
     border-color: var(--wx-color-surface);
   }
 

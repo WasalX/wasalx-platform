@@ -1106,9 +1106,10 @@ function TenantWasalXApp({
               <MarketingIcon name="search" />
             </button>
             <NotificationCenter data={dashboardData} navigate={navigate} canReadReview={canReadReview} />
-            <button ref={accountTriggerRef} type="button" className={styles.account} aria-label={t("shell.account")} title={t("shell.account")}
+            <button ref={accountTriggerRef} type="button" className={styles.account} title={t("shell.account")}
               aria-current={accountOpen ? "page" : undefined} onClick={openAccount}>
               <Avatar initials={userInitials} name={user.displayName} />
+              <span className="wx-visually-hidden">{t("shell.account")}</span>
               {available ? <i aria-hidden="true" /> : null}
             </button>
           </div>
