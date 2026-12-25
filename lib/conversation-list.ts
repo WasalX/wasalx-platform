@@ -41,7 +41,7 @@ export function parseConversationFilters(
 ): ConversationFilters {
   const filters = { ...DEFAULT_CONVERSATION_FILTERS };
   const [, list = "", tag] =
-    /^(.*?)(?:(?:^|\.)tag-(.*))?$/su.exec(value ?? "") ?? [];
+    /^([^]*?)(?:(?:^|\.)tag-([^]*))?$/u.exec(value ?? "") ?? [];
   for (const part of list.split(".")) {
     if (VIEWS.includes(part as "mine")) filters.view = part as "mine";
     else if (KINDS.includes(part as "group")) filters.kind = part as "group";
