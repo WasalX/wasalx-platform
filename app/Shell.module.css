@@ -238,6 +238,28 @@
   outline: none;
 }
 
+/* An open record shows its own name and way back; the page title stays for screen readers. */
+.record {
+  min-inline-size: 0;
+}
+
+.record:empty {
+  display: none;
+}
+
+.heading:has(> .record:not(:empty)) {
+  align-items: flex-end;
+}
+
+.heading:has(> .record:not(:empty)) h1 {
+  position: absolute;
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* With large text the tag ends in an ellipsis; its title keeps the full sentence. */
 .environment {
   min-inline-size: 0;
@@ -251,6 +273,10 @@
   justify-content: flex-end;
   gap: var(--wx-space-2);
   margin-inline-start: auto;
+}
+
+.actions > * {
+  white-space: nowrap;
 }
 
 .back,
@@ -632,7 +658,7 @@
   }
 
   .shell[data-settings="section"] .environment {
-    flex: 0 1 auto;
+    flex: 0 100 auto;
     order: 0;
   }
 
@@ -648,6 +674,14 @@
     background: transparent;
     color: var(--wx-color-text);
     padding: 0;
+  }
+
+  .shell[data-settings="section"] .heading:has(> .record:not(:empty)) {
+    align-items: center;
+  }
+
+  .shell[data-settings="section"] .heading:has(> .record:not(:empty)) .back {
+    display: none;
   }
 
   .shell[data-settings] .page:not([hidden]) {

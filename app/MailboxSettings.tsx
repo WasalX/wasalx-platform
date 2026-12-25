@@ -4,10 +4,10 @@ import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { createLatestRequestFence } from "../lib/operator-ui";
-import { PageActions } from "./PageActions";
+import { PageActions, PageRecord } from "./PageActions";
 import { Button } from "./design-system/primitives";
 import { Card } from "./design-system/kit";
-import { Field, PendingChange, RecordHead } from "./teams/AdminParts";
+import { Field, PendingChange } from "./teams/AdminParts";
 import { MailboxList } from "./email-setup/MailboxList";
 import { MailboxSignature, type Signature } from "./email-setup/MailboxSignature";
 import { MailboxTest } from "./email-setup/MailboxTest";
@@ -265,8 +265,8 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
     <h2 id="mailboxes-heading" className="sr-only">{t("mailboxes.title")}</h2>
     <PageActions>{editing
       ? selected?.active ? null : <Button form="mailbox-form" type="submit" variant="primary" loading={busy} disabled={locked}>{t("mailboxes.saveDraft")}</Button>
-      : <button type="button" className="wx-button wx-button-primary" disabled={disabled || !canCreate} onClick={() => void open(null)}><MarketingIcon name="plus" /><span>{t("mailboxes.create")}</span></button>}</PageActions>
-    {editing ? <RecordHead back={t("mailboxes.title")} disabled={busy} onBack={close} title={selected?.config.email ?? t("mailboxes.create")} titleRef={headingRef} /> : null}
+      : <button type="button" className={`wx-button wx-button-primary ${styles.create}`} disabled={disabled || !canCreate} onClick={() => void open(null)}><MarketingIcon name="plus" /><span>{t("mailboxes.create")}</span></button>}</PageActions>
+    {editing ? <PageRecord back={t("mailboxes.title")} disabled={busy} onBack={close} title={selected?.config.email ?? t("mailboxes.create")} titleRef={headingRef} /> : null}
     {!canCreate && !loading && !error ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.setupRequired")}</p></Card> : null}
     {!mailReady && !loading && !error ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.templateReview")}</p></Card> : null}
     {error && !(pending && error === t("mailboxes.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}><p role="alert">{error}</p><Button disabled={busy || !recoveryReady || recoveryCorrupt} onClick={() => void reload()}>{t("common.actions.retry")}</Button></div> : null}

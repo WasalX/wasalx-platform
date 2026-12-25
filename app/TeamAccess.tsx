@@ -28,10 +28,11 @@ import {
   nativeAccountStatusState,
   nativeAccountTone,
 } from "./NativeAccountStatus";
-import { PageActions } from "./PageActions";
+import { PageActions, PageRecord } from "./PageActions";
 import { InvitationPanel } from "./people/InvitationPanel";
 import { InviteDialog } from "./people/InviteDialog";
 import { MemberPanel } from "./people/MemberPanel";
+import { ActiveMark } from "./people/ActiveMark";
 import { RolesTable } from "./people/RolesTable";
 import {
   invitationDeliveryUnknown,
@@ -403,14 +404,14 @@ export function TeamAccess({
   return (
     <div className="team-layout">
       {activeTab === "members" ? null : (
-        <button
-          className={styles.back}
-          onClick={() => openTab("members")}
-          type="button"
-        >
-          <MarketingIcon name="chevronstart" />
-          {t("people.back")}
-        </button>
+        <PageRecord
+          back={t("people.back")}
+          onBack={() => openTab("members")}
+          title={t(
+            activeTab === "roles" ? "people.roles.title" : "people.accounts",
+          )}
+          titleId="people-record-title"
+        />
       )}
       {activeTab === "roles" ? (
         <RolesTable />
@@ -790,7 +791,7 @@ function MemberStatus({
   const tone = nativeAccountTone[accountState];
   return (
     <span className={styles.status} data-native-observation={accountState}>
-      <Status value={state} tone={state === "ACTIVE" ? tone : undefined} />
+      {state === "ACTIVE" ? <ActiveMark /> : <Status value={state} />}
       {tone ? (
         <small className={`${tone}-text`}>
           {t(`people.account.${accountState}`)}

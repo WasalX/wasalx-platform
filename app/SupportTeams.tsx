@@ -5,11 +5,11 @@ import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { createLatestRequestFence } from "../lib/operator-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
-import { PageActions } from "./PageActions";
+import { PageActions, PageRecord } from "./PageActions";
 import { Button } from "./design-system/primitives";
 import { Card } from "./design-system/kit";
 import { sameAccess, type Access, type Team, type TeamDetail as Detail, type TeamMember } from "./teams/access";
-import { Field, PendingChange, RecordHead, Switch } from "./teams/AdminParts";
+import { Field, PendingChange, Switch } from "./teams/AdminParts";
 import { TeamList } from "./teams/TeamList";
 import { TeamPeople } from "./teams/TeamPeople";
 import { TeamTurnOff } from "./teams/TeamTurnOff";
@@ -279,8 +279,8 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     <h2 id="support-teams-heading" className="sr-only">{t("teamsAdmin.title")}</h2>
     <PageActions>{selected !== null
       ? editing ? <Button form="team-form" type="submit" variant="primary" loading={busy} disabled={blocked || !draft.name.trim() || !dirty}>{t("teamsAdmin.save")}</Button> : null
-      : teams !== null || denied ? <button type="button" className="wx-button wx-button-primary" disabled={blocked} onClick={() => void open("new")}><MarketingIcon name="plus" /><span>{t("teamsAdmin.createTeam")}</span></button> : null}</PageActions>
-    {selected !== null ? <RecordHead back={t("teamsAdmin.title")} disabled={busy} onBack={close} title={detail?.name ?? (selected === "new" ? t("teamsAdmin.createTeam") : teams?.find(team => team.id === selected)?.name ?? "")} titleRef={headingRef} /> : null}
+      : teams !== null || denied ? <button type="button" className={`wx-button wx-button-primary ${styles.create}`} disabled={blocked} onClick={() => void open("new")}><MarketingIcon name="plus" /><span>{t("teamsAdmin.createTeam")}</span></button> : null}</PageActions>
+    {selected !== null ? <PageRecord back={t("teamsAdmin.title")} disabled={busy} onBack={close} title={detail?.name ?? (selected === "new" ? t("teamsAdmin.createTeam") : teams?.find(team => team.id === selected)?.name ?? "")} titleRef={headingRef} /> : null}
     {error && !(pending && error === t("teamsAdmin.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}>
       <p role="alert">{listUnavailable ? t("teamsAdmin.listFailed") : error}</p>
       <Button disabled={busy || !recoveryReady || recoveryCorrupt} onClick={retry} variant={listUnavailable ? "primary" : "secondary"}>{t("common.actions.retry")}</Button>

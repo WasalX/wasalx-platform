@@ -26,7 +26,7 @@ export const arabicPeopleMessages = {
   "people.member.suspendBody":
     "يفقد الوصول إلى مساحة العمل هذه حتى تستعيده له. يبقى الدور وأرقام واتساب والسجل كما هي.",
   "people.member.suspendConfirm": "إيقاف الآن",
-  "people.roles.title": "ما يمكن لكل دور فعله",
+  "people.roles.title": "من يمكنه فعل ماذا",
   "people.roles.capability": "الصلاحية",
   "people.roles.yes": "نعم",
   "people.roles.no": "لا",

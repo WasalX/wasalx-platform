@@ -68,7 +68,7 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   });
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
   const accountsButton = page.getByRole("navigation", { name: t("people.more"), exact: true }).getByRole("button", { name: t("people.accounts") });
-  const back = page.locator(".team-layout").getByRole("button", { name: t("people.back"), exact: true });
+  const back = page.locator("#main-content").getByRole("button", { name: t("people.back"), exact: true });
   const people = page.locator(".team-panel");
   const workspace = page.getByRole("region", { name: t("tenant.workspaceAccess.title"), exact: true });
   const member = page.locator(".team-panel tbody tr").filter({ hasText: "amal@northstar.example" });

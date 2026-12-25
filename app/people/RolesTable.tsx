@@ -31,10 +31,7 @@ function Level({ level }: { level: CapabilityLevel }) {
 export function RolesTable() {
   const { t } = useI18n();
   return (
-    <section aria-labelledby="people-roles-title" className={styles.subview}>
-      <h2 className={styles.subviewTitle} id="people-roles-title">
-        {t("people.roles.title")}
-      </h2>
+    <section aria-labelledby="people-record-title" className={styles.subview}>
       <Card as="div" className={styles.rolesWide} flush>
         <table className={styles.roles}>
           <thead>

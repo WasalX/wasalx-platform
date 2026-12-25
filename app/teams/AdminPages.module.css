@@ -19,6 +19,13 @@
   margin: 0;
 }
 
+.create svg,
+.page :global(.wx-button) svg {
+  inline-size: var(--wx-icon-size-inline);
+  block-size: var(--wx-icon-size-inline);
+  flex: none;
+}
+
 .list {
   margin: 0;
   padding: 0;
@@ -80,7 +87,7 @@
 .email {
   color: var(--muted);
 }
-.name {
+.page .name {
   display: inline-flex;
   max-inline-size: 100%;
   min-block-size: 0;
@@ -167,39 +174,6 @@
   align-self: flex-start;
 }
 
-.back {
-  display: inline-flex;
-  min-block-size: var(--wx-control-height);
-  align-items: center;
-  align-self: flex-start;
-  gap: var(--wx-space-1);
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 0;
-  font-weight: var(--wx-weight-medium);
-  cursor: pointer;
-}
-.back:hover {
-  color: var(--text);
-}
-.back svg {
-  inline-size: 1rem;
-  block-size: 1rem;
-}
-[dir="rtl"] .back svg {
-  transform: scaleX(-1);
-}
-.title {
-  margin: 0;
-  font-size: var(--wx-font-size-5);
-  font-weight: var(--wx-weight-semibold);
-  overflow-wrap: anywhere;
-}
-.title:focus {
-  outline: none;
-}
-
 .form {
   display: flex;
   min-inline-size: 0;
@@ -267,9 +241,9 @@
   margin-block-start: var(--wx-space-3);
 }
 .moreSettings summary {
-  display: inline-flex;
+  inline-size: fit-content;
   min-block-size: var(--wx-control-height);
-  align-items: center;
+  align-content: center;
   color: var(--muted);
   font-weight: var(--wx-weight-medium);
   cursor: pointer;
@@ -381,6 +355,9 @@
   inline-size: 2.75rem;
   flex: none;
 }
+.end svg {
+  stroke-width: 2.75;
+}
 .exact {
   display: flex;
   min-inline-size: 0;
@@ -486,9 +463,6 @@
     content: attr(data-label);
     color: var(--muted);
     font-size: var(--wx-font-size-2);
-  }
-  .back {
-    min-block-size: var(--wx-control-height-touch);
   }
   .pair {
     grid-template-columns: minmax(0, 1fr);

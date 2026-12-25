@@ -6,7 +6,7 @@ import {
 } from "../../lib/tenant-permissions.ts";
 
 /**
- * What the "What each role can do" page lists. A role has the whole capability only with every permission in `act`;
+ * What the "Who can do what" page lists. A role has the whole capability only with every permission in `act`;
  * otherwise it can only view when it has every permission in `see`. The answers are never written by hand.
  */
 export const ROLE_CAPABILITIES = [

@@ -117,7 +117,6 @@ export function Settings({
   isFixturePreview,
   mutationHeaders,
   mailboxAdministration,
-  automationAccount,
 }: {
   recoveryScope: string;
   editable: boolean;
@@ -126,8 +125,6 @@ export function Settings({
   isFixturePreview: boolean;
   mutationHeaders: Record<string, string>;
   mailboxAdministration?: ReactNode;
-  /** The account bots and rules act with, under Sign-in. */
-  automationAccount?: ReactNode;
 }) {
   const { locale, t } = useI18n();
   const canReadPrivacy =
@@ -808,7 +805,6 @@ export function Settings({
           </>
         )}
       </form>
-      {activeSection === "security" ? automationAccount : null}
       {dirty ? (
         <PageActions>
           <Button disabled={saving} onClick={discard}>

@@ -33,14 +33,12 @@
   min-block-size: var(--wx-control-height-touch);
 }
 .invite svg,
-.back svg,
 .open svg,
 .allowed svg {
   inline-size: var(--wx-icon-size-inline);
   block-size: var(--wx-icon-size-inline);
   flex: none;
 }
-[dir="rtl"] .back svg,
 [dir="rtl"] .open svg {
   transform: scaleX(-1);
 }
@@ -89,6 +87,20 @@
   font-size: var(--wx-font-size-2);
   font-weight: var(--wx-weight-medium);
 }
+.active {
+  display: inline-flex;
+  min-block-size: 1.5rem;
+  align-items: center;
+  gap: var(--wx-space-1);
+  color: var(--success);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+}
+.active svg {
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  flex: none;
+}
 .status {
   display: flex;
   flex-direction: column;
@@ -133,33 +145,12 @@
   font-size: var(--wx-font-size-3);
 }
 
-.back {
-  display: inline-flex;
-  align-self: flex-start;
-  min-block-size: var(--wx-control-height);
-  align-items: center;
-  gap: var(--wx-space-2);
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 0;
-  font-size: var(--wx-font-size-3);
-  font-weight: var(--wx-weight-medium);
-}
-.back:hover {
-  color: var(--text);
-}
 .subview,
 .rolesNarrow {
   display: flex;
   min-inline-size: 0;
   flex-direction: column;
   gap: var(--wx-space-4);
-}
-.subviewTitle {
-  margin: 0;
-  font-size: var(--wx-font-size-5);
-  font-weight: var(--wx-weight-semibold);
 }
 .rolesNarrow {
   display: none;
@@ -187,6 +178,7 @@
   font-size: var(--wx-font-size-3);
 }
 .allowed {
+  display: inline-flex;
   color: var(--success);
 }
 .cardTitle {
@@ -449,8 +441,7 @@
     gap: var(--wx-space-2);
     min-block-size: 1.5rem;
   }
-  .open,
-  .back {
+  .open {
     min-inline-size: var(--wx-control-height-touch);
     min-block-size: var(--wx-control-height-touch);
   }
