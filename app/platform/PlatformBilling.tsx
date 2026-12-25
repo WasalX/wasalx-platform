@@ -13,6 +13,7 @@ import {
   BILLING_INVOICE_STATES,
   BILLING_PAYMENT_METHODS,
   BILLING_PAYMENT_PROVIDERS,
+  BILLING_RECORD_YEARS,
   billingEInvoiceProblems,
   type BillingAccount,
   type BillingCatalog,
@@ -1176,6 +1177,7 @@ function SettingsForm({
           taxBasisPoints: hundredths(form, "tax"),
           sarPerUsd: Number(form.get("sarPerUsd")),
           paymentDueDays: whole(form, "dueDays"),
+          recordRetentionYears: whole(form, "recordYears"),
           invoicePrefix: text(form, "invoicePrefix").toUpperCase(),
           paymentProvider: text(form, "paymentProvider"),
           expectedVersion: settings.version,
@@ -1248,6 +1250,20 @@ function SettingsForm({
           />
         </label>
         <label>
+          {t("operatorBilling.settings.recordYears")}
+          <input
+            aria-describedby="billing-record-years"
+            defaultValue={settings.recordRetentionYears}
+            dir="ltr"
+            max={BILLING_RECORD_YEARS.maximum}
+            min={BILLING_RECORD_YEARS.minimum}
+            name="recordYears"
+            required
+            step={1}
+            type="number"
+          />
+        </label>
+        <label>
           {t("operatorBilling.settings.prefix")}
           <input
             defaultValue={settings.invoicePrefix}
@@ -1291,6 +1307,14 @@ function SettingsForm({
             rows={3}
           />
         </label>
+        <p
+          className={`${styles.wide} ${billingStyles.muted}`}
+          id="billing-record-years"
+        >
+          {t("operatorBilling.settings.recordYearsHelp", {
+            minimum: BILLING_RECORD_YEARS.minimum,
+          })}
+        </p>
         <p className={`${styles.wide} ${billingStyles.muted}`}>
           {t("operatorBilling.settings.note")}
         </p>

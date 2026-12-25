@@ -452,6 +452,105 @@ export async function verifyBilling({
       "2026-03-31T00:00:00.000Z",
     );
 
+    // Closing a workspace keeps its tax records, without the details they do not need.
+    await command("SET_SUBSCRIPTION", foreign, {
+      planVersionId: (await version(growth)).id,
+      when: "NOW",
+      trialDays: 0,
+      expectedRevision: (await overview(foreign)).subscription.revision,
+    });
+    const kept = (await invoices(foreign))[0];
+    await admin.query(
+      `INSERT INTO tenant_billing_profiles(tenant_id,legal_name,address,billing_email)
+       VALUES($1,'Synthetic','{}','accounts@example.test')`,
+      [foreign],
+    );
+    await admin.query("UPDATE tenants SET state='DELETING' WHERE id=$1", [
+      foreign,
+    ]);
+    await advance();
+    const closed = (
+      await admin.query(
+        `SELECT (SELECT count(*)::int FROM tenant_billing_profiles WHERE tenant_id=$1) AS profiles,
+          (SELECT count(*)::int FROM tenant_subscriptions WHERE tenant_id=$1) AS subscriptions,
+          (SELECT buyer FROM billing_invoices WHERE id=$2) AS buyer`,
+        [foreign, kept.id],
+      )
+    ).rows[0];
+    assert.deepEqual([closed.profiles, closed.subscriptions], [0, 0]);
+    assert.deepEqual(closed.buyer, { ...kept.buyer, email: "" });
+    assert.equal(
+      (
+        await admin.query(
+          `SELECT count(*)::int AS cascades FROM pg_constraint WHERE contype='f' AND confdeltype<>'a'
+           AND conrelid IN ('billing_invoices'::regclass,'billing_credit_notes'::regclass,'billing_payments'::regclass)`,
+        )
+      ).rows[0].cascades,
+      0,
+      "deleting a workspace never cascades into its tax records",
+    );
+    // A closed workspace can still settle what it owes, but not start a plan.
+    await command("RECORD_PAYMENT", foreign, {
+      invoiceId: kept.id,
+      expectedRevision: kept.revision,
+      amountMinor: 1,
+      method: "CASH",
+      reference: "",
+      receivedOn: "2026-01-02",
+    });
+    await assert.rejects(
+      command("SET_SUBSCRIPTION", foreign, {
+        planVersionId: (await version(internal)).id,
+        when: "NOW",
+        trialDays: 0,
+        expectedRevision: 0,
+      }),
+      code("P0002"),
+    );
+    // The time counts whole years after the last entry, and a legal hold stops it.
+    const records = async () =>
+      (await invoices(foreign)).filter(({ id }) => id === kept.id).length;
+    const age = (table, column, value) =>
+      admin.query(
+        `UPDATE ${table} SET ${column}=(date_trunc('year',now() AT TIME ZONE 'UTC')-interval '10 years') AT TIME ZONE 'UTC'+$2::interval
+         WHERE tenant_id=$1`,
+        [foreign, value],
+      );
+    await age("billing_invoices", "issued_at", "-1 second");
+    await advance();
+    assert.equal(await records(), 1, "a later payment keeps the invoice");
+    await age("billing_payments", "created_at", "0 seconds");
+    await advance();
+    assert.equal(await records(), 1, "the last year is not over yet");
+    await age("billing_payments", "created_at", "-1 second");
+    const holder = randomUUID();
+    await admin.query(
+      "INSERT INTO users(id,oidc_subject,display_name,email) VALUES($1::uuid,$1::text,'Synthetic',$1::text||'@example.test')",
+      [holder],
+    );
+    await admin.query(
+      "INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES($1,$2,'tenant_owner','ACTIVE')",
+      [foreign, holder],
+    );
+    await admin.query(
+      `INSERT INTO privacy_legal_holds(tenant_id,scope_type,scope_value,scope_sha256,reason,created_by)
+       VALUES($1::uuid,'TENANT',$1::text,$2,'Synthetic',$3)`,
+      [foreign, "a".repeat(64), holder],
+    );
+    await advance();
+    assert.equal(await records(), 1, "a legal hold keeps the invoice");
+    await admin.query("DELETE FROM privacy_legal_holds WHERE tenant_id=$1", [
+      foreign,
+    ]);
+    // An open workspace keeps its invoices whatever their age.
+    await admin.query(
+      "UPDATE billing_invoices SET issued_at='2001-01-01T00:00Z' WHERE id=$1",
+      [invoice.id],
+    );
+    await advance();
+    assert.equal(await records(), 0);
+    assert.ok((await invoices()).some(({ id }) => id === invoice.id));
+
     // No runtime role touches the tables, and each function answers one role.
     for (const client of [app, clock, platform])
       for (const table of [
