@@ -95,7 +95,11 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
         await arabicPage.getByRole("textbox", { name: arabicPlatformMessages["platform.tenants.searchLabel"], exact: true })
           .fill("Invitation Proof Workspace");
         const row = arabicPage.getByRole("row").filter({ hasText: "Invitation Proof Workspace" });
-        await expect(row.getByText(arabicPlatformMessages["platform.tenants.operationFailed"], { exact: true })).toBeVisible();
+        await expect(row).toBeVisible();
+        await expect(arabicPage.getByText(englishError, { exact: false })).toHaveCount(0);
+        // The workspace page, not the list, says that the last step failed.
+        await row.getByRole("button", { name: "Invitation Proof Workspace", exact: true }).click();
+        await expect(arabicPage.getByText(arabicPlatformMessages["platform.tenants.operationFailed"], { exact: true })).toBeVisible();
         await expect(arabicPage.getByText(englishError, { exact: false })).toHaveCount(0);
       } finally {
         await arabic.close();
@@ -152,11 +156,13 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     resources.identity.profile = "valid-invitee";
     await page.goto(`${portalOrigin}/invitations/accept#token=${invitationToken}`);
     await page.waitForURL("**/app");
-    await page.getByRole("heading", { name: "Home" }).waitFor();
+    await page.getByRole("heading", { level: 1, name: "Inbox", exact: true }).waitFor();
     await assertBasicAxe(page);
     const tenantSession = await storedSession(context, resources.redis, portalOrigin, "wasalx_session", "wasalx:portal:session:");
     assert.equal(tenantSession.value.tenantId, tenantId);
     assert.equal(tenantSession.value.subject, "valid-invitee-subject");
+    // No help desk account is linked in this fixture, so the Inbox denies the new agent and says whom to ask.
+    await page.getByText("You cannot open these conversations.", { exact: false }).waitFor();
 
     await page.goto(`${portalOrigin}/invitations/accept#token=${invitationToken}`);
     await page.waitForURL("**/invitations/result?state=expired_or_used");
@@ -193,7 +199,8 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       ["platform-operator-subject"],
     );
     assert.deepEqual(platformAudit.rows.map(({ action }) => action), ["platform.overview_inspected", "platform.tenants_inspected"]);
-    assert.deepEqual(browserErrors, []);
+    assert.ok(browserErrors.includes("response: 403 POST /api/inbox"), "the new agent's Inbox must be denied");
+    assert.deepEqual(browserErrors.filter((error) => error !== "response: 403 POST /api/inbox" && error !== forbiddenConsoleError), []);
     await context.close();
 
     for (const [locale, width, height] of [["en", 390, 844], ["ar", 1280, 720], ["ar", 390, 844]]) {

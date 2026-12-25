@@ -429,6 +429,11 @@ test(
       );
 
       await page.setViewportSize({ width: 390, height: 844 });
+      // On a phone, Channels shows its own button in place of the account button, so people go Home first.
+      await page
+        .getByRole("navigation", { name: "Main navigation" })
+        .getByRole("link", { name: /^Home/u })
+        .click();
       await openAccountPage(page);
       const shell = page.locator('[data-application-ready="true"]');
       const workspaceSwitcher = shell.locator(".workspace-switcher");
