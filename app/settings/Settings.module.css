@@ -196,6 +196,9 @@
   padding-inline: var(--wx-space-2);
 }
 
+.card a:global(.wx-button) {
+  text-decoration: none;
+}
 .save {
   display: flex;
   flex-wrap: wrap;

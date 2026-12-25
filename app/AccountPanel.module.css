@@ -5,6 +5,10 @@
   gap: var(--wx-space-3);
 }
 
+.panel a:global(.wx-button) {
+  text-decoration: none;
+}
+
 .person {
   display: flex;
   align-items: center;
@@ -184,6 +188,60 @@
   color: var(--muted);
 }
 
+.setting small {
+  display: block;
+  color: var(--text);
+  font-size: var(--wx-font-size-3);
+}
+
+.edit {
+  display: flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+}
+
+.edit input {
+  block-size: var(--wx-control-height);
+  min-inline-size: 0;
+  flex: 1 1 12rem;
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--surface);
+  color: var(--text);
+  padding-inline: var(--wx-space-2);
+  font-size: var(--wx-font-size-3);
+}
+
+.feedback.feedback {
+  margin: 0;
+}
+
+.note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows > li + li {
+  border-block-start: 1px solid var(--border);
+}
+
+.rows > li > div {
+  flex-wrap: wrap;
+  padding-inline: 0;
+}
+
+.danger.danger {
+  color: var(--danger);
+}
+
 .signOut {
   align-self: flex-start;
 }
@@ -224,6 +282,9 @@
   .choice button,
   .language fieldset button,
   .problem button,
+  .edit input,
+  .edit button,
+  .rows button,
   .signOut {
     min-block-size: var(--wx-control-height-touch);
   }

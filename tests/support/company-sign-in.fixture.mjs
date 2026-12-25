@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { companySignInAlias } from "../../packages/core/src/company-sign-in.ts";
-import { IdentityAccountsService } from "../../services/control-api/dist/identity-accounts.service.js";
 import { IdentityProvidersService } from "../../services/control-api/dist/identity-providers.service.js";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { localeMetadata } from "../../lib/i18n/locales.ts";
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
-import { totp } from "./invited-account.fixture.mjs";
+import { totp, withIdentityAccounts } from "./invited-account.fixture.mjs";
 import {
   sha256,
   storedSession,
@@ -278,6 +277,14 @@ export async function assertCompanySignInJourneys(
           const { value } = await session(context);
           assert.equal(value.identityProvider, alias);
           assert.equal(value.tenantId, tenantId);
+          // The company keeps the password, so there is none to change here.
+          await page.goto(`${origin}/app?account=1`);
+          await expect(
+            page.getByRole("list", { name: copy["account.devices"] }),
+          ).toBeVisible();
+          await expect(
+            page.getByRole("link", { name: copy["account.changePassword"] }),
+          ).toHaveCount(0);
         } finally {
           await second.context.close();
         }
@@ -289,36 +296,28 @@ export async function assertCompanySignInJourneys(
 // Settings reads a provider's configuration over public HTTPS and proves a domain in DNS.
 // Neither exists for a local realm, so the journey starts from a saved, verified provider.
 async function saveProvider({ admin, issuer, company, provisionerSecret }) {
-  const previous = {
-    OIDC_ISSUER: process.env.OIDC_ISSUER,
-    IDENTITY_PROVISIONER_CLIENT_SECRET:
-      process.env.IDENTITY_PROVISIONER_CLIENT_SECRET,
-  };
-  process.env.OIDC_ISSUER = issuer;
-  process.env.IDENTITY_PROVISIONER_CLIENT_SECRET = provisionerSecret;
-  try {
-    const protocol = `${company.issuer}/protocol/openid-connect`;
-    await new IdentityProvidersService(new IdentityAccountsService()).save({
-      alias,
-      name: "Acme",
-      clientId: "wasalx",
-      clientSecret: company.secret,
-      domains: [domain],
-      metadata: {
-        issuer: company.issuer,
-        authorizationEndpoint: `${protocol}/auth`,
-        tokenEndpoint: `${protocol}/token`,
-        jwksUri: `${protocol}/certs`,
-        userinfoEndpoint: `${protocol}/userinfo`,
-        clientAuthentication: "client_secret_post",
-        pkce: true,
-      },
-    });
-  } finally {
-    for (const [name, value] of Object.entries(previous))
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-  }
+  await withIdentityAccounts(
+    { issuer, provisionerSecret },
+    async (accounts) => {
+      const protocol = `${company.issuer}/protocol/openid-connect`;
+      await new IdentityProvidersService(accounts).save({
+        alias,
+        name: "Acme",
+        clientId: "wasalx",
+        clientSecret: company.secret,
+        domains: [domain],
+        metadata: {
+          issuer: company.issuer,
+          authorizationEndpoint: `${protocol}/auth`,
+          tokenEndpoint: `${protocol}/token`,
+          jwksUri: `${protocol}/certs`,
+          userinfoEndpoint: `${protocol}/userinfo`,
+          clientAuthentication: "client_secret_post",
+          pkce: true,
+        },
+      });
+    },
+  );
   await withTenantTransaction(admin, async (client) => {
     const {
       rows: [owner],

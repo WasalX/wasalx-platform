@@ -2,6 +2,7 @@ import { verifyQualificationFixtures } from "../tests/qualification-fixtures-pos
 import {verifyOwnerInvitation} from "../tests/owner-invitation-postgres.mjs";
 import {verifyCompanySignIn} from "../tests/company-sign-in-postgres.mjs";
 import { verifyProductReleases } from "../tests/product-releases-postgres.mjs";
+import {verifyOwnAccount} from "../tests/own-account-postgres.mjs";
 import {verifyCurrentOperatorLocks} from "../tests/current-operator-locks-postgres.mjs";
 import {verifyMetaNumberRelease} from "../tests/meta-number-release-postgres.mjs";
 import {verifyMetaPublicTariffAcceptance} from '../tests/meta-public-tariff-acceptance-postgres.mjs';
@@ -1863,6 +1864,7 @@ try{
   );
   await verifyOwnerInvitation(adminUrl,{deployment:{zammadVersion:"7.1.3",release:provisioningRelease}});
   await verifyCompanySignIn(adminUrl);
+  await verifyOwnAccount(adminUrl);
   const freshTenantId=freshProvisioning.tenant_id;
   const tenantPath=`tenants/${freshTenantId}/`;
   const provisioningSteps=[

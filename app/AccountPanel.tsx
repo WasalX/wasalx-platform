@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import styles from "./AccountPanel.module.css";
 import { AlertPreferences } from "./AlertPreferences";
+import { AccountSecurity } from "./AccountSecurity";
 import { AvailabilityRow } from "./AvailabilityRow";
 import { Avatar, Card, SectionHead } from "./design-system/kit";
 import { Button } from "./design-system/primitives";
@@ -30,6 +31,7 @@ export function AccountPanel(props: {
   mutationHeaders: Record<string, string>;
   /** Absent where there are no release notes to read. */
   onOpenReleases?: () => void;
+  onRenamed: (name: string) => void;
   signingOut: boolean;
   onSignOut: () => void;
 }) {
@@ -98,6 +100,10 @@ export function AccountPanel(props: {
         ) : null}
       </Card>
       <AlertPreferences mutationHeaders={props.mutationHeaders} />
+      <AccountSecurity
+        mutationHeaders={props.mutationHeaders}
+        onRenamed={props.onRenamed}
+      />
       <Card aria-labelledby="account-workspaces" className={styles.workspaces}>
         <SectionHead id="account-workspaces" title={t("account.workspaces")} />
         {props.workspace}

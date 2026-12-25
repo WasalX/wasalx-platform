@@ -13,6 +13,12 @@ import {
   type OidcSessionBinding,
 } from "./portal-session.ts";
 
+export type AccountAction = keyof typeof accountActions;
+const accountActions = { password: "UPDATE_PASSWORD", authenticator: "CONFIGURE_TOTP" } as const;
+export function isAccountAction(value: unknown): value is AccountAction {
+  return typeof value === "string" && Object.hasOwn(accountActions, value);
+}
+
 export type OidcTransaction = {
   state: string;
   nonce: string;
@@ -22,6 +28,8 @@ export type OidcTransaction = {
   stepUp?: "privileged" | "required_mfa";
   /** The company sign-in this request goes to. */
   provider?: string;
+  /** What the person changes at the identity provider before they come back. */
+  action?: AccountAction;
   createdAt: number;
 };
 type TokenResponse = {
@@ -95,6 +103,7 @@ export async function createOidcTransaction(input: {
   tenantId?: string;
   stepUp?: "privileged" | "required_mfa";
   provider?: string;
+  action?: AccountAction;
 }) {
   const verifier = randomToken(64);
   const digest = await crypto.subtle.digest(
@@ -109,6 +118,7 @@ export async function createOidcTransaction(input: {
     requestedTenantId: validUuid(input.tenantId) ? input.tenantId : undefined,
     stepUp: input.stepUp,
     provider: input.provider,
+    action: input.action,
     createdAt: Date.now(),
   };
   return { transaction, challenge: base64url(new Uint8Array(digest)) };
@@ -136,6 +146,11 @@ export function authorizationUrl(
     url.searchParams.set("kc_idp_hint", transaction.provider);
     // An existing session would otherwise answer without asking the company.
     if (transaction.stepUp !== "required_mfa") url.searchParams.set("prompt", "login");
+  }
+  if (transaction.action) {
+    url.searchParams.set("kc_action", accountActions[transaction.action]);
+    // An open session alone must not be enough to change how the person signs in.
+    url.searchParams.set("prompt", "login");
   }
   if (transaction.stepUp === "privileged" || transaction.stepUp === "required_mfa") {
     const acrValues = required("OIDC_PRIVILEGED_ACR_VALUES").trim();
@@ -374,6 +389,7 @@ export function validOidcTransaction(value: OidcTransaction) {
       (value.requestedTenantId === undefined || validUuid(value.requestedTenantId)) &&
       (value.stepUp === undefined || value.stepUp === "privileged" || value.stepUp === "required_mfa") &&
       (value.provider === undefined || companySignInWorkspace(value.provider) !== null) &&
+      (value.action === undefined || isAccountAction(value.action)) &&
       Number.isFinite(value.createdAt) && age >= 0 && age <= OIDC_TRANSACTION_MAX_AGE_SECONDS * 1_000,
   );
 }

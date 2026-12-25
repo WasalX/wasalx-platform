@@ -268,7 +268,7 @@ function TenantWasalXApp({
   initialData,
   initialView,
   initialTab,
-  user,
+  user: signedInUser,
   role,
   inboxScope,
 }: {
@@ -358,6 +358,8 @@ function TenantWasalXApp({
   const [targetGroupId, setTargetGroupId] = useState<string | null>(null);
   const [targetGroupMessageId, setTargetGroupMessageId] = useState<string | null>(null);
   const [inboxMode, setInboxMode] = useState<"tickets" | "groups">("tickets");
+  const [displayName, setDisplayName] = useState(signedInUser.displayName);
+  const user = useMemo(() => ({ ...signedInUser, displayName }), [signedInUser, displayName]);
   const inboxRecoveryScope = String(initialData.tenant.id) + ":" + user.userId;
   const [workspaces, setWorkspaces] = useState<WorkspaceOption[]>([]);
   const [workspaceLoadState,setWorkspaceLoadState]=useState<"loading"|"ready"|"failed">(runtime==="CONTROL_PLANE"?"loading":"ready");
@@ -843,8 +845,14 @@ function TenantWasalXApp({
       if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) setAccountOpen(true);
     });
   }, []);
-  // A reload, such as a language change, keeps the account page open.
+  // A reload, such as a language change, keeps the account page open. `account` opens it on the way back from a sign-in.
   useLayoutEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("account")) {
+      url.searchParams.delete("account");
+      window.history.replaceState(window.history.state, "", url);
+      window.history.pushState({ ...window.history.state, wasalxAccount: true }, "", url);
+    }
     if ((window.history.state as { wasalxAccount?: boolean } | null)?.wasalxAccount) queueMicrotask(() => setAccountOpen(true));
   }, []);
   const openAccount = () => {
@@ -1161,6 +1169,7 @@ function TenantWasalXApp({
                   contactEmail={typeof liveData.tenant.contact_email === "string" ? liveData.tenant.contact_email : null}
                   mutationHeaders={mutationHeaders}
                   onOpenReleases={canReadReleases ? () => navigate("releases") : undefined}
+                  onRenamed={setDisplayName}
                   signingOut={signingOut}
                   onSignOut={() => void signOut()}
                 />

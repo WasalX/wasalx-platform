@@ -5,6 +5,7 @@ import type {
   CompanySignInSettings,
 } from "./company-sign-in.ts";
 import type { ProductRelease } from "../packages/core/src/product-release.ts";
+import type { OwnAccount, OwnAccountChange } from "./own-account.ts";
 import type { TriggerRule } from "./domain";
 import {
   BOT_CONVERSATION_PAGE_SIZE,
@@ -2330,6 +2331,46 @@ const companySignInSettings: CompanySignInSettings = {
     fixtureDomain("northstar-support.example", false),
   ],
 };
+const ownAccountState: OwnAccount = {
+  name: "Maya Al-Salem",
+  company_sign_in: false,
+  available: true,
+  password_changed_at: "2026-05-04T09:00:00.000Z",
+  authenticators: [
+    { id: "phone", label: "Phone", created_at: "2026-05-04T09:05:00.000Z" },
+    { id: "tablet", label: null, created_at: "2026-06-11T12:00:00.000Z" },
+  ],
+  sessions: [
+    ["this", "203.0.113.24", true] as const,
+    ["office", "198.51.100.7", false] as const,
+  ].map(([id, address, current]) => ({
+    id,
+    address,
+    started_at: "2026-07-13T06:30:00.000Z",
+    last_active_at: "2026-07-13T09:10:00.000Z",
+    current,
+  })),
+};
+export async function ownAccount(change: OwnAccountChange) {
+  const state = ownAccountState;
+  switch (change.action) {
+    case "rename":
+      state.name = String(change.name);
+      break;
+    case "signOut":
+      state.sessions = state.sessions.filter(
+        ({ id, current }) =>
+          current || (change.session !== "others" && change.session !== id),
+      );
+      break;
+    case "removeAuthenticator":
+      state.authenticators = state.authenticators.filter(
+        ({ id }) => id !== change.authenticator,
+      );
+      break;
+  }
+  return structuredClone(state);
+}
 function fixtureDomain(domain: string, verified: boolean) {
   return {
     domain,

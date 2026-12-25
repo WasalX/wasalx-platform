@@ -4,6 +4,7 @@ import {
   authorizationUrl,
   createOidcTransaction,
   identityProviderClaim,
+  isAccountAction,
   validOidcTransaction,
 } from "../lib/oidc.ts";
 import {
@@ -269,6 +270,26 @@ test("the portal asks for the company sign-in and keeps it through a second step
     await parameters({ provider: alias, stepUp: "required_mfa" }),
     [alias, null, "urn:wasalx:loa:2"],
   );
+  // Changing a password or an authenticator never rides on an open session alone.
+  const action = async (input: Parameters<typeof createOidcTransaction>[0]) => {
+    const { transaction, challenge } = await createOidcTransaction(input);
+    assert.equal(validOidcTransaction(transaction), true);
+    const { searchParams } = authorizationUrl(transaction, challenge);
+    return ["kc_action", "prompt", "acr_values"].map((name) =>
+      searchParams.get(name),
+    );
+  };
+  assert.deepEqual(await action({ action: "password" }), [
+    "UPDATE_PASSWORD",
+    "login",
+    null,
+  ]);
+  assert.deepEqual(
+    await action({ action: "authenticator", stepUp: "privileged" }),
+    ["CONFIGURE_TOTP", "login", "urn:wasalx:loa:2"],
+  );
+  assert.equal(isAccountAction("delete_account"), false);
+  assert.equal(isAccountAction("toString"), false);
   const { transaction } = await createOidcTransaction({ provider: alias });
   assert.equal(
     validOidcTransaction({ ...transaction, provider: "google" }),

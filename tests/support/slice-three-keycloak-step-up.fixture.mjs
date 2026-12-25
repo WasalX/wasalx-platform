@@ -9,6 +9,7 @@ import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { addCompanySignIn, companyRealm } from "./company-sign-in.fixture.mjs";
 import { addAccountProvisioner } from "./invited-account.fixture.mjs";
+import { addAccountHolders } from "./own-account.fixture.mjs";
 import { pollFor } from "./poll-for.mjs";
 import {
   storedSession,
@@ -105,10 +106,13 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
     portal.attributes = {
       "pkce.code.challenge.method":
         portal.attributes["pkce.code.challenge.method"],
+      "backchannel.logout.url": origin + "/auth/backchannel-logout",
+      "backchannel.logout.session.required": "true",
     };
     const provisionerSecret = randomBytes(32).toString("hex");
     addAccountProvisioner(realm, provisionerSecret);
     addCompanySignIn(realm);
+    const accountHolders = addAccountHolders(realm);
     const company = companyRealm(keycloak, issuer);
     const realms = [realm, company.realm].map((data) => ({
       data,
@@ -131,9 +135,9 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
         name,
         "--log-driver",
         "local",
-        "--publish",
-        // One port inside and outside, so that Keycloak reaches the company realm at its public address.
-        "127.0.0.1:" + keycloakPort + ":" + keycloakPort,
+        // Keycloak calls the company realm and the portal's sign-out address, both on this machine's loopback.
+        "--network",
+        "host",
         ...realms.flatMap(({ data, file }) =>
           mount(
             file,
@@ -148,6 +152,7 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
         "--db=dev-mem",
         "--import-realm",
         "--hostname=" + keycloak,
+        "--http-host=127.0.0.1",
         "--http-port=" + keycloakPort,
       ],
       { timeout: 60_000 },
@@ -167,7 +172,15 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
     stopPortal = await nativeTenantRuntime(issuer, portalPort, {
       IDENTITY_PROVISIONER_CLIENT_SECRET: provisionerSecret,
     });
-    return { actors, company, issuer, origin, provisionerSecret, close };
+    return {
+      accountHolders,
+      actors,
+      company,
+      issuer,
+      origin,
+      provisionerSecret,
+      close,
+    };
   } catch (error) {
     await close();
     throw error;

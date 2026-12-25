@@ -4,6 +4,9 @@ import {
   OnModuleDestroy,
 } from "@nestjs/common";
 import { recordStructuredLog, safeErrorCode } from "@wasalx/observability";
+import { companySignInAlias } from "@wasalx/core/company-sign-in";
+import { DatabaseService } from "./database.service.js";
+import { IdentityProvidersService } from "./identity-providers.service.js";
 import { PlatformOperationsRepository } from "./platform-operations.repository.js";
 
 const intervalMs = 60_000;
@@ -16,7 +19,11 @@ export class WorkspaceClosureService
   private timer?: ReturnType<typeof setInterval>;
   private running = false;
 
-  constructor(private readonly operations: PlatformOperationsRepository) {}
+  constructor(
+    private readonly operations: PlatformOperationsRepository,
+    private readonly database: DatabaseService,
+    private readonly providers: IdentityProvidersService,
+  ) {}
 
   onApplicationBootstrap() {
     if (!this.operations.isConfigured()) return;
@@ -46,8 +53,24 @@ export class WorkspaceClosureService
       recordStructuredLog("error", "workspace_closure.advance_failed", {
         error_code: safeErrorCode(error),
       });
+    }
+    try {
+      await this.removeCompanySignIns();
+    } catch (error) {
+      recordStructuredLog("error", "workspace_closure.sign_in_failed", {
+        error_code: safeErrorCode(error),
+      });
     } finally {
       this.running = false;
+    }
+  }
+
+  /** The identity provider goes first, so an interrupted removal is found again. */
+  private async removeCompanySignIns() {
+    if (!this.providers.enabled) return;
+    for (const tenantId of await this.database.closedCompanySignIns()) {
+      await this.providers.remove(companySignInAlias(tenantId));
+      await this.database.forgetClosedCompanySignIn(tenantId);
     }
   }
 }

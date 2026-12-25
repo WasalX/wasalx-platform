@@ -12,5 +12,7 @@ export type Principal = {
   authenticationContext?: string;
   /** Set when the person signed in through a company sign-in. */
   identityProvider?: string;
+  /** The identity provider's session, which is this device. */
+  sessionId?: string;
 };
 export type AuthenticatedRequest = FastifyRequest & { principal: Principal };

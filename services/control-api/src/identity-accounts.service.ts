@@ -13,6 +13,18 @@ export type NewIdentityAccount = {
   password: string;
 };
 
+const changeKinds = {
+  UPDATE_PASSWORD: "password_changed",
+  UPDATE_TOTP: "authenticator_added",
+} as const;
+
+export type SignInChange = {
+  id: string;
+  subject: string;
+  kind: (typeof changeKinds)[keyof typeof changeKinds];
+  at: string;
+};
+
 type IdentityUser = {
   id: string;
   emailVerified?: boolean;
@@ -48,14 +60,12 @@ export class IdentityAccountsService {
         return existing.id;
       return null;
     }
-    const [firstName = "", ...rest] = displayName.trim().split(/\s+/u);
     const response = await this.admin("POST", "/users", {
       username: email,
       email,
       emailVerified: false,
       enabled: true,
-      firstName,
-      lastName: rest.join(" "),
+      ...personName(displayName),
       requiredActions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
     });
     await response.body?.cancel();
@@ -114,6 +124,90 @@ export class IdentityAccountsService {
         return "password_rejected";
     }
     throw unavailable(`create_${response.status}`);
+  }
+
+  /** How this person signs in, without any secret. */
+  async credentials(subject: string) {
+    return (await this.list(`${userPath(subject)}/credentials`)).map(
+      (entry) => ({
+        id: String(entry.id),
+        type: String(entry.type),
+        label: typeof entry.userLabel === "string" ? entry.userLabel : null,
+        createdAt: new Date(Number(entry.createdDate)).toISOString(),
+      }),
+    );
+  }
+
+  async sessions(subject: string) {
+    return (await this.list(`${userPath(subject)}/sessions`)).map((entry) => ({
+      id: String(entry.id),
+      address: typeof entry.ipAddress === "string" ? entry.ipAddress : null,
+      startedAt: new Date(Number(entry.start)).toISOString(),
+      lastActiveAt: new Date(Number(entry.lastAccess)).toISOString(),
+    }));
+  }
+
+  /** Ends the session everywhere: the identity provider tells the portal and the help desk. */
+  async endSession(id: string) {
+    await this.remove(`/sessions/${encodeURIComponent(id)}`);
+  }
+
+  async removeCredential(subject: string, id: string) {
+    await this.remove(
+      `${userPath(subject)}/credentials/${encodeURIComponent(id)}`,
+    );
+  }
+
+  async rename(subject: string, name: string) {
+    const path = userPath(subject);
+    const found = await this.admin("GET", path);
+    const user = await boundedJson(found);
+    if (found.status !== 200 || !user)
+      throw unavailable(`rename_read_${found.status}`);
+    const response = await this.admin("PUT", path, {
+      ...user,
+      ...personName(name),
+    });
+    await response.body?.cancel();
+    if (response.status !== 204) throw unavailable(`rename_${response.status}`);
+  }
+
+  /** One page of what people changed at the identity provider itself, oldest first. */
+  async changes(since: number, first: number) {
+    const query = new URLSearchParams({
+      dateFrom: String(since),
+      direction: "asc",
+      first: String(first),
+      max: "50",
+    });
+    for (const type of Object.keys(changeKinds)) query.append("type", type);
+    const events = await this.list(`/events?${query}`);
+    return {
+      read: events.length,
+      changes: events
+        .filter(({ userId }) => typeof userId === "string")
+        .map((event) => ({
+          id: String(event.id),
+          subject: String(event.userId),
+          kind: changeKinds[String(event.type) as keyof typeof changeKinds],
+          at: new Date(Number(event.time)).toISOString(),
+        })),
+    };
+  }
+
+  private async list(path: string) {
+    const response = await this.admin("GET", path);
+    const entries = await boundedJson(response);
+    if (response.status !== 200 || !Array.isArray(entries))
+      throw unavailable(`list_${response.status}`);
+    return entries as Record<string, unknown>[];
+  }
+
+  private async remove(path: string) {
+    const response = await this.admin("DELETE", path);
+    await response.body?.cancel();
+    if (response.status !== 204 && response.status !== 404)
+      throw unavailable(`remove_${response.status}`);
   }
 
   private async find(email: string): Promise<IdentityUser | undefined> {
@@ -204,6 +298,15 @@ function reserved(user: IdentityUser) {
 }
 
 /** The realm that signs staff tokens is the realm that holds staff accounts. */
+function userPath(subject: string) {
+  return `/users/${encodeURIComponent(subject)}`;
+}
+
+function personName(name: string) {
+  const [firstName = "", ...rest] = name.trim().split(/\s+/u);
+  return { firstName, lastName: rest.join(" ") };
+}
+
 function identityRealm() {
   const jwks =
     process.env.OIDC_JWKS_URI ??

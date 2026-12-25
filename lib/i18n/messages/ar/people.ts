@@ -93,6 +93,8 @@ export const arabicPeopleMessages = {
   "people.roles.may.billing:read": "عرض الباقة والفواتير وتكاليف واتساب",
   "people.roles.may.billing:export": "تصدير الفواتير وتكاليف واتساب",
   "people.roles.may.billing:write": "تغيير الباقة وبيانات الفوترة",
+  "people.roles.may.account:own":
+    "تغيير الاسم وبيانات الدخول الخاصة به وتسجيل الخروج من أجهزته",
   "people.roles.may.notification:own":
     "عرض التنبيهات الخاصة واختيار ما يصل منها",
   "people.roles.may.release:read": "قراءة الجديد في WasalX",

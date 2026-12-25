@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { Client, Pool } from "pg";
 import { PrivacyProcessor } from "../services/connector-worker/dist/services/connector-worker/src/privacy-processor.js";
 import { PrivacyRepository } from "../services/connector-worker/dist/services/connector-worker/src/privacy-repository.js";
+import { WorkspaceClosureService } from "../services/control-api/dist/workspace-closure.service.js";
 
 const owner = "closure-owner";
 const newcomer = "closure-newcomer";
@@ -123,6 +124,12 @@ export async function verifyWorkspaceClosure({
         )
       )[0];
     const slug = `closure-${tenantId.slice(0, 8)}`;
+    await seedCompanySignIn(asTenant, tenantId);
+    await seedCompanySignIn(asTenant, other);
+    const signIns = companySignInRemoval(admin);
+    await signIns.tick();
+    assert.deepEqual(signIns.removed, [], "Open workspaces keep their sign-in");
+    await signIns.refusesOpenWorkspace(tenantId);
     const key = randomUUID();
     const close = (requestKey = key, confirmation = slug, days = 7) =>
       call(
@@ -384,6 +391,36 @@ export async function verifyWorkspaceClosure({
     });
     await refused(resume(), "55000");
     assert.equal(await advance(), 0);
+
+    // The identity provider is down once, so the next pass finds the workspace again.
+    const signInRows = async (id) =>
+      (
+        await asTenant(
+          id,
+          `SELECT (SELECT count(*) FROM tenant_sign_in_providers WHERE tenant_id=$1)::int AS providers,
+             (SELECT count(*) FROM tenant_sign_in_domains WHERE tenant_id=$1)::int AS domains`,
+          [id],
+        )
+      )[0];
+    signIns.down = true;
+    await signIns.tick();
+    assert.deepEqual(await signInRows(tenantId), { providers: 1, domains: 1 });
+    signIns.down = false;
+    await signIns.tick();
+    await signIns.tick();
+    assert.deepEqual(signIns.removed, [`ws-${tenantId}`]);
+    assert.deepEqual(await signInRows(tenantId), { providers: 0, domains: 0 });
+    assert.deepEqual(await signInRows(other), { providers: 1, domains: 1 });
+    assert.equal(
+      (
+        await asTenant(
+          tenantId,
+          "SELECT 1 FROM audit_events WHERE tenant_id=$1 AND action='settings.company_sign_in_removed'",
+          [tenantId],
+        )
+      ).length,
+      1,
+    );
 
     const actions = (
       await asTenant(
@@ -665,6 +702,66 @@ const releasePackage = {
   package_version: syntheticRelease.packageVersion,
   package_sha256: syntheticRelease.packageSha256,
 };
+
+async function seedCompanySignIn(asTenant, tenantId) {
+  await asTenant(
+    tenantId,
+    `INSERT INTO tenant_sign_in_providers (tenant_id,name,issuer,client_id,updated_by)
+     SELECT $1,'Synthetic company','https://identity.example.invalid','wasalx',user_id
+       FROM tenant_memberships WHERE tenant_id=$1`,
+    [tenantId],
+  );
+  await asTenant(
+    tenantId,
+    `INSERT INTO tenant_sign_in_domains (tenant_id,domain,verification_code,verified_at,created_by)
+     SELECT $1,$2,$3,now(),user_id FROM tenant_memberships WHERE tenant_id=$1`,
+    [
+      tenantId,
+      `${tenantId.slice(0, 8)}.example.invalid`,
+      tenantId.replaceAll("-", ""),
+    ],
+  );
+}
+
+/** The closing service with real database functions and an identity provider that can be down. */
+function companySignInRemoval(admin) {
+  const asApp = async (sql, values) => {
+    await admin.query("SET ROLE wasalx_app");
+    try {
+      return (await admin.query(sql, values)).rows;
+    } finally {
+      await admin.query("RESET ROLE");
+    }
+  };
+  const forget = (tenantId) =>
+    asApp("SELECT app.forget_closed_company_sign_in($1)", [tenantId]);
+  const removed = [];
+  const state = {
+    down: false,
+    removed,
+    tick: () => service.tick(),
+    refusesOpenWorkspace: (tenantId) =>
+      assert.rejects(forget(tenantId), (error) => error.code === "55000"),
+  };
+  const service = new WorkspaceClosureService(
+    { advanceWorkspaceClosures: async () => ({ failed: 0 }) },
+    {
+      closedCompanySignIns: async () =>
+        (await asApp("SELECT app.closed_company_sign_ins() AS id")).map(
+          ({ id }) => id,
+        ),
+      forgetClosedCompanySignIn: forget,
+    },
+    {
+      enabled: true,
+      remove: async (alias) => {
+        if (state.down) throw new Error("The identity provider is down");
+        removed.push(alias);
+      },
+    },
+  );
+  return state;
+}
 
 async function seedWorkspace(asTenant) {
   const tenantId = randomUUID();
