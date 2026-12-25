@@ -27,19 +27,30 @@ export class TenantHealthController {
   async health(@Req() request: AuthenticatedRequest) {
     const [row] = await this.database.rows<HealthRow>(
       request.principal.tenantId,
-      `SELECT
+      `WITH delivery_states AS (
+        SELECT state,count(*) AS total,min(created_at) AS oldest
+          FROM delivery_outbox WHERE tenant_id=$1 GROUP BY state
+      ), delivery_health AS (
+        SELECT COALESCE(sum(total),0)::int AS total,
+          COALESCE(sum(total) FILTER (WHERE state IN ('SENT','DELIVERED','READ')),0)::int AS successful,
+          COALESCE(sum(total) FILTER (WHERE state='FAILED_TERMINAL'),0)::int AS terminal,
+          COALESCE(sum(total) FILTER (WHERE state='OUTCOME_UNKNOWN'),0)::int AS unknown,
+          min(oldest) FILTER (WHERE state IN ('QUEUED','SENDING','FAILED_RETRYABLE')) AS oldest_pending
+          FROM delivery_states
+      ) SELECT
       (SELECT count(*)::int FROM connections WHERE tenant_id=$1) AS connections_total,
       (SELECT count(*)::int FROM connections WHERE tenant_id=$1 AND state='WORKING') AS connections_working,
       (SELECT count(*)::int FROM connections WHERE tenant_id=$1 AND state IN ('ACTION_REQUIRED','FAILED','DEGRADED')) AS connections_action_required,
       (SELECT count(*)::int FROM group_bindings WHERE tenant_id=$1 AND state='ACTIVE') AS groups_active,
-      (SELECT count(*)::int FROM delivery_outbox WHERE tenant_id=$1) AS deliveries_total,
-      (SELECT count(*)::int FROM delivery_outbox WHERE tenant_id=$1 AND state IN ('SENT','DELIVERED','READ')) AS deliveries_successful,
-      (SELECT count(*)::int FROM delivery_outbox WHERE tenant_id=$1 AND state='FAILED_TERMINAL') AS deliveries_terminal,
-      (SELECT count(*)::int FROM delivery_outbox WHERE tenant_id=$1 AND state='OUTCOME_UNKNOWN') AS deliveries_unknown,
+      delivery_health.total AS deliveries_total,
+      delivery_health.successful AS deliveries_successful,
+      delivery_health.terminal AS deliveries_terminal,
+      delivery_health.unknown AS deliveries_unknown,
       COALESCE((SELECT extract(epoch FROM now()-min(received_at))::int FROM event_inbox WHERE tenant_id=$1 AND status IN ('ACCEPTED','PROCESSING')),0) AS inbox_queue_age_seconds,
-      COALESCE((SELECT extract(epoch FROM now()-min(created_at))::int FROM delivery_outbox WHERE tenant_id=$1 AND state IN ('QUEUED','SENDING','FAILED_RETRYABLE')),0) AS delivery_queue_age_seconds,
+      COALESCE(extract(epoch FROM now()-delivery_health.oldest_pending)::int,0) AS delivery_queue_age_seconds,
       (SELECT state FROM zammad_instances WHERE tenant_id=$1 LIMIT 1) AS zammad_state,
-      (SELECT last_healthy_at FROM zammad_instances WHERE tenant_id=$1 LIMIT 1) AS zammad_last_healthy_at`,
+      (SELECT last_healthy_at FROM zammad_instances WHERE tenant_id=$1 LIMIT 1) AS zammad_last_healthy_at
+      FROM delivery_health`,
       [request.principal.tenantId],
     );
     const value = row!;
