@@ -16,7 +16,7 @@
   min-block-size: var(--wx-control-height-touch);
   align-items: center;
   gap: var(--wx-space-1);
-  padding-inline: 1.25rem var(--wx-space-3);
+  padding-inline: calc(var(--wx-space-2) + var(--wx-space-3)) var(--wx-space-3);
 }
 .header h2 {
   min-inline-size: 0;
@@ -125,7 +125,7 @@
 .rows {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 0.125rem;
+  gap: 1px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -193,7 +193,7 @@
   min-inline-size: 1.25rem;
   flex: none;
   margin-inline-start: auto;
-  border-radius: 1.25rem;
+  border-radius: var(--wx-radius-panel);
   background: var(--wx-color-accent-solid);
   color: var(--wx-color-on-solid);
   padding-inline: var(--wx-space-1);
