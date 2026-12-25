@@ -481,7 +481,7 @@ export function registerSliceOneJourneys(
           versionId: draftId,
         });
         await expect(simulator.locator(".routing-result")).toContainText(
-          t("routing.simulator.matched", { client: "Acme Logistics" }),
+          t("routing.simulator.matched", { client: "Acme Services" }),
         );
 
         const activatePath = `${routingPath}/${draftId}/activate`;

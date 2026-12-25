@@ -30,8 +30,8 @@ export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", ro
   // Pin the operator intent independently of the dictionary: reverting to a
   // new-number-only registration label must make this composed journey fail.
   const setupIntentLabel = locale === "ar"
-    ? "إعداد رقم جديد في Cloud API أو رقم مؤهل من تطبيق واتساب للأعمال"
-    : "Set up a new Cloud API number or an eligible WhatsApp Business app number";
+    ? "إعداد رقم جديد أو رقم من تطبيق واتساب للأعمال"
+    : "Set up a new number, or one from the WhatsApp Business app";
   const alpha = "12000000-0000-4000-8000-000000000061", beta = "12000000-0000-4000-8000-000000000062";
   const unknownConnection = "12000000-0000-4000-8000-000000000063";
   const threadId = "a".repeat(64), secondThread = "b".repeat(64);

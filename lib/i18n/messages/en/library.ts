@@ -4,7 +4,7 @@ export const englishLibraryMessages = {
   "library.new": "New",
   "library.kind.bot": "Bot",
   "library.kind.rule": "Case rule",
-  "library.kind.client": "Customers",
+  "library.kind.client": "Customer team",
   "library.kind.message": "Message",
   "library.kind.action": "Action",
   "library.create.bot": "Bot",

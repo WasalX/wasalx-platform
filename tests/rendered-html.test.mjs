@@ -58,7 +58,7 @@ test("server-renders the WasalX operational portal", async () => {
   assert.match(html, /<title>Home · WasalX<\/title>/i);
   assert.doesNotMatch(html, /WasalX · WasalX/i);
   assert.match(html, /<h1[^>]*>Home<\/h1>/);
-  assert.match(html, /Northstar Logistics/);
+  assert.match(html, /Northstar Services/);
   assert.match(html, /href="\/app\?view=library"/);
   // Home counts what needs a person in the navigation and lists the first of it in words.
   const [, attention] = html.match(/aria-label="Home, (\d+) needs? attention"/) ?? [];
@@ -73,7 +73,7 @@ test("server-renders the WasalX operational portal", async () => {
 test("includes semantic navigation without promotional social images", async () => {
   const html = await (await render()).text();
   assert.doesNotMatch(html, /wasalx-social\.png/);
-  assert.match(html, /aria-label="Primary navigation"/);
+  assert.match(html, /aria-label="Main navigation"/);
   assert.match(html, /title="Your account"/);
 });
 
@@ -112,7 +112,7 @@ test("server-renders the public product landing page", async () => {
   assert.match(html, /One shared inbox for your team · WasalX/iu);
   assert.match(html, /All your conversations/iu);
   assert.match(html, /Your team’s workspace/iu);
-  assert.match(html, /Shipment #4821/iu);
+  assert.match(html, /Request #4821/iu);
   assert.match(html, /Handed over by bot/iu);
   assert.match(html, /mailto:contact@example\.invalid/u);
   assert.match(html, /Customer support/u);

@@ -1,9 +1,6 @@
 import type { MessageDictionary } from "../../translate.ts";
 
 export const englishAuthMessages = {
-  "auth.signIn.title": "Sign in to WasalX",
-  "auth.signIn.action": "Sign in",
-  "auth.signOut.action": "Sign out",
   "auth.error.metadataTitle": "Sign-in error",
   "auth.error.title": "Sign-in could not be completed",
   "auth.error.expiredTitle": "Your sign-in expired",

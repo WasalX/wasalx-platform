@@ -34,11 +34,11 @@ if (role === "tenant_owner") {
       .getByRole("button", { name: "Compare versions", exact: true })
       .click();
     const dialog = page.getByRole("dialog", {
-      name: "Compare, activate, or roll back",
+      name: "Compare or restore versions",
     });
     const original = dialog.locator(".rule-version-list > article").first();
     await expect(
-      original.getByRole("button", { name: "New draft version", exact: true }),
+      original.getByRole("button", { name: "New draft", exact: true }),
     ).toBeEnabled();
     const before = await dialog.locator(".rule-version-list > article").count();
     const keys: string[] = [];
@@ -53,11 +53,11 @@ if (role === "tenant_owner") {
       else await route.fulfill({ response });
     });
     await original
-      .getByRole("button", { name: "New draft version", exact: true })
+      .getByRole("button", { name: "New draft", exact: true })
       .click();
     await expect(dialog.getByRole("alert")).toBeVisible();
     await original
-      .getByRole("button", { name: "New draft version", exact: true })
+      .getByRole("button", { name: "New draft", exact: true })
       .click();
     await expect(dialog.locator(".rule-version-list > article")).toHaveCount(
       before + 1,
@@ -74,7 +74,7 @@ if (role === "tenant_owner") {
       dialog
         .locator(".rule-version-list > article")
         .filter({ hasText: "Draft" })
-        .getByRole("button", { name: "Activate…", exact: true })
+        .getByRole("button", { name: "Publish…", exact: true })
         .last(),
     ).toBeVisible();
   },
@@ -87,17 +87,17 @@ if (role === "tenant_owner") {
 
     await open(page, "groups");
     await page
-      .getByRole("button", { name: "Configure Riyadh · Last mile" })
+      .getByRole("button", { name: "Settings for Riyadh · Field team" })
       .click();
     const groupDialog = page.getByRole("dialog", {
-      name: "Riyadh · Last mile",
+      name: "Riyadh · Field team",
     });
     await expect(
-      groupDialog.getByRole("heading", { name: /Riyadh · Last mile/u }),
+      groupDialog.getByRole("heading", { name: /Riyadh · Field team/u }),
     ).toBeVisible();
     await groupDialog.getByText("More settings", { exact: true }).click();
     await groupDialog
-      .getByRole("combobox", { name: "Group state", exact: true })
+      .getByRole("combobox", { name: "Status", exact: true })
       .selectOption("DRAFT");
     await groupDialog
       .getByRole("tab", { name: "Hours and replies", exact: true })
@@ -106,15 +106,13 @@ if (role === "tenant_owner") {
     await groupDialog
       .getByRole("button", { name: "Save", exact: true })
       .click();
-    await expect(page.locator(".toast")).toContainText(
-      "Group configuration saved",
-    );
+    await expect(page.locator(".toast")).toContainText("Group saved.");
 
     await open(page, "rules");
     await page
       .getByLabel("Message", { exact: true })
       .fill("Order ١٢٣٤٥٦٧٨٩٠ and case ABC1234567");
-    await page.getByRole("button", { name: "Run test" }).click();
+    await page.getByRole("button", { name: "Try it" }).click();
     await expect(page.locator(".test-result")).toContainText("1234567890");
     await expect(page.locator(".test-result")).toContainText("ABC1234567");
     await page
@@ -124,15 +122,15 @@ if (role === "tenant_owner") {
           String(1_000_000_000 + index),
         ).join(" "),
       );
-    await page.getByRole("button", { name: "Run test" }).click();
+    await page.getByRole("button", { name: "Try it" }).click();
     await expect(page.locator(".test-result")).toContainText(
-      "Would be held for review because it exceeds the group limit of 20.",
+      "A person would check this message, because it has more than 20 references.",
     );
     await page
-      .getByRole("button", { name: "Ten-digit shipment ID", exact: true })
+      .getByRole("button", { name: "Ten-digit reference", exact: true })
       .click();
     const editor = page.getByRole("region", {
-      name: "Ten-digit shipment ID",
+      name: "Ten-digit reference",
       exact: true,
     });
     await expect(editor.getByLabel("Digits", { exact: true })).toHaveValue(
@@ -141,7 +139,7 @@ if (role === "tenant_owner") {
     await editor.getByRole("button", { name: "Case rules" }).click();
     await expect(editor).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Ten-digit shipment ID", exact: true }),
+      page.getByRole("button", { name: "Ten-digit reference", exact: true }),
     ).toBeFocused();
   },
 );
@@ -206,10 +204,10 @@ if (role === "tenant_admin") test(
     await expect(editor.getByRole("alert")).toBeVisible();
     await publish.click();
     const versions = page.getByRole("dialog", {
-      name: "Compare, activate, or roll back",
+      name: "Compare or restore versions",
     });
     await expect(
-      versions.getByRole("button", { name: "Activate version", exact: true }),
+      versions.getByRole("button", { name: "Publish version", exact: true }),
     ).toBeVisible();
     expect(drafts).toHaveLength(2);
     expect(drafts[1]).toEqual(drafts[0]);
@@ -287,8 +285,8 @@ if (role === "tenant_admin") test(
         page.locator("select option").filter({
           hasText:
             language === "en"
-              ? /Count provenance.*Members: —/u
-              : /Count provenance.*الأعضاء: —/u,
+              ? /Count provenance.*members not known/u
+              : /Count provenance.*عدد الأعضاء غير معروف/u,
         }),
       ).toHaveCount(1);
       await expect(
@@ -310,9 +308,9 @@ if (role === "tenant_admin") test(
 
     await open(page, "groups");
     await page
-      .getByRole("button", { name: "Configure Riyadh · Last mile" })
+      .getByRole("button", { name: "Settings for Riyadh · Field team" })
       .click();
-    const dialog = page.getByRole("dialog", { name: "Riyadh · Last mile" });
+    const dialog = page.getByRole("dialog", { name: "Riyadh · Field team" });
     await dialog
       .getByRole("tab", { name: "Access and history", exact: true })
       .click();
@@ -331,7 +329,7 @@ if (role === "tenant_admin") test(
     const originalRetention = await retention.inputValue();
     await retention.fill("0");
     await expect(history).toContainText(
-      "Retention must be between 1 and 3,650 days.",
+      "Days to keep messages must be between 1 and 3,650.",
     );
     await expect(save).toBeDisabled();
     await retention.fill(originalRetention === "120" ? "121" : "120");
@@ -344,7 +342,7 @@ if (role === "tenant_admin") test(
         .getByText("Riyadh Operations", { exact: true })
         .isVisible())
     ) {
-      const team = history.getByRole("combobox", { name: "Support team" });
+      const team = history.getByRole("combobox", { name: "Team", exact: true });
       await team.fill("Riyadh");
       await history.getByRole("option", { name: /Riyadh Operations/u }).click();
       await history.getByRole("button", { name: "Add access" }).click();
@@ -353,7 +351,7 @@ if (role === "tenant_admin") test(
       grants.getByText("Riyadh Operations", { exact: true }),
     ).toBeVisible();
     await expect(history).toContainText(
-      "Ticket access does not automatically grant group history access.",
+      "People who see the group’s cases do not see its history unless you add them.",
     );
     await expectAxeClean(page);
 
@@ -419,12 +417,12 @@ if (role === "tenant_admin") test(
     await open(page, "groups");
     await page
       .getByRole("button", {
-        name: "Configure Riyadh · Last mile",
+        name: "Settings for Riyadh · Field team",
         exact: true,
       })
       .click();
     const dialog = page.getByRole("dialog", {
-      name: "Riyadh · Last mile",
+      name: "Riyadh · Field team",
       exact: true,
     });
     await dialog
@@ -435,7 +433,7 @@ if (role === "tenant_admin") test(
       exact: true,
     });
     const picker = history.getByRole("combobox", {
-      name: "Support team",
+      name: "Team",
       exact: true,
     });
     await expect(picker).toBeEnabled();

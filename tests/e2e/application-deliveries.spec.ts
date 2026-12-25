@@ -357,7 +357,7 @@ installApplicationHooks();
     expect(keys).toHaveLength(1);
     release();
     await expect(
-      page.getByRole("button", { name: "Retry same request", exact: true }),
+      row.getByRole("button", { name: "Try again", exact: true }),
     ).toBeVisible();
     await row.getByRole("button", { name: "Try again", exact: true }).click();
     await expect.poll(() => keys.length).toBe(2);

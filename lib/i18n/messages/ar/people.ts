@@ -54,7 +54,7 @@ export const arabicPeopleMessages = {
   "people.support.person": "صاحب الطلب",
   "people.support.sees": "يمكنه رؤية",
   "people.support.scope.operational_metadata":
-    "حالة الاتصال، أوقات التسليم وأخطاؤه، إعدادات التوجيه، سجل التدقيق",
+    "وضع الأرقام، أوقات التسليم وأخطاؤه، إعدادات التوجيه، سجل التدقيق",
   "people.support.neverSees": "لا يمكنه رؤية",
   "people.support.neverSeesList":
     "الرسائل والملفات والمشاركين وكلمات المرور والمفاتيح",

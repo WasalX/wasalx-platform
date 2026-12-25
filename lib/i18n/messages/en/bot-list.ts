@@ -38,7 +38,7 @@ export const englishBotListMessages = {
   "botList.chat.finished": "Finished",
   "botList.chat.steps": "{count} steps",
   "botList.chat.stepsOne": "{count} step",
-  "botList.chat.open": "Open chat",
+  "botList.chat.open": "Open conversation",
   "botList.chat.happened": "What happened",
   "botList.chat.state.bot": "Bot",
   "botList.chat.state.person": "Person",

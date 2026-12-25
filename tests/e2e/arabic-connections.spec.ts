@@ -81,7 +81,7 @@ test("Arabic data-service connections keep recovery and read-only states clear",
     ).toBeVisible();
     await expect(
       connections.getByRole("button", {
-        name: "إعادة الاتصال: مراجعة العمليات",
+        name: "إعادة الربط: مراجعة العمليات",
       }),
     ).toBeVisible();
   } else {

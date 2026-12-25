@@ -350,7 +350,7 @@ export function registerSliceThreeUiRegressions(
       new RegExp(`[?&]filter=${operationsConnectionId}(?:&|$)`, "u"),
     );
     await expect(
-      page.getByRole("row", { name: /Riyadh · Last mile/u }),
+      page.getByRole("row", { name: /Riyadh · Field team/u }),
     ).toBeVisible();
     await expect(
       page.getByRole("row", { name: /Jeddah · Escalations/u }),
@@ -365,7 +365,7 @@ export function registerSliceThreeUiRegressions(
     await expect(groupSearch).toHaveValue("Riyadh");
     await expect(groupConnection).toHaveValue(operationsConnectionId);
     await expect(
-      page.getByRole("row", { name: /Riyadh · Last mile/u }),
+      page.getByRole("row", { name: /Riyadh · Field team/u }),
     ).toBeVisible();
 
     await navigateToView(page, "overview");
@@ -567,7 +567,7 @@ export function registerSliceThreeUiRegressions(
 
     await groupSearch.fill("");
     await expect(
-      table.getByRole("row", { name: /Riyadh · Last mile/u }),
+      table.getByRole("row", { name: /Riyadh · Field team/u }),
     ).toBeVisible();
     await expect(selectAllHeader).toHaveCount(1);
     await expect(selectAllCheckbox).toBeVisible();

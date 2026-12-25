@@ -42,7 +42,7 @@ test(
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "settings");
     const workspaceName = page.getByLabel("Name", { exact: true });
-    await workspaceName.fill("Northstar Logistics draft");
+    await workspaceName.fill("Northstar Services draft");
 
     const stayClick = navigationLink(page, "Home").click();
     const stay = await page.waitForEvent("dialog");
@@ -51,7 +51,7 @@ test(
     await stay.dismiss();
     await stayClick;
     await expect(page).toHaveURL(/[?&]view=settings(?:&|$)/u);
-    await expect(workspaceName).toHaveValue("Northstar Logistics draft");
+    await expect(workspaceName).toHaveValue("Northstar Services draft");
 
     const leaveClick = navigationLink(page, "Home").click();
     const leave = await page.waitForEvent("dialog");

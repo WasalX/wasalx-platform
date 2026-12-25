@@ -4,7 +4,7 @@ export const arabicLibraryMessages = {
   "library.new": "جديد",
   "library.kind.bot": "بوت",
   "library.kind.rule": "قاعدة حالات",
-  "library.kind.client": "العملاء",
+  "library.kind.client": "فريق عميل",
   "library.kind.message": "رسالة",
   "library.kind.action": "إجراء",
   "library.create.bot": "بوت",
@@ -30,7 +30,7 @@ export const arabicLibraryMessages = {
   "library.source.actions": "الإجراءات",
   "library.sourceFailed": "تعذر تحميل بعض العناصر: {sources}.",
   "library.when.bot":
-    "عندما يراسل أحد الرقم، يرد البوت ويمكنه التحويل إلى موظف",
+    "عندما يراسل أحد الرقم، يرد البوت ويمكنه تسليم المحادثة إلى شخص",
   "library.when.client": "عندما يراسلك عميل معروف، تصل المحادثة إلى فريقه",
   "library.when.reference_received":
     "عندما تفتح رسالة في مجموعة حالة، أرسل رسالتك",

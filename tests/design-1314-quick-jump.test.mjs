@@ -390,7 +390,7 @@ test("quick-jump filters EN and AR commands safely", () => {
     assert.equal(entry.icon, "group");
   }
 
-  assert.ok(hasMatch(enCommands, "review queue", "triage:review-queue"));
+  assert.ok(hasMatch(enCommands, "messages to check", "triage:review-queue"));
   assert.ok(hasMatch(enCommands, "customer email", "settings:mailboxes"));
   assert.ok(hasMatch(enCommands, "privacy", "settings:privacy"));
   assert.ok(hasMatch(enCommands, "security", "settings:security"));
@@ -433,7 +433,7 @@ test("quick-jump filters EN and AR commands safely", () => {
   );
   assert.ok(hasMatch(arCommands, "الخصوصية", "settings:privacy"));
   assert.ok(hasMatch(arCommands, "الامان", "settings:security"));
-  assert.ok(hasMatch(arCommands, "قائمة مراجعة", "triage:review-queue"));
+  assert.ok(hasMatch(arCommands, "رسائل للمراجعة", "triage:review-queue"));
   assert.ok(hasMatch(arCommands, "الشرق", "workspace:ws-3"));
   const missingAr = filterQuickJumpCommands(arCommands, "وجهة-مفقودة");
   assert.deepEqual(missingAr, []);

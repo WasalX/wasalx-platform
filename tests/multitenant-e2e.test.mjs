@@ -94,7 +94,7 @@ test("Overview attention ignores a retained React streaming segment", async (t) 
       <aside><details class="workspace-select"><summary>Switch workspace</summary></details>
         <div class="notification-center"><button aria-label="1,234 notifications"></button></div></aside>
       <main id="main-content" data-workspace-view-ready="overview"></main>
-      <dialog open aria-label="Connection details"><button>Close</button></dialog>
+      <dialog open aria-label="Number details"><button>Close</button></dialog>
     </div>
   `);
   await retainStreamingSegment(page, '[data-application-ready="true"]');
@@ -104,7 +104,7 @@ test("Overview attention ignores a retained React streaming segment", async (t) 
     "Switch workspace",
   );
   await expect(
-    page.getByRole("dialog", { name: "Connection details", exact: true }),
+    page.getByRole("dialog", { name: "Number details", exact: true }),
   ).toBeVisible();
 });
 
@@ -399,7 +399,7 @@ test(
         ),
       );
       await page
-        .getByRole("navigation", { name: "Primary navigation" })
+        .getByRole("navigation", { name: "Main navigation" })
         .getByRole("link", { name: /Channels/u })
         .click();
       await assertWorkspace(
@@ -543,11 +543,11 @@ test(
         200,
       );
       const foreignDetail = page.getByRole("dialog", {
-        name: "Connection details",
+        name: "Number details",
       });
       await foreignDetail.getByRole("alert").waitFor();
       await foreignDetail
-        .getByRole("button", { name: "Close connection details" })
+        .getByRole("button", { name: "Close number details" })
         .click();
       await foreignDetail.waitFor({ state: "detached" });
 
@@ -1034,7 +1034,7 @@ async function assertSliceOneRoutes({ admin, browser, redis }, origin) {
             await page
               .getByRole("heading", {
                 level: 1,
-                name: locale === "ar" ? "صندوق الوارد" : "Inbox",
+                name: locale === "ar" ? "الوارد" : "Inbox",
                 exact: true,
               })
               .waitFor();
@@ -4224,9 +4224,9 @@ async function assertConnectionLifecycleRace(admin, context, origin) {
         await page.goto(
           `${origin}/app?view=connections&connection=${connectionB}`,
         );
-        const dialog = page.getByRole("dialog", { name: "Connection details" });
+        const dialog = page.getByRole("dialog", { name: "Number details" });
         await dialog
-          .getByRole("heading", { name: "Connection paused", exact: true })
+          .getByRole("heading", { name: "Number paused", exact: true })
           .waitFor();
         const button = dialog.getByRole("button", {
           name: index === 0 ? "Start" : "Reconnect",
@@ -4256,7 +4256,7 @@ async function assertConnectionLifecycleRace(admin, context, origin) {
     assert.equal(accepted.duplicate, false);
     await loser.dialog
       .getByRole("alert")
-      .getByText("The request could not be confirmed", { exact: true })
+      .getByText("This change is not confirmed", { exact: true })
       .waitFor();
     await loser.page.bringToFront();
     await loser.page.clock.fastForward(30_100);

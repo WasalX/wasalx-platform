@@ -23,9 +23,9 @@ test("privacy settings are role-aware, private-demo safe, and content-minimizing
   assert.match(privacySource, /DELETE TENANT DATA/);
   assert.match(privacySource, /tenant\.privacy\.requestDialog\.exportLimitsBody/u);
   assert.equal(englishTenantMessages["tenant.settings.sections.privacy"], "Privacy");
-  assert.match(englishTenantMessages["tenant.privacy.demo.noOperationsBody"], /No live privacy records are loaded/u);
-  assert.match(englishTenantMessages["tenant.privacy.requestDialog.irreversibleBody"], /recent sign-in within five minutes/iu);
-  assert.match(englishTenantMessages["tenant.privacy.requestDialog.exportLimitsBody"], /signed link lasts no more than five minutes/iu);
+  assert.match(englishTenantMessages["tenant.privacy.demo.noOperationsBody"], /no real records/u);
+  assert.match(englishTenantMessages["tenant.privacy.requestDialog.irreversibleBody"], /sign in within the last five minutes/iu);
+  assert.match(englishTenantMessages["tenant.privacy.requestDialog.exportLimitsBody"], /link works for five minutes at most/iu);
   assert.doesNotMatch(privacySource, /message_body|object_key|secret_reference/);
 });
 

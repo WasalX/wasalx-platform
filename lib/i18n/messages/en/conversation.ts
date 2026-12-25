@@ -53,9 +53,9 @@ export const englishConversationMessages = {
   "conversation.takeOverToReply": "Take over to reply to the customer.",
   "conversation.notice.blocked": "This reply cannot be sent now.",
   "conversation.notice.handover":
-    "The bot still has this chat. Take over to reply.",
+    "The bot still has this conversation. Take over to reply.",
   "conversation.notice.handoverConfirm":
-    "This reply takes the chat over from the bot. Press Send again.",
+    "This reply takes the conversation over from the bot. Press Send again.",
   "conversation.notice.routing":
     "This reply goes out from {team} by {channel}. Press Send again.",
 } as const;

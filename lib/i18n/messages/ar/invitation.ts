@@ -15,10 +15,6 @@ export const arabicInvitationMessages = {
   "invitation.accept.retry": "حاول مرة أخرى",
   "invitation.accept.signInInstead": "تسجيل الدخول بدلًا من ذلك",
   "invitation.result.metadataTitle": "حالة الدعوة",
-  "invitation.result.accepted.title": "انضممت إلى مساحة العمل",
-  "invitation.result.accepted.detail":
-    "تم ربط هويتك الموثقة بمساحة عمل WasalX هذه. لا يمكن استخدام الدعوة مرة أخرى.",
-  "invitation.result.accepted.action": "المتابعة إلى مساحة العمل",
   "invitation.result.expired.title": "انتهت صلاحية الدعوة أو سبق استخدامها",
   "invitation.result.expired.detail":
     "إذا كنت قد انضممت من قبل، فسجّل الدخول. وإلا فاطلب من مسؤول مساحة العمل دعوة جديدة.",
@@ -35,10 +31,6 @@ export const arabicInvitationMessages = {
   "invitation.result.conflict.detail":
     "لم تتغيّر عضويتك. اطلب من مسؤول مساحة العمل مراجعة صلاحياتك الحالية.",
   "invitation.result.conflict.action": "تسجيل الدخول",
-  "invitation.result.acceptedPending.title": "انضممت إلى مساحة العمل",
-  "invitation.result.acceptedPending.detail":
-    "أصبح وصولك جاهزًا، لكن تعذر إكمال جلسة المتصفح هذه. سجل الدخول كالمعتاد للمتابعة.",
-  "invitation.result.acceptedPending.action": "تسجيل الدخول",
   "invitation.result.failed.title": "تعذّر إكمال الدعوة",
   "invitation.result.failed.detail":
     "افتح رابط الدعوة الأصلي وحاول من جديد. لا يُكمل تسجيل الدخول العادي هذه الدعوة.",

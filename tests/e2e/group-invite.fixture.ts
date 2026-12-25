@@ -4,7 +4,7 @@ import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 
-const group = { id: "grp_riyadh", name: "Riyadh · Last mile" };
+const group = { id: "grp_riyadh", name: "Riyadh · Field team" };
 const otherGroup = "Jeddah · Escalations";
 const invitePath = `/api/groups/${group.id}/invite-link`;
 const capabilityPath = `${invitePath}/capability`;
@@ -29,12 +29,12 @@ const labels = {
     replaced: "New link ready. The old link no longer works.",
     copied: "Invite link copied.",
     manual: "Copy failed. You can show the link and copy it manually.",
-    replacing: "Waiting for reset confirmation…",
-    unconfirmed: "Replacement could not be confirmed.",
-    retry: "Retry previous reset",
-    retryConfirmation: "Retry the previous reset?",
+    replacing: "Replacing the link…",
+    unconfirmed: "We do not know if the link was replaced.",
+    retry: "Check the last reset",
+    retryConfirmation: "Check the last reset?",
     retryBody:
-      "If the earlier request didn’t reach the service, this will replace the link. If it already succeeded, this will retrieve the current link.",
+      "If the link was replaced, you get the new one. If not, it is replaced now.",
   },
   ar: {
     title: "دعوة إلى المجموعة",
@@ -50,12 +50,12 @@ const labels = {
     replaced: "الرابط الجديد جاهز. لم يعد الرابط السابق صالحًا.",
     copied: "تم نسخ رابط الدعوة.",
     manual: "تعذّر نسخ الرابط. يمكنك إظهاره ونسخه يدويًا.",
-    replacing: "في انتظار تأكيد إعادة تعيين الرابط…",
-    unconfirmed: "تعذّر تأكيد استبدال الرابط.",
-    retry: "تكرار محاولة إعادة التعيين",
-    retryConfirmation: "هل تريد تكرار محاولة إعادة التعيين السابقة؟",
+    replacing: "جارٍ استبدال الرابط…",
+    unconfirmed: "لا نعرف إن استُبدل الرابط.",
+    retry: "التحقق من آخر استبدال",
+    retryConfirmation: "التحقق من آخر استبدال؟",
     retryBody:
-      "إذا لم يصل الطلب السابق إلى الخدمة، فسيُستبدل الرابط. وإذا نجح الطلب بالفعل، فستحصل على الرابط الحالي.",
+      "إذا استُبدل الرابط فستحصل على الجديد. وإذا لم يُستبدل فسيُستبدل الآن.",
   },
 };
 

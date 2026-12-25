@@ -771,7 +771,7 @@ test("portal routing routes are permissioned, idempotent, and no-store",async()=
   assert.match(credentialTest,/bot:write/);assert.match(credentialTest,/idempotency-key/);assert.match(credentialTest,/private, no-store/);assert.match(credentialTest,/status:202/);
   assert.match(qualifications,/bot:read/);assert.match(qualifications,/private, no-store/);
   assert.match(qualify,/bot:write/);assert.match(qualify,/idempotency-key/);assert.match(qualify,/private, no-store/);
-  assert.match(editor,/externalConnectorsEnabled[\s\S]*<option value="NOTION">/);assert.match(editor,/routing\.errors\.externalDisabled/);assert.match(messages,/Data source connections are not enabled for this workspace/);
+  assert.match(editor,/externalConnectorsEnabled[\s\S]*<option value="NOTION">/);assert.match(editor,/routing\.errors\.externalDisabled/);assert.match(messages,/Data services are off for this workspace/);
   assert.match(editor,/type="password"[\s\S]*autoComplete="new-password"/u);assert.match(editor,/routing\.integrations\.writeOnlyHelp/u);
   assert.match(editor,/step_up=privileged[\s\S]*routing\.integrations\.reauthenticate/u);
   assert.doesNotMatch(editor,/routing\.editor\.secretReference/u);

@@ -84,9 +84,7 @@ installApplicationHooks();
       '.privacy-settings .privacy-feedback[role="status"]',
     );
     await expect(exportFeedback).toBeVisible();
-    await expect(exportFeedback).toContainText(
-      "Export request submitted for protected processing.",
-    );
+    await expect(exportFeedback).toContainText("Export requested.");
 
     await open(page, "audit");
     await page.getByRole("button", { name: "Export", exact: true }).click();
@@ -108,7 +106,7 @@ installApplicationHooks();
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "groups");
     await expect(
-      page.getByRole("button", { name: "Configure Riyadh · Last mile" }),
+      page.getByRole("button", { name: "Settings for Riyadh · Field team" }),
     ).toBeVisible();
     await open(page, "rules");
     await expect(page.getByRole("button", { name: /New rule/u })).toBeVisible();
@@ -199,7 +197,7 @@ installApplicationHooks();
     ).toBeVisible();
     await open(page, "groups");
     await expect(
-      page.getByRole("button", { name: "View Riyadh · Last mile" }),
+      page.getByRole("button", { name: "View Riyadh · Field team" }),
     ).toBeVisible();
     await page.goto("/app?view=settings");
     await expect(

@@ -151,13 +151,13 @@ test("rule tester uses correct bilingual zero, one, and many result phrases", as
 
   assert.match(portal, /tenant\.rules\.tester\.references\.\$\{countForm\(result\.matches\.length\)\}/u);
   assert.match(portal, /tenant\.rules\.tester\.supportCases\.\$\{countForm\(result\.matches\.length\)\}/u);
-  assert.equal(english("tenant.rules.tester.references.zero", { count: "0" }), "No references matched");
-  assert.equal(english("tenant.rules.tester.references.one", { count: "1" }), "1 reference matched");
-  assert.equal(english("tenant.rules.tester.references.many", { count: "2" }), "2 references matched");
-  assert.equal(arabic("tenant.rules.tester.references.zero", { count: "٠" }), "لم تتطابق أي مراجع");
-  assert.equal(arabic("tenant.rules.tester.references.one", { count: "١" }), "تطابق مرجع واحد");
-  assert.equal(arabic("tenant.rules.tester.references.many", { count: "٢" }), "تطابق ٢ من المراجع");
-  assert.equal(arabic("tenant.rules.tester.supportCases.one", { count: "١" }), "ستُنشأ أو تُحدّث حالة دعم واحدة");
+  assert.equal(english("tenant.rules.tester.references.zero", { count: "0" }), "No references found");
+  assert.equal(english("tenant.rules.tester.references.one", { count: "1" }), "1 reference found");
+  assert.equal(english("tenant.rules.tester.references.many", { count: "2" }), "2 references found");
+  assert.equal(arabic("tenant.rules.tester.references.zero", { count: "٠" }), "لم يُعثر على مراجع");
+  assert.equal(arabic("tenant.rules.tester.references.one", { count: "١" }), "عُثر على مرجع واحد");
+  assert.equal(arabic("tenant.rules.tester.references.many", { count: "٢" }), "المراجع التي عُثر عليها: ٢");
+  assert.equal(arabic("tenant.rules.tester.supportCases.one", { count: "١" }), "تُفتح أو تُحدّث حالة واحدة");
 });
 
 test("rule creation is named as a rule in both operator languages", () => {

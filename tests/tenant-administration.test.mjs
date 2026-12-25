@@ -466,9 +466,9 @@ test("portal tenant administration has full states, recovery, accessibility, and
   for (const evidence of ["workspace-disclosure", "sso-provider", "session-timeout", "beforeunload"])
     assert.match(app, new RegExp(evidence));
   for (const copy of [
-    "Team & access", "Settings unavailable", "Everyone must use it",
-    "Invite someone", "Saving different text creates a new disclosure version",
-    "Activating a group alone never sends it",
+    "Settings unavailable", "Everyone must use it",
+    "Invite someone", "If you change the text, each group gets the new one once",
+    "Turning a group on does not send it",
   ]) assert.match(tenantMessages, new RegExp(copy));
   // Nobody changes their own role or access, and an administrator never opens an owner.
   assert.match(app, /disabled=\{member\.is_current_user\}\s*id="member-role"/);
@@ -479,7 +479,7 @@ test("portal tenant administration has full states, recovery, accessibility, and
   assert.match(app, /confirmUnknownDelivery/);
   assert.match(app, /delivery_state === "SENDING"/);
   assert.doesNotMatch(app, /EMAIL_PROVIDER_(?:SMTP_OUTCOME|RECEIPT_PERSISTENCE)_UNKNOWN/);
-  assert.match(tenantMessages, /previous email may already be in the destination mailbox/);
+  assert.match(tenantMessages, /first email may have arrived/);
   assert.match(invitationMessages, /This invitation has expired or was already used/);
   assert.match(styles, /\.team-summary/);
   assert.match(styles, /\.settings-feedback\.error/);

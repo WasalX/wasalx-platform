@@ -50,8 +50,7 @@ export const englishPlatformMessages = {
   "platform.metaRouting.validation":
     "Complete the observation and evidence. A reviewed setup requires at least one role, accepted terms, and messages plus control-handover subscriptions.",
   "platform.metaRouting.mode.LIVE": "Provider observation",
-  "platform.metaRouting.mode.SIMULATED":
-    "Simulated observation — not live evidence",
+  "platform.metaRouting.mode.SIMULATED": "Simulated, not real evidence",
   "platform.metaRouting.role.ai_agent": "AI agent",
   "platform.metaRouting.role.ctwa": "Click-to-WhatsApp ads",
   "platform.metaRouting.role.customer_service": "Customer service",
@@ -344,7 +343,6 @@ export const englishPlatformMessages = {
   "platform.states.zammad_storage_gib_hours": "Case service storage GiB hours",
   "platform.loading": "Loading platform operations",
   "platform.loading.state": "Loading operational state…",
-  "platform.error.title": "Platform operations are unavailable",
   "platform.error.heading": "The platform console could not load.",
   "platform.error.description":
     "No change was reported as successful. Try again, or sign in again if the problem continues.",
@@ -357,8 +355,6 @@ export const englishPlatformMessages = {
   "platform.auth.verificationFailed":
     "WasalX could not verify a recent MFA-authenticated platform operator session.",
   "platform.auth.authenticateAgain": "Authenticate again",
-  "platform.auth.unavailable":
-    "The platform console is unavailable on this portal target",
   "platform.metaTransition.open": "Review a number move",
   "platform.metaTransition.title": "Move a number",
   "platform.metaTransition.purpose":
@@ -381,7 +377,7 @@ export const englishPlatformMessages = {
   "platform.metaTransition.held":
     "An earlier approval has no confirmed result yet, so new ones are on hold. Checking again does not repeat it.",
   "platform.metaTransition.storage":
-    "This browser cannot save the request safely, so approvals are off. Keep this tab open and allow browser storage.",
+    "This browser cannot keep this request, so you cannot approve it. Leave this tab open and allow storage before you continue.",
   "platform.metaTransition.resolve": "Check again",
   "platform.metaTransition.mode": "Who pays",
   "platform.metaTransition.currencies": "Currency",

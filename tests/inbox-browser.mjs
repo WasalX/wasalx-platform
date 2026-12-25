@@ -216,8 +216,8 @@ try {
     await expect(owner).toBeEnabled();
     await expect(page.locator("#inbox-message")).toHaveValue("Preserve this reply");
     await ticket43.click();
-    await expect(page.locator('[data-article-id="2"] [data-email-delivery="SENT"]')).toHaveText(locale === "ar" ? "أُرسل إلى خادم البريد. لم يُؤكَّد وصوله إلى المستلم." : "Sent to the mail server. Delivery to the recipient is not confirmed.");
-    await expect(page.locator('[data-email-delivery="UNCONFIRMED"]')).toContainText(locale === "ar" ? "انتهت محاولات التسليم التلقائية" : "Automatic delivery attempts have ended");
+    await expect(page.locator('[data-article-id="2"] [data-email-delivery="SENT"]')).toHaveText(locale === "ar" ? "أُرسلت. لا يمكننا تأكيد وصولها." : "Sent. We cannot confirm that it arrived.");
+    await expect(page.locator('[data-email-delivery="UNCONFIRMED"]')).toContainText(locale === "ar" ? "توقفنا عن محاولة إرسال هذه الرسالة" : "We stopped trying to send this email");
     await expect(page.locator('[data-recipient-delivery="RECENT_FAILURE"]')).toContainText(locale === "ar" ? "غير صالح" : "invalid");
     // Messages of the system carry the product name, and its names never show.
     const generated = page.locator('[data-article-id="4"]');

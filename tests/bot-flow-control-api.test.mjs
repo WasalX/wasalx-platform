@@ -1136,8 +1136,8 @@ test("ambiguous action operator UI offers a no-reissue human handoff",async()=>{
   assert.match(source,/HANDOFF_TO_HUMAN/);
   assert.match(source,/bot\.command\.handoffHelp/);
   assert.match(source,/bot\.notice\.handoff/);
-  assert.match(messages,/without sending the uncertain external action again/);
-  assert.match(messages,/external action was not sent again/);
+  assert.match(messages,/the action is not run again/);
+  assert.match(messages,/The action was not run again/);
   assert.match(fixture,/input\.action\s*===\s*"HANDOFF_TO_HUMAN"\s*\)\s*\{?\s*row\.state\s*=\s*"HUMAN"/);
 });
 

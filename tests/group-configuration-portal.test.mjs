@@ -64,8 +64,8 @@ test("group configuration drawer exposes the complete v1 binding surface and rec
     "tenant.group.configuration.messages.preview",
   ]) assert.match(app, new RegExp(key.replaceAll(".", "\\.")));
   assert.match(englishTenantMessages["tenant.group.configuration.discard.title"], /Discard unsaved changes/u);
-  assert.match(englishTenantMessages["tenant.group.configuration.readiness.readyBody"], /Activating this group does not send a message/u);
-  assert.match(englishTenantMessages["tenant.group.configuration.readiness.readyBody"], /next successful case acknowledgement/u);
+  assert.match(englishTenantMessages["tenant.group.configuration.readiness.readyBody"], /Turning the group on sends nothing/u);
+  assert.match(englishTenantMessages["tenant.settings.general.disclosureHelp"], /with its next case confirmation/u);
   assert.doesNotMatch(englishTenantMessages["tenant.group.routing.unavailableSelection"], /\{value\}/u);
   assert.doesNotMatch(app, /unavailableSelection", \{ value \}/u);
   assert.match(app, /role="combobox"/);
@@ -124,7 +124,7 @@ test("group history is fully configurable through tenant-authorized UI routes", 
   assert.match(app,/tenant\.settings\.sections\.groupHistory/);
   assert.match(styles,/\.group-history-grants/);
   assert.match(englishTenantMessages["tenant.group.history.captureBody"],/Earlier messages are never imported/u);
-  assert.match(englishTenantMessages["tenant.group.history.access.help"],/Ticket access does not automatically grant/u);
+  assert.match(englishTenantMessages["tenant.group.history.access.help"],/do not see its history unless you add them/u);
   for(const routeSource of [historySettingsRoute,historyGroupRoute,historyGrantRoute,historyRevokeRoute])assert.match(routeSource,/private, no-store/);
   assert.match(historySettingsRoute,/settings:read/);assert.match(historySettingsRoute,/settings:write/);
   assert.match(historyGroupRoute,/group:read/);assert.match(historyGroupRoute,/group:write/);

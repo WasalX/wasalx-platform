@@ -60,10 +60,10 @@ export async function observeFailedHandoffRetry(s,{fixture,readNotes,readTicketI
  const path=`/api/bot-flows/conversations/${fixture.conversationId}/command`,commands=[],onRequest=request=>{if(request.method()==='POST'&&new URL(request.url()).pathname===path)commands.push(request.postDataJSON());};
  await page.goto(origin+'/app?view=automation');await page.getByRole('tab',{name:'Conversations',exact:true}).click();await page.locator('.bot-conversations').waitFor();
  const row=page.locator('.bot-conversation-list article').filter({hasText:new RegExp('#'+fixture.ticketNumber+'(?:\\D|$)')});assert.equal(await row.count(),1);
- await row.getByText('Human handoff could not complete. Check the support workspace connection before retrying.',{exact:true}).waitFor();
+ await row.getByText('The conversation could not be handed to a person. Check that the help desk is working, then try again.',{exact:true}).waitFor();
  await s.checkpoint({phase:'handoff-retry-intent',conversationId:fixture.conversationId,jobId:fixture.jobId,expectedFencingToken:fixture.fencingToken});
  page.on('request',onRequest);let outcome;
- try{outcome=await boundedUiMutation({page,path,expectedStatus:201,readBody:true,trigger:()=>row.getByRole('button',{name:'Retry handover',exact:true}).click({timeout:20000}),reconcile:async()=>{const now=await read();return Number(now.conversation.fencing_token)>fixture.fencingToken?now:null;}});}
+ try{outcome=await boundedUiMutation({page,path,expectedStatus:201,readBody:true,trigger:()=>row.getByRole('button',{name:'Try the handover again',exact:true}).click({timeout:20000}),reconcile:async()=>{const now=await read();return Number(now.conversation.fencing_token)>fixture.fencingToken?now:null;}});}
  finally{page.off('request',onRequest);}
  await s.checkpoint({phase:'handoff-retry-accepted',conversationId:fixture.conversationId,reconciled:outcome.reconciled});
  assert.deepEqual(commands,[{action:'RETRY_HANDOFF',expectedFencingToken:fixture.fencingToken}],'Exactly one retry with the current fencing token');
@@ -77,7 +77,7 @@ export async function observeFailedHandoffRetry(s,{fixture,readNotes,readTicketI
   assert(Date.now()<deadline,'Retried handoff unsettled; reconcile the original job, never click again');await new Promise(done=>setTimeout(done,500));}
  const effect=assertHandoffRetrySettled({fixture,before,...settled});
  await page.reload();await page.getByRole('tab',{name:'Conversations',exact:true}).click();await page.locator('.bot-conversations').waitFor();
- assert.equal(await row.getByRole('button',{name:'Retry handover',exact:true}).count(),0,'Retry remains offered after a settled handoff');
+ assert.equal(await row.getByRole('button',{name:'Try the handover again',exact:true}).count(),0,'Retry remains offered after a settled handoff');
  const [proof]=bindOwnerEvidenceRows([{testId:fixture.testId,result:'passed',contextId:'tenant_owner-en-desktop',startedAt,finishedAt:new Date().toISOString(),proof:{conversationId:fixture.conversationId,...effect,sameJob:true,commandsSent:1,newTickets:0,noReplay:true,noteKeySha256:createHash('sha256').update(handoffKey(fixture.jobId)).digest('hex')}}],await verifyOwnerEvidence(s));
  await s.checkpoint({phase:'handoff-retry-proof',...proof});return proof;
 }

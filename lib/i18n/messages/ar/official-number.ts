@@ -1,5 +1,5 @@
 export const arabicOfficialNumberMessages = {
-  "officialNumber.variant.STANDARD": "يصبح WasalX صندوق الوارد الخاص به",
+  "officialNumber.variant.STANDARD": "يستقبل WasalX رسائله",
   "officialNumber.variant.BUSINESS_APP": "احتفظ بالتطبيق وأضف WasalX",
   "officialNumber.phoneNeeds": "ما يحتاجه هاتفك",
   "officialNumber.checks": "نتائج التحقق",

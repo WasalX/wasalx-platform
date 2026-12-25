@@ -115,8 +115,8 @@ test("Inbox recovery action and New conversation note (#1311)", async () => {
 test("Home actions stay distinct from the setup dialog in both languages (#1311, #1343)", () => {
   const en = createTranslator(englishMessages);
   const ar = createTranslator(arabicMessages);
-  assert.equal(en("tenant.actions.openTeamAccess"), "Open Team & access");
-  assert.equal(ar("tenant.actions.openTeamAccess"), "فتح الفريق والصلاحيات");
+  assert.equal(en("tenant.actions.openTeamAccess"), "Open People");
+  assert.equal(ar("tenant.actions.openTeamAccess"), "فتح الأشخاص");
 
   // Setup can open over Home, so an accessible name there must not match one on Home.
   const homeActions = [

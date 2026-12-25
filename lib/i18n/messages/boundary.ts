@@ -28,7 +28,7 @@ const englishBoundaryMessages: BoundaryMessages = {
     "Nothing was recorded as complete. Try again, or sign in if the problem continues.",
   "tenant.boundary.error.heading": "Workspace temporarily unavailable",
   "tenant.boundary.error.description":
-    "WasalX could not load this workspace. No change was reported as successful. Try again, or sign in again if the issue continues.",
+    "The workspace did not load. Try again, or sign in again if this continues.",
   "tenant.session.signIn": "Sign in again",
   "platform.error.heading": "The platform console could not load.",
   "platform.error.description":
@@ -45,7 +45,7 @@ const arabicBoundaryMessages: BoundaryMessages = {
     "لم يُسجّل أي إجراء على أنه مكتمل. حاول مجددًا، أو سجّل الدخول إذا استمرت المشكلة.",
   "tenant.boundary.error.heading": "مساحة العمل غير متاحة مؤقتًا",
   "tenant.boundary.error.description":
-    "تعذّر على WasalX تحميل مساحة العمل هذه. لم يُسجّل أي تغيير على أنه ناجح. حاول مجددًا، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
+    "لم تُحمّل مساحة العمل. حاول مجددًا، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
   "tenant.session.signIn": "تسجيل الدخول مجددًا",
   "platform.error.heading": "تعذّر تحميل وحدة تحكم المنصة.",
   "platform.error.description":

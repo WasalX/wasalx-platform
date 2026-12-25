@@ -458,7 +458,7 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
   assert.match(spec, /view=cases&ticket=10382/u);
   assert.match(spec, /view=cases&ticket=10381/u);
   assert.match(spec, /PopStateEvent\("popstate"/u);
-  assert.match(spec, /Retry same request/u);
+  assert.match(spec, /Try again/u);
   assert.match(spec, /page\.goBack\(\)/u);
   assert.match(spec, /temporarily unavailable/u);
   assert.match(layout, /icons:\s*\{\s*icon:\s*"\/favicon\.svg\?v=wx-1"\s*\}/u);

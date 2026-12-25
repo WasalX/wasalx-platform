@@ -76,11 +76,11 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
       await expect(alert.locator("span")).toHaveText(
         mode === "transport"
           ? "Check your connection and try again."
-          : "Connector status is unavailable.",
+          : "The status of data services is not available.",
       );
       expect(intercepted).toBeGreaterThan(0);
       await expect(
-        page.getByText("Acme Logistics", { exact: true }),
+        page.getByText("Acme Services", { exact: true }),
       ).toBeVisible();
       await page.unroute("**/api/client-routing/sources");
       await alert.getByRole("button").click();
@@ -100,12 +100,12 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "plugins");
-    await page.getByRole("button", { name: "Configure action" }).click();
+    await page.getByRole("button", { name: "Edit action" }).click();
     const actionForm = page.locator(".bot-action-form");
     const operatorName = actionForm.getByLabel("Name", { exact: true });
     await operatorName.fill("Unsaved customer update");
     const manageConnections = actionForm.getByRole("link", {
-      name: /Manage data connections/u,
+      name: /Manage data services/u,
     });
     await expect(manageConnections).toHaveAttribute("target", "_blank");
     await expect(manageConnections).toHaveAttribute(
@@ -119,7 +119,7 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
     await connectionsPage.close();
     await expect(operatorName).toHaveValue("Unsaved customer update");
     await expect(
-      actionForm.getByRole("heading", { name: "Configure action" }),
+      actionForm.getByRole("heading", { name: "Edit action" }),
     ).toBeVisible();
     await expectAxeClean(page);
   },
@@ -186,7 +186,7 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
     });
 
     await open(page, "plugins");
-    await page.getByRole("button", { name: "Configure action" }).click();
+    await page.getByRole("button", { name: "Edit action" }).click();
     const form = page.locator(".bot-action-form");
     const name = form.getByLabel("Name", { exact: true });
     const credential = form.locator("#bot-action-credential");
@@ -197,9 +197,9 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
     await form.getByRole("button", { name: "Save action" }).click();
 
     await expect(form.getByRole("alert")).toContainText(
-      "Reauthenticate to continue.",
+      "Sign in again to continue.",
     );
-    const verify = form.getByRole("link", { name: /Verify identity/u });
+    const verify = form.getByRole("link", { name: /Sign in again/u });
     await expect(verify).toHaveAttribute("target", "_blank");
     await expect(verify).toHaveAttribute("rel", "noopener noreferrer");
     await expect(verify).toHaveAttribute(
@@ -224,7 +224,7 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
 
     await form.getByRole("button", { name: "Save action" }).click();
     await expect(
-      page.getByText("The external action configuration was saved."),
+      page.getByText("The action was saved."),
     ).toBeVisible();
     expect(credentialKeys).toHaveLength(2);
     expect(credentialKeys[1]).toBe(credentialKeys[0]);
@@ -302,7 +302,7 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
     );
 
     await open(page, "plugins");
-    await page.getByRole("button", { name: "Configure action" }).click();
+    await page.getByRole("button", { name: "Edit action" }).click();
     const form = page.locator(".bot-action-form");
     await form.getByRole("button", { name: "Run test" }).click();
     await expect(form.getByRole("button", { name: "Running…" })).toBeDisabled();
@@ -312,7 +312,7 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
       await expect.poll(() => statusChecks).toBeGreaterThan(previousChecks);
     }
     await expect(
-      form.getByText("The action completed successfully.", { exact: true }),
+      form.getByText("The action worked.", { exact: true }),
     ).toBeVisible();
     expect(statusChecks).toBeGreaterThan(30);
     await expectAxeClean(page);
