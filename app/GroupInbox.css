@@ -97,6 +97,16 @@
   font-weight: var(--wx-weight-semibold);
 }
 
+.wx-group-photo {
+  display: block;
+  justify-self: start;
+}
+
+.wx-group-photo img {
+  display: block;
+  max-inline-size: min(100%, 14rem);
+}
+
 .wx-group-case {
   border: 0;
   border-radius: var(--wx-radius-tag);

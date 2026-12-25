@@ -5,6 +5,7 @@ import type {
   ApprovedTemplate,
   StartConversationOptions,
 } from "../lib/start-conversation-contract";
+import { templateLabel } from "./conversation/template-send";
 import { EmptyNote, Tag } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
@@ -150,7 +151,7 @@ export function MetaTemplateList({
               <details className={styles.item}>
                 <summary>
                   <b>
-                    <bdi>{name}</bdi>
+                    <bdi>{templateLabel(name)}</bdi>
                   </b>
                   <span className={styles.languages}>
                     {formatList(

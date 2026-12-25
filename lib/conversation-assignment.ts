@@ -2,7 +2,8 @@ import { parseInboxPending, type InboxDetail } from "./inbox-contract.ts";
 
 /** An assignment that was sent but is not confirmed yet. Only ids are kept, never content. */
 export type PendingAssignment = { ticket_id: string; operation_id: string };
-export type AssignmentTarget = { owner_id: string } | { group_id: string };
+export type AssignmentTarget =
+  { owner_id: string } | { group_id: string } | { state_id: string };
 export type AssignmentOutcome =
   | "APPLIED"
   /** The server proved that nothing changed: someone else changed the conversation first. */
@@ -72,7 +73,7 @@ export async function settleAssignment(
   }
 }
 
-/** Gives a conversation to a person or a team, against the version the person was looking at. */
+/** Gives a conversation to a person or a team, or changes its state, against the version the person was looking at. */
 export async function assignConversation(
   context: Context & {
     detail: Pick<InboxDetail, "id" | "updated_at">;

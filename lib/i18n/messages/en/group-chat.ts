@@ -33,6 +33,13 @@ export const englishGroupChatMessages = {
   "groupChat.reactionDone": "Done",
   "groupChat.openCases": "{count} open cases",
   "groupChat.openCases.one": "{count} open case",
+  "groupChat.caseState.refused": "You cannot change this case.",
+  "groupChat.caseState.failed": "The case could not be loaded. Try again.",
+  "groupChat.caseState.unknown": "We do not know yet if the case changed.",
+  "groupChat.caseState.notChanged": "The case was not changed. Try again.",
+  "groupChat.caseState.storage":
+    "This browser blocks saving, so cases cannot be changed here.",
+  "groupChat.caseState.check": "Check again",
   "groupChat.load.image": "Load photo",
   "groupChat.load.video": "Load video",
   "groupChat.load.audio": "Load voice message",

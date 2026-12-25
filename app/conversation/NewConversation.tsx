@@ -32,6 +32,7 @@ import type { NewConversationProps } from "./contracts";
 import { NewCaseForm, useNewCase } from "./NewCase";
 import { Field, focusFirstError } from "./NewConversationField";
 import { notifyPending, useUnconfirmedStart } from "./new-conversation-pending";
+import { templateLabel } from "./template-send";
 import styles from "./NewConversation.module.css";
 
 type Way = "whatsapp" | "case";
@@ -548,8 +549,8 @@ function WhatsAppForm({
                 {listed.map((item) => (
                   <option key={item.id} value={item.id}>
                     {repeated(item)
-                      ? `${isolate(item.name)} (${item.language})`
-                      : item.name}
+                      ? `${isolate(templateLabel(item.name))} (${item.language})`
+                      : templateLabel(item.name)}
                   </option>
                 ))}
               </select>

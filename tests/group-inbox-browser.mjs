@@ -234,7 +234,6 @@ try {
     };
     const related = () => group().locator('.wx-group-related [data-case="1042"]');
     const showSource = () => related().getByRole("button", { name: t("groupChat.showMessage") }).click();
-    const loadPhoto = () => group().getByRole("button", { name: t("groupChat.load.image"), exact: true }).click();
     const writes = operation => state.writes.filter(write => write.operation === operation);
     const assertNoNewReads = (count, start, phase) => assert.equal(state.count("GROUP_READ"), count,
       `source context must not acknowledge unseen newer messages: ${JSON.stringify({ locale, phase,
@@ -586,7 +585,6 @@ try {
     await choose("Customers A");
 
     // Media object URLs and synthetic microphone tracks are released when the pane hides.
-    await loadPhoto();
     await expect(group().getByRole("img", { name: t("groups.imageAttachment") })).toBeVisible();
     await button("groups.recordVoice").click();
     await expect(button("groups.discardVoice")).toBeVisible();
@@ -613,15 +611,14 @@ try {
     };
     for (const bodyKind of ["json", "blob"]) {
       await page.locator("[data-conversation='case:42']").click();
-      await reopenGroupMedia();
       const heldBefore = await page.evaluate(() => window.__groupUi.heldMediaBodies);
       state.mediaStatus = bodyKind === "json" ? 403 : 200;
       await page.evaluate(kind => { window.__groupUi.holdMediaBody = kind; }, bodyKind);
-      await loadPhoto();
+      // Photos load by themselves when they come near the screen.
+      await reopenGroupMedia();
       await expect.poll(() => page.evaluate(() => window.__groupUi.heldMediaBodies)).toBe(heldBefore + 1);
       await page.locator("[data-conversation='case:42']").click();
       await reopenGroupMedia();
-      await loadPhoto();
       const image = group().getByRole("img", { name: t("groups.imageAttachment") });
       await expect(image).toBeVisible();
       const currentUrl = await image.getAttribute("src"), openedBeforeRelease = await page.evaluate(() => window.__groupUi.opened.length);
