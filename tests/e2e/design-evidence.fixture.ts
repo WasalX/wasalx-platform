@@ -977,7 +977,10 @@ export async function verifyRuleModalLabels(
     "modal.digitLength",
     "modal.representativeMessage",
   ]) {
-    await expect(dialog.getByLabel(t(label))).toBeVisible();
+    // Steps are regions named by their headings, so ask for the field itself.
+    await expect(
+      dialog.getByLabel(t(label)).and(dialog.locator("input, select, textarea")),
+    ).toBeVisible();
   }
   const matcher = dialog.getByRole("combobox", {
     name: t("modal.matcherType"),
@@ -991,7 +994,7 @@ export async function verifyRuleModalLabels(
   await expect(
     dialog.getByRole("textbox", { name: t("modal.safeExpression") }),
   ).toBeVisible();
-  await dialog.getByRole("checkbox", { name: t("command.enable") }).check();
+  await dialog.getByRole("switch", { name: t("command.enable") }).check();
   await expect(
     dialog.getByRole("combobox", { name: t("command.action") }),
   ).toBeVisible();
@@ -1002,15 +1005,22 @@ export async function verifyRuleModalLabels(
     "command.successReply",
     "command.failureReply",
   ]) {
-    await expect(dialog.getByLabel(t(label))).toBeVisible();
+    await expect(
+      dialog.getByLabel(t(label)).and(dialog.locator("input, select, textarea")),
+    ).toBeVisible();
   }
+  // The two fields sit in different steps; a phone shows one step at a time, so each gets its own picture.
+  const action = dialog.getByRole("combobox", { name: t("command.action") });
+  const phone = testInfo.project.name === "mobile-390";
   await testInfo.attach(`rule-modal-${locale}-${testInfo.project.name}`, {
-    body: await captureViewport(
-      page,
-      matcher,
-      [dialog.getByRole("combobox", { name: t("command.action") })],
-      { animations: "disabled" },
-    ),
+    body: await captureViewport(page, matcher, phone ? [] : [action], {
+      animations: "disabled",
+    }),
     contentType: "image/png",
   });
+  if (phone)
+    await testInfo.attach(`rule-modal-action-${locale}-mobile-390`, {
+      body: await captureViewport(page, action, [], { animations: "disabled" }),
+      contentType: "image/png",
+    });
 }

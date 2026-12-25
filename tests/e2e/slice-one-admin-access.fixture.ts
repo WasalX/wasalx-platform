@@ -253,7 +253,9 @@ export function registerSliceOneAdminAndAccessJourneys(
         .getByLabel(t("routing.editor.value"))
         .fill("synthetic-duplicate.example");
     const rejectedRow = "synthetic-duplicate-client";
+    // The other steps stay mounted but hidden, and carry a disclosure with the same words.
     await editor
+      .getByRole("group", { name: t("routing.editor.clients"), exact: true })
       .getByText(t("routing.editor.advancedClient"), { exact: true })
       .last()
       .click();

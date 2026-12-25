@@ -86,10 +86,17 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
       ).toBeVisible();
       if (!canRead) {
         // The address alone must not open a section the role cannot read.
-        const fallback = await openSettingsSection(page, "privacy");
-        await expect(fallback).toHaveAccessibleName(
-          t("tenant.settings.sections.general"),
-        );
+        if (role === "agent") {
+          // An agent has no Settings at all and lands in the Inbox.
+          await waitForTenantView(page, "inbox");
+          await expect(page).toHaveURL(/\/app\?view=inbox$/u);
+          await expect(page.locator("#settings-panel")).toHaveCount(0);
+        } else {
+          const fallback = await openSettingsSection(page, "privacy");
+          await expect(fallback).toHaveAccessibleName(
+            t("tenant.settings.sections.general"),
+          );
+        }
         for (const path of [policyPath, requestsPath, holdsPath]) {
           expect((await page.request.get(path)).status()).toBe(403);
         }
@@ -115,6 +122,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
       await expect(
         panel.getByRole("heading", {
           name: t("tenant.privacy.requests.title"),
+          exact: true,
         }),
       ).toBeVisible();
       await expect(
@@ -243,6 +251,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
               name: t("tenant.privacy.action.close"),
               exact: true,
             })
+            .filter({ hasText: t("tenant.privacy.action.close") })
             .click();
 
           const download = page.waitForResponse(

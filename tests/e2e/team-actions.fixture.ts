@@ -460,6 +460,12 @@ export function registerTeamActionJourneys(
         });
         await page.route("**/api/inbox", async (route) => {
           const { operation, input } = route.request().postDataJSON() ?? {};
+          if (operation === "TARGET_LIST") {
+            return route.fulfill({ json: { items: [], next_cursor: null, can_manage: true } });
+          }
+          if (operation === "TEAM_SHOW") {
+            return route.fulfill({ json: teams.execute(operation, input) });
+          }
           if (operation !== "TEAM_LIST") return route.fallback();
           await supportRead.promise;
           await route.fulfill({ json: teams.execute(operation, input) });
@@ -533,7 +539,7 @@ export function registerTeamActionJourneys(
             .getByRole("navigation", { name: t("shell.place.settings"), exact: true })
             .getByRole("link", { name: t("shell.settings.people"), exact: true });
           await expectTouchTarget(people);
-          const control = page.locator('button[aria-controls="operational-notifications"]');
+          const control = page.locator('button[aria-controls="notifications"]');
           await expectTouchTarget(control);
           await keyboardFocus(control);
           await page.keyboard.press("Enter");
@@ -588,6 +594,9 @@ export function registerTeamActionJourneys(
         const { operation, input } = route.request().postDataJSON() ?? {};
         if (operation === "TEAM_LIST" || operation === "TEAM_SHOW") {
           return route.fulfill({ json: teams.execute(operation, input) });
+        }
+        if (operation === "TARGET_LIST") {
+          return route.fulfill({ json: { items: [], next_cursor: null, can_manage: true } });
         }
         if (operation === "GROUP_CHECK") {
           return route.fulfill({ json: { allowed: true } });
@@ -862,6 +871,8 @@ export function registerTeamActionJourneys(
         openTeam,
       );
       await page.goBack();
+      // Back leaves Teams entirely: the title names the list below it.
+      await expect(page.getByRole("heading", { level: 1, name: t("shell.settings.people"), exact: true })).toBeVisible();
       // People and waiting invitations share one list.
       const membersTable = page.getByRole("table").filter({ has: memberRow(page) });
       await expect(membersTable).toHaveCount(1);
@@ -892,7 +903,7 @@ export function registerTeamActionJourneys(
       // Issue 1039: an unverified member's badge and note share the warning tone.
       const tones = await memberRow(page).locator("td").nth(2).evaluate((cell) => {
         const probe = document.createElement("span");
-        probe.style.color = "var(--warning)";
+        probe.style.color = "var(--wx-hue-amber-text)";
         cell.appendChild(probe);
         const warning = getComputedStyle(probe).color;
         probe.remove();

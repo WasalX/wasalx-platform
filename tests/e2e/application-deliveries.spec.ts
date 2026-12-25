@@ -40,14 +40,23 @@ installApplicationHooks();
       await route.fulfill({ response, json: [ended, current] });
     });
     await open(page, "cases");
-    const past = page.getByText("Past links", { exact: true }).locator("..");
-    await expect(past.locator("strong")).toHaveText("1");
+    // One link has ended, whether or not a newer case replaced it.
+    const past = page
+      .getByRole("row")
+      .filter({ has: page.getByRole("cell", { name: "Ended", exact: true }) });
+    await expect(past).toHaveCount(1);
     await expect(
       page.getByText("Link ended now", { exact: true }),
     ).toBeVisible();
     linked = true;
     await page.reload();
-    await expect(past.locator("strong")).toHaveText("1");
+    await expect(past).toHaveCount(1);
+    await page
+      .getByRole("group", { name: "Filter by state", exact: true })
+      .getByRole("button", { name: "Ended", exact: true })
+      .click();
+    await expect(page.getByRole("status").filter({ hasText: /^1 case$/u })).toBeAttached();
+    await expect(past).toHaveCount(1);
 
     await page.route("**/api/team", async (route) => {
       const response = await route.fetch();
@@ -95,12 +104,14 @@ installApplicationHooks();
       document.dispatchEvent(new Event("visibilitychange")),
     );
     await refreshed;
-    const paused = page.getByRole("row", { name: /Operations line/u });
+    const paused = page
+      .getByRole("listitem")
+      .filter({ hasText: "Operations line" });
     await expect(paused).toContainText("Paused");
-    await expect(paused).not.toContainText("Attention needed");
+    await expect(paused).not.toContainText("Needs reconnecting");
     await expect(
-      page.getByRole("row", { name: /Returns desk/u }),
-    ).toContainText("Action required");
+      page.getByRole("listitem").filter({ hasText: "Returns desk" }),
+    ).toContainText("Needs reconnecting");
   },
 );
 
@@ -118,7 +129,7 @@ installApplicationHooks();
       deliveryDialog.getByRole("heading", { name: "Message details" }),
     ).toBeVisible();
     await expect(
-      deliveryDialog.getByRole("heading", { name: "Details" }),
+      deliveryDialog.getByRole("heading", { name: "Details", exact: true }),
     ).toBeVisible();
     await deliveryDialog
       .getByRole("button", { name: "Close message details" })
