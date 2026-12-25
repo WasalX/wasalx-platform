@@ -22,6 +22,8 @@ import { englishBotsMessages } from "./bots.ts";
 import { englishLibraryMessages } from "./library.ts";
 import { englishPeopleMessages } from "./people.ts";
 import { englishWorkspaceSetupMessages } from "./workspace-setup.ts";
+import { englishTeamsMessages } from "./teams.ts";
+import { englishEmailSetupMessages } from "./email-setup.ts";
 import { englishSecurityMessages } from "./security.ts";
 import { englishEntryMessages } from "./entry.ts";
 import { englishEventRulesMessages } from "./event-rules.ts";
@@ -51,6 +53,8 @@ export const englishMessages = {
   ...englishLibraryMessages,
   ...englishPeopleMessages,
   ...englishWorkspaceSetupMessages,
+  ...englishTeamsMessages,
+  ...englishEmailSetupMessages,
   ...englishSecurityMessages,
   ...englishEntryMessages,
   ...englishEventRulesMessages,

@@ -866,7 +866,8 @@ export function registerSliceSixJourneys(
       const port = region
         .getByRole("group", { name: t("mailboxes.inbound"), exact: true })
         .getByRole("spinbutton", { name: t("mailboxes.port"), exact: true });
-      const save = region.getByRole("button", {
+      // Save stands beside the page title, outside the section.
+      const save = page.getByRole("button", {
         name: t("mailboxes.saveDraft"),
         exact: true,
       });
@@ -919,6 +920,9 @@ export function registerSliceSixJourneys(
         region.getByText(t("mailboxes.cancelled"), { exact: true }),
       ).toBeVisible();
       page.once("dialog", (confirmation) => void confirmation.accept());
+      await region
+        .getByRole("button", { name: t("mailboxes.title"), exact: true })
+        .click();
       await openMailbox.click();
       await expect(name).toHaveValue("Other operator's draft");
       await name.fill("Reconciled mailbox draft");

@@ -561,7 +561,7 @@ test("the phone bar and header grow with their text and never cover the content"
 });
 
 test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565", async () => {
-  const [app, connections, settings, mailbox] = await Promise.all(["app/WasalXApp.tsx", "app/Connections.tsx", "app/TenantSettings.tsx", "app/MailboxSettings.tsx"].map(read));
+  const [app, connections, settings, mailbox, mailboxList] = await Promise.all(["app/WasalXApp.tsx", "app/Connections.tsx", "app/TenantSettings.tsx", "app/MailboxSettings.tsx", "app/email-setup/MailboxList.tsx"].map(read));
   // Overview and the Connections header each render a Connect number button.
   for (const [name, source] of Object.entries({ app, connections })) {
     assert.doesNotMatch(source, /\uff0b/u, `${name}: the fullwidth plus has no glyph in the app fonts`);
@@ -569,14 +569,15 @@ test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565",
   }
   assert.match(app, /<b\s+dir="auto"\s+title=\{\s*user\.displayName\s*\}\s*>\s*\{\s*user\.displayName\s*\}\s*<\/b>/u, "the truncating name element takes its own direction and keeps the full name as its title");
   assert.match(settings, /<div\s+className="input-prefix"\s+dir="ltr"\s*>/u, "the slug URL reads left to right in Arabic too");
-  for (const key of ["setupRequired", "templateReview", "loading", "empty"]) {
-    assert.match(mailbox, new RegExp(String.raw`<p className="workspace-access-state"[^>]*>\{t\("mailboxes\.${key}"\)\}`, "u"), `mailboxes.${key} sits in the padded muted body`);
+  for (const [source, key] of [[mailbox, "setupRequired"], [mailbox, "templateReview"], [mailboxList, "loading"]]) {
+    assert.match(source, new RegExp(String.raw`<Card>\s*(?:\{loading \? \(\s*)?<p className="workspace-access-state"[^>]*>\s*\{t\("mailboxes\.${key}"\)\}`, "u"), `mailboxes.${key} sits in the padded muted body of a card`);
   }
+  assert.match(mailboxList, /<EmptyNote icon="email" title=\{t\("mailboxes\.empty"\)\} \/>/u, "the empty state uses the shared padded note");
 });
 
 test("workspace settings keep the mailbox spacing fixes from issue 571", async () => {
-  const [mailbox, globals] = await Promise.all(["app/MailboxSettings.tsx", "app/globals.css"].map(read));
-  assert.match(mailbox, /\{\s*rows\.length\s*\?\s*\(?\s*<ul\s+className="mailbox-list"/u, "an empty padded list leaves a blank band above the empty state");
+  const [mailbox, globals] = await Promise.all(["app/email-setup/MailboxList.tsx", "app/globals.css"].map(read));
+  assert.match(mailbox, /if \(!rows\.length\)\s*return[\s\S]*?<EmptyNote[\s\S]*?<ul className=\{styles\.list\} role="list">/u, "an empty padded list leaves a blank band above the empty state");
   assert.match(globals, /\.settings-grid\+\.settings-grid\{margin-block-start:var\(--wx-space-4\)\}/u, "the settings and mailbox grids are siblings in a block container, so the grid gap does not separate them");
   for (const columns of ["210px minmax(0,1fr)", "11.25rem minmax(0,1fr)", "minmax(0,1fr)"]) {
     assert.ok(globals.includes(`.settings-grid.settings-grid-privacy,.settings-grid-privacy+.settings-grid{grid-template-columns:${columns}`), `the mailbox card follows the Privacy columns ${columns}`);
@@ -734,8 +735,9 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   }
   const settingsFields = globals.match(/\.settings-form>fieldset>label>:is\(input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\),select,textarea\)\{([^}]*)\}/u)?.[1] ?? "";
   assert.match(settingsFields, /padding:var\(--wx-space-2\) var\(--wx-space-3\)(?:;|$)/u, "settings fields leave room for text inside the control height");
-  const teams = await read("app/SupportTeams.tsx");
-  assert.match(teams, /className=\{\s*`panel-heading \$\{styles\.accessHeading\}`\s*\}\s*>\s*<div>\s*<h3\s+id="team-grants-heading"\s*>/u, "Member access uses the panel heading pattern");
+  const [people, adminPages] = await Promise.all(["app/teams/TeamPeople.tsx", "app/teams/AdminPages.module.css"].map(read));
+  assert.match(people, /<SectionHead[\s\S]*?id="team-grants-heading"/u, "People uses the shared section heading");
+  for (const selector of [/\.form > fieldset,\s*\.plainSet \{([^}]*)\}/u, /\.exact \{([^}]*)\}/u]) assert.match(adminPages.match(selector)?.[1] ?? "", /border: 0;/u, "team and email fieldsets draw no browser border");
   assert.match(globals, /\.panel-heading :is\(h2,h3\)\{/u, "panel headings share one title size");
 });
 
@@ -1007,7 +1009,7 @@ test("active tabs, navigation items and selected controls remain distinguishable
     "app/globals.css",
     "app/platform/PlatformConsole.module.css",
     "app/GroupInbox.css",
-    "app/SupportTeams.module.css",
+    "app/teams/AdminPages.module.css",
     "app/marketing.css",
   ].map(read));
 
@@ -1048,9 +1050,10 @@ test("active tabs, navigation items and selected controls remain distinguishable
   assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\] span\s*\{\s*color:\s*HighlightText;\s*\}/u);
   assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\]:focus-visible\s*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;\s*\}/u);
 
-  const forcedSupportTeams = forcedBlock(supportTeams, "app/SupportTeams.module.css");
-  assert.match(forcedSupportTeams, /\.list button\[aria-current="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border-color:\s*Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedSupportTeams, /\.list button\[aria-current="true"\]:focus-visible\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
+  const forcedSupportTeams = forcedBlock(supportTeams, "app/teams/AdminPages.module.css");
+  assert.match(forcedSupportTeams, /\.switch\[aria-checked="true"\] > span\s*\{\s*forced-color-adjust:\s*none;\s*background:\s*Highlight;\s*\}/u);
+  assert.match(forcedSupportTeams, /\.switch\[aria-checked="true"\] > span::before\s*\{\s*background:\s*HighlightText;\s*\}/u);
+  assert.match(supportTeams, /\.name:focus-visible::after\s*\{[^}]*outline:\s*2px solid var\(--accent\);/u);
 
   const forcedMarketing = forcedBlock(marketing, "app/marketing.css");
   assert.match(forcedMarketing, /\.inbox-row\[aria-pressed="true"\]\s*\{border-color:\s*Highlight\}/u);
