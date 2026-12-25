@@ -34,7 +34,7 @@ export function registerSliceOneJourneys(
   const t = createTranslator(getMessages(locale));
 
   if (role === "supervisor") {
-    // #1488: the Overview recent-delivery and Cases ticket buttons keep a 44 x 44 px target on a touch phone.
+    // #1488: Home's attention buttons and the Cases ticket buttons keep a 44 x 44 px target on a touch phone.
     test("phone ticket buttons keep 44 px touch targets in both themes", async ({
       page,
     }, testInfo) => {
@@ -56,7 +56,15 @@ export function registerSliceOneJourneys(
           await expect(page.locator("[data-application-ready]")).toHaveClass(
             `theme-${theme}`,
           );
-          const tickets = page.locator("button.ticket").filter({ visible: true });
+          // Home lists what needs attention, and each entry carries its own button.
+          const tickets = (
+            view === "overview"
+              ? page
+                  .getByRole("region", { name: t("home.needs"), exact: true })
+                  .getByRole("listitem")
+                  .getByRole("button")
+              : page.locator("button.ticket")
+          ).filter({ visible: true });
           await expect(tickets.first()).toBeVisible();
           for (const ticket of await tickets.all()) {
             await ticket.scrollIntoViewIfNeeded();

@@ -991,13 +991,18 @@ export async function verifyRuleModalLabels(
       dialog.getByLabel(t(label)).and(dialog.locator("input, select, textarea")),
     ).toBeVisible();
   }
+  // The two fields sit in different steps; a phone shows one step at a time, so each gets its own picture.
+  const action = dialog.getByRole("combobox", { name: t("command.action") });
+  const phone = testInfo.project.name === "mobile-390";
   await testInfo.attach(`rule-modal-${locale}-${testInfo.project.name}`, {
-    body: await captureViewport(
-      page,
-      matcher,
-      [dialog.getByRole("combobox", { name: t("command.action") })],
-      { animations: "disabled" },
-    ),
+    body: await captureViewport(page, matcher, phone ? [] : [action], {
+      animations: "disabled",
+    }),
     contentType: "image/png",
   });
+  if (phone)
+    await testInfo.attach(`rule-modal-action-${locale}-mobile-390`, {
+      body: await captureViewport(page, action, [], { animations: "disabled" }),
+      contentType: "image/png",
+    });
 }

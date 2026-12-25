@@ -460,6 +460,12 @@ export function registerTeamActionJourneys(
         });
         await page.route("**/api/inbox", async (route) => {
           const { operation, input } = route.request().postDataJSON() ?? {};
+          if (operation === "TARGET_LIST") {
+            return route.fulfill({ json: { items: [], next_cursor: null, can_manage: true } });
+          }
+          if (operation === "TEAM_SHOW") {
+            return route.fulfill({ json: teams.execute(operation, input) });
+          }
           if (operation !== "TEAM_LIST") return route.fallback();
           await supportRead.promise;
           await route.fulfill({ json: teams.execute(operation, input) });
@@ -533,7 +539,7 @@ export function registerTeamActionJourneys(
             .getByRole("navigation", { name: t("shell.place.settings"), exact: true })
             .getByRole("link", { name: t("shell.settings.people"), exact: true });
           await expectTouchTarget(people);
-          const control = page.locator('button[aria-controls="operational-notifications"]');
+          const control = page.locator('button[aria-controls="notifications"]');
           await expectTouchTarget(control);
           await keyboardFocus(control);
           await page.keyboard.press("Enter");
