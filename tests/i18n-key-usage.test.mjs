@@ -11,6 +11,8 @@ const clientSurfaces = [
   "../app/MarketingInbox.tsx",
   "../app/page.tsx",
   ...tenantPortalFiles.map((path) => `../${path}`),
+  "../app/ReportBody.tsx",
+  "../app/ReportChart.tsx",
   "../app/BotAutomation.tsx",
   "../app/ClientRouting.tsx",
   "../app/CaseLifecycle.tsx",
