@@ -6,6 +6,15 @@ import {ensurePortalOperator,readPortalOperation,openPortalGroup,openPortalTicke
 
 export const portalSuccessorId=id=>`${id}::portal`;
 export const portalGroupRow=(operator,id)=>operator.page.locator(`.wx-group [data-message-id="${id}"]`);
+// The actions of a message sit in its menu, which appears on hover or keyboard focus.
+export async function openPortalMessageMenu(operator,id){
+ const row=portalGroupRow(operator,id);await row.hover();await row.getByRole('button',{name:'Message actions',exact:true}).click();const menu=operator.page.getByRole('menu',{name:'Message actions',exact:true});await menu.waitFor();return menu;
+}
+export async function runPortalMessageAction(operator,id,name){await(await openPortalMessageMenu(operator,id)).getByRole('menuitem',{name,exact:true}).click();}
+export async function assertNoPortalMessageAction(operator,id,name){
+ const trigger=portalGroupRow(operator,id).getByRole('button',{name:'Message actions',exact:true});if(await trigger.count()===0)return;
+ const menu=await openPortalMessageMenu(operator,id);assert.equal(await menu.getByRole('menuitem',{name,exact:true}).count(),0);await operator.page.keyboard.press('Escape');
+}
 export const sha=value=>createHash('sha256').update(value).digest('hex');
 export const groupOperation=request=>{try{return request.method()==='POST'&&new URL(request.url()).pathname==='/api/inbox'?request.postDataJSON()?.operation:null;}catch{return null;}};
 export const groupInput=request=>request.postDataJSON().input;
@@ -36,9 +45,9 @@ export async function observePortalAction({operator,operation,action,checkpoint,
 
 export function portalGroupCatalogBoundary({origin,mode,onSeen,held}){
  assert(['empty','error','delay'].includes(mode));
- return async route=>{const request=route.request();if(new URL(request.url()).origin!==origin||groupOperation(request)!=='GROUP_LIST')return route.fallback();
+ return async route=>{const request=route.request();if(new URL(request.url()).origin!==origin||groupOperation(request)!=='CONVERSATION_LIST')return route.fallback();
   onSeen();if(mode==='delay'){await held;return route.continue();}
-  return route.fulfill({status:mode==='error'?503:200,contentType:'application/json',body:JSON.stringify(mode==='error'?{error:'PRIVATE_TEST_SENTINEL'}:{items:[],next_cursor:null})});
+  return route.fulfill({status:mode==='error'?503:200,contentType:'application/json',body:JSON.stringify(mode==='error'?{error:'PRIVATE_TEST_SENTINEL'}:{items:[],next_cursor:null,counts:{all:0,waiting:0,mine:0}})});
  };
 }
 

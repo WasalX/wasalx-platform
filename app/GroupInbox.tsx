@@ -697,6 +697,9 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   const sending = pendingOperation !== null;
   const fieldDisabled = !group?.send_available || !recoveryReady || denied || activeRecovery.length > 0;
   const groupLoading = (loading && Boolean(selectedGroup) && group?.id !== selectedGroup) || Boolean(active && selectedGroup && group?.id !== selectedGroup && settledGroupId !== selectedGroup && !denied);
+  // A saved draft comes back in a new field, whose caret stands at the start; tools add at the end instead.
+  const composerOpen = Boolean(group && canWrite && !groupLoading);
+  useEffect(() => { const field = composer.current; if (composerOpen && field && document.activeElement !== field) field.setSelectionRange(field.value.length, field.value.length); }, [composerOpen, shownGroup]);
   const reload = () => void run(async () => {
     const groupId = selectedGroup, boundary = scope, generation = authorization.current;
     const groupGeneration = groupId ? groupEpoch.current.get(groupId) ?? 0 : 0;

@@ -82,10 +82,10 @@ export async function openPortalTicket(operator,{ticketNumber,articleId,marker,r
 }
 export async function openPortalGroup(operator,{groupId,messageId}){
  assert.match(groupId,uuid);if(messageId!==undefined)assert.match(messageId,uuid);const {page,session:s}=operator;await operator.verify();
- await page.goto(`${s.portalOrigin}/app?view=inbox&workspace=groups&group=${encodeURIComponent(groupId)}${messageId?'&message='+encodeURIComponent(messageId):''}`);await page.locator('.wx-group-header h2').waitFor({state:'visible'});
- const group=await readPortalOperation(operator,'GROUP_SHOW',{group_id:groupId});assert.equal(group.id,groupId);assert.equal(await page.locator('.wx-group-header h2').innerText(),group.name);
+ await page.goto(`${s.portalOrigin}/app?view=inbox&workspace=groups&group=${encodeURIComponent(groupId)}${messageId?'&message='+encodeURIComponent(messageId):''}`);await page.locator('.wx-group h2').waitFor({state:'visible'});
+ const group=await readPortalOperation(operator,'GROUP_SHOW',{group_id:groupId});assert.equal(group.id,groupId);assert.equal(await page.locator('.wx-group h2').innerText(),group.name);
  if(messageId){const target=page.locator(`[data-message-id="${messageId}"]`);for(let index=0;await target.count()===0&&index<50;index++){
-   const older=page.locator('.wx-group-history > button');if(await older.count()!==1)break;
+   const older=page.locator('.wx-group-history .wx-group-older');if(await older.count()!==1)break;
    const before=await page.locator('[data-message-id]').count(),response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/inbox'&&r.request().method()==='POST'&&r.request().postDataJSON()?.operation==='GROUP_MESSAGES');
    await older.click();assert((await response).ok());await page.waitForFunction(count=>document.querySelectorAll('[data-message-id]').length>count,before);
   }await target.waitFor({state:'visible'});await target.scrollIntoViewIfNeeded();}

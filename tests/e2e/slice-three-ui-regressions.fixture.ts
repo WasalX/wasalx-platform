@@ -8,7 +8,10 @@ import {
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
-import { gotoWithClientChunksHeld, waitForTenantView } from "./tenant-view-ready";
+import {
+  gotoWithClientChunksHeld,
+  waitForTenantView,
+} from "./tenant-view-ready";
 import { expectRailPinHitArea } from "./ui-regression.fixture";
 
 const returnsConnectionId = "12000000-0000-4000-8000-000000000002";
@@ -181,7 +184,9 @@ export function registerSliceThreeUiRegressions(
       await expect(accessNote).toBeVisible();
       await expect(accessNote).toHaveText(
         t(
-          role === "tenant_owner" ? "inboxList.deniedOwner" : "inboxList.denied",
+          role === "tenant_owner"
+            ? "inboxList.deniedOwner"
+            : "inboxList.denied",
         ),
       );
 
@@ -288,7 +293,10 @@ export function registerSliceThreeUiRegressions(
         );
       expect(railWidth).toBe(72);
       await expectRailPinHitArea(
-        page.getByRole("button", { name: t("tenant.sidebar.pin"), exact: true }),
+        page.getByRole("button", {
+          name: t("tenant.sidebar.pin"),
+          exact: true,
+        }),
       );
 
       for (const sectionId of expectedSections) {
@@ -475,13 +483,25 @@ export function registerSliceThreeUiRegressions(
     await expect(page).not.toHaveURL(/[?&](?:q|filter)=/u);
 
     // CaseLifecycle loads on demand; its CSS module must style the server HTML (#1464).
-    await gotoWithClientChunksHeld(page, "/app?view=cases&ticket=10382", async () => {
-      const summary = page.locator("#main-content").getByRole("region", { name: t("cases.summary.label"), exact: true });
-      await expect(summary).toBeVisible();
-      const style = await summary.evaluate((node) => { const css = getComputedStyle(node); return { border: `${css.borderTopStyle} ${css.borderTopWidth}`, radius: css.borderTopLeftRadius }; });
-      expect(style.border).toBe("solid 1px");
-      expect(style.radius).not.toBe("0px");
-    });
+    await gotoWithClientChunksHeld(
+      page,
+      "/app?view=cases&ticket=10382",
+      async () => {
+        const summary = page
+          .locator("#main-content")
+          .getByRole("region", { name: t("cases.summary.label"), exact: true });
+        await expect(summary).toBeVisible();
+        const style = await summary.evaluate((node) => {
+          const css = getComputedStyle(node);
+          return {
+            border: `${css.borderTopStyle} ${css.borderTopWidth}`,
+            radius: css.borderTopLeftRadius,
+          };
+        });
+        expect(style.border).toBe("solid 1px");
+        expect(style.radius).not.toBe("0px");
+      },
+    );
     await waitForTenantView(page, "cases");
     const caseSearch = page.getByLabel(t("cases.search.label"), {
       exact: true,
@@ -525,27 +545,32 @@ export function registerSliceThreeUiRegressions(
     await expect(caseSearch).toHaveValue("1234567890");
   }
 
-  // #1318: Group Inbox empty/error parity and inline error layout.
+  // #1318: the Inbox opens on "choose a conversation", and a group that fails to open says why in one inline alert.
   async function verifyGroupInboxEmptyAndErrors(page: Page) {
     const isOwner = role === "tenant_owner";
+    const groupId = "41000000-0000-4000-8000-000000000031";
     let mode: "empty" | "403" | "503" = "empty";
     const groupInboxRoute = async (route: Route) => {
       if (route.request().method() !== "POST") return route.fallback();
       const body = route.request().postDataJSON() as {
         operation?: string;
       } | null;
-      if (
-        body?.operation !== "GROUP_LIST" &&
-        body?.operation !== "GROUP_CHECK"
-      ) {
-        return route.fallback();
-      }
-      if (mode === "empty") {
-        if (body.operation === "GROUP_CHECK") {
-          return route.fulfill({ json: { allowed: true } });
-        }
-        return route.fulfill({ json: { items: [], next_cursor: null } });
-      }
+      if (body?.operation === "CONVERSATION_LIST")
+        return route.fulfill({
+          json: {
+            items: [],
+            next_cursor: null,
+            counts: { all: 0, waiting: 0, mine: 0 },
+          },
+        });
+      if (!body?.operation?.startsWith("GROUP_")) return route.fallback();
+      if (mode === "empty")
+        return route.fulfill({
+          json:
+            body.operation === "GROUP_CHECK"
+              ? { allowed: true }
+              : { items: [], next_cursor: null },
+        });
       const status = mode === "403" ? 403 : 503;
       expectFailure(page, "/api/inbox", status);
       return route.fulfill({
@@ -563,60 +588,48 @@ export function registerSliceThreeUiRegressions(
     try {
       await page.goto("/app?view=inbox&workspace=groups");
       await waitForTenantView(page, "inbox");
-
-      const layout = page.locator(".wx-group-layout");
-      const listPane = layout.locator("aside.wx-group-list");
-      const expectedEmpty = t(isOwner ? "groups.emptyOwner" : "groups.empty");
-      const otherEmpty = t(isOwner ? "groups.empty" : "groups.emptyOwner");
-
+      const main = page.locator("#main-content");
+      const list = main.getByRole("complementary", {
+        name: t("inboxList.list"),
+        exact: true,
+      });
       await expect(
-        listPane.getByText(expectedEmpty, { exact: true }),
+        list.getByText(t("inboxList.empty"), { exact: true }),
       ).toBeVisible();
-      await expect(listPane.getByText(otherEmpty, { exact: true })).toHaveCount(
-        0,
-      );
-      await expect(
-        listPane.locator('.wx-group-inline-feedback[role="alert"]'),
-      ).toHaveCount(0);
+      await expect(main.getByRole("alert")).toHaveCount(0);
+      await expect(page.locator("#wx-group-message")).toHaveCount(0);
+
+      const group = page.locator("section.wx-group");
+      const alert = group.getByRole("alert");
+      const fits = async () =>
+        expect(
+          await group.evaluate(
+            (element) => element.scrollWidth - element.clientWidth,
+          ),
+        ).toBeLessThanOrEqual(1);
 
       mode = "403";
-      await listPane.locator("#wx-group-scope").selectOption("TEAM");
-      const inlineAlert = listPane.locator(
-        '.wx-group-inline-feedback[role="alert"]',
-      );
-      await expect(inlineAlert).toBeVisible();
-      await expect(inlineAlert).toContainText(
+      await page.goto(`/app?view=inbox&workspace=groups&group=${groupId}`);
+      await waitForTenantView(page, "inbox");
+      await expect(alert).toHaveCount(1);
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText(
         t(isOwner ? "groups.deniedOwner" : "groups.denied"),
       );
-      await expect(
-        page.locator('.wx-group > .wx-group-feedback[role="alert"]'),
-      ).toHaveCount(0);
-      await expect(
-        listPane.getByText(expectedEmpty, { exact: true }),
-      ).toHaveCount(0);
-      expect(
-        await layout.evaluate(
-          (element) => element.scrollWidth - element.clientWidth,
-        ),
-      ).toBeLessThanOrEqual(1);
+      await expect(alert).not.toContainText(
+        t(isOwner ? "groups.denied" : "groups.deniedOwner"),
+      );
+      await expect(page.locator("#wx-group-message")).toHaveCount(0);
+      await fits();
 
       mode = "503";
-      await inlineAlert
+      await alert
         .getByRole("button", { name: t("groups.reload"), exact: true })
         .click();
-      await expect(inlineAlert).toBeVisible();
-      await expect(inlineAlert).toContainText(t("groups.serviceUnavailable"));
-      await expect(
-        page.locator('.wx-group > .wx-group-feedback[role="alert"]'),
-      ).toHaveCount(0);
-      await expect(
-        listPane.getByText(expectedEmpty, { exact: true }),
-      ).toHaveCount(0);
-      expect(
-        await layout.evaluate(
-          (element) => element.scrollWidth - element.clientWidth,
-        ),
-      ).toBeLessThanOrEqual(1);
+      await expect(alert).toContainText(t("groups.serviceUnavailable"));
+      await expect(alert).toHaveCount(1);
+      await expect(page.locator("#wx-group-message")).toHaveCount(0);
+      await fits();
     } finally {
       await page.unroute("**/api/inbox", groupInboxRoute);
     }

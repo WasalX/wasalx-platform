@@ -242,12 +242,16 @@
   justify-content: center;
   gap: var(--wx-space-1);
   border: 1px solid var(--wx-color-border);
-  border-radius: 999px;
+  border-radius: var(--wx-radius-dialog);
   background: var(--wx-color-surface);
-  box-shadow: 0 var(--wx-space-1) var(--wx-space-3) var(--wx-color-shadow);
+  box-shadow: var(--wx-shadow-dialog);
   color: var(--wx-hue-violet-text);
   padding-inline: var(--wx-space-3);
   cursor: pointer;
+}
+
+.wx-group-latest:not(:has(b)) {
+  border-radius: 50%;
 }
 
 .wx-group-latest svg {
@@ -353,7 +357,6 @@
   display: flex;
   align-items: center;
   gap: var(--wx-space-2);
-  border-inline-start: 3px solid var(--wx-color-accent-solid);
   border-radius: var(--wx-radius-tag);
   background: var(--wx-hue-violet-soft);
   padding-inline-start: var(--wx-space-3);
@@ -539,7 +542,7 @@
 
 .wx-group-search > svg {
   position: absolute;
-  inset-block-start: calc(50% - 0.5rem);
+  inset-block-start: calc(50% - var(--wx-space-2));
   inset-inline-start: var(--wx-space-3);
   inline-size: 1rem;
   block-size: 1rem;
@@ -595,7 +598,7 @@
   .wx-group[data-phone-immersive] {
     position: fixed;
     z-index: 30;
-    inset-block-start: var(--wx-visual-offset, 0px);
+    inset-block-start: var(--wx-visual-offset, 0);
     inset-inline: 0;
     block-size: var(--wx-visual-block-size, 100dvh);
     max-block-size: none;

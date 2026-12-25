@@ -194,7 +194,7 @@ function DetailsBody({
           <ul className={styles.people}>
             {shown.map((person, index) => (
               <li
-                key={person.id}
+                key={`${person.id}:${person.name}`}
                 tabIndex={index === PEOPLE_SHOWN ? -1 : undefined}
                 ref={index === PEOPLE_SHOWN ? firstExtra : undefined}
               >

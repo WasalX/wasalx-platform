@@ -205,6 +205,7 @@ export const unitFiles = [
   "tests/operator-ui-behavior.test.ts",
   "tests/conversation-pieces.test.ts",
   "tests/open-conversation.test.ts",
+  "tests/group-chat-logic.test.ts",
   "tests/agent-ticket-destination.test.ts",
   "tests/plugin-operator-ui.test.mjs",
   "tests/bounded-catalog-and-delivery-ui.test.mjs",
