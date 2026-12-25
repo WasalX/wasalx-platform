@@ -30,16 +30,19 @@ export async function observePortalMailFailure(operator,{ticketId,articleId,reci
 
 export async function createPortalMailFailureTicket(operator,{groupId,recipient,namespace,checkpoint}){
  assert.equal(recipient,'failure-'+namespace.toLowerCase()+'@alpha.invalid');await operator.verify();
- await operator.page.goto(operator.session.portalOrigin+'/app?view=inbox');await operator.page.getByRole('button',{name:'New ticket',exact:true}).click();
- const dialog=operator.page.getByRole('dialog',{name:'New ticket',exact:true});await dialog.waitFor({state:'visible'});
- await dialog.locator('#wx-ticket-create-team').selectOption(String(groupId));await dialog.locator('#wx-ticket-customer-mode').selectOption('new');
+ await operator.page.goto(operator.session.portalOrigin+'/app?view=inbox');await operator.page.getByRole('button',{name:'New conversation',exact:true}).click();
+ const dialog=operator.page.getByRole('dialog',{name:'New conversation',exact:true});await dialog.waitFor({state:'visible'});
+ // A workspace without WhatsApp message templates opens on the case form, with no choice above it.
+ const caseWay=dialog.getByRole('group',{name:'How to reach the customer',exact:true}).getByRole('button',{name:'Email or phone case',exact:true}),team=dialog.locator('#wx-ticket-create-team');
+ await caseWay.or(team).first().waitFor();if(await caseWay.count())await caseWay.click();
+ await team.selectOption(String(groupId));await dialog.locator('#wx-ticket-customer-mode').selectOption('new');
  await dialog.locator('#wx-ticket-new-email').fill(recipient);await dialog.locator('#wx-ticket-new-name').fill('Synthetic failure recipient');
  await dialog.locator('#wx-ticket-title').fill('WasalX isolated failure '+namespace);await dialog.locator('#wx-ticket-create-body').fill('WasalX failure fixture '+namespace);
  await dialog.locator('#wx-ticket-mode').selectOption('note');await operator.verify();
  const safe=[],capture=request=>{try{const body=request.postDataJSON();if(new URL(request.url()).origin===operator.session.portalOrigin&&body.operation==='CREATE_TICKET')safe.push({operationId:body.input.operation_id,groupId:body.input.group_id,internal:body.input.internal,recipient:body.input.customer?.email});}catch{return;}};
  operator.page.on('request',capture);const observed=operator.page.waitForResponse(response=>{try{return new URL(response.url()).origin===operator.session.portalOrigin&&response.request().postDataJSON().operation==='CREATE_TICKET';}catch{return false;}},{timeout:15000}).then(response=>({response}),()=>({unknown:true}));
  await checkpoint({phase:'intent',step:'portal-failure-fixture-ticket',namespace,recipient,groupId:String(groupId),at:new Date().toISOString()});let received;
- try{await dialog.getByRole('button',{name:'Create ticket with note',exact:true}).click();received=await observed;}catch{received=await observed;}finally{operator.page.off('request',capture);}
+ try{await dialog.getByRole('button',{name:'Create case',exact:true}).click();received=await observed;}catch{received=await observed;}finally{operator.page.off('request',capture);}
  await checkpoint({phase:'submitted',step:'portal-failure-fixture-ticket',namespace,operations:safe,at:new Date().toISOString()});await operator.verify();
  assert.equal(safe.length,1);assert.equal(safe[0].groupId,String(groupId));assert.equal(safe[0].internal,true);assert.equal(safe[0].recipient,recipient);
  assert(received?.response?.ok(),'Fixture ticket outcome unconfirmed; never recreate');const result=await received.response.json();assert.equal(result.state,'APPLIED');assert.equal(result.operation_id,safe[0].operationId);assert(result.ticket_id&&result.ticket_number&&result.article_id);return result;

@@ -50,7 +50,7 @@ export async function runRolePermissionWave({ownerPage,memberPage,origin,runId,t
         stage="role-observer";proof.observation=await observeRole({role,self:last,owner:self,page:memberPage});
         const memberRequest=createSyntheticRequest({page:memberPage,origin,runId:runId+'-'+role,checkpoint});
         stage="team-read";const team=await memberRequest('/api/team');assert(Array.isArray(team.members));
-        stage="team-navigation";assert.equal(await memberPage.locator('a[href="/app?view=team"]').count(),1);
+        stage="team-navigation";await memberPage.goto(origin+'/app?view=team',{waitUntil:'domcontentloaded'});await memberPage.getByRole('navigation',{name:'Settings',exact:true}).locator('a[href="/app?view=team"]').waitFor();
         // Every non-owner role must be unable to alter owner access.
         stage="owner-write-denial";await assert.rejects(()=>memberRequest('/api/team/members/'+self.id,'PATCH',{
           role:'tenant_admin',state:'ACTIVE',expectedVersion:Number(self.version)},'deny-owner-change'),/HTTP 403;/);

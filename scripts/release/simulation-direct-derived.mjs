@@ -1,3 +1,4 @@
+import {allowCaseReadPost} from './simulation-portal-case-contract.mjs';
 import {verifyOwnerEvidence,bindOwnerEvidenceRows} from './simulation-owner-evidence.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
@@ -54,7 +55,7 @@ export function restrictedExecutionResults(observations){
 
 export async function observeRetainedExecution({page,origin,conversationId,executionId,verifyActor}){
  const startedAt=new Date().toISOString(),mutations=[];await page.setViewportSize({width:1440,height:1000});const actor=await verifyActor();assert(actor.userMatched&&actor.workspaceMatched);
- const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push({method:r.method(),path:u.pathname});return route.abort();}return route.fallback();};
+ const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,origin)){mutations.push({method:r.method(),path:u.pathname});return route.abort();}return route.fallback();};
  await page.route('**/api/**',guard);
  try{
   await page.goto(origin+'/app?view=automation');await page.getByRole('tab',{name:'Conversations',exact:true}).click();await page.locator('.bot-conversations').waitFor();
@@ -69,7 +70,7 @@ export async function observeRetainedExecution({page,origin,conversationId,execu
 
 export async function observeDirectDerivedUi(session,{initialId,returningId,newId,executionId}){
  const page=session.ownerPage,origin=session.portalOrigin,ui=[],mutations=[];
- const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push(u.pathname);return route.abort();}return route.fallback();};
+ const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,origin)){mutations.push(u.pathname);return route.abort();}return route.fallback();};
  await page.route('**/api/**',guard);
  try{
   await page.setViewportSize({width:1440,height:1000});await page.goto(origin+'/app?view=automation');await page.getByRole('tab',{name:'Conversations',exact:true}).click();await page.locator('.bot-conversations').waitFor();

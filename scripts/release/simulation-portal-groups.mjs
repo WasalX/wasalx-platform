@@ -94,12 +94,12 @@ export async function openPortalSupportTeam(owner,{nativeGroupId,detail,navigate
  const s=owner.session,page=owner.page;if(!detail)detail=await readPortalOperation(owner,'TEAM_SHOW',{team_id:String(nativeGroupId)});assert.equal(detail.id,String(nativeGroupId));
  if(navigate)await page.goto(`${s.portalOrigin}/app?view=team&tab=teams`);
  const teams=page.locator('section[aria-labelledby="support-teams-heading"]');
- await teams.locator('nav li').first().waitFor();
- const choice=teams.getByRole('navigation',{name:'Support teams'}).getByRole('button').filter({hasText:detail.name});
+ await teams.locator('[data-team]').first().waitFor();
+ const choice=teams.locator(`[data-team="${detail.id}"]`);
  for(let pageIndex=0;await choice.count()===0;pageIndex++){
-  assert(pageIndex<100,'Team catalog exceeded its diagnostic bound');const before=await teams.locator('nav li').count();
-  const response=await actionResponse(page,r=>groupOperation(r.request())==='TEAM_LIST',()=>teams.getByRole('button',{name:'Load more teams',exact:true}).click());assert(response.ok());await response.finished();
-  await page.waitForFunction(count=>document.querySelectorAll('section[aria-labelledby="support-teams-heading"] nav li').length>count,before);
+  assert(pageIndex<100,'Team catalog exceeded its diagnostic bound');const before=await teams.locator('[data-team]').count();
+  const response=await actionResponse(page,r=>groupOperation(r.request())==='TEAM_LIST',()=>teams.getByRole('button',{name:'Show more teams',exact:true}).click());assert(response.ok());await response.finished();
+  await page.waitForFunction(count=>document.querySelectorAll('section[aria-labelledby="support-teams-heading"] [data-team]').length>count,before);
  }
  assert.equal(await choice.count(),1);const opened=await actionResponse(page,r=>groupOperation(r.request())==='TEAM_SHOW'&&groupInput(r.request()).team_id===String(nativeGroupId),()=>choice.click());assert(opened.ok());const initialMembers=await opened.json();assert.equal(initialMembers.id,String(nativeGroupId));
  return{teams,detail:initialMembers};
@@ -112,16 +112,19 @@ export async function ensurePortalTeamGrant(s,{operator,nativeGroupId,access=['f
  assert(member?.editable,'Exact accepted projected operator is required for team access');
  if(member.effective_access.includes('full'))return{surface:'portal',unchanged:true,teamId:String(nativeGroupId),memberId:operator.userId};
  assert(detail.can_grant);const{teams,detail:initialMembers}=await openPortalSupportTeam(owner,{nativeGroupId,detail});
- const form=teams.locator('form').filter({has:page.getByText(member.email,{exact:true})});
- if(initialMembers.members.some(row=>row.id===operator.userId))await form.waitFor();
- for(let pageIndex=0;await form.count()===0;pageIndex++){
-  assert(pageIndex<100,'Team member view exceeded its diagnostic bound');
-  const response=await actionResponse(page,r=>groupOperation(r.request())==='TEAM_SHOW',()=>teams.getByRole('button',{name:'Load more members',exact:true}).click());assert(response.ok());
-  const next=await response.json();if(next.members.some(row=>row.id===operator.userId)){await form.waitFor();break;}
+ let loaded=initialMembers;
+ for(let pageIndex=0;!loaded.members.some(row=>row.id===operator.userId);pageIndex++){
+  assert(pageIndex<100&&loaded.members_next_cursor,'Team member view exceeded its diagnostic bound');
+  const response=await actionResponse(page,r=>groupOperation(r.request())==='TEAM_SHOW'&&groupInput(r.request()).members_after===loaded.members_next_cursor,()=>teams.getByRole('button',{name:'Show more people',exact:true}).click());assert(response.ok());loaded=await response.json();
  }
- assert.equal(await form.count(),1);
- await form.getByRole('checkbox',{name:'Full access',exact:true}).check();
- const result=await observePortalAction({operator:owner,operation:'TEAM_GRANT_SAVE',action:()=>form.getByRole('button',{name:'Save access',exact:true}).click(),checkpoint:s.checkpoint});
+ const people=teams.locator('section[aria-labelledby="team-grants-heading"]'),person=people.getByRole('switch',{name:`${member.name}: Full access`,exact:true});
+ if(!member.effective_access.length){
+  await people.getByRole('button',{name:'Add',exact:true}).click();const adding=page.getByRole('dialog',{name:'Add people',exact:true});
+  const line=adding.getByRole('listitem').filter({has:page.getByText(member.email,{exact:true})});await line.waitFor();assert.equal(await line.count(),1);
+  await line.getByRole('button',{name:`Add ${member.name}`,exact:true}).click();await adding.getByRole('button',{name:'Done',exact:true}).click();
+ }
+ await person.waitFor();assert.equal(await person.count(),1,'The person must be named once in this team');await person.click();assert.equal(await person.getAttribute('aria-checked'),'true');
+ const result=await observePortalAction({operator:owner,operation:'TEAM_GRANT_SAVE',action:()=>page.getByRole('button',{name:'Save',exact:true}).click(),checkpoint:s.checkpoint});
  assert.equal(result.intent.team_id,String(nativeGroupId));assert.equal(result.intent.member_id,operator.userId);assert.deepEqual(result.intent.access,['full']);
  const receipt=await readPortalOperation(owner,'TEAM_RECEIPT',{operation_id:result.intent.operation_id,kind:'TEAM_GRANT_SAVE',team_id:String(nativeGroupId),member_id:operator.userId,cancel_if_missing:false});
  for(const value of[result.value,receipt]){assert.equal(value.state,'APPLIED');assert.equal(value.team_id,String(nativeGroupId));assert.equal(value.member_id,operator.userId);}

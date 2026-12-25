@@ -1,3 +1,4 @@
+import {allowCaseReadPost} from './simulation-portal-case-contract.mjs';
 import assert from 'node:assert/strict';
 import {produceMetaChoices} from './simulation-meta-choice-producer.mjs';
 export const metaChoiceIds=[
@@ -16,7 +17,7 @@ export async function metaChoiceStage(session,args){
  const f=await produceMetaChoices(session,args),id=f.conversation.id;
  const events=await session.scoped("SELECT id,event_inbox_id,event_kind,from_node_id,to_node_id FROM bot_conversation_events WHERE tenant_id=$1 AND conversation_id=$2 AND safe_metadata ? 'result' ORDER BY id",[session.tenantId,id]);assertChoiceExecutions(events,f);
  const page=session.ownerPage,origin=session.portalOrigin,mutations=[];
- const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push(u.pathname);return route.abort();}return route.fallback();};
+ const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,origin)){mutations.push(u.pathname);return route.abort();}return route.fallback();};
  await page.route('**/api/**',guard);let ui;
  try{
   await page.goto(origin+'/app?view=automation');await page.getByRole('tab',{name:'Conversations',exact:true}).click();await page.locator('.bot-conversations').waitFor();

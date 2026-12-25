@@ -1,3 +1,4 @@
+import {allowCaseReadPost} from './simulation-portal-case-contract.mjs';
 import {verifyOwnerEvidence,bindOwnerEvidenceRows} from './simulation-owner-evidence.mjs';
 import assert from 'node:assert/strict';import{createHash,createHmac}from'node:crypto';import{open}from'node:fs/promises';import{join}from'node:path';import{assertMetaFixtureProvenance,assertMetaRuntimeBinding}from'./simulation-meta-producer.mjs';import{createSyntheticRequest}from'./seed-simulation-group.mjs';import{metaInput}from'./simulation-meta-choice-events.mjs';
 import{runDeliveryPass}from'./simulation-unknown-no-resend.mjs';
@@ -26,7 +27,7 @@ async function resolveAndReadMetaReview(s,request,unknown,recipient,namespace){
  assert.equal(after.delivery_attempts[0].provider_code,'META_NETWORK');
  assert.deepEqual((await s.metaCallbacks.providerRead()).filter(row=>row.to===recipient).map(row=>row.id),receiptsBefore);
  const mutations=[];
- const guard=route=>{const call=route.request();if(new URL(call.url()).origin===origin&&!['GET','HEAD','OPTIONS'].includes(call.method())){mutations.push({method:call.method(),path:new URL(call.url()).pathname});return route.abort();}return route.fallback();};
+ const guard=route=>{const call=route.request();if(new URL(call.url()).origin===origin&&!['GET','HEAD','OPTIONS'].includes(call.method())&&!allowCaseReadPost(call,origin)){mutations.push({method:call.method(),path:new URL(call.url()).pathname});return route.abort();}return route.fallback();};
  let result='passed',proof;
  await page.route('**/api/**',guard);
  try{
@@ -37,7 +38,7 @@ async function resolveAndReadMetaReview(s,request,unknown,recipient,namespace){
   assert.equal(await dialog.getByRole('button',{name:'It was sent',exact:true}).count(),0);
   assert.equal(await dialog.getByRole('button',{name:'Send again…',exact:true}).count(),0);
   assert.equal(await dialog.getByText('Must be checked before trying again',{exact:true}).count(),0);
-  const link=dialog.getByRole('link',{name:'View original delivery',exact:true});
+  const link=dialog.getByRole('link',{name:'Open the message',exact:true});
   assert.equal(await link.getAttribute('href'),'/app?view=deliveries&delivery='+unknown.deliveryId);
   await link.click();
   const delivery=page.getByRole('dialog',{name:'Message details',exact:true});await delivery.waitFor();
