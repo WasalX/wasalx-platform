@@ -9,11 +9,21 @@ export async function verifyTenantRoleConstraints(admin) {
      WHERE contype='c' AND pg_get_constraintdef(oid) LIKE '%''tenant_admin''%'
      ORDER BY 1,2`);
   const checked = rows.map(({ table_name }) => table_name);
-  for (const table of ["tenant_invitations", "tenant_memberships", "tenant_settings"]) {
+  for (const table of [
+    "tenant_invitations",
+    "tenant_memberships",
+    "tenant_settings",
+  ]) {
     assert(checked.includes(table), `${table} must check its role names`);
   }
   for (const { table_name, name, definition } of rows) {
-    const roles = [...definition.matchAll(/'([a-z_]+)'::text/gu)].map((match) => match[1]);
-    assert.deepEqual(roles.toSorted(), tenantRoles.toSorted(), `${table_name}.${name} differs from the shared role list`);
+    const roles = [...definition.matchAll(/'([a-z_]+)'::text/gu)].map(
+      (match) => match[1],
+    );
+    assert.deepEqual(
+      roles.toSorted(),
+      tenantRoles.toSorted(),
+      `${table_name}.${name} differs from the shared role list`,
+    );
   }
 }
