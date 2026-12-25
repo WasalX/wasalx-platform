@@ -108,7 +108,9 @@ test("locale request admission cancels a chunked oversized body before reading t
 
 test("avatar initials use only name parts that start with a letter or digit", () => {
   assert.equal(formatInitials("Sam · WasalX Support", "en"), "SW");
-  assert.equal(formatInitials("سارة · دعم واصل", "ar"), "سد");
+  assert.equal(formatInitials("سارة · دعم واصل", "ar"), "س");
+  assert.equal(formatInitials("· الدمام · الشركاء", "en"), "د");
+  assert.equal(formatInitials("هدى ناصر", "ar"), "هـ");
   assert.equal(formatInitials("— 2nd line team", "en"), "2L");
   assert.equal(formatInitials("· ·", "en"), "");
 });
@@ -236,7 +238,7 @@ test("localized UI errors never expose raw provider messages", () => {
   });
   assert.deepEqual(reauthentication, {
     code: "REAUTHENTICATION_REQUIRED",
-    message: "Reauthenticate to continue.",
+    message: "Sign in again to continue.",
   });
 
   const unknown = localizedUiError("en", new Error("database host leaked"));
@@ -245,8 +247,8 @@ test("localized UI errors never expose raw provider messages", () => {
 
 test("client UI error localization does not import the full product catalog", async () => {
   const source = await readFile(new URL("../lib/ui-error.ts", import.meta.url), "utf8");
-  assert.match(source, /messages\/en\/common\.ts/u);
-  assert.match(source, /messages\/ar\/common\.ts/u);
+  assert.match(source, /messages\/en\/errors\.ts/u);
+  assert.match(source, /messages\/ar\/errors\.ts/u);
   assert.doesNotMatch(source, /messages\/index\.ts|getMessages/u);
 });
 
@@ -274,13 +276,19 @@ test("locale endpoint is fail-closed and relative time advances only after hydra
   assert.match(provider, /<RelativeClockContext\.Provider\s+value=\{\s*relativeClock\s*\}\s*>/u);
   assert.match(provider, /\bexport\s+function\s+useRelativeClock\(\s*\)/u);
   assert.doesNotMatch(provider, /\brenderedAt\s*:\s*relativeClock\b/u);
-  assert.match(provider, /\[\s*locale\s*,\s*messages\s*,\s*timeZone\s*,?\s*\]/u);
+  assert.match(provider, /\[\s*locale\s*,\s*t\s*,\s*timeZone\s*,?\s*\]/u);
+  // Requests depend on the translator: it changes with the messages, never with the zone, or every screen loads twice.
+  assert.match(provider, /useCallback<I18nContextValue\["t"\]>\(\s*\(key, values\) => translateMessage\(messages, key, values\),\s*\[messages\],?\s*\)/u);
 });
 
 test("the framework 404 is branded, localized, and safe", async () => {
   const source = await readFile(new URL("../app/not-found.tsx", import.meta.url), "utf8");
   assert.match(source, /common\.notFound\.title/u);
-  assert.match(source, /common\.notFound\.body/u);
+  // One line and one way out: the home of the surface the path belongs to, as a link that starts no sign-in early.
+  assert.match(source, /<BoundaryHomeLink className="wx-button wx-button-primary">/u);
+  const router = await readFile(new URL("../app/boundary-router.ts", import.meta.url), "utf8");
+  assert.match(router, /surfaceHome = \{ tenant: "\/app", platform: "\/platform", public: "\/" \}/u);
+  assert.match(router, /createElement\("a", \{ \.\.\.props, href \}\)/u);
   assert.match(source, /common\.actions\.goHome/u);
   assert.match(source, /\brobots\s*:\s*\{\s*index\s*:\s*false\s*,\s*follow\s*:\s*false\s*,?\s*\}/u);
   assert.doesNotMatch(source, /provider|zammad|waha|gows/iu);

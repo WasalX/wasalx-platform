@@ -47,11 +47,14 @@ export function registerSliceThreeTabletJourneys(
       await open(page, "team");
       const team = page.locator(".team-layout");
       const notice = team.locator('.team-feedback[role="status"]');
-      const card = team.getByRole("article").filter({ hasText: inviteEmail });
+      const card = team.getByRole("row").filter({ hasText: inviteEmail });
+      const panel = page.getByRole("dialog", { name: t("people.invitation.title"), exact: true });
+      const openCard = () => card.getByRole("button", { name: t("tenant.team.actions.manage"), exact: true }).click();
+      const history = team.locator("details summary");
       const memberRow = team.getByRole("row").filter({ hasText: memberEmail });
       const savedInvitation = async () => (await readTeam(page)).invitations.find(row => row.email === inviteEmail);
 
-      await team.getByRole("button", { name: t("tenant.team.actions.invite"), exact: true }).click();
+      await page.getByRole("button", { name: t("tenant.team.actions.invite"), exact: true }).click();
       const invite = page.getByRole("dialog", { name: t("tenant.team.invite.title"), exact: true });
       await invite.getByRole("textbox", { name: t("tenant.team.invite.email"), exact: true }).fill(inviteEmail);
       await invite.getByRole("combobox", { name: t("tenant.team.invite.role"), exact: true }).selectOption("agent");
@@ -60,11 +63,14 @@ export function registerSliceThreeTabletJourneys(
       const created = await savedInvitation();
       expect(created).toMatchObject({ id: expect.any(String), role: "agent", state: "PENDING", version: 1, delivery_state: "PENDING" });
 
-      await card.getByRole("button", { name: t("tenant.team.actions.resend"), exact: true }).click();
+      await openCard();
+      await panel.getByRole("button", { name: t("tenant.team.actions.resend"), exact: true }).click();
       await expect(notice).toContainText(t("tenant.team.notice.resent", { email: `\u2068${inviteEmail}\u2069` }));
       expect(await savedInvitation()).toMatchObject({ id: created?.id, state: "PENDING", version: 2, delivery_state: "PENDING" });
 
-      await card.getByRole("button", { name: t("tenant.team.actions.revoke"), exact: true }).click();
+      await openCard();
+      await panel.getByRole("button", { name: t("tenant.team.actions.revoke"), exact: true }).click();
+      await history.click();
       const revoked = card.getByText(t("tenant.status.revoked"), { exact: true });
       await expect(revoked).toBeVisible();
       expect(await savedInvitation()).toMatchObject({ id: created?.id, state: "REVOKED", version: 3, delivery_state: "CANCELLED" });
@@ -74,7 +80,7 @@ export function registerSliceThreeTabletJourneys(
       expect(before).toMatchObject({ id: expect.any(String), role: "agent", state: "ACTIVE", version: expect.any(Number) });
       const manage = memberRow.getByRole("button", { name: t("tenant.team.actions.manage"), exact: true });
       await manage.click();
-      const member = page.getByRole("dialog", { name: `${t("tenant.team.member.title")} ${String(before?.display_name)}`, exact: true });
+      const member = page.getByRole("dialog", { name: String(before?.display_name), exact: true });
       await member.getByRole("combobox", { name: t("tenant.team.invite.role"), exact: true }).selectOption("supervisor");
       await member.getByRole("button", { name: t("tenant.team.member.save"), exact: true }).click();
       const newRole = memberRow.getByText(t("tenant.role.supervisor"), { exact: true });
@@ -90,9 +96,11 @@ export function registerSliceThreeTabletJourneys(
       await expect(member).toBeHidden();
       expect(await savedMember()).toBeUndefined();
       await page.reload();
+      await history.click();
       await expect(revoked).toBeVisible();
       await expect(memberRow).toHaveCount(0);
-      await expect(card.getByText(t("tenant.status.cancelled"), { exact: true })).toBeVisible();
+      expect(await savedInvitation()).toMatchObject({ state: "REVOKED", delivery_state: "CANCELLED" });
+      await expect(card.getByRole("button")).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(820);
     });
   }
@@ -102,10 +110,11 @@ export function registerSliceThreeTabletJourneys(
       await open(page, "team");
       const team = page.locator(".team-layout");
       const row = team.getByRole("row").filter({ hasText: memberEmail });
-      await expect(row.getByText(t("tenant.team.readOnly"), { exact: true })).toBeVisible();
+      await expect(row).toBeVisible();
+      await expect(team.getByText(t("tenant.team.readOnly"), { exact: true })).toBeVisible();
       await expect(team.getByText(t("tenant.team.invitations.restrictedBody"), { exact: true })).toBeVisible();
       for (const action of ["invite", "manage", "resend", "reviewResend", "revoke"] as const) {
-        await expect(team.getByRole("button", { name: t(`tenant.team.actions.${action}`), exact: true })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: t(`tenant.team.actions.${action}`), exact: true })).toHaveCount(0);
       }
       const before = await readTeam(page);
       const member = before.members.find(row => row.email === memberEmail);
@@ -213,13 +222,13 @@ export function registerSliceThreeAccessJourneys(
       await expect(
         page.locator('[data-application-ready="true"]'),
       ).toBeVisible();
-      await expect(page).toHaveURL(/\/app$/u);
+      await expect(page).toHaveURL(role === "agent" ? /\/app\?view=inbox$/u : /\/app$/u);
       await expect(
         page.getByRole("heading", {
-          name: t("tenant.title.overview"),
+          name: t(role === "agent" ? "shell.place.inbox" : "shell.place.home"),
           level: 1,
         }),
-      ).toBeVisible();
+      ).toHaveCount(1);
       await expect(
         page.locator('nav a[href="/app?view=' + view + '"]'),
       ).toHaveCount(0);
@@ -251,23 +260,16 @@ export function registerSliceThreeAccessJourneys(
       const events = await audit.json();
 
       await open(page, "support");
-      const row = page.getByRole("row").filter({ hasText: saved.reason });
-      await row
-        .getByRole("button", {
-          name: t("tenant.support.actions.review"),
-          exact: true,
-        })
-        .click();
-      const dialog = page.getByRole("dialog");
+      const request = page.getByRole("article").filter({ hasText: saved.reason });
       await expect(
-        dialog.getByText(t("tenant.support.drawer.readOnly"), { exact: true }),
+        request.getByText(t("people.support.ownerOnly"), { exact: true }),
       ).toBeVisible();
       await expect(
-        dialog.getByText(saved.reason, { exact: true }),
+        request.getByText(saved.reason, { exact: true }),
       ).toBeVisible();
       for (const action of ["approve", "deny", "revoke"] as const) {
         await expect(
-          dialog.getByRole("button", {
+          request.getByRole("button", {
             name: t(`tenant.support.actions.${action}Ellipsis`),
             exact: true,
           }),

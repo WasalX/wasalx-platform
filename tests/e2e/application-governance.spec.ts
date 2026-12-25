@@ -1,3 +1,5 @@
+import { gotoSettingsList, openAccount } from "./shell";
+import { openSettingsSection } from "./tenant-view-ready";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   auditWorkspaceJourney,
@@ -39,25 +41,25 @@ test(
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "settings");
-    const workspaceName = page.getByLabel("Workspace name", { exact: true });
-    await workspaceName.fill("Northstar Logistics draft");
+    const workspaceName = page.getByLabel("Name", { exact: true });
+    await workspaceName.fill("Northstar Services draft");
 
-    const stayClick = navigationLink(page, "Overview").click();
+    const stayClick = navigationLink(page, "Home").click();
     const stay = await page.waitForEvent("dialog");
     expect(stay.type()).toBe("confirm");
     expect(stay.message()).toContain("unsaved changes");
     await stay.dismiss();
     await stayClick;
     await expect(page).toHaveURL(/[?&]view=settings(?:&|$)/u);
-    await expect(workspaceName).toHaveValue("Northstar Logistics draft");
+    await expect(workspaceName).toHaveValue("Northstar Services draft");
 
-    const leaveClick = navigationLink(page, "Overview").click();
+    const leaveClick = navigationLink(page, "Home").click();
     const leave = await page.waitForEvent("dialog");
     await leave.accept();
     await leaveClick;
     await expect(page).toHaveURL(/\/app$/u);
     await expect(
-      page.getByRole("heading", { level: 1, name: "Operational overview" }),
+      page.getByRole("heading", { level: 1, name: "Home" }),
     ).toBeVisible();
   },
 );
@@ -67,16 +69,17 @@ test(
   "privacy panel fits narrow viewports and reaches every action",
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "mobile-390");
-    await open(page, "settings");
-    await page.getByRole("tab", { name: "Privacy & retention" }).click();
-    const panel = page.getByRole("tabpanel");
+    const panel = await openSettingsSection(page, "privacy");
     for (const language of ["English", "العربية"]) {
       if (language !== "English") {
+        await gotoSettingsList(page);
+        await openAccount(page);
         await page.getByRole("button", { name: language }).click();
         // #569: the switch reloads the document; wait for the Arabic one before reading the panel.
         await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+        await page.goto("/app?view=settings&tab=privacy");
       }
-      await expect(panel.getByRole("table")).toHaveCount(2);
+      await expect(panel.getByRole("list")).toHaveCount(2);
       for (const width of [390, 320]) {
         await page.setViewportSize({ width, height: 844 });
         const box = await readyBoundingBox(panel);
@@ -96,4 +99,4 @@ test(
 );
 
 registerTeamActionJourneys("en", role, open);
-registerSettingsControlJourneys("en", role, open);
+registerSettingsControlJourneys("en", role);

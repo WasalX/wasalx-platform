@@ -1,4 +1,6 @@
+import { openSettingsSection } from "./tenant-view-ready";
 import { expectAxeClean } from "../helpers/axe";
+import { closeAccount, navigateToView, openAccount } from "./shell";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
@@ -32,11 +34,11 @@ if (role === "tenant_owner") {
       .getByRole("button", { name: "Compare versions", exact: true })
       .click();
     const dialog = page.getByRole("dialog", {
-      name: "Compare, activate, or roll back",
+      name: "Compare or restore versions",
     });
     const original = dialog.locator(".rule-version-list > article").first();
     await expect(
-      original.getByRole("button", { name: "New draft version", exact: true }),
+      original.getByRole("button", { name: "New draft", exact: true }),
     ).toBeEnabled();
     const before = await dialog.locator(".rule-version-list > article").count();
     const keys: string[] = [];
@@ -51,11 +53,11 @@ if (role === "tenant_owner") {
       else await route.fulfill({ response });
     });
     await original
-      .getByRole("button", { name: "New draft version", exact: true })
+      .getByRole("button", { name: "New draft", exact: true })
       .click();
     await expect(dialog.getByRole("alert")).toBeVisible();
     await original
-      .getByRole("button", { name: "New draft version", exact: true })
+      .getByRole("button", { name: "New draft", exact: true })
       .click();
     await expect(dialog.locator(".rule-version-list > article")).toHaveCount(
       before + 1,
@@ -72,7 +74,7 @@ if (role === "tenant_owner") {
       dialog
         .locator(".rule-version-list > article")
         .filter({ hasText: "Draft" })
-        .getByRole("button", { name: "Activate…", exact: true })
+        .getByRole("button", { name: "Publish…", exact: true })
         .last(),
     ).toBeVisible();
   },
@@ -85,45 +87,141 @@ if (role === "tenant_owner") {
 
     await open(page, "groups");
     await page
-      .getByRole("button", { name: "Configure Riyadh · Last mile" })
+      .getByRole("button", { name: "Settings for Riyadh · Field team" })
       .click();
     const groupDialog = page.getByRole("dialog", {
-      name: "Riyadh · Last mile",
+      name: "Riyadh · Field team",
     });
     await expect(
-      groupDialog.getByRole("heading", { name: /Riyadh · Last mile/u }),
+      groupDialog.getByRole("heading", { name: /Riyadh · Field team/u }),
     ).toBeVisible();
+    await groupDialog.getByText("More settings", { exact: true }).click();
     await groupDialog
-      .getByRole("combobox", { name: "Group state", exact: true })
+      .getByRole("combobox", { name: "Status", exact: true })
       .selectOption("DRAFT");
-    await groupDialog.getByLabel("Agent reply label").fill("E2E Support");
-    await groupDialog.getByRole("button", { name: "Save draft" }).click();
-    await expect(page.locator(".toast")).toContainText(
-      "Group configuration saved",
-    );
+    await groupDialog
+      .getByRole("tab", { name: "Hours and replies", exact: true })
+      .click();
+    await groupDialog.locator("#group-agent-prefix").fill("E2E Support");
+    await groupDialog
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
+    await expect(page.locator(".toast")).toContainText("Group saved.");
 
     await open(page, "rules");
     await page
-      .getByLabel("Sample WhatsApp message")
-      .fill("Shipment ١٢٣٤٥٦٧٨٩٠ and case ABC1234567");
-    await page.getByRole("button", { name: "Run test" }).click();
+      .getByLabel("Message", { exact: true })
+      .fill("Order ١٢٣٤٥٦٧٨٩٠ and case ABC1234567");
+    await page.getByRole("button", { name: "Try it" }).click();
     await expect(page.locator(".test-result")).toContainText("1234567890");
     await expect(page.locator(".test-result")).toContainText("ABC1234567");
     await page
-      .getByLabel("Sample WhatsApp message")
+      .getByLabel("Message", { exact: true })
       .fill(
         Array.from({ length: 21 }, (_, index) =>
           String(1_000_000_000 + index),
         ).join(" "),
       );
-    await page.getByRole("button", { name: "Run test" }).click();
+    await page.getByRole("button", { name: "Try it" }).click();
     await expect(page.locator(".test-result")).toContainText(
-      "Would be held for review because it exceeds the group limit of 20.",
+      "A person would check this message, because it has more than 20 references.",
     );
     await page
-      .getByRole("button", { name: "Inspect Ten-digit shipment ID" })
+      .getByRole("button", { name: "Ten-digit reference", exact: true })
       .click();
-    await page.keyboard.press("Escape");
+    const editor = page.getByRole("region", {
+      name: "Ten-digit reference",
+      exact: true,
+    });
+    await expect(editor.getByLabel("Digits", { exact: true })).toHaveValue(
+      "10",
+    );
+    await editor.getByRole("button", { name: "Case rules" }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Ten-digit reference", exact: true }),
+    ).toBeFocused();
+  },
+);
+
+// Owners and admins hold the same rule permission; the admin shards have room for this journey.
+if (role === "tenant_admin") test(
+  "admin edits a rule only after trying it, and publishing still asks first",
+  async ({ page }, testInfo) => {
+    test.skip(!["desktop", "mobile-390"].includes(testInfo.project.name));
+    const drafts: Array<{ key: string; body: string }> = [];
+    const activations: string[] = [];
+    await page.route("**/api/rule-sets/*/clone", async (route) => {
+      drafts.push({
+        key: route.request().headers()["idempotency-key"]!,
+        body: route.request().postData()!,
+      });
+      if (drafts.length === 1) return route.abort("failed");
+      const sets = await page.request.get("/api/rule-sets?limit=200");
+      const draft = (
+        (await sets.json()) as Array<{ id: string; state: string }>
+      ).find((row) => row.state === "DRAFT")!;
+      return route.fulfill({ json: { resultId: draft.id } });
+    });
+    await page.route("**/api/rule-sets/*/activate", (route) => {
+      activations.push(route.request().url());
+      return route.abort("blockedbyclient");
+    });
+    expectNetworkFailure(page, /\/api\/rule-sets\/[^/]+\/clone$/u);
+    await open(page, "rules");
+    await page
+      .getByRole("button", { name: "ABC reference", exact: true })
+      .click();
+    const editor = page.getByRole("region", {
+      name: "ABC reference",
+      exact: true,
+    });
+    const publish = editor.getByRole("button", {
+      name: "Publish",
+      exact: true,
+    });
+    const tryIt = editor.getByRole("button", { name: "Try it", exact: true });
+    const digits = editor.getByLabel("Digits", { exact: true });
+    const sample = editor.getByRole("textbox", { name: "Try a message" });
+    await digits.fill("5");
+    await expect(publish).toBeDisabled();
+    await tryIt.click();
+    await expect(editor.getByRole("alert")).toContainText("Nothing was found");
+    await expect(publish).toBeDisabled();
+    await sample.fill("Please check ABC12345");
+    await tryIt.click();
+    await expect(publish).toBeEnabled();
+    await digits.fill("6");
+    await expect(publish).toBeDisabled();
+    await digits.fill("5");
+    await tryIt.click();
+    await editor.getByRole("button", { name: "Case rules" }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    await expect(digits).toHaveValue("5");
+
+    await publish.click();
+    await expect(editor.getByRole("alert")).toBeVisible();
+    await publish.click();
+    const versions = page.getByRole("dialog", {
+      name: "Compare or restore versions",
+    });
+    await expect(
+      versions.getByRole("button", { name: "Publish version", exact: true }),
+    ).toBeVisible();
+    expect(drafts).toHaveLength(2);
+    expect(drafts[1]).toEqual(drafts[0]);
+    const { rules } = JSON.parse(drafts[0]!.body) as {
+      rules: Array<Record<string, unknown>>;
+    };
+    expect(rules.map((rule) => rule.priority)).toEqual([1, 2, 3]);
+    expect(rules.some((rule) => "id" in rule)).toBe(false);
+    expect(rules[1]).toMatchObject({
+      pattern: "\\bABC\\d{5}\\b",
+      matcherOptions: { prefix: "ABC", digitLength: 5 },
+      savedExamples: [{ expectedMatches: ["ABC12345"] }],
+    });
+    expect(activations).toEqual([]);
   },
 );
 
@@ -157,12 +255,11 @@ if (role === "tenant_owner") {
     await open(page, "groups");
     for (const language of ["en", "ar"] as const) {
       if (language === "ar") {
+        await openAccount(page);
         await page.getByRole("button", { name: "العربية" }).click();
         await expect(page.locator("html")).toHaveAttribute("lang", "ar");
-        await page
-          .locator("nav")
-          .getByRole("link", { name: "المجموعات", exact: true })
-          .click();
+        await closeAccount(page);
+        await navigateToView(page, "groups");
       }
       await refreshCounts();
       await expect(
@@ -172,27 +269,24 @@ if (role === "tenant_owner") {
             : "عدد الأعضاء غير متاح من واتساب",
           { exact: true },
         ),
-      ).toHaveText("—");
+      ).toHaveText(
+        language === "en" ? "People not known" : "عدد الأعضاء غير معروف",
+      );
       await expect(
-        page.getByRole("cell", {
-          name: language === "en" ? "7" : "٧",
-          exact: true,
-        }),
+        page
+          .locator(".group-table td")
+          .getByText(language === "en" ? "7 people" : "الأعضاء: ٧", {
+            exact: true,
+          }),
       ).toBeVisible();
       // Client navigation preserves the refreshed fixture; a full SSR reload would restore its original groups.
-      await page
-        .locator("nav")
-        .getByRole("link", {
-          name: language === "en" ? "Rules" : "القواعد",
-          exact: true,
-        })
-        .click();
+      await navigateToView(page, "rules");
       await expect(
         page.locator("select option").filter({
           hasText:
             language === "en"
-              ? /Count provenance.*Members: —/u
-              : /Count provenance.*الأعضاء: —/u,
+              ? /Count provenance.*members not known/u
+              : /Count provenance.*عدد الأعضاء غير معروف/u,
         }),
       ).toHaveCount(1);
       await expect(
@@ -214,33 +308,33 @@ if (role === "tenant_owner") {
 
     await open(page, "groups");
     await page
-      .getByRole("button", { name: "Configure Riyadh · Last mile" })
+      .getByRole("button", { name: "Settings for Riyadh · Field team" })
       .click();
-    const dialog = page.getByRole("dialog", { name: "Riyadh · Last mile" });
-    const history = dialog.getByRole("region", { name: "Agent group history" });
+    const dialog = page.getByRole("dialog", { name: "Riyadh · Field team" });
+    await dialog
+      .getByRole("tab", { name: "Access and history", exact: true })
+      .click();
+    const history = dialog.getByRole("tabpanel", {
+      name: "Access and history",
+    });
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
     await expect(history).toBeVisible();
     await expect(history).toContainText("Earlier messages are never imported.");
 
     const capture = history.getByRole("checkbox", {
-      name: "Capture new group messages",
+      name: "Keep new messages",
     });
     if (!(await capture.isChecked())) await capture.check();
-    const retention = history.getByLabel("History retention in days");
+    const retention = history.locator("#group-history-retention");
     const originalRetention = await retention.inputValue();
     await retention.fill("0");
     await expect(history).toContainText(
-      "Retention must be between 1 and 3,650 days.",
+      "Days to keep messages must be between 1 and 3,650.",
     );
-    await expect(
-      history.getByRole("button", { name: "Save history settings" }),
-    ).toBeDisabled();
+    await expect(save).toBeDisabled();
     await retention.fill(originalRetention === "120" ? "121" : "120");
-    await history
-      .getByRole("button", { name: "Save history settings" })
-      .click();
-    await expect(history.getByRole("status")).toContainText(
-      "Group history settings saved.",
-    );
+    await save.click();
+    await expect(history.getByRole("status")).toContainText("History saved.");
 
     const grants = history.locator(".group-history-grants");
     if (
@@ -248,7 +342,7 @@ if (role === "tenant_owner") {
         .getByText("Riyadh Operations", { exact: true })
         .isVisible())
     ) {
-      const team = history.getByRole("combobox", { name: "Support team" });
+      const team = history.getByRole("combobox", { name: "Team", exact: true });
       await team.fill("Riyadh");
       await history.getByRole("option", { name: /Riyadh Operations/u }).click();
       await history.getByRole("button", { name: "Add access" }).click();
@@ -257,33 +351,36 @@ if (role === "tenant_owner") {
       grants.getByText("Riyadh Operations", { exact: true }),
     ).toBeVisible();
     await expect(history).toContainText(
-      "Ticket access does not automatically grant group history access.",
+      "People who see the group’s cases do not see its history unless you add them.",
     );
     await expectAxeClean(page);
 
     await page.keyboard.press("Escape");
-    await open(page, "settings");
-    await page.getByRole("tab", { name: "Group history" }).click();
+    // The old group history link opens Privacy, where the defaults now live.
+    const settings = await openSettingsSection(page, "groupHistory");
+    await expect(settings).toHaveAccessibleName("Privacy");
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const defaults = settings.getByRole("form", { name: "Group history" });
     await expect(
-      page.getByRole("heading", { name: "Group history defaults" }),
-    ).toBeVisible();
-    await expect(
-      page.getByText(
-        "Messages received before capture is enabled are not imported or presented as history.",
+      defaults.getByText(
+        "Older messages are not added when history is turned on.",
       ),
     ).toBeVisible();
-    await expect(page.getByLabel("Default retention in days")).toHaveValue(
-      "90",
-    );
+    await expect(defaults.getByLabel("Keep for (days)")).toHaveValue("90");
     await expectAxeClean(page);
+    await openAccount(page);
     await page.getByRole("button", { name: "العربية" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+    await closeAccount(page);
     await expect(
-      page.getByRole("heading", { name: "إعدادات سجل المجموعات" }),
+      settings.getByRole("heading", { name: "مدة حفظ البيانات" }),
     ).toBeVisible();
+    await openAccount(page);
     await page.getByRole("button", { name: "English" }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await closeAccount(page);
     await expect(
-      page.getByRole("heading", { name: "Group history defaults" }),
+      settings.getByRole("heading", { name: "Keep data for" }),
     ).toBeVisible();
   },
 );
@@ -320,20 +417,23 @@ if (role === "tenant_owner") {
     await open(page, "groups");
     await page
       .getByRole("button", {
-        name: "Configure Riyadh · Last mile",
+        name: "Settings for Riyadh · Field team",
         exact: true,
       })
       .click();
     const dialog = page.getByRole("dialog", {
-      name: "Riyadh · Last mile",
+      name: "Riyadh · Field team",
       exact: true,
     });
-    const history = dialog.getByRole("region", {
-      name: "Agent group history",
+    await dialog
+      .getByRole("tab", { name: "Access and history", exact: true })
+      .click();
+    const history = dialog.getByRole("tabpanel", {
+      name: "Access and history",
       exact: true,
     });
     const picker = history.getByRole("combobox", {
-      name: "Support team",
+      name: "Team",
       exact: true,
     });
     await expect(picker).toBeEnabled();

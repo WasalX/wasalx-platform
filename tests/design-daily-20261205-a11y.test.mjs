@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
 import { sourceText } from "./helpers/css-source.mjs";
 
 const root = new URL("../", import.meta.url);
@@ -71,54 +72,50 @@ test("deletionForm scopes touch height to coarse pointers", async () => {
   );
 });
 
-test("TicketEventEditor uses desktop and coarse sizing", async () => {
-  const css = await read("app/TicketEventEditor.css");
+test("event rules use token sizes and coarse touch targets", async () => {
+  const css = await read("app/event-rules/EventRules.module.css");
   assert.doesNotMatch(css, /min-block-size:\s*3rem/u);
-  assert.doesNotMatch(css, /font-size:\s*var\(--wx-font-size-4\)/u);
   assert.match(
     css,
-    /\.ticket-event-editor :is\(input,select,textarea\)\{[^}]*font-size:var\(--wx-font-size-3\)[;}]/u,
+    /\.workspace :is\(input:not\(\[type="checkbox"\]\),select\)\{[^}]*block-size:var\(--wx-control-height-touch\);[^}]*padding:0 var\(--wx-space-3\);font-size:var\(--wx-font-size-3\)[;}]/u,
+  );
+  assert.match(css, /\.message\{[^}]*font-size:var\(--wx-font-size-3\)[;}]/u);
+  assert.match(
+    css,
+    /\.disclosure summary\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u,
   );
   assert.match(
     css,
-    /\.ticket-event-editor :is\(input:not\(\[type="checkbox"\],\[type="radio"\],\[type="file"\]\),select\)\{[^}]*block-size:var\(--wx-control-height\);[^}]*padding-block:0[;}]/u,
+    /\.check\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u,
   );
   assert.match(
     css,
-    /\.ticket-event-editor :is\(button,summary\)\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u,
-  );
-  assert.match(
-    css,
-    /\.ticket-event-editor label\.ticket-event-check\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u,
-  );
-  assert.match(
-    css,
-    /@media\(any-pointer:coarse\)\{[\s\S]*min-block-size:44px[;}][\s\S]*\}/u,
+    /@media\(any-pointer:coarse\)\{\.back,\.link,\.check,\.choiceList button,\.disclosure summary\{min-block-size:var\(--wx-control-height-touch\)\}\}/u,
   );
 });
 
-test("TenantSettings hides decorative privacy table icons", async () => {
-  const settings = await read("app/TenantSettings.tsx");
+test("Privacy rows use the shared decorative icon tile, hidden from assistive technology", async () => {
+  const [privacy, kit] = await Promise.all([
+    read("app/settings/Privacy.tsx"),
+    read("app/design-system/kit.tsx"),
+  ]);
+  assert.equal(privacy.match(/<IconTile\b/gu)?.length, 2);
   assert.match(
-    settings,
-    /<span className=\{`privacy-request-icon mirror-rtl \$\{request\.request_type\.toLowerCase\(\)\}`\} aria-hidden="true">/u,
-  );
-  assert.match(
-    settings,
-    /<span className="privacy-scope-icon" aria-hidden="true">/u,
+    kit.slice(kit.indexOf("export function IconTile("), kit.indexOf("/** An icon-only button.")),
+    /<span\s+aria-hidden="true"/u,
   );
 });
 
 test("BotAutomation formats template parameter numbers by locale", async () => {
-  const bot = await read("app/BotAutomation.tsx");
+  const bot = await readBotsSource();
   assert.doesNotMatch(bot, /String\(index \+ 1\)/u);
   assert.match(
     bot,
-    /t\("bot\.node\.templateParameter", \{ number: formatNumber\(index \+ 1, locale\) \}\)/u,
+    /t\("bot\.node\.templateParameter", \{\s*number: formatNumber\(index \+ 1, locale\),?\s*\}\)/u,
   );
 });
 
-test("TeamAccess organizes summary, URL-synced tabs, and lazy panels without layout shifts (#183, #1380)", async () => {
+test("TeamAccess shows Teams alone, People by default, and lazy panels without layout shifts (#183, #1380)", async () => {
   const [app, team, workspaceAccess, css] = await Promise.all([
     read("app/WasalXApp.tsx"),
     read("app/TeamAccess.tsx"),
@@ -127,71 +124,64 @@ test("TeamAccess organizes summary, URL-synced tabs, and lazy panels without lay
   ]);
   assert.match(team, /import "\.\/TeamAccess\.css";/u);
   assert.match(app, /supportTeams=\{canManageTeam \? <Suspense fallback=\{<SectionLoading \/>\}>\s*<SupportTeams/u);
-  const summaryIndex = team.indexOf('<section className="team-summary"');
-  const tabsIndex = team.indexOf('className="tabs team-tabs"');
-  const invitationsIndex = team.indexOf('t("tenant.team.invitations.title")');
-  const supportTeamsIndex = team.indexOf("supportTeams", invitationsIndex);
-  const workspaceIndex = team.indexOf("<Suspense fallback={<SectionLoading />}><WorkspaceAccess");
-  assert.ok(summaryIndex > 0 && tabsIndex > summaryIndex, "TeamAccess renders summary before the tabs bar");
-  assert.ok(invitationsIndex > tabsIndex, "Members & invitations panel renders inside the tabbed workspace");
+  const teamsIndex = team.indexOf('if (showsTeams) return <div className="team-layout">{supportTeams}</div>;');
+  const rolesIndex = team.indexOf('activeTab === "roles" ? (');
+  const accountsIndex = team.indexOf('activeTab === "accounts" ? (');
+  const peopleIndex = team.indexOf("<PeopleTable>");
+  assert.ok(teamsIndex > 0, "Teams renders the supportTeams slot alone");
+  assert.ok(rolesIndex > teamsIndex && accountsIndex > rolesIndex && peopleIndex > accountsIndex, "roles and accounts each replace the people list");
+  assert.doesNotMatch(team, /role="tab(?:list|panel)?"/u, "Settings lists People and Teams, so the screen has no second tab strip");
   assert.match(
-    team,
-    /activeTab === "teams" && hasSupportTeams \?\s*\(\s*supportTeams\s*\)/u,
-    "TeamAccess renders supportTeams inside the teams tabpanel branch",
-  );
-  assert.ok(
-    supportTeamsIndex > invitationsIndex && workspaceIndex > supportTeamsIndex,
-    "SupportTeams and WorkspaceAccess render inside their dedicated lazy tabpanels after Invitations",
+    team.slice(accountsIndex, peopleIndex),
+    /<Suspense fallback=\{<SectionLoading \/>\}>\s*<WorkspaceAccess/u,
+    "WorkspaceAccess stays lazy inside the accounts branch",
   );
   assert.match(
     workspaceAccess,
     /<p className="workspace-access-state workspace-access-loading" role="status">\{t\("tenant\.team\.loading"\)\}<\/p>/u,
   );
   assert.match(css, /\.team-layout > \.panel \{\s*margin-block-start: 0;\s*\}/u);
-  assert.match(css, /\.team-tab-panel > \.panel \{\s*margin-block-start: 0;\s*\}/u);
-  assert.match(css, /\.team-skeleton \{\s*min-block-size: 46rem;\s*\}/u);
+  assert.match(css, /\.team-skeleton \{\s*min-block-size: 30rem;\s*\}/u);
   assert.match(css, /\.workspace-access-loading \{\s*min-block-size: 5\.5rem;\s*\}/u);
   assert.match(
     css,
-    /@media \(width <= 760px\) \{\s*\.team-skeleton \{\s*min-block-size: 54rem;\s*\}\s*\.workspace-access-loading \{\s*min-block-size: 7\.5rem;\s*\}/u,
+    /@media \(width <= 760px\) \{[\s\S]*?\.workspace-access-loading \{\s*min-block-size: 7\.5rem;\s*\}/u,
   );
 });
 
 test("Inbox renders empty-list access/load alerts inside the list pane without shifting layout (#183)", async () => {
-  const [inbox, css] = await Promise.all([
+  const [list, css, inbox] = await Promise.all([
+    read("app/conversation/ConversationList.tsx"),
+    read("app/conversation/ConversationList.module.css"),
     read("app/Inbox.tsx"),
-    read("app/Inbox.module.css"),
   ]);
-  assert.match(
-    inbox,
-    /const inlineListError = Boolean\(error && !unknown && !rows\.length && !selectedNumber\);/u,
-  );
-  assert.match(
-    inbox,
-    /\{\(error \|\| unknown\) && !inlineListError \? <div className=\{styles\.feedback\} role="alert">/u,
-  );
-  const listStart = inbox.indexOf("<aside className={styles.list}>");
-  const listEnd = inbox.indexOf("</aside>", listStart);
-  assert.ok(listStart > 0 && listEnd > listStart);
-  const listPane = inbox.slice(listStart, listEnd);
+  const listPane = list.slice(list.indexOf("<div className={styles.body}>"));
   assert.match(
     listPane,
-    /inlineListError \? <div className=\{`\$\{styles\.feedback\} \$\{styles\.inlineFeedback\}`\} role="alert"><p>\{error\}<\/p><button type="button" className="wx-button wx-button-secondary"/u,
+    /^<div className=\{styles\.body\}>\s*\{problem \? \(\s*<div className=\{styles\.problem\} role="alert">\s*<p id="inbox-list-problem">/u,
+  );
+  assert.match(
+    listPane,
+    /<button\s+className="wx-button wx-button-secondary"\s+onClick=\{\(\) => \{\s*setProblem\(null\);\s*void load\("open"\);\s*\}\}\s+type="button"/u,
   );
   assert.match(
     css,
-    /\.inlineFeedback\{flex-direction:column;align-items:flex-start;gap:var\(--wx-space-3\);margin:var\(--wx-space-4\)\}/u,
+    /\.problem \{\s*display: flex;\s*flex-direction: column;\s*align-items: center;\s*gap: var\(--wx-space-3\);/u,
   );
-  assert.match(css, /\.inlineFeedback p\{margin:0\}/u);
+  assert.match(css, /\.problem p \{\s*margin: 0;\s*\}/u);
+  // The open conversation keeps one alert of its own, inside the conversation.
+  const conversationStart = inbox.indexOf("aria-busy={conversationLoading}");
+  assert.equal(inbox.match(/className=\{styles\.alert\}\s+role="alert"/gu)?.length, 1);
+  assert.ok(conversationStart > 0 && inbox.search(/className=\{styles\.alert\}\s+role="alert"/u) > conversationStart);
 });
 
 test("TicketEventEditor localizes step-index dropdown labels with formatNumber (#214)", async () => {
   const editor = await read("app/TicketEventEditor.tsx");
   assert.match(editor, /import \{ formatNumber \} from "\.\.\/lib\/i18n\/format\.ts";/u);
-  assert.doesNotMatch(editor, /t\("ticketEvent\.stepLabel", \{ number: index \+ 1,/u);
+  assert.doesNotMatch(editor, /t\("eventRules\.step", \{\s*number: index \+ 1,/u);
   assert.match(
     editor,
-    /t\("ticketEvent\.stepLabel", \{ number: formatNumber\(index \+ 1, locale\), type: t\(`ticketEvent\.node\.\$\{node\.type\}`\) \}\)/u,
+    /t\("eventRules\.step", \{\s*number: formatNumber\(index \+ 1, locale\),\s*type: t\(`eventRules\.node\.\$\{node\.type\}`\),\s*\}\)/u,
   );
 });
 
@@ -224,7 +214,7 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
   ]) {
     assert.doesNotMatch(source, /\baria-busy\b/u, `${name} must not set aria-busy on live regions or their ancestors`);
   }
-  assert.match(platformConsole, /<section className=\{styles\.panel\} id="tenants">/u);
+  assert.match(platformConsole, /<section className=\{styles\.stack\} id="tenants" aria-label=/u);
 
   // DESIGN.md #779: SupportDialog never displays tenant slugs alongside workspace names.
   assert.doesNotMatch(platformConsole, /\{tenant\.name\} · \{tenant\.slug\}/u);
@@ -254,12 +244,11 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
   );
 
   // Decorative glyphs and marks carry aria-hidden="true".
-  assert.match(platformConsole, /<span className=\{styles\.operatorMark\} aria-hidden="true">WX<\/span>/u);
-  assert.match(platformConsole, /<span className=\{styles\.scopeDot\} aria-hidden="true" \/>/u);
+  assert.match(platformConsole, /<span className=\{styles\.operatorMark\} aria-hidden="true">W<\/span>/u);
   assert.match(platformConsole, /<span className=\{styles\.avatar\} aria-hidden="true">/u);
-  assert.match(platformConsole, /<span className=\{styles\.liveDot\} aria-hidden="true" \/>/u);
-  assert.match(platformConsole, /<span className=\{styles\.workerEngine\} aria-hidden="true">/u);
-  assert.match(platformConsole, /<section className=\{styles\.boundaryNote\}><span aria-hidden="true">i<\/span>/u);
+  assert.match(platformConsole, /<li key=\{step\} data-progress=\{progress\}><i aria-hidden="true" \/>/u);
+  assert.match(platformConsole, /<span aria-hidden="true"><i style=\{\{ inlineSize: `\$\{workerUtilization \* 100\}%` \}\} \/><\/span>/u);
+  assert.equal(platformConsole.match(/<span aria-hidden="true">×<\/span>/gu)?.length, 3);
   assert.match(platformConsole, /<div className=\{styles\.consentNote\}><span aria-hidden="true">✓<\/span>/u);
   assert.match(platformConsole, /<div className=\{styles\.warningBox\}><span aria-hidden="true">!<\/span>/u);
   assert.equal(
@@ -267,8 +256,8 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
     2,
   );
   assert.match(platformConsole, /<span aria-hidden="true"><i style=\{\{ inlineSize: `\$\{progress\}%` \}\} \/><\/span>/u);
-  assert.match(platformConsole, /<i aria-hidden="true" \/>\{label \?\? stateLabel\(value, t\)\}/u);
-  assert.match(platformLoading, /<span className=\{styles\.operatorMark\} aria-hidden="true">WX<\/span>/u);
+  assert.match(platformConsole, /const text = label \?\? stateLabel\(value, t\);/u);
+  assert.match(platformLoading, /<span className=\{styles\.operatorMark\} aria-hidden="true">W<\/span>/u);
 
   // Every <button> across Platform Console and boundary TSX declares an explicit type attribute.
   const openingTagEnd = (source, start) => {
@@ -310,23 +299,20 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
   }
 });
 
-test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, and PlatformBoundary tokens hold (#214)", async () => {
+test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, and entry page tokens hold (#214)", async () => {
   const [css, deletionReview, boundaryCss] = await Promise.all([
     read("app/platform/PlatformConsole.module.css"),
     read("app/platform/MetaDeletionReview.tsx"),
-    read("app/platform/PlatformBoundary.module.css"),
+    read("app/EntryPage.module.css"),
   ]);
 
   // WCAG 2.5.8 desktop target floor (>= 24x24 px) and coarse-pointer 44 px floor via any-pointer: coarse.
   assert.match(
     css,
-    /\.operatorCard button,\.textButton\{[^}]*min-inline-size:24px;[^}]*min-block-size:24px[;}]/u,
+    /\.dialog header>button,\.drawer header>button\{[^}]*min-inline-size:24px;[^}]*min-block-size:24px[;}]/u,
   );
-  assert.match(css, /\.operatorCard button\{display:inline-grid;place-items:center\}/u);
-  assert.match(
-    css,
-    /\.textButton\{display:inline-flex;align-items:center;justify-content:center;padding-inline:var\(--wx-space-1\)\}/u,
-  );
+  assert.match(css, /\.accountButton\{[^}]*min-inline-size:44px;[^}]*min-block-size:44px[;}]/u);
+  assert.match(css, /\.accountAction\{[^}]*min-block-size:var\(--wx-control-height\)[;}]/u);
   assert.doesNotMatch(css, /@media\(pointer:coarse\)/u);
   const coarseMatches = [...css.matchAll(/^@media\(any-pointer:coarse\)\{(.*)\}$/gmu)];
   const mainCoarseMatch = coarseMatches.find((match) => /min-block-size:44px[;}]/u.test(match[1]));
@@ -334,7 +320,7 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
   const coarseBlock = mainCoarseMatch[1];
   assert.match(
     coarseBlock,
-    /\.operatorCard button,\.rowActions button,\.textButton,\.themeButton,\.localeSwitcher button,\.dialog header>button,\.drawer header>button\{min-inline-size:44px;min-block-size:44px\}/u,
+    /\.accountAction,\.back,\.localeSwitcher button,\.dialog header>button,\.drawer header>button\{min-inline-size:44px;min-block-size:44px\}/u,
   );
   for (const selector of [
     ".primaryButton",
@@ -390,10 +376,10 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
   );
   assert.match(
     css,
-    /@media\(max-width:48rem\)\{[\s\S]*\.deletionActions\{flex-direction:column;align-items:stretch\}[\s\S]*\}/u,
+    /@media\(max-width:760px\)\{[\s\S]*\.deletionActions\{flex-direction:column;align-items:stretch\}[\s\S]*\}/u,
   );
 
-  // WCAG 1.4.11 forced-colors visibility for progress bars, status/live/scope dots, and dialogs/drawers.
+  // WCAG 1.4.11 forced-colors visibility for progress bars, setup steps, worker capacity, and dialogs/drawers.
   const forcedBlocks = [...css.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)]
     .map((match) => match[1])
     .join("\n");
@@ -407,44 +393,48 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
   );
   assert.match(
     forcedBlocks,
-    /\.scopeDot,\.liveDot,\.status i\{forced-color-adjust:none;border:1px solid CanvasText;background:CanvasText;box-shadow:none\}/u,
+    /\.steps li>i\{forced-color-adjust:none;border:1px solid CanvasText;background:Canvas\}\.steps li\[data-progress="done"\]>i\{background:CanvasText\}/u,
+  );
+  assert.match(
+    forcedBlocks,
+    /\.workerCapacity>span\{border:1px solid CanvasText\}\.workerCapacity i\{forced-color-adjust:none;background:Highlight\}/u,
   );
   assert.match(forcedBlocks, /\.dialog,\.drawer\{border-color:CanvasText;box-shadow:none\}/u);
 
-  // PlatformBoundary.module.css aligns .primaryButton and .authPage with DESIGN.md tokens and coarse sizing.
+  // The console's error and sign-in error pages use the shared entry layout: tokens, and actions of 48 px.
   assert.doesNotMatch(boundaryCss, /background:\s*var\(--wx-color-text\)/u);
   assert.match(
     boundaryCss,
-    /\.primaryButton \{\s*border-color: var\(--wx-color-accent-solid\);\s*background: var\(--wx-color-accent-solid\);\s*color: var\(--wx-color-on-solid\);\s*\}/u,
+    /\.primary \{\s*background: var\(--wx-color-accent-solid\);\s*color: var\(--wx-color-on-solid\);\s*\}/u,
   );
   assert.match(
     boundaryCss,
-    /\.primaryButton:hover \{\s*border-color: var\(--wx-color-accent-solid-hover\);\s*background: var\(--wx-color-accent-solid-hover\);\s*\}/u,
+    /\.primary:hover \{\s*background: var\(--wx-color-accent-solid-hover\);\s*\}/u,
   );
   assert.match(
     boundaryCss,
-    /\.authPage \{[\s\S]*background: var\(--wx-color-page\);\s*color: var\(--wx-color-text\);\s*\}/u,
+    /\.page \{[\s\S]*background: var\(--wx-color-page\);\s*color: var\(--wx-color-text\);\s*\}/u,
   );
   assert.match(
     boundaryCss,
-    /@media \(any-pointer: coarse\) \{\s*\.primaryButton,\s*\.secondaryButton \{\s*min-block-size: 44px;\s*\}\s*\}/u,
+    /\.primary,\s*\.quiet,\s*\.panel :global\(\.wx-button\) \{[^}]*min-block-size: 3rem;/u,
   );
 });
 
 test("shell targets, desktop sidebar density, forced-colors inactive tabs, and mobile Settings scroll cue hold (#1309)", async () => {
   const globals = await read("app/globals.css");
 
-  // A1: .switch keeps 31x18 visual track with >= 24px fine-pointer hit target and 44x44 coarse target.
+  // A1: .switch keeps 42x24 visual track with >= 24px fine-pointer hit target and 44x44 coarse target.
   assert.match(
     globals,
-    /\.switch\{position:relative;--switch-thumb-offset:13px;flex:0 0 auto;width:31px;height:18px;/u,
+    /\.switch\{position:relative;--switch-thumb-offset:16px;flex:0 0 auto;width:42px;height:24px;/u,
   );
   assert.match(
     globals,
     /\.switch::after\{content:"";position:absolute;inset:50% auto auto 50%;width:max\(100%,24px\);height:24px;min-inline-size:24px;min-block-size:24px;translate:-50% -50%;background:transparent;pointer-events:auto\}/u,
   );
 
-  // A1 + A3: coarse-pointer workspace switcher summary is >= 44x44 px and sidebar nav links stay >= 44 px.
+  // A1 + A3: coarse-pointer workspace switcher summary is >= 44x44 px.
   const coarseBlock = globals.match(
     /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),.*?\}\}/u,
   )?.[0];
@@ -453,55 +443,27 @@ test("shell targets, desktop sidebar density, forced-colors inactive tabs, and m
     coarseBlock,
     /\.workspace-select summary\{width:auto;min-inline-size:44px;min-block-size:44px\}/u,
   );
-  assert.match(
-    coarseBlock,
-    /\.sidebar nav :is\(button,a\)\{min-block-size:44px\}/u,
-  );
-
-  // A1 + A8d: mobile Settings tabs keep >= 24 px fine-pointer width, >= 44 px coarse width, and scroll affordance.
-  const phoneSettings = globals.match(
-    /@media\(max-width:760px\)\{\.operational-drawer[^\n]*\}/u,
-  )?.[0];
-  assert.ok(phoneSettings, "app/globals.css defines the mobile Settings tab strip block");
-  assert.match(
-    phoneSettings,
-    /\.settings-nav\{scroll-padding-inline:var\(--wx-space-4\);overscroll-behavior-inline:contain;scrollbar-width:thin;scrollbar-color:var\(--border-strong\) transparent\}/u,
-  );
-  assert.match(
-    phoneSettings,
-    /\.settings-nav:not\(\.settings-skeleton-nav\)\{align-items:end;gap:var\(--wx-space-4\);padding-block:0;padding-inline:var\(--wx-space-4\) var\(--wx-space-6\);overflow-y:hidden\}/u,
-  );
-  assert.match(
-    phoneSettings,
-    /\.settings-nav:not\(\.settings-skeleton-nav\) button\{min-inline-size:24px;height:48px;padding:0;border-bottom:2px solid transparent;/u,
-  );
-  assert.match(
-    globals,
-    /@media\(any-pointer:coarse\)\{\.settings-nav:not\(\.settings-skeleton-nav\) button\{min-inline-size:44px\}\}/u,
-  );
 
   // A7: .search input fills the full control block size rather than measuring 18 px.
   assert.match(
     globals,
-    /\.search input\{flex:1;min-width:0;height:100%;min-block-size:0;border:0;background:transparent;color:var\(--text\);font-size:var\(--wx-font-size-1\)\}/u,
+    /\.search input\{flex:1;min-width:0;height:100%;min-block-size:0;border:0;background:transparent;color:var\(--text\);font-size:var\(--wx-font-size-3\)\}/u,
   );
 
-  // A3: desktop sidebar nav uses tighter 32 px rows + 1 px gap and subtle non-gradient scroll styling.
-  assert.match(
-    globals,
-    /\.sidebar>nav\{min-height:0;flex:1;gap:1px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var\(--border-strong\) transparent;padding-block-end:var\(--wx-space-2\);scroll-padding-block:var\(--wx-space-2\)\}/u,
-  );
-  assert.match(
-    globals,
-    /\.sidebar nav :is\(button,a\)\{height:32px;flex-shrink:0[;}]/u,
-  );
+  // A3: every place, tab and tool of the frame is a 44 px target; the settings list grows to 64 px rows on phones.
+  const shell = await read("app/Shell.module.css");
+  assert.match(shell, /\.tabs a\s*\{[^}]*min-block-size:\s*2\.75rem;/u);
+  assert.match(shell, /\.tabs\s*\{[^}]*overflow-x:\s*auto;[^}]*overscroll-behavior-inline:\s*contain;/u);
+  assert.match(shell, /\.places a\s*\{\s*min-block-size:\s*3\.25rem;/u);
+  assert.match(shell, /\.settingsLinks a\[aria-current="page"\]\s*\{\s*min-block-size:\s*4rem;/u);
+  assert.match(shell, /\.settings\s*\{[^}]*overflow-y:\s*auto;[^}]*scrollbar-width:\s*thin;[^}]*scrollbar-color:/u);
 
   // A8a: forced-colors removes stray 2 px bottom borders from inactive tabs while preserving active Highlight.
   const forcedGlobals =
     [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ?? "";
   assert.match(
     forcedGlobals,
-    /\.tabs button:not\(\.active\):not\(\[aria-selected="true"\]\):not\(\[aria-pressed="true"\]\),\s*\.settings-nav:not\(\.settings-skeleton-nav\) button:not\(\.active\):not\(\[aria-selected="true"\]\)\s*\{border-block-end-width:\s*0\}/u,
+    /\.tabs button:not\(\.active\):not\(\[aria-selected="true"\]\):not\(\[aria-pressed="true"\]\)\s*\{border-block-end-width:\s*0\}/u,
   );
 });
 
@@ -517,6 +479,7 @@ test("Arabic product copy standardizes on WasalX, Platform search avoids slug ja
     arAuth,
     arInvitation,
     settings,
+    privacy,
     audit,
     globals,
   ] = await Promise.all([
@@ -529,6 +492,7 @@ test("Arabic product copy standardizes on WasalX, Platform search avoids slug ja
     read("lib/i18n/messages/ar/auth.ts"),
     read("lib/i18n/messages/ar/invitation.ts"),
     read("app/TenantSettings.tsx"),
+    read("app/settings/Privacy.tsx"),
     read("app/Audit.tsx"),
     read("app/globals.css"),
   ]);
@@ -575,15 +539,15 @@ test("Arabic product copy standardizes on WasalX, Platform search avoids slug ja
   );
   assert.match(
     settings,
-    /<div className="settings-secret-boundary settings-wide"><span aria-hidden="true"><MarketingIcon name="shield" \/><\/span>/u,
+    /className=\{styles\.owner\}>\s*<MarketingIcon name="lock" \/>/u,
   );
   assert.match(
-    settings,
-    /<span className="privacy-scope-icon" aria-hidden="true"><MarketingIcon name="shield" \/><\/span>/u,
+    privacy,
+    /lead=\{<IconTile icon="lock" hue="amber" \/>\}/u,
   );
   assert.match(
-    settings,
-    /<div className="privacy-export-contract"><span aria-hidden="true"><MarketingIcon name="shield" \/><\/span>/u,
+    privacy,
+    /<div className="privacy-export-contract">\s*<span aria-hidden="true">\s*<MarketingIcon name="shield" \/>\s*<\/span>/u,
   );
   assert.match(
     audit,
@@ -591,6 +555,6 @@ test("Arabic product copy standardizes on WasalX, Platform search avoids slug ja
   );
   assert.match(
     globals,
-    /:is\(\.settings-secret-boundary>span,\.privacy-scope-icon,\.privacy-export-contract>span,\.audit-export-note>span\)>\.marketing-icon\{inline-size:var\(--wx-icon-size-inline\);block-size:var\(--wx-icon-size-inline\);flex:none\}/u,
+    /:is\(\.privacy-export-contract>span,\.audit-export-note>span\)>\.marketing-icon\{inline-size:var\(--wx-icon-size-inline\);block-size:var\(--wx-icon-size-inline\);flex:none\}/u,
   );
 });

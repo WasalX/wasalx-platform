@@ -1,9 +1,12 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import {expect,type ConsoleMessage,type Page,type TestInfo} from '@playwright/test';
 import {installMetaRoutingReadFixture} from './meta-routing.fixture';
 import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
+import {englishOfficialAdminMessages} from '../../lib/i18n/messages/en/official-admin';
+import {arabicOfficialAdminMessages} from '../../lib/i18n/messages/ar/official-admin';
 import type {NumberReleaseView} from '../../lib/meta-number-release-intent';
 import type {MetaAddAccessActivationView} from '../../packages/core/src/meta-add-access-activation-contract';
 
@@ -15,7 +18,9 @@ export function consumeExpectedNumberReleaseDenial(page:Page,message:ConsoleMess
 }
 /** Local HTTP fixtures only: no number reservation, provider account or live release is modified. */
 export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:string,info:TestInfo){
+  await openNumberSections(page);
   const copy:Readonly<Record<string,string>>=locale==='ar'?arabicTenantMessages:englishTenantMessages,t=(key:string)=>copy[`tenant.metaNumberRelease.${key}`]!;
+  const admin=locale==='ar'?arabicOfficialAdminMessages:englishOfficialAdminMessages;
   const id='12000000-0000-4000-8000-000000000071',routeId='79000000-0000-4000-8000-000000000004',operationId='79000000-0000-4000-8000-000000000005',releaseId='79000000-0000-4000-8000-000000000007';
   const binding={routeId,phoneNumberId:'1234567890',disconnectOperationId:operationId};
   let view:NumberReleaseView={...binding,disconnectOperationId:null,releaseId:null,state:'REVOKED',reconnectRequiresNewConnection:true};
@@ -51,7 +56,7 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
   const detail=page.getByRole('dialog',{name:copy['tenant.connection.detailsLabel'],exact:true});
   const open=async()=>{await page.goto(`/app?view=connections&connection=${id}`,{waitUntil:"commit"});await expect(page.locator('[data-application-ready="true"]')).toBeVisible();return detail.locator(`section[aria-labelledby="number-release-${id}"]`);};
   let section=await open();const act=()=>section.getByRole('button',{name:t('action'),exact:true}),refresh=()=>section.getByRole('button',{name:t('refresh'),exact:true});
-  const dialog=()=>page.getByRole('dialog',{name:t('confirmTitle'),exact:true}),confirm=()=>dialog().getByRole('button',{name:t('action'),exact:true});
+  const dialog=()=>page.getByRole('dialog',{name:admin['officialAdmin.release.confirm'].replace('{name}','Release review'),exact:true}),confirm=()=>dialog().getByRole('button',{name:t('action'),exact:true});
   const retiredAccess=async()=>{
     const saved=detail.locator(`section[aria-labelledby="saved-access-${id}"]`);
     await expect(saved.getByText(copy['tenant.metaActivation.completed'],{exact:true})).toBeVisible();
@@ -84,7 +89,9 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
       paddingEnd:Number.parseFloat(style.paddingInlineEnd),
     };
   });
-  expect(Math.min(inlineStart,inlineEnd,blockStart,blockEnd)).toBeGreaterThan(0);
+  // A phone dialog rises from the bottom edge and fills the width; elsewhere it floats inside the window.
+  if(info.project.name==='mobile-390'){expect(blockStart).toBeGreaterThan(0);for(const edge of [inlineStart,inlineEnd,blockEnd])expect(Math.abs(edge)).toBeLessThanOrEqual(1);}
+  else expect(Math.min(inlineStart,inlineEnd,blockStart,blockEnd)).toBeGreaterThan(0);
   expect(inlineStart).toBeGreaterThanOrEqual(paddingStart);
   expect(inlineEnd).toBeGreaterThanOrEqual(paddingEnd);
   expect((await (await axeOnReady(page, 'dialog')).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()).violations).toEqual([]);
@@ -108,8 +115,8 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
   await expect(section.getByRole('status').filter({hasText:t('released')})).toBeVisible();
   await expect(act()).toHaveCount(0);
   await expect(section.getByRole('button')).toHaveText([t('refresh')]);
-  await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.start'],exact:true})).toBeDisabled();
-  await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.restart'],exact:true})).toBeDisabled();
+  await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.start'],exact:true})).toHaveCount(0);
+  await expect(detail.getByRole('button',{name:copy['tenant.connection.lifecycle.action.restart'],exact:true})).toHaveCount(0);
   expect(view).toMatchObject({state:'REVOKED',releaseId,reconnectRequiresNewConnection:true});
   expect(writes).toHaveLength(6);
   await retiredAccess();

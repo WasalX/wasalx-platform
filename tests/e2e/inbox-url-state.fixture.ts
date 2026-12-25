@@ -1,10 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
+import { conversationPage, emptyConversationExtras } from "./conversation-page";
+import type { ConversationListInput } from "../../lib/conversations-contract";
 import type { InboxTicket } from "../../lib/inbox-contract";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 
-// Issue 1489: the Inbox status filter and search live in the URL. Typing replaces the history
+// Issue 1489: the Inbox filters and search live in the URL. Typing replaces the history
 // entry, a filter change pushes one, and a reload, Back and a copied link restore both.
 
 const inbox = "/api/inbox";
@@ -49,12 +51,7 @@ const tickets: InboxTicket[] = [
   },
 ];
 
-type ListInput = {
-  state?: string;
-  query?: string;
-  before?: string;
-  ticket_number?: string;
-};
+type ListInput = ConversationListInput & { ticket_number?: string };
 
 async function installInbox(page: Page) {
   const lists: ListInput[] = [];
@@ -65,15 +62,21 @@ async function installInbox(page: Page) {
     };
     if (operation === "CHECK")
       return route.fulfill({ json: { allowed: true } });
-    if (operation !== "LIST") return route.fallback();
-    if (!input.ticket_number) lists.push(input);
+    // Filter choices come from the loaded rows when these are empty.
+    if (operation === "WAITING_SUMMARY")
+      return route.fulfill({ json: { teams: [], longest: [] } });
+    if (operation === "CONVERSATION_START_OPTIONS")
+      return route.fulfill({ json: { connections: [] } });
+    const extras = emptyConversationExtras(operation);
+    if (extras) return route.fulfill({ json: extras });
+    if (operation !== "CONVERSATION_LIST") return route.fallback();
+    lists.push(input);
     const items = tickets.filter(
       (row) =>
-        (!input.ticket_number || row.number === input.ticket_number) &&
-        (!input.state || (input.state === "closed") === row.closed) &&
+        (input.closed === true) === row.closed &&
         (!input.query || row.title.includes(input.query)),
     );
-    return route.fulfill({ json: { items, next_cursor: null } });
+    return route.fulfill({ json: conversationPage(items) });
   });
   return lists;
 }
@@ -86,10 +89,22 @@ export function registerInboxUrlStateJourneys(
   if (role !== "supervisor") return;
   const t = createTranslator(getMessages(locale));
   const query = locale === "ar" ? "طلب استرداد" : "refund";
-  const filter = (page: Page) =>
-    page.getByRole("combobox", { name: t("inbox.filter"), exact: true });
+  const list = (page: Page) =>
+    page.getByRole("complementary", { name: t("inboxList.list"), exact: true });
+  const closedChip = (page: Page) =>
+    list(page).getByRole("button", {
+      name: t("inboxList.closed"),
+      exact: true,
+    });
+  const showFilters = async (page: Page) => {
+    if (!(await closedChip(page).isVisible()))
+      await list(page).locator('[aria-controls="inbox-filters"]').click();
+  };
   const search = (page: Page) =>
-    page.getByRole("searchbox", { name: t("inbox.search"), exact: true });
+    page.getByRole("searchbox", {
+      name: t("inboxList.searchLabel"),
+      exact: true,
+    });
   const row = (page: Page, title: string) =>
     page.getByRole("button").filter({ hasText: title });
   const params = (page: Page) => {
@@ -106,7 +121,12 @@ export function registerInboxUrlStateJourneys(
     lists: ListInput[],
     state: "open" | "closed",
   ) => {
-    await expect(filter(page)).toHaveValue(state);
+    await showFilters(page);
+    await expect(closedChip(page)).toHaveAttribute(
+      "aria-pressed",
+      String(state === "closed"),
+    );
+    // A search from the address opens its field.
     await expect(search(page)).toHaveValue(query);
     const shown = state === "open" ? tickets[1]! : tickets[2]!;
     const hidden = state === "open" ? tickets[2]! : tickets[1]!;
@@ -115,7 +135,14 @@ export function registerInboxUrlStateJourneys(
     await expect(
       row(page, state === "open" ? tickets[0]!.title : tickets[3]!.title),
     ).toHaveCount(0);
-    await expect.poll(() => lists.at(-1)).toMatchObject({ state, query });
+    await expect
+      .poll(() => lists.at(-1))
+      .toEqual({
+        view: "all",
+        limit: 50,
+        query,
+        ...(state === "closed" ? { closed: true } : {}),
+      });
   };
 
   test("Inbox filter and search persist in the URL across reload, history and a copied link", async ({
@@ -123,19 +150,23 @@ export function registerInboxUrlStateJourneys(
   }) => {
     const lists = await installInbox(page);
     await open(page, "inbox");
-    await expect(filter(page)).toHaveValue("open");
     await expect(row(page, tickets[0]!.title)).toBeVisible();
+    await expect(search(page)).toHaveCount(0);
     expect(params(page)).toEqual({ filter: null, q: null });
 
     // Typing replaces the current history entry.
     const typedFrom = await historyLength(page);
+    await list(page)
+      .getByRole("button", { name: t("inboxList.search"), exact: true })
+      .click();
+    await expect(search(page)).toBeFocused();
     await search(page).fill(query);
     await expect.poll(() => params(page)).toEqual({ filter: null, q: query });
     expect(await historyLength(page)).toBe(typedFrom);
     await expectRestored(page, lists, "open");
 
     // A filter change pushes one entry so Back returns to the previous filter.
-    await filter(page).selectOption("closed");
+    await closedChip(page).click();
     await expect
       .poll(() => params(page))
       .toEqual({ filter: "closed", q: query });
@@ -166,14 +197,18 @@ export function registerInboxUrlStateJourneys(
       await expectRestored(shared, sharedLists, "closed");
       expect(params(shared)).toEqual({ filter: "closed", q: query });
 
-      // All is kept by name, and an unknown filter falls back to Open and leaves the URL.
-      await filter(shared).selectOption("all");
-      await expect.poll(() => params(shared).filter).toBe("all");
-      await expect(row(shared, tickets[1]!.title)).toBeVisible();
-      await expect(row(shared, tickets[2]!.title)).toBeVisible();
-      await expect.poll(() => sharedLists.at(-1)).toEqual({ limit: 50, query });
+      // Filters combine in one value, and an unknown filter falls back to All and leaves the URL.
+      await list(shared)
+        .getByRole("group", { name: t("inboxList.view"), exact: true })
+        .getByRole("button", { name: t("inboxList.view.mine") })
+        .click();
+      await expect.poll(() => params(shared).filter).toBe("mine.closed");
+      await expect
+        .poll(() => sharedLists.at(-1))
+        .toEqual({ view: "mine", limit: 50, closed: true, query });
       await shared.goto(copied.replace("filter=closed", "filter=nonsense"));
-      await expect(filter(shared)).toHaveValue("open");
+      await expect(row(shared, tickets[1]!.title)).toBeVisible();
+      await expect(row(shared, tickets[2]!.title)).toHaveCount(0);
       await expect
         .poll(() => params(shared))
         .toEqual({ filter: null, q: query });

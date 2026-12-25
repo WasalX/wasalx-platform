@@ -14,7 +14,9 @@ export type TenantViewId =
   | "team"
   | "support"
   | "audit"
-  | "settings";
+  | "settings"
+  | "reports"
+  | "library";
 
 /** Single source of truth for tenant view access (fail-closed). */
 export function canAccessTenantView(
@@ -34,12 +36,15 @@ export function canAccessTenantView(
       return can(role, "group:read");
     case "rules":
       return can(role, "rule:read");
+    case "library":
     case "automation":
     case "plugins":
     case "routing":
       return can(role, "bot:read");
     case "cases":
       return !isPrivateDemo && can(role, "case:read");
+    case "reports":
+      return !isPrivateDemo && can(role, "team:read") && can(role, "ticket:read");
     case "deliveries":
       return can(role, "delivery:read");
     case "team":

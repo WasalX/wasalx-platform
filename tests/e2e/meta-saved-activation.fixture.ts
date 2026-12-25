@@ -1,3 +1,4 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import {installMetaRoutingReadFixture} from "./meta-routing.fixture";
 import {expect,type ConsoleMessage,type Page,type TestInfo} from '@playwright/test';
@@ -16,6 +17,7 @@ export function consumeExpectedActivationDenial(page:Page,message:ConsoleMessage
 }
 /** Local HTTP fixtures: receiving state and provider readbacks are simulated. */
 export async function metaSavedActivationJourney(page:Page,locale:'en'|'ar',role:string,info:TestInfo){
+  await openNumberSections(page);
  const copy:Readonly<Record<string,string>>=locale==='ar'?arabicTenantMessages:englishTenantMessages,t=(key:string)=>copy[key]!;
  const id='12000000-0000-4000-8000-000000000071',other='12000000-0000-4000-8000-000000000072',version='a'.repeat(64);
  let state='PAUSED',postMode:'ok'|'lost'|'reauth'='ok',wrong=false,holdRead=false,release:(()=>void)|undefined;

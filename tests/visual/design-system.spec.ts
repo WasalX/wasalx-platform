@@ -60,20 +60,25 @@ for (const storyId of visualStories) {
 test("platform operations story provides a keyboard-safe responsive browser lane", async ({ page }) => {
   await page.goto("/iframe.html?id=product-platform-operations--dark&viewMode=story&globals=a11y.manual:!true", { waitUntil: "networkidle" });
   const root = page.locator("#storybook-root");
-  await expect(root.getByRole("heading", { level: 1, name: "Operational control, without tenant data exposure." })).toBeVisible();
-  await expect(root.getByRole("region", { name: "Workspace operations table" })).toBeVisible();
+  await expect(root.getByRole("heading", { level: 1, name: "Workspaces" })).toBeVisible();
+  await expect(root.getByRole("region", { name: "Workspaces table" })).toBeVisible();
 
-  const newWorkspace = root.getByRole("button", { name: "New workspace" });
+  const newWorkspace = root.getByRole("button", { name: "New", exact: true });
   await newWorkspace.click();
-  const dialog = root.getByRole("dialog", { name: "Provision a workspace" });
+  const dialog = root.getByRole("dialog", { name: "New workspace" });
   await expect(dialog).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(newWorkspace).toBeFocused();
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await root.getByRole("button", { name: "Open navigation" }).click();
-  await expect(root.getByRole("button", { name: "Close navigation" })).toHaveAttribute("aria-expanded", "true");
+  const places = root.getByRole("navigation", { name: "Console places" });
+  for (const name of ["Workers", "Support", "Costs", "Reviews", "Workspaces"]) {
+    const place = places.getByRole("link", { name, exact: true });
+    await place.click();
+    await expect(place).toHaveAttribute("aria-current", "page");
+    await expect(root.getByRole("heading", { level: 1, name: name === "Support" ? "Support access" : name, exact: true })).toBeVisible();
+  }
   const overflow = await root.evaluate((element) => element.scrollWidth - element.clientWidth);
   expect(overflow, "platform operations must not overflow the mobile viewport").toBeLessThanOrEqual(1);
 
@@ -97,11 +102,11 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
       return route.fulfill({json:{id,state,version}});
     });
     await page.setViewportSize({width,height:844});
-    await page.goto(`/iframe.html?id=product-platform-operations--${locale==="ar"?"arabic":"dark"}&viewMode=story&globals=a11y.manual:!true`);
+    await page.goto(`/iframe.html?id=product-platform-operations--${locale==="ar"?"arabic":"dark"}&viewMode=story&globals=a11y.manual:!true#meta-deletion`);
     const root=page.locator("#meta-deletion");await root.getByRole("button",{name:messages["platform.deletion.refresh"],exact:true}).click();
-    await root.getByRole("button",{name:messages["platform.deletion.review"],exact:true}).click();
+    await root.locator("article").getByRole("button").filter({hasText:messages["operatorTools.review"]}).click();
     // Playwright follows the enclosing label to its enabled select for toBeDisabled.
-    await expect(root.getByRole("option",{name:messages["platform.deletion.state.REFUSED"],exact:true})).toHaveJSProperty("disabled",true);
+    await expect(root.getByRole("option",{name:messages["operatorTools.deletion.state.REFUSED"],exact:true})).toHaveJSProperty("disabled",true);
     const disposition=root.getByRole("combobox",{name:messages["platform.deletion.disposition"],exact:true});
     await expect(disposition).toHaveValue("NEEDS_INFORMATION");
     await disposition.focus();await disposition.press("End");
@@ -112,7 +117,7 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     await root.getByRole("button",{name:messages["platform.deletion.saveReview"],exact:true}).click();
     await expect(root.getByRole("alert")).toBeVisible();await expect(root.locator('input[type="file"]')).toBeDisabled();
     await root.getByRole("button",{name:messages["platform.deletion.retry"],exact:true}).click();
-    await expect(root).toContainText(messages["platform.deletion.state.NEEDS_INFORMATION"]);await expect.poll(()=>posts).toBe(2);
+    await expect(root.locator("article")).toContainText(messages["operatorTools.deletion.state.NEEDS_INFORMATION"]);await expect.poll(()=>posts).toBe(2);
     expect(await root.evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
     const accessibility=await (await axeOnReady(page, "#meta-deletion")).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();expect(accessibility.violations).toEqual([]);
     const screenshot = await root.screenshot({ path: `output/playwright/inbox/synthetic/deletion-review-${locale}-${width}.png` });

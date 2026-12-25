@@ -1,5 +1,6 @@
 import { waitForTenantView } from "./tenant-view-ready";
 import { registerSliceOneJourneys } from "./slice-one.fixture";
+import { registerInboxDayJourney } from "./inbox-day.fixture";
 import { registerSliceOneInboxJourneys } from "./slice-one-inbox.fixture";
 import { registerSliceOneAdminAndAccessJourneys } from "./slice-one-admin-access.fixture";
 import {
@@ -10,6 +11,7 @@ import {
   setExpectedNetworkErrors,
 } from "./application-spec.fixture";
 import { expect, test } from "@playwright/test";
+import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 
 installApplicationHooks();
 
@@ -38,14 +40,23 @@ installApplicationHooks();
       await route.fulfill({ response, json: [ended, current] });
     });
     await open(page, "cases");
-    const past = page.getByText("Past links", { exact: true }).locator("..");
-    await expect(past.locator("strong")).toHaveText("1");
+    // One link has ended, whether or not a newer case replaced it.
+    const past = page
+      .getByRole("row")
+      .filter({ has: page.getByRole("cell", { name: "Ended", exact: true }) });
+    await expect(past).toHaveCount(1);
     await expect(
-      page.getByText("Link ended now", { exact: true }),
+      page.getByText("Ended now", { exact: true }),
     ).toBeVisible();
     linked = true;
     await page.reload();
-    await expect(past.locator("strong")).toHaveText("1");
+    await expect(past).toHaveCount(1);
+    await page
+      .getByRole("group", { name: "Filter by status", exact: true })
+      .getByRole("button", { name: "Ended", exact: true })
+      .click();
+    await expect(page.getByRole("status").filter({ hasText: /^1 case$/u })).toBeAttached();
+    await expect(past).toHaveCount(1);
 
     await page.route("**/api/team", async (route) => {
       const response = await route.fetch();
@@ -55,12 +66,19 @@ installApplicationHooks();
       await route.fulfill({ response, json: data });
     });
     await open(page, "team");
-    const pending = page
-      .locator(".team-summary > div")
-      .filter({ has: page.getByText("Pending invitations", { exact: true }) });
-    await expect(pending).toContainText("Invitation details are restricted");
-    await expect(pending.locator("strong")).not.toHaveText("0");
-    await expect(pending).not.toContainText("No invitations waiting");
+    // Hidden invitations are named as restricted, never shown as none waiting.
+    const team = page.locator(".team-layout");
+    await expect(team.getByRole("table").getByRole("row").nth(1)).toBeVisible();
+    await expect(
+      team.getByText(
+        englishMessages["tenant.team.invitations.restrictedBody"],
+        { exact: true },
+      ),
+    ).toBeVisible();
+    await expect(team.getByText("Invited", { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Invite", exact: true }),
+    ).toHaveCount(0);
 
     await page.route("**/api/dashboard", async (route) => {
       const response = await route.fetch();
@@ -86,12 +104,14 @@ installApplicationHooks();
       document.dispatchEvent(new Event("visibilitychange")),
     );
     await refreshed;
-    const paused = page.getByRole("row", { name: /Operations line/u });
+    const paused = page
+      .getByRole("listitem")
+      .filter({ hasText: "Operations line" });
     await expect(paused).toContainText("Paused");
-    await expect(paused).not.toContainText("Attention needed");
+    await expect(paused).not.toContainText("Needs reconnecting");
     await expect(
-      page.getByRole("row", { name: /Returns desk/u }),
-    ).toContainText("Action required");
+      page.getByRole("listitem").filter({ hasText: "Returns desk" }),
+    ).toContainText("Needs reconnecting");
   },
 );
 
@@ -101,37 +121,37 @@ installApplicationHooks();
     test.skip(testInfo.project.name !== "desktop");
 
     await open(page, "deliveries");
-    await page.getByRole("button", { name: "Inspect" }).first().click();
+    await page.getByRole("button", { name: "Open message" }).first().click();
     const deliveryDialog = page.getByRole("dialog", {
-      name: "Delivery timeline",
+      name: "Message details",
     });
     await expect(
-      deliveryDialog.getByRole("heading", { name: "Delivery timeline" }),
+      deliveryDialog.getByRole("heading", { name: "Message details" }),
     ).toBeVisible();
     await expect(
-      deliveryDialog.getByRole("heading", { name: "Current delivery state" }),
+      deliveryDialog.getByRole("heading", { name: "Details", exact: true }),
     ).toBeVisible();
     await deliveryDialog
-      .getByRole("button", { name: "Close delivery details" })
+      .getByRole("button", { name: "Close message details" })
       .click();
-    await page.getByRole("button", { name: "Operator review" }).click();
-    await expect(page.getByText("Manual review queue")).toBeVisible();
+    await page.getByRole("button", { name: "To check" }).click();
+    await expect(
+      page.getByRole("button", { name: "To check" }),
+    ).toHaveAttribute("aria-pressed", "true");
     const identifierReview = page.getByRole("row", {
-      name: /Identifier limit exceeded/iu,
+      name: /Too many references in one message/iu,
     });
-    await identifierReview.getByRole("button", { name: "Review" }).click();
+    await identifierReview.getByRole("button", { name: "Check" }).click();
     const reviewDialog = page.getByRole("dialog", {
-      name: /Identifier limit exceeded/iu,
+      name: /Too many references in one message/iu,
     });
     await expect(reviewDialog).toBeVisible();
     await expect(
       reviewDialog.getByRole("heading", {
-        name: /Identifier limit exceeded/iu,
+        name: /Too many references in one message/iu,
       }),
     ).toBeVisible();
-    await reviewDialog
-      .getByRole("button", { name: "Close review item" })
-      .click();
+    await reviewDialog.getByRole("button", { name: "Close item" }).click();
   },
 );
 
@@ -140,8 +160,8 @@ installApplicationHooks();
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     for (const [state, heading] of [
-      ["RESOLVED", "Review resolved"],
-      ["DISCARDED", "Review dismissed"],
+      ["RESOLVED", "Checked"],
+      ["DISCARDED", "Dismissed"],
     ]) {
       const review = {
         id: "33333333-3333-4333-8333-333333333333",
@@ -160,30 +180,27 @@ installApplicationHooks();
         route.fulfill({ json: review }),
       );
       await open(page, "deliveries");
-      await page
-        .getByRole("button", { name: "Operator review", exact: true })
-        .click();
+      await page.getByRole("button", { name: /^To check/u }).click();
       await page
         .getByRole("row")
         .filter({ hasText: heading })
-        .getByRole("button", { name: "Review", exact: true })
+        .getByRole("button", { name: "Check", exact: true })
         .click();
       const dialog = page.getByRole("dialog", { name: heading, exact: true });
       await expect(dialog).toBeVisible();
       await expect(
-        dialog.getByText(
-          "This review is closed. Original reason: Delivery outcome unknown.",
-          { exact: true },
-        ),
+        dialog.getByText("Nothing left to do. It was: Was this message sent?", {
+          exact: true,
+        }),
       ).toBeVisible();
       await expect(
         dialog.getByRole("button", {
-          name: "I verified delivery",
+          name: "It was sent",
           exact: true,
         }),
       ).toHaveCount(0);
       await dialog
-        .getByRole("button", { name: "Close review item", exact: true })
+        .getByRole("button", { name: "Close item", exact: true })
         .click();
       await page.unroute("**/api/reviews");
       await page.unroute(`**/api/reviews/${review.id}`);
@@ -200,16 +217,16 @@ installApplicationHooks();
     ]);
     for (const item of [
       {
-        reason: "Delivery outcome unknown",
-        action: "I verified — record as sent",
+        reason: "Was this message sent?",
+        action: "It was sent",
         title: "Record this message as sent?",
         code: "DELIVERY_CONFIRMED_SENT",
         confirmation: "SENT",
       },
       {
-        reason: "External action outcome unknown",
-        action: "I verified — record as completed",
-        title: "Record this action as completed?",
+        reason: "Was this action done?",
+        action: "It was done",
+        title: "Record this action as done?",
         code: "ACTION_ALREADY_COMPLETED",
         confirmation: undefined,
       },
@@ -237,13 +254,11 @@ installApplicationHooks();
           });
       });
       await open(page, "deliveries");
-      await page
-        .getByRole("button", { name: "Operator review", exact: true })
-        .click();
+      await page.getByRole("button", { name: /^To check/u }).click();
       await page
         .getByRole("row")
         .filter({ hasText: item.reason })
-        .getByRole("button", { name: "Review", exact: true })
+        .getByRole("button", { name: "Check", exact: true })
         .click();
       const reviewDialog = page.getByRole("dialog", {
         name: item.reason,
@@ -275,7 +290,7 @@ installApplicationHooks();
       await confirm.click();
       await expect.poll(() => requests.length).toBe(1);
       await expect(
-        confirmation.getByRole("button", { name: "Recording…", exact: true }),
+        confirmation.getByRole("button", { name: "Saving…", exact: true }),
       ).toBeDisabled();
       expect(requests[0].body).toMatchObject({
         expectedVersion: 1,
@@ -291,7 +306,7 @@ installApplicationHooks();
       await expect(confirmation).toBeHidden();
       await expect(
         reviewDialog.getByRole("button", {
-          name: "Close review item",
+          name: "Close item",
           exact: true,
         }),
       ).toBeHidden();
@@ -327,11 +342,13 @@ installApplicationHooks();
     await open(page, "deliveries");
     const row = page
       .getByRole("row")
-      .filter({ has: page.getByRole("button", { name: "Retry", exact: true }) })
+      .filter({
+        has: page.getByRole("button", { name: "Try again", exact: true }),
+      })
       .first();
-    await row.getByRole("button", { name: "Retry", exact: true }).click();
+    await row.getByRole("button", { name: "Try again", exact: true }).click();
     const pending = page.getByRole("button", {
-      name: "Scheduling retry…",
+      name: "Trying…",
       exact: true,
     });
     await expect(pending).toBeDisabled();
@@ -340,16 +357,16 @@ installApplicationHooks();
     expect(keys).toHaveLength(1);
     release();
     await expect(
-      page.getByRole("button", { name: "Retry same request", exact: true }),
+      row.getByRole("button", { name: "Try again", exact: true }),
     ).toBeVisible();
-    await row.getByRole("button", { name: "Retry", exact: true }).click();
+    await row.getByRole("button", { name: "Try again", exact: true }).click();
     await expect.poll(() => keys.length).toBe(2);
     expect(keys[1]).toBe(keys[0]);
     expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/u);
     await expect(page.getByRole("status")).toContainText(
-      "Delivery scheduled for another attempt.",
+      "Trying to send it again.",
     );
-    await row.getByRole("button", { name: "Retry", exact: true }).click();
+    await row.getByRole("button", { name: "Try again", exact: true }).click();
     expect(keys).toHaveLength(2);
   },
 );
@@ -388,10 +405,8 @@ installApplicationHooks();
       "/app?view=deliveries&delivery=16000000-0000-4000-8000-000000000003",
     );
     await waitForTenantView(page, "deliveries");
-    const dialog = page.getByRole("dialog", { name: "Delivery timeline" });
-    await expect(
-      dialog.getByText("Next automatic check:", { exact: true }),
-    ).toBeVisible();
+    const dialog = page.getByRole("dialog", { name: "Message details" });
+    await expect(dialog.getByText("Next try:", { exact: true })).toBeVisible();
     await expect(
       dialog.getByText("in 3 minutes", { exact: true }),
     ).toBeVisible();
@@ -399,9 +414,7 @@ installApplicationHooks();
       document.dispatchEvent(new Event("visibilitychange")),
     );
     await expect.poll(() => requests).toBe(2);
-    await expect(
-      dialog.getByText("Loading delivery evidence…", { exact: true }),
-    ).toHaveCount(0);
+    await expect(dialog.getByText("Loading…", { exact: true })).toHaveCount(0);
     const refreshed = page.waitForResponse((response) =>
       response
         .url()
@@ -417,4 +430,5 @@ installApplicationHooks();
 
 registerSliceOneJourneys("en", role, open, expectPathFailure);
 registerSliceOneInboxJourneys("en", role, open, expectPathFailure);
+registerInboxDayJourney("en", role, open);
 registerSliceOneAdminAndAccessJourneys("en", role, open, expectPathFailure);

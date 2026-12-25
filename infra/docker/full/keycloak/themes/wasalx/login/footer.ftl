@@ -1,7 +1,11 @@
 <#-- Native keycloak.v2 footer extension; forms, MFA and recovery remain inherited. -->
 <#macro content>
   <div class="wasalx-auth-footer">
-    <a href="${properties.wasalxHomeUrl}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m10 5-7 7 7 7M3 12h18"/></svg>${msg("wasalxBackHome")}</a>
+<#-- The logo above the card links home. -->
+    <a class="wasalx-mark" href="${properties.wasalxHomeUrl}"><span aria-hidden="true">W</span><span class="wasalx-visually-hidden">${msg("wasalxBackHome")}</span></a>
+    <div class="wasalx-auth-links">
+      <#if .globals.wasalxForgotPassword??><a href="${url.loginResetCredentialsUrl}">${msg("doForgotPassword")}</a></#if>
+    </div>
     <label class="wasalx-auth-appearance" title="${msg('wasalxAppearance')}" hidden>
       <span class="wasalx-visually-hidden">${msg("wasalxAppearance")}</span>
       <svg class="wasalx-appearance-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

@@ -12,7 +12,7 @@ export function createTeamNumberUi({page,origin}) {
     await open(member);await page.locator('#member-whatsapp').fill(numbers.join('\n'));
     const [response]=await Promise.all([
       page.waitForResponse(r=>new URL(r.url()).pathname===`/api/team/members/${member.id}`&&r.request().method()==='PATCH',{timeout:20000}),
-      page.getByRole('button',{name:'Save access',exact:true}).click()
+      page.getByRole('button',{name:'Save',exact:true}).click()
     ]);return response.status();
   };
   const inspectRejection=async({member,numbers,status})=>{
@@ -22,7 +22,7 @@ export function createTeamNumberUi({page,origin}) {
     const guard=async route=>{const request=route.request();if(request.method()==='PATCH'&&new URL(request.url()).pathname===path){attempts++;await route.abort('blockedbyclient');}else await route.fallback();};
     await page.route('**/api/team/members/*',guard);
     try{
-      await page.getByRole('button',{name:'Save access',exact:true}).click();
+      await page.getByRole('button',{name:'Save',exact:true}).click();
       const alert=page.getByRole('alert');await alert.waitFor({state:'visible',timeout:10000});
       const actionableNumberFeedback=/number|international|duplicate/i.test(await alert.innerText());
       assert.equal(attempts,0,'Client validation unexpectedly attempted a membership write');

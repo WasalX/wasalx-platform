@@ -1,0 +1,894 @@
+/* The frame of the workspace: the rail of places, the page title and its sections, and the bars that replace the rail on small screens. */
+.shell {
+  --shell-nav-height: 0px;
+
+  position: relative;
+  min-block-size: 100dvh;
+  padding-inline-start: var(--wx-sidebar-width);
+  background: var(--wx-color-page);
+}
+
+.rail {
+  position: fixed;
+  z-index: 10;
+  inset-block: 0;
+  inset-inline-start: 0;
+  display: flex;
+  box-sizing: border-box;
+  inline-size: var(--wx-sidebar-width);
+  flex-direction: column;
+  align-items: center;
+  gap: var(--wx-space-8);
+  padding-block: var(--wx-space-4);
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.logo {
+  display: grid;
+  inline-size: var(--wx-control-height);
+  block-size: var(--wx-control-height);
+  flex: none;
+  place-items: center;
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-accent-solid);
+  color: var(--wx-color-on-solid);
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.places {
+  display: flex;
+  inline-size: 100%;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+}
+
+.places a {
+  position: relative;
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--wx-space-1);
+  border-radius: var(--wx-radius-control);
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-1);
+  font-weight: var(--wx-weight-medium);
+  line-height: var(--wx-line-height-default);
+  text-align: center;
+  text-decoration: none;
+}
+
+.places a:hover {
+  color: var(--wx-color-text);
+}
+
+.places a[aria-current="page"] {
+  color: var(--wx-hue-violet-text);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.places a:focus-visible,
+.settings a:focus-visible,
+.tabs a:focus-visible {
+  outline-offset: -2px;
+}
+
+.placeIcon {
+  display: grid;
+  inline-size: 2.75rem;
+  block-size: var(--wx-control-height);
+  place-items: center;
+  border-radius: var(--wx-radius-control);
+}
+
+.placeIcon svg {
+  inline-size: 1.375rem;
+  block-size: 1.375rem;
+}
+
+.places a[aria-current="page"] .placeIcon {
+  background: var(--wx-hue-violet-soft);
+}
+
+.places a:not([aria-current="page"]):hover .placeIcon {
+  background: var(--wx-color-surface-selected);
+}
+
+/* At least as wide as it is tall, so one digit makes a circle. */
+.places em {
+  position: absolute;
+  inset-block-start: calc(-1 * var(--wx-space-1));
+  inset-inline-start: calc(50% + var(--wx-space-2));
+  box-sizing: border-box;
+  min-inline-size: 1.25rem;
+  block-size: 1.25rem;
+  padding-inline: var(--wx-space-1);
+  border: 2px solid var(--wx-color-page);
+  border-radius: var(--wx-radius-dialog);
+  background: var(--wx-color-accent-solid);
+  color: var(--wx-color-on-solid);
+  font-size: var(--wx-font-size-1);
+  font-style: normal;
+  font-weight: var(--wx-weight-semibold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1rem;
+}
+
+.tools {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--wx-space-3);
+  margin-block-start: auto;
+}
+
+.tools > button,
+.tools :global(.notification) {
+  display: grid;
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  place-items: center;
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: transparent;
+  color: var(--wx-color-text-muted);
+  padding: 0;
+}
+
+.tools > button:hover,
+.tools :global(.notification):hover {
+  background: var(--wx-color-surface-selected);
+  color: var(--wx-color-text);
+}
+
+.tools :global(.notification) svg {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
+.tools :global(.notification) i {
+  inset-block-start: var(--wx-space-3);
+  inset-inline-end: var(--wx-space-3);
+}
+
+.tools > .account {
+  position: relative;
+  border-radius: 50%;
+}
+
+.account i {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+  box-sizing: border-box;
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+  border: 2px solid var(--wx-color-page);
+  border-radius: 50%;
+  background: var(--wx-hue-teal-solid);
+}
+
+.main {
+  min-inline-size: 0;
+}
+
+.main:focus {
+  outline: none;
+}
+
+.page,
+.accountPage {
+  box-sizing: border-box;
+  max-inline-size: calc(var(--wx-content-max) + 2 * var(--wx-space-8));
+  padding: var(--wx-space-8);
+}
+
+.page {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+}
+
+.page[hidden] {
+  display: none;
+}
+
+.accountPage {
+  display: flex;
+  max-inline-size: 44rem;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+}
+
+.heading {
+  display: flex;
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: 2.75rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2) var(--wx-space-3);
+}
+
+.heading h1 {
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--wx-font-size-6);
+  font-weight: var(--wx-weight-semibold);
+  letter-spacing: -0.02em;
+  line-height: var(--wx-line-height-compact);
+}
+
+[lang="ar"] .heading h1 {
+  letter-spacing: 0;
+}
+
+.heading h1:focus:not(:focus-visible) {
+  outline: none;
+}
+
+/* An open record shows its own name and way back; the page title stays for screen readers. */
+.record {
+  min-inline-size: 0;
+}
+
+.record:empty {
+  display: none;
+}
+
+.heading:has(> .record:not(:empty)) {
+  align-items: flex-end;
+}
+
+.heading:has(> .record:not(:empty)) h1 {
+  position: absolute;
+  overflow: hidden;
+  inline-size: 1px;
+  block-size: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* With large text the tag ends in an ellipsis; its title keeps the full sentence. */
+.environment {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--wx-space-2);
+  margin-inline-start: auto;
+}
+
+.actions > * {
+  white-space: nowrap;
+}
+
+.back,
+.phoneTitle,
+.person {
+  display: none;
+}
+
+.tabs {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  gap: var(--wx-space-1);
+  overflow-x: auto;
+  border-block-end: 1px solid var(--wx-color-border);
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+
+.tabs a {
+  display: flex;
+  min-block-size: 2.75rem;
+  min-inline-size: 2.75rem;
+  justify-content: center;
+  flex: none;
+  align-items: center;
+  border-block-end: 2px solid transparent;
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+  padding-inline: var(--wx-space-3);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.tabs a:hover {
+  color: var(--wx-color-text);
+}
+
+.tabs a[aria-current="page"] {
+  border-color: var(--wx-color-accent-solid);
+  color: var(--wx-hue-violet-text);
+}
+
+.content {
+  min-inline-size: 0;
+  overflow-x: clip;
+}
+
+.content > * {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+/* Settings: the sections stand between the rail and the open section, and keep their share of the width when the text is enlarged. */
+.shell[data-settings] .page {
+  display: grid;
+  max-inline-size: calc(var(--wx-content-max) + 13.5rem);
+  grid-template:
+    "nav heading" auto
+    "nav content" 1fr / min(13.5rem, 28%) minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--wx-space-8);
+  padding-inline-start: var(--wx-space-2);
+}
+
+.shell[data-settings] .page[hidden] {
+  display: none;
+}
+
+.shell[data-settings] .heading {
+  grid-area: heading;
+}
+
+.shell[data-settings] .content {
+  grid-area: content;
+}
+
+.settings {
+  position: sticky;
+  inset-block-start: var(--wx-space-8);
+  display: flex;
+  box-sizing: border-box;
+  max-block-size: calc(100dvh - 2 * var(--wx-space-8));
+  flex-direction: column;
+  grid-area: nav;
+  gap: var(--wx-space-4);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--wx-color-border-strong) transparent;
+}
+
+.settingsTitle {
+  display: flex;
+  min-block-size: 2.75rem;
+  align-items: center;
+  font-size: var(--wx-font-size-5);
+  font-weight: var(--wx-weight-semibold);
+  padding-inline: var(--wx-space-3);
+}
+
+.settingsGroup {
+  display: block;
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
+  padding-block-end: var(--wx-space-1);
+  padding-inline: var(--wx-space-3);
+}
+
+.settingsLinks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+}
+
+.settingsLinks a {
+  display: flex;
+  min-block-size: 2.5rem;
+  align-items: center;
+  gap: var(--wx-space-3);
+  border-radius: var(--wx-radius-control);
+  color: var(--wx-color-text);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+  padding-inline: var(--wx-space-3);
+  text-decoration: none;
+}
+
+.settingsLinks a > svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  flex: none;
+}
+
+.settingsLinks a:hover {
+  background: var(--wx-color-surface-selected);
+}
+
+.settingsLinks a[aria-current="page"] {
+  background: var(--wx-hue-violet-soft);
+  color: var(--wx-hue-violet-text);
+}
+
+.settingsChevron {
+  display: none;
+}
+
+[dir="rtl"] .settingsChevron,
+[dir="rtl"] .back svg {
+  transform: scaleX(-1);
+}
+
+/* The Inbox fills the window; its own list shows the title. */
+.shell[data-place="inbox"] .page {
+  block-size: 100dvh;
+  max-inline-size: none;
+  gap: 0;
+  padding: var(--wx-space-2);
+  padding-inline-start: 0;
+}
+
+.shell[data-place="inbox"] .heading {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  min-block-size: 0;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shell[data-place="inbox"] .content {
+  display: flex;
+  min-block-size: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.shell[data-place="inbox"] .content > :last-child {
+  min-block-size: 0;
+  flex: 1;
+}
+
+/* A new workspace shows only its first steps, in the middle of the window. */
+.shell:has(:global([data-first-steps])) .heading {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  min-block-size: 0;
+  overflow: hidden;
+  padding: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shell:has(:global([data-first-steps])) .tabs {
+  display: none;
+}
+
+.language fieldset {
+  display: inline-flex;
+  gap: var(--wx-space-1);
+  margin: 0;
+  padding: var(--wx-space-1);
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-hue-gray-soft);
+}
+
+.language button {
+  min-block-size: 2.75rem;
+  border: 0;
+  border-radius: var(--wx-radius-tag);
+  background: transparent;
+  box-shadow: none;
+  color: var(--wx-color-text-muted);
+  font-weight: var(--wx-weight-medium);
+  padding-inline: var(--wx-space-3);
+}
+
+.language button[aria-pressed="true"] {
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+}
+
+.language p {
+  margin: var(--wx-space-1) 0 0;
+  color: var(--wx-color-danger);
+  font-size: var(--wx-font-size-1);
+}
+
+/* Small tablets and phones: the places move to a bar at the bottom, the tools beside the title. */
+@media (width <= 900px) {
+  .shell {
+    --shell-nav-height: calc(
+      var(--wx-phone-nav-height) + env(safe-area-inset-bottom)
+    );
+
+    padding-block-end: var(--shell-nav-height);
+    padding-inline-start: 0;
+  }
+
+  .rail {
+    display: contents;
+  }
+
+  .logo {
+    display: none;
+  }
+
+  .places {
+    position: fixed;
+    z-index: 10;
+    inset-block-end: 0;
+    inset-inline: 0;
+    display: grid;
+    box-sizing: border-box;
+    block-size: var(--shell-nav-height);
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    align-items: start;
+    gap: 0;
+    border-block-start: 1px solid var(--wx-color-border);
+    background: var(--wx-color-surface);
+    padding-block: var(--wx-space-2) env(safe-area-inset-bottom);
+  }
+
+  .places a {
+    min-block-size: 3.25rem;
+    gap: 0;
+  }
+
+  .placeIcon {
+    max-inline-size: 100%;
+    block-size: 1.875rem;
+  }
+
+  .places em {
+    border-color: var(--wx-color-surface);
+  }
+
+  .tools {
+    position: absolute;
+    z-index: 9;
+    flex-direction: row;
+    gap: var(--wx-space-1);
+    inset-block-start: var(--wx-space-6);
+    inset-inline-end: var(--wx-space-6);
+  }
+
+  /* With large text the three tools stay touch size, so the title keeps its room. */
+  .tools > button,
+  .tools :global(.notification) {
+    inline-size: min(2.75rem, max(44px, 12vw));
+  }
+
+  .account i {
+    display: none;
+  }
+
+  .page,
+  .accountPage {
+    padding: var(--wx-space-6);
+  }
+
+  /* The tools take their place in the row; a title without room beside them moves below. */
+  .heading {
+    flex-wrap: wrap-reverse;
+  }
+
+  .heading::after {
+    inline-size: calc(3 * var(--wx-space-12));
+    block-size: 2.75rem;
+    flex: none;
+    content: "";
+  }
+
+  .accountPage .heading::after {
+    display: none;
+  }
+
+  .heading h1 {
+    font-size: calc(var(--wx-font-size-6) + var(--wx-space-1));
+  }
+
+  .shell[data-settings] .page {
+    column-gap: var(--wx-space-6);
+  }
+
+  .shell[data-place="inbox"] .tools,
+  .shell[data-place="account"] .tools {
+    display: none;
+  }
+
+  .shell[data-place="inbox"] .page {
+    block-size: calc(100dvh - var(--shell-nav-height));
+    padding: var(--wx-space-2);
+  }
+
+  /* A conversation taller than the screen scrolls above the bar, never behind it. */
+  .shell[data-place="inbox"] .content {
+    overflow-y: auto;
+  }
+
+  .toast {
+    inset-block-end: calc(var(--shell-nav-height) + var(--wx-space-3));
+  }
+}
+
+/* Beside the settings menu there is little room: the title and its buttons share one line, the tag takes what is left. */
+@media (760px < width <= 1100px) {
+  .shell[data-settings] .heading {
+    flex-wrap: nowrap;
+  }
+
+  .shell[data-settings] .environment {
+    flex: 1 1 0;
+  }
+
+  .shell[data-settings] .actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+}
+
+@media (width <= 760px) {
+  .tools {
+    inset-block-start: var(--wx-space-4);
+    inset-inline-end: var(--wx-space-3);
+  }
+
+  .page,
+  .accountPage {
+    gap: var(--wx-space-3);
+    padding: var(--wx-space-4) var(--wx-space-3);
+  }
+
+  .heading {
+    padding-inline-start: var(--wx-space-2);
+  }
+
+  /* A screen with its own button gives it the place of the tools, which stay one tap away on Home and Settings. */
+  .shell:not([data-settings="list"]):has(:global(#page-actions):not(:empty))
+    .tools {
+    display: none;
+  }
+
+  .shell:has(:global(#page-actions):not(:empty)) .heading {
+    flex-wrap: wrap;
+  }
+
+  .shell:has(:global(#page-actions):not(:empty)) .heading::after,
+  .shell[data-settings] .heading::after {
+    display: none;
+  }
+
+  .environment {
+    flex-basis: 100%;
+    order: -1;
+  }
+
+  .shell:has(:global(#page-actions):not(:empty)) .environment {
+    order: 1;
+  }
+
+  .shell[data-place="inbox"] .page {
+    padding: 0;
+  }
+
+  /* Five labels share the width of the screen, so enlarged text stops where they would touch. */
+  .places a {
+    font-size: min(var(--wx-font-size-1), 3.4vw);
+  }
+
+  /* An open conversation, a settings section and the account page have their own way back. */
+  .shell:has(:global([data-phone-immersive])),
+  .shell[data-settings="section"],
+  .shell[data-place="account"] {
+    --shell-nav-height: env(safe-area-inset-bottom);
+  }
+
+  .shell:has(:global([data-phone-immersive])) .places,
+  .shell[data-settings="section"] .places,
+  .shell[data-place="account"] .places,
+  .shell[data-settings="section"] .tools {
+    display: none;
+  }
+
+  .shell[data-settings="section"] .heading,
+  .accountPage .heading {
+    flex-wrap: nowrap;
+    inline-size: 100%;
+    gap: var(--wx-space-1);
+    padding-inline: 0;
+  }
+
+  .shell[data-settings="section"] .heading h1,
+  .accountPage h1 {
+    font-size: var(--wx-font-size-5);
+    min-inline-size: min-content;
+    overflow-wrap: break-word;
+  }
+
+  .shell[data-settings="section"] .environment {
+    flex: 1 1 0;
+    order: 0;
+  }
+
+  /* Beside a button there is no room left for the note, so it takes the next line. */
+  .shell[data-settings="section"]:has(:global(#page-actions):not(:empty))
+    .heading:has(> .environment) {
+    flex-wrap: wrap;
+  }
+
+  .shell[data-settings="section"]:has(:global(#page-actions):not(:empty))
+    .environment {
+    flex: 1 0 100%;
+    order: 1;
+  }
+
+  .shell[data-settings="section"] .actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+
+  .shell[data-settings="section"] .back,
+  .accountPage .back {
+    display: grid;
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+    flex: none;
+    place-items: center;
+    border: 0;
+    border-radius: var(--wx-radius-control);
+    background: transparent;
+    color: var(--wx-color-text);
+    padding: 0;
+  }
+
+  .shell[data-settings="section"] .heading:has(> .record:not(:empty)) {
+    align-items: center;
+  }
+
+  .shell[data-settings="section"] .heading:has(> .record:not(:empty)) .back {
+    display: none;
+  }
+
+  .shell[data-settings] .page:not([hidden]) {
+    display: flex;
+    padding-inline: var(--wx-space-3);
+  }
+
+  .shell[data-settings] .content {
+    inline-size: 100%;
+  }
+
+  .shell[data-settings="section"] .settings,
+  .shell[data-settings="list"] .content,
+  .shell[data-settings="list"] .environment,
+  .shell[data-settings="list"] .actions,
+  .shell[data-settings="list"] .wideTitle,
+  .shell[data-settings="list"] .tools > button,
+  .settingsTitle {
+    display: none;
+  }
+
+  .shell[data-settings="list"] .phoneTitle {
+    display: inline;
+  }
+
+  .shell[data-settings="list"] .settings {
+    position: static;
+    inline-size: 100%;
+    max-block-size: none;
+    overflow: visible;
+  }
+
+  .person {
+    display: flex;
+    box-sizing: border-box;
+    inline-size: 100%;
+    align-items: center;
+    gap: var(--wx-space-3);
+    border: 1px solid var(--wx-color-border);
+    border-radius: var(--wx-radius-panel);
+    background: var(--wx-color-surface);
+    color: var(--wx-color-text);
+    font-size: var(--wx-font-size-4);
+    font-weight: var(--wx-weight-semibold);
+    padding: var(--wx-space-3);
+    text-align: start;
+  }
+
+  .person > [data-hue] {
+    inline-size: var(--wx-space-12);
+    block-size: var(--wx-space-12);
+    font-size: var(--wx-font-size-4);
+  }
+
+  .person b {
+    min-inline-size: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .settingsGroup {
+    color: var(--wx-color-text);
+    font-size: var(--wx-font-size-4);
+    font-weight: var(--wx-weight-semibold);
+    padding-block-end: var(--wx-space-3);
+    padding-inline: var(--wx-space-2);
+  }
+
+  .settingsLinks {
+    gap: 0;
+    border: 1px solid var(--wx-color-border);
+    border-radius: var(--wx-radius-panel);
+    background: var(--wx-color-surface);
+    padding-inline: var(--wx-space-4);
+  }
+
+  .settingsLinks a,
+  .settingsLinks a[aria-current="page"] {
+    min-block-size: 4rem;
+    border-radius: 0;
+    background: none;
+    color: var(--wx-color-text);
+    font-size: var(--wx-font-size-message);
+    font-weight: var(--wx-weight-semibold);
+    padding-inline: 0;
+  }
+
+  .settingsLinks a > svg {
+    color: var(--wx-color-text-muted);
+  }
+
+  .settingsLinks a + a {
+    border-block-start: 1px solid var(--wx-color-border);
+  }
+
+  .settingsChevron {
+    display: grid;
+    margin-inline-start: auto;
+  }
+
+  .settingsChevron svg {
+    inline-size: 1.125rem;
+    block-size: 1.125rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .places a[aria-current="page"],
+  .tabs a[aria-current="page"],
+  .settingsLinks a[aria-current="page"] {
+    border: 1px solid Highlight;
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .places a[aria-current="page"] .placeIcon {
+    background: Highlight;
+  }
+
+  .places a[aria-current="page"] em {
+    border: 1px solid HighlightText;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .places a[aria-current="page"]:focus-visible,
+  .tabs a[aria-current="page"]:focus-visible,
+  .settingsLinks a[aria-current="page"]:focus-visible {
+    outline: 2px solid HighlightText;
+    outline-offset: -4px;
+  }
+}

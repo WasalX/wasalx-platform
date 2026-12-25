@@ -1,10 +1,10 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {createHash} from 'node:crypto';
+import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {createHash} from 'node:crypto';import {allowCaseReadPost} from '../scripts/release/simulation-portal-case-contract.mjs';
 function functions(file,names,scope={}){const source=readFileSync(new URL('../scripts/release/'+file,import.meta.url),'utf8').replace(/\r\n/gu,'\n').replace(/^import [^\n]*;\n/gmu,'').replace(/export (async )?(function|const)/gu,'$1$2');return new Function('assert','createHash',...Object.keys(scope),source+';return {'+names.join(',')+'};')(assert,createHash,...Object.values(scope));}
 const {portalMailReadRequest,portalTicketRead}=functions('simulation-portal-email-quality.mjs',['portalMailReadRequest','portalTicketRead']);
 const request=(operation,input={},method='POST',path='/api/inbox')=>({url:()=> 'https://portal.test'+path,method:()=>method,postDataJSON:()=>({operation,input})});
 test('current quality observes only exact ticket read and blocks every mutation',()=>{
- for(const operation of['CHECK','LIST','SHOW','ARTICLES','ARTICLE_CONTENT','CREATE_OPTIONS','PREVIEW'])assert(portalMailReadRequest(request(operation),'https://portal.test'));
- for(const operation of['REPLY','UPDATE','CREATE_TICKET','REMOVE_UPLOAD','RECEIPT','MAILBOX_PAUSE','TEAM_GRANT_SAVE','UNKNOWN'])assert(!portalMailReadRequest(request(operation),'https://portal.test'));
+ for(const operation of['CHECK','LIST','SHOW','ARTICLES','ARTICLE_CONTENT','CREATE_OPTIONS','PREVIEW','CONVERSATION_LIST','CONVERSATION_FIELDS_SHOW','CONVERSATION_START_OPTIONS','TICKET_TEMPLATE_LIST','TAG_LIST','FIELD_LIST','SAVED_REPLY_LIST','WAITING_SUMMARY','REPORT_SUMMARY','AVAILABILITY_SHOW'])assert(portalMailReadRequest(request(operation),'https://portal.test'));
+ for(const operation of['REPLY','UPDATE','CREATE_TICKET','REMOVE_UPLOAD','RECEIPT','MAILBOX_PAUSE','TEAM_GRANT_SAVE','CONVERSATION_START','TICKET_TEMPLATE_SEND','CONVERSATION_TAGS_SAVE','AVAILABILITY_SAVE','UNKNOWN'])assert(!portalMailReadRequest(request(operation),'https://portal.test'));
  assert(portalTicketRead(request('SHOW',{ticket_id:'42'}),'https://portal.test',42));assert(!portalTicketRead(request('SHOW',{ticket_id:'43'}),'https://portal.test',42));assert(!portalTicketRead(request('REPLY',{ticket_id:'42'}),'https://portal.test',42));assert(!portalTicketRead(request('SHOW',{ticket_id:'42'},'POST','/graphql'),'https://portal.test',42));
 });
 const {assertPortalMailEffectDelta}=functions('simulation-portal-mail-effects.mjs',['assertPortalMailEffectDelta']);
@@ -24,11 +24,12 @@ test('successor catalog keeps historical IDs and exact extra role obligations',(
  const contexts=definitions.portalEmailContextRequirements;assert.equal(contexts[definitions.portalRoutingFiveIds[2]].length,7);assert.equal(contexts[definitions.portalRoutingSupportId].length,1);assert(Object.keys(contexts).every(id=>id.endsWith('::portal')));for(const id of[...definitions.portalEmailBusinessIds,...definitions.portalEmailFailureIds])assert.deepEqual(contexts[id],['agent-en-desktop','agent-en-tablet','agent-en-mobile']);
 });
 
-const {routingRoleReadRequest,bindRoutingRoleObservation}=functions('simulation-portal-routing-roles.mjs',['routingRoleReadRequest','bindRoutingRoleObservation']);
+const {routingRoleReadRequest,bindRoutingRoleObservation}=functions('simulation-portal-routing-roles.mjs',['routingRoleReadRequest','bindRoutingRoleObservation'],{allowCaseReadPost});
 test('routing role guard admits only the exact saved draft read, independent of form field order',()=>{
  const expected={draftId:'draft',match:{email:'proof@alpha.invalid',entryGroupId:'2'}},make=(path,body,method='POST')=>({url:()=> 'https://portal.test'+path,method:()=>method,postDataJSON:()=>body});
  assert(routingRoleReadRequest(make('/api/client-routing/simulate',{versionId:'draft',match:{entryGroupId:'2',email:'proof@alpha.invalid'}}),'https://portal.test',expected));
  for(const value of[make('/api/client-routing/simulate',{versionId:'other',match:expected.match}),make('/api/client-routing/simulate',{versionId:'draft',match:{...expected.match,email:'other@alpha.invalid'}}),make('/api/client-routing/draft/activate',{}),make('/api/inbox',{operation:'REPLY'}),make('/api/team/members/member',{},'PATCH')])assert(!routingRoleReadRequest(value,'https://portal.test',expected));
+ assert(routingRoleReadRequest(make('/api/inbox',{operation:'WAITING_SUMMARY',input:{}}),'https://portal.test',expected));
 });
 test('routing role binding requires current membership, measured role and bounded draft observation without native claims',()=>{
  const binding={contractVersion:2,surface:'portal',scope:'routing-read-observation',role:'auditor',locale:'en',memberState:'ACTIVE',memberVersion:8,viewport:{width:1440,height:1000},actorRef:'sha256:'+'a'.repeat(64),tenantRef:'sha256:'+'b'.repeat(64),draftId:'draft',draftSha256:'c'.repeat(64),verificationWindow:{startedAt:'2026-10-18T00:00:00Z',finishedAt:'2026-10-18T00:00:03Z'}},row={testId:'routing::portal',contextId:'auditor-en-desktop',result:'passed',startedAt:'2026-10-18T00:00:01Z',finishedAt:'2026-10-18T00:00:02Z',proof:{draftId:'draft',draftSha256:'c'.repeat(64)}};

@@ -55,6 +55,8 @@ function Administration({
         dir={locale === "ar" ? "rtl" : "ltr"}
         className="wx-story-section"
       >
+        {/* The shell keeps this slot beside the page title. */}
+        <div id="page-actions" />
         {surface === "teams" ? (
           <SupportTeams
             execute={execute}

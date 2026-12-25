@@ -57,18 +57,12 @@ export async function assertSignedMailboxPaging(
             ]);
             const page = await localized.newPage();
             await page.clock.setFixedTime(new Date("2026-11-28T23:30:00.000Z"));
-            await page.goto(origin + "/app?view=settings");
+            await page.goto(origin + "/app?view=settings&tab=mailboxes");
             await expect(page.locator("html")).toHaveAttribute("lang", locale);
             await expect(page.locator("html")).toHaveAttribute(
               "dir",
               textDirection(locale),
             );
-            const mailboxTab = page.getByRole("tab", {
-              name: copy["tenant.settings.sections.mailboxes"],
-              exact: true,
-            });
-            await mailboxTab.click();
-            await expect(mailboxTab).toHaveAttribute("aria-selected", "true");
             await expect(page).toHaveURL(/[?&]tab=mailboxes(?:&|$)/u);
             const mailboxSettings = page.getByRole("region", {
               name: copy["mailboxes.title"],
@@ -133,14 +127,8 @@ export async function assertSignedMailboxTablet(
   });
   const openMailbox = async () => {
     const settings = await waitForTenantView(page, "settings");
-    const mailboxTab = settings.getByRole("tab", {
-      name: copy["tenant.settings.sections.mailboxes"],
-      exact: true,
-    });
-    if ((await mailboxTab.getAttribute("aria-selected")) !== "true") {
-      await mailboxTab.click();
-    }
-    await expect(mailboxTab).toHaveAttribute("aria-selected", "true");
+    if (new URL(page.url()).searchParams.get("tab") !== "mailboxes")
+      await page.goto(origin + "/app?view=settings&tab=mailboxes");
     await expect(page).toHaveURL(/[?&]tab=mailboxes(?:&|$)/u);
     await settings
       .getByRole("region", { name: copy["mailboxes.title"], exact: true })
@@ -198,12 +186,6 @@ export async function assertSignedMailboxTablet(
     ]);
     await page.reload();
     await expect(page).toHaveURL(/[?&]tab=mailboxes(?:&|$)/u);
-    await expect(
-      page.getByRole("tab", {
-        name: copy["tenant.settings.sections.mailboxes"],
-        exact: true,
-      }),
-    ).toHaveAttribute("aria-selected", "true");
     await openMailbox();
     await expect(editor).toHaveValue(name);
   } finally {
