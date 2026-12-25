@@ -169,7 +169,7 @@
 .name,
 .preview {
   min-inline-size: 0;
-  flex: 1;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -185,12 +185,14 @@
 }
 .time {
   flex: none;
+  margin-inline-start: auto;
   color: var(--muted);
   font-size: var(--wx-font-size-2);
 }
 .unread {
   min-inline-size: 1.25rem;
   flex: none;
+  margin-inline-start: auto;
   border-radius: 1.25rem;
   background: var(--wx-color-accent-solid);
   color: var(--wx-color-on-solid);
@@ -201,18 +203,18 @@
   text-align: center;
 }
 .tags {
+  --row-tag-size: 1.625rem;
   display: flex;
+  max-block-size: calc(var(--row-tag-size) + var(--wx-space-1));
   min-inline-size: 0;
+  flex-wrap: wrap;
   gap: var(--wx-space-2);
   overflow: hidden;
   padding-block-start: var(--wx-space-1);
 }
-/* The first tag keeps its text; the last ones give way. */
+/* One line of whole tags: a tag without room wraps out of sight. */
 .tags > * {
-  min-inline-size: 2.5rem;
-}
-.tags > :first-child {
-  flex: none;
+  max-inline-size: 100%;
 }
 .more {
   display: flex;

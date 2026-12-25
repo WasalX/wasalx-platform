@@ -127,8 +127,8 @@ export const ConversationRow = memo(function ConversationRow({
         />
         <span className={styles.rowText}>
           <span className={styles.rowLine}>
-            <b className={styles.name}>
-              <bdi>{item.name}</bdi>
+            <b className={styles.name} dir="auto">
+              {item.name}
             </b>
             <span className="sr-only">
               {" "}
