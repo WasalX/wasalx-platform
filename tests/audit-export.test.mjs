@@ -308,7 +308,7 @@ test("audit activity uses a complete cursor and excludes routine no-op checks be
   assert.match(calls[0].sql, /\(a\.created_at,a\.id\)<\(COALESCE\(\(SELECT last\.created_at[\s\S]*last\.tenant_id=\$1 AND last\.id=\$3::uuid\),\$2::timestamptz\),\$3::uuid\)/u);
   assert.match(calls[0].sql, /ORDER BY a\.created_at DESC,a\.id DESC LIMIT 100/u);
   assert.match(calls[0].sql, /privacy\.job_succeeded[\s\S]*EXISTS \([\s\S]*privacy_jobs job[\s\S]*job\.tenant_id=a\.tenant_id[\s\S]*job\.id::text=a\.target_id[\s\S]*job\.job_type='RETENTION_SWEEP'[\s\S]*LIMIT 100/u);
-  for (const counter of ["zammadTickets", "botConversations", "normalizedMessages", "participantIdentities", "groupWorkspaceParticipants", "mediaObjects", "exportArtifacts", "unmatchedDiagnostics"]) {
+  for (const counter of ["zammadTickets", "botConversations", "normalizedMessages", "groupNotes", "participantIdentities", "groupWorkspaceParticipants", "mediaObjects", "exportArtifacts", "unmatchedDiagnostics"]) {
     assert.match(calls[0].sql, new RegExp(counter));
   }
   assert.deepEqual(calls[0].values, [tenantId, cursor, cursorId, false]);

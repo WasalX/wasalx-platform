@@ -11,6 +11,7 @@ import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixtur
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerGroupDetailsJourneys } from "./group-details.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
+import { registerGroupNoteJourneys } from "./group-notes.fixture";
 import { registerInboxDayJourney } from "./inbox-day.fixture";
 import { registerInboxUrlStateJourneys } from "./inbox-url-state.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
@@ -102,6 +103,7 @@ if (role === "tenant_owner") {
 
 registerGroupDetailsJourneys("ar", role, open);
 registerGroupInviteJourneys("ar", role, open);
+registerGroupNoteJourneys("ar", role, expectBackendError);
 registerQuickJumpJourneys("ar", role, open);
 registerSliceOneJourneys("ar", role, open, expectBackendError);
 registerSliceOneInboxJourneys("ar", role, open, expectBackendError);

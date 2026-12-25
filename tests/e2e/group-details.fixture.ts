@@ -6,7 +6,7 @@ import { createTranslator } from "../../lib/i18n/translate";
 import { conversationPage, emptyConversationExtras } from "./conversation-page";
 
 const stamp = "2026-12-01T09:00:00.000Z";
-const groupId = "41000000-0000-4000-8000-000000000001";
+export const groupId = "41000000-0000-4000-8000-000000000001";
 const row: Conversation = {
   kind: "group",
   id: groupId,
@@ -36,7 +36,8 @@ const details = {
   tags: ["VIP", "شريك"],
   note: "Call the branch first.\nاتصل بالفرع أولًا.",
 };
-const answers: Record<string, unknown> = {
+/** What the Inbox answers for one synthetic group. */
+export const groupAnswers: Record<string, unknown> = {
   CHECK: { allowed: true },
   GROUP_CHECK: { allowed: true },
   TAG_LIST: {
@@ -87,7 +88,8 @@ export function registerGroupDetailsJourneys(
         const { operation } = route.request().postDataJSON() as {
           operation: string;
         };
-        const json = answers[operation] ?? emptyConversationExtras(operation);
+        const json =
+          groupAnswers[operation] ?? emptyConversationExtras(operation);
         return json ? route.fulfill({ json }) : route.fallback();
       });
     });

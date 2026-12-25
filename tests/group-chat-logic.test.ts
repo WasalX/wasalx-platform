@@ -4,6 +4,7 @@ import {
   bubbleDelivery,
   firstUnread,
   groupMentionAppears,
+  joinNotes,
   matchingCases,
   mentionAtCaret,
   mentionParts,
@@ -14,6 +15,7 @@ import {
 } from "../app/conversation/group-logic.ts";
 import type {
   GroupMessage,
+  GroupNote,
   GroupParticipant,
   GroupTicket,
 } from "../app/conversation/group-types.ts";
@@ -62,7 +64,7 @@ test("The thread names a sender once per run and starts again after a day, a new
   );
   assert.deepEqual(
     items.map((item) => [
-      item.message.id,
+      item.message?.id,
       item.day,
       item.isNew,
       item.showAuthor,
@@ -75,6 +77,60 @@ test("The thread names a sender once per run and starts again after a day, a new
       ["5", null, true, true],
       ["6", null, false, true],
     ],
+  );
+});
+
+const note = (id: string, time: string, author = "Noura"): GroupNote => ({
+  id,
+  author,
+  text: `Note ${id}`,
+  created_at: `2026-10-18T${time}.000Z`,
+});
+
+test("Notes stand at their time without moving a message or the new marker", () => {
+  const items = threadItems(
+    [
+      message("m3", { provider_timestamp: "2026-10-18T09:20:00.000Z" }),
+      message("m2", { provider_timestamp: "2026-10-18T09:10:00.000Z" }),
+      message("m1"),
+    ],
+    "m3",
+    day,
+    [
+      note("n4", "09:30:00"),
+      note("n3", "09:16:00", "Omar"),
+      note("n2", "09:15:00"),
+      note("n1", "09:10:00"),
+      note("n0", "08:00:00"),
+    ],
+  );
+  assert.deepEqual(
+    items.map((item) => [item.message?.id ?? item.note?.id, item.showAuthor]),
+    [
+      ["n0", true],
+      ["m1", true],
+      ["m2", false],
+      ["n1", true],
+      ["n2", false],
+      ["n3", true],
+      ["m3", true],
+      ["n4", true],
+    ],
+  );
+  assert.deepEqual(
+    items.filter((item) => item.isNew).map((item) => item.message?.id),
+    ["m3"],
+  );
+  assert.equal(items.filter((item) => item.day).length, 1);
+});
+
+test("A note that two pages both hold is shown once, newest first", () => {
+  assert.deepEqual(
+    joinNotes(
+      [note("3", "10:00:00"), note("2", "09:00:00")],
+      [note("2", "09:00:00"), note("1", "08:00:00")],
+    ).map((item) => item.id),
+    ["3", "2", "1"],
   );
 });
 
