@@ -21,6 +21,7 @@ import { englishPeopleMessages } from "./people.ts";
 import { englishWorkspaceSetupMessages } from "./workspace-setup.ts";
 import { englishSecurityMessages } from "./security.ts";
 import { englishEntryMessages } from "./entry.ts";
+import { englishQuickRepliesMessages } from "./quick-replies.ts";
 
 export const englishMessages = {
   ...englishCommonMessages,
@@ -46,4 +47,5 @@ export const englishMessages = {
   ...englishWorkspaceSetupMessages,
   ...englishSecurityMessages,
   ...englishEntryMessages,
+  ...englishQuickRepliesMessages,
 } as const;
