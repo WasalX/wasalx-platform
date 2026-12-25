@@ -3,6 +3,7 @@ import { axeOnReady, pressWhenReady, readyBoundingBox } from "./helpers/browser-
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
+import { emptyConversationExtras } from "./e2e/conversation-page.ts";
 import { languageTag } from "../lib/i18n/locales.ts";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
@@ -103,7 +104,7 @@ async function fixture(page) {
         return reply({ items, next_cursor: null, counts: { all: items.length, waiting: 0, mine: 0 } });
       }
       case "GROUP_CHECK": return reply({ allowed: true });
-      case "SAVED_REPLY_LIST": return reply({ items: [], next_cursor: null });
+      case "SAVED_REPLY_LIST": case "TAG_LIST": case "FIELD_LIST": case "CONVERSATION_FIELDS_SHOW": return reply(emptyConversationExtras(operation));
       case "GROUP_SHOW": return reply(groups.find(group => group.id === input.group_id));
       case "GROUP_MESSAGES": return reply({ items: input.before ? [input.before === OLD
         ? message(ANCIENT, "Customer request before the historical source.", { provider_timestamp: ancientMessageTime })
@@ -211,6 +212,17 @@ async function instrumentation(context) {
 const browser = await chromium.launch({ ...(process.env.WASALX_VISUAL_BROWSER_PATH ? { executablePath: process.env.WASALX_VISUAL_BROWSER_PATH } : {}), headless: true });
 const trace = syntheticBrowserTrace(browser, base, output);
 await mkdir(output, { recursive: true });
+// The group message behind a case message opens from the actions of that message.
+const caseSource = (page, t) => {
+  const actions = page.locator('[data-article-id="901"]').getByRole("button", { name: t("conversationPieces.message.actions"), exact: true });
+  return {
+    actions,
+    open: async () => {
+      await actions.click();
+      await page.getByRole("menuitem", { name: t("groups.sourceMessage"), exact: true }).click();
+    },
+  };
+};
 try {
   for (const locale of ["en", "ar"]) {
     const t = await translations(locale);
@@ -227,7 +239,9 @@ try {
     const row = id => group().locator(`[data-message-id="${id}"]`);
     const choose = async (name, writable = true) => {
       const row = page.locator("[data-conversation^='group:']").filter({ hasText: name });
-      if (!await row.isVisible()) await button("conversationPieces.header.back").click();
+      const back = button("conversationPieces.header.back");
+      await expect(row.or(back).filter({ visible: true }).first()).toBeVisible();
+      if (!await row.isVisible()) await back.click();
       await row.click();
       await expect(group().getByRole("heading", { level: 2, name })).toBeVisible();
       if (writable) await expect(page.locator("#wx-group-message")).toBeEnabled();
@@ -482,15 +496,15 @@ try {
     assert.equal(state.count("GROUP_READ"), readsWhileHidden, "hidden group pane never advances read cursor");
     assert.equal(state.count("GROUP_CHECK"), groupChecksWhileHidden, "hidden group pane does not poll");
     // A stale article hint cannot bypass current source grants; the ticket draft stays intact.
-    const source = page.locator('[data-article-id="901"]').getByRole("button", { name: t("groups.sourceMessage"), exact: true });
-    await expect(source).toBeVisible();
+    const source = caseSource(page, t);
+    await expect(source.actions).toBeVisible();
     await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
     await page.locator('[aria-controls="inbox-search-field"]').click();
     await page.locator("#inbox-search-field #inbox-search").fill("Delivery");
     state.sourceDenied = true;
     const sourceDenied = page.waitForResponse(response => response.url().endsWith("/api/inbox")
       && response.request().postDataJSON().operation === "SOURCE_CONTEXT" && response.status() === 404);
-    await source.click();
+    await source.open();
     await sourceDenied;
     await expect(page.getByText(t("inbox.sourceUnavailable"), { exact: true })).toBeVisible();
     const sourceListGate = state.hold("CONVERSATION_LIST"), sourceListCalls = state.count("CONVERSATION_LIST");
@@ -505,7 +519,7 @@ try {
     await expect(group()).toBeHidden();
     state.sourceDenied = false;
     const sourceGate = state.hold("SOURCE_CONTEXT"), sourceCallsBefore = state.count("SOURCE_CONTEXT");
-    await source.click();
+    await source.open();
     await expect.poll(() => state.count("SOURCE_CONTEXT")).toBe(sourceCallsBefore + 1);
     await choose("Operations B");
     const ignoredSource = page.waitForResponse(response => response.url().endsWith("/api/inbox") && response.request().postDataJSON().operation === "SOURCE_CONTEXT");
@@ -513,11 +527,11 @@ try {
     await expect(group().getByRole("heading", { level: 2, name: "Operations B" })).toBeFocused();
     await expect(row(OLD)).toHaveCount(0);
     await page.locator("[data-conversation='case:42']").click();
-    await expect(source).toBeEnabled();
+    await expect(source.actions).toBeEnabled();
     const contextsBeforeSource = state.count("GROUP_CONTEXT"), readsBeforeSource = state.count("GROUP_READ");
     const sourceCallsStart = state.calls.length;
     const heldSourceContext = state.hold("GROUP_CONTEXT", input => input.group_id === A && input.message_id === OLD);
-    await source.click();
+    await source.open();
     await expect(group()).toBeVisible();
     await expect.poll(() => state.count("GROUP_CONTEXT")).toBe(contextsBeforeSource + 1);
     await exerciseReadCallbacks();
@@ -740,9 +754,9 @@ try {
     await page.locator("[data-conversation^='group:']").filter({ hasText: "Customers A" }).click();
     await expect(group.getByRole("heading", { level: 2, name: "Customers A" })).toBeVisible();
     await group.locator('.wx-group-related [data-case="1042"]').getByRole("button", { name: "#1042", exact: true }).click();
-    const source = page.locator('[data-article-id="901"]').getByRole("button", { name: t("groups.sourceMessage"), exact: true });
-    await expect(source).toBeVisible();
-    const held = state.hold("SOURCE_CONTEXT"); await source.click();
+    const source = caseSource(page, t);
+    await expect(source.actions).toBeVisible();
+    const held = state.hold("SOURCE_CONTEXT"); await source.open();
     await expect.poll(() => state.count("SOURCE_CONTEXT")).toBe(1);
     await page.locator('[data-source-harness="toggle"]').click();
     await expect(page.locator('[data-source-harness="outside"]')).toBeVisible();

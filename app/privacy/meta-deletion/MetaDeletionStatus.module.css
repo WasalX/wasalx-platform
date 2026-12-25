@@ -37,9 +37,10 @@
 
 .steps li:not(:last-child)::after {
   inset-block: var(--wx-space-4) 0;
-  inset-inline-start: var(--wx-space-1);
-  inline-size: 1px;
-  background: var(--wx-color-border-strong);
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  inline-size: 0.3125rem;
+  border-inline-end: 1px solid var(--wx-color-border-strong);
 }
 
 .form {

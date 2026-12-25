@@ -33,7 +33,11 @@ function Workspace({ locale = "en" }: { locale?: "en" | "ar" }) {
       messages={messages}
       renderedAt={1792252800000}
     >
-      <main className="wx-story-section">
+      <main
+        className="wx-story-section"
+        dir={locale === "ar" ? "rtl" : "ltr"}
+        lang={locale}
+      >
         <UnconfirmedConversationNotice
           onReview={() => setOpen(true)}
           recoveryScope="storybook"
