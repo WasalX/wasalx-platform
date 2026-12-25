@@ -106,6 +106,16 @@ export function privilegedStepUpHref(returnTo: string) {
   return `/auth/login?step_up=privileged&return_to=${encodeURIComponent(returnTo)}`;
 }
 
+/** Shown next to an error that only a fresh sign-in can clear. */
+export function ReauthenticateLink({ error, returnTo }: { error: string | null; returnTo: string }) {
+  const { t } = useI18n();
+  return requiresPrivilegedReauthentication(error) ? (
+    <a className="button small secondary" href={privilegedStepUpHref(returnTo)}>
+      {t("tenant.support.actions.reauthenticate")}
+    </a>
+  ) : null;
+}
+
 export function statusPresentation(value: unknown) {
   const normalized = String(value).toLowerCase();
   const parts = new Set(normalized.split(/[^a-z]+/u).filter(Boolean));
