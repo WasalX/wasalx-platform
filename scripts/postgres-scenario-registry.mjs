@@ -9,7 +9,7 @@ export const postgresScenarioGroups = [
     "migrations", "sharedCore", "metaDirectIdentity", "metaTemplatePreparation", "listPaging",
     "metaAccountIdentitySuccessor", "metaCostHistoricalRepair", "metaLegacyNullBilling",
     "metaCostFactInterleavings", "metaAccountPolicy", "metaCostProducer", "metaCostTariffAdmissions",
-    "metaPricingObservations", "metaBillingDiagnostics", "nativeRouting",
+    "metaPricingObservations", "metaBillingDiagnostics", "nativeRouting", "tenantIsolation",
   ],
   [ // 88.3 s
     "metaLegacyMigration", "metaManagedSoftware", "metaTransitionOperatorReviews",

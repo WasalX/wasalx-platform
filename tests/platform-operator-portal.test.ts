@@ -458,7 +458,7 @@ test("operator states, provisioning choices, metering totals, and session recove
 });
 
 test("tenant and platform authentication preserve query-driven deep links", () => {
-  assert.match(tenantPageSource, /loadControlPlanePage\(appReturnPath\(query\)\)/u);
+  assert.match(tenantPageSource, /loadControlPlanePage\(appReturnPath\(query\), scope\)/u);
   assert.match(tenantPageSource, /parameters\.append\(key, entry\)/u);
   assert.match(tenantPageSource, /encodeURIComponent\(returnTo\)/u);
   assert.match(pageSource, /const returnTo = platformReturnPath\(query\)/u);

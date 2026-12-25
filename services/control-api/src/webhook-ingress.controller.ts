@@ -26,6 +26,8 @@ type MetaBody={object?:string;entry?:Array<{id?:string;time?:number;changes?:Arr
 type MetaPlan={route:WebhookRoute|MetaLifecycleRoute;input:Parameters<DatabaseService["acceptWebhookEvent"]>[1]|{providerEventId:string;eventType:MetaLifecycleEventType;payload:unknown;payloadSha256:string};lifecycle:boolean};
 const WAHA_EVENTS=new Set(["message","message.any","message.edited","message.revoked","message.reaction","poll.vote","message.ack.group","session.status"]);
 
+const GENERATED_ROUTING_KEY=/^[A-Za-z0-9_-]{43}$/u;
+
 @Controller("webhooks")
 @SetMetadata(PUBLIC_ROUTE,true)
 export class WebhookIngressController implements OnModuleInit{
@@ -367,7 +369,11 @@ export class WebhookIngressController implements OnModuleInit{
     const route=await this.database.resolveClientRoutingWebhookRoute(await sha256Hex(token));if(!route)throw new NotFoundException("Webhook route was not found");const raw=rawBody(request,1_000_000);const secret=await this.resolveRoutingSecret(route.secret_reference,route.tenant_id);let eventId:string|undefined;
     if(route.kind==="NOTION"){
       const verificationToken=boundedSecret(stringValue(body.verification_token));
-      if(verificationToken){if(!this.secretProvisioning)throw new ServiceUnavailableException("Notion webhook verification is temporarily unavailable");const credential=await this.secrets.resolveRoutingCredential(route.secret_reference,{kind:"routing",tenantId:route.tenant_id});await this.secretProvisioning.storeRoutingCredential(route.secret_reference,{...credential,hmacKey:verificationToken});return{accepted:true,verification:true}}
+      if(verificationToken){if(!this.secretProvisioning)throw new ServiceUnavailableException("Notion webhook verification is temporarily unavailable");const credential=await this.secrets.resolveRoutingCredential(route.secret_reference,{kind:"routing",tenantId:route.tenant_id});
+        if(constantTimeEqual(verificationToken,credential.hmacKey))return{accepted:true,verification:true};
+        // Only the random key generated when the credential was connected may be replaced without a signature.
+        if(!GENERATED_ROUTING_KEY.test(credential.hmacKey))throw new UnauthorizedException("Webhook verification is already complete");
+        await this.secretProvisioning.storeRoutingCredential(route.secret_reference,{...credential,hmacKey:verificationToken});return{accepted:true,verification:true}}
       eventId=boundedIdentifier(body.id);const verification=await verifyProviderHmac({rawBody:raw,secret,provided:header(request,"x-notion-signature")??"",algorithm:"sha256"});if(!verification.valid)throw new UnauthorizedException("Invalid webhook signature");
     }else if(route.kind==="ZOHO"){
       const timestamp=String(body.server_time??"");const freshness=verifyWebhookTimestamp(timestamp);if(!freshness.valid)throw new UnauthorizedException(freshness.reason==="stale"?"Stale webhook request":"Invalid webhook timestamp");if(!constantTimeEqual(stringValue(body.token)??"",secret))throw new UnauthorizedException("Invalid webhook token");eventId=await sha256Hex(raw);

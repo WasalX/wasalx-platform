@@ -18,6 +18,7 @@ import { HomeOverview } from "./Home";
 import { MetaCostDisclosure } from "./MetaCostDisclosure";
 import { NotificationCenter } from "./NotificationCenter";
 import { PAGE_ACTIONS_ID, PAGE_RECORD_ID } from "./PageActions";
+import { DASHBOARD_VIEW_HEADER, dashboardCovers, dashboardScope } from "../lib/dashboard-scope.ts";
 import { attentionCount, issueDeliveries, type DashboardData, type NavigationTarget } from "./dashboard-data";
 import { formatInitials } from "../lib/i18n/format.ts";
 import { Avatar, Tag } from "./design-system/kit.tsx";
@@ -620,11 +621,13 @@ function TenantWasalXApp({
     queueMicrotask(() => { if (active) void loadOpenReviews(controller.signal); });
     return () => { active = false; controller.abort();fence.invalidate() };
   }, [canReadReview, loadOpenReviews, runtime]);
+  const dashboardView = useRef(view);
+  useLayoutEffect(() => { dashboardView.current = view; }, [view]);
   const loadDashboard = useCallback(async (signal?: AbortSignal) => {
     const request=dashboardLoadFence.current.begin();
     const isCurrent=()=>!signal?.aborted&&dashboardLoadFence.current.isCurrent(request);
     try {
-      const response = await fetch("/api/dashboard", { cache: "no-store", signal });
+      const response = await fetch("/api/dashboard", { cache: "no-store", signal, headers: { [DASHBOARD_VIEW_HEADER]: dashboardView.current } });
       if (!response.ok) {
         if (isCurrent()) setDashboardFreshness("stale");
         return false;
@@ -652,6 +655,14 @@ function TenantWasalXApp({
     if(!await (accessCheck.current??verifyWorkspaces(signal)))return;
     if(await loadDashboard(signal))await loadOpenReviews(signal);
   }, !signingOut && expiredSessionReturnTo === null && !connectionModal);
+  // The page and each refresh carry only what the open view reads, so another view may have to load more first.
+  const viewLoaded = dashboardCovers(liveData.scope, dashboardScope(view));
+  useEffect(() => {
+    if (viewLoaded) return;
+    const controller = new AbortController();
+    queueMicrotask(() => { if (!controller.signal.aborted) void loadDashboard(controller.signal); });
+    return () => controller.abort();
+  }, [loadDashboard, viewLoaded]);
   const reportedHealth = String(liveData.health?.status ?? "").toLowerCase();
   const zammadState = String((liveData.health?.zammad as RecordRow | undefined)?.state ?? "").toUpperCase();
   const coreHealthy = (reportedHealth === "operational" || reportedHealth === "healthy" || reportedHealth === "ok") && zammadState === "WORKING";
@@ -1164,7 +1175,8 @@ function TenantWasalXApp({
             ) : null}
           <section className={`content ${styles.content}`} aria-label={place === "home" || place === "channels" || place === "automation" ? t(`shell.view.${view as SectionViewId}`) : undefined}>
             {runtime === "CONTROL_PLANE" && dashboardFreshness === "stale" ? <div className="connection-detail-alert connection-detail-alert-warning dashboard-refresh-alert" role="status"><span aria-hidden="true">!</span><p>{t("tenant.data.refreshFailed")}</p><button type="button" className="button small" onClick={() => void loadDashboard()}>{t("common.actions.retry")}</button></div> : null}
-            {view === "overview" && (
+            {viewLoaded ? null : <SectionLoading />}
+            {viewLoaded && view === "overview" && (
               <WorkspaceView view={view}>
                 <HomeOverview
                   execute={isPrivateDemo ? undefined : executeCounted}
@@ -1179,7 +1191,7 @@ function TenantWasalXApp({
                 />
               </WorkspaceView>
             )}
-            {view === "connections" && (
+            {viewLoaded && view === "connections" && (
               <WorkspaceView view={view}>
                 <Connections
                   rows={connections}
@@ -1207,13 +1219,13 @@ function TenantWasalXApp({
                 <Reports key={inboxScope} execute={executeWorkspace} />
               </WorkspaceView>
             )}
-            {view === "library" && (
+            {viewLoaded && view === "library" && (
               <WorkspaceView view={view}>
                 <AutomationLibrary key={String(liveData.tenant.id)} canWrite={canConfigure} connections={assignableConnections} rules={liveData.rules} groups={liveData.groups}
                   open={(target, { tab, id } = {}) => navigate(target, target === "automation" ? { tab, bot: id } : target === "rules" ? { tab: id ?? tab } : { tab })} />
               </WorkspaceView>
             )}
-            {view === "groups" && (
+            {viewLoaded && view === "groups" && (
               <WorkspaceView view={view}>
               <Groups
                 key={inboxScope}
@@ -1244,7 +1256,7 @@ function TenantWasalXApp({
               />
               </WorkspaceView>
             )}
-            {view === "rules" && (
+            {viewLoaded && view === "rules" && (
               <WorkspaceView view={view}>
               <Rules
                 key={String(liveData.tenant.id)}
@@ -1315,7 +1327,7 @@ function TenantWasalXApp({
                 />
               </WorkspaceView>
             )}
-            {view === "deliveries" && (
+            {viewLoaded && view === "deliveries" && (
               <WorkspaceView view={view}>
               <Deliveries
                 rows={liveData.deliveries}
@@ -1372,7 +1384,7 @@ function TenantWasalXApp({
                 />
               </WorkspaceView>
             )}
-            {view === "audit" && canAudit && (
+            {viewLoaded && view === "audit" && canAudit && (
               <WorkspaceView view={view}>
                 <Audit
                   rows={liveData.audit}
@@ -1439,7 +1451,7 @@ function TenantWasalXApp({
           />
           </Suspense>
         )}
-        {selectedConnectionId && (
+        {viewLoaded && selectedConnectionId && (
           <Suspense fallback={null}>
           <ConnectionDetail
             key={selectedConnectionId}
