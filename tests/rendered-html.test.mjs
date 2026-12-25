@@ -238,3 +238,11 @@ test("keeps the built /app first-load JavaScript within budget (#183)", async (t
   })}`);
   assertAppFirstLoadJsBudget({ gzip, brotli });
 });
+
+test("leaves route handlers out of the page graph every page downloads", async () => {
+  const client = new URL("../dist/client/", import.meta.url);
+  const paths = (await readdir(client, { recursive: true })).filter((path) => path.endsWith(".js"));
+  const bodies = await Promise.all(paths.map((path) => readFile(new URL(path, client), "utf8")));
+  assert.ok(bodies.some((body) => body.includes("page:/app")), "the page graph is in the client build");
+  assert.deepEqual(paths.filter((_, index) => bodies[index].includes("route-handler:/")), []);
+});
