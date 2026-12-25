@@ -1,3 +1,5 @@
+import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import { navigateToView } from "./shell";
 import {
   expect,
   test,
@@ -8,8 +10,10 @@ import {
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
-import { gotoWithClientChunksHeld, waitForTenantView } from "./tenant-view-ready";
-import { expectRailPinHitArea } from "./ui-regression.fixture";
+import {
+  gotoWithClientChunksHeld,
+  waitForTenantView,
+} from "./tenant-view-ready";
 
 const returnsConnectionId = "12000000-0000-4000-8000-000000000002";
 const operationsConnectionId = "12000000-0000-4000-8000-000000000001";
@@ -30,47 +34,34 @@ export function registerSliceThreeUiRegressions(
 ) {
   const t = createTranslator(getMessages(locale));
 
-  async function navigateFromSidebar(
-    page: Page,
-    view: string,
-    testInfo: TestInfo,
-  ) {
-    if (testInfo.project.name === "mobile-390") {
-      const toggle = page.getByRole("button", {
-        name: t("tenant.sidebar.openNavigation"),
-        exact: true,
-      });
-      if (
-        (await toggle.isVisible()) &&
-        (await toggle.getAttribute("aria-expanded")) === "false"
-      ) {
-        await toggle.click();
-      }
-    }
-    const primaryNav = page.getByRole("navigation", {
-      name: t("tenant.navigation.primary"),
-      exact: true,
-    });
-    const href = view === "overview" ? "/app" : `/app?view=${view}`;
-    await primaryNav.locator(`a[href="${href}"]`).click();
-  }
-
   // #1321 + #1345: Overview attention links navigate directly to target connection, delivery, and review queue.
+  // Phones shorten the label to "Open"; the row's title describes it.
+  const needLabel = (page: Page, key: Parameters<typeof t>[0]) =>
+    t(page.viewportSize()!.width <= 760 ? "home.need.open" : key);
+
   async function verifyOverviewAttention(page: Page) {
     await open(page, "overview");
-    const attention = page.locator(
-      'section[aria-labelledby="overview-attention-title"]',
-    );
-    await expect(attention.locator("#overview-attention-title")).toHaveText(
-      t("tenant.overview.attention.title"),
-    );
+    const attention = page.getByRole("region", {
+      name: t("home.needs"),
+      exact: true,
+    });
+    const showAll = async () => {
+      const toggle = attention.locator("button[aria-expanded]");
+      await expect(attention.getByRole("listitem")).toHaveCount(3);
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    };
 
     const connectionRow = attention
-      .locator(".health-row")
+      .getByRole("listitem")
       .filter({ hasText: "Returns desk" });
     await connectionRow
       .getByRole("button", {
-        name: t("tenant.overview.attention.viewConnection"),
+        name: t(
+          role === "tenant_owner" || role === "tenant_admin"
+            ? "home.need.reconnect"
+            : "home.need.openNumber",
+        ),
         exact: true,
       })
       .click();
@@ -93,11 +84,11 @@ export function registerSliceThreeUiRegressions(
 
     await open(page, "overview");
     const deliveryRow = attention
-      .locator(".health-row")
+      .getByRole("listitem")
       .filter({ hasText: "#10381" });
     await deliveryRow
       .getByRole("button", {
-        name: t("tenant.overview.attention.viewDelivery"),
+        name: needLabel(page, "home.need.openMessage"),
         exact: true,
       })
       .click();
@@ -111,9 +102,12 @@ export function registerSliceThreeUiRegressions(
     );
 
     await open(page, "overview");
+    await showAll();
     const openReviewsButton = attention
+      .getByRole("listitem")
+      .filter({ hasText: t("home.need.openReview") })
       .getByRole("button", {
-        name: t("tenant.overview.attention.openReviews"),
+        name: needLabel(page, "home.need.openReview"),
         exact: true,
       })
       .first();
@@ -123,7 +117,7 @@ export function registerSliceThreeUiRegressions(
     await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]workspace=review(?:&|$)/u);
     const workspaceSwitch = page.getByRole("group", {
-      name: t("tenant.deliveries.workspaceLabel"),
+      name: t("tenant.deliveries.filterLabel"),
       exact: true,
     });
     await expect(
@@ -136,7 +130,7 @@ export function registerSliceThreeUiRegressions(
     ).toHaveAttribute("aria-pressed", "true");
   }
 
-  // #1321 + #1348: Inbox denied-access recovery gates Open Team & access and annotates disabled New ticket.
+  // #1321 + #1348: Inbox denied-access recovery gates Open Team & access and annotates the disabled New conversation button.
   async function verifyInboxDeniedRecovery(page: Page) {
     const canOpenTeamAccess =
       role === "tenant_owner" || role === "tenant_admin";
@@ -145,7 +139,9 @@ export function registerSliceThreeUiRegressions(
       const body = route.request().postDataJSON() as {
         operation?: string;
       } | null;
-      if (body?.operation !== "LIST" && body?.operation !== "CHECK") {
+      if (
+        !["CONVERSATION_LIST", "LIST", "CHECK"].includes(body?.operation ?? "")
+      ) {
         return route.fallback();
       }
       expectFailure(page, "/api/inbox", 403);
@@ -160,27 +156,33 @@ export function registerSliceThreeUiRegressions(
 
     try {
       await open(page, "inbox");
-      const main = page.locator("#main-content");
-      const alert = main.getByRole("alert");
+      const list = page
+        .locator("#main-content")
+        .getByRole("complementary", { name: t("inboxList.list"), exact: true });
+      const alert = list.getByRole("alert");
       await expect(alert).toBeVisible();
 
-      const newTicket = main.getByRole("button", {
-        name: t("ticketExtras.newTicket"),
+      const newConversation = list.getByRole("button", {
+        name: t("inboxList.new"),
         exact: true,
       });
-      await expect(newTicket).toBeDisabled();
-      await expect(newTicket).toHaveAttribute(
+      await expect(newConversation).toBeDisabled();
+      await expect(newConversation).toHaveAttribute(
         "aria-describedby",
-        "inbox-new-ticket-unavailable",
+        "inbox-list-problem",
       );
-      const accessNote = main.locator("#inbox-new-ticket-unavailable");
+      const accessNote = list.locator("#inbox-list-problem");
       await expect(accessNote).toBeVisible();
       await expect(accessNote).toHaveText(
-        t("tenant.inbox.newTicketAccessRequired"),
+        t(
+          role === "tenant_owner"
+            ? "inboxList.deniedOwner"
+            : "inboxList.denied",
+        ),
       );
 
       const openTeam = alert.getByRole("button", {
-        name: t("tenant.actions.openTeamAccess"),
+        name: t("inboxList.openAccess"),
         exact: true,
       });
       if (canOpenTeamAccess) {
@@ -192,7 +194,7 @@ export function registerSliceThreeUiRegressions(
         await expect(
           page.getByRole("heading", {
             level: 1,
-            name: t("tenant.title.team"),
+            name: t("shell.settings.people"),
           }),
         ).toBeVisible();
       } else {
@@ -203,149 +205,78 @@ export function registerSliceThreeUiRegressions(
     }
   }
 
-  // #1323: 3-section sidebar navigation, role-scoped omission, and 72px tablet rail dividers/pinning.
-  async function verifySidebarGroupsAndTabletRail(
-    page: Page,
-    testInfo: TestInfo,
-  ) {
+  // #1323: role-scoped places and settings groups, in the rail on wide screens and the bottom bar on narrow ones.
+  async function verifyPlacesAndSettingsGroups(page: Page, testInfo: TestInfo) {
     await open(page, "overview");
-    if (testInfo.project.name === "mobile-390") {
-      const toggle = page.getByRole("button", {
-        name: t("tenant.sidebar.openNavigation"),
-        exact: true,
-      });
-      await toggle.click();
-    }
-
     const primaryNav = page.getByRole("navigation", {
       name: t("tenant.navigation.primary"),
       exact: true,
     });
-    const expectedSections: ReadonlyArray<
-      "operate" | "channels" | "workspace"
-    > =
-      role === "agent"
-        ? ["operate", "channels"]
-        : ["operate", "channels", "workspace"];
-
-    await expect(primaryNav.locator(".sidebar-group")).toHaveCount(
-      expectedSections.length,
+    const place = (view: string) =>
+      primaryNav.locator(`a[href="/app?view=${view}"]`);
+    const settings = role !== "agent";
+    await expect(primaryNav.getByRole("link")).toHaveCount(
+      role === "agent" ? 2 : role === "auditor" ? 4 : 5,
     );
-    if (role === "agent") {
-      await expect(
-        primaryNav.locator("#primary-navigation-section-workspace"),
-      ).toHaveCount(0);
-      await expect(
-        primaryNav.getByRole("group", {
-          name: t("tenant.navigation.sections.workspace"),
-          exact: true,
-        }),
-      ).toHaveCount(0);
-    }
-    if (role === "auditor") {
-      await expect(primaryNav.locator('a[href="/app?view=inbox"]')).toHaveCount(
-        0,
-      );
-      await expect(
-        primaryNav.locator('a[href="/app?view=cases"]'),
-      ).toBeVisible();
-      await expect(
-        primaryNav.locator('a[href="/app?view=audit"]'),
-      ).toBeVisible();
+    await expect(place("inbox")).toHaveCount(role === "auditor" ? 0 : 1);
+    await expect(place("settings")).toHaveCount(settings ? 1 : 0);
+    for (const link of await primaryNav.getByRole("link").all())
+      await expect(link).toBeVisible();
+
+    const bar = (await readyBoundingBox(primaryNav))!;
+    const height = await page.evaluate(() => innerHeight);
+    if (testInfo.project.name === "desktop") {
+      const rail = (await readyBoundingBox(primaryNav.locator("..")))!;
+      expect(Math.round(rail.width)).toBe(84);
+      expect(Math.round(rail.height)).toBe(height);
+    } else {
+      expect(Math.round(bar.y + bar.height)).toBe(height);
+      expect(Math.round(bar.width)).toBe(await page.evaluate(() => innerWidth));
     }
 
-    for (const sectionId of expectedSections) {
-      const label = t(`tenant.navigation.sections.${sectionId}`);
-      const group = primaryNav.getByRole("group", {
-        name: label,
-        exact: true,
-      });
+    if (!settings) {
+      for (const view of ["cases", "audit", "team"])
+        await expect(
+          page.locator(`.app-shell a[href^="/app?view=${view}"]`),
+        ).toHaveCount(0);
+      return;
+    }
+    await expect(
+      page
+        .getByRole("navigation", { name: t("shell.sections"), exact: true })
+        .locator('a[href="/app?view=cases"]'),
+    ).toBeVisible();
+    await place("settings").click();
+    const sections = page.getByRole("navigation", {
+      name: t("shell.place.settings"),
+      exact: true,
+    });
+    // An auditor may open no conversation setup, so that group is not listed at all.
+    const groups = (["workspace", "conversations", "security"] as const).filter(
+      (id) => role !== "auditor" || id !== "conversations",
+    );
+    await expect(sections.getByRole("group")).toHaveCount(groups.length);
+    for (const id of groups) {
+      const label = t(`shell.settingsGroup.${id}`);
+      const group = sections.getByRole("group", { name: label, exact: true });
       await expect(group).toBeVisible();
       await expect(group).toHaveAttribute(
         "aria-labelledby",
-        `primary-navigation-section-${sectionId}`,
+        `settings-group-${id}`,
       );
-      await expect(
-        group.locator(`#primary-navigation-section-${sectionId}`),
-      ).toHaveText(label);
+      await expect(group.locator(`#settings-group-${id}`)).toHaveText(label);
     }
-
-    if (testInfo.project.name === "tablet-820") {
-      await expect(page.locator(".app-shell")).toHaveAttribute(
-        "data-sidebar-pinned",
-        "false",
-      );
-      const railWidth = await page
-        .locator("aside.sidebar")
-        .evaluate((element) =>
-          Math.round(element.getBoundingClientRect().width),
-        );
-      expect(railWidth).toBe(72);
-      await expectRailPinHitArea(
-        page.getByRole("button", { name: t("tenant.sidebar.pin"), exact: true }),
-      );
-
-      for (const sectionId of expectedSections) {
-        await expect(
-          primaryNav.locator(`#primary-navigation-section-${sectionId}`),
-        ).toHaveCSS("display", "none");
-        await expect(
-          primaryNav.getByRole("group", {
-            name: t(`tenant.navigation.sections.${sectionId}`),
-            exact: true,
-          }),
-        ).toBeVisible();
-      }
-
-      for (let index = 1; index < expectedSections.length; index++) {
-        const dividerGroup = primaryNav.locator(".sidebar-group").nth(index);
-        await expect(dividerGroup).toHaveCSS("border-top-width", "1px");
-        await expect(dividerGroup).toHaveCSS("border-top-style", "solid");
-        await expect(dividerGroup).not.toHaveCSS(
-          "border-top-color",
-          "rgba(0, 0, 0, 0)",
-        );
-      }
-
-      await page
-        .getByRole("button", {
-          name: t("tenant.sidebar.pin"),
-          exact: true,
-        })
-        .click();
-      await expect(page.locator(".app-shell")).toHaveAttribute(
-        "data-sidebar-pinned",
-        "true",
-      );
-      for (const sectionId of expectedSections) {
-        const heading = primaryNav.locator(
-          `#primary-navigation-section-${sectionId}`,
-        );
-        await expect(heading).toBeVisible();
-        await expect(heading).toHaveCSS("display", "block");
-      }
-
-      await page
-        .getByRole("button", {
-          name: t("tenant.sidebar.unpin"),
-          exact: true,
-        })
-        .click();
-      await expect(page.locator(".app-shell")).toHaveAttribute(
-        "data-sidebar-pinned",
-        "false",
-      );
-    } else {
-      for (const sectionId of expectedSections) {
-        await expect(
-          primaryNav.locator(`#primary-navigation-section-${sectionId}`),
-        ).toBeVisible();
-      }
-    }
+    await expect(sections.locator('a[href="/app?view=audit"]')).toBeVisible();
+    await expect(sections.locator('a[href="/app?view=support"]')).toHaveCount(
+      role === "supervisor" ? 0 : 1,
+    );
+    await expect(
+      sections.locator('a[href="/app?view=team&tab=teams"]'),
+    ).toHaveCount(["tenant_owner", "tenant_admin"].includes(role) ? 1 : 0);
   }
 
   // #1320 + #1349: URL parameter persistence across reload, popstate, and view-switch cleanup.
-  async function verifyUrlParameterPersistence(page: Page, testInfo: TestInfo) {
+  async function verifyUrlParameterPersistence(page: Page) {
     // 1. BotAutomation (tab)
     await open(page, "automation");
     const assignmentsTab = page.getByRole("tab", {
@@ -368,7 +299,7 @@ export function registerSliceThreeUiRegressions(
     ).toHaveAttribute("aria-selected", "true");
 
     // 2. Deliveries (filter) + view-switch cleanup from BotAutomation + live popstate
-    await navigateFromSidebar(page, "deliveries", testInfo);
+    await navigateToView(page, "deliveries");
     await waitForTenantView(page, "deliveries");
     await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$)/u);
     await expect(page).not.toHaveURL(/[?&]tab=/u);
@@ -411,7 +342,7 @@ export function registerSliceThreeUiRegressions(
     await expect(failedFilter).toHaveAttribute("aria-pressed", "true");
 
     // 3. Groups (q + filter) + view-switch cleanup from Deliveries + reload + popstate
-    await navigateFromSidebar(page, "groups", testInfo);
+    await navigateToView(page, "groups");
     await waitForTenantView(page, "groups");
     await expect(page).toHaveURL(/[?&]view=groups(?:&|$)/u);
     await expect(page).not.toHaveURL(/[?&]filter=/u);
@@ -430,7 +361,7 @@ export function registerSliceThreeUiRegressions(
       new RegExp(`[?&]filter=${operationsConnectionId}(?:&|$)`, "u"),
     );
     await expect(
-      page.getByRole("row", { name: /Riyadh · Last mile/u }),
+      page.getByRole("row", { name: /Riyadh · Field team/u }),
     ).toBeVisible();
     await expect(
       page.getByRole("row", { name: /Jeddah · Escalations/u }),
@@ -445,10 +376,10 @@ export function registerSliceThreeUiRegressions(
     await expect(groupSearch).toHaveValue("Riyadh");
     await expect(groupConnection).toHaveValue(operationsConnectionId);
     await expect(
-      page.getByRole("row", { name: /Riyadh · Last mile/u }),
+      page.getByRole("row", { name: /Riyadh · Field team/u }),
     ).toBeVisible();
 
-    await navigateFromSidebar(page, "overview", testInfo);
+    await navigateToView(page, "overview");
     await waitForTenantView(page, "overview");
     await expect(page).not.toHaveURL(/[?&](?:q|filter|tab)=/u);
 
@@ -463,27 +394,38 @@ export function registerSliceThreeUiRegressions(
     await expect(groupConnection).toHaveValue(operationsConnectionId);
 
     // 4. CaseLifecycle (q + filter, preserving ?ticket= deep-link)
-    await navigateFromSidebar(page, "cases", testInfo);
+    await navigateToView(page, "cases");
     await waitForTenantView(page, "cases");
     await expect(page).toHaveURL(/[?&]view=cases(?:&|$)/u);
     await expect(page).not.toHaveURL(/[?&](?:q|filter)=/u);
 
     // CaseLifecycle loads on demand; its CSS module must style the server HTML (#1464).
-    await gotoWithClientChunksHeld(page, "/app?view=cases&ticket=10382", async () => {
-      const summary = page.locator("#main-content").getByRole("region", { name: t("cases.summary.label"), exact: true });
-      await expect(summary).toBeVisible();
-      const style = await summary.evaluate((node) => { const css = getComputedStyle(node); return { border: `${css.borderTopStyle} ${css.borderTopWidth}`, radius: css.borderTopLeftRadius }; });
-      expect(style.border).toBe("solid 1px");
-      expect(style.radius).not.toBe("0px");
-    });
+    await gotoWithClientChunksHeld(
+      page,
+      "/app?view=cases&ticket=10382",
+      async () => {
+        const search = page
+          .locator("#main-content")
+          .locator("label").filter({ has: page.getByLabel(t("cases.search.label"), { exact: true }) });
+        await expect(search).toBeVisible();
+        const style = await search.evaluate((node) => {
+          const css = getComputedStyle(node);
+          return {
+            border: `${css.borderTopStyle} ${css.borderTopWidth}`,
+            radius: css.borderTopLeftRadius,
+          };
+        });
+        expect(style.border).toBe("solid 1px");
+        expect(style.radius).not.toBe("0px");
+      },
+    );
     await waitForTenantView(page, "cases");
     const caseSearch = page.getByLabel(t("cases.search.label"), {
       exact: true,
     });
-    const caseFilter = page.getByRole("combobox", {
-      name: t("cases.filter.label"),
-      exact: true,
-    });
+    const caseFilter = page
+      .getByRole("group", { name: t("cases.filter.label"), exact: true })
+      .getByRole("button", { name: t("cases.filter.open"), exact: true });
     await expect(caseSearch).toHaveValue("10382");
     await expect(page).toHaveURL(/[?&]ticket=10382(?:&|$)/u);
     await expect(page.getByRole("row", { name: /10382/u })).toHaveAttribute(
@@ -491,7 +433,7 @@ export function registerSliceThreeUiRegressions(
       "true",
     );
 
-    await caseFilter.selectOption("OPEN");
+    await caseFilter.click();
     await caseSearch.fill("1234567890");
     await expect(page).toHaveURL(/[?&]ticket=10382(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]filter=open(?:&|$)/u);
@@ -502,10 +444,10 @@ export function registerSliceThreeUiRegressions(
     await expect(page).toHaveURL(/[?&]ticket=10382(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]filter=open(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]q=1234567890(?:&|$)/u);
-    await expect(caseFilter).toHaveValue("OPEN");
+    await expect(caseFilter).toHaveAttribute("aria-pressed", "true");
     await expect(caseSearch).toHaveValue("1234567890");
 
-    await navigateFromSidebar(page, "overview", testInfo);
+    await navigateToView(page, "overview");
     await waitForTenantView(page, "overview");
     await expect(page).not.toHaveURL(/[?&](?:ticket|filter|q|tab)=/u);
 
@@ -515,31 +457,36 @@ export function registerSliceThreeUiRegressions(
     await expect(page).toHaveURL(/[?&]ticket=10382(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]filter=open(?:&|$)/u);
     await expect(page).toHaveURL(/[?&]q=1234567890(?:&|$)/u);
-    await expect(caseFilter).toHaveValue("OPEN");
+    await expect(caseFilter).toHaveAttribute("aria-pressed", "true");
     await expect(caseSearch).toHaveValue("1234567890");
   }
 
-  // #1318: Group Inbox empty/error parity and inline error layout.
+  // #1318: the Inbox opens on "choose a conversation", and a group that fails to open says why in one inline alert.
   async function verifyGroupInboxEmptyAndErrors(page: Page) {
     const isOwner = role === "tenant_owner";
+    const groupId = "41000000-0000-4000-8000-000000000031";
     let mode: "empty" | "403" | "503" = "empty";
     const groupInboxRoute = async (route: Route) => {
       if (route.request().method() !== "POST") return route.fallback();
       const body = route.request().postDataJSON() as {
         operation?: string;
       } | null;
-      if (
-        body?.operation !== "GROUP_LIST" &&
-        body?.operation !== "GROUP_CHECK"
-      ) {
-        return route.fallback();
-      }
-      if (mode === "empty") {
-        if (body.operation === "GROUP_CHECK") {
-          return route.fulfill({ json: { allowed: true } });
-        }
-        return route.fulfill({ json: { items: [], next_cursor: null } });
-      }
+      if (body?.operation === "CONVERSATION_LIST")
+        return route.fulfill({
+          json: {
+            items: [],
+            next_cursor: null,
+            counts: { all: 0, waiting: 0, mine: 0 },
+          },
+        });
+      if (!body?.operation?.startsWith("GROUP_")) return route.fallback();
+      if (mode === "empty")
+        return route.fulfill({
+          json:
+            body.operation === "GROUP_CHECK"
+              ? { allowed: true }
+              : { items: [], next_cursor: null },
+        });
       const status = mode === "403" ? 403 : 503;
       expectFailure(page, "/api/inbox", status);
       return route.fulfill({
@@ -557,60 +504,48 @@ export function registerSliceThreeUiRegressions(
     try {
       await page.goto("/app?view=inbox&workspace=groups");
       await waitForTenantView(page, "inbox");
-
-      const layout = page.locator(".wx-group-layout");
-      const listPane = layout.locator("aside.wx-group-list");
-      const expectedEmpty = t(isOwner ? "groups.emptyOwner" : "groups.empty");
-      const otherEmpty = t(isOwner ? "groups.empty" : "groups.emptyOwner");
-
+      const main = page.locator("#main-content");
+      const list = main.getByRole("complementary", {
+        name: t("inboxList.list"),
+        exact: true,
+      });
       await expect(
-        listPane.getByText(expectedEmpty, { exact: true }),
+        list.getByText(t("inboxList.empty"), { exact: true }),
       ).toBeVisible();
-      await expect(listPane.getByText(otherEmpty, { exact: true })).toHaveCount(
-        0,
-      );
-      await expect(
-        listPane.locator('.wx-group-inline-feedback[role="alert"]'),
-      ).toHaveCount(0);
+      await expect(main.getByRole("alert")).toHaveCount(0);
+      await expect(page.locator("#wx-group-message")).toHaveCount(0);
+
+      const group = page.locator("section.wx-group");
+      const alert = group.getByRole("alert");
+      const fits = async () =>
+        expect(
+          await group.evaluate(
+            (element) => element.scrollWidth - element.clientWidth,
+          ),
+        ).toBeLessThanOrEqual(1);
 
       mode = "403";
-      await listPane.locator("#wx-group-scope").selectOption("TEAM");
-      const inlineAlert = listPane.locator(
-        '.wx-group-inline-feedback[role="alert"]',
-      );
-      await expect(inlineAlert).toBeVisible();
-      await expect(inlineAlert).toContainText(
+      await page.goto(`/app?view=inbox&workspace=groups&group=${groupId}`);
+      await waitForTenantView(page, "inbox");
+      await expect(alert).toHaveCount(1);
+      await expect(alert).toBeVisible();
+      await expect(alert).toContainText(
         t(isOwner ? "groups.deniedOwner" : "groups.denied"),
       );
-      await expect(
-        page.locator('.wx-group > .wx-group-feedback[role="alert"]'),
-      ).toHaveCount(0);
-      await expect(
-        listPane.getByText(expectedEmpty, { exact: true }),
-      ).toHaveCount(0);
-      expect(
-        await layout.evaluate(
-          (element) => element.scrollWidth - element.clientWidth,
-        ),
-      ).toBeLessThanOrEqual(1);
+      await expect(alert).not.toContainText(
+        t(isOwner ? "groups.denied" : "groups.deniedOwner"),
+      );
+      await expect(page.locator("#wx-group-message")).toHaveCount(0);
+      await fits();
 
       mode = "503";
-      await inlineAlert
+      await alert
         .getByRole("button", { name: t("groups.reload"), exact: true })
         .click();
-      await expect(inlineAlert).toBeVisible();
-      await expect(inlineAlert).toContainText(t("groups.serviceUnavailable"));
-      await expect(
-        page.locator('.wx-group > .wx-group-feedback[role="alert"]'),
-      ).toHaveCount(0);
-      await expect(
-        listPane.getByText(expectedEmpty, { exact: true }),
-      ).toHaveCount(0);
-      expect(
-        await layout.evaluate(
-          (element) => element.scrollWidth - element.clientWidth,
-        ),
-      ).toBeLessThanOrEqual(1);
+      await expect(alert).toContainText(t("groups.serviceUnavailable"));
+      await expect(alert).toHaveCount(1);
+      await expect(page.locator("#wx-group-message")).toHaveCount(0);
+      await fits();
     } finally {
       await page.unroute("**/api/inbox", groupInboxRoute);
     }
@@ -643,7 +578,7 @@ export function registerSliceThreeUiRegressions(
 
     await groupSearch.fill("");
     await expect(
-      table.getByRole("row", { name: /Riyadh · Last mile/u }),
+      table.getByRole("row", { name: /Riyadh · Field team/u }),
     ).toBeVisible();
     await expect(selectAllHeader).toHaveCount(1);
     await expect(selectAllCheckbox).toBeVisible();
@@ -657,12 +592,12 @@ export function registerSliceThreeUiRegressions(
       async ({ page }, testInfo) => {
         await test.step("Overview attention links open target connection, delivery, and review queue", () =>
           verifyOverviewAttention(page));
-        await test.step("Inbox denied-access recovery gates Team & access CTA and describes disabled New ticket", () =>
+        await test.step("Inbox denied-access recovery gates Team & access CTA and describes disabled New conversation", () =>
           verifyInboxDeniedRecovery(page));
         await test.step("Sidebar groups expose localized names and collapse cleanly on tablet", () =>
-          verifySidebarGroupsAndTabletRail(page, testInfo));
+          verifyPlacesAndSettingsGroups(page, testInfo));
         await test.step("View tabs, filters, and search queries persist across reload and popstate", () =>
-          verifyUrlParameterPersistence(page, testInfo));
+          verifyUrlParameterPersistence(page));
         await test.step("Group Inbox renders owner-aware empty copy and inline 403/503 alerts without overflow", () =>
           verifyGroupInboxEmptyAndErrors(page));
         await test.step("Managed Groups hides select-all controls when filtered empty and restores them", () =>
@@ -681,7 +616,7 @@ export function registerSliceThreeUiRegressions(
   }
 
   if (role === "tenant_admin" || role === "supervisor" || role === "agent") {
-    test("Inbox denied-access recovery gates Team & access CTA and describes disabled New ticket", async ({
+    test("Inbox denied-access recovery gates Team & access CTA and describes disabled New conversation", async ({
       page,
     }) => {
       await verifyInboxDeniedRecovery(page);
@@ -693,7 +628,7 @@ export function registerSliceThreeUiRegressions(
       "Sidebar groups expose localized names, omit empty role sections, and collapse cleanly on tablet",
       withTablet,
       async ({ page }, testInfo) => {
-        await verifySidebarGroupsAndTabletRail(page, testInfo);
+        await verifyPlacesAndSettingsGroups(page, testInfo);
       },
     );
   }
@@ -701,8 +636,8 @@ export function registerSliceThreeUiRegressions(
   if (role === "tenant_admin") {
     test("View tabs, filters, and search queries persist across reload and popstate and clear on view switch", async ({
       page,
-    }, testInfo) => {
-      await verifyUrlParameterPersistence(page, testInfo);
+    }) => {
+      await verifyUrlParameterPersistence(page);
     });
 
     test("Group Inbox renders owner-aware empty copy and inline 403/503 alerts without overflow", async ({

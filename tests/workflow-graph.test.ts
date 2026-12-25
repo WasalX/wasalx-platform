@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  WORKFLOW_CARD,
   compareWorkflowDefinitions,
   canRemoveWorkflowNode,
   replaceWorkflowHandoffTarget,
@@ -8,8 +9,8 @@ import {
   reconnectWorkflowNode,
   serializeWorkflowDraftRecovery,
   workflowCanvasPosition,
-  workflowDefaultPosition,
   workflowExecutionOverlays,
+  workflowLayout,
   workflowTransitions,
 } from "../lib/workflow-graph.ts";
 
@@ -200,16 +201,27 @@ test("workflow RC2 recovery and history preserve optional fields and four declar
   assert.equal(compareWorkflowDefinitions(flow, { ...flow, nodes: [...flow.nodes].reverse() }).summary.changed, 0);
 });
 
-test("the right-to-left canvas mirrors step order and keeps saved positions left-to-right", () => {
-  const [first, second] = [workflowDefaultPosition(0), workflowDefaultPosition(1)];
-  assert.ok(workflowCanvasPosition(first, "rtl").x > workflowCanvasPosition(second, "rtl").x, "step 1 sits to the right of step 2");
-  assert.ok(workflowCanvasPosition(first, "ltr").x < workflowCanvasPosition(second, "ltr").x, "step 1 sits to the left of step 2");
-  assert.equal(workflowCanvasPosition(second, "rtl").y, second.y);
+test("the right-to-left canvas mirrors branch order and keeps saved positions left-to-right", () => {
+  const branches = {
+    ...definition,
+    nodes: [
+      { id: "welcome", type: "choice" as const, prompt: "Welcome", options: [{ id: "a", label: "A", next: "first" }, { id: "b", label: "B", next: "second" }] },
+      { id: "first", type: "send_text" as const, text: "One", next: "end" },
+      { id: "second", type: "send_text" as const, text: "Two", next: "end" },
+      { id: "end", type: "end" as const },
+    ],
+  };
+  const layout = workflowLayout(branches);
+  const [start, first, second, end] = ["welcome", "first", "second", "end"].map((id) => layout[id]!);
+  assert.ok(workflowCanvasPosition(first!, "rtl").x > workflowCanvasPosition(second!, "rtl").x, "the first branch sits to the right of the second");
+  assert.ok(workflowCanvasPosition(first!, "ltr").x < workflowCanvasPosition(second!, "ltr").x, "the first branch sits to the left of the second");
+  assert.equal(workflowCanvasPosition(second!, "rtl").y, second!.y);
   // A position dragged on the mirrored canvas maps back to the saved left-to-right one.
   assert.deepEqual(workflowCanvasPosition(workflowCanvasPosition({ x: 120, y: 40 }, "rtl"), "rtl"), { x: 120, y: 40 });
   assert.deepEqual(workflowCanvasPosition({ x: 0, y: 0 }, "rtl"), { x: 0, y: 0 });
-  // Nodes are 14rem (224px) wide; neighbours leave room for an edge label between them.
-  assert.ok(second.x - first.x - 224 >= 160);
-  // A link from step 1 to step 3 runs past step 2, not under it.
-  assert.ok(workflowDefaultPosition(1).y - workflowDefaultPosition(2).y >= 160);
+  // A step stands centred over its branches, cards never overlap, and a branch label fits between the rows.
+  assert.equal(start!.x, (first!.x + second!.x) / 2);
+  assert.ok(second!.x - first!.x > WORKFLOW_CARD.width);
+  assert.ok(first!.y - start!.y - WORKFLOW_CARD.height >= 52);
+  assert.ok(end!.y > first!.y);
 });

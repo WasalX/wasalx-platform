@@ -1,0 +1,675 @@
+"use client";
+import { lazy, Suspense, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { ModalDialog } from "./ModalDialog";
+import { useI18n } from "./I18nProvider";
+import { MarketingIcon } from "./MarketingIcon";
+import { ConnectPhone, type PhoneLinkPhase } from "./ConnectPhone";
+import { IconTile } from "./design-system/kit";
+import {
+  apiError,
+  SectionLoading,
+  Status,
+  type TenantTranslator,
+} from "./tenant-ui";
+import {
+  useDialogCloseGuard,
+  DirtyCloseConfirmation,
+} from "./dialog-close-guard";
+import { formatNumber } from "../lib/i18n/format.ts";
+import {
+  operatorFailureMessage,
+  operatorLocalFailure,
+} from "../lib/operator-ui.ts";
+import {
+  CONNECTION_NAME_ERROR,
+  CONNECTION_NAME_MAX_LENGTH,
+  connectionNameProblem,
+  META_ACCESS_TOKEN_LENGTH,
+  META_NUMERIC_ID_DIGITS,
+  metaAccessTokenProblem,
+  metaNumericIdProblem,
+} from "../packages/core/src/operator-field-rules.ts";
+import styles from "./ConnectNumber.module.css";
+
+const MetaSignup = lazy(async () => ({
+  default: (await import("./MetaSignup")).MetaSignup,
+}));
+
+// One catalogue sentence per answer of the control API's own token rule, for Connect number and token replacement.
+export function metaAccessTokenError(
+  token: string,
+  t: TenantTranslator,
+  locale: Parameters<typeof formatNumber>[1],
+) {
+  const problem = metaAccessTokenProblem(token);
+  return problem === "required"
+    ? t("tenant.setup.fieldErrors.tokenRequired")
+    : problem === "short"
+      ? t("tenant.setup.fieldErrors.tokenShort")
+      : problem === "long"
+        ? t("common.forms.tooLong", {
+            max: formatNumber(META_ACCESS_TOKEN_LENGTH.max, locale),
+          })
+        : problem === "control"
+          ? t("common.forms.controlCharacters")
+          : null;
+}
+
+export function ConnectionModal({
+  close,
+  mutationHeaders,
+  dashboardChanged,
+  created,
+}: {
+  close: () => void;
+  mutationHeaders: Record<string, string>;
+  dashboardChanged: () => Promise<boolean>;
+  created: (id: string) => void;
+}) {
+  const { locale, t } = useI18n();
+  const [provider, setProvider] = useState<"waha" | "meta">("waha");
+  const [step, setStep] = useState(1);
+  const [phase, setPhase] = useState<PhoneLinkPhase>("preparing");
+  const [creating, setCreating] = useState(false);
+  const [accepted, setAccepted] = useState(false);
+  const [name, setName] = useState(() => t("tenant.setup.defaultName"));
+  const [showStepErrors, setShowStepErrors] = useState(false);
+  const modal = useRef<HTMLDivElement>(null);
+  const [metaAccessToken, setMetaAccessToken] = useState("");
+  const [metaManual, setMetaManual] = useState(false);
+  // Field errors are catalogue text linked to their field (WCAG 3.3.1); Continue stays enabled and moves focus to the first one.
+  const [nameRejected, setNameRejected] = useState(false);
+  const sentName = name.trim();
+  const nameProblem = connectionNameProblem(sentName);
+  const nameLimit = formatNumber(CONNECTION_NAME_MAX_LENGTH, locale);
+  const nameError =
+    nameProblem === "required"
+      ? t("tenant.setup.fieldErrors.nameRequired")
+      : nameProblem === "long"
+        ? t("tenant.setup.fieldErrors.nameTooLong", { max: nameLimit })
+        : nameProblem === "control"
+          ? t("tenant.setup.fieldErrors.nameControl")
+          : nameRejected
+            ? t("tenant.setup.fieldErrors.nameInvalid", { max: nameLimit })
+            : null;
+  const nameValid = nameError === null;
+  const rejectName = () => {
+    flushSync(() => {
+      setStep(1);
+      setMetaManual(false);
+      setNameRejected(true);
+    });
+    modal.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+  };
+  const [metaPurpose, setMetaPurpose] = useState<"NEW_NUMBER" | "ADD_ACCESS">(
+    "NEW_NUMBER",
+  );
+  const [metaPhoneNumberId, setMetaPhoneNumberId] = useState("");
+  const [metaWabaId, setMetaWabaId] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [assetConflict, setAssetConflict] = useState(false);
+  const [result, setResult] = useState<{
+    id: string;
+    state?: string;
+    operation?: { id?: string; state?: string };
+  } | null>(null);
+  const [idempotencyKey] = useState(() => crypto.randomUUID());
+  const closeGuard = useDialogCloseGuard(close, creating);
+  const metaIdError = (value: string, missingKey: string) => {
+    const problem = metaNumericIdProblem(value);
+    return problem === "required"
+      ? t(missingKey)
+      : problem
+        ? t("tenant.setup.fieldErrors.idDigits", {
+            min: formatNumber(META_NUMERIC_ID_DIGITS.min, locale),
+            max: formatNumber(META_NUMERIC_ID_DIGITS.max, locale),
+          })
+        : null;
+  };
+  const phoneIdError = metaIdError(
+    metaPhoneNumberId,
+    "tenant.setup.fieldErrors.phoneIdRequired",
+  );
+  const wabaIdError = metaIdError(
+    metaWabaId,
+    "tenant.setup.fieldErrors.wabaIdRequired",
+  );
+  const tokenError = metaAccessTokenError(metaAccessToken, t, locale);
+  const metaConfigurationReady = !phoneIdError && !wabaIdError && !tokenError;
+  const acceptError =
+    provider === "waha" && !accepted
+      ? t("tenant.setup.fieldErrors.acceptRequired")
+      : null;
+  const shownError = (fieldError: string | null) =>
+    showStepErrors ? fieldError : null;
+  const advance = () => {
+    const blocked =
+      step === 1
+        ? !nameValid
+        : provider === "waha"
+          ? Boolean(acceptError)
+          : !metaConfigurationReady;
+    if (blocked) {
+      // Render the errors and their descriptions before focus lands on the first rejected field.
+      flushSync(() => setShowStepErrors(true));
+      modal.current
+        ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+        ?.focus();
+      return;
+    }
+    if (step === 2) {
+      void create();
+      return;
+    }
+    setError(null);
+    setShowStepErrors(false);
+    setStep(2);
+  };
+  const create = async () => {
+    if (
+      (provider === "waha" && !accepted) ||
+      !nameValid ||
+      (provider === "meta" && !metaConfigurationReady)
+    )
+      return;
+    setCreating(true);
+    setError(null);
+    setAssetConflict(false);
+    try {
+      const response = await fetch("/api/connections", {
+        method: "POST",
+        headers: {
+          ...mutationHeaders,
+          "idempotency-key": idempotencyKey,
+        },
+        body: JSON.stringify({
+          provider,
+          name: sentName,
+          engine: provider === "waha" ? "GOWS" : undefined,
+          disclosureAccepted: provider === "waha" ? accepted : undefined,
+          disclosureVersion: provider === "waha" ? "2026-08-09" : undefined,
+          accessToken: provider === "meta" ? metaAccessToken : undefined,
+          phoneNumberId: provider === "meta" ? metaPhoneNumberId : undefined,
+          wabaId: provider === "meta" ? metaWabaId : undefined,
+          eligibilityAccepted:
+            provider === "meta" && accepted ? true : undefined,
+          eligibilityVersion:
+            provider === "meta" && accepted ? "2026-08-09" : undefined,
+        }),
+      });
+      if (!response.ok) {
+        if (
+          response.status === 400 ||
+          (provider === "meta" && response.status === 409)
+        ) {
+          const failure = (await response
+            .clone()
+            .json()
+            .catch(() => null)) as { code?: unknown } | null;
+          if (
+            response.status === 400 &&
+            failure?.code === CONNECTION_NAME_ERROR.code
+          )
+            return rejectName();
+          if (
+            response.status === 409 &&
+            failure?.code === "META_SIGNUP_ASSET_CONFLICT"
+          ) {
+            setAssetConflict(true);
+            throw operatorLocalFailure(
+              t("tenant.metaSignup.reason.META_SIGNUP_ASSET_CONFLICT"),
+            );
+          }
+        }
+        throw operatorLocalFailure(await apiError(response));
+      }
+      const acceptedResult = (await response.json()) as {
+        id: string;
+        state?: string;
+        operation?: { id?: string; state?: string };
+      };
+      setResult(acceptedResult);
+      setStep(3);
+      closeGuard.resetDirty();
+      void dashboardChanged();
+    } catch (requestError) {
+      setError(
+        operatorFailureMessage(requestError, t("tenant.setup.errors.request")),
+      );
+    } finally {
+      // Provider credentials live only in this transient setup form. The
+      // control plane stores the accepted token in the private secret manager.
+      setMetaAccessToken("");
+      setCreating(false);
+    }
+  };
+  return (
+    <ModalDialog
+      close={closeGuard.requestClose}
+      focusVersion={`${step}:${metaManual}`}
+      className="modal-backdrop"
+      aria-label={t("tenant.setup.ariaLabel")}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) closeGuard.requestClose();
+      }}
+    >
+      <div
+        ref={modal}
+        className="modal connection-modal"
+        data-unsaved={closeGuard.dirty || undefined}
+        onChangeCapture={closeGuard.markDirty}
+      >
+        <div className="modal-head">
+          <div>
+            {provider === "meta" && step === 2 && !metaManual ? null : (
+              <span className={styles.steps}>
+                {[1, 2, 3].map((value) => (
+                  <i
+                    aria-hidden="true"
+                    data-current={value === step || undefined}
+                    key={value}
+                  />
+                ))}
+                <span>
+                  {t("tenant.setup.eyebrow", {
+                    step: formatNumber(step, locale),
+                    total: formatNumber(3, locale),
+                  })}
+                </span>
+              </span>
+            )}
+            <h2 data-modal-initial-focus tabIndex={-1}>
+              {t(
+                step === 1
+                  ? "tenant.setup.steps.chooseTitle"
+                  : step === 2
+                    ? "tenant.setup.steps.reviewTitle"
+                    : provider === "waha"
+                      ? "channels.link.title"
+                      : "tenant.setup.steps.startedTitle",
+              )}
+            </h2>
+          </div>
+          <button
+            type="button"
+            aria-label={t("tenant.setup.actions.close")}
+            onClick={closeGuard.requestClose}
+          >
+            ×
+          </button>
+        </div>
+        <DirtyCloseConfirmation guard={closeGuard} />
+        {step === 1 ? (
+          <>
+            <fieldset className={`provider-options ${styles.kinds}`}>
+              <legend>{t("channels.connect.question")}</legend>
+              {(["waha", "meta"] as const).map((value) => (
+                <label
+                  key={value}
+                  className={provider === value ? "selected" : ""}
+                >
+                  <input
+                    className="sr-only"
+                    type="radio"
+                    name="connection-provider"
+                    value={value}
+                    checked={provider === value}
+                    onChange={() => {
+                      setProvider(value);
+                      setAccepted(false);
+                    }}
+                  />
+                  <span
+                    className={`provider-big ${styles.kindIcon}`}
+                    aria-hidden="true"
+                  >
+                    <MarketingIcon
+                      name={value === "waha" ? "people" : "person"}
+                    />
+                  </span>
+                  <span>
+                    <b>
+                      {t(
+                        value === "waha"
+                          ? "tenant.setup.providers.linkedTitle"
+                          : "tenant.setup.providers.metaTitle",
+                      )}
+                    </b>
+                    <small>
+                      {t(
+                        value === "waha"
+                          ? "tenant.setup.providers.linkedBody"
+                          : "tenant.setup.providers.metaBody",
+                      )}
+                    </small>
+                  </span>
+                  <i aria-hidden="true">
+                    <MarketingIcon name="check" />
+                  </i>
+                </label>
+              ))}
+            </fieldset>
+            <label>
+              <span id="connection-name-label">
+                {t("tenant.setup.name.label")}{" "}
+                <small aria-hidden="true">{t("common.forms.required")}</small>
+              </span>
+              <input
+                required
+                value={name}
+                dir="auto"
+                aria-labelledby="connection-name-label"
+                aria-invalid={!nameValid || undefined}
+                aria-describedby={
+                  nameError
+                    ? "connection-name-error connection-name-help"
+                    : "connection-name-help"
+                }
+                onChange={(event) => {
+                  setName(event.target.value);
+                  setNameRejected(false);
+                }}
+                placeholder={t("tenant.setup.name.placeholder")}
+              />
+              {nameError ? (
+                <small id="connection-name-error" className="field-error">
+                  {nameError}
+                </small>
+              ) : null}
+              <small id="connection-name-help">
+                {t("tenant.setup.name.help", { max: nameLimit })}
+              </small>
+            </label>
+          </>
+        ) : step === 2 && provider === "meta" && !metaManual ? (
+          <>
+            <fieldset className="provider-options" disabled={creating}>
+              <legend>{t("tenant.metaSignup.addAccess.purposeLabel")}</legend>
+              {(["NEW_NUMBER", "ADD_ACCESS"] as const).map((value) => (
+                <label key={value} className="check">
+                  <input
+                    type="radio"
+                    name="meta-connection-purpose"
+                    value={value}
+                    checked={metaPurpose === value}
+                    onChange={() => setMetaPurpose(value)}
+                  />
+                  <span>
+                    {t(`tenant.metaSignup.addAccess.purpose.${value}`)}
+                  </span>
+                </label>
+              ))}
+            </fieldset>
+            <Suspense fallback={<SectionLoading />}>
+              <MetaSignup
+                name={sentName}
+                onNameRejected={rejectName}
+                purpose={metaPurpose}
+                mutationHeaders={mutationHeaders}
+                busyChanged={setCreating}
+                created={(id) => {
+                  closeGuard.resetDirty();
+                  void dashboardChanged();
+                  created(id);
+                }}
+                back={() => setStep(1)}
+                manual={() => setMetaManual(true)}
+              />
+            </Suspense>
+          </>
+        ) : step === 2 ? (
+          <div className="meta-setup-step">
+            <div className="disclosure">
+              <span className="warning-box" aria-hidden="true">
+                !
+              </span>
+              <div>
+                <b>
+                  {provider === "waha"
+                    ? t("tenant.setup.review.linkedTitle")
+                    : t("tenant.setup.review.metaTitle")}
+                </b>
+                <p>
+                  {provider === "waha"
+                    ? t("tenant.setup.review.linkedBody")
+                    : t("tenant.setup.review.metaBody")}
+                </p>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    required={provider === "waha"}
+                    checked={accepted}
+                    aria-invalid={Boolean(shownError(acceptError)) || undefined}
+                    aria-describedby={
+                      shownError(acceptError)
+                        ? "connection-accept-error"
+                        : undefined
+                    }
+                    onChange={(event) => setAccepted(event.target.checked)}
+                  />{" "}
+                  {provider === "meta" ? (
+                    t("tenant.setup.review.metaGroupsAccept")
+                  ) : (
+                    <span>
+                      {t("tenant.setup.review.accept")}{" "}
+                      <small aria-hidden="true">
+                        {t("common.forms.required")}
+                      </small>
+                    </span>
+                  )}
+                </label>
+                {shownError(acceptError) ? (
+                  <small id="connection-accept-error" className="field-error">
+                    {acceptError}
+                  </small>
+                ) : null}
+              </div>
+            </div>
+            {provider === "meta" ? (
+              <div className="meta-credential-grid">
+                <label>
+                  <span id="connection-meta-phone-label">
+                    {t("tenant.setup.meta.phoneId")}{" "}
+                    <small aria-hidden="true">
+                      {t("common.forms.required")}
+                    </small>
+                  </span>
+                  <input
+                    required
+                    inputMode="numeric"
+                    dir="ltr"
+                    autoComplete="off"
+                    maxLength={32}
+                    value={metaPhoneNumberId}
+                    aria-labelledby="connection-meta-phone-label"
+                    aria-invalid={
+                      Boolean(shownError(phoneIdError)) || undefined
+                    }
+                    aria-describedby={
+                      shownError(phoneIdError)
+                        ? "connection-meta-phone-error"
+                        : undefined
+                    }
+                    onChange={(event) =>
+                      setMetaPhoneNumberId(event.target.value.trim())
+                    }
+                    placeholder={t("tenant.setup.meta.phoneIdPlaceholder")}
+                  />
+                  {shownError(phoneIdError) ? (
+                    <small
+                      id="connection-meta-phone-error"
+                      className="field-error"
+                    >
+                      {phoneIdError}
+                    </small>
+                  ) : null}
+                </label>
+                <label>
+                  <span id="connection-meta-waba-label">
+                    {t("tenant.setup.meta.wabaId")}{" "}
+                    <small aria-hidden="true">
+                      {t("common.forms.required")}
+                    </small>
+                  </span>
+                  <input
+                    required
+                    inputMode="numeric"
+                    dir="ltr"
+                    autoComplete="off"
+                    maxLength={32}
+                    value={metaWabaId}
+                    aria-labelledby="connection-meta-waba-label"
+                    aria-invalid={Boolean(shownError(wabaIdError)) || undefined}
+                    aria-describedby={
+                      shownError(wabaIdError)
+                        ? "connection-meta-waba-error"
+                        : undefined
+                    }
+                    onChange={(event) =>
+                      setMetaWabaId(event.target.value.trim())
+                    }
+                    placeholder={t("tenant.setup.meta.wabaIdPlaceholder")}
+                  />
+                  {shownError(wabaIdError) ? (
+                    <small
+                      id="connection-meta-waba-error"
+                      className="field-error"
+                    >
+                      {wabaIdError}
+                    </small>
+                  ) : null}
+                </label>
+                <label className="meta-token-field">
+                  <span id="connection-meta-token-label">
+                    {t("tenant.setup.meta.token")}{" "}
+                    <small aria-hidden="true">
+                      {t("common.forms.required")}
+                    </small>
+                  </span>
+                  <input
+                    required
+                    type="password"
+                    dir="ltr"
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    maxLength={4096}
+                    value={metaAccessToken}
+                    aria-labelledby="connection-meta-token-label"
+                    aria-invalid={Boolean(shownError(tokenError)) || undefined}
+                    aria-describedby={
+                      shownError(tokenError)
+                        ? "connection-meta-token-error connection-meta-token-help"
+                        : "connection-meta-token-help"
+                    }
+                    onChange={(event) => setMetaAccessToken(event.target.value)}
+                    placeholder={t("tenant.setup.meta.tokenPlaceholder")}
+                  />
+                  {shownError(tokenError) ? (
+                    <small
+                      id="connection-meta-token-error"
+                      className="field-error"
+                    >
+                      {tokenError}
+                    </small>
+                  ) : null}
+                  <small id="connection-meta-token-help">
+                    {t("tenant.setup.meta.tokenHelp")}
+                  </small>
+                </label>
+              </div>
+            ) : null}
+          </div>
+        ) : provider === "waha" && result ? (
+          <ConnectPhone
+            id={result.id}
+            mutationHeaders={mutationHeaders}
+            settled={closeGuard.resetDirty}
+            phaseChanged={(next) => {
+              setPhase(next);
+              if (next === "connected") void dashboardChanged();
+            }}
+          />
+        ) : (
+          <div className={styles.link}>
+            <div className={styles.outcome} role="status">
+              <IconTile filled hue="teal" icon="check" />
+              <h3>{t("tenant.setup.ready.metaAccepted")}</h3>
+              {result?.operation ? (
+                <Status value={result.operation.state ?? "QUEUED"} />
+              ) : null}
+            </div>
+          </div>
+        )}
+        {error ? (
+          <div className="disclosure" role="alert">
+            <span className="warning-box" aria-hidden="true">
+              !
+            </span>
+            <div>
+              <b>{t("tenant.setup.errors.title")}</b>
+              <p>{error}</p>
+              {!assetConflict && (
+                <small>
+                  {t("tenant.setup.errors.retry")}
+                  {provider === "meta"
+                    ? ` ${t("tenant.setup.errors.reenterToken")}`
+                    : ""}
+                </small>
+              )}
+            </div>
+          </div>
+        ) : null}
+        {step === 2 && provider === "meta" && !metaManual ? null : (
+          <div className="modal-actions">
+            {step < 3 && (
+              <button
+                type="button"
+                className="button secondary"
+                disabled={creating}
+                onClick={() => {
+                  if (step === 1) {
+                    closeGuard.requestClose();
+                    return;
+                  }
+                  setMetaManual(false);
+                  setShowStepErrors(false);
+                  setError(null);
+                  setStep(1);
+                }}
+              >
+                {t(
+                  step === 1
+                    ? "tenant.setup.actions.cancel"
+                    : "tenant.setup.actions.back",
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              className={`button ${step === 3 && provider === "waha" && phase !== "connected" && phase !== "help" ? "secondary" : "primary"}`}
+              disabled={creating}
+              onClick={() =>
+                step < 3
+                  ? advance()
+                  : result
+                    ? created(result.id)
+                    : closeGuard.requestClose()
+              }
+            >
+              {t(
+                step === 1
+                  ? "tenant.setup.actions.continue"
+                  : step === 2
+                    ? creating
+                      ? "tenant.setup.actions.creating"
+                      : "tenant.setup.actions.start"
+                    : "tenant.setup.actions.view",
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+    </ModalDialog>
+  );
+}

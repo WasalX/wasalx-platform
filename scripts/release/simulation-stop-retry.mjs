@@ -56,8 +56,8 @@ export async function runStopRetryPhase({page,db,tenantId,origin,runId,failedId,
   const detail=await request(`/api/deliveries/${failedId}`);assert.equal(typeof detail.revision,'string');
   await checkpoint({phase:'evidence',step:'known-failure-before-stop',failedBefore});
   await page.goto(`${origin}/app?view=deliveries&delivery=${failedId}`);
-  const stop=page.getByRole('button',{name:'Stop retrying',exact:true});await stop.click();
-  const stopConfirmation=page.getByRole('alertdialog',{name:'Stop retrying',exact:true});
+  const stop=page.getByRole('button',{name:'Stop trying',exact:true});await stop.click();
+  const stopConfirmation=page.getByRole('alertdialog',{name:'Stop trying',exact:true});
   await stopConfirmation.getByRole('button',{name:'Cancel',exact:true}).click();
   await stopConfirmation.waitFor({state:'hidden'});
   assert.deepEqual(await readRecoveryState(db,tenantId,failedId),failedBefore);
@@ -65,12 +65,12 @@ export async function runStopRetryPhase({page,db,tenantId,origin,runId,failedId,
   await stop.click();
   await confirmedMutation({page,path:`/api/deliveries/${failedId}/stop-retrying`,checkpoint,step:'stop-retrying',
     expectedBody:{expectedRevision:detail.revision,confirmation:'STOP'},
-    click:()=>stopConfirmation.getByRole('button',{name:'Stop retrying',exact:true}).click()});
+    click:()=>stopConfirmation.getByRole('button',{name:'Stop trying',exact:true}).click()});
   const failedAfter=await readRecoveryState(db,tenantId,failedId);
   assertStableAttempts(failedBefore,failedAfter);assert.equal(failedAfter.delivery.state,'FAILED_TERMINAL');
   assert.equal(failedAfter.delivery.manual_retry_allowed,false);
   assert.equal(failedAfter.audit.filter(r=>r.action==='delivery.retry_stopped').length,1);
-  await page.reload();await page.getByText('Retry stopped',{exact:true}).waitFor({state:'visible'});
+  await page.reload();await page.getByText('Stopped trying',{exact:true}).waitFor({state:'visible'});
   const reloaded=await request(`/api/deliveries/${failedId}`);assert.equal(reloaded.retry_stopped,true);
   assert.equal(reloaded.state,'FAILED_TERMINAL');assert.equal(Number(reloaded.attempts),Number(failedBefore.delivery.attempts));
   assert.deepEqual(await readProviderReceipts(failedId),failedProviderBefore);

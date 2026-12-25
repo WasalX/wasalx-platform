@@ -42,45 +42,49 @@ function hasMatch(commands, query, id) {
 }
 
 const ALL_NAV = [
-  ["overview", "tenant.navigation.overview", "group"],
-  ["inbox", "inbox.title", "chat"],
-  ["connections", "tenant.navigation.connections", "link"],
-  ["groups", "tenant.navigation.groups", "groups"],
-  ["rules", "tenant.navigation.rules", "filter"],
-  ["automation", "tenant.navigation.automation", "bot"],
-  ["plugins", "tenant.navigation.plugins", "plugin"],
-  ["routing", "tenant.navigation.routing", "route"],
-  ["cases", "tenant.navigation.cases", "ticket"],
-  ["deliveries", "tenant.navigation.deliveries", "send"],
-  ["team", "tenant.navigation.team", "person"],
-  ["support", "tenant.navigation.support", "support"],
-  ["audit", "tenant.navigation.audit", "clock"],
-  ["settings", "tenant.navigation.settings", "settings"],
+  ["overview", "shell.place.home", "home"],
+  ["inbox", "shell.place.inbox", "inbox"],
+  ["deliveries", "shell.view.deliveries", "send"],
+  ["cases", "shell.view.cases", "cases"],
+  ["reports", "shell.view.reports", "chart"],
+  ["connections", "shell.view.connections", "phone"],
+  ["groups", "shell.view.groups", "people"],
+  ["library", "shell.place.automation", "bolt"],
+  ["automation", "shell.view.automation", "bot"],
+  ["rules", "shell.view.rules", "tag"],
+  ["routing", "shell.view.routing", "route"],
+  ["plugins", "shell.view.plugins", "plugin"],
+  ["team", "shell.settings.people", "user"],
+  ["support", "shell.settings.support", "support"],
+  ["audit", "shell.settings.audit", "list"],
+  ["settings", "shell.place.settings", "sliders"],
 ];
 
 const ADVERSARIAL_NAV = [
   ...ALL_NAV,
-  ["privacy", "tenant.navigation.privacy", "settings"],
-  ["support-access", "tenant.navigation.support", "support"],
-  ["platform", "tenant.navigation.overview", "group"],
-  ["/platform", "tenant.navigation.overview", "group"],
-  ["/platform/tenants", "tenant.navigation.overview", "group"],
-  ["../platform", "tenant.navigation.overview", "group"],
-  ["admin", "tenant.navigation.settings", "settings"],
+  ["privacy", "shell.settings.privacy", "settings"],
+  ["support-access", "shell.settings.support", "support"],
+  ["platform", "shell.place.home", "home"],
+  ["/platform", "shell.place.home", "home"],
+  ["/platform/tenants", "shell.place.home", "home"],
+  ["../platform", "shell.place.home", "home"],
+  ["admin", "shell.place.settings", "sliders"],
 ];
 
 const EXPECTED_LIVE_VIEWS = {
   tenant_owner: [
     "overview",
     "inbox",
+    "deliveries",
+    "cases",
+    "reports",
     "connections",
     "groups",
-    "rules",
+    "library",
     "automation",
-    "plugins",
+    "rules",
     "routing",
-    "cases",
-    "deliveries",
+    "plugins",
     "team",
     "support",
     "audit",
@@ -89,14 +93,16 @@ const EXPECTED_LIVE_VIEWS = {
   tenant_admin: [
     "overview",
     "inbox",
+    "deliveries",
+    "cases",
+    "reports",
     "connections",
     "groups",
-    "rules",
+    "library",
     "automation",
-    "plugins",
+    "rules",
     "routing",
-    "cases",
-    "deliveries",
+    "plugins",
     "team",
     "support",
     "audit",
@@ -105,14 +111,16 @@ const EXPECTED_LIVE_VIEWS = {
   supervisor: [
     "overview",
     "inbox",
+    "deliveries",
+    "cases",
+    "reports",
     "connections",
     "groups",
-    "rules",
+    "library",
     "automation",
-    "plugins",
+    "rules",
     "routing",
-    "cases",
-    "deliveries",
+    "plugins",
     "team",
     "audit",
     "settings",
@@ -120,24 +128,26 @@ const EXPECTED_LIVE_VIEWS = {
   agent: [
     "overview",
     "inbox",
+    "deliveries",
     "connections",
     "groups",
-    "rules",
+    "library",
     "automation",
-    "plugins",
+    "rules",
     "routing",
-    "deliveries",
+    "plugins",
   ],
   auditor: [
     "overview",
+    "deliveries",
+    "cases",
     "connections",
     "groups",
-    "rules",
+    "library",
     "automation",
-    "plugins",
+    "rules",
     "routing",
-    "cases",
-    "deliveries",
+    "plugins",
     "team",
     "support",
     "audit",
@@ -148,77 +158,79 @@ const EXPECTED_LIVE_VIEWS = {
 const EXPECTED_DEMO_VIEWS = {
   tenant_owner: [
     "overview",
+    "deliveries",
     "connections",
     "groups",
-    "rules",
+    "library",
     "automation",
-    "plugins",
+    "rules",
     "routing",
-    "deliveries",
+    "plugins",
     "audit",
     "settings",
   ],
   tenant_admin: [
     "overview",
+    "deliveries",
     "connections",
     "groups",
-    "rules",
+    "library",
     "automation",
-    "plugins",
+    "rules",
     "routing",
-    "deliveries",
+    "plugins",
     "audit",
     "settings",
   ],
   supervisor: [
     "overview",
+    "deliveries",
     "connections",
     "groups",
-    "rules",
+    "library",
     "automation",
-    "plugins",
+    "rules",
     "routing",
-    "deliveries",
+    "plugins",
     "audit",
     "settings",
   ],
   agent: [
     "overview",
+    "deliveries",
     "connections",
     "groups",
-    "rules",
+    "library",
     "automation",
-    "plugins",
+    "rules",
     "routing",
-    "deliveries",
+    "plugins",
   ],
   auditor: [
     "overview",
+    "deliveries",
     "connections",
     "groups",
-    "rules",
+    "library",
     "automation",
-    "plugins",
+    "rules",
     "routing",
-    "deliveries",
+    "plugins",
     "audit",
     "settings",
   ],
 };
 
+const SETUP_TABS = ["hours", "targets", "replies", "tags", "rating"];
+const PROFILE_TABS = ["general", "identity", "security", "groupHistory"];
+// "teams" is the Teams section, which lives in the team view.
 const EXPECTED_LIVE_SETTINGS_TABS = {
-  tenant_owner: [
-    "general",
-    "identity",
-    "security",
-    "groupHistory",
-    "privacy",
-    "mailboxes",
-  ],
-  tenant_admin: ["general", "identity", "security", "groupHistory", "privacy"],
-  supervisor: ["general", "identity", "security", "groupHistory"],
+  tenant_owner: [...PROFILE_TABS, "privacy", "mailboxes", ...SETUP_TABS, "teams"],
+  tenant_admin: [...PROFILE_TABS, "privacy", ...SETUP_TABS, "teams"],
+  supervisor: [...PROFILE_TABS, ...SETUP_TABS],
   agent: [],
-  auditor: ["general", "identity", "security", "groupHistory", "privacy"],
+  // The inbox service that holds conversation setup refuses an auditor.
+  auditor: [...PROFILE_TABS, "privacy"],
 };
 
 const EXPECTED_DEMO_SETTINGS_TABS = {
@@ -259,8 +271,13 @@ test("quick-jump role matrix fails closed for every role", () => {
         assert.ok(canAccessTenantView(command.viewId, role, false));
       }
       if (command.group === "sections") {
-        assert.equal(command.action.view, "settings");
-        assert.ok(canAccessSettingsTab(command.tab, role, false));
+        if (command.tab === "teams") {
+          assert.equal(command.action.view, "team");
+          assert.ok(can(role, "team:write"));
+        } else {
+          assert.equal(command.action.view, "settings");
+          assert.ok(canAccessSettingsTab(command.tab, role, false));
+        }
       }
     }
     const hasReview = liveCommands.some((c) => c.id === reviewId);
@@ -287,7 +304,7 @@ test("quick-jump role matrix fails closed for every role", () => {
     assert.equal(demoHasReview, false);
   }
 
-  const blocked = ["cases", "team", "support", "audit", "settings"];
+  const blocked = ["cases", "reports", "team", "support", "audit", "settings"];
   for (const forbidden of blocked) {
     assert.equal(canAccessTenantView(forbidden, "agent", false), false);
   }
@@ -373,7 +390,7 @@ test("quick-jump filters EN and AR commands safely", () => {
     assert.equal(entry.icon, "group");
   }
 
-  assert.ok(hasMatch(enCommands, "review queue", "triage:review-queue"));
+  assert.ok(hasMatch(enCommands, "messages to check", "triage:review-queue"));
   assert.ok(hasMatch(enCommands, "customer email", "settings:mailboxes"));
   assert.ok(hasMatch(enCommands, "privacy", "settings:privacy"));
   assert.ok(hasMatch(enCommands, "security", "settings:security"));
@@ -416,7 +433,7 @@ test("quick-jump filters EN and AR commands safely", () => {
   );
   assert.ok(hasMatch(arCommands, "الخصوصية", "settings:privacy"));
   assert.ok(hasMatch(arCommands, "الامان", "settings:security"));
-  assert.ok(hasMatch(arCommands, "قائمة مراجعة", "triage:review-queue"));
+  assert.ok(hasMatch(arCommands, "رسائل للمراجعة", "triage:review-queue"));
   assert.ok(hasMatch(arCommands, "الشرق", "workspace:ws-3"));
   const missingAr = filterQuickJumpCommands(arCommands, "وجهة-مفقودة");
   assert.deepEqual(missingAr, []);
@@ -502,12 +519,15 @@ test("QuickJumpDialog reuses shared primitives lazily", async () => {
   ];
   for (const media of mediaQueries) {
     assert.match(dialogCss, new RegExp(`@media \\(${media}\\)`, "u"));
-    assert.match(triggerCss, new RegExp(`@media \\(${media}\\)`, "u"));
+    if (media !== "any-pointer: coarse")
+      assert.match(triggerCss, new RegExp(`@media \\(${media}\\)`, "u"));
   }
   assert.doesNotMatch(dialogCss, /letter-spacing/u);
+  // The trigger is a 44 px square on every pointer, and stands beside the title on phones.
+  const shellCss = await read("app/Shell.module.css");
   assert.match(
-    triggerCss,
-    /@media \(width <= 760px\)\s*\{\s*\.trigger\s*\{\s*display:\s*none;/u,
+    shellCss,
+    /\.tools > button,\s*\.tools :global\(\.notification\) \{[^}]*inline-size: 2\.75rem;\s*block-size: 2\.75rem;/u,
   );
 
   assert.match(

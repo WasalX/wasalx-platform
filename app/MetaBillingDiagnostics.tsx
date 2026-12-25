@@ -5,17 +5,23 @@ import { createLatestRequestFence } from "../lib/operator-ui";
 import type { MetaBillingDiagnosticView } from "../lib/control-plane-data";
 import { localizedUiError, type UiErrorCode } from "../lib/ui-error";
 import { formatDateTime } from "../lib/i18n/format";
+import { Card } from "./design-system/kit";
+import { MarketingIcon } from "./MarketingIcon";
+import styles from "./MetaAdmin.module.css";
 
 export function MetaBillingDiagnostics({
   connectionId,
   canConfigure,
   mutationHeaders,
   refreshKey,
+  observed: report,
 }: {
   connectionId: string;
   canConfigure: boolean;
   mutationHeaders: Record<string, string>;
   refreshKey: number;
+  /** Says whether the last check found a payment method; null while unknown. */
+  observed?: (payment: "PRESENT" | "NONE" | null) => void;
 }) {
   const { t, locale } = useI18n();
   const scope = `${connectionId}:${refreshKey}:${locale}`;
@@ -111,22 +117,38 @@ export function MetaBillingDiagnostics({
   }
   const diagnostic = view?.diagnostic;
   const failed = ["FAILED_TERMINAL", "CANCELLED"].includes(view?.state ?? "");
+  const observed = diagnostic?.reason === "OBSERVED";
+  const present = observed && diagnostic.paymentMethod === "PRESENT";
+  const missing = observed && diagnostic.paymentMethod === "NONE";
+  const payment = present ? "PRESENT" : missing ? "NONE" : null;
+  useEffect(() => report?.(payment), [payment, report]);
+  const outcome = loading
+    ? "loading"
+    : pending
+      ? "checking"
+      : diagnostic
+        ? diagnostic.reason === "READ_UNAVAILABLE"
+          ? "unavailable"
+          : !observed
+            ? "held"
+            : present
+              ? "present"
+              : missing
+                ? "none"
+                : "unavailable"
+        : view
+          ? failed
+            ? "unavailable"
+            : "empty"
+          : null;
   return (
-    <section
-      className="connection-detail-section"
-      aria-labelledby="meta-payment-title"
-    >
-      <div className="connection-detail-section-head">
-        <div>
-          <h3 id="meta-payment-title">
-            {t("tenant.connection.payment.title")}
-          </h3>
-          <p>{t("tenant.connection.payment.body")}</p>
-        </div>
+    <Card className={styles.card} aria-labelledby="meta-payment-title">
+      <div className={styles.head}>
+        <h3 id="meta-payment-title">{t("tenant.connection.payment.title")}</h3>
         {canConfigure ? (
           <button
             type="button"
-            className="button secondary"
+            className="button small secondary"
             disabled={pending || loading}
             onClick={() => void check()}
           >
@@ -139,60 +161,34 @@ export function MetaBillingDiagnostics({
         ) : null}
       </div>
       <div role="status" aria-live="polite">
-        {loading ? (
-          <p className="connection-detail-note">
-            {t("tenant.connection.payment.loading")}
-          </p>
-        ) : pending ? (
-          <p className="connection-detail-note">
-            {t("tenant.connection.payment.checking")}
-          </p>
-        ) : diagnostic ? (
-          <p className="connection-detail-note">
-            {t(
-              diagnostic.reason === "READ_UNAVAILABLE"
-                ? "tenant.connection.payment.unavailable"
-                : diagnostic.reason !== "OBSERVED"
-                  ? "tenant.connection.payment.held"
-                  : diagnostic.paymentMethod === "PRESENT"
-                    ? "tenant.connection.payment.present"
-                    : diagnostic.paymentMethod === "NONE"
-                      ? "tenant.connection.payment.none"
-                      : "tenant.connection.payment.unavailable",
-            )}
-          </p>
-        ) : view ? (
-          <p className="connection-detail-note">
-            {t(
-              failed
-                ? "tenant.connection.payment.unavailable"
-                : "tenant.connection.payment.empty",
-            )}
-          </p>
-        ) : null}
-        {diagnostic?.accountOwner === "REPORTED" &&
-        diagnostic.reason === "OBSERVED" ? (
-          <p className="connection-detail-note">
-            {t("tenant.connection.payment.ownerReported")}
-          </p>
-        ) : null}
-        {diagnostic ? (
-          <p className="connection-detail-note">
-            {t("tenant.connection.payment.checkedAt")}{" "}
-            <time dateTime={diagnostic.checkedAt}>
-              {formatDateTime(diagnostic.checkedAt, locale)}
-            </time>
-          </p>
+        {outcome ? (
+          <div
+            className={styles.status}
+            data-hue={present ? "teal" : missing ? "amber" : "gray"}
+          >
+            <MarketingIcon name={present ? "check" : "info"} />
+            <div>
+              <p>{t(`tenant.connection.payment.${outcome}`)}</p>
+              {observed && diagnostic.accountOwner === "REPORTED" ? (
+                <p className={styles.note}>
+                  {t("tenant.connection.payment.ownerReported")}
+                </p>
+              ) : null}
+              {diagnostic ? (
+                <p className={styles.note}>
+                  {t("tenant.connection.payment.checkedAt")}{" "}
+                  <time dateTime={diagnostic.checkedAt}>
+                    {formatDateTime(diagnostic.checkedAt, locale)}
+                  </time>
+                </p>
+              ) : null}
+            </div>
+          </div>
         ) : null}
       </div>
-      <p className="connection-detail-note">
-        {t("tenant.connection.payment.limits")}
-      </p>
+      <p className={styles.note}>{t("tenant.connection.payment.limits")}</p>
       {error ? (
-        <div
-          role="alert"
-          className="connection-detail-alert connection-detail-alert-danger"
-        >
+        <div role="alert" className={`${styles.alert} ${styles.alertRow}`}>
           <div>
             <p>{error.message}</p>
             {error.code === "REAUTHENTICATION_REQUIRED" ? (
@@ -214,7 +210,7 @@ export function MetaBillingDiagnostics({
           </button>
         </div>
       ) : null}
-    </section>
+    </Card>
   );
 }
 

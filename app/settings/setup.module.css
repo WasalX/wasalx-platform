@@ -1,0 +1,166 @@
+/* Shared by the setup screens: notices, dialogs and form fields. */
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+  border: 1px solid var(--wx-hue-amber-solid);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-hue-amber-soft);
+  color: var(--wx-hue-amber-text);
+  padding: var(--wx-space-3);
+}
+
+.notice[data-tone="danger"] {
+  border-color: var(--wx-hue-coral-solid);
+  background: var(--wx-hue-coral-soft);
+  color: var(--wx-hue-coral-text);
+}
+
+.notice p {
+  flex: 1 1 14rem;
+  margin: 0;
+  font-size: var(--wx-font-size-3);
+}
+
+.notice a {
+  text-decoration: none;
+}
+
+.loading {
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  padding: var(--wx-space-6);
+}
+
+.dialog {
+  inline-size: min(30rem, 100%);
+}
+
+.dialogHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-3);
+  padding: var(--wx-space-4) var(--wx-space-4) 0;
+}
+
+.dialogHead h2 {
+  min-inline-size: 0;
+  margin: 0;
+  font-size: var(--wx-font-size-5);
+  font-weight: var(--wx-weight-semibold);
+  line-height: var(--wx-line-height-compact);
+  overflow-wrap: anywhere;
+}
+
+.dialogBody {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+  padding: var(--wx-space-4);
+}
+
+.dialogBody > p {
+  margin: 0;
+}
+
+.dialogFoot {
+  position: sticky;
+  inset-block-end: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--wx-space-2);
+  border-block-start: 1px solid var(--border);
+  background: var(--surface);
+  padding: var(--wx-space-4);
+}
+
+.dialogFoot > :first-child:not(:last-child)[data-start] {
+  margin-inline-end: auto;
+}
+
+.field {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.field > label:not(.check),
+.field > legend,
+.dialogBody :global(.native-date-field) > label {
+  color: var(--muted);
+  padding: 0;
+  font-size: var(--wx-font-size-2);
+}
+
+.field > legend {
+  margin-block-end: var(--wx-space-1);
+}
+
+.control {
+  inline-size: 100%;
+  min-inline-size: 0;
+  block-size: var(--wx-control-height-touch);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--surface);
+  color: var(--text);
+  padding-inline: var(--wx-space-3);
+  font: inherit;
+  font-size: var(--wx-font-size-3);
+}
+
+.error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--wx-font-size-2);
+}
+
+.pair {
+  display: flex;
+  gap: var(--wx-space-2);
+}
+
+.switchRow {
+  display: flex;
+  min-block-size: var(--wx-control-height-touch);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-3);
+}
+
+.check {
+  display: flex;
+  min-block-size: var(--wx-control-height);
+  align-items: center;
+  gap: var(--wx-space-2);
+  color: var(--text);
+  font-size: var(--wx-font-size-3);
+}
+
+.check input {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  min-block-size: 0;
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.check bdi {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (width <= 760px) {
+  .check {
+    min-block-size: var(--wx-control-height-touch);
+  }
+}

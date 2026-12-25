@@ -2,6 +2,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { ScrollRegion } from "./tenant-ui";
+import { Card } from "./design-system/kit";
+import { MarketingIcon } from "./MarketingIcon";
+import styles from "./MetaAdmin.module.css";
 import { MetaAccountTransitionPreview } from "./MetaAccountTransitionPreview";
 import { createLatestRequestFence } from "../lib/operator-ui";
 import { formatDateTime, formatNumber } from "../lib/i18n/format";
@@ -319,49 +322,54 @@ function CustomerPaymentPolicySession({
       ));
   return (
     <>
-      <section
-        className="connection-detail-section"
+      <Card
+        className={styles.card}
         aria-labelledby={`payment-policy-${connectionId}`}
       >
-        <div className="connection-detail-section-head">
-          <div>
-            <h3 id={`payment-policy-${connectionId}`}>
-              {t("tenant.connection.paymentPolicy.title")}
-            </h3>
-            <p>{t("tenant.connection.paymentPolicy.body")}</p>
-          </div>
+        <div className={styles.head}>
+          <h3 id={`payment-policy-${connectionId}`}>
+            {t("tenant.connection.paymentPolicy.title")}
+          </h3>
         </div>
-        <p role="status" aria-live="polite" className="connection-detail-note">
-          {loading
-            ? t("tenant.connection.payment.loading")
-            : sending
-              ? t("tenant.team.actions.saving")
-              : pending
-                ? t("tenant.connection.payment.checking")
-                : view
-                  ? t(
-                      view.sendReady
-                        ? "tenant.connection.paymentPolicy.ready"
-                        : view.enrolled
-                          ? "tenant.connection.paymentPolicy.held"
-                          : "tenant.connection.paymentPolicy.legacy",
-                    )
-                  : null}
-        </p>
+        <div
+          className={styles.status}
+          data-hue={
+            view && !busy ? (view.sendReady ? "teal" : "amber") : "gray"
+          }
+        >
+          <MarketingIcon name={view?.sendReady && !busy ? "check" : "info"} />
+          <p role="status" aria-live="polite">
+            {loading
+              ? t("tenant.connection.payment.loading")
+              : sending
+                ? t("tenant.team.actions.saving")
+                : pending
+                  ? t("tenant.connection.payment.checking")
+                  : view
+                    ? t(
+                        view.sendReady
+                          ? "tenant.connection.paymentPolicy.ready"
+                          : view.enrolled
+                            ? "tenant.connection.paymentPolicy.held"
+                            : "tenant.connection.paymentPolicy.legacy",
+                      )
+                    : null}
+          </p>
+        </div>
         {canConfigure ? (
           <>
-            <label className="connection-detail-note">
+            <label className={styles.option}>
               <input
                 type="checkbox"
                 checked={selected}
                 disabled={loading || reading || locked}
                 onChange={(event) => choose(event.target.checked, "")}
-              />{" "}
+              />
               {t("tenant.connection.paymentPolicy.customer")}
             </label>
             {choice ||
             (view?.managedAvailable && view.managedChoices?.length) ? (
-              <div className="field">
+              <div className={styles.field}>
                 <label htmlFor={`managed-choice-${connectionId}`}>
                   {t("tenant.connection.paymentPolicy.managedChoice")}
                 </label>
@@ -397,7 +405,7 @@ function CustomerPaymentPolicySession({
               </div>
             ) : null}
             {selected || choice ? (
-              <div className="field">
+              <div className={styles.field}>
                 <label htmlFor={`tariff-choice-${connectionId}`}>
                   {t("tenant.connection.paymentPolicy.rates")}
                 </label>
@@ -466,7 +474,7 @@ function CustomerPaymentPolicySession({
               </div>
             ) : null}
             {tariff ? (
-              <div className="connection-detail-note">
+              <div className={styles.rates}>
                 <p>
                   <strong>
                     {t("tenant.connection.paymentPolicy.ratePeriod")}
@@ -484,7 +492,7 @@ function CustomerPaymentPolicySession({
                   )}{" "}
                   ({tariff.timezone})
                 </p>
-                <p style={{ overflowWrap: "anywhere" }}>
+                <p className={styles.note}>
                   <time dateTime={tariff.effectiveFrom}>
                     <bdi>{tariff.effectiveFrom}</bdi>
                   </time>{" "}
@@ -509,7 +517,7 @@ function CustomerPaymentPolicySession({
                   <p>{t("tenant.connection.paymentPolicy.developmentRates")}</p>
                 ) : null}
                 <ScrollRegion
-                  style={{ maxWidth: "100%", overflowX: "auto" }}
+                  className={styles.rateScroll}
                   aria-label={t("tenant.connection.paymentPolicy.rateTable")}
                 >
                   <table>
@@ -574,58 +582,56 @@ function CustomerPaymentPolicySession({
             ) : null}
             {choice || tariff ? (
               <>
-                <details>
+                <details className={styles.more}>
                   <summary>
                     {t("tenant.connection.paymentPolicy.reviewTerms")}
                   </summary>
-                  <p
-                    className="connection-detail-note"
-                    style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}
-                  >
+                  <p className={styles.terms}>
                     {tariff?.documentText ?? choice?.documentText}
                   </p>
                 </details>
-                <label className="connection-detail-note">
+                <label className={styles.option}>
                   <input
                     type="checkbox"
                     checked={acceptedTerms}
                     disabled={reading || locked}
                     onChange={(event) => setAcceptedTerms(event.target.checked)}
-                  />{" "}
+                  />
                   {t(
                     tariff
                       ? "tenant.connection.paymentPolicy.acceptRates"
                       : "tenant.connection.paymentPolicy.acceptTerms",
                   )}
                 </label>
-                <p className="connection-detail-note">
+                <p className={styles.note}>
                   {t("tenant.connection.paymentPolicy.managedHeld")}
                 </p>
               </>
             ) : null}
-            <button
-              type="button"
-              className="button secondary"
-              disabled={!canSubmit || busy || reading}
-              onClick={() => void select()}
-            >
-              {t("tenant.connection.paymentPolicy.select")}
-            </button>
+            <div className={styles.actions}>
+              <button
+                type="button"
+                className="button primary"
+                disabled={!canSubmit || busy || reading}
+                onClick={() => void select()}
+              >
+                {t("tenant.connection.paymentPolicy.select")}
+              </button>
+            </div>
           </>
         ) : null}
         {view && !view.managedAvailable ? (
-          <p className="connection-detail-note">
+          <p className={styles.note}>
             {t("tenant.connection.paymentPolicy.managed")}
           </p>
         ) : null}
         {storageFailed ? (
-          <p role="alert">{t("tenant.connection.paymentPolicy.storage")}</p>
+          <p role="alert" className={styles.alert}>
+            {t("tenant.connection.paymentPolicy.storage")}
+          </p>
         ) : null}
         {!loading && read.error ? (
-          <div
-            role="alert"
-            className="connection-detail-alert connection-detail-alert-danger"
-          >
+          <div role="alert" className={`${styles.alert} ${styles.alertRow}`}>
             <div>
               <p>{read.error.message}</p>
               {read.error.code === "REAUTHENTICATION_REQUIRED" ? (
@@ -647,7 +653,7 @@ function CustomerPaymentPolicySession({
             </button>
           </div>
         ) : null}
-      </section>
+      </Card>
       <MetaAccountTransitionPreview
         connectionId={connectionId}
         canConfigure={canConfigure}

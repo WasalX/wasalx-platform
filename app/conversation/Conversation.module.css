@@ -1,0 +1,285 @@
+/* Thread, files, quick replies and the voice recorder. The bubbles have their own module. */
+.threadFrame {
+  position: relative;
+  display: flex;
+  min-block-size: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.thread {
+  display: flex;
+  min-block-size: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+}
+
+.thread:focus-visible {
+  outline: 2px solid var(--wx-color-accent);
+  outline-offset: -2px;
+}
+
+.threadContent {
+  display: flex;
+  flex-direction: column;
+  margin-block-start: auto;
+  padding: var(--wx-space-4);
+}
+
+.articles {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.articles > li {
+  min-inline-size: 0;
+}
+
+/* The bubble brings the space of a new author; the next ones of the same author stand close. */
+.articles > li[data-starts="false"] article {
+  margin-block-start: var(--wx-space-1);
+}
+
+.older {
+  align-self: center;
+  min-block-size: var(--wx-control-height);
+  margin-block-end: var(--wx-space-3);
+  border: 1px solid var(--wx-color-border-strong);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+  padding-inline: var(--wx-space-4);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+  cursor: pointer;
+}
+
+.older[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.subject {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+  margin: 0 0 var(--wx-space-3);
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.subject svg {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  flex: none;
+}
+
+.jump {
+  position: absolute;
+  z-index: 1;
+  inset-block-end: var(--wx-space-3);
+  inset-inline-end: var(--wx-space-4);
+  display: inline-flex;
+  min-block-size: var(--wx-control-height);
+  align-items: center;
+  gap: var(--wx-space-2);
+  border: 1px solid var(--wx-color-border-strong);
+  border-radius: var(--wx-radius-dialog);
+  background: var(--wx-color-surface);
+  box-shadow: var(--wx-shadow-dialog);
+  color: var(--wx-color-text);
+  padding-inline: var(--wx-space-3) var(--wx-space-4);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+  cursor: pointer;
+}
+
+.jump svg {
+  inline-size: var(--wx-icon-size-inline);
+  block-size: var(--wx-icon-size-inline);
+}
+
+.caseLink {
+  min-block-size: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font: inherit;
+  font-weight: var(--wx-weight-semibold);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+
+.failed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wx-space-1);
+  color: var(--wx-hue-coral-text);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+}
+
+.failed svg {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+}
+
+.failed button {
+  min-block-size: 1.75rem;
+  margin-inline-start: var(--wx-space-1);
+  border: 0;
+  border-radius: var(--wx-radius-tag);
+  background: var(--wx-hue-coral-soft);
+  color: inherit;
+  padding-inline: var(--wx-space-3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.delivery {
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.files {
+  display: flex;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.files li {
+  max-inline-size: 100%;
+}
+
+.file {
+  display: inline-flex;
+  max-inline-size: 100%;
+  min-block-size: var(--wx-control-height);
+  align-items: center;
+  gap: var(--wx-space-2);
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+  padding: var(--wx-space-1) var(--wx-space-3);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+  text-align: start;
+  cursor: pointer;
+}
+
+.file svg {
+  inline-size: var(--wx-icon-size-inline);
+  block-size: var(--wx-icon-size-inline);
+  flex: none;
+}
+
+.file bdi {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.file small {
+  flex: none;
+  color: var(--wx-color-text-muted);
+}
+
+.photo {
+  display: block;
+  overflow: hidden;
+  inline-size: 13.75rem;
+  max-inline-size: 100%;
+  min-block-size: 7.75rem;
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-border);
+  padding: 0;
+  cursor: pointer;
+}
+
+.photo img {
+  display: block;
+  inline-size: 100%;
+  max-block-size: 20rem;
+  object-fit: cover;
+}
+
+.audio {
+  inline-size: 17rem;
+  max-inline-size: 100%;
+}
+
+.file:hover,
+.older:hover,
+.jump:hover {
+  background: var(--wx-color-surface-selected);
+}
+
+.voice {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+
+.voice > :last-child {
+  margin-inline-start: auto;
+}
+
+.voiceClock {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+  font-weight: var(--wx-weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.voiceClock > i {
+  inline-size: 0.625rem;
+  block-size: 0.625rem;
+  border-radius: 50%;
+  background: var(--wx-hue-coral-solid);
+}
+
+.voiceBars {
+  display: flex;
+  min-inline-size: 0;
+  block-size: 1.25rem;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 1px;
+  overflow: hidden;
+}
+
+.voiceBars i {
+  inline-size: 0.1875rem;
+  flex: none;
+  border-radius: var(--wx-radius-tag);
+  background: var(--wx-color-accent);
+}
+
+@media (width <= 760px) {
+  .threadContent {
+    padding: var(--wx-space-4) var(--wx-space-3);
+  }
+
+  .older,
+  .jump,
+  .file,
+  .failed button {
+    min-block-size: var(--wx-control-height-touch);
+  }
+}

@@ -1,82 +1,102 @@
-.page {
-  min-height: 100dvh;
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A dot for each step with a line to the next one: green when done, amber while it runs. */
+.steps li {
+  position: relative;
+  min-block-size: 2.875rem;
+  padding-inline-start: var(--wx-space-6);
+  font-weight: var(--wx-weight-medium);
+}
+
+.steps li:last-child {
+  min-block-size: 0;
+}
+
+.steps li::before,
+.steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+}
+
+.steps li::before {
+  inset-block-start: var(--wx-space-1);
+  inset-inline-start: 0;
+  inline-size: 0.625rem;
+  block-size: 0.625rem;
+  border-radius: 50%;
+  background: var(--wx-hue-teal-solid);
+}
+
+.steps li[aria-current]::before {
+  background: var(--wx-hue-amber-solid);
+}
+
+.steps li:not(:last-child)::after {
+  inset-block: var(--wx-space-4) 0;
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  inline-size: 0.3125rem;
+  border-inline-end: 1px solid var(--wx-color-border-strong);
+}
+
+.form {
   display: grid;
-  place-items: center;
-  padding: clamp(var(--wx-space-4), 4vw, var(--wx-space-12));
-  background: var(--bg);
-  color: var(--text);
-}
-
-.card {
-  inline-size: min(100%, 42rem);
-  border: 1px solid var(--border);
-  border-radius: var(--wx-radius-panel);
-  padding: clamp(var(--wx-space-4), 4vw, var(--wx-space-8));
-  background: var(--surface);
-}
-
-.card header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: var(--wx-space-4);
 }
 
-.card h1 {
-  font-size: var(--wx-font-size-7);
-  line-height: 1.2;
-}
-
-.card p {
-  line-height: 1.7;
-}
-
-.card form {
+.form label {
   display: grid;
-  gap: var(--wx-space-4);
-  margin-block: var(--wx-space-6);
+  gap: var(--wx-space-1);
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
 }
 
-.card label {
-  display: grid;
-  gap: var(--wx-space-2);
-}
-
-.card form :is(input, button) {
+.form input {
+  box-sizing: border-box;
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: 2.75rem;
-  padding: var(--wx-space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--wx-color-border-field);
   border-radius: var(--wx-radius-control);
-  background: var(--surface);
-  color: inherit;
+  background: var(--wx-color-surface);
+  padding-inline: var(--wx-space-3);
+  color: var(--wx-color-text);
+  font-size: var(--wx-font-size-4);
 }
 
-.card form button {
-  cursor: pointer;
-  font-weight: 600;
-}
-
-.card form button:disabled {
-  opacity: 0.6;
-  cursor: wait;
-}
-
-.card form button:hover:not(:disabled) {
-  background: var(--surface-2);
-}
-
-.card form button:active:not(:disabled) {
-  border-color: var(--accent);
-}
-
-.card :is(input, button, a):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
-
-.card section {
-  border-block-start: 1px solid var(--border);
+.result {
+  display: grid;
+  gap: var(--wx-space-3);
+  border-block-start: 1px solid var(--wx-color-border);
   padding-block-start: var(--wx-space-4);
+}
+
+.result h2,
+.result p,
+.error {
+  margin: 0;
+}
+
+.result h2 {
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.result p {
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-3);
+  line-height: var(--wx-line-height-relaxed);
+}
+
+.panel .error {
+  color: var(--wx-color-danger);
+}
+
+.panel a:not([class]) {
+  color: var(--wx-color-accent-strong);
+  font-weight: var(--wx-weight-medium);
 }

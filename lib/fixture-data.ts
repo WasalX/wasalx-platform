@@ -20,7 +20,7 @@ import {
 
 const tenant = {
   id: "tenant_northstar",
-  name: "Northstar Logistics",
+  name: "Northstar Services",
   slug: "northstar",
   plan: "Standard",
   accent: "#5B5BD6",
@@ -226,10 +226,10 @@ const groups: Array<Record<string, unknown>> = [
     id: "grp_riyadh",
     tenant_id: tenant.id,
     connection_id: "12000000-0000-4000-8000-000000000001",
-    name: "Riyadh · Last mile",
+    name: "Riyadh · Field team",
     external_group_id: "120363118@g.us",
     zammad_group: "Riyadh Operations",
-    rule_name: "Ten-digit shipment ID",
+    rule_name: "Ten-digit reference",
     enabled: 1,
     members: 38,
     last_message_at: ago(4),
@@ -254,10 +254,10 @@ const groups: Array<Record<string, unknown>> = [
     id: "grp_dammam",
     tenant_id: tenant.id,
     connection_id: "12000000-0000-4000-8000-000000000001",
-    name: "Dammam · Linehaul",
+    name: "Dammam · Visits",
     external_group_id: "120363338@g.us",
-    zammad_group: "Linehaul",
-    rule_name: "Ten-digit shipment ID",
+    zammad_group: "Visits",
+    rule_name: "Ten-digit reference",
     enabled: 1,
     members: 17,
     last_message_at: ago(26),
@@ -299,7 +299,7 @@ const groups: Array<Record<string, unknown>> = [
 const rules: TriggerRule[] = [
   {
     id: "rule_digits",
-    name: "Ten-digit shipment ID",
+    name: "Ten-digit reference",
     matcherType: "exact_length",
     pattern: "(?<!\\d)\\d{10}(?!\\d)",
     prefix: null,
@@ -352,7 +352,7 @@ const ruleSetVersions: Array<Record<string, unknown>> = [
     rules: [
       {
         id: "rule_digits_v2",
-        name: "Ten-digit shipment ID",
+        name: "Ten-digit reference",
         matcherType: "exact_length",
         pattern: "(?<!\\d)\\d{10}(?!\\d)",
         matcherOptions: { digitLength: 10 },
@@ -361,7 +361,7 @@ const ruleSetVersions: Array<Record<string, unknown>> = [
         savedExamples: [
           {
             name: "Arabic digits",
-            message: "Shipment ١٢٣٤٥٦٧٨٩٠",
+            message: "Request ١٢٣٤٥٦٧٨٩٠",
             expectedMatches: ["1234567890"],
           },
         ],
@@ -439,9 +439,9 @@ const deliveries: Array<Record<string, unknown>> = [
     tenant_id: tenant.id,
     zammad_ticket_id: "10382",
     ticket_number: "#10382",
-    group_name: "Riyadh · Last mile",
+    group_name: "Riyadh · Field team",
     destination_kind: "GROUP",
-    message_body: "Driver has been reassigned. ETA 18 minutes.",
+    message_body: "A technician is on the way. About 18 minutes.",
     state: "SENT",
     provider: "WAHA",
     attempts: 1,
@@ -460,7 +460,7 @@ const deliveries: Array<Record<string, unknown>> = [
     ticket_number: "#10381",
     group_name: "Jeddah · Escalations",
     destination_kind: "GROUP",
-    message_body: "We are checking the POD with the hub.",
+    message_body: "We are checking this with the team.",
     state: "OUTCOME_UNKNOWN",
     provider: "WAHA",
     attempts: 1,
@@ -476,7 +476,7 @@ const deliveries: Array<Record<string, unknown>> = [
     ticket_number: "#10380",
     group_name: "Returns approvals",
     destination_kind: "GROUP",
-    message_body: "Return approved. Please use label RT-2391.",
+    message_body: "Approved. Your reference is RT-2391.",
     state: "FAILED_RETRYABLE",
     provider: "WAHA",
     attempts: 2,
@@ -511,7 +511,7 @@ const reviews: Array<Record<string, unknown>> = [
     version: 1,
     connection_name: "Operations line",
     provider: "WAHA",
-    group_name: "Riyadh · Last mile",
+    group_name: "Riyadh · Field team",
     created_at: ago(8),
     updated_at: ago(8),
   },
@@ -565,12 +565,12 @@ const reviews: Array<Record<string, unknown>> = [
     state: "OPEN",
     safe_summary:
       "External action acceptance could not be confirmed; no retry is scheduled",
-    safe_metadata: { action_key: "shipment.update", attempt_count: 1 },
+    safe_metadata: { action_key: "request.update", attempt_count: 1 },
     group_action_execution_id: "45000000-0000-4000-8000-000000000001",
     version: 1,
     connection_name: "Operations line",
     provider: "WAHA",
-    group_name: "Riyadh · Last mile",
+    group_name: "Riyadh · Field team",
     created_at: ago(5),
     updated_at: ago(5),
   },
@@ -590,7 +590,7 @@ const cases: Array<Record<string, unknown>> = [
     zammad_state_id: 2,
     zammad_state_observed_at: ago(2),
     detached_at: null,
-    group_name: "Riyadh · Last mile",
+    group_name: "Riyadh · Field team",
     provider: "WAHA",
     zammad_group_id: "Riyadh Operations",
     created_at: ago(420),
@@ -630,9 +630,9 @@ const cases: Array<Record<string, unknown>> = [
     zammad_state_id: 4,
     zammad_state_observed_at: ago(260),
     detached_at: ago(250),
-    group_name: "Dammam · Linehaul",
+    group_name: "Dammam · Visits",
     provider: "WAHA",
-    zammad_group_id: "Linehaul",
+    zammad_group_id: "Visits",
     created_at: ago(1600),
     updated_at: ago(250),
   },
@@ -650,9 +650,9 @@ const cases: Array<Record<string, unknown>> = [
     zammad_state_id: 2,
     zammad_state_observed_at: ago(34),
     detached_at: null,
-    group_name: "Dammam · Linehaul",
+    group_name: "Dammam · Visits",
     provider: "WAHA",
-    zammad_group_id: "Linehaul",
+    zammad_group_id: "Visits",
     created_at: ago(34),
     updated_at: ago(34),
   },
@@ -1085,7 +1085,7 @@ const botConversations: Array<Record<string, unknown>> = [
     last_activity_at: ago(5),
     resolved_at: null,
     connection_name: "Operations line",
-    flow_name: "Order lookup",
+    flow_name: "Request status",
     version: 1,
     handoff_state: null,
     handoff_attempts: null,
@@ -1093,7 +1093,7 @@ const botConversations: Array<Record<string, unknown>> = [
     action_node_id: "lookup",
     action_state: "OUTCOME_UNKNOWN",
     action_safe_error:
-      "The order system may have accepted the request, but its response was not received.",
+      "The other system may have accepted the request, but its response was not received.",
     timeline: [
       {
         kind: "ACTION_OUTCOME_UNKNOWN",
@@ -1146,7 +1146,7 @@ const clientRoutingVersions: Array<Record<string, unknown>> = [
       clients: [
         {
           id: "acme",
-          name: "Acme Logistics",
+          name: "Acme Services",
           routeSourceId: "notion",
           zammadGroupId: "2",
           ownerId: "12",
@@ -1278,6 +1278,7 @@ export async function getBotConversations(
       );
       return {
         ...conversation,
+        flow_family_id: flow?.family_id ?? null,
         flow_name: String(
           (flow?.definition as Record<string, unknown> | undefined)?.name ??
             flow?.name ??
@@ -3372,7 +3373,7 @@ export async function getZammadRoutingCatalog() {
       },
       {
         id: "4",
-        name: "Linehaul",
+        name: "Visits",
         active: true,
         serviceIdentityCanCreate: true,
       },
@@ -3664,24 +3665,10 @@ function zammadGroupId(name: string) {
   return new Map([
     ["Riyadh Operations", "2"],
     ["Escalations", "3"],
-    ["Linehaul", "4"],
+    ["Visits", "4"],
     ["Priority Support", "5"],
     ["Returns", "6"],
   ]).get(name);
-}
-export async function restartConnection(id: string, actor: string) {
-  const item = connections.find((row) => row.id === id);
-  if (item) {
-    item.state = "CONNECTING";
-    item.action_reason = null;
-    item.last_event_at = now();
-  }
-  record(
-    actor,
-    "connection.restart_requested",
-    id,
-    "Started a safe connection recovery",
-  );
 }
 export async function toggleGroup(id: string, enabled: boolean, actor: string) {
   const item = groups.find((row) => row.id === id);

@@ -1,0 +1,348 @@
+import type { TriggerRule } from "../lib/domain";
+import {
+  connectionDisplayState,
+  connectionIsReady,
+} from "../lib/connection-readiness.ts";
+import { formatNumber, isolate } from "../lib/i18n/format.ts";
+import type { Locale } from "../lib/i18n/locales.ts";
+import {
+  unmatchedReviewItems,
+  type ReviewSummary,
+} from "../lib/operator-ui.ts";
+import type { Hue } from "./design-system/kit";
+import type { IconName } from "./MarketingIcon";
+import {
+  type RecordRow,
+  type TenantTranslator,
+  connectionNotReadyReasonKey,
+  isDuplicateIdentityRejection,
+  reviewReason,
+  safeNavigationTarget,
+  statusPresentation,
+} from "./tenant-ui";
+
+export type NavigationTarget = {
+  connection?: string;
+  delivery?: string;
+  ticket?: string;
+  group?: string;
+  message?: string;
+  workspace?: "review" | "groups";
+  review?: string;
+  tab?: string;
+  bot?: string;
+};
+
+export type DashboardData = {
+  tenant: RecordRow;
+  connections: RecordRow[];
+  groups: RecordRow[];
+  rules: TriggerRule[];
+  deliveries: RecordRow[];
+  audit: RecordRow[];
+  reviews?: RecordRow[];
+  reviewSummary?: ReviewSummary | null;
+  reviewQueueAvailable?: boolean;
+  health?: RecordRow;
+};
+
+export const connectionNeedsAttention = (row: RecordRow) =>
+  ["CONNECTING", "ACTION_REQUIRED", "FAILED", "DEGRADED"].includes(
+    connectionDisplayState(row),
+  ) ||
+  (connectionDisplayState(row) === "WORKING" && !connectionIsReady(row));
+
+export function issueDeliveries(data: DashboardData) {
+  return data.deliveries.filter(
+    (delivery) =>
+      String(delivery.state).includes("FAILED") ||
+      String(delivery.state) === "OUTCOME_UNKNOWN",
+  );
+}
+
+export function unmatchedReviews(data: DashboardData) {
+  return unmatchedReviewItems(issueDeliveries(data), data.reviews ?? []);
+}
+
+export type AttentionItem = {
+  id: string;
+  kind: "number" | "message" | "helpDesk";
+  icon: IconName;
+  hue: Hue;
+  title: string;
+  detail: string;
+  /** How many problems the item stands for. */
+  count: number;
+  /** Left out when the person cannot open anything that helps. */
+  action?: { label: string; view: string; target?: NavigationTarget };
+};
+
+/** Problems of one kind that are listed one by one; the rest share one item. */
+const LISTED = 5;
+/** A message queue is late when its oldest message waited longer than this. */
+const LATE_SECONDS = 60;
+/** Keeps a customer or number name in its own direction inside a sentence. */
+
+/** A waiting time in its largest unit, such as "22 min". */
+export function shortWait(seconds: number, locale: Locale) {
+  const minutes = Math.max(1, Math.floor(seconds / 60));
+  const [value, unit] =
+    minutes < 60
+      ? [minutes, "minute"]
+      : minutes < 1_440
+        ? [Math.floor(minutes / 60), "hour"]
+        : [Math.floor(minutes / 1_440), "day"];
+  return formatNumber(value, locale, {
+    style: "unit",
+    unit,
+    unitDisplay: "short",
+  });
+}
+
+/** Everything that needs a person, for Home and for the notifications. */
+export function attentionItems(
+  data: DashboardData,
+  {
+    canConfigure = false,
+    canManageTeam = false,
+    canReadReview,
+    locale,
+    t,
+  }: {
+    canConfigure?: boolean;
+    canManageTeam?: boolean;
+    canReadReview: boolean;
+    locale: Locale;
+    t: TenantTranslator;
+  },
+): AttentionItem[] {
+  const health = data.health ?? {};
+  const section = (name: string) =>
+    (health[name] as RecordRow | undefined) ?? {};
+  const deliveryHealth = section("deliveries");
+  const helpDesk = String(section("zammad").state ?? "").toUpperCase();
+  const items: AttentionItem[] = [];
+
+  const numbers = data.connections.filter(
+    (row) =>
+      connectionNeedsAttention(row) &&
+      !isDuplicateIdentityRejection(row.action_reason),
+  );
+  for (const row of numbers) {
+    const state = connectionDisplayState(row);
+    const name = isolate(String(row.name));
+    const groups = Number(row.group_count ?? 0);
+    const off = state === "FAILED" || state === "ACTION_REQUIRED";
+    items.push({
+      id: `connection-${String(row.id)}`,
+      kind: "number",
+      icon: "phone",
+      hue: off ? "coral" : "amber",
+      title: off
+        ? t("home.need.numberOff", { name })
+        : state === "CONNECTING"
+          ? t("home.need.numberConnecting", { name })
+          : state === "DEGRADED"
+            ? t("home.need.numberUnstable", { name })
+            : t("home.need.numberNotReady", { name }),
+      detail:
+        state === "WORKING"
+          ? t(connectionNotReadyReasonKey(row))
+          : groups > 0
+            ? groups === 1
+              ? t("home.need.groups.one")
+              : t("home.need.groups", { count: formatNumber(groups, locale) })
+            : t(statusPresentation(state)[0]),
+      count: 1,
+      action: {
+        label:
+          off && canConfigure
+            ? t("home.need.reconnect")
+            : t("home.need.openNumber"),
+        view: "connections",
+        target: { connection: String(row.id) },
+      },
+    });
+  }
+
+  // Paused or released numbers need nothing, but a workspace where no number works is never fine.
+  if (
+    numbers.length === 0 &&
+    data.connections.length > 0 &&
+    !data.connections.some(connectionIsReady)
+  )
+    items.push({
+      id: "no-working-number",
+      kind: "number",
+      icon: "phone",
+      hue: "coral",
+      title: t("home.need.noneWorking"),
+      detail: t("home.need.noneWorkingDetail"),
+      count: 1,
+      action: { label: t("home.need.openNumbers"), view: "connections" },
+    });
+
+  const deliveries = issueDeliveries(data);
+  const deliveryTotal = Math.max(
+    deliveries.length,
+    Number(deliveryHealth.terminal ?? 0) +
+      Number(deliveryHealth.outcome_unknown ?? 0),
+  );
+  for (const row of deliveries.slice(0, LISTED)) {
+    const unknown = String(row.state) === "OUTCOME_UNKNOWN";
+    const review = canReadReview
+      ? safeNavigationTarget(
+          typeof row.outcome_review_id === "string"
+            ? row.outcome_review_id
+            : null,
+          "review",
+        )
+      : null;
+    const about = [row.group_name, row.ticket_number]
+      .filter((value) => typeof value === "string" && value !== "")
+      .map((value) => isolate(String(value)))
+      .join(" · ");
+    items.push({
+      id: `delivery-${String(row.id)}`,
+      kind: "message",
+      icon: "send",
+      hue: "amber",
+      title: unknown ? t("home.need.unknownReply") : t("home.need.notSent"),
+      detail: about || t(statusPresentation(row.state)[0]),
+      count: 1,
+      action: {
+        label: t("home.need.openMessage"),
+        view: "deliveries",
+        target: review
+          ? { workspace: "review", review }
+          : { delivery: String(row.id) },
+      },
+    });
+  }
+  const moreDeliveries = deliveryTotal - Math.min(deliveries.length, LISTED);
+  if (moreDeliveries > 0)
+    items.push({
+      id: "deliveries-more",
+      kind: "message",
+      icon: "send",
+      hue: "amber",
+      title:
+        moreDeliveries === 1
+          ? t("home.need.moreReplies.one")
+          : t("home.need.moreReplies", {
+              count: formatNumber(moreDeliveries, locale),
+            }),
+      detail: t("home.need.moreRepliesDetail"),
+      count: moreDeliveries,
+      action: { label: t("home.need.openMessages"), view: "deliveries" },
+    });
+
+  if (canReadReview) {
+    const reviews = unmatchedReviews(data);
+    const reviewTotal = Math.max(
+      reviews.length,
+      data.reviewSummary?.attention ?? 0,
+    );
+    for (const row of reviews.slice(0, LISTED))
+      items.push({
+        id: `review-${String(row.id)}`,
+        kind: "message",
+        icon: "alert",
+        hue: "amber",
+        title: reviewReason(row, t),
+        detail:
+          [row.group_name, row.connection_name]
+            .filter((value) => typeof value === "string" && value !== "")
+            .map((value) => isolate(String(value)))
+            .join(" · ") || t("tenant.status.actionRequired"),
+        count: 1,
+        action: {
+          label: t("home.need.openReview"),
+          view: "deliveries",
+          target: { workspace: "review", review: String(row.id) },
+        },
+      });
+    const moreReviews = reviewTotal - Math.min(reviews.length, LISTED);
+    if (moreReviews > 0)
+      items.push({
+        id: "reviews-more",
+        kind: "message",
+        icon: "alert",
+        hue: "amber",
+        title:
+          moreReviews === 1
+            ? t("home.need.moreReviews.one")
+            : t("home.need.moreReviews", {
+                count: formatNumber(moreReviews, locale),
+              }),
+        detail: t("home.need.moreReviewsDetail"),
+        count: moreReviews,
+        action: {
+          label: t("home.need.openReviews"),
+          view: "deliveries",
+          target: { workspace: "review" },
+        },
+      });
+    if (data.reviewQueueAvailable === false)
+      items.push({
+        id: "review-queue-unavailable",
+        kind: "message",
+        icon: "alert",
+        hue: "coral",
+        title: t("home.need.reviewsUnavailable"),
+        detail: t("home.need.reviewsUnavailableDetail"),
+        count: 1,
+        action: {
+          label: t("home.need.openReviews"),
+          view: "deliveries",
+          target: { workspace: "review" },
+        },
+      });
+  }
+
+  for (const [id, age, title] of [
+    ["inbox-late", section("inbox").queue_age_seconds, "home.need.inboundLate"],
+    [
+      "deliveries-late",
+      deliveryHealth.queue_age_seconds,
+      "home.need.outboundLate",
+    ],
+  ] as const) {
+    const seconds = Number(age ?? 0);
+    if (seconds > LATE_SECONDS)
+      items.push({
+        id,
+        kind: "message",
+        icon: "clock",
+        hue: "amber",
+        title: t(title),
+        detail: t("home.need.lateDetail", { time: shortWait(seconds, locale) }),
+        count: 1,
+        action: { label: t("home.need.openMessages"), view: "deliveries" },
+      });
+  }
+
+  if (helpDesk && helpDesk !== "WORKING")
+    items.push({
+      id: "case-health",
+      kind: "helpDesk",
+      icon: "cases",
+      hue: "coral",
+      title: t("home.need.helpDesk"),
+      detail: t("home.need.helpDeskDetail"),
+      count: 1,
+      action: canManageTeam
+        ? { label: t("tenant.actions.openTeamAccess"), view: "team" }
+        : undefined,
+    });
+  return items;
+}
+
+export const attentionTotal = (items: readonly AttentionItem[]) =>
+  items.reduce((total, item) => total + item.count, 0);
+
+/** The number on Home in the navigation; always the same as the list behind it. */
+export const attentionCount = (data: DashboardData, canReadReview: boolean) =>
+  attentionTotal(
+    attentionItems(data, { canReadReview, locale: "en", t: (key) => key }),
+  );

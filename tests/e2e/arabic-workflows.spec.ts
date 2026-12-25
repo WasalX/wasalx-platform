@@ -1,3 +1,4 @@
+import { closeBot, openBot } from "./bot-navigation.fixture";
 import { expect, test } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
@@ -8,6 +9,7 @@ import {
   open,
   role,
 } from "./arabic-spec.fixture";
+import { botEditor } from "./bot-editor.fixture";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { registerSliceFourRegressionJourneys } from "./slice-four-regressions.fixture";
 import { registerSliceFourTabletJourneys } from "./slice-four-tablet.fixture";
@@ -26,15 +28,12 @@ installArabicHooks();
       "desktop and phone own this pass",
     );
     await open(page, "automation");
-    await expect(
-      page
-        .locator(".bot-version-list")
-        .getByRole("button", { name: /Customer care/u, pressed: true }),
-    ).toBeVisible();
+    await openBot(page, "ar", "Customer care");
     // Tenant-written English keeps its punctuation inside the Arabic step summary.
     await expect(
-      page.locator(".bot-flow-detail .bot-node-list p").first(),
+      page.locator(".bot-flow-detail .bot-steps small").first(),
     ).toContainText("⁨How can we help?⁩");
+    await closeBot(page, "ar");
     await page
       .getByRole("button", {
         name: arabicMessages["bot.flows.new"],
@@ -47,23 +46,40 @@ installArabicHooks();
         exact: true,
       }),
     ).toBeFocused();
-    const nodes = page.locator(".workflow-graph .react-flow__node");
-    await expect(nodes.nth(1)).toBeAttached();
-    // Steps flow right to left: inputs on the right, outputs on the left.
-    const [first, second] = await Promise.all([
-      readyBoundingBox(nodes.nth(0)),
-      readyBoundingBox(nodes.nth(1)),
-    ]);
-    expect(first!.x).toBeGreaterThan(second!.x);
-    await expect(
-      nodes.nth(1).locator(".react-flow__handle.target"),
-    ).toHaveClass(/react-flow__handle-right/u);
-    await expect(
-      nodes.nth(0).locator(".react-flow__handle.source").first(),
-    ).toHaveClass(/react-flow__handle-left/u);
-    await expect(
-      nodes.nth(0).locator(".workflow-output small").first(),
-    ).toHaveAttribute("dir", "auto");
+    const bot = botEditor(page);
+    const person = bot.card("handoff");
+    const place = bot.card("location");
+    if (testInfo.project.name === "mobile-390") {
+      // Phones list the steps instead of a small canvas, reading from the right.
+      await expect(page.locator(".workflow-graph")).toHaveCount(0);
+      const [card, tile] = await Promise.all([
+        readyBoundingBox(person),
+        readyBoundingBox(person.locator("svg").first()),
+      ]);
+      expect(tile!.x).toBeGreaterThan(card!.x + card!.width / 2);
+      expect(card!.x).toBeGreaterThanOrEqual(0);
+      expect(card!.x + card!.width).toBeLessThanOrEqual(390);
+    } else {
+      // Branches run right to left: the first choice is on the right, and so is its output.
+      const [first, second, tile] = await Promise.all([
+        readyBoundingBox(person),
+        readyBoundingBox(place),
+        readyBoundingBox(person.locator("svg").first()),
+      ]);
+      expect(first!.x).toBeGreaterThan(second!.x);
+      expect(tile!.x).toBeGreaterThan(first!.x + first!.width / 2);
+      const outputs = bot.card("welcome").locator(".react-flow__handle.source");
+      const [firstOutput, secondOutput] = await Promise.all([
+        readyBoundingBox(outputs.nth(0)),
+        readyBoundingBox(outputs.nth(1)),
+      ]);
+      expect(firstOutput!.x).toBeGreaterThan(secondOutput!.x);
+      // Tenant-written branch names resolve their own direction.
+      await expect(
+        page.locator(".react-flow__edgelabel-renderer bdi").first(),
+      ).toBeVisible();
+    }
+    await bot.openSettings();
     // Hint numbers use the shared Arabic formatter.
     const number = (value: number) => formatNumber(value, "ar");
     await expect(page.locator("#bot-keep-open-minutes-help")).toHaveText(
@@ -74,19 +90,6 @@ installArabicHooks();
     await expect(page.locator("#bot-keep-open-minutes-help")).not.toContainText(
       /[0-9]/u,
     );
-    if (testInfo.project.name === "mobile-390") {
-      // Phones open at a readable zoom and pan to the rest of the flow.
-      await expect
-        .poll(() =>
-          page
-            .locator(".workflow-graph .react-flow__viewport")
-            .evaluate(
-              (element) =>
-                new DOMMatrixReadOnly(getComputedStyle(element).transform).a,
-            ),
-        )
-        .toBeGreaterThanOrEqual(0.75);
-    }
   },
 );
 
@@ -125,9 +128,10 @@ test("Arabic modal focus, cancellation, and bidi values stay isolated", async ({
     })
     .click();
   await expect(historyButton).toBeFocused();
-  const resume = page
-    .getByRole("button", { name: arabicMessages["bot.command.resume"] })
-    .first();
+  await historyButton.click();
+  const resume = history.getByRole("button", {
+    name: arabicMessages["bot.command.resume"],
+  });
   await resume.click();
   const resumeDialog = page.getByRole("dialog", {
     name: arabicMessages["bot.command.resumeTitle"],
@@ -138,6 +142,7 @@ test("Arabic modal focus, cancellation, and bidi values stay isolated", async ({
     }),
   ).toBeFocused();
   await page.keyboard.press("Escape");
+  await expect(resumeDialog).toBeHidden();
   await expect(resume).toBeFocused();
   await expect(page.locator("bdi").first()).toBeVisible();
 });

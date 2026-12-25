@@ -1,0 +1,356 @@
+/* Messages tab: the list, one message, and the items a person decides about. */
+.controls {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: var(--wx-space-3);
+  margin-block-end: var(--wx-space-4);
+}
+
+.controls > :global(.toolbar) {
+  min-inline-size: 0;
+  min-block-size: 0;
+  flex: 1;
+  border: 0;
+  padding: 0;
+}
+
+.controls > :global(.toolbar) > :global(.search) {
+  block-size: var(--wx-control-height-touch);
+  max-inline-size: none;
+  background: var(--surface);
+}
+
+.controls > :global(.toolbar) > :global(.search) input {
+  font-size: var(--wx-font-size-4);
+}
+
+.note {
+  display: block;
+  margin-block-start: var(--wx-space-1);
+  color: var(--hue-text);
+}
+
+/* Tablets keep names and buttons whole; a table that is still too wide scrolls. */
+.messages td:first-child {
+  min-inline-size: 7rem;
+}
+
+.messages :global(.delivery-row-actions .button) {
+  white-space: nowrap;
+}
+
+.messages .note {
+  color: var(--hue-text);
+}
+
+.plainStatus.plainStatus {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 0;
+}
+
+.messages tbody tr {
+  position: relative;
+}
+
+.messages td b,
+.messages td small {
+  display: block;
+}
+
+.messages td:first-child b {
+  color: var(--text);
+  font-size: var(--wx-font-size-3);
+  overflow-wrap: anywhere;
+}
+
+.messages :global(.delivery-row-actions) {
+  min-inline-size: 0;
+}
+
+/* The open button's hit area is the whole row; the other controls stay above it. */
+.messages .open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.messages td :is(button, a):not(.open) {
+  position: relative;
+  z-index: 1;
+}
+
+[dir="rtl"] .messages .open svg {
+  transform: scaleX(-1);
+}
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-3);
+  border-radius: var(--wx-radius-panel);
+  background: var(--hue-soft);
+  color: var(--hue-text);
+  padding: var(--wx-space-4);
+}
+
+.banner > svg {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  flex: none;
+}
+
+.bannerText {
+  display: flex;
+  min-inline-size: 12rem;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+}
+
+.bannerText h3 {
+  margin: 0;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.bannerText p,
+.stopped,
+.actionError {
+  margin: 0;
+  font-size: var(--wx-font-size-3);
+  line-height: var(--wx-line-height-default);
+}
+
+.stopped {
+  font-weight: var(--wx-weight-medium);
+}
+
+.actionError {
+  flex-basis: 100%;
+}
+
+.bannerActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.bannerActions:empty {
+  display: none;
+}
+
+.bannerActions:has([role="alertdialog"]) {
+  flex-basis: 100%;
+}
+
+.bannerActions .confirm {
+  flex: 1 1 100%;
+  margin: 0;
+  background: var(--surface);
+}
+
+.section {
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  padding: var(--wx-space-4);
+}
+
+.section h3,
+.reviewSection h3 {
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  margin: var(--wx-space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline li {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: var(--wx-space-3);
+  padding-block-end: var(--wx-space-4);
+}
+
+.timeline li:last-child {
+  padding-block-end: 0;
+}
+
+.timeline li > i {
+  z-index: 1;
+  inline-size: 0.5625rem;
+  block-size: 0.5625rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--hue-solid);
+}
+
+.timeline li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--wx-space-4) 0;
+  inset-inline-start: var(--wx-space-1);
+  inline-size: 1px;
+  background: var(--border-strong);
+}
+
+.timeline li > span {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+}
+
+.timeline b {
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+}
+
+.timeline :is(small, time) {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.timeline time {
+  flex: none;
+  max-inline-size: 50%;
+  text-align: end;
+}
+
+.timelineEmpty {
+  margin: var(--wx-space-3) 0 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+/* One fact per line: name at the start, value at the end. */
+.facts.facts {
+  display: flex;
+  flex-direction: column;
+  margin-block-start: var(--wx-space-2);
+}
+
+.facts.facts > div {
+  display: flex;
+  min-block-size: 3rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-4);
+  border: 0;
+  padding: 0;
+}
+
+.facts.facts > div + div {
+  border-block-start: 1px solid var(--border);
+}
+
+.facts.facts dt {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.facts.facts dd {
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+  overflow-wrap: anywhere;
+  text-align: end;
+  white-space: normal;
+}
+
+.reviewSection.reviewSection > div:first-child {
+  border-block-end: 0;
+  padding-block-end: 0;
+}
+
+.reviewSection p {
+  font-size: var(--wx-font-size-3);
+}
+
+.reviewSection > :global(a.button) {
+  text-decoration: none;
+}
+
+.reviewSection > :global(.button) {
+  margin: var(--wx-space-4);
+}
+
+.stopConfirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-3);
+  padding: var(--wx-space-4);
+}
+
+.stopConfirm :is(h3, p) {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.stopConfirm p {
+  color: var(--muted);
+  line-height: var(--wx-line-height-default);
+}
+
+.queue td:first-child b {
+  color: var(--text);
+  font-size: var(--wx-font-size-3);
+}
+
+.queue.queue td:first-child {
+  max-inline-size: none;
+}
+
+.queue.queue td:first-child small {
+  max-inline-size: none;
+  font-size: var(--wx-font-size-2);
+  overflow: visible;
+  white-space: normal;
+}
+
+@media (width >= 761px) and (width <= 1100px) {
+  .messages :is(th, td):not(:first-child) {
+    padding-inline: var(--wx-space-2);
+  }
+}
+
+@media (width <= 760px) {
+  .controls {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .controls > :global(.toolbar) {
+    flex: none;
+  }
+
+  .bannerActions {
+    flex-basis: 100%;
+  }
+
+  .messages :is(:global(.redacted-message), :global(.revealed-message)) {
+    flex-flow: row wrap;
+    align-items: center;
+  }
+
+  .messages td:first-child {
+    min-inline-size: 0;
+  }
+
+  .messages td:nth-child(n + 4) {
+    align-self: center;
+  }
+}
