@@ -123,6 +123,15 @@ export async function verifyWorkspaceClosure({
           [id],
         )
       )[0];
+    const alerts = async (id) =>
+      (
+        await asTenant(
+          id,
+          `SELECT action,dedupe_key,params FROM notification_events
+            WHERE tenant_id=$1 AND kind='workspace.closing' ORDER BY id`,
+          [id],
+        )
+      ).map((row) => [row.action, row.dedupe_key, row.params]);
     const slug = `closure-${tenantId.slice(0, 8)}`;
     await seedCompanySignIn(asTenant, tenantId);
     await seedCompanySignIn(asTenant, other);
@@ -177,6 +186,13 @@ export async function verifyWorkspaceClosure({
       "Nothing is deleted during the grace period",
     );
 
+    const raised = [
+      "RAISE",
+      requested.id,
+      { date: new Date(grace.delete_after).toISOString().slice(0, 10) },
+    ];
+    assert.deepEqual(await alerts(tenantId), [raised], "Staff are told once");
+
     // Cancelling keeps everything and allows a new closing later.
     const change = (action, version) =>
       call(
@@ -194,6 +210,10 @@ export async function verifyWorkspaceClosure({
       "CANCELLED",
     );
     assert.equal(await closureOf(tenantId), null);
+    assert.deepEqual(await alerts(tenantId), [
+      raised,
+      ["RESOLVE", requested.id, {}],
+    ]);
     assert.equal(
       (
         await asTenant(tenantId, "SELECT state FROM tenants WHERE id=$1", [
@@ -449,6 +469,12 @@ export async function verifyWorkspaceClosure({
       await closureOf(other),
       null,
       "The other workspace is untouched",
+    );
+    assert.deepEqual(await alerts(other), []);
+    assert.deepEqual(
+      (await alerts(tenantId)).map(([action]) => action),
+      ["RAISE", "RESOLVE", "RAISE", "RESOLVE"],
+      "The alert ends when the deletion starts",
     );
     await verifyExportParts({
       admin,

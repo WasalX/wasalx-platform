@@ -8,6 +8,7 @@ Raise an alert in the transaction that changes the data. In the control API, cal
 
 - Use a stable `key` for each problem, such as a record ID. While the alert is open, raising the same key again adds to its count and marks it unread.
 - Call `resolveNotification` or `app.resolve_notification` when the problem is over.
+- Pass a day as `date`, in the form `2027-01-08`. It is written out in each language.
 - Keep message text, customer names, phone numbers and email addresses out of the key and the params.
 
 ## Add a kind

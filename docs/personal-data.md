@@ -49,7 +49,7 @@ Tenant retention settings keep resolved cases and media for 1 to 3,650 days, wit
 A platform owner closes a workspace from the console. The steps run on their own:
 
 1. **Export.** A tenant-wide privacy export is made. Only the workspace can download it, under Settings, Privacy. A large workspace gets several files, each its own row in that list; every row or case is in one of them. The closing stops, and nothing is deleted, only if a single case is too large for a file.
-2. **Grace period.** It starts when the export is ready. Staff keep working, and the closing can be cancelled. Messages that arrive in this time are deleted later but are not in that export; the workspace can make another one.
+2. **Grace period.** It starts when the export is ready. Everyone who can open Privacy gets an alert with the deletion date, and owners and admins also get it by email. Staff keep working, and the closing can be cancelled. Messages that arrive in this time are deleted later but are not in that export; the workspace can make another one.
 3. **Deletion.** The tenant-wide privacy deletion runs, and no new messages are admitted. An active legal hold stops the closing before this step.
 4. **Turned off.** The workspace is suspended and cannot be reactivated. An active legal hold stops the closing before this step too.
 5. **Storage deleted.** Off by default, because it has never run on a real cluster. When it is on, the help desk's volumes, database, files, search data, sign-in client and secrets are deleted. If this fails, the console shows it and an operator can retry.
