@@ -11,6 +11,7 @@ ALTER TABLE tenant_settings
   );
 
 -- Replaces app.update_tenant_workspace, which stays for the previous API release.
+-- Company sign-in has its own tables, so this leaves tenant_settings.sso_* alone.
 -- A save that leaves the sign-in policy alone keeps that policy verified.
 CREATE FUNCTION app.save_tenant_workspace(
   expected_version_value bigint,
@@ -20,10 +21,6 @@ CREATE FUNCTION app.save_tenant_workspace(
   default_theme_value text,
   group_disclosure_enabled_value boolean,
   group_disclosure_message_value text,
-  sso_enforcement_requested_value boolean,
-  sso_provider_name_value text,
-  sso_issuer_value text,
-  sso_email_domains_value text[],
   mfa_required_roles_value text[],
   session_timeout_minutes_value integer,
   privileged_reauth_minutes_value integer,
@@ -36,8 +33,7 @@ CREATE FUNCTION app.save_tenant_workspace(
 RETURNS TABLE (
   tenant_id uuid,name text,slug text,accent_color text,default_theme text,
   group_disclosure_enabled boolean,group_disclosure_message text,
-  sso_enforcement_state text,sso_provider_name text,sso_issuer text,
-  sso_email_domains text[],mfa_required_roles text[],session_timeout_minutes integer,
+  mfa_required_roles text[],session_timeout_minutes integer,
   privileged_reauth_minutes integer,support_access_requires_approval boolean,
   security_policy_state text,policy_verified_at timestamptz,
   policy_verification_evidence_sha256 text,
@@ -61,12 +57,7 @@ BEGIN
   END IF;
 
   policy_changed :=
-    sso_enforcement_requested_value IS DISTINCT FROM (current_row.sso_enforcement_state<>'DISABLED')
-    OR sso_provider_name_value IS DISTINCT FROM current_row.sso_provider_name
-    OR sso_issuer_value IS DISTINCT FROM current_row.sso_issuer
-    OR NOT (sso_email_domains_value @> current_row.sso_email_domains
-      AND sso_email_domains_value <@ current_row.sso_email_domains)
-    OR NOT (mfa_required_roles_value @> current_row.mfa_required_roles
+    NOT (mfa_required_roles_value @> current_row.mfa_required_roles
       AND mfa_required_roles_value <@ current_row.mfa_required_roles)
     OR session_timeout_minutes_value IS DISTINCT FROM current_row.session_timeout_minutes
     OR privileged_reauth_minutes_value IS DISTINCT FROM current_row.privileged_reauth_minutes
@@ -82,13 +73,6 @@ BEGIN
          default_theme=default_theme_value,
          group_disclosure_enabled=group_disclosure_enabled_value,
          group_disclosure_message=group_disclosure_message_value,
-         sso_enforcement_state=CASE
-           WHEN NOT policy_changed THEN settings.sso_enforcement_state
-           WHEN sso_enforcement_requested_value THEN 'REQUESTED'
-           ELSE 'DISABLED' END,
-         sso_provider_name=sso_provider_name_value,
-         sso_issuer=sso_issuer_value,
-         sso_email_domains=sso_email_domains_value,
          mfa_required_roles=mfa_required_roles_value,
          session_timeout_minutes=session_timeout_minutes_value,
          privileged_reauth_minutes=privileged_reauth_minutes_value,
@@ -106,8 +90,7 @@ BEGIN
    WHERE settings.tenant_id=tenant_value
    RETURNING settings.tenant_id,name_value,slug_value,settings.accent_color,
      settings.default_theme,settings.group_disclosure_enabled,
-     settings.group_disclosure_message,settings.sso_enforcement_state,
-     settings.sso_provider_name,settings.sso_issuer,settings.sso_email_domains,
+     settings.group_disclosure_message,
      settings.mfa_required_roles,settings.session_timeout_minutes,
      settings.privileged_reauth_minutes,settings.support_access_requires_approval,
      settings.security_policy_state,settings.policy_verified_at,
@@ -117,13 +100,13 @@ END;
 $$;
 
 ALTER FUNCTION app.save_tenant_workspace(
-  bigint,text,text,text,text,boolean,text,boolean,text,text,text[],text[],integer,integer,boolean,text,text,text,uuid
+  bigint,text,text,text,text,boolean,text,text[],integer,integer,boolean,text,text,text,uuid
 ) OWNER TO wasalx_tenant_admin_writer;
 REVOKE ALL ON FUNCTION app.save_tenant_workspace(
-  bigint,text,text,text,text,boolean,text,boolean,text,text,text[],text[],integer,integer,boolean,text,text,text,uuid
+  bigint,text,text,text,text,boolean,text,text[],integer,integer,boolean,text,text,text,uuid
 ) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app.save_tenant_workspace(
-  bigint,text,text,text,text,boolean,text,boolean,text,text,text[],text[],integer,integer,boolean,text,text,text,uuid
+  bigint,text,text,text,text,boolean,text,text[],integer,integer,boolean,text,text,text,uuid
 ) TO wasalx_app;
 
 COMMIT;

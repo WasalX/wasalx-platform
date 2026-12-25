@@ -44,6 +44,7 @@ export const arabicPeopleMessages = {
   "people.roles.can.privacy": "ضبط قواعد البيانات وتصديرها وحذفها",
   "people.roles.can.support": "السماح لدعم WasalX بالاطلاع",
   "people.roles.can.costs": "تصدير التكاليف",
+  "people.roles.can.billing": "تغيير الباقة وبيانات الفوترة",
   "people.roles.can.audit": "تصدير سجل التدقيق",
   "people.support.none": "لا أحد من WasalX يمكنه الاطلاع",
   "people.support.earlier": "سابقًا",
@@ -88,8 +89,11 @@ export const arabicPeopleMessages = {
   "people.roles.may.review:write": "فرز الرسائل التي تحتاج إلى مراجعة",
   "people.roles.may.audit:read": "عرض سجل التدقيق",
   "people.roles.may.audit:export": "تصدير سجل التدقيق",
-  "people.roles.may.billing:read": "عرض تكاليف واتساب",
-  "people.roles.may.billing:export": "تصدير تكاليف واتساب",
+  "people.roles.may.billing:read": "عرض الباقة والفواتير وتكاليف واتساب",
+  "people.roles.may.billing:export": "تصدير الفواتير وتكاليف واتساب",
+  "people.roles.may.billing:write": "تغيير الباقة وبيانات الفوترة",
+  "people.roles.may.notification:own":
+    "عرض التنبيهات الخاصة واختيار ما يصل منها",
   "people.roles.may.settings:read": "عرض إعدادات مساحة العمل",
   "people.roles.may.settings:write":
     "تغيير إعدادات مساحة العمل والبريد وتسجيل الدخول",

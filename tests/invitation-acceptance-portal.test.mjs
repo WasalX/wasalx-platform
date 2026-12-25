@@ -39,7 +39,12 @@ test("browser handoff reads the token from the fragment and removes it before OI
 });
 
 test("invitation start is control-plane only, same-origin, no-store, short-lived, and HttpOnly", async () => {
-  const route = await source("../app/api/invitations/accept/start/route.ts");
+  const route = await source("../lib/invitation-start.ts");
+  for (const step of ["start", "account"]) {
+    const handler = await source(`../app/api/invitations/accept/${step}/route.ts`);
+    assert.match(handler, /await readInvitationStart\(request[^)]*\);\s*if \("refusal" in start\) return start\.refusal;/);
+    assert.doesNotMatch(handler, /request\.(?:text|json)\(\)/);
+  }
   const oidc = await source("../lib/invitation-oidc.ts");
   assert.match(route, /isControlPlaneBackend\(\)/);
   assert.match(route, /request\.headers\.get\("origin"\) !== portalPublicOrigin\(\)/);
@@ -48,10 +53,10 @@ test("invitation start is control-plane only, same-origin, no-store, short-lived
   assert.match(route, /maxAge: OIDC_TRANSACTION_MAX_AGE_SECONDS/);
   assert.match(route, /cache-control", "no-store"/);
   assert.match(route, /referrer-policy", "no-referrer"/);
-  assert.match(route, /readBoundedInvitationRequest\(request\)/);
+  assert.match(route, /readBoundedInvitationRequest\(request, undefined, maximumBytes\)/);
   assert.match(oidc, /readBoundedBody\(request, maximumBytes, timeoutMs\)/);
   assert.match(oidc, /error instanceof BoundedBodyError && error\.status === 413/);
-  assert.match(route, /!body \|\| typeof body !== "object" \|\| Array\.isArray\(body\)/);
+  assert.match(route, /!body \|\|\s*typeof body !== "object" \|\|\s*Array\.isArray\(body\)/);
   assert.doesNotMatch(route, /request\.text\(\)/);
 });
 

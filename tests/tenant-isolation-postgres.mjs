@@ -5,6 +5,7 @@ import { AuditController } from "../services/control-api/dist/audit.controller.j
 
 // Operator replay ledgers: tenant_id is a target there, and only platform roles may read them.
 const operatorLedgers = [
+  "billing_operator_requests",
   "platform_metering_operator_requests",
   "platform_support_operator_requests",
   "provisioning_operator_requests",

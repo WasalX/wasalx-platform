@@ -96,7 +96,7 @@ test("Settings shows only the sections a role may open and keeps older links", (
   assert.deepEqual(sections("tenant_admin"), owner.filter((id) => id !== "email"));
   assert.deepEqual(
     sections("supervisor"),
-    owner.filter((id) => !["teams", "email", "privacy", "support"].includes(id)),
+    owner.filter((id) => !["teams", "billing", "email", "privacy", "support"].includes(id)),
   );
   assert.deepEqual(sections("agent"), []);
   assert.deepEqual(
@@ -121,6 +121,7 @@ test("Settings shows only the sections a role may open and keeps older links", (
   assert.equal(at("team", "teams"), "teams");
   assert.equal(at("team", "roles", "auditor"), "roles");
   assert.equal(at("team", "teams", "supervisor"), "people");
+  assert.equal(at("billing", null), "billing");
   assert.equal(at("support", null), "support");
   assert.equal(at("audit", null), "audit");
   for (const { id } of SETTINGS_GROUPS) {

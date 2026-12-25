@@ -32,6 +32,7 @@ import { arabicConversationSetupMessages } from "./conversation-setup.ts";
 import { arabicOperatorToolsMessages } from "./operator-tools.ts";
 import { arabicQuickRepliesMessages } from "./quick-replies.ts";
 import { arabicAccountMessages } from "./account.ts";
+import { arabicBillingMessages } from "./billing.ts";
 
 /** Every message /app can show. Areas with their own pages are added in index.ts. */
 export const arabicWorkspaceMessages = {
@@ -69,4 +70,5 @@ export const arabicWorkspaceMessages = {
   ...arabicOperatorToolsMessages,
   ...arabicQuickRepliesMessages,
   ...arabicAccountMessages,
+  ...arabicBillingMessages,
 } as const;

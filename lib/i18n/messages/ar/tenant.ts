@@ -783,6 +783,7 @@ export const arabicTenantMessages = {
     "اعرض الروابط الحالية والسابقة بين مراجع المجموعات والحالات.",
   "tenant.description.deliveries": "فحص كل رد عام ومعالجة تعذر الإرسال بأمان.",
   "tenant.description.team": "إدارة أدوار مساحة العمل والدعوات وحالة الوصول.",
+  "tenant.description.billing": "الباقة والاستخدام وبيانات الفوترة والفواتير.",
   "tenant.description.support":
     "السماح بجلسات دعم قصيرة ومدققة دون كشف محتوى الرسائل.",
   "tenant.description.audit": "سجل دائم لإجراءات المستخدم والنظام المهمة.",
@@ -964,25 +965,68 @@ export const arabicTenantMessages = {
   "tenant.settings.general.disclosureMessage": "الرسالة",
   "tenant.settings.general.disclosureHelp":
     "{count} / {max} · إذا غيّرت النص، تصل الصيغة الجديدة إلى كل مجموعة مرة واحدة مع تأكيد الحالة التالية. لا يرسله تشغيل المجموعة.",
-  "tenant.settings.identity.enforceTitle":
-    "على الجميع استخدامه",
-  "tenant.settings.identity.enforceActive": "مفعّل للجميع",
-  "tenant.settings.identity.enforcePending":
-    "يبدأ بعد التحقق من تسجيل دخول الشركة",
+  "companySignIn.intro":
+    "اسمح للأشخاص بتسجيل الدخول بحساب شركتك، مثل Microsoft Entra ID أو Google Workspace.",
+  "companySignIn.unavailable":
+    "تسجيل الدخول عبر الشركة غير مُعدّ في هذا النظام بعد. اطلب من دعم WasalX تفعيله.",
+  "companySignIn.ready": "جاهز",
+  "companySignIn.needsDomain": "يحتاج إلى نطاق",
+  "companySignIn.clientId": "معرّف العميل",
+  "companySignIn.clientSecret": "سر العميل",
+  "companySignIn.secretSaved": "محفوظ. أدخل سرًا جديدًا لاستبداله.",
+  "companySignIn.callback": "عنوان الرجوع لمزوّدك",
+  "companySignIn.copy": "نسخ",
+  "companySignIn.copied": "تم النسخ.",
+  "companySignIn.copyFailed": "تعذّر النسخ. حدّد النص بدلًا من ذلك.",
+  "companySignIn.saved": "حُفظ تسجيل الدخول عبر الشركة.",
+  "companySignIn.remove": "إزالة تسجيل الدخول عبر الشركة",
+  "companySignIn.removeConfirm": "إزالة",
+  "companySignIn.keep": "إبقاء",
+  "companySignIn.removeDetail":
+    "سيعود الأشخاص إلى تسجيل الدخول في WasalX. من انضم بحساب الشركة يحتاج أولًا إلى إعادة تعيين كلمة المرور.",
+  "companySignIn.domainsHelp":
+    "يمكن فقط لمن لديهم عنوان في نطاق موثّق استخدام تسجيل الدخول عبر الشركة. أضف سجل DNS لإثبات ملكيتك للنطاق.",
+  "companySignIn.verified": "موثّق",
+  "companySignIn.waiting": "بانتظار DNS",
+  "companySignIn.check": "تحقّق",
+  "companySignIn.checkDomain": "تحقّق من {domain}",
+  "companySignIn.removeShort": "إزالة",
+  "companySignIn.removeDomain": "إزالة {domain}",
+  "companySignIn.domainVerified": "تم توثيق النطاق.",
+  "companySignIn.recordName": "اسم سجل TXT",
+  "companySignIn.recordValue": "قيمة سجل TXT",
+  "companySignIn.addDomain": "إضافة نطاق",
+  "companySignIn.domainPlaceholder": "example.com",
+  "companySignIn.add": "إضافة",
+  "companySignIn.test": "جرّبه بنفسك",
+  "companySignIn.testHelp":
+    "سجّل الدخول عبر شركتك وأدخل رمز المصادقة، ثم ستعود إلى هنا.",
+  "companySignIn.testNeedsDomain": "وثّق نطاقًا أولًا.",
+  "companySignIn.testPassed": "أنت الآن مسجّل الدخول عبر شركتك.",
+  "companySignIn.testAction": "تجربة الدخول عبر الشركة",
+  "companySignIn.works": "يعمل",
+  "companySignIn.require": "إلزام عناوين الشركة به",
+  "companySignIn.requireHelp":
+    "لن يتمكن أصحاب العناوين في نطاقاتك الموثّقة من استخدام كلمة مرور WasalX هنا. يبقى ذلك متاحًا للمالكين إذا توقّف مزوّدك عن العمل.",
+  "companySignIn.requireNeedsTest":
+    "جرّب تسجيل الدخول عبر الشركة بنفسك أولًا حتى لا يُمنع أحد من الدخول.",
+  "companySignIn.error.address":
+    "تعذّرت قراءة إعدادات تسجيل الدخول من هذا العنوان. استخدم عنوان HTTPS الذي يسميه مزوّدك جهة الإصدار (issuer)، ويجب أن يخص شركتك وحدها.",
+  "companySignIn.error.secret": "أدخل سر العميل.",
+  "companySignIn.error.fields": "أدخل الاسم ومعرّف العميل وسر العميل.",
+  "companySignIn.error.notTested":
+    "سجّل الدخول عبر شركتك مرة واحدة قبل أن تجعله إلزاميًا.",
+  "companySignIn.error.domain": "أدخل نطاقًا مثل example.com.",
+  "companySignIn.error.domainLimit": "يمكنك إضافة 20 نطاقًا كحد أقصى.",
+  "companySignIn.error.notProved":
+    "سجل DNS غير ظاهر بعد. قد يستغرق ظهور السجلات الجديدة ساعة.",
+  "companySignIn.error.domainTaken": "تستخدم مساحة عمل أخرى هذا النطاق.",
+  "companySignIn.error.reauthenticate": "أكّد هويتك، ثم أعد التغيير.",
   "tenant.settings.identity.provider": "المزوّد",
   "tenant.settings.identity.providerPlaceholder": "مثال: Microsoft Entra ID",
   "tenant.settings.identity.issuer": "العنوان",
   "tenant.settings.identity.issuerPlaceholder": "https://identity.example.com",
   "tenant.settings.identity.domains": "نطاقات البريد",
-  "tenant.settings.identity.domainsPlaceholder":
-    "example.com, operations.example.com",
-  "tenant.settings.identity.domainsHelp":
-    "افصل بينها بفواصل. لا تُدخل كلمات مرور أو مفاتيح هنا.",
-  "tenant.settings.security.activeTitle": "مفعّل",
-  "tenant.settings.security.pendingTitle": "غير مفعّل بعد",
-  "tenant.settings.security.verified": "آخر تحقق",
-  "tenant.settings.security.pendingBody":
-    "تبدأ هذه القواعد بعد التحقق منها.",
   "tenant.settings.security.mfaRoles":
     "مطلوب من",
   "tenant.settings.security.sessionTimeout": "تسجيل الخروج بعد",
@@ -999,8 +1043,6 @@ export const arabicTenantMessages = {
     "اختر لونًا.",
   "tenant.settings.validation.disclosure":
     "اكتب إشعار المجموعات.",
-  "tenant.settings.validation.sso":
-    "أضف المزوّد والعنوان ونطاقات البريد قبل إلزام الجميع باستخدامه.",
   "tenant.settings.validation.ownerMfa":
     "تبقى المصادقة بخطوتين مطلوبة من المالكين.",
   "tenant.settings.validation.session":
@@ -2786,4 +2828,11 @@ export const arabicTenantMessages = {
   "tenant.quickJump.resultsCount": "{count} نتائج",
   "tenant.quickJump.resultsCountOne": "نتيجة واحدة",
   "tenant.quickJump.closeLabel": "إغلاق البحث السريع",
+  "tenant.audit.category.billing": "غيّر الفوترة",
+  "tenant.audit.category.release": "غيّر إصدارًا",
+  "tenant.audit.category.account": "غيّر حسابًا",
+  "tenant.audit.category.platform": "غيّر إعدادًا في المنصة",
+  "tenant.audit.category.developer": "غيّر وصول المطورين",
+  "tenant.audit.category.notification": "غيّر الإشعارات",
+  "tenant.audit.category.template": "غيّر قالب رسالة",
 } as const satisfies DictionaryFor<typeof englishTenantMessages>;

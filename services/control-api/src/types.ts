@@ -10,5 +10,7 @@ export type Principal = {
   authenticatedAt?: number;
   authenticationMethods?: string[];
   authenticationContext?: string;
+  /** Set when the person signed in through a company sign-in. */
+  identityProvider?: string;
 };
 export type AuthenticatedRequest = FastifyRequest & { principal: Principal };

@@ -641,7 +641,7 @@ export class ConnectionOperationProcessor {
 
   private async executeMetaSync(job: ConnectionOperationJob, operationLeaseId: string, sessionLease: ProviderSessionLease, adapter: MetaGroupsAdapter) {
     const signup = job.providerSession?.providerStateData.metaSignup as { variant?: string; graphVersion?: string } | undefined;
-    if (process.env.META_COEXISTENCE_ENABLED !== "true" || signup?.variant !== "BUSINESS_APP"
+    if (await this.repository.coexistenceEnabled?.(job.tenantId) !== true || signup?.variant !== "BUSINESS_APP"
       || signup.graphVersion !== (this.config.metaGraphVersion ?? process.env.META_GRAPH_VERSION)
       || !this.repository.coexistenceRequest || !this.repository.finishCoexistence) {
       throw new LifecycleOperationError("META_COEXISTENCE_UNAVAILABLE", "Business app synchronization is unavailable.", false);

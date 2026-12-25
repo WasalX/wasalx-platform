@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import styles from "./AccountPanel.module.css";
+import { AlertPreferences } from "./AlertPreferences";
 import { AvailabilityRow } from "./AvailabilityRow";
 import { Avatar, Card, SectionHead } from "./design-system/kit";
 import { Button } from "./design-system/primitives";
@@ -26,6 +27,7 @@ export function AccountPanel(props: {
   availability?: WorkspaceExecutor;
   /** Who to ask about this workspace, when it names someone. */
   contactEmail?: string | null;
+  mutationHeaders: Record<string, string>;
   signingOut: boolean;
   onSignOut: () => void;
 }) {
@@ -87,6 +89,7 @@ export function AccountPanel(props: {
           </button>
         </div>
       </Card>
+      <AlertPreferences mutationHeaders={props.mutationHeaders} />
       <Card aria-labelledby="account-workspaces" className={styles.workspaces}>
         <SectionHead id="account-workspaces" title={t("account.workspaces")} />
         {props.workspace}

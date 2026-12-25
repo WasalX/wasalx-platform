@@ -165,6 +165,17 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
   page,
 }) => {
   const writes: unknown[] = [];
+  const options = {
+    zammadVersions: ["9.1.0", "9.0.2"],
+    resourceProfiles: ["small", "medium", "large"],
+    regions: ["fixture-region-1", "fixture-region-2"],
+  };
+  let optionReads = 0;
+  await page.route(`**${api}/tenants/deployment-options`, (route) =>
+    ++optionReads === 1
+      ? route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } })
+      : route.fulfill({ json: options }),
+  );
   await page.route(`**${api}/tenants`, (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     const body = route.request().postDataJSON();
@@ -202,16 +213,19 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
     slug: "fixture-workspace",
     retentionDays: 90,
     owner: {
-      oidcSubject: "fixture-workspace-owner",
       email: "owner@example.test",
       displayName: "Fixture Owner",
     },
     deployment: {
-      region: "sa-riyadh-1",
+      region: "fixture-region-2",
       resourceProfile: "small",
-      zammadVersion: "7.2.3",
+      zammadVersion: "9.1.0",
     },
   };
+  const ownerId = dialog.getByRole("textbox", {
+    name: t("platform.form.ownerOidc"),
+    exact: true,
+  });
   for (const rejected of [false, true]) {
     await open.click();
     await dialog
@@ -252,9 +266,23 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
     await expect(name).toHaveValue(workspace.name);
     await next.click();
     await slug.fill(rejected ? "fixture-rejected" : workspace.slug);
-    await dialog
-      .getByRole("textbox", { name: t("platform.form.ownerOidc"), exact: true })
-      .fill(workspace.owner.oidcSubject);
+    await expect(ownerId).toHaveCount(0);
+    const region = dialog.getByRole("combobox", {
+      name: t("platform.form.region"),
+      exact: true,
+    });
+    if (!rejected) {
+      await expect(dialog.getByRole("alert")).toContainText(
+        t("operator.new.optionsFailed"),
+      );
+      await expect(submit).toBeDisabled();
+      await dialog
+        .getByRole("button", { name: t("platform.error.retry"), exact: true })
+        .click();
+      await expect(slug).toHaveValue(workspace.slug);
+    }
+    await expect(region.getByRole("option")).toHaveText(options.regions);
+    await region.selectOption(workspace.deployment.region);
     await submit.click();
 
     if (!rejected) {
@@ -283,6 +311,95 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
       ]);
     }
   }
+});
+
+test("workspace creation asks for a sign-in ID only when accounts cannot be created", async ({
+  page,
+}) => {
+  const owners: unknown[] = [];
+  await page.route(`**${api}/tenants/deployment-options`, (route) =>
+    route.fulfill({
+      json: {
+        zammadVersions: ["9.1.0"],
+        resourceProfiles: ["small"],
+        regions: ["fixture-region-1"],
+      },
+    }),
+  );
+  await page.route(`**${api}/tenants`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { owner } = route.request().postDataJSON();
+    owners.push(owner);
+    return owner.oidcSubject
+      ? route.fulfill({ status: 202, json: { ok: true } })
+      : route.fulfill({ status: 422, json: { code: "OWNER_ID_REQUIRED" } });
+  });
+  await page
+    .getByRole("button", { name: t("platform.actions.newWorkspace"), exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
+  const field = (name: Parameters<typeof t>[0]) =>
+    dialog.getByRole("textbox", { name: t(name), exact: true });
+  const submit = dialog.getByRole("button", {
+    name: t("platform.actions.startProvisioning"),
+    exact: true,
+  });
+  await field("platform.form.workspaceName").fill("Fixture workspace");
+  await field("platform.form.ownerName").fill("Fixture Owner");
+  await field("platform.form.ownerEmail").fill("owner@example.test");
+  await dialog
+    .getByRole("button", { name: t("operator.new.next"), exact: true })
+    .click();
+  await field("platform.form.slug").fill("fixture-workspace");
+  await submit.click();
+  await expect(dialog.getByRole("alert")).toHaveText(t("operator.owner.idRequired"));
+  await field("platform.form.ownerOidc").fill("fixture-owner-id");
+  await submit.click();
+  await expect(dialog).toHaveCount(0);
+  const owner = { email: "owner@example.test", displayName: "Fixture Owner" };
+  expect(owners).toEqual([owner, { ...owner, oidcSubject: "fixture-owner-id" }]);
+});
+
+test("a workspace shows its first owner's invitation and sends it again once per request", async ({
+  page,
+}) => {
+  const keys: (string | undefined)[] = [];
+  const invitation = {
+    email: "owner@example.test",
+    display_name: "Fixture Owner",
+    state: "EXPIRED",
+    expires_at: createdAt,
+    delivery_state: "FAILED_TERMINAL",
+    workspace_active: true,
+  };
+  await page.route(`**${api}/tenants/*/owner-invitation`, (route) =>
+    route.fulfill({
+      json: {
+        invitation:
+          keys.length < 2
+            ? invitation
+            : { ...invitation, state: "PENDING", delivery_state: "PENDING" },
+      },
+    }),
+  );
+  await page.route(`**${api}/tenants/*/owner-invitation/resend`, (route) => {
+    keys.push(route.request().headers()["idempotency-key"]);
+    return keys.length === 1
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({ status: 202, json: { accepted: true } });
+  });
+  await openPlatformWorkspace(page, tenantName!);
+  const panel = page.getByRole("region", { name: t("operator.owner.title"), exact: true });
+  await expect(panel).toContainText(invitation.email);
+  await expect(panel.getByRole("status")).toHaveText(t("operator.owner.expired"));
+  const resend = panel.getByRole("button", { name: t("operator.owner.resend"), exact: true });
+  await resend.click();
+  await expect(panel.getByRole("alert")).toHaveText(t("operator.owner.sendFailed"));
+  await resend.click();
+  await expect(panel.getByRole("status")).toHaveText(t("operator.owner.sending"));
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
 });
 
 test(

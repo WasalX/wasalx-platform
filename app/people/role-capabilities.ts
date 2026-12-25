@@ -38,6 +38,7 @@ export const ROLE_CAPABILITIES = [
   },
   { id: "support", act: ["support:approve"], see: ["support:read"] },
   { id: "costs", act: ["billing:export"], see: ["billing:read"] },
+  { id: "billing", act: ["billing:write"], see: ["billing:read"] },
   { id: "audit", act: ["audit:export"], see: ["audit:read"] },
 ] as const satisfies readonly {
   id: string;

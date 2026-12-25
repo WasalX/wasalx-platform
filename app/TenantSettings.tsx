@@ -11,22 +11,24 @@ import {
 } from "react";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { localeMetadata, supportedLocales } from "../lib/i18n/locales.ts";
+import { tenantRoles } from "../lib/tenant-permissions.ts";
 import {
   confirmUnsavedNavigation,
   operatorFailureMessage,
   operatorLocalFailure,
 } from "../lib/operator-ui.ts";
 import { workspaceContactEmailValid } from "../packages/core/src/workspace-profile.ts";
-import { Card, SectionHead, Tag } from "./design-system/kit";
+import { Card, SectionHead } from "./design-system/kit";
 import { Button } from "./design-system/primitives";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { PageActions } from "./PageActions";
+import { CompanySignIn } from "./settings/CompanySignIn";
 import { GroupHistoryDefaults, PrivacySettings } from "./settings/Privacy";
 import { Fact, SwitchRow, formatMinutes } from "./settings/parts";
 import styles from "./settings/Settings.module.css";
 import { WorkspaceLogo } from "./settings/WorkspaceLogo";
-import { apiError, ReauthenticateLink, RelativeTime } from "./tenant-ui";
+import { apiError, ReauthenticateLink } from "./tenant-ui";
 import {
   isCurrentUrlView,
   readUrlEnumParam,
@@ -44,16 +46,10 @@ type WorkspaceSettings = {
   default_theme: "LIGHT" | "DARK" | "SYSTEM";
   group_disclosure_enabled: boolean;
   group_disclosure_message: string;
-  sso_enforcement_state: "DISABLED" | "REQUESTED" | "ACTIVE";
-  sso_provider_name: string | null;
-  sso_issuer: string | null;
-  sso_email_domains: string[];
   mfa_required_roles: string[];
   session_timeout_minutes: number;
   privileged_reauth_minutes: number;
   support_access_requires_approval: boolean;
-  security_policy_state: "REQUESTED" | "ACTIVE";
-  policy_verified_at: string | null;
   default_locale: "en" | "ar" | null;
   time_zone: string | null;
   contact_email: string | null;
@@ -70,13 +66,6 @@ const MERGED_SECTIONS: Readonly<Record<string, SettingsSection>> = {
   identity: "security",
   groupHistory: "privacy",
 };
-const ROLES = [
-  "tenant_owner",
-  "tenant_admin",
-  "supervisor",
-  "agent",
-  "auditor",
-] as const;
 const SESSION_MINUTES = [15, 30, 60, 120, 240, 480, 720, 1440];
 const REAUTH_MINUTES = [5, 10, 15, 30, 60, 120];
 const withCurrent = (choices: number[], current: string) =>
@@ -98,10 +87,6 @@ type WorkspaceForm = {
   defaultTheme: "LIGHT" | "DARK" | "SYSTEM";
   groupDisclosureEnabled: boolean;
   groupDisclosureMessage: string;
-  ssoEnforcementRequested: boolean;
-  ssoProviderName: string;
-  ssoIssuer: string;
-  ssoEmailDomains: string;
   mfaRequiredRoles: string[];
   sessionTimeoutMinutes: string;
   privilegedReauthMinutes: string;
@@ -120,10 +105,6 @@ function workspaceForm(settings: WorkspaceSettings): WorkspaceForm {
     defaultTheme: settings.default_theme,
     groupDisclosureEnabled: settings.group_disclosure_enabled,
     groupDisclosureMessage: settings.group_disclosure_message,
-    ssoEnforcementRequested: settings.sso_enforcement_state !== "DISABLED",
-    ssoProviderName: settings.sso_provider_name ?? "",
-    ssoIssuer: settings.sso_issuer ?? "",
-    ssoEmailDomains: settings.sso_email_domains.join(", "),
     mfaRequiredRoles: settings.mfa_required_roles,
     sessionTimeoutMinutes: String(settings.session_timeout_minutes),
     privilegedReauthMinutes: String(settings.privileged_reauth_minutes),
@@ -297,13 +278,6 @@ export function Settings({
       blockers.push(t("tenant.settings.validation.accent"));
     if (!form.groupDisclosureMessage.trim())
       blockers.push(t("tenant.settings.validation.disclosure"));
-    if (
-      form.ssoEnforcementRequested &&
-      (!form.ssoProviderName.trim() ||
-        !form.ssoIssuer.trim() ||
-        !form.ssoEmailDomains.trim())
-    )
-      blockers.push(t("tenant.settings.validation.sso"));
     if (!form.mfaRequiredRoles.includes("tenant_owner"))
       blockers.push(t("tenant.settings.validation.ownerMfa"));
     const sessionMinutes = Number(form.sessionTimeoutMinutes);
@@ -338,12 +312,6 @@ export function Settings({
           name: form.name.trim(),
           slug: form.slug.trim().toLowerCase(),
           accentColor: form.accentColor.toUpperCase(),
-          ssoProviderName: form.ssoProviderName.trim() || null,
-          ssoIssuer: form.ssoIssuer.trim() || null,
-          ssoEmailDomains: form.ssoEmailDomains
-            .split(",")
-            .map((domain) => domain.trim())
-            .filter(Boolean),
           defaultLocale: form.defaultLocale || null,
           timeZone: form.timeZone || null,
           contactEmail: form.contactEmail.trim() || null,
@@ -416,7 +384,9 @@ export function Settings({
       </section>
     );
   }
-  const everyone = ROLES.every((item) => form.mfaRequiredRoles.includes(item));
+  const everyone = tenantRoles.every((item) =>
+    form.mfaRequiredRoles.includes(item),
+  );
   const showRoles = chooseRoles || !everyone;
   const fields = `settings-fields ${styles.fields}`;
   return (
@@ -465,6 +435,12 @@ export function Settings({
             ))}
           </ul>
         </div>
+      ) : null}
+      {activeSection === "security" ? (
+        <CompanySignIn
+          editable={editable && role === "tenant_owner"}
+          mutationHeaders={mutationHeaders}
+        />
       ) : null}
       <form
         id="settings-form"
@@ -715,107 +691,11 @@ export function Settings({
           </>
         ) : (
           <>
-            <Card
-              className={styles.card}
-              aria-labelledby="company-sign-in-title"
-            >
-              <SectionHead
-                id="company-sign-in-title"
-                title={t("tenant.settings.sections.identity")}
-              />
-              <div className={fields}>
-                <label htmlFor="sso-provider">
-                  {t("tenant.settings.identity.provider")}
-                  <input
-                    id="sso-provider"
-                    dir="auto"
-                    value={form.ssoProviderName}
-                    maxLength={100}
-                    readOnly={!editable}
-                    placeholder={t(
-                      "tenant.settings.identity.providerPlaceholder",
-                    )}
-                    onChange={(event) =>
-                      update("ssoProviderName", event.target.value)
-                    }
-                  />
-                </label>
-                <label htmlFor="sso-issuer">
-                  {t("tenant.settings.identity.issuer")}
-                  <input
-                    id="sso-issuer"
-                    dir="ltr"
-                    value={form.ssoIssuer}
-                    maxLength={500}
-                    readOnly={!editable}
-                    inputMode="url"
-                    placeholder={t(
-                      "tenant.settings.identity.issuerPlaceholder",
-                    )}
-                    onChange={(event) =>
-                      update("ssoIssuer", event.target.value)
-                    }
-                  />
-                </label>
-                <label htmlFor="sso-domains" className="settings-wide">
-                  {t("tenant.settings.identity.domains")}
-                  <input
-                    id="sso-domains"
-                    dir="ltr"
-                    value={form.ssoEmailDomains}
-                    readOnly={!editable}
-                    placeholder={t(
-                      "tenant.settings.identity.domainsPlaceholder",
-                    )}
-                    onChange={(event) =>
-                      update("ssoEmailDomains", event.target.value)
-                    }
-                  />
-                  <small>{t("tenant.settings.identity.domainsHelp")}</small>
-                </label>
-              </div>
-              <SwitchRow
-                label={t("tenant.settings.identity.enforceTitle")}
-                hint={
-                  form.ssoEnforcementRequested
-                    ? t(
-                        settings.sso_enforcement_state === "ACTIVE"
-                          ? "tenant.settings.identity.enforceActive"
-                          : "tenant.settings.identity.enforcePending",
-                      )
-                    : undefined
-                }
-                on={form.ssoEnforcementRequested}
-                disabled={!editable}
-                toggle={() =>
-                  update(
-                    "ssoEnforcementRequested",
-                    !form.ssoEnforcementRequested,
-                  )
-                }
-              />
-            </Card>
             <Card className={styles.card} aria-labelledby="sign-in-rules-title">
               <SectionHead
                 id="sign-in-rules-title"
                 title={t("security.signIn.title")}
-                action={
-                  settings.security_policy_state === "ACTIVE" ? (
-                    <Tag filled hue="teal" icon="check">
-                      {t("tenant.settings.security.activeTitle")}
-                    </Tag>
-                  ) : (
-                    <Tag filled hue="amber" icon="clock">
-                      {t("tenant.settings.security.pendingTitle")}
-                    </Tag>
-                  )
-                }
               />
-              {settings.security_policy_state === "ACTIVE" ? null : (
-                <p className={styles.note}>
-                  {t("tenant.settings.security.pendingBody")}
-                </p>
-              )}
               <div className={fields}>
                 <label htmlFor="two-step">
                   {t("security.signIn.twoStep")}
@@ -826,7 +706,7 @@ export function Settings({
                     onChange={(event) => {
                       const all = event.target.value === "ALL";
                       setChooseRoles(!all);
-                      if (all) update("mfaRequiredRoles", [...ROLES]);
+                      if (all) update("mfaRequiredRoles", [...tenantRoles]);
                     }}
                   >
                     <option value="ALL">{t("security.signIn.everyone")}</option>
@@ -858,7 +738,7 @@ export function Settings({
                 {showRoles ? (
                   <fieldset className="settings-role-grid settings-wide">
                     <legend>{t("tenant.settings.security.mfaRoles")}</legend>
-                    {ROLES.map((item) => (
+                    {tenantRoles.map((item) => (
                       <label key={item}>
                         <input
                           type="checkbox"
@@ -916,14 +796,6 @@ export function Settings({
                 >
                   {t("security.signIn.always")}
                 </Fact>
-                {settings.security_policy_state === "ACTIVE" ? (
-                  <Fact label={t("tenant.settings.security.verified")}>
-                    <RelativeTime
-                      value={settings.policy_verified_at}
-                      pastOnly
-                    />
-                  </Fact>
-                ) : null}
               </dl>
             </Card>
           </>

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 const SAVE = `SELECT * FROM app.save_tenant_workspace(
-  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)`;
+  $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`;
 
 // Existing isolated PostgreSQL gate owns the connection; leave no fixture changes.
 export async function verifyWorkspaceProfile(
@@ -40,10 +40,6 @@ export async function verifyWorkspaceProfile(
         next.default_theme,
         next.group_disclosure_enabled,
         next.group_disclosure_message,
-        next.sso_enforcement_state !== "DISABLED",
-        next.sso_provider_name,
-        next.sso_issuer,
-        next.sso_email_domains,
         next.mfa_required_roles,
         next.session_timeout_minutes,
         next.privileged_reauth_minutes,

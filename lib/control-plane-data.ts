@@ -1,15 +1,19 @@
+import type { AuditFilter, AuditPerson } from "./audit-filter.ts";
 import { WORKSPACE_INLINE_MEDIA_TYPES } from "../packages/core/src/media";
 import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from "../packages/core/src/group-invite";
 import { scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
+import type { AlertPreference, StoredAlertPage } from "./notifications.ts";
 import { listPagePath, type ListQuery } from "./list-page.ts";
 import {metaTariffQueryString,type MetaTariffQuery,type MetaTariffPage,type MetaPolicySelection} from '../packages/core/src/meta-billing-policy-contract';
 import { cookies } from "next/headers";
 import type { NativeRoutingSyncCommand, NativeRoutingSyncStatus } from "../packages/core/src/native-routing-contract";
 export async function getNativeRoutingSync(){return call<NativeRoutingSyncStatus>(await currentPortalSession(),"/v1/zammad/routing-sync");}
 export async function requestNativeRoutingSync(command:NativeRoutingSyncCommand,key:string){return call<NativeRoutingSyncStatus>(await currentPortalSession(),"/v1/zammad/routing-sync",{method:"POST",headers:{"idempotency-key":key},body:JSON.stringify(command)});}
+import { companySignInRequest, type CompanySignInChange, type CompanySignInSettings } from "./company-sign-in.ts";
 import { traceCarrierHeaders, withSpan } from "@wasalx/observability";
 import { readBoundedBody, readBoundedJson } from "./bounded-json.ts";
+import type { BillingAccount, BillingInvoice, BillingInvoicePage, BillingOverview } from "../packages/core/src/billing.ts";
 import { decodeCsv } from "./csv.ts";
 import {
   BOT_CONVERSATION_PAGE_SIZE,
@@ -331,13 +335,17 @@ function friendlyTicketNumber(value: unknown) {
   return `#${number}`;
 }
 
-export async function getAuditEvents(cursor?: { createdAt: string; id: string }, routine: "include" | "exclude" = "exclude", targetId?: string) {
-  const query = new URLSearchParams({ routine });
+export async function getAuditEvents(cursor?: { createdAt: string; id: string }, routine: "include" | "exclude" = "exclude", targetId?: string, filter: AuditFilter = {}) {
+  const query = new URLSearchParams({ routine, ...filter });
   if(cursor){query.set("cursor",cursor.createdAt);query.set("cursorId",cursor.id)}
   if (targetId !== undefined) query.set("targetId", targetId);
   return normalizeAuditRows(
     await call<Row[]>(await currentPortalSession(), `/v1/audit-events?${query}`),
   );
+}
+
+export async function getAuditPeople() {
+  return call<AuditPerson[]>(await currentPortalSession(), "/v1/audit-events/people");
 }
 
 function normalizeAuditRows(rows: Row[]) {
@@ -624,6 +632,9 @@ export async function commandBotConversation(id:string,input:Record<string,unkno
 export async function getClientRouting(){return callList<Row>(await currentPortalSession(),"/v1/bot-flows/routing")}
 export async function getClientRoutingCatalog(query=""){return call<{items:Row[];next_cursor:string|null}>(await currentPortalSession(),`/v1/bot-flows/routing/catalog${query}`)}
 export async function getClientRoutingVersion(id:string){return call<Row>(await currentPortalSession(),`/v1/bot-flows/routing/${encodeURIComponent(id)}`)}
+export async function getWorkspaceFeatures() {
+  return call<{ features: Record<string, boolean> }>(await currentPortalSession(), "/v1/features");
+}
 export async function getClientRoutingCapabilities(){return call<{externalConnectorsEnabled:boolean;notionOAuthEnabled:boolean}>(await currentPortalSession(),"/v1/bot-flows/routing/capabilities")}
 export async function getClientRoutingSources(){return call<Row[]>(await currentPortalSession(),"/v1/bot-flows/routing/sources")}
 export async function getClientRoutingIntegrations(){return callList<Row>(await currentPortalSession(),"/v1/bot-flows/routing/integrations")}
@@ -863,6 +874,46 @@ export async function removeWorkspaceLogo() {
   return call<{ logo_sha256: string | null }>(await currentPortalSession(), "/v1/settings/workspace/logo", { method: "DELETE" });
 }
 
+export async function companySignIn(change: CompanySignInChange) {
+  const { path, method, body } = companySignInRequest(change);
+  return call<CompanySignInSettings>(await currentPortalSession(), path, {
+    method,
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+export async function getNotifications(cursor: string | null) {
+  return storedAlerts<StoredAlertPage>(`/v1/notifications${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`);
+}
+
+export async function markNotificationsRead(input: Record<string, unknown>) {
+  return call<{ updated: number }>(await currentPortalSession(), "/v1/notifications/read", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function getNotificationPreferences() {
+  return storedAlerts<AlertPreference[]>("/v1/notifications/preferences");
+}
+
+export async function updateNotificationPreference(input: Record<string, unknown>) {
+  return call<Pick<AlertPreference, "kind" | "inApp" | "email">>(await currentPortalSession(), "/v1/notifications/preferences", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+/** During an upgrade the portal can run beside an API that does not store alerts yet. */
+async function storedAlerts<T>(path: string): Promise<T | null> {
+  try {
+    return await call<T>(await currentPortalSession(), path);
+  } catch (error) {
+    if (error instanceof ControlPlaneError && error.status === 404) return null;
+    throw error;
+  }
+}
+
 export async function getTeamAccess(): Promise<TeamAccessData> {
   type TeamPage = TeamAccessData & { members_next_cursor?: string | null; invitations_next_cursor?: string | null };
   const session = await currentPortalSession();
@@ -919,6 +970,7 @@ export async function exportAuditCsv(input: {
   to: string;
   limit: number;
   targetId?: string;
+  filter?: Pick<AuditFilter, "area" | "actor">;
 }) {
   const session = await currentPortalSession();
   const base = process.env.CONTROL_API_URL?.replace(/\/$/u, "");
@@ -927,6 +979,7 @@ export async function exportAuditCsv(input: {
     from: input.from,
     to: input.to,
     limit: String(input.limit),
+    ...input.filter,
   });
   if (input.targetId !== undefined) query.set("targetId", input.targetId);
   const response = await fetch(`${base}/v1/audit-events/export?${query}`, {
@@ -964,17 +1017,47 @@ export async function getMetaCostUsage(query: string) {
   return call<import("../packages/core/src/meta-cost").MetaCostUsageSnapshot>(await currentPortalSession(), `/v1/meta/costs/usage?${query}`);
 }
 
-export async function exportMetaCostCsv(query: string, statements=false) {
+async function exportCsv(path: string, failure: string) {
   const session=await currentPortalSession(),base=process.env.CONTROL_API_URL?.replace(/\/$/u, "");
   if(!base)throw new Error("CONTROL_API_URL is required");
-  const response=await fetch(`${base}/v1/meta/costs/${statements?"statements/":""}export?${query}`,{
+  const response=await fetch(`${base}${path}`,{
     headers:{authorization:`Bearer ${session.accessToken}`,"x-wasalx-tenant-id":session.tenantId,accept:"text/csv",...traceCarrierHeaders()},
     cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15_000),
   });
-  if(!response.ok)throw new ControlPlaneError("Cost export could not be completed; try a shorter period",response.status);
-  if(!(response.headers.get("content-type")??"").startsWith("text/csv"))throw new Error("Cost export is unavailable");
+  if(!response.ok)throw new ControlPlaneError(failure,response.status);
+  if(!(response.headers.get("content-type")??"").startsWith("text/csv"))throw new Error("The export is unavailable");
   // The API rejects incomplete or over-10 MiB exports before returning bytes.
   return decodeCsv(await readBoundedBody(response,10*1024*1024,15_000), true);
+}
+export function exportMetaCostCsv(query: string, statements=false) {
+  return exportCsv(`/v1/meta/costs/${statements?"statements/":""}export?${query}`, "Cost export could not be completed; try a shorter period");
+}
+
+export async function getBillingOverview() {
+  return call<BillingOverview>(await currentPortalSession(), "/v1/billing");
+}
+export async function getBillingInvoices(query: ListQuery): Promise<ListPage<BillingInvoice>> {
+  const page = await call<BillingInvoicePage>(await currentPortalSession(), listPagePath("/v1/billing/invoices", query));
+  return { items: page.invoices, next_cursor: page.nextCursor };
+}
+export function exportBillingInvoices() {
+  return exportCsv("/v1/billing/invoices/export", "The invoices could not be exported");
+}
+export async function getBillingInvoicePdf(id: string, document: string) {
+  const session=await currentPortalSession(),base=process.env.CONTROL_API_URL?.replace(/\/$/u, "");
+  if(!base)throw new Error("CONTROL_API_URL is required");
+  const response=await fetch(`${base}/v1/billing/invoices/${encodeURIComponent(id)}/pdf?${new URLSearchParams({document})}`,{
+    headers:{authorization:`Bearer ${session.accessToken}`,"x-wasalx-tenant-id":session.tenantId,accept:"application/pdf",...traceCarrierHeaders()},
+    cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15_000),
+  });
+  if(!response.ok)throw new ControlPlaneError("The invoice could not be downloaded",response.status);
+  return Uint8Array.from(await readBoundedBody(response,5*1024*1024,15_000));
+}
+export async function changeBilling(action: "plan" | "cancellation" | "profile", input: unknown) {
+  return call<BillingAccount>(await currentPortalSession(), `/v1/billing/${action}`, {
+    method: action === "profile" ? "PUT" : "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 export async function inviteTeamMember(input: Record<string, unknown>, idempotencyKey: string) {

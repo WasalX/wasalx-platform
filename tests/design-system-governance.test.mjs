@@ -285,7 +285,7 @@ test("every sidebar navigation item has its own shared line icon, never a text g
   assert.match(navigation, /<MarketingIcon\s+name=\{place\.icon\}\s*\/>/u, "places render the shared aria-hidden icon");
   assert.match(navigation, /<MarketingIcon\s+name=\{section\.icon\}\s*\/>/u, "settings sections render the shared aria-hidden icon");
   const places = [...(await read("app/places.ts")).matchAll(/\bicon:\s*"([^"]+)"/gu)].map(([, name]) => name);
-  assert.equal(places.length, 19);
+  assert.equal(places.length, 20);
   for (const name of places) assert.ok(lineIcons.has(name), `places.ts uses a MarketingIcon line icon, not "${name}"`);
   assert.match(globals, /\[dir="rtl"\]\s+\.marketing-icon-send\s*\{\s*transform:\s*scaleX\(-1\)\s*;?\s*\}/u, "the direction-bearing send icon mirrors in Arabic");
 });

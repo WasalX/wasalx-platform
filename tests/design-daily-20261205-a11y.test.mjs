@@ -194,6 +194,10 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
     transitionOperator,
     platformLoading,
     platformError,
+    platformDialog,
+    workspaceClosing,
+    sendingStop,
+    operatorRoles,
   ] = await Promise.all([
     read("app/platform/PlatformConsole.tsx"),
     read("app/platform/MetaDeletionReview.tsx"),
@@ -202,6 +206,10 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
     read("app/platform/MetaTransitionOperator.tsx"),
     read("app/platform/PlatformLoading.tsx"),
     read("app/platform/error.tsx"),
+    read("app/platform/PlatformDialog.tsx"),
+    read("app/platform/WorkspaceClosing.tsx"),
+    read("app/platform/SendingStop.tsx"),
+    read("app/platform/OperatorRoles.tsx"),
   ]);
 
   // WCAG 4.1.3: no live-region ancestor in interactive Platform Console surfaces sets aria-busy.
@@ -211,6 +219,10 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
     ["MetaCostManagement.tsx", costManagement],
     ["MetaCostStatementManagement.tsx", costStatements],
     ["MetaTransitionOperator.tsx", transitionOperator],
+    ["PlatformDialog.tsx", platformDialog],
+    ["WorkspaceClosing.tsx", workspaceClosing],
+    ["SendingStop.tsx", sendingStop],
+    ["OperatorRoles.tsx", operatorRoles],
   ]) {
     assert.doesNotMatch(source, /\baria-busy\b/u, `${name} must not set aria-busy on live regions or their ancestors`);
   }
@@ -248,7 +260,7 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
   assert.match(platformConsole, /<span className=\{styles\.avatar\} aria-hidden="true">/u);
   assert.match(platformConsole, /<li key=\{step\} data-progress=\{progress\}><i aria-hidden="true" \/>/u);
   assert.match(platformConsole, /<span aria-hidden="true"><i style=\{\{ inlineSize: `\$\{workerUtilization \* 100\}%` \}\} \/><\/span>/u);
-  assert.equal(platformConsole.match(/<span aria-hidden="true">×<\/span>/gu)?.length, 3);
+  assert.equal(`${platformConsole}${platformDialog}`.match(/<span aria-hidden="true">×<\/span>/gu)?.length, 3);
   assert.match(platformConsole, /<div className=\{styles\.consentNote\}><span aria-hidden="true">✓<\/span>/u);
   assert.match(platformConsole, /<div className=\{styles\.warningBox\}><span aria-hidden="true">!<\/span>/u);
   assert.equal(
@@ -285,6 +297,10 @@ test("Platform Console keeps live regions free of aria-busy, omits tenant slugs,
     ["MetaCostManagement.tsx", costManagement],
     ["MetaCostStatementManagement.tsx", costStatements],
     ["MetaTransitionOperator.tsx", transitionOperator],
+    ["PlatformDialog.tsx", platformDialog],
+    ["WorkspaceClosing.tsx", workspaceClosing],
+    ["SendingStop.tsx", sendingStop],
+    ["OperatorRoles.tsx", operatorRoles],
     ["PlatformLoading.tsx", platformLoading],
     ["error.tsx", platformError],
   ]) {

@@ -6,12 +6,14 @@
 
 .form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
   gap: var(--wx-space-4);
 }
 
 .card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
   align-content: start;
   gap: var(--wx-space-3);
@@ -190,6 +192,9 @@
   justify-content: flex-end;
   gap: var(--wx-space-2);
 }
+.end > input {
+  padding-inline: var(--wx-space-2);
+}
 
 .save {
   display: flex;
@@ -200,6 +205,7 @@
 
 .editGroup {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--wx-space-3);
   border-block-start: 1px solid var(--border);
   padding-block-start: var(--wx-space-3);
@@ -248,6 +254,7 @@
 
 .list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;

@@ -15,6 +15,8 @@
     ]
   },
   "include": [
+    "src/notifications.ts",
+    "src/billing.ts",
     "src/list-page.ts",
     "src/business-hours.ts",
     "src/display-time-zone.ts",
@@ -43,6 +45,8 @@
     "src/group-invite.ts",
     "src/redis-security.ts",
     "src/secret-reference.ts",
+    "src/audit-areas.ts",
+    "src/platform-permissions.ts",
     "src/tenant-permissions.ts",
     "src/ticket-event-runtime.ts",
     "src/outbound-text.ts",
@@ -66,7 +70,11 @@
     "src/operator-field-rules.ts",
     "src/workspace-logo.ts",
     "src/workspace-profile.ts",
-    "src/feature-flags.ts"
+    "src/public-address.ts",
+    "src/company-sign-in.ts",
+    "src/feature-flags.ts",
+    "src/workspace-sizes.ts",
+    "src/product-features.ts"
   ],
   "exclude": [
     "node_modules",

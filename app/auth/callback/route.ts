@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { authorizationUrl, completeOidcLogin, createOidcTransaction, OidcLoginError, PortalMfaRequiredError, validOidcTransaction, type OidcLoginFailureReason, type OidcTransaction } from "../../../lib/oidc";
+import { authorizationUrl, completeOidcLogin, createOidcTransaction, OidcLoginError, PortalCompanySignInRequiredError, PortalMfaRequiredError, validOidcTransaction, type OidcLoginFailureReason, type OidcTransaction } from "../../../lib/oidc";
 import { OIDC_TRANSACTION_MAX_AGE_SECONDS, validOidcState } from "../../../lib/oidc-transaction-cookies";
 import { cookieSecure, finalizePortalLoginSession, parseCookies, PortalSessionError, portalPublicOrigin, sealPortalValue, sessionCookieName, transactionCookieName, unsealPortalValue } from "../../../lib/portal-session";
 import { getWorkspacePresentation } from "../../../lib/control-plane-data";
@@ -34,8 +34,8 @@ export async function GET(request:Request){
     response.headers.set("cache-control","no-store");
     return response;
   }catch(error){
-    if(error instanceof PortalMfaRequiredError){
-      const next=await createOidcTransaction({returnTo:transaction.returnTo,tenantId:error.tenantId,stepUp:"required_mfa"});
+    if(error instanceof PortalMfaRequiredError||error instanceof PortalCompanySignInRequiredError){
+      const next=await createOidcTransaction({returnTo:transaction.returnTo,tenantId:error.tenantId,stepUp:error instanceof PortalMfaRequiredError?"required_mfa":transaction.stepUp,provider:error.provider});
       const response=NextResponse.redirect(authorizationUrl(next.transaction,next.challenge,await getRequestLocale()));
       response.cookies.set(transactionCookieName(state),"",{httpOnly:true,secure:cookieSecure(),sameSite:"lax",path:"/",maxAge:0});
       response.cookies.set(transactionCookieName(next.transaction.state),await sealPortalValue(next.transaction),{httpOnly:true,secure:cookieSecure(),sameSite:"lax",path:"/",maxAge:OIDC_TRANSACTION_MAX_AGE_SECONDS});

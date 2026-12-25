@@ -131,6 +131,68 @@
   color: var(--wx-color-text-muted);
 }
 
+.form,
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.form {
+  gap: var(--wx-space-4);
+}
+
+.field {
+  gap: var(--wx-space-2);
+  font-size: var(--wx-font-size-2);
+}
+
+.form small {
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
+  line-height: var(--wx-line-height-relaxed);
+}
+
+.form :global(.field-error),
+.form .alert {
+  color: var(--wx-color-danger);
+}
+
+.form .alert {
+  margin: 0;
+  font-size: var(--wx-font-size-3);
+}
+
+.field > input {
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 2.75rem;
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+  padding-inline: var(--wx-space-3);
+  font: inherit;
+  /* Below 1rem, iOS zooms the page when a field takes focus. */
+  font-size: var(--wx-font-size-4);
+}
+
+/* An address or password keeps its own direction but lines up with the page. */
+[dir="rtl"] .field > input[dir="ltr"] {
+  text-align: end;
+}
+
+.field > input:read-only {
+  background: var(--wx-color-page);
+  color: var(--wx-color-text-muted);
+}
+
+.check {
+  display: flex;
+  min-block-size: 2.75rem;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
 /* The switcher offers the other language only; the current one stays for assistive state. */
 .language fieldset {
   min-inline-size: 0;

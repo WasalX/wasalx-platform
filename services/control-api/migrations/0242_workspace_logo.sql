@@ -15,4 +15,19 @@ CREATE POLICY tenant_isolation ON workspace_logos
 REVOKE ALL ON workspace_logos FROM PUBLIC;
 GRANT SELECT,INSERT,UPDATE,DELETE ON workspace_logos TO wasalx_app;
 
+-- Closing a workspace keeps its row, so what names or pictures it for members goes when the closing ends.
+CREATE FUNCTION app.remove_closed_workspace_presentation() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog,public AS $$
+BEGIN
+  DELETE FROM public.workspace_logos WHERE tenant_id=NEW.tenant_id;
+  UPDATE public.tenant_settings SET contact_email=NULL WHERE tenant_id=NEW.tenant_id AND contact_email IS NOT NULL;
+  RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION app.remove_closed_workspace_presentation() FROM PUBLIC;
+CREATE TRIGGER workspace_closures_remove_presentation
+AFTER UPDATE OF state ON workspace_closures
+FOR EACH ROW WHEN (NEW.state='CLOSED' AND OLD.state<>'CLOSED')
+EXECUTE FUNCTION app.remove_closed_workspace_presentation();
+
 COMMIT;
