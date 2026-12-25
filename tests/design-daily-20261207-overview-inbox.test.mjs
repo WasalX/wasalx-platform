@@ -678,11 +678,11 @@ test("People, Teams and Email each show one primary action beside the page title
   );
   assert.match(
     supportTeams,
-    /<button type="button" className="wx-button wx-button-primary" disabled=\{blocked\} onClick=\{\(\) => void open\("new"\)\}><MarketingIcon name="plus" \/><span>\{t\("teamsAdmin\.createTeam"\)\}<\/span><\/button>/u,
+    /<button type="button" className=\{`wx-button wx-button-primary \$\{styles\.create\}`\} disabled=\{blocked\} onClick=\{\(\) => void open\("new"\)\}><MarketingIcon name="plus" \/><span>\{t\("teamsAdmin\.createTeam"\)\}<\/span><\/button>/u,
   );
   assert.match(
     mailbox,
-    /<button type="button" className="wx-button wx-button-primary" disabled=\{disabled \|\| !canCreate\} onClick=\{\(\) => void open\(null\)\}><MarketingIcon name="plus" \/><span>\{t\("mailboxes\.create"\)\}<\/span><\/button>/u,
+    /<button type="button" className=\{`wx-button wx-button-primary \$\{styles\.create\}`\} disabled=\{disabled \|\| !canCreate\} onClick=\{\(\) => void open\(null\)\}><MarketingIcon name="plus" \/><span>\{t\("mailboxes\.create"\)\}<\/span><\/button>/u,
   );
   // Teams replaces People, and the open record's Save replaces Create, so two primary actions never meet.
   assert.match(

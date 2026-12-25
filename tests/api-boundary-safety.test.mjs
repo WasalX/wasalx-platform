@@ -130,14 +130,19 @@ test("operator-visible API errors never name the control plane (#339)", async ()
 test("a view given an unmapped API error shows the translated fallback, never the API text (#358)", async () => {
   const source = await read("app/platform/PlatformConsole.tsx");
   const parsed = ts.createSourceFile("PlatformConsole.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const component = parsed.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "Progress");
+  const component = parsed.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "WorkspaceView");
   assert.ok(component);
   const compiled = ts.transpileModule(component.getText(parsed), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
   const apiText = "Provisioning step failed after the upstream returned 502";
   for (const [locale, dictionary] of [["en", englishPlatformMessages], ["ar", arabicPlatformMessages]]) {
-    const t = createTranslator(dictionary);
-    const Progress = new Function("React", "useI18n", "formatNumber", "stateLabel", "styles", `${compiled};return Progress;`)(React, () => ({ locale, t }), formatNumber, (value) => value, {});
-    const html = renderToStaticMarkup(React.createElement(Progress, { tenant: { progress_percent: 40, error_code: "UNMAPPED_PROVISIONING_FAILURE", safe_error: apiText } }));
+    const translate = createTranslator(dictionary);
+    const t = (key, values) => key in dictionary ? translate(key, values) : key;
+    const scope = {
+      React, formatNumber, useI18n: () => ({ locale, t }), useRelativeClock: () => 0, stateLabel: (value) => value,
+      formatDateTime: () => "", formatRelativeTime: () => "", styles: {}, SETUP_STEPS: [], MarketingIcon: () => null, WorkspaceStatus: () => null,
+    };
+    const WorkspaceView = new Function(...Object.keys(scope), `${compiled};return WorkspaceView;`)(...Object.values(scope));
+    const html = renderToStaticMarkup(React.createElement(WorkspaceView, { tenant: { tenant_id: "t", tenant_state: "PROVISIONING", progress_percent: 40, error_code: "UNMAPPED_PROVISIONING_FAILURE", safe_error: apiText } }));
     assert.ok(dictionary["platform.tenants.operationFailed"], `${locale} catalogue has the fallback`);
     assert.ok(html.includes(dictionary["platform.tenants.operationFailed"]), `${locale} shows the fallback`);
     assert.ok(!html.includes(apiText), `${locale} hides the API text`);

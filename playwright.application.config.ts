@@ -65,8 +65,9 @@ const arabicApplicationSpecs = [
 const tenantSpecs = [
   ...(language === "ar" ? arabicApplicationSpecs : englishApplicationSpecs),
   ...(role === "tenant_owner" ? ["public-site.spec.ts", "public-site-surfaces.spec.ts"] : []),
-  "workspace-setup.spec.ts",
-  ...(["tenant_owner", "agent"].includes(role) ? ["accessibility.spec.ts"] : []),
+  // An admin has every settings right these specs need; the owner jobs already carry the longest list.
+  ...(role === "tenant_owner" ? [] : ["workspace-setup.spec.ts"]),
+  ...(["tenant_admin", "agent"].includes(role) ? ["accessibility.spec.ts"] : []),
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",
   "meta-account-transition.spec.ts",

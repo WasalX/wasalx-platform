@@ -11,13 +11,13 @@ import { waitForTenantView } from "./tenant-view-ready";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
-const role = process.env.WASALX_E2E_ROLE ?? "tenant_owner";
+const role = process.env.WASALX_E2E_ROLE ?? "tenant_admin";
 const messages: Record<string, string> = getMessages(locale);
 const t = (key: string, values?: Record<string, string>) => {
   if (!messages[key]) throw new Error(`Missing message ${key}`);
   return interpolateMessage(messages[key], values);
 };
-const ownerTest = role === "tenant_owner" ? test : test.skip;
+const adminTest = role === "tenant_admin" ? test : test.skip;
 // Agents have no settings:read, so these screens do not open for them.
 const readerTest = role === "agent" ? test.skip : test;
 const agentTest = role === "agent" ? test : test.skip;
@@ -133,7 +133,7 @@ const shown = (page: Page, screen: Screen, value: string) =>
       ).toBeVisible();
 
 for (const screen of screens) {
-  ownerTest(
+  adminTest(
     `setup ${screen.tab} is accessible and stays inside the page`,
     { tag: "@tablet" },
     async ({ page }) => {
@@ -176,7 +176,7 @@ for (const screen of screens) {
     },
   );
 
-  ownerTest(
+  adminTest(
     `setup ${screen.tab} keeps the draft when someone else saved first`,
     async ({ page }) => {
       const server = setupWorkspace({ locale });
@@ -218,7 +218,7 @@ for (const screen of screens) {
     },
   );
 
-  ownerTest(
+  adminTest(
     `setup ${screen.tab} checks an unknown outcome and never sends it twice`,
     async ({ page }) => {
       const server = setupWorkspace({ locale });
@@ -264,7 +264,7 @@ for (const screen of screens) {
     },
   );
 
-  ownerTest(
+  adminTest(
     `setup ${screen.tab} says why a save was refused and asks for a new sign-in`,
     async ({ page }) => {
       const server = setupWorkspace({ locale });
@@ -391,7 +391,7 @@ agentTest(
   },
 );
 
-ownerTest("working hours are added, changed and deleted", async ({ page }) => {
+adminTest("working hours are added, changed and deleted", async ({ page }) => {
   const server = setupWorkspace({ locale });
   const main = await open(page, "hours", server);
   const dialog = dialogOf(page);
@@ -495,7 +495,7 @@ ownerTest("working hours are added, changed and deleted", async ({ page }) => {
   await expect(button(dialog, "workspaceSetup.hours.delete")).toHaveCount(0);
 });
 
-ownerTest("reply targets are added and deleted", async ({ page }) => {
+adminTest("reply targets are added and deleted", async ({ page }) => {
   const server = setupWorkspace({ locale });
   const main = await open(page, "targets", server);
   const dialog = dialogOf(page);
@@ -555,7 +555,7 @@ ownerTest("reply targets are added and deleted", async ({ page }) => {
   ]);
 });
 
-ownerTest("saved replies are added, found and deleted", async ({ page }) => {
+adminTest("saved replies are added, found and deleted", async ({ page }) => {
   const server = setupWorkspace({ locale });
   const main = await open(page, "replies", server);
   const dialog = dialogOf(page);
@@ -599,7 +599,7 @@ ownerTest("saved replies are added, found and deleted", async ({ page }) => {
   ]);
 });
 
-ownerTest(
+adminTest(
   "tags and fields are added, changed and deleted",
   async ({ page }) => {
     const server = setupWorkspace({ locale });
@@ -667,7 +667,7 @@ ownerTest(
   },
 );
 
-ownerTest(
+adminTest(
   "the customer rating question, wait and teams are saved",
   async ({ page }) => {
     const server = setupWorkspace({ locale });

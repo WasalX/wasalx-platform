@@ -16,6 +16,7 @@ export const englishOperatorToolsMessages = {
   "operatorTools.actionFor": "{action}: {name}",
   "operatorTools.deletion.request": "Request {code}",
   "operatorTools.deletion.received": "Received {date}",
+  "operatorTools.deletion.reviewFor": "Review: {name}",
   "operatorTools.deletion.find": "Find by confirmation code",
   "operatorTools.deletion.fileRequired": "Choose an evidence file.",
   "operatorTools.deletion.state.SCOPE_REVIEW_REQUIRED": "To review",

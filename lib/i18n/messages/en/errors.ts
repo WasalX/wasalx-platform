@@ -4,7 +4,7 @@ import type { MessageDictionary } from "../../translate.ts";
 export const englishErrorMessages = {
   "common.errors.generic": "Something went wrong. Try again.",
   "common.errors.unauthenticated": "Sign in to continue.",
-  "common.errors.reauthenticationRequired": "Reauthenticate to continue.",
+  "common.errors.reauthenticationRequired": "Sign in again to continue.",
   "common.errors.forbidden":
     "You do not have permission to perform this action.",
   "common.errors.notFound": "The requested item could not be found.",

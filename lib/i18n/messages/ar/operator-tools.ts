@@ -16,6 +16,7 @@ export const arabicOperatorToolsMessages = {
   "operatorTools.actionFor": "{action}: {name}",
   "operatorTools.deletion.request": "الطلب {code}",
   "operatorTools.deletion.received": "استُلم في {date}",
+  "operatorTools.deletion.reviewFor": "مراجعة: {name}",
   "operatorTools.deletion.find": "البحث برمز التأكيد",
   "operatorTools.deletion.fileRequired": "اختر ملف أدلة.",
   "operatorTools.deletion.state.SCOPE_REVIEW_REQUIRED": "بانتظار المراجعة",

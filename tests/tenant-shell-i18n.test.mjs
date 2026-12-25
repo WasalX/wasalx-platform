@@ -153,7 +153,6 @@ test("tenant catalogs retain exact bilingual parity and meaningful Arabic shell 
     Object.keys(arabicTenantMessages).sort(),
     Object.keys(englishTenantMessages).sort(),
   );
-  const en = createTranslator(englishTenantMessages);
   const ar = createTranslator(arabicTenantMessages);
   assert.equal(englishShellMessages["shell.view.connections"], "Numbers");
   assert.equal(arabicShellMessages["shell.view.connections"], "الأرقام");

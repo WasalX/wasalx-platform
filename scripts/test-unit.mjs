@@ -248,6 +248,7 @@ export const unitFiles = [
   "tests/admin-workspace-state.test.mjs",
   "tests/admin-bridge-fixture.test.mjs",
   "tests/workspace-binary.test.mjs",
+  "tests/workspace-messages.test.mjs",
   "tests/tenant-service-privacy-admission.test.mjs",
   "tests/routing-sync.test.ts",
   "tests/direct-message-adapter.test.mjs",

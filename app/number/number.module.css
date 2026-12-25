@@ -74,10 +74,10 @@ div.quiet { display: flex; align-items: center; justify-content: space-between; 
 .changes bdi { color: var(--muted); }
 .changes ol { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
 .changes li { position: relative; min-block-size: 2.75rem; padding-inline-start: var(--wx-space-6); }
-.changes li::before { position: absolute; inset-inline-start: 0; inset-block-start: calc(50% - .3125rem); z-index: 1; inline-size: .625rem; block-size: .625rem; border-radius: 50%; background: var(--wx-color-border-field); content: ""; }
+.changes li::before { position: absolute; inset-inline-start: 0; inset-block-start: calc(50% - var(--wx-space-1) - 1px); z-index: 1; inline-size: .625rem; block-size: .625rem; border-radius: 50%; background: var(--wx-color-border-field); content: ""; }
 .changes li[data-tone="good"]::before { background: var(--wx-hue-teal-text); }
 .changes li[data-tone="bad"]::before { background: var(--wx-hue-amber-text); }
-.changes li + li::after { position: absolute; inset-inline-start: calc(.3125rem - .5px); inset-block: -50% 50%; inline-size: 1px; background: var(--border-strong); content: ""; }
+.changes li + li::after { position: absolute; inset-inline-start: var(--wx-space-1); inset-block: -50% 50%; inline-size: 1px; background: var(--border-strong); content: ""; }
 
 .buttons.buttons { flex-direction: column; margin: 0; padding: 0; }
 .actions :global(.button) { inline-size: 100%; min-block-size: var(--wx-control-height-touch); justify-content: center; font-size: var(--wx-font-size-3); }

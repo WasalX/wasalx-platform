@@ -1,6 +1,9 @@
 import { setTheme } from "./shell";
 import { openNumberSection } from "../helpers/number-sections";
-import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
+import {
+  pressWhenReady,
+  readyBoundingBox,
+} from "../helpers/browser-readiness.mjs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format";
 import { languageTag } from "../../lib/i18n/locales";
@@ -688,11 +691,13 @@ export function registerConnectionListJourneys(
     });
     await expect(tab("overview")).toHaveAttribute("aria-selected", "true");
     await expect(used).toBeVisible();
-    await tab("overview").focus();
-    await page.keyboard.press(locale === "ar" ? "ArrowLeft" : "ArrowRight");
+    await pressWhenReady(
+      tab("overview"),
+      locale === "ar" ? "ArrowLeft" : "ArrowRight",
+    );
     await expect(tab("templates")).toBeFocused();
     await expect(used).toBeHidden();
-    await page.keyboard.press("End");
+    await pressWhenReady(tab("templates"), "End", { alreadyFocused: true });
     await expect(tab("account")).toBeFocused();
     await expect(
       dialog.locator('[data-number-section="access"] > summary'),
@@ -712,26 +717,19 @@ export function registerConnectionListJourneys(
     await expect(search).toHaveCount(0);
   });
 
-  for (const [label, query, expected] of [
-    ["number", "12025550101", returns],
-    ["kind", official, operations],
-  ] as const) {
-    test(`Channels search by ${label} shows the matching number`, async ({
-      page,
-    }) => {
-      const { rows, search } = await openList(page, undefined, 4);
-      await expect(rows).toHaveCount(6);
-      await search.fill(query);
-      await expect(rows).toHaveCount(1);
-      await expect(rows.getByText(expected, { exact: true })).toBeVisible();
-    });
-  }
-
-  test("Channels search with no match says nothing was found", async ({
+  test("Channels search finds a number by its digits or its kind, and says when nothing matches", async ({
     page,
   }) => {
     const { rows, search, noMatch } = await openList(page, undefined, 4);
     await expect(rows).toHaveCount(6);
+    for (const [query, expected] of [
+      ["12025550101", returns],
+      [official, operations],
+    ] as const) {
+      await search.fill(query);
+      await expect(rows).toHaveCount(1);
+      await expect(rows.getByText(expected, { exact: true })).toBeVisible();
+    }
     await search.fill("000000");
     await expect(rows).toHaveCount(0);
     await expect(noMatch).toBeVisible();

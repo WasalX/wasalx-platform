@@ -12,7 +12,11 @@ import type {
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
-import { readStableLayout } from "../helpers/browser-readiness.mjs";
+import {
+  pressWhenReady,
+  readStableLayout,
+  readyBoundingBox,
+} from "../helpers/browser-readiness.mjs";
 import { conversationPage, emptyConversationExtras } from "./conversation-page";
 import { gotoWithClientChunksHeld } from "./tenant-view-ready";
 
@@ -260,7 +264,10 @@ async function installInbox(
           ? { owner_id: input.owner_id, owner: "Synthetic agent" }
           : {}),
         ...(input.state_id
-          ? { closed: input.state_id === "4", state: input.state_id === "4" ? "closed" : "open" }
+          ? {
+              closed: input.state_id === "4",
+              state: input.state_id === "4" ? "closed" : "open",
+            }
           : {}),
         updated_at: changedAt,
       };
@@ -310,10 +317,11 @@ async function installInbox(
       });
       receipts.push(input.action);
       return route.fulfill({
-        json:
-          updates.some(({ operation_id }) => operation_id === input.operation_id)
-            ? { state: "APPLIED" }
-            : input.action === "LOOKUP"
+        json: updates.some(
+          ({ operation_id }) => operation_id === input.operation_id,
+        )
+          ? { state: "APPLIED" }
+          : input.action === "LOOKUP"
             ? { state: "UNKNOWN" }
             : { state: "NOT_APPLIED", terminal: true },
       });
@@ -351,58 +359,63 @@ export function registerSliceOneInboxJourneys(
 ) {
   const t = createTranslator(getMessages(locale));
   if (role === "auditor") {
-    test("direct Inbox URL returns the auditor to Overview", { tag: "@tablet" }, async ({
-      page,
-      request,
-    }) => {
-      const writes = observeInboxWrites(page);
-      await page.clock.setFixedTime(new Date(changedAt));
-      await page.goto("/app?view=inbox");
-      await expect(
-        page.locator('[data-application-ready="true"]'),
-      ).toBeVisible();
-      await expect(page).toHaveURL(/\/app$/u);
-      await expect(
-        page.getByRole("heading", {
-          level: 1,
-          name: t("shell.place.home"),
-        }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("region", { name: t("inbox.title"), exact: true }),
-      ).toHaveCount(0);
-      const reply = await request.post(inbox, {
-        data: {
-          operation: "REPLY",
-          input: {
-            ticket_id: first.id,
-            operation_id: "41000000-0000-4000-8000-000000000901",
-            expected_updated_at: openedAt,
-            body: "Synthetic denied reply",
-            internal: false,
-          },
-        },
-      });
-      expect(reply.status()).toBe(403);
-      expect(await reply.json()).toMatchObject({ error: "Role auditor lacks ticket:read" });
-      const upload = await request.post(inbox + "/upload", {
-        multipart: {
-          operation: "TICKET_UPLOAD",
-          input: JSON.stringify({
-            ticket_id: first.id,
-            upload_cache_id: "41000000-0000-4000-8000-000000000902",
+    test(
+      "direct Inbox URL returns the auditor to Overview",
+      { tag: "@tablet" },
+      async ({ page, request }) => {
+        const writes = observeInboxWrites(page);
+        await page.clock.setFixedTime(new Date(changedAt));
+        await page.goto("/app?view=inbox");
+        await expect(
+          page.locator('[data-application-ready="true"]'),
+        ).toBeVisible();
+        await expect(page).toHaveURL(/\/app$/u);
+        await expect(
+          page.getByRole("heading", {
+            level: 1,
+            name: t("shell.place.home"),
           }),
-          file: {
-            name: file.filename,
-            mimeType: file.mime_type,
-            buffer: Buffer.from("Attachment A"),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("region", { name: t("inbox.title"), exact: true }),
+        ).toHaveCount(0);
+        const reply = await request.post(inbox, {
+          data: {
+            operation: "REPLY",
+            input: {
+              ticket_id: first.id,
+              operation_id: "41000000-0000-4000-8000-000000000901",
+              expected_updated_at: openedAt,
+              body: "Synthetic denied reply",
+              internal: false,
+            },
           },
-        },
-      });
-      expect(upload.status()).toBe(403);
-      expect(await upload.json()).toMatchObject({ error: "Role auditor lacks ticket:write" });
-      expect(writes).toEqual([]);
-    });
+        });
+        expect(reply.status()).toBe(403);
+        expect(await reply.json()).toMatchObject({
+          error: "Role auditor lacks ticket:read",
+        });
+        const upload = await request.post(inbox + "/upload", {
+          multipart: {
+            operation: "TICKET_UPLOAD",
+            input: JSON.stringify({
+              ticket_id: first.id,
+              upload_cache_id: "41000000-0000-4000-8000-000000000902",
+            }),
+            file: {
+              name: file.filename,
+              mimeType: file.mime_type,
+              buffer: Buffer.from("Attachment A"),
+            },
+          },
+        });
+        expect(upload.status()).toBe(403);
+        expect(await upload.json()).toMatchObject({
+          error: "Role auditor lacks ticket:write",
+        });
+        expect(writes).toEqual([]);
+      },
+    );
     return;
   }
   if (!["tenant_admin", "supervisor", "agent"].includes(role)) return;
@@ -411,7 +424,10 @@ export function registerSliceOneInboxJourneys(
     page.getByRole("button").filter({ hasText: title });
   const message = (page: Page) => page.locator("#inbox-message");
   const send = (page: Page) =>
-    page.getByRole("button", { name: t("conversationPieces.composer.send"), exact: true });
+    page.getByRole("button", {
+      name: t("conversationPieces.composer.send"),
+      exact: true,
+    });
   const start = async (page: Page) => {
     await open(page, "inbox");
     await ticket(page).click();
@@ -560,9 +576,15 @@ export function registerSliceOneInboxJourneys(
         }
       });
 
-      test("rejects Inbox attachment count, size, total and MIME violations before writing", async ({ page }) => {
+      test("rejects Inbox attachment count, size, total and MIME violations before writing", async ({
+        page,
+      }) => {
         const writes = observeInboxWrites(page);
-        const selectedFile = (size: number, index = 0, mimeType = file.mime_type) => ({
+        const selectedFile = (
+          size: number,
+          index = 0,
+          mimeType = file.mime_type,
+        ) => ({
           name: `synthetic-${index}.txt`,
           mimeType,
           buffer: Buffer.alloc(size, 65),
@@ -571,8 +593,9 @@ export function registerSliceOneInboxJourneys(
           ...limits,
           accepted: [{ mime_type: file.mime_type, maximum_bytes: 1_025 }],
         };
-        const fixture = await installInbox(page, (path, status) =>
-          expectFailure(page, path, status),
+        const fixture = await installInbox(
+          page,
+          (path, status) => expectFailure(page, path, status),
           constraints,
         );
         const picker = page.locator(".wx-ticket-files");
@@ -582,12 +605,16 @@ export function registerSliceOneInboxJourneys(
           await expect(input).toBeEnabled();
           await expect(input).toHaveAttribute("accept", file.mime_type);
           await input.setInputFiles(files);
-          await expect(picker.getByRole("alert")).toHaveText(t("ticketExtras.filesRejected"));
+          await expect(picker.getByRole("alert")).toHaveText(
+            t("ticketExtras.filesRejected"),
+          );
           await expect(picker.getByRole("list")).toHaveCount(0);
           await expect(send(page)).toBeDisabled();
           expect(writes).toEqual([]);
           expect(fixture.sends).toEqual([]);
-          expect(fixture.history).toEqual([article("1", "Synthetic incoming message", "Customer")]);
+          expect(fixture.history).toEqual([
+            article("1", "Synthetic incoming message", "Customer"),
+          ]);
           expect(fixture.persistedBytes).toBeUndefined();
         };
 
@@ -605,12 +632,20 @@ export function registerSliceOneInboxJourneys(
         });
       });
 
-      test("keeps the empty Inbox toolbar and list aligned through a 503 and Retry", async ({ page }, testInfo) => {
-        await installInbox(page, (path, status) => expectFailure(page, path, status));
+      test("keeps the empty Inbox toolbar and list aligned through a 503 and Retry", async ({
+        page,
+      }, testInfo) => {
+        await installInbox(page, (path, status) =>
+          expectFailure(page, path, status),
+        );
         let failInitialList!: () => void;
         let fulfillRetry!: () => void;
-        const initialList = new Promise<void>((resolve) => { failInitialList = resolve; });
-        const retryList = new Promise<void>((resolve) => { fulfillRetry = resolve; });
+        const initialList = new Promise<void>((resolve) => {
+          failInitialList = resolve;
+        });
+        const retryList = new Promise<void>((resolve) => {
+          fulfillRetry = resolve;
+        });
         let lists = 0;
         await page.route("**/api/inbox", async (route) => {
           const { operation, input } = route.request().postDataJSON();
@@ -620,29 +655,44 @@ export function registerSliceOneInboxJourneys(
           if (lists === 1) {
             await initialList;
             expectFailure(page, inbox, 503);
-            return route.fulfill({ status: 503, json: { code: "UNAVAILABLE" } });
+            return route.fulfill({
+              status: 503,
+              json: { code: "UNAVAILABLE" },
+            });
           }
           await retryList;
           return route.fallback();
         });
 
-        const workspace = page.getByRole("region", { name: t("inbox.title"), exact: true });
-        const list = workspace.locator("aside").filter({ has: page.locator("#inbox-search") });
+        const workspace = page.getByRole("region", {
+          name: t("inbox.title"),
+          exact: true,
+        });
+        const list = workspace
+          .locator("aside")
+          .filter({ has: page.locator("#inbox-search") });
         const alert = list.getByRole("alert");
-        const geometry = () => readStableLayout(page, () => list.evaluate((pane) => {
-          const toolbar = pane.querySelector(":scope > header")!;
-          const listBox = pane.getBoundingClientRect();
-          const toolbarBox = toolbar.getBoundingClientRect();
-          return {
-            list: { x: listBox.left + scrollX, y: listBox.top + scrollY, width: listBox.width },
-            toolbar: {
-              x: toolbarBox.left + scrollX,
-              y: toolbarBox.top + scrollY,
-              width: toolbarBox.width,
-              height: toolbarBox.height,
-            },
-          };
-        }));
+        const geometry = () =>
+          readStableLayout(page, () =>
+            list.evaluate((pane) => {
+              const toolbar = pane.querySelector(":scope > header")!;
+              const listBox = pane.getBoundingClientRect();
+              const toolbarBox = toolbar.getBoundingClientRect();
+              return {
+                list: {
+                  x: listBox.left + scrollX,
+                  y: listBox.top + scrollY,
+                  width: listBox.width,
+                },
+                toolbar: {
+                  x: toolbarBox.left + scrollX,
+                  y: toolbarBox.top + scrollY,
+                  width: toolbarBox.width,
+                  height: toolbarBox.height,
+                },
+              };
+            }),
+          );
 
         try {
           await open(page, "inbox");
@@ -650,22 +700,32 @@ export function registerSliceOneInboxJourneys(
             expect(await page.evaluate(() => innerWidth)).toBe(390);
           }
           await expect(page).toHaveURL(/\/app\?view=inbox$/u);
-          await expect(list.getByText(t("inboxList.loading"), { exact: true })).toBeVisible();
+          await expect(
+            list.getByText(t("inboxList.loading"), { exact: true }),
+          ).toBeVisible();
           const before = await geometry();
           failInitialList();
-          await expect(alert.getByText(t("inboxList.unavailable"), { exact: true })).toBeVisible();
+          await expect(
+            alert.getByText(t("inboxList.unavailable"), { exact: true }),
+          ).toBeVisible();
           await expect(ticket(page)).toHaveCount(0);
           expect(await geometry()).toEqual(before);
 
-          const retryRequested = page.waitForRequest((request) =>
-            new URL(request.url()).pathname === inbox &&
-            request.postDataJSON()?.operation === "CONVERSATION_LIST");
-          await alert.getByRole("button", { name: t("inboxList.retry"), exact: true }).click();
+          const retryRequested = page.waitForRequest(
+            (request) =>
+              new URL(request.url()).pathname === inbox &&
+              request.postDataJSON()?.operation === "CONVERSATION_LIST",
+          );
+          await alert
+            .getByRole("button", { name: t("inboxList.retry"), exact: true })
+            .click();
           await retryRequested;
           await expect(alert).toHaveCount(0);
           expect(await geometry()).toEqual(before);
           fulfillRetry();
-          await expect(list.getByRole("button").filter({ hasText: first.title })).toBeVisible();
+          await expect(
+            list.getByRole("button").filter({ hasText: first.title }),
+          ).toBeVisible();
           expect(await geometry()).toEqual(before);
           expect(lists).toBe(2);
         } finally {
@@ -675,39 +735,41 @@ export function registerSliceOneInboxJourneys(
       });
     }
 
-    test("lists and pages open conversations, then opens the filtered conversation", { tag: "@tablet" }, async ({
-      page,
-    }) => {
-      const fixture = await installInbox(page, (path, status) =>
-        expectFailure(page, path, status),
-      );
-      await open(page, "inbox");
-      await expect(ticket(page)).toBeVisible();
-      await expect(ticket(page, older.title)).toHaveCount(0);
-      const more = page.getByRole("button", {
-        name: t("inboxList.more"),
-        exact: true,
-      });
-      await more.click();
-      await expect(ticket(page, older.title)).toBeVisible();
-      await expect(more).toHaveCount(0);
-      expect(fixture.pages).toEqual(["synthetic-next"]);
+    test(
+      "lists and pages open conversations, then opens the filtered conversation",
+      { tag: "@tablet" },
+      async ({ page }) => {
+        const fixture = await installInbox(page, (path, status) =>
+          expectFailure(page, path, status),
+        );
+        await open(page, "inbox");
+        await expect(ticket(page)).toBeVisible();
+        await expect(ticket(page, older.title)).toHaveCount(0);
+        const more = page.getByRole("button", {
+          name: t("inboxList.more"),
+          exact: true,
+        });
+        await more.click();
+        await expect(ticket(page, older.title)).toBeVisible();
+        await expect(more).toHaveCount(0);
+        expect(fixture.pages).toEqual(["synthetic-next"]);
 
-      await page.locator('[aria-controls="inbox-filters"]').click();
-      await page
-        .getByRole("button", { name: t("inboxList.closed"), exact: true })
-        .click();
-      await expect(ticket(page)).toHaveCount(0);
-      await expect(ticket(page, older.title)).toHaveCount(0);
-      await ticket(page, closed.title).click();
-      await expect(page).toHaveURL(/[?&]ticket=1040(?:&|$)/u);
-      await expect(
-        page.getByRole("heading", { name: closed.customer, exact: true }),
-      ).toBeVisible();
-      await expect(page.locator('[data-article-id="3"]')).toContainText(
-        "Synthetic closed history",
-      );
-    });
+        await page.locator('[aria-controls="inbox-filters"]').click();
+        await page
+          .getByRole("button", { name: t("inboxList.closed"), exact: true })
+          .click();
+        await expect(ticket(page)).toHaveCount(0);
+        await expect(ticket(page, older.title)).toHaveCount(0);
+        await ticket(page, closed.title).click();
+        await expect(page).toHaveURL(/[?&]ticket=1040(?:&|$)/u);
+        await expect(
+          page.getByRole("heading", { name: closed.customer, exact: true }),
+        ).toBeVisible();
+        await expect(page.locator('[data-article-id="3"]')).toContainText(
+          "Synthetic closed history",
+        );
+      },
+    );
 
     test("saves a reply and its staged attachment in the thread", async ({
       page,
@@ -758,53 +820,66 @@ export function registerSliceOneInboxJourneys(
       const download = await pendingDownload;
       expect(download.suggestedFilename()).toBe(file.filename);
       expect(fixture.persistedBytes).toEqual(Buffer.from("Attachment A"));
-      expect(await readFile(await download.path())).toEqual(fixture.persistedBytes);
+      expect(await readFile(await download.path())).toEqual(
+        fixture.persistedBytes,
+      );
     });
 
-    test("recovers a stale 409 send and saves exactly one message", { tag: "@tablet" }, async ({
-      page,
-    }) => {
-      const fixture = await installInbox(page, (path, status) =>
-        expectFailure(page, path, status),
-      );
-      await start(page);
-      const reply = "Synthetic stale reply";
-      const checked = page.waitForResponse((response) =>
-        isInboxResponse(response, "PREVIEW"),
-      );
-      await message(page).fill(reply);
-      await checked;
-      fixture.changeTicket();
-      const stale = page.waitForResponse((response) =>
-        isInboxResponse(response, "REPLY"),
-      );
-      await send(page).click();
-      expect((await stale).status()).toBe(409);
-      // The receipt closes the refused send by itself; the text stays and nothing left.
-      await expect(
-        page.getByText(t("conversation.changed"), { exact: true }),
-      ).toBeVisible();
-      expect(fixture.history).toHaveLength(1);
-      await expect(
-        page.getByRole("button", { name: t("inbox.checkSubmission"), exact: true }),
-      ).toHaveCount(0);
-      expect(fixture.receipts).toEqual(["CANCEL_IF_UNADMITTED"]);
-      await expect(message(page)).toHaveValue(reply);
-      await page.goBack();
-      await expect(page).toHaveURL(/\/app\?view=inbox$/u);
-      await ticket(page).click();
-      await expect(message(page)).toHaveValue(reply);
-      await expect(page.getByRole("heading", { name: first.customer!, exact: true })).toBeFocused();
-      await send(page).click();
-      await expect(page.locator('[data-article-id="2"]')).toContainText(reply);
-      expect(
-        fixture.sends.map(({ expected_updated_at }) => expected_updated_at),
-      ).toEqual([openedAt, changedAt]);
-      expect(fixture.sends[0].operation_id).not.toBe(
-        fixture.sends[1].operation_id,
-      );
-      expect(fixture.history.slice(1)).toEqual([article("2", reply, "Agent")]);
-    });
+    test(
+      "recovers a stale 409 send and saves exactly one message",
+      { tag: "@tablet" },
+      async ({ page }) => {
+        const fixture = await installInbox(page, (path, status) =>
+          expectFailure(page, path, status),
+        );
+        await start(page);
+        const reply = "Synthetic stale reply";
+        const checked = page.waitForResponse((response) =>
+          isInboxResponse(response, "PREVIEW"),
+        );
+        await message(page).fill(reply);
+        await checked;
+        fixture.changeTicket();
+        const stale = page.waitForResponse((response) =>
+          isInboxResponse(response, "REPLY"),
+        );
+        await send(page).click();
+        expect((await stale).status()).toBe(409);
+        // The receipt closes the refused send by itself; the text stays and nothing left.
+        await expect(
+          page.getByText(t("conversation.changed"), { exact: true }),
+        ).toBeVisible();
+        expect(fixture.history).toHaveLength(1);
+        await expect(
+          page.getByRole("button", {
+            name: t("inbox.checkSubmission"),
+            exact: true,
+          }),
+        ).toHaveCount(0);
+        expect(fixture.receipts).toEqual(["CANCEL_IF_UNADMITTED"]);
+        await expect(message(page)).toHaveValue(reply);
+        await page.goBack();
+        await expect(page).toHaveURL(/\/app\?view=inbox$/u);
+        await ticket(page).click();
+        await expect(message(page)).toHaveValue(reply);
+        await expect(
+          page.getByRole("heading", { name: first.customer!, exact: true }),
+        ).toBeFocused();
+        await send(page).click();
+        await expect(page.locator('[data-article-id="2"]')).toContainText(
+          reply,
+        );
+        expect(
+          fixture.sends.map(({ expected_updated_at }) => expected_updated_at),
+        ).toEqual([openedAt, changedAt]);
+        expect(fixture.sends[0].operation_id).not.toBe(
+          fixture.sends[1].operation_id,
+        );
+        expect(fixture.history.slice(1)).toEqual([
+          article("2", reply, "Agent"),
+        ]);
+      },
+    );
 
     test("one press checks the reply and sends it", async ({ page }) => {
       const fixture = await installInbox(page, (path, status) =>
@@ -857,16 +932,12 @@ export function registerSliceOneInboxJourneys(
       await message(page).fill("Synthetic takeover reply");
       await message(page).press("Control+Enter");
       const notice = page.locator("[data-send-notice]");
-      await expect(notice).toHaveText(
-        t("conversation.notice.handoverConfirm"),
-      );
+      await expect(notice).toHaveText(t("conversation.notice.handoverConfirm"));
       expect(fixture.sends).toEqual([]);
       // Another text is another reply: it asks again.
       await message(page).fill("Synthetic takeover reply, changed");
       await message(page).press("Control+Enter");
-      await expect(notice).toHaveText(
-        t("conversation.notice.handoverConfirm"),
-      );
+      await expect(notice).toHaveText(t("conversation.notice.handoverConfirm"));
       expect(fixture.sends).toEqual([]);
       await expect(async () => {
         if (!fixture.sends.length) await send(page).click({ timeout: 1_000 });
@@ -911,11 +982,11 @@ export function registerSliceOneInboxJourneys(
       const option = page.getByRole("option", { name: /Synthetic check/u });
       await expect(option).toBeInViewport({ ratio: 1 });
       const [box, fieldBox] = await Promise.all([
-        option.boundingBox(),
-        message(page).boundingBox(),
+        readyBoundingBox(option),
+        readyBoundingBox(message(page)),
       ]);
       expect(box!.y + box!.height).toBeLessThanOrEqual(fieldBox!.y);
-      await message(page).press("Enter");
+      await pressWhenReady(message(page), "Enter");
       await expect(message(page)).toHaveValue("Synthetic saved reply");
       expect(fixture.sends).toEqual([]);
       await message(page).press("Control+Enter");
@@ -961,7 +1032,10 @@ export function registerSliceOneInboxJourneys(
         .first()
         .click();
       await expect(message(page)).toBeEnabled();
-      expect(fixture.updates.map((input) => input.state_id)).toEqual(["4", "2"]);
+      expect(fixture.updates.map((input) => input.state_id)).toEqual([
+        "4",
+        "2",
+      ]);
     });
 
     test("assigns at once and recovers an unknown result without a second write", async ({
@@ -1027,7 +1101,9 @@ export function registerSliceOneInboxJourneys(
       });
       await navigateToView(page, "overview");
       // Agents land in the Inbox, so their Home names its view.
-      await expect(page).toHaveURL(role === "agent" ? /\/app\?view=overview$/u : /\/app$/u);
+      await expect(page).toHaveURL(
+        role === "agent" ? /\/app\?view=overview$/u : /\/app$/u,
+      );
       expect(confirmation).toBe(t("tenant.settings.confirmLeave"));
       await navigateToView(page, "inbox");
       await ticket(page).click();
@@ -1036,8 +1112,7 @@ export function registerSliceOneInboxJourneys(
       expect(fixture.history).toHaveLength(1);
     });
 
-    const kept =
-      locale === "ar" ? "ردّ تجريبي محفوظ" : "Synthetic kept reply";
+    const kept = locale === "ar" ? "ردّ تجريبي محفوظ" : "Synthetic kept reply";
     const draftKeys = (page: Page) =>
       page.evaluate(() =>
         Object.keys(sessionStorage).filter((key) =>
@@ -1108,13 +1183,20 @@ export function registerSliceOneInboxJourneys(
       );
 
       // The Inbox loads on demand; its CSS module must style the server HTML (#1464).
-      await gotoWithClientChunksHeld(page, `/app?view=inbox&ticket=${older.number}`, async () => {
-        const layout = page.locator("#main-content section[data-selected]");
-        await expect(layout).toBeAttached();
-        const style = await layout.evaluate((node) => { const css = getComputedStyle(node); return { display: css.display, areas: css.gridTemplateRows }; });
-        expect(style.display).toBe("grid");
-        expect(style.areas).not.toBe("none");
-      });
+      await gotoWithClientChunksHeld(
+        page,
+        `/app?view=inbox&ticket=${older.number}`,
+        async () => {
+          const layout = page.locator("#main-content section[data-selected]");
+          await expect(layout).toBeAttached();
+          const style = await layout.evaluate((node) => {
+            const css = getComputedStyle(node);
+            return { display: css.display, areas: css.gridTemplateRows };
+          });
+          expect(style.display).toBe("grid");
+          expect(style.areas).not.toBe("none");
+        },
+      );
       await expect(heading(page, older.customer)).toBeVisible();
       await expect(message(page)).toHaveValue("");
       await page.goto(`/app?view=inbox&ticket=${first.number}`);
@@ -1213,7 +1295,10 @@ export function registerSliceOneInboxJourneys(
             configurable: true,
             value(this: Storage, ...args: string[]) {
               if (args[0]?.startsWith("wasalx:inbox-draft:"))
-                throw new DOMException("Synthetic blocked storage", "SecurityError");
+                throw new DOMException(
+                  "Synthetic blocked storage",
+                  "SecurityError",
+                );
               return original.apply(this, args);
             },
           });

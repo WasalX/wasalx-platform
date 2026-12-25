@@ -33,11 +33,6 @@ export const arabicCommonMessages = {
   "common.status.pending": "قيد الانتظار",
   "common.status.failed": "فشل",
   ...arabicErrorMessages,
-  "common.errors.reauthenticationRequired": "سجّل الدخول مرة أخرى للمتابعة.",
-  "common.errors.rateLimited":
-    "هناك طلبات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.",
-  "common.errors.unavailable": "هذه الخدمة غير متاحة مؤقتًا.",
-  "common.errors.timeout": "استغرق الطلب وقتا طويلًا. حاول مرة أخرى.",
   "common.boundary.error.heading": "WasalX غير متاح مؤقتًا",
   "common.boundary.error.description":
     "لم يُسجّل أي إجراء على أنه مكتمل. حاول مجددًا، أو سجّل الدخول إذا استمرت المشكلة.",

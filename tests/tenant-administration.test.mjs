@@ -481,9 +481,8 @@ test("portal tenant administration has full states, recovery, accessibility, and
   assert.doesNotMatch(app, /EMAIL_PROVIDER_(?:SMTP_OUTCOME|RECEIPT_PERSISTENCE)_UNKNOWN/);
   assert.match(tenantMessages, /first email may have arrived/);
   assert.match(invitationMessages, /This invitation has expired or was already used/);
-  assert.match(styles, /\.team-summary/);
   assert.match(styles, /\.settings-feedback\.error/);
-  assert.match(styles, /@media\(max-width:760px\).*\.team-summary/s);
+  assert.match(styles, /@media\(max-width:760px\).*\.team-dialog-grid/s);
   for (const route of [settingsRoute, teamRoute, inviteRoute]) assert.match(route, /private, no-store/);
   assert.match(settingsRoute, /settings:write/);
   assert.match(teamRoute, /team:read/);

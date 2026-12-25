@@ -570,8 +570,6 @@ export const arabicTenantMessages = {
   "cost.statement.source.UNAVAILABLE":
     "المستند الأصلي غير متاح. يظل السجل المنشور موثقًا على نحو مستقل.",
   "cost.statement.manage": "الكشوف",
-  "cost.statement.manageHelp":
-    "احجز وصفا منظمًا، وأرفق مستنده الأصلي المحدد وراجعه، ثم عاين الأساس الكامل قبل النشر. هذه الإجراءات لا تحول أموالًا.",
   "cost.statement.failed": "تعذر تحميل الكشوف. حدّث للمحاولة مجددًا.",
   "cost.statement.invalidFile":
     "اختر ملف JSON حتى 512 كيلوبايت لهذا الحساب وهذه الفترة.",
@@ -591,7 +589,6 @@ export const arabicTenantMessages = {
   "cost.statement.retentionDays":
     "الملفات: {source} يوم · السجلات: {record} يوم",
   "cost.statement.approveRetention": "حفظ السياسة المعتمدة",
-  "cost.statement.choose": "اختر إصدارا محفوظًا",
   "cost.statement.review": "مراجعة الكشف",
   "cost.statement.original": "اختر الملف الأصلي (PDF أو CSV أو ملف JSON)",
   "cost.statement.downloadOriginal": "تنزيل الملف الأصلي",
@@ -637,8 +634,6 @@ export const arabicTenantMessages = {
   "cost.statement.financePrivacyRetained":
     "احتفظ هذا الطلب بالأدلة المالية المدرجة أدناه وفق سياسة الاحتفاظ المعتمدة. ولا يؤكد حذف تلك الملفات أو السجلات.",
   "cost.manage.title": "الأسعار",
-  "cost.manage.description":
-    "راجع المصدر وأساس السعر الكامل قبل حفظ الإصدار. تفعيل تعرفة العميل يتطلب شروطًا مقبولة مطابقة. تُحدّث هذه الإجراءات أدلة التكلفة التقديرية فقط.",
   "cost.manage.resolveFirst": "تحقّق من الطلب السابق قبل بدء تغيير آخر.",
   "cost.manage.saved": "تم الحفظ.",
   "cost.manage.uncertain":

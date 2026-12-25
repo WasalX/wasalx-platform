@@ -4,12 +4,13 @@ import { formatNumber } from "../../lib/i18n/format";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectAxeClean } from "../helpers/axe";
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { conversationPage, emptyConversationExtras } from "./conversation-page";
 import { viewPath } from "./shell";
 import { waitForTenantView } from "./tenant-view-ready";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 
-const role = process.env.WASALX_E2E_ROLE ?? "tenant_owner";
+const role = process.env.WASALX_E2E_ROLE ?? "tenant_admin";
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
 const t = createTranslator(getMessages(locale));
 
@@ -25,7 +26,7 @@ const SETTINGS_TABS = [
   "rating",
 ];
 const VIEWS: Record<string, string[]> = {
-  tenant_owner: [
+  tenant_admin: [
     ...[
       "overview",
       "inbox",
@@ -42,7 +43,7 @@ const VIEWS: Record<string, string[]> = {
       "team",
       "support",
       "audit",
-    ].map((view) => viewPath(view, "tenant_owner")),
+    ].map((view) => viewPath(view, "tenant_admin")),
     "/app?view=team&tab=teams",
     ...SETTINGS_TABS.map((tab) => `/app?view=settings&tab=${tab}`),
   ],
@@ -90,7 +91,7 @@ for (const theme of ["light", "dark"])
       await expectReflow(page);
     });
 
-if (role === "tenant_owner")
+if (role === "tenant_admin")
   for (const theme of ["light", "dark"] as const)
     for (const path of ENTRY_PAGES)
       test(`${path} has no accessibility violations in ${theme}`, async ({
@@ -239,7 +240,7 @@ if (role === "agent") {
       name: t("inbox.older"),
       exact: true,
     });
-    await older.press("Enter");
+    await pressWhenReady(older, "Enter");
     await expect(page.locator('[data-article-id="1"]')).toBeAttached();
     await expect(older).toHaveCount(0);
     await expect(
@@ -258,10 +259,12 @@ if (role === "agent") {
     await expect(owner).toHaveValue("12");
     await expect(owner).toBeEnabled();
     await expect(owner).toBeFocused();
-    await page
-      .getByRole("complementary", { name: t("details.title"), exact: true })
-      .getByRole("button", { name: t("details.closeCase"), exact: true })
-      .press("Enter");
+    await pressWhenReady(
+      page
+        .getByRole("complementary", { name: t("details.title"), exact: true })
+        .getByRole("button", { name: t("details.closeCase"), exact: true }),
+      "Enter",
+    );
     await expect(
       page.getByText(t("conversation.caseClosed"), { exact: true }),
     ).toBeVisible();

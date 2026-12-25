@@ -122,10 +122,13 @@ test("a closed panel publishes nothing, and one change runs at a time", async ()
 });
 
 test("the account panel gates availability and names its controls in both languages", async () => {
-  const source = await readFile(
-    new URL("../app/AccountPanel.tsx", import.meta.url),
-    "utf8",
-  );
+  const source = (
+    await Promise.all(
+      ["AccountPanel.tsx", "AvailabilityRow.tsx"].map((name) =>
+        readFile(new URL(`../app/${name}`, import.meta.url), "utf8"),
+      ),
+    )
+  ).join("\n");
   assert.match(source, /props\.availability \? \(\s*<AvailabilityRow/u);
   assert.match(source, /if \(view\.available === null\) return null;/u);
   assert.match(source, /role="switch"/u);
@@ -137,7 +140,14 @@ test("the account panel gates availability and names its controls in both langua
   ) as (keyof typeof englishMessages)[];
   assert.ok(keys.length >= 9);
   for (const key of keys) {
-    assert.ok(source.includes(`"${key}"`), `${key} is used`);
+    // The appearance choices are listed by name and build their message key.
+    const used =
+      source.includes(`"${key}"`) ||
+      new RegExp(
+        `\\[[^\\]]*"${key.replace("account.", "")}"[^\\]]*\\] as const\\)\\.map`,
+        "u",
+      ).test(source);
+    assert.ok(used, `${key} is used`);
     assert.notEqual(englishMessages[key], arabicMessages[key]);
   }
 });
