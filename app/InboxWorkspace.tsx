@@ -29,6 +29,7 @@ export function InboxWorkspace({
   owner = false,
   signingOut = false,
   onOpenTeamAccess,
+  onSetUpGroup,
 }: {
   mode: "tickets" | "groups";
   selectedGroup: string | null;
@@ -43,6 +44,7 @@ export function InboxWorkspace({
   owner?: boolean;
   signingOut?: boolean;
   onOpenTeamAccess?: () => void;
+  onSetUpGroup?: (groupId: string) => void;
 }) {
   const { t } = useI18n();
   const [chosen, setChosen] = useState<Conversation | null>(null);
@@ -152,6 +154,7 @@ export function InboxWorkspace({
             recoveryScope={recoveryScope}
             active={Boolean(group)}
             isOwner={owner}
+            onSetUpGroup={onSetUpGroup}
           />
         </div>
       </div>

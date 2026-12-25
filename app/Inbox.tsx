@@ -79,7 +79,7 @@ const PREVIEW_DELAY_MS = 700;
 /** A held Enter key must not count as the second press. */
 const CONFIRM_DELAY_MS = 500;
 /** The reply window is mentioned only when it is about to end. */
-const WINDOW_NOTICE_MS = 4 * 3_600_000;
+const WINDOW_NOTICE_MS = 3 * 3_600_000;
 const SHA256 = /^[a-f0-9]{64}$/u;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
 
@@ -1240,12 +1240,19 @@ export function Inbox({
         view: "waiting",
         limit: 20,
       });
-      const next = page.items.find(
-        (item) =>
-          item.kind !== "group" &&
-          item.ticket_number &&
-          item.ticket_number !== selectedNumber,
-      );
+      const next = page.items
+        .filter(
+          (item) =>
+            item.kind !== "group" &&
+            item.ticket_number &&
+            item.ticket_number !== selectedNumber,
+        )
+        // Of the page we read, the customer who has waited longest goes first.
+        .sort((a, b) =>
+          (a.waiting_since ?? a.last_at).localeCompare(
+            b.waiting_since ?? b.last_at,
+          ),
+        )[0];
       selectTicket(next?.ticket_number ?? null);
     } catch {
       // The list is always there to choose from.

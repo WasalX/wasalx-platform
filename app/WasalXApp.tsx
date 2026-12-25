@@ -339,8 +339,8 @@ function TenantWasalXApp({
   const [selectedDeliveryId, setSelectedDeliveryId] = useState<string | null>(null);
   const [deliveryWorkspace,setDeliveryWorkspace]=useState<"deliveries"|"review">("deliveries");
   const [selectedReviewId,setSelectedReviewId]=useState<string|null>(null);
-  // The group or "Add a group" step that Channels opened; closing it goes back to Channels.
-  const [groupsStart, setGroupsStart] = useState<GroupsTarget | null>(null);
+  // The group or "Add a group" step that Channels or a group chat opened; closing it goes back there.
+  const [groupsStart, setGroupsStart] = useState<(GroupsTarget & { fromChat?: boolean }) | null>(null);
   const [targetTicketNumber, setTargetTicketNumber] = useState<string | null>(null);
   const [targetGroupId, setTargetGroupId] = useState<string | null>(null);
   const [targetGroupMessageId, setTargetGroupMessageId] = useState<string | null>(null);
@@ -712,7 +712,7 @@ function TenantWasalXApp({
       if (viewChanged || sectionChanged || accountOpen) focusPageHeading();
     }
   };
-  const openGroups = (target: GroupsTarget) => {
+  const openGroups = (target: GroupsTarget & { fromChat?: boolean }) => {
     navigate("groups");
     if (target.group || target.add) setGroupsStart(target);
     // The groups screen reads its number filter from the address when it opens.
@@ -1240,7 +1240,7 @@ function TenantWasalXApp({
                 }}
                 reload={() => void loadDashboard()}
                 start={groupsStart}
-                startClosed={() => navigate("connections")}
+                startClosed={() => groupsStart?.fromChat ? navigate("inbox", { workspace: "groups", group: groupsStart.group }) : navigate("connections")}
               />
               </WorkspaceView>
             )}
@@ -1296,6 +1296,7 @@ function TenantWasalXApp({
                   selectGroup={(group, message) => navigate("inbox", { workspace: "groups", ...(group ? { group, message } : {}) })}
                   selectTicket={ticket => navigate("inbox", ticket ? { ticket } : {})}
                   onOpenTeamAccess={canReadTeam && canManageTeam ? () => navigate("team") : undefined}
+                  onSetUpGroup={canConfigure ? group => openGroups({ connection: "", group, fromChat: true }) : undefined}
                   canWrite={can(role, "ticket:write")} scope={inboxScope} recoveryScope={inboxRecoveryScope} owner={role === "tenant_owner"} signingOut={signingOut} />
               </WorkspaceView>
             )}
@@ -1419,6 +1420,8 @@ function TenantWasalXApp({
               openReviewCount={reviewSummary?.open ?? openReviews.length}
               onNavigate={(targetView, target) => navigate(targetView, target)}
               onSwitchWorkspace={switchWorkspace}
+              execute={executeWorkspace}
+              onOpenConversation={!isPrivateDemo && can(role, "ticket:read") ? conversation => navigate("inbox", conversation.kind === "group" ? { workspace: "groups", group: conversation.id } : { ticket: conversation.ticket_number ?? undefined }) : undefined}
               close={() => setQuickJumpOpen(false)}
             />
           </Suspense>

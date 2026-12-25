@@ -8,6 +8,8 @@ import {
   readStableLayout,
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
+import type { InboxTicket } from "../../lib/inbox-contract";
+import { conversationPage, emptyConversationExtras } from "./conversation-page";
 import { waitForTenantView } from "./tenant-view-ready";
 
 type QuickJumpRole = "tenant_admin" | "supervisor" | "agent" | "auditor";
@@ -104,13 +106,7 @@ const expectedSections: Record<QuickJumpRole, readonly string[]> = {
     "rating",
   ],
   agent: [],
-  auditor: [
-    "general",
-    "identity",
-    "security",
-    "groupHistory",
-    "privacy",
-  ],
+  auditor: ["general", "identity", "security", "groupHistory", "privacy"],
 };
 const seesReviewQueue: Record<QuickJumpRole, boolean> = {
   tenant_admin: true,
@@ -150,7 +146,9 @@ export function registerQuickJumpJourneys(
         : `shell.settings.${tab === "security" ? "signIn" : tab}`) as MessageKey,
     );
   const pageTitle = (view: string) =>
-    view === "settings" ? t("shell.settings.general") : t(TENANT_VIEW_TITLES[view]![0]);
+    view === "settings"
+      ? t("shell.settings.general")
+      : t(TENANT_VIEW_TITLES[view]![0]);
   const trigger = (page: Page) =>
     page.getByRole("button", { name: t("shell.search"), exact: true });
   const dialog = (page: Page) =>
@@ -203,9 +201,7 @@ export function registerQuickJumpJourneys(
       if (sections.length) {
         await expect(
           group(page, "sections").getByRole("option").locator("b"),
-        ).toHaveText(
-          sections.map(sectionLabel),
-        );
+        ).toHaveText(sections.map(sectionLabel));
       } else {
         await expect(group(page, "sections")).toHaveCount(0);
       }
@@ -390,6 +386,53 @@ export function registerQuickJumpJourneys(
       ).toBeVisible();
     },
   );
+
+  test(`${locale} quick jump finds a conversation and opens it`, async ({
+    page,
+  }) => {
+    const ticket: InboxTicket = {
+      id: "42",
+      number: "1042",
+      title: "Synthetic request",
+      updated_at: "2026-11-25T09:01:00.000Z",
+      state: "open",
+      closed: false,
+      team: "Synthetic support",
+      team_id: "2",
+      owner: null,
+      owner_id: "1",
+      customer: "Synthetic customer",
+      channel: "whatsapp",
+    };
+    const searches: unknown[] = [];
+    await page.route("**/api/inbox", (route) => {
+      const { operation, input: sent } = route.request().postDataJSON() as {
+        operation: string;
+        input: { query?: string };
+      };
+      const extras = emptyConversationExtras(operation);
+      if (extras) return route.fulfill({ json: extras });
+      if (operation !== "CONVERSATION_LIST") return route.fallback();
+      if (sent.query) searches.push(sent);
+      return route.fulfill({ json: conversationPage([ticket]) });
+    });
+    await open(page, "overview");
+    await openFromTrigger(page);
+    await input(page).fill("Synthetic cust");
+    const found = dialog(page)
+      .getByRole("group", {
+        name: t("tenant.quickJump.group.conversations"),
+        exact: true,
+      })
+      .getByRole("option", { name: /Synthetic customer/u });
+    await expect(found).toBeVisible();
+    expect(searches).toEqual([
+      { view: "all", query: "Synthetic cust", limit: 5 },
+    ]);
+    await found.click();
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/[?&]ticket=1042(?:&|$)/u);
+  });
 
   test(
     `${locale} quick jump trigger is a named 44 px button at every width`,
