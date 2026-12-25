@@ -544,7 +544,7 @@ export async function captureTenantDesign(
         expect(references).not.toContain(false);
       }
       if (view === "cases" || view === "groups") {
-        // A visible table header band spans its whole scroll wrapper, with no empty scrollbar gutter at the inline end.
+        // A visible table header band spans its whole scroll wrapper between the 8 px insets, with no empty scrollbar gutter at the inline end.
         // Phone cards keep their header row only for screen readers, clipped to 1 px.
         const shortfalls = await page
           .locator(".table-scroll")
@@ -554,6 +554,7 @@ export async function captureTenantDesign(
               if (!head || head.getBoundingClientRect().height <= 1) return [];
               return [
                 wrapper.getBoundingClientRect().width -
+                  16 -
                   head.querySelector("tr")!.getBoundingClientRect().width,
               ];
             }),

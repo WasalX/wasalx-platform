@@ -246,12 +246,12 @@ export function registerConnectionListJourneys(
       await expect(health).toBeHidden();
       await openNumberSection(dialog, "details");
       await expect(health).toBeVisible();
-      // DESIGN.md: the number page fills the window, up to 80rem, and runs edge to edge on a phone.
+      // DESIGN.md: a record page fills the window beside the 84 px menu, and runs edge to edge on a phone.
       const phone = testInfo.project.name === "mobile-390";
       const shell = (await readyBoundingBox(
         dialog.locator(".connection-detail-shell"),
       ))!;
-      expect(Math.round(shell.width)).toBe(phone ? 390 : 1_280);
+      expect(Math.round(shell.width)).toBe(phone ? 390 : page.viewportSize()!.width - 84);
       expect(shell.height).toBeGreaterThanOrEqual(
         page.viewportSize()!.height - 40,
       );
