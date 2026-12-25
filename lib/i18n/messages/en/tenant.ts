@@ -2063,7 +2063,7 @@ export const englishTenantMessages = {
   "tenant.deliveries.review.source.outbound": "Sent out",
   "tenant.deliveries.review.source.unknown": "Not recorded",
   "tenant.deliveries.review.item": "Item to check",
-  "tenant.deliveries.review.closeItem": "Close",
+  "tenant.deliveries.review.closeItem": "Close item",
   "tenant.deliveries.review.loadingEvidence": "Loading…",
   "tenant.deliveries.review.itemUnavailable": "This item is not available",
   "tenant.deliveries.review.readOnly": "You can look but not decide",

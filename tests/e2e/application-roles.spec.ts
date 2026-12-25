@@ -165,9 +165,7 @@ installApplicationHooks();
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "deliveries");
-    await expect(
-      page.getByRole("button", { name: "To check" }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "To check" })).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Try again", exact: true }),
     ).toHaveCount(0);
@@ -191,9 +189,7 @@ installApplicationHooks();
   async ({ page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "deliveries");
-    await expect(
-      page.getByText("Message hidden").first(),
-    ).toBeVisible();
+    await expect(page.getByText("Message hidden").first()).toBeVisible();
     await expect(page.getByRole("button", { name: "Show…" })).toHaveCount(0);
     await expect(
       page.getByRole("button", { name: "Try again", exact: true }),
@@ -210,7 +206,9 @@ installApplicationHooks();
       name: /Too many references in one message/iu,
     });
     await expect(reviewDialog).toBeVisible();
-    await expect(reviewDialog.getByText("You can look but not decide")).toBeVisible();
+    await expect(
+      reviewDialog.getByText("You can look but not decide"),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
     await open(page, "settings");
     await page.getByRole("tab", { name: "Privacy & retention" }).click();

@@ -131,9 +131,7 @@ installApplicationHooks();
         name: /Too many references in one message/iu,
       }),
     ).toBeVisible();
-    await reviewDialog
-      .getByRole("button", { name: "Close" })
-      .click();
+    await reviewDialog.getByRole("button", { name: "Close item" }).click();
   },
 );
 
@@ -162,9 +160,7 @@ installApplicationHooks();
         route.fulfill({ json: review }),
       );
       await open(page, "deliveries");
-      await page
-        .getByRole("button", { name: /^To check/u })
-        .click();
+      await page.getByRole("button", { name: /^To check/u }).click();
       await page
         .getByRole("row")
         .filter({ hasText: heading })
@@ -173,10 +169,9 @@ installApplicationHooks();
       const dialog = page.getByRole("dialog", { name: heading, exact: true });
       await expect(dialog).toBeVisible();
       await expect(
-        dialog.getByText(
-          "Nothing left to do. It was: Was this message sent?",
-          { exact: true },
-        ),
+        dialog.getByText("Nothing left to do. It was: Was this message sent?", {
+          exact: true,
+        }),
       ).toBeVisible();
       await expect(
         dialog.getByRole("button", {
@@ -185,7 +180,7 @@ installApplicationHooks();
         }),
       ).toHaveCount(0);
       await dialog
-        .getByRole("button", { name: "Close", exact: true })
+        .getByRole("button", { name: "Close item", exact: true })
         .click();
       await page.unroute("**/api/reviews");
       await page.unroute(`**/api/reviews/${review.id}`);
@@ -239,9 +234,7 @@ installApplicationHooks();
           });
       });
       await open(page, "deliveries");
-      await page
-        .getByRole("button", { name: /^To check/u })
-        .click();
+      await page.getByRole("button", { name: /^To check/u }).click();
       await page
         .getByRole("row")
         .filter({ hasText: item.reason })
@@ -293,7 +286,7 @@ installApplicationHooks();
       await expect(confirmation).toBeHidden();
       await expect(
         reviewDialog.getByRole("button", {
-          name: "Close",
+          name: "Close item",
           exact: true,
         }),
       ).toBeHidden();
@@ -329,7 +322,9 @@ installApplicationHooks();
     await open(page, "deliveries");
     const row = page
       .getByRole("row")
-      .filter({ has: page.getByRole("button", { name: "Try again", exact: true }) })
+      .filter({
+        has: page.getByRole("button", { name: "Try again", exact: true }),
+      })
       .first();
     await row.getByRole("button", { name: "Try again", exact: true }).click();
     const pending = page.getByRole("button", {
@@ -391,9 +386,7 @@ installApplicationHooks();
     );
     await waitForTenantView(page, "deliveries");
     const dialog = page.getByRole("dialog", { name: "Message details" });
-    await expect(
-      dialog.getByText("Next try:", { exact: true }),
-    ).toBeVisible();
+    await expect(dialog.getByText("Next try:", { exact: true })).toBeVisible();
     await expect(
       dialog.getByText("in 3 minutes", { exact: true }),
     ).toBeVisible();
@@ -401,9 +394,7 @@ installApplicationHooks();
       document.dispatchEvent(new Event("visibilitychange")),
     );
     await expect.poll(() => requests).toBe(2);
-    await expect(
-      dialog.getByText("Loading…", { exact: true }),
-    ).toHaveCount(0);
+    await expect(dialog.getByText("Loading…", { exact: true })).toHaveCount(0);
     const refreshed = page.waitForResponse((response) =>
       response
         .url()

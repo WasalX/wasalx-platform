@@ -1972,7 +1972,7 @@ export const arabicTenantMessages = {
   "tenant.deliveries.review.source.outbound": "صادرة",
   "tenant.deliveries.review.source.unknown": "غير مسجل",
   "tenant.deliveries.review.item": "عنصر للتحقق",
-  "tenant.deliveries.review.closeItem": "إغلاق",
+  "tenant.deliveries.review.closeItem": "إغلاق العنصر",
   "tenant.deliveries.review.loadingEvidence": "جارٍ التحميل…",
   "tenant.deliveries.review.itemUnavailable": "هذا العنصر غير متاح",
   "tenant.deliveries.review.readOnly": "يمكنك الاطلاع دون اتخاذ قرار",
@@ -2038,7 +2038,7 @@ export const arabicTenantMessages = {
   "tenant.deliveries.review.closeTitle": "إغلاق هذا العنصر",
   "tenant.deliveries.review.resolution": "النتيجة",
   "tenant.deliveries.review.closed.resolved": "تم التحقق",
-  "tenant.deliveries.review.closed.discarded": "تم التجاهل",
+  "tenant.deliveries.review.closed.discarded": "أُغلق دون إجراء",
   "tenant.deliveries.review.closed.summary":
     "لم يبقَ ما يجب فعله. كان السبب: {reason}",
   "tenant.deliveries.review.resolutionNoAction": "لا يلزم أي إجراء",
