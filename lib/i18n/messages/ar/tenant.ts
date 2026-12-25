@@ -969,6 +969,7 @@ export const arabicTenantMessages = {
   "companySignIn.recordName": "اسم سجل TXT",
   "companySignIn.recordValue": "قيمة سجل TXT",
   "companySignIn.addDomain": "إضافة نطاق",
+  "companySignIn.domainPlaceholder": "example.com",
   "companySignIn.add": "إضافة",
   "companySignIn.test": "جرّبه بنفسك",
   "companySignIn.testHelp":

@@ -164,12 +164,16 @@ test("preview asks for an account only when the invited address has none", async
     invited_name: null,
     tenant_name: "Synthetic workspace",
   };
-  const open = (accounts, row = preview) =>
+  const open = (accounts, row = preview, company = null) =>
     new InvitationAccountController(
       {
         previewTenantInvitation: async (hash) => {
           assert.equal(hash, tokenHash);
           return row;
+        },
+        companySignInWorkspace: async (domain) => {
+          assert.equal(domain, email.split("@")[1]);
+          return company;
         },
       },
       accounts,
@@ -194,6 +198,14 @@ test("preview asks for an account only when the invited address has none", async
     }),
     "sign_in",
   );
+  // A company that signs its people in needs no password here, so there is no account to create.
+  const company = "10000000-0000-4000-8000-000000000001";
+  const { next: step, provider } = await open(
+    { enabled: true, state: () => assert.fail("must not look accounts up") },
+    preview,
+    company,
+  );
+  assert.deepEqual([step, provider], ["sign_in", `ws-${company}`]);
   await assert.rejects(
     open({ enabled: true }, null),
     (error) => error.getStatus() === 410,

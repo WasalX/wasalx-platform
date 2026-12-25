@@ -1011,6 +1011,7 @@ export const englishTenantMessages = {
   "companySignIn.recordName": "TXT record name",
   "companySignIn.recordValue": "TXT record value",
   "companySignIn.addDomain": "Add a domain",
+  "companySignIn.domainPlaceholder": "example.com",
   "companySignIn.add": "Add",
   "companySignIn.test": "Try it yourself",
   "companySignIn.testHelp":

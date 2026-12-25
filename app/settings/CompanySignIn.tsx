@@ -424,7 +424,7 @@ export function CompanySignIn({
                     maxLength={253}
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder="example.com"
+                    placeholder={t("companySignIn.domainPlaceholder")}
                     onChange={(event) => setDomain(event.target.value)}
                   />
                   <Button

@@ -275,6 +275,7 @@ export const unitFiles = [
   "tests/marketing-workspace.test.ts",
   "tests/core.test.ts",
   "tests/security-auth.test.ts",
+  "tests/company-sign-in.test.ts",
   "tests/redis-security.test.ts",
   "tests/portal-session.test.ts",
   "tests/portal-auth-hardening.test.ts",
