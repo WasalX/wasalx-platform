@@ -27,6 +27,7 @@ import { DatabaseService } from "./database.service.js";
 import { InvitationTokenService } from "./invitation-token.service.js";
 import { NativeMembershipService } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
+import { LimitsInvitationEmail } from "./rate-limit.js";
 import type { TenantRole } from "./rbac.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { listCursor, listLimit, takeListPage } from "./list-pagination.js";
@@ -271,6 +272,7 @@ export class TenantAdministrationController {
 
   @Post("team/invitations")
   @Requires("team:invite")
+  @LimitsInvitationEmail()
   async invite(
     @Req() request: AuthenticatedRequest,
     @Headers("idempotency-key") idempotencyHeader: string | undefined,
@@ -366,6 +368,7 @@ export class TenantAdministrationController {
 
   @Post("team/invitations/:id/resend")
   @Requires("team:invite")
+  @LimitsInvitationEmail()
   async resend(
     @Req() request: AuthenticatedRequest,
     @Param("id") id: string,

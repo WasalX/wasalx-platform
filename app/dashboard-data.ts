@@ -1,3 +1,4 @@
+import type { DashboardScope } from "../lib/dashboard-scope.ts";
 import type { TriggerRule } from "../lib/domain";
 import {
   connectionDisplayState,
@@ -34,6 +35,8 @@ export type NavigationTarget = {
 };
 
 export type DashboardData = {
+  /** What was loaded; a view that needs more waits for it. */
+  scope?: DashboardScope;
   tenant: RecordRow;
   connections: RecordRow[];
   groups: RecordRow[];

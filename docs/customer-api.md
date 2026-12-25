@@ -11,6 +11,7 @@ The list of requests, fields, permissions, events and retry times is [packages/c
 - A person can only give a key permissions they have. Creating a key needs a recent privileged sign-in; revoking does not, so a leaked key can be stopped at once.
 - A key stops working when it is revoked, when it expires, or while the workspace is not active. It keeps working after the person who made it leaves.
 - The portal serves `/api/v1/*` and passes on only the `Authorization` header, so the control API needs no public address.
+- Each key has its own [request limit](development.md#request-limits). Past it, requests get `429` with `Retry-After`.
 
 ## Webhooks
 

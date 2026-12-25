@@ -1,4 +1,8 @@
 {
   "gzip": 190000,
-  "brotli": 162000
+  "brotli": 162000,
+  "messages": {
+    "gzip": 85000,
+    "brotli": 70000
+  }
 }
