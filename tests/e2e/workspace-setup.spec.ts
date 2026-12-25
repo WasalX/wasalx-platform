@@ -4,7 +4,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { interpolateMessage } from "../../lib/i18n/translate.ts";
-import { axeOnReady } from "../helpers/browser-readiness.mjs";
+import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { setupWorkspace } from "../helpers/setup-workspace.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import { waitForTenantView } from "./tenant-view-ready";
@@ -18,6 +18,9 @@ const t = (key: string, values?: Record<string, string>) => {
   return interpolateMessage(messages[key], values);
 };
 const ownerTest = role === "tenant_owner" ? test : test.skip;
+// Agents have no settings:read, so these screens do not open for them.
+const readerTest = role === "agent" ? test.skip : test;
+const agentTest = role === "agent" ? test : test.skip;
 const billing = locale === "ar" ? "الفواتير" : "Billing";
 type Server = ReturnType<typeof setupWorkspace>;
 
@@ -300,68 +303,93 @@ for (const screen of screens) {
     },
   );
 
-  test(`setup ${screen.tab} is read only without permission to change it`, async ({
-    page,
-  }) => {
-    const server = setupWorkspace({ locale, canManage: false });
-    const main = await open(page, screen.tab, server);
-    await expect(
-      main
-        .getByText(
-          screen.kind === "RATING"
-            ? t("conversationSetup.rating.enabled")
-            : server.rows[screen.kind][0].name,
-        )
-        .first(),
-    ).toBeVisible();
-    for (const control of [
-      "switch",
-      "textbox",
-      "combobox",
-      "checkbox",
-      "radio",
-    ] as const)
-      await expect(main.getByRole(control)).toHaveCount(0);
-    for (const key of [
-      "common.actions.save",
-      "conversationSetup.add",
-      "conversationSetup.tags.add",
-      "conversationSetup.fields.add",
-      "conversationSetup.replies.new",
-      "workspaceSetup.hours.details",
-      "workspaceSetup.targets.new",
-    ])
-      await expect(button(page, key)).toHaveCount(0);
-    expect(server.writes).toEqual([]);
-  });
+  readerTest(
+    `setup ${screen.tab} is read only without permission to change it`,
+    async ({ page }) => {
+      const server = setupWorkspace({ locale, canManage: false });
+      const main = await open(page, screen.tab, server);
+      await expect(
+        main
+          .getByText(
+            screen.kind === "RATING"
+              ? t("conversationSetup.rating.enabled")
+              : server.rows[screen.kind][0].name,
+          )
+          .first(),
+      ).toBeVisible();
+      for (const control of [
+        "switch",
+        "textbox",
+        "combobox",
+        "checkbox",
+        "radio",
+      ] as const)
+        await expect(main.getByRole(control)).toHaveCount(0);
+      for (const key of [
+        "common.actions.save",
+        "conversationSetup.add",
+        "conversationSetup.tags.add",
+        "conversationSetup.fields.add",
+        "conversationSetup.replies.new",
+        "workspaceSetup.hours.details",
+        "workspaceSetup.targets.new",
+      ])
+        await expect(button(page, key)).toHaveCount(0);
+      expect(server.writes).toEqual([]);
+    },
+  );
 
-  test(`setup ${screen.tab} never shows a failed or denied read as empty`, async ({
-    page,
-  }) => {
-    const server = setupWorkspace({ locale });
-    server.failReads({ status: 503, code: "UNAVAILABLE" });
-    const main = await open(page, screen.tab, server);
-    const [failed, denied] =
-      screen.words === "workspaceSetup"
-        ? ["workspaceSetup.state.failed", "workspaceSetup.state.denied"]
-        : [
-            "conversationSetup.load.unavailable",
-            "conversationSetup.load.denied",
-          ];
-    await expect(main.getByText(t(failed)).first()).toBeVisible();
-    await expect(save(page)).toHaveCount(0);
-    server.failReads(null);
-    await button(main, "common.actions.retry").first().click();
-    await expect(
-      screen.kind === "RATING"
-        ? question(page)
-        : main.getByText(server.rows[screen.kind][0].name).first(),
-    ).toBeVisible();
-    server.failReads({ status: 403, code: "FORBIDDEN" });
-    await page.reload();
-    await expect(main.getByText(t(denied)).first()).toBeVisible();
-  });
+  readerTest(
+    `setup ${screen.tab} never shows a failed or denied read as empty`,
+    async ({ page }) => {
+      const server = setupWorkspace({ locale });
+      server.failReads({ status: 503, code: "UNAVAILABLE" });
+      const main = await open(page, screen.tab, server);
+      const [failed, denied] =
+        screen.words === "workspaceSetup"
+          ? ["workspaceSetup.state.failed", "workspaceSetup.state.denied"]
+          : [
+              "conversationSetup.load.unavailable",
+              "conversationSetup.load.denied",
+            ];
+      await expect(main.getByText(t(failed)).first()).toBeVisible();
+      await expect(save(page)).toHaveCount(0);
+      server.failReads(null);
+      await button(main, "common.actions.retry").first().click();
+      await expect(
+        screen.kind === "RATING"
+          ? question(page)
+          : main.getByText(server.rows[screen.kind][0].name).first(),
+      ).toBeVisible();
+      server.failReads({ status: 403, code: "FORBIDDEN" });
+      await page.reload();
+      await expect(main.getByText(t(denied)).first()).toBeVisible();
+    },
+  );
 }
+
+agentTest(
+  "an agent is sent to the Inbox and reads no setup",
+  async ({ page }) => {
+    const server = setupWorkspace({ locale, canManage: false });
+    const operations: string[] = [];
+    await page.route("**/api/inbox", (route) => {
+      operations.push(route.request().postDataJSON().operation);
+      return server.route(route);
+    });
+    for (const { tab } of screens) {
+      await page.goto(`/app?view=settings&tab=${tab}`);
+      await waitForTenantView(page, "inbox");
+    }
+    for (const operation of [
+      "HOURS_LIST",
+      "TARGET_LIST",
+      "FIELD_LIST",
+      "RATING_SHOW",
+    ])
+      expect(operations).not.toContain(operation);
+  },
+);
 
 ownerTest("working hours are added, changed and deleted", async ({ page }) => {
   const server = setupWorkspace({ locale });
@@ -582,12 +610,12 @@ ownerTest(
     await button(main, "conversationSetup.tags.add").click();
     const input = main.getByLabel(t("conversationSetup.tags.name"));
     await input.fill(prices.name);
-    await input.press("Enter");
+    await pressWhenReady(input, "Enter");
     await expect(
       main.getByText(t("conversationSetup.field.duplicate")),
     ).toBeVisible();
     await input.fill("Urgent");
-    await input.press("Enter");
+    await pressWhenReady(input, "Enter");
     await expect(
       main.getByRole("button", { name: "Urgent", exact: true }),
     ).toBeVisible();
