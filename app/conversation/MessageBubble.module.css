@@ -4,6 +4,7 @@
   --bubble-muted: var(--muted);
   --bubble-link: var(--accent-strong);
   --bubble-edge: var(--border);
+
   position: relative;
   display: flex;
   inline-size: fit-content;
@@ -322,7 +323,7 @@
   }
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .message {
     max-inline-size: 90%;
   }
@@ -335,7 +336,6 @@
   .bubble[data-has-menu] {
     -webkit-touch-callout: none;
     user-select: none;
-    -webkit-user-select: none;
   }
 
   /* Out of sight and out of the way, but still there for screen readers and keyboards. */

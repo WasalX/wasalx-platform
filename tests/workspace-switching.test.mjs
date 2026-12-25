@@ -97,9 +97,9 @@ test("workspace BFF is no-store, subject-bound, minimal, and switches through se
   assert.match(callback, /deleteStoredPortalSession\(previousSessionId\)/);
   assert.match(app, /installShellFetch\(window, \{\s*tenantId: String\(initialData\.tenant\.id\),\s*role,/u);
   assert.match(app, /loadState=\{workspaceLoadState\}/u);
-  assert.match(switcher, /loadState==="failed"/u);
+  assert.match(switcher, /loadState\s*===\s*"failed"/u);
   assert.match(switcher, /<details className="workspace-select"/u);
-  assert.match(switcher, /aria-current=\{workspace\.current\?"true":undefined\}/u);
+  assert.match(switcher, /aria-current=\{workspace\.current\s*\?\s*"true"\s*:\s*undefined\}/u);
   assert.match(switcher, /aria-label=\{workspace\.name\}/u);
   assert.doesNotMatch(app + switcher, /<select[\s\S]*id="workspace-select"/u);
   assert.doesNotMatch(app, /setWorkspaces\(\[\]\)/u);
