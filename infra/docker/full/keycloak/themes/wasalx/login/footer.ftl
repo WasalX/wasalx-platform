@@ -5,7 +5,7 @@
     <a class="wasalx-mark" href="${properties.wasalxHomeUrl}"><span aria-hidden="true">W</span><span class="wasalx-visually-hidden">${msg("wasalxBackHome")}</span></a>
     <div class="wasalx-auth-links">
       <#if .globals.wasalxForgotPassword??><a href="${url.loginResetCredentialsUrl}">${msg("doForgotPassword")}</a></#if>
-      <#-- Staff only: platform operators have no company sign-in. -->
+<#-- Staff only: platform operators have no company sign-in. -->
       <#if (pageId!"") == "login" && realm.name == "wasalx"><a href="${properties.wasalxHomeUrl}/auth/company">${msg("wasalxCompanySignIn")}</a></#if>
     </div>
     <label class="wasalx-auth-appearance" title="${msg('wasalxAppearance')}" hidden>
