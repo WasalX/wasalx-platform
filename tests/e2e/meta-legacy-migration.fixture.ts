@@ -4,6 +4,7 @@ import type { MetaLegacyMigrationView } from '../../packages/core/src/meta-legac
 import type { MetaSignupAttemptView } from '../../lib/meta-signup-contract';
 import { englishTenantMessages } from '../../lib/i18n/messages/en/tenant';
 import { arabicTenantMessages } from '../../lib/i18n/messages/ar/tenant';
+import { installMetaTemplateListFixture } from './meta-routing.fixture';
 import { expectArabicMobileFit, expectTouchTarget, keyboardFocus } from './ui-regression.fixture';
 import { captureViewport } from './viewport-capture';
 const expected = new WeakMap<Page, { url: string; status: number }[]>();
@@ -95,12 +96,15 @@ export async function metaLegacyMigrationJourney(page: Page, locale: 'en' | 'ar'
   });
   const section = () => page.getByRole('region', { name: t('title'), exact: true });
   const button = (key: string) => section().getByRole('button', { name: t(key), exact: true });
+  /** An action the review does not allow is either not offered or disabled; never usable. */
+  const expectNotAvailable = (key: string) => expect.poll(async () => (await button(key).count()) === 0 || await button(key).isDisabled(), { message: `${key} is not available` }).toBe(true);
+  await installMetaTemplateListFixture(page);
   const open = async () => { await page.goto(`/app?view=connections&connection=${source}`, { waitUntil: "commit" }); await expect(page.locator('[data-application-ready="true"]')).toBeVisible(); await button('open').click(); await expect(button('refresh')).toBeEnabled(); };
   const capture = async (name: string) => { await captureViewport(page, section().getByRole('heading', { name: t('title'), exact: true }), [], { path: info.outputPath(`${name}-top.png`) }); await captureViewport(page, button('refresh'), [], { path: info.outputPath(`${name}-actions.png`) }); expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true); };
-  await open(); await expect(section().getByText(t('boundary'), { exact: true })).toBeVisible(); await expect(button('reviewRegister')).toBeDisabled();
+  await open(); await expect(section().getByText(t('boundary'), { exact: true })).toBeVisible(); await expectNotAvailable('reviewRegister');
   if (!writable) {
     await expect(button('prepare')).toHaveCount(0);
-    for (const key of ['observe', 'reconcile', 'cancel']) await expect(button(key)).toBeDisabled();
+    for (const key of ['observe', 'reconcile', 'cancel']) await expectNotAvailable(key);
     await expect(section().getByText(t('readOnly'), { exact: true })).toBeVisible(); expect(writes).toEqual([]); expect((await (await axeOnReady(page, '.meta-legacy-migration')).analyze()).violations).toEqual([]); await capture('legacy-read-only'); return; }
   await capture('legacy-live-unavailable');
   const checkMobileLayout = locale === 'ar' && role === 'tenant_admin' && info.project.name === 'mobile-390';
@@ -196,7 +200,7 @@ export async function metaLegacyMigrationJourney(page: Page, locale: 'en' | 'ar'
   expect(current().impact.result).toBe('PAUSED'); expect(writes.filter(item => item.suffix.includes('activate'))).toHaveLength(0); expect((await (await axeOnReady(page, '.meta-legacy-migration')).analyze()).violations).toEqual([]); await capture('legacy-paused-completion');
   // Distinct source, immutable UNKNOWN registration; no successful history rewrite.
   source = id(11); unknown = true; attempt = null; view = { ...initial(), state: 'READY', reasons: [], capability: { live: false, qualificationOnly: true }, actions: { observe: true, register: true, reconcile: false, cancel: true } }; await open(); await button('reviewRegister').click(); await button('confirmRegister').click(); await page.reload(); await button('open').click(); await expect(button('resolve')).toBeEnabled(); const retainedOutcome = structuredClone(current().originalRegistration);
-  await button('resolve').click(); await expect(button('reviewRegister')).toBeDisabled(); await expect(button('reconcile')).toBeDisabled(); await expect(button('cancel')).toBeDisabled(); expect(current().originalRegistration).toEqual(retainedOutcome); expect(writes.filter(item => item.suffix.endsWith('/register'))).toHaveLength(2); await capture('legacy-unknown');
+  await button('resolve').click(); await expectNotAvailable('reviewRegister'); await expectNotAvailable('reconcile'); await expectNotAvailable('cancel'); expect(current().originalRegistration).toEqual(retainedOutcome); expect(writes.filter(item => item.suffix.endsWith('/register'))).toHaveLength(2); await capture('legacy-unknown');
   // New denial supersedes an older in-flight read; original key survives without POST.
   delay = true; await button('refresh').click(); await expect.poll(() => Boolean(deferred.release)).toBe(true); deny = true; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(section().getByText(t('error.permission'), { exact: true })).toBeVisible(); release(); await expect(section().getByText('Destination (الوجهة)', { exact: true })).toHaveCount(0); await expect(button('resolve')).toBeDisabled();
   deny = false; unavailable = true; await button('refresh').click(); await expect(section().getByText(t('error.unsupported'), { exact: true })).toBeVisible(); expect(writes.filter(item => item.suffix.endsWith('/register'))).toHaveLength(2); expect(signupWrites.filter(item => item.path.endsWith('/select'))).toHaveLength(1); expect(denials).toEqual([]);

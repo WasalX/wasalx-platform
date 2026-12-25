@@ -2,27 +2,24 @@ import type { MessageDictionary } from "../../translate.ts";
 
 export const englishTenantMessages = {
   "tenant.metaNumberRelease.title": "Release this number",
-  "tenant.metaNumberRelease.body":
-    "Remove this disconnected connection’s number reservation so it can be connected again in this or another workspace.",
-  "tenant.metaNumberRelease.loading": "Checking the number reservation…",
+  "tenant.metaNumberRelease.loading": "Checking the number…",
   "tenant.metaNumberRelease.review":
-    "Release is checked when you confirm. Pending work must finish first.",
+    "Release it to connect it again as a new number, here or in another workspace.",
   "tenant.metaNumberRelease.disconnectPending":
-    "Wait for the disconnect operation to finish, then refresh the saved status.",
+    "The number is still disconnecting. You can release it when that finishes.",
   "tenant.metaNumberRelease.released":
-    "Number released. To reconnect, create a new connection and provide its credentials.",
+    "Number released. Connect it again as a new number.",
   "tenant.metaNumberRelease.audit":
-    "WasalX records who released the number in the audit history. This connection and its history are retained.",
-  "tenant.metaNumberRelease.action": "Release number",
-  "tenant.metaNumberRelease.refresh": "Check saved status",
-  "tenant.metaNumberRelease.confirmTitle": "Release this disconnected number?",
+    "The audit log records who released the number.",
+  "tenant.metaNumberRelease.action": "Release",
+  "tenant.metaNumberRelease.refresh": "Check again",
+  "tenant.metaNumberRelease.confirmTitle": "Release this number?",
   "tenant.metaNumberRelease.confirmBody":
-    "This removes the number reservation from this connection. A new connection will be required to use the number again, including in this workspace. Confirm only if you intend to reconnect it separately.",
-  "tenant.metaNumberRelease.cancel": "Keep reservation",
+    "WasalX lets go of this number, so it can be connected again as a new one. Conversations stay.",
+  "tenant.metaNumberRelease.cancel": "Not now",
   "tenant.metaNumberRelease.close": "Close and check later",
-  "tenant.metaNumberRelease.releasing":
-    "Releasing the number. Keep this window open…",
-  "tenant.metaNumberRelease.retry": "Retry the same release request",
+  "tenant.metaNumberRelease.releasing": "Releasing the number…",
+  "tenant.metaNumberRelease.retry": "Try the same request again",
   "tenant.metaNumberRelease.storage":
     "This browser cannot safely retain the release request. Writes are paused. Check saved status; restore access to this tab’s session storage before trying a new release.",
   "tenant.metaNumberRelease.bindingChanged":
@@ -42,39 +39,37 @@ export const englishTenantMessages = {
   "tenant.metaNumberRelease.error.notReady":
     "The number or its pending work changed. Check saved status and wait for all work to finish before reviewing another release attempt.",
   "tenant.audit.action.metaNumberReleased": "released a disconnected number",
-  "tenant.metaLegacy.title": "Move an existing number",
-  "tenant.metaLegacy.description":
-    "Review a prepared move to another Meta account.",
-  "tenant.metaLegacy.open": "Review number move",
-  "tenant.metaLegacy.hide": "Hide number review",
+  "tenant.metaLegacy.title": "Move to another Meta account",
+  "tenant.metaLegacy.open": "Review move",
+  "tenant.metaLegacy.hide": "Close",
   "tenant.metaLegacy.boundary":
     "Live number transfer is currently unavailable. Preparing or authorizing a review does not move your number.",
   "tenant.metaLegacy.qualificationOnly":
     "This environment permits a rehearsal only. It does not enable live number transfers.",
   "tenant.metaLegacy.readOnly":
-    "You can review the move. An owner or administrator is required to make changes.",
+    "Only an owner or administrator can change this.",
   "tenant.metaLegacy.loading": "Loading review…",
-  "tenant.metaLegacy.refresh": "Refresh review",
-  "tenant.metaLegacy.prepare": "Prepare move review",
+  "tenant.metaLegacy.refresh": "Refresh",
+  "tenant.metaLegacy.prepare": "Prepare move",
   "tenant.metaLegacy.unavailable":
-    "A new move review is not available. Complete template preparation and review the current prerequisites.",
-  "tenant.metaLegacy.source": "Current connection",
-  "tenant.metaLegacy.target": "Destination account",
+    "A move cannot be prepared yet. Copy the templates to the other account first.",
+  "tenant.metaLegacy.source": "From",
+  "tenant.metaLegacy.target": "To",
   "tenant.metaLegacy.unnamed": "Unnamed account",
-  "tenant.metaLegacy.expires": "Review valid until:",
+  "tenant.metaLegacy.expires": "Valid until:",
   "tenant.metaLegacy.pending":
-    "The original request is retained. Review or resolve it before another action; registration is never repeated.",
-  "tenant.metaLegacy.resolve": "Resolve pending request",
-  "tenant.metaLegacy.finishCancel": "Finish original cancellation",
-  "tenant.metaLegacy.observe": "Read account status",
-  "tenant.metaLegacy.reviewRegister": "Review registration",
-  "tenant.metaLegacy.confirmRegister": "Confirm reviewed registration",
-  "tenant.metaLegacy.reconcile": "Complete the paused move",
-  "tenant.metaLegacy.cancel": "Cancel move review",
-  "tenant.metaLegacy.back": "Back to review",
-  "tenant.metaLegacy.confirmTitle": "Register this reviewed move?",
+    "We are not sure your last request finished. The number is never registered twice.",
+  "tenant.metaLegacy.resolve": "Check again",
+  "tenant.metaLegacy.finishCancel": "Finish cancelling",
+  "tenant.metaLegacy.observe": "Check account",
+  "tenant.metaLegacy.reviewRegister": "Move number",
+  "tenant.metaLegacy.confirmRegister": "Move number now",
+  "tenant.metaLegacy.reconcile": "Finish move",
+  "tenant.metaLegacy.cancel": "Cancel move",
+  "tenant.metaLegacy.back": "Not now",
+  "tenant.metaLegacy.confirmTitle": "Move this number?",
   "tenant.metaLegacy.confirmBody":
-    "Confirm only this reviewed source and destination. An attempted request cannot be cancelled or sent again if its result is unknown.",
+    "This cannot be cancelled once it starts, and it is not sent again if the result is unknown.",
   "tenant.metaLegacy.impact.pause":
     "Registration pauses all {count} connections on the source account.",
   "tenant.metaLegacy.impact.history":
@@ -87,8 +82,8 @@ export const englishTenantMessages = {
     "Selected responsibility: customer handles Meta billing. This review does not verify payment.",
   "tenant.metaLegacy.payment.WASALX_MANAGED":
     "Selected responsibility: WasalX manages billing under a separately approved arrangement.",
-  "tenant.metaLegacy.authorization.open": "Review destination access",
-  "tenant.metaLegacy.authorization.hide": "Hide destination access",
+  "tenant.metaLegacy.authorization.open": "Allow access to the other account",
+  "tenant.metaLegacy.authorization.hide": "Hide account access",
   "tenant.metaLegacy.authorization.name": "Authorize number move",
   "tenant.metaLegacy.error.permission":
     "Your access or workspace changed. Return with the original account to review the retained request.",
@@ -106,20 +101,16 @@ export const englishTenantMessages = {
     "The original local request has a confirmed result. Review the separate registration outcome below.",
   "tenant.metaLegacy.notice.superseded":
     "A newer review superseded the cancellation. That request did not confirm cancellation.",
-  "tenant.metaLegacy.state.REVIEW": "Move review available",
-  "tenant.metaLegacy.state.PREREQUISITE_REQUIRED": "Requirements need review",
-  "tenant.metaLegacy.state.AUTHORIZATION_REQUIRED":
-    "Destination access required",
-  "tenant.metaLegacy.state.READY": "Ready for reviewed registration",
-  "tenant.metaLegacy.state.REGISTERING": "Registration is in progress",
-  "tenant.metaLegacy.state.OUTCOME_UNKNOWN":
-    "Original registration outcome unknown",
-  "tenant.metaLegacy.state.READBACK_REQUIRED":
-    "Current account status check required",
-  "tenant.metaLegacy.state.RECONCILED_PAUSED":
-    "Move completed; connection paused",
-  "tenant.metaLegacy.state.CANCELLED": "Move review cancelled",
-  "tenant.metaLegacy.state.HELD": "Move is held for review",
+  "tenant.metaLegacy.state.REVIEW": "Ready to check",
+  "tenant.metaLegacy.state.PREREQUISITE_REQUIRED": "Not ready",
+  "tenant.metaLegacy.state.AUTHORIZATION_REQUIRED": "Account access needed",
+  "tenant.metaLegacy.state.READY": "Ready to move",
+  "tenant.metaLegacy.state.REGISTERING": "Moving",
+  "tenant.metaLegacy.state.OUTCOME_UNKNOWN": "Move not confirmed",
+  "tenant.metaLegacy.state.READBACK_REQUIRED": "Account check needed",
+  "tenant.metaLegacy.state.RECONCILED_PAUSED": "Moved, paused",
+  "tenant.metaLegacy.state.CANCELLED": "Cancelled",
+  "tenant.metaLegacy.state.HELD": "On hold",
   "tenant.metaLegacy.outcome.ATTEMPTED":
     "The original registration was attempted. It cannot be repeated.",
   "tenant.metaLegacy.outcome.UNKNOWN":
@@ -231,46 +222,43 @@ export const englishTenantMessages = {
   "tenant.metaTemplates.title": "Message templates",
   "tenant.metaTemplates.notice.superseded":
     "The earlier close request was superseded. Review the current preparation; it was not closed by that request.",
-  "tenant.metaTemplates.finishCancel": "Finish the original close request",
+  "tenant.metaTemplates.finishCancel": "Finish closing",
   "tenant.metaTemplates.closeHelp":
-    "Closing a settled preparation does not remove templates already copied. An unresolved original copy cannot be closed or repeated.",
-  "tenant.metaTemplates.description":
-    "Compare and prepare templates for another connected Meta account.",
-  "tenant.metaTemplates.open": "Review templates",
-  "tenant.metaTemplates.hide": "Hide template review",
+    "Discarding a comparison keeps templates that were already copied. If the result of a copy is not known, it cannot be discarded or repeated.",
+  "tenant.metaTemplates.open": "Copy to another number",
+  "tenant.metaTemplates.hide": "Close",
   "tenant.metaTemplates.boundary":
-    "Template preparation does not move your number or start messaging. Number transfer remains a separate review.",
+    "Copying templates does not move your number or start sending messages.",
   "tenant.metaTemplates.readOnly":
-    "You can review template status. An owner or administrator is needed to make changes.",
+    "Only an owner or administrator can copy templates.",
   "tenant.metaTemplates.loading": "Loading templates…",
-  "tenant.metaTemplates.refresh": "Refresh status",
-  "tenant.metaTemplates.source": "Source connection",
-  "tenant.metaTemplates.target": "Target connection",
-  "tenant.metaTemplates.chooseTarget": "Choose a target connection",
-  "tenant.metaTemplates.unnamed": "Unnamed connection",
-  "tenant.metaTemplates.prepare": "Prepare comparison",
+  "tenant.metaTemplates.refresh": "Refresh",
+  "tenant.metaTemplates.source": "From",
+  "tenant.metaTemplates.target": "To",
+  "tenant.metaTemplates.chooseTarget": "Choose a number",
+  "tenant.metaTemplates.unnamed": "Unnamed number",
+  "tenant.metaTemplates.prepare": "Compare templates",
   "tenant.metaTemplates.noTargets":
-    "No eligible target connections are available. Review account access before preparing templates.",
+    "No other number can receive templates. Check its Meta account access first.",
   "tenant.metaTemplates.unavailable":
-    "A new preparation is not currently available for this connection.",
+    "Templates cannot be copied from this number right now.",
   "tenant.metaTemplates.pending":
-    "The original request is retained. Review its status before continuing. Copy requests are never repeated.",
-  "tenant.metaTemplates.resolve": "Resolve pending request",
-  "tenant.metaTemplates.observed": "Last inventory check:",
-  "tenant.metaTemplates.templates": "Templates to prepare",
+    "We are not sure your last request finished. Nothing is sent twice.",
+  "tenant.metaTemplates.resolve": "Check again",
+  "tenant.metaTemplates.observed": "Last checked:",
+  "tenant.metaTemplates.templates": "Templates",
   "tenant.metaTemplates.selectionHelp":
-    "Select up to 500 eligible templates. Existing content and unavailable choices cannot be overwritten here.",
-  "tenant.metaTemplates.noTemplates":
-    "No templates are available in this observation.",
-  "tenant.metaTemplates.observe": "Check inventories",
+    "You can copy up to 500 templates at a time. Templates that already exist are not replaced.",
+  "tenant.metaTemplates.noTemplates": "No templates found.",
+  "tenant.metaTemplates.observe": "Compare again",
   "tenant.metaTemplates.reconcile": "Check readiness",
-  "tenant.metaTemplates.reviewCopy": "Review selected templates",
-  "tenant.metaTemplates.confirmCopy": "Copy selected templates",
-  "tenant.metaTemplates.cancelPlan": "Close preparation",
-  "tenant.metaTemplates.back": "Back to review",
+  "tenant.metaTemplates.reviewCopy": "Copy selected",
+  "tenant.metaTemplates.confirmCopy": "Copy templates",
+  "tenant.metaTemplates.cancelPlan": "Discard comparison",
+  "tenant.metaTemplates.back": "Not now",
   "tenant.metaTemplates.confirmTitle": "Copy these templates?",
   "tenant.metaTemplates.confirmBody":
-    "This copies only the selected templates to the target account. Account changes may remain reserved until the original outcome is known.",
+    "Only the templates below are copied. Other changes to these accounts may wait until the copy is confirmed.",
   "tenant.metaTemplates.error.permission":
     "Your access or workspace changed. Sign in with the original account and refresh to review the retained request.",
   "tenant.metaTemplates.error.load":
@@ -285,26 +273,19 @@ export const englishTenantMessages = {
     "The original request was not admitted. No provider action was started by that request.",
   "tenant.metaTemplates.notice.settled":
     "The original request has a confirmed result. Review the current template status below.",
-  "tenant.metaTemplates.state.PENDING": "Inventory check pending",
-  "tenant.metaTemplates.state.REVIEW": "Template comparison available",
-  "tenant.metaTemplates.state.COPYING": "Template copy in progress",
-  "tenant.metaTemplates.state.PARTIAL":
-    "Only part of the selected batch was copied",
-  "tenant.metaTemplates.state.OUTCOME_UNKNOWN":
-    "Original copy outcome is unresolved",
-  "tenant.metaTemplates.state.READY":
-    "Templates are ready for a separate transfer review",
-  "tenant.metaTemplates.state.HELD": "Template preparation needs review",
-  "tenant.metaTemplates.state.CANCELLED": "Preparation closed",
-  "tenant.metaTemplates.compatibility.EQUIVALENT":
-    "Matching content already exists",
-  "tenant.metaTemplates.compatibility.MISSING": "Not present on the target",
-  "tenant.metaTemplates.compatibility.DIFFERENT":
-    "Same name, different content",
-  "tenant.metaTemplates.compatibility.UNSUPPORTED":
-    "This template is not supported",
-  "tenant.metaTemplates.compatibility.UNAVAILABLE":
-    "Template details unavailable",
+  "tenant.metaTemplates.state.PENDING": "Comparing",
+  "tenant.metaTemplates.state.REVIEW": "Choose what to copy",
+  "tenant.metaTemplates.state.COPYING": "Copying",
+  "tenant.metaTemplates.state.PARTIAL": "Some templates were copied",
+  "tenant.metaTemplates.state.OUTCOME_UNKNOWN": "Copy not confirmed",
+  "tenant.metaTemplates.state.READY": "Templates are ready",
+  "tenant.metaTemplates.state.HELD": "Needs a check",
+  "tenant.metaTemplates.state.CANCELLED": "Discarded",
+  "tenant.metaTemplates.compatibility.EQUIVALENT": "Already there",
+  "tenant.metaTemplates.compatibility.MISSING": "Not there yet",
+  "tenant.metaTemplates.compatibility.DIFFERENT": "Same name, different text",
+  "tenant.metaTemplates.compatibility.UNSUPPORTED": "Cannot be copied",
+  "tenant.metaTemplates.compatibility.UNAVAILABLE": "Details not available",
   "tenant.metaTemplates.copyOutcome.ATTEMPTED":
     "The original copy was attempted. Inventory reads cannot confirm its outcome.",
   "tenant.metaTemplates.copyOutcome.UNKNOWN":
@@ -483,12 +464,10 @@ export const englishTenantMessages = {
   "tenant.connection.paymentPolicy.managedHeld":
     "Selecting this option records your request. Messaging stays on hold until funding is verified separately.",
 
-  "tenant.connection.paymentPolicy.title": "Payment responsibility",
-  "tenant.connection.paymentPolicy.body":
-    "Declare who will arrange payment with Meta. A declaration does not verify the payer or a card.",
+  "tenant.connection.paymentPolicy.title": "Who pays Meta",
   "tenant.connection.paymentPolicy.customer":
     "Our organization will arrange payment directly with Meta.",
-  "tenant.connection.paymentPolicy.select": "Save payment responsibility",
+  "tenant.connection.paymentPolicy.select": "Save",
   "tenant.connection.paymentPolicy.managed":
     "No approved managed payment option is available for this account. It requires a separate funding arrangement.",
   "tenant.connection.paymentPolicy.ready":
@@ -497,29 +476,22 @@ export const englishTenantMessages = {
     "Responsibility is recorded. Sending is held until current access and payment setup are verified.",
   "tenant.connection.paymentPolicy.legacy":
     "No payment responsibility is recorded here. Existing unenrolled connections keep their current behavior.",
-  "tenant.connection.payment.title": "Meta payment setup",
-  "tenant.connection.payment.body":
-    "Check whether Meta reports a payment method for this account. This check does not change your setup.",
-  "tenant.connection.payment.check": "Check payment setup",
-  "tenant.connection.payment.checking": "Checking payment setup…",
-  "tenant.connection.payment.loading": "Loading the latest check…",
-  "tenant.connection.payment.present":
-    "Meta reports a payment method on this account.",
-  "tenant.connection.payment.none":
-    "Meta does not report a payment method on this account.",
+  "tenant.connection.payment.title": "Payment method in Meta",
+  "tenant.connection.payment.check": "Check now",
+  "tenant.connection.payment.checking": "Checking…",
+  "tenant.connection.payment.loading": "Loading…",
+  "tenant.connection.payment.present": "Meta reports a payment method.",
+  "tenant.connection.payment.none": "Meta does not report a payment method.",
   "tenant.connection.payment.unavailable":
     "The payment setup could not be checked. Try again when the connection is available.",
   "tenant.connection.payment.held":
     "The connection’s current access must be verified before payment setup can be checked.",
-  "tenant.connection.payment.empty":
-    "No payment setup check has been recorded yet.",
+  "tenant.connection.payment.empty": "Not checked yet.",
   "tenant.connection.payment.ownerReported":
     "Meta reports an account-owning business portfolio.",
-  "tenant.connection.payment.checkedAt": "Last observation:",
+  "tenant.connection.payment.checkedAt": "Last checked:",
   "tenant.connection.payment.limits":
     "This does not verify who pays, a payment card, or customer ownership. Manage payment settings in Meta.",
-  "tenant.connection.payment.error":
-    "The check could not be loaded or requested. Retry to read the latest status.",
   "tenant.metaRouting.title": "Who answers in WhatsApp",
   "tenant.metaRouting.loading": "Loading…",
   "tenant.metaRouting.declarationUnknown": "The request is not confirmed. Refresh the status before you try again.",
@@ -579,17 +551,17 @@ export const englishTenantMessages = {
   "tenant.metaRouting.role.escalation": "Escalation",
   "tenant.metaRouting.role.marketing": "Marketing",
   "tenant.metaRouting.role.utility": "Utility",
-  "cost.statement.title": "Published cost statements",
+  "cost.statement.title": "Statements",
   "cost.statement.description":
-    "Statements preserve the reviewed source and accepted tariff basis. They are separate from provisional estimates and do not confirm payment.",
-  "cost.statement.export": "Export statement history",
-  "cost.statement.empty": "No published statements in this period.",
-  "cost.statement.history": "Published versions, including replaced statements",
+    "Statements are separate from estimates and do not confirm payment.",
+  "cost.statement.export": "Export statements",
+  "cost.statement.empty": "No statements in this period.",
+  "cost.statement.history": "Published statements, including replaced ones",
   "cost.statement.period": "Statement period",
   "cost.statement.amount": "Statement amount",
-  "cost.statement.superseded": "Replaced version",
-  "cost.statement.current": "Current version",
-  "cost.statement.details": "Statement details",
+  "cost.statement.superseded": "Replaced",
+  "cost.statement.current": "Current",
+  "cost.statement.details": "Details",
   "cost.statement.quantity": "Evidenced message quantity: {count}",
   "cost.statement.quantityUnknown": "Not established",
   "cost.statement.difference": "Difference from the provisional estimate",
@@ -605,7 +577,7 @@ export const englishTenantMessages = {
   "cost.statement.upstreamEvidence":
     "References {count} upstream publications as supporting evidence; the customer amount follows accepted terms.",
   "cost.statement.published": "Published {date}",
-  "cost.statement.closeDetails": "Close details",
+  "cost.statement.closeDetails": "Close",
   "cost.statement.purpose.UPSTREAM_CHARGE": "External provider statement",
   "cost.statement.purpose.CUSTOMER_CHARGE":
     "Accepted customer tariff statement",
@@ -757,33 +729,30 @@ export const englishTenantMessages = {
   "cost.pricingType.free_customer_service": "Free customer-service pricing",
   "cost.pricingType.free_entry_point": "Free entry-point pricing",
   "cost.manage.reviewVersion": "Review this version’s rates and source",
-  "cost.title": "Meta usage and costs",
+  "cost.title": "WhatsApp costs",
   "cost.description":
-    "Amounts are provisional and remain separate by account, purpose, currency and traffic source. Unresolved messages are excluded from priced totals. Customer-paid estimates are external costs, not an amount due to WasalX.",
-  "cost.account": "Messaging account",
-  "cost.unattributed": "Unattributed history",
+    "Amounts are provisional and kept separate by account, purpose, currency and traffic source. Messages that are not priced yet are not in the totals. Customer-paid estimates are external costs, not an amount due to WasalX.",
+  "cost.account": "Account",
+  "cost.unattributed": "Not linked to an account",
   "cost.accountFallback": "Messaging account {count}",
   "cost.from": "From (UTC)",
   "cost.to": "Until (UTC, exclusive)",
-  "cost.export": "Export complete CSV",
+  "cost.export": "Export",
   "cost.exporting": "Preparing export…",
   "cost.invalidPeriod": "Choose an ordered period of no more than 366 days.",
-  "cost.failed":
-    "Cost evidence could not be loaded or the complete result is too large. Try a shorter period.",
+  "cost.failed": "Costs could not be loaded. Try a shorter period.",
   "cost.retry": "Try again",
-  "cost.loading": "Loading cost evidence…",
-  "cost.coverage":
-    "{delivered} delivered · {estimated} priced · {unresolved} unresolved · {free} reported free",
+  "cost.loading": "Loading costs…",
   "cost.partialPeriod": "Whole period needed",
   "cost.wholePeriod": "View whole rate period",
   "cost.tableCaption":
-    "Current assessments. Later evidence can revise these estimates.",
-  "cost.when": "Message time (UTC)",
-  "cost.basis": "Cost basis",
-  "cost.state": "Evidence",
-  "cost.amount": "Provisional amount",
+    "Cost of each message. Estimates can change when Meta sends more details.",
+  "cost.when": "Time (UTC)",
+  "cost.basis": "Type",
+  "cost.state": "Status",
+  "cost.amount": "Estimate",
   "cost.pending": "Unpriced",
-  "cost.empty": "No message cost evidence in this period.",
+  "cost.empty": "No message costs in this period.",
   "cost.pages": "Cost results pages",
   "cost.previous": "Previous",
   "cost.next": "Next",

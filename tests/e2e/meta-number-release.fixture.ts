@@ -4,6 +4,8 @@ import {installMetaRoutingReadFixture} from './meta-routing.fixture';
 import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
 import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
+import {englishOfficialAdminMessages} from '../../lib/i18n/messages/en/official-admin';
+import {arabicOfficialAdminMessages} from '../../lib/i18n/messages/ar/official-admin';
 import type {NumberReleaseView} from '../../lib/meta-number-release-intent';
 import type {MetaAddAccessActivationView} from '../../packages/core/src/meta-add-access-activation-contract';
 
@@ -16,6 +18,7 @@ export function consumeExpectedNumberReleaseDenial(page:Page,message:ConsoleMess
 /** Local HTTP fixtures only: no number reservation, provider account or live release is modified. */
 export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:string,info:TestInfo){
   const copy:Readonly<Record<string,string>>=locale==='ar'?arabicTenantMessages:englishTenantMessages,t=(key:string)=>copy[`tenant.metaNumberRelease.${key}`]!;
+  const admin=locale==='ar'?arabicOfficialAdminMessages:englishOfficialAdminMessages;
   const id='12000000-0000-4000-8000-000000000071',routeId='79000000-0000-4000-8000-000000000004',operationId='79000000-0000-4000-8000-000000000005',releaseId='79000000-0000-4000-8000-000000000007';
   const binding={routeId,phoneNumberId:'1234567890',disconnectOperationId:operationId};
   let view:NumberReleaseView={...binding,disconnectOperationId:null,releaseId:null,state:'REVOKED',reconnectRequiresNewConnection:true};
@@ -51,7 +54,7 @@ export async function metaNumberReleaseJourney(page:Page,locale:'en'|'ar',role:s
   const detail=page.getByRole('dialog',{name:copy['tenant.connection.detailsLabel'],exact:true});
   const open=async()=>{await page.goto(`/app?view=connections&connection=${id}`,{waitUntil:"commit"});await expect(page.locator('[data-application-ready="true"]')).toBeVisible();return detail.locator(`section[aria-labelledby="number-release-${id}"]`);};
   let section=await open();const act=()=>section.getByRole('button',{name:t('action'),exact:true}),refresh=()=>section.getByRole('button',{name:t('refresh'),exact:true});
-  const dialog=()=>page.getByRole('dialog',{name:t('confirmTitle'),exact:true}),confirm=()=>dialog().getByRole('button',{name:t('action'),exact:true});
+  const dialog=()=>page.getByRole('dialog',{name:admin['officialAdmin.release.confirm'].replace('{name}','Release review'),exact:true}),confirm=()=>dialog().getByRole('button',{name:t('action'),exact:true});
   const retiredAccess=async()=>{
     const saved=detail.locator(`section[aria-labelledby="saved-access-${id}"]`);
     await expect(saved.getByText(copy['tenant.metaActivation.completed'],{exact:true})).toBeVisible();

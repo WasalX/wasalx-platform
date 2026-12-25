@@ -31,6 +31,9 @@ import { useVisibleRefresh } from "./use-visible-refresh";
 import { ListPagingControl } from "./list-paging";
 import { listPagePath } from "../lib/list-page.ts";
 import { formatDateTime } from "../lib/i18n/format";
+import { Card, Tag, type Hue } from "./design-system/kit";
+import { MetaTemplateList } from "./MetaTemplateList";
+import styles from "./MetaAdmin.module.css";
 
 type Props = {
   connectionId: string;
@@ -55,6 +58,16 @@ const reasons = new Set([
   "RUNTIME_UNQUALIFIED",
   "PROVIDER_READ_UNAVAILABLE",
 ]);
+const stateHue: Record<MetaTemplatePreparationView["state"], Hue> = {
+  PENDING: "amber",
+  REVIEW: "sky",
+  COPYING: "amber",
+  PARTIAL: "coral",
+  OUTCOME_UNKNOWN: "coral",
+  READY: "teal",
+  HELD: "amber",
+  CANCELLED: "gray",
+};
 class RequestFailure extends Error {
   constructor(readonly status: number) {
     super("META_TEMPLATE_REQUEST_FAILED");
@@ -67,15 +80,13 @@ export function MetaTemplatePreparation(props: Props) {
   const titleId = useId(),
     bodyId = useId();
   return (
-    <section
-      className="connection-detail-section meta-template-preparation"
+    <Card
+      flush
+      className={`meta-template-preparation ${styles.flushCard}`}
       aria-labelledby={titleId}
     >
-      <div className="connection-detail-section-head">
-        <div>
-          <h3 id={titleId}>{t("tenant.metaTemplates.title")}</h3>
-          <p>{t("tenant.metaTemplates.description")}</p>
-        </div>
+      <div className={styles.head}>
+        <h3 id={titleId}>{t("tenant.metaTemplates.title")}</h3>
         <button
           type="button"
           className="button small secondary"
@@ -99,7 +110,12 @@ export function MetaTemplatePreparation(props: Props) {
           />
         ) : null}
       </div>
-    </section>
+      <MetaTemplateList
+        key={`${props.tenantId}:${props.connectionId}`}
+        connectionId={props.connectionId}
+        mutationHeaders={props.mutationHeaders}
+      />
+    </Card>
   );
 }
 
@@ -517,21 +533,47 @@ function TemplateSession({
 
   return (
     <div className="meta-template-body">
-      <p className="connection-detail-note">
-        {t("tenant.metaTemplates.boundary")}
-      </p>
-      {!canWrite ? <p>{t("tenant.metaTemplates.readOnly")}</p> : null}
+      <div className={styles.head}>
+        {view ? (
+          <div role="status">
+            <Tag filled hue={stateHue[view.state]}>
+              {t(`tenant.metaTemplates.state.${view.state}`)}
+            </Tag>
+          </div>
+        ) : (
+          <span />
+        )}
+        <button
+          type="button"
+          className="button small secondary"
+          disabled={loading || writing || Boolean(confirmation)}
+          onClick={() => void refresh()}
+        >
+          {t(
+            loading
+              ? "tenant.metaTemplates.loading"
+              : "tenant.metaTemplates.refresh",
+          )}
+        </button>
+      </div>
+      {!canWrite ? (
+        <p className={styles.note}>{t("tenant.metaTemplates.readOnly")}</p>
+      ) : null}
       {!loading && !storageReady ? (
-        <p role="alert">{t("tenant.metaTemplates.error.storage")}</p>
+        <p role="alert" className={styles.alert}>
+          {t("tenant.metaTemplates.error.storage")}
+        </p>
       ) : null}
       {error && error !== "storage" ? (
-        <p role="alert">{t(`tenant.metaTemplates.error.${error}`)}</p>
+        <p role="alert" className={styles.alert}>
+          {t(`tenant.metaTemplates.error.${error}`)}
+        </p>
       ) : null}
       {notice ? (
         <p role="status">{t(`tenant.metaTemplates.notice.${notice}`)}</p>
       ) : null}
       {intent ? (
-        <div className="meta-template-pending" role="status">
+        <div className={styles.pending} role="status">
           <p>{t("tenant.metaTemplates.pending")}</p>
           <button
             type="button"
@@ -555,20 +597,6 @@ function TemplateSession({
           </button>
         </div>
       ) : null}
-      <div className="connection-detail-authorization-actions">
-        <button
-          type="button"
-          className="button small secondary"
-          disabled={loading || writing || Boolean(confirmation)}
-          onClick={() => void refresh()}
-        >
-          {t(
-            loading
-              ? "tenant.metaTemplates.loading"
-              : "tenant.metaTemplates.refresh",
-          )}
-        </button>
-      </div>
       {page && (!view || view.state === "CANCELLED") ? (
         <div className="meta-template-create">
           {canWrite && page.prepare ? (
@@ -622,7 +650,7 @@ function TemplateSession({
       ) : null}
       {view ? (
         <div className="meta-template-review">
-          <dl className="meta-template-context">
+          <dl className={styles.facts}>
             <div>
               <dt>{t("tenant.metaTemplates.source")}</dt>
               <dd>
@@ -636,17 +664,8 @@ function TemplateSession({
               </dd>
             </div>
           </dl>
-          <p role="status">{t(`tenant.metaTemplates.state.${view.state}`)}</p>
-          {view.observedAt ? (
-            <p>
-              {t("tenant.metaTemplates.observed")}{" "}
-              <time dateTime={view.observedAt}>
-                {formatDateTime(view.observedAt, locale)}
-              </time>
-            </p>
-          ) : null}
           {view.reasons.length ? (
-            <ul>
+            <ul className={styles.reasons}>
               {view.reasons.map((reason) => (
                 <li key={reason}>
                   {t(
@@ -663,83 +682,109 @@ function TemplateSession({
               )}
             </p>
           ) : null}
-          <fieldset disabled={!canCopy || Boolean(confirmation)}>
-            <legend>{t("tenant.metaTemplates.templates")}</legend>
-            <p>{t("tenant.metaTemplates.selectionHelp")}</p>
-            {view.choices.length ? (
-              <ul className="meta-template-choices">
-                {view.choices.map((choice) => (
-                  <li key={choice.id}>
-                    <label>
-                      <input
-                        type="checkbox"
-                        aria-labelledby={`${targetId}-${choice.id}`}
-                        checked={selection.includes(choice.id)}
-                        disabled={
-                          !choice.selectable ||
-                          !canCopy ||
-                          (!selection.includes(choice.id) &&
-                            selection.length >= 500)
-                        }
-                        onChange={(event) =>
-                          setSelection((current) =>
-                            event.target.checked
-                              ? [...current, choice.id]
-                              : current.filter((id) => id !== choice.id),
-                          )
-                        }
-                      />
-                      <span id={`${targetId}-${choice.id}`}>
-                        <bdi>{choice.name}</bdi> <bdi>({choice.language})</bdi>
-                        <small>
-                          {t(
-                            `tenant.metaTemplates.compatibility.${choice.compatibility}`,
-                          )}
-                        </small>
-                      </span>
-                    </label>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>{t("tenant.metaTemplates.noTemplates")}</p>
-            )}
-          </fieldset>
-          <div className="connection-detail-authorization-actions">
-            <button
-              type="button"
-              className="button secondary"
-              disabled={blocked || !view.actions.observe}
-              onClick={() => action("OBSERVE")}
-            >
-              {t("tenant.metaTemplates.observe")}
-            </button>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={blocked || !view.actions.reconcile}
-              onClick={() => action("RECONCILE")}
-            >
-              {t("tenant.metaTemplates.reconcile")}
-            </button>
-            <button
-              type="button"
-              className="button primary"
-              disabled={!canCopy || selection.length === 0}
-              onClick={() => action("COPY")}
-            >
-              {t("tenant.metaTemplates.reviewCopy")}
-            </button>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={blocked || copyUnresolved || !view.actions.cancel}
-              onClick={() => action("CANCEL")}
-            >
-              {t("tenant.metaTemplates.cancelPlan")}
-            </button>
+          {view.choices.length || view.observedAt ? (
+            <fieldset disabled={!canCopy || Boolean(confirmation)}>
+              <legend>{t("tenant.metaTemplates.templates")}</legend>
+              {view.choices.length ? (
+                <ul className="meta-template-choices">
+                  {view.choices.map((choice) => (
+                    <li key={choice.id}>
+                      <label>
+                        <input
+                          type="checkbox"
+                          aria-labelledby={`${targetId}-${choice.id}`}
+                          checked={selection.includes(choice.id)}
+                          disabled={
+                            !choice.selectable ||
+                            !canCopy ||
+                            (!selection.includes(choice.id) &&
+                              selection.length >= 500)
+                          }
+                          onChange={(event) =>
+                            setSelection((current) =>
+                              event.target.checked
+                                ? [...current, choice.id]
+                                : current.filter((id) => id !== choice.id),
+                            )
+                          }
+                        />
+                        <span id={`${targetId}-${choice.id}`}>
+                          <bdi>{choice.name}</bdi>{" "}
+                          <bdi>({choice.language})</bdi>
+                          <small>
+                            {t(
+                              `tenant.metaTemplates.compatibility.${choice.compatibility}`,
+                            )}
+                          </small>
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>{t("tenant.metaTemplates.noTemplates")}</p>
+              )}
+            </fieldset>
+          ) : null}
+          {/* Only what this review allows now is offered. */}
+          <div className={styles.actions}>
+            {view.actions.copy ? (
+              <button
+                type="button"
+                className="button primary"
+                disabled={!canCopy || selection.length === 0}
+                onClick={() => action("COPY")}
+              >
+                {t("tenant.metaTemplates.reviewCopy")}
+              </button>
+            ) : null}
+            {view.actions.observe ? (
+              <button
+                type="button"
+                className={`button ${view.actions.copy || view.actions.reconcile ? "secondary" : "primary"}`}
+                disabled={blocked}
+                onClick={() => action("OBSERVE")}
+              >
+                {t("tenant.metaTemplates.observe")}
+              </button>
+            ) : null}
+            {view.actions.reconcile ? (
+              <button
+                type="button"
+                className={`button ${view.actions.copy ? "secondary" : "primary"}`}
+                disabled={blocked}
+                onClick={() => action("RECONCILE")}
+              >
+                {t("tenant.metaTemplates.reconcile")}
+              </button>
+            ) : null}
+            {view.actions.cancel ? (
+              <button
+                type="button"
+                className={`button ${styles.quiet}`}
+                disabled={blocked || copyUnresolved}
+                onClick={() => action("CANCEL")}
+              >
+                {t("tenant.metaTemplates.cancelPlan")}
+              </button>
+            ) : null}
           </div>
-          <p>{t("tenant.metaTemplates.closeHelp")}</p>
+          <details className={styles.more}>
+            <summary>{t("officialAdmin.more")}</summary>
+            <div className={styles.moreBody}>
+              {view.observedAt ? (
+                <p>
+                  {t("tenant.metaTemplates.observed")}{" "}
+                  <time dateTime={view.observedAt}>
+                    {formatDateTime(view.observedAt, locale)}
+                  </time>
+                </p>
+              ) : null}
+              <p>{t("tenant.metaTemplates.boundary")}</p>
+              <p>{t("tenant.metaTemplates.selectionHelp")}</p>
+              <p>{t("tenant.metaTemplates.closeHelp")}</p>
+            </div>
+          </details>
           {confirmation ? (
             <InlineConfirmation
               aria-labelledby={confirmationId}
@@ -767,7 +812,7 @@ function TemplateSession({
                     </li>
                   ))}
               </ul>
-              <div className="connection-detail-authorization-actions">
+              <div className={styles.actions}>
                 <button
                   type="button"
                   className="button secondary"

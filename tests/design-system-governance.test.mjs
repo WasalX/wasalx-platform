@@ -1169,10 +1169,10 @@ test("Slice 2 connections and Meta panels keep live-region, control sizing, Arab
   assert.match(connectionDetail, /<input[^>]*ref=\{disconnectInput\}[^>]*dir="ltr"/u);
   assert.doesNotMatch(metaCostUsage, /<bdi\s+dir="ltr"\s*>[^<]*t\(\s*"cost\.(?:partialPeriod|pending)"\s*,?\s*\)/u);
   assert.doesNotMatch(metaCostStatements, /<bdi\s+dir="ltr"\s*>[^<]*t\(\s*"cost\.pending"\s*,?\s*\)/u);
-  assert.match(metaCostUsage, /item\.amount\s*===\s*null\s*\?\s*t\(\s*"cost\.partialPeriod"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
-  assert.match(metaCostUsage, /row\.amount\s*===\s*null\s*\?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
-  assert.match(metaCostStatements, /currentDetail\.estimatedAmount\s*==\s*null\s*\?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
-  assert.match(metaCostStatements, /currentDetail\.difference\s*===\s*null\s*\?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
+  assert.match(metaCostUsage, /item\.amount\s*===\s*null\s*\?\s*\(?\s*t\(\s*"cost\.partialPeriod"\s*,?\s*\)\s*\)?\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
+  assert.match(metaCostUsage, /row\.amount\s*===\s*null\s*\?\s*\(?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*\)?\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
+  assert.match(metaCostStatements, /currentDetail\.estimatedAmount\s*==\s*null\s*\?\s*\(?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*\)?\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
+  assert.match(metaCostStatements, /currentDetail\.difference\s*===\s*null\s*\?\s*\(?\s*t\(\s*"cost\.pending"\s*,?\s*\)\s*\)?\s*:\s*\(?\s*<bdi\s+dir="ltr"\s*>/u);
 
   // L1: Disclosure aria-expanded, decorative glyphs aria-hidden, PIN aria-invalid, and explicit button types.
   assert.match(connectionDetail, /<button[^>]*type="button"[^>]*className="text-button connection-detail-advanced-toggle"[^>]*aria-expanded=\{advancedPasskeyOpen\}/su);

@@ -152,6 +152,12 @@ export function registerMetaCostCaptures(
       };
 
       // #1445: the period fields show their values in the page locale below them.
+      await cost
+        .getByRole("combobox", {
+          name: t("officialAdmin.costs.month"),
+          exact: true,
+        })
+        .selectOption("custom");
       const period = (["cost.from", "cost.to"] as const).map((key) =>
         cost.getByLabel(t(key), { exact: true }),
       );
