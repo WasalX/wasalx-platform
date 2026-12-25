@@ -65,6 +65,7 @@ const arabicApplicationSpecs = [
 const tenantSpecs = [
   ...(language === "ar" ? arabicApplicationSpecs : englishApplicationSpecs),
   ...(role === "tenant_owner" ? ["public-site.spec.ts", "public-site-surfaces.spec.ts"] : []),
+  "workspace-setup.spec.ts",
   "meta-billing-diagnostic.spec.ts",
   "meta-account-policy.spec.ts",
   "meta-account-transition.spec.ts",

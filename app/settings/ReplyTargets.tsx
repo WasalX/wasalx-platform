@@ -186,6 +186,11 @@ export function ReplyTargets(props: SetupScreenProps) {
       </Tag>
     ));
   };
+  // A column that says the same on every row only shows once it differs.
+  const times = TARGET_TIMES.filter(
+    (key) => key !== "update_minutes" || rows.some((row) => row[key] !== null),
+  );
+  const showHours = rows.some((row) => row.hours_id !== rows[0]?.hours_id);
   return (
     <div className={styles.screen}>
       {canManage ? (
@@ -217,12 +222,14 @@ export function ReplyTargets(props: SetupScreenProps) {
             <thead>
               <tr>
                 <th scope="col">{t("workspaceSetup.targets.target")}</th>
-                {TARGET_TIMES.map((key) => (
+                {times.map((key) => (
                   <th key={key} scope="col">
                     {t(timeLabel[key])}
                   </th>
                 ))}
-                <th scope="col">{t("workspaceSetup.targets.hours")}</th>
+                {showHours ? (
+                  <th scope="col">{t("workspaceSetup.targets.hours")}</th>
+                ) : null}
                 <th scope="col">{t("workspaceSetup.targets.usedFor")}</th>
               </tr>
             </thead>
@@ -253,14 +260,16 @@ export function ReplyTargets(props: SetupScreenProps) {
                       <bdi>{row.name}</bdi>
                     )}
                   </th>
-                  {TARGET_TIMES.map((key) => (
+                  {times.map((key) => (
                     <td data-label={t(timeLabel[key])} key={key}>
                       {time(row[key])}
                     </td>
                   ))}
-                  <td data-label={t("workspaceSetup.targets.hours")}>
-                    <bdi>{row.hours_name}</bdi>
-                  </td>
+                  {showHours ? (
+                    <td data-label={t("workspaceSetup.targets.hours")}>
+                      <bdi>{row.hours_name}</bdi>
+                    </td>
+                  ) : null}
                   <td data-label={t("workspaceSetup.targets.usedFor")}>
                     <span className={styles.teams}>{teams(row)}</span>
                   </td>

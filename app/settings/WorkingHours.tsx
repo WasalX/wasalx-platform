@@ -338,7 +338,16 @@ export function WorkingHours(props: SetupScreenProps) {
                   key={item.id}
                 >
                   <Row
-                    detail={<OpenLabel hours={item} now={now} />}
+                    detail={
+                      item.editable && item.used_by > 0 ? (
+                        t(
+                          `workspaceSetup.hours.uses.${pluralCategory(locale, item.used_by)}`,
+                          { count: formatNumber(item.used_by, locale) },
+                        )
+                      ) : (
+                        <OpenLabel hours={item} now={now} />
+                      )
+                    }
                     end={
                       item.default ? (
                         <Tag filled hue="violet">
@@ -354,17 +363,7 @@ export function WorkingHours(props: SetupScreenProps) {
                     }
                     onOpen={() => open(item.id)}
                     title={<bdi>{item.name}</bdi>}
-                  >
-                    <small>
-                      {formatTimeZone(item.timezone, locale)}
-                      {item.used_by > 0
-                        ? ` · ${t(
-                            `workspaceSetup.hours.uses.${pluralCategory(locale, item.used_by)}`,
-                            { count: formatNumber(item.used_by, locale) },
-                          )}`
-                        : null}
-                    </small>
-                  </Row>
+                  />
                 </li>
               ))}
             </ul>

@@ -27,6 +27,7 @@
   .table tbody tr:first-child { border-block-start: 0; }
   .table tbody tr :is(th, td), .table tbody tr :is(th, td):first-child { min-inline-size: 0; block-size: auto; padding: 0; }
   .table tbody th { flex: 1 0 100%; }
+  .table tbody th .name { min-block-size: 0; }
   .table td { display: inline-flex; max-inline-size: 100%; align-items: center; gap: var(--wx-space-1); }
   .table td::before { flex: none; color: var(--muted); font-size: var(--wx-font-size-2); content: attr(data-label); }
   .table td:last-child { flex: 1 0 100%; }

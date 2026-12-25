@@ -27,7 +27,6 @@
 .list { margin-inline: calc(-1 * var(--wx-space-4)); }
 .list > li { padding-inline: 0; }
 .list + button { margin-block-start: var(--wx-space-2); }
-.list small { color: var(--muted); font-size: var(--wx-font-size-2); }
 .uses { margin: 0; padding-inline-start: var(--wx-space-6); }
 
 @media (max-width: 1000px) {
@@ -35,6 +34,10 @@
 }
 @media (max-width: 760px) {
   /* Two times and a remove button go under a long day name. */
-  .day { flex-wrap: wrap; row-gap: 0; }
+  .day { flex-wrap: wrap; gap: 0 var(--wx-space-2); }
   .dayName { flex: none; }
+  .dayName svg { inline-size: var(--wx-space-3); }
+  /* A long zone name wraps before the name of the hours does. */
+  .head h2 { max-inline-size: 60%; flex: 1 0 auto; }
+  .zone { min-inline-size: 0; text-align: end; }
 }

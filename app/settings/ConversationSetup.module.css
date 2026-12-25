@@ -185,7 +185,6 @@
   background: transparent;
   color: var(--muted);
   padding: 0;
-  padding-inline-end: var(--wx-space-2);
   font-size: var(--wx-font-size-2);
 }
 .tags button:hover {
@@ -231,7 +230,7 @@
 .editorBody {
   display: grid;
   gap: var(--wx-space-4);
-  padding: var(--wx-space-4) var(--wx-space-4) 0;
+  padding: var(--wx-space-4);
 }
 .delete {
   margin-inline-end: auto;
@@ -468,6 +467,10 @@
   }
   .replyName {
     flex-basis: 100%;
+  }
+  /* The whole row is the touch target, so the name keeps its text height. */
+  .replyName > button:not(:disabled) {
+    min-block-size: 0;
   }
   .replyShortcut:empty {
     display: none;
