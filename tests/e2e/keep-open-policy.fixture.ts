@@ -146,7 +146,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
     await entrySettings.getByRole("button", { name: t("bot.entry.add"), exact: true }).click();
     const row = entryRows.nth(index);
     await expect(row.getByLabel(t("bot.entry.status"))).toHaveValue("false");
-    await row.getByLabel(t("bot.entry.aliases")).fill(`Topic ${index}\nموضوع ${index}`);
+    await row.getByRole("textbox", { name: t("bot.entry.aliases") }).fill(`Topic ${index}\nموضوع ${index}`);
     const destination = row.getByLabel(t("bot.entry.target"));
     await expect(destination).toHaveCount(1);
     await destination.selectOption(target);
@@ -222,12 +222,12 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   await expectNoInternalIds();
   await bot.openSettings();
   for (const invalid of ["1", "Main menu", "Topic 1"]) {
-    await entryRows.first().getByLabel(t("bot.entry.aliases")).fill(invalid);
+    await entryRows.first().getByRole("textbox", { name: t("bot.entry.aliases") }).fill(invalid);
     await expect(editor.getByRole("alert")).toContainText(t("bot.entry.invalid", { min: number(1), max: number(10), length: number(80) }));
     await bot.save();
     expect(writes).toHaveLength(0);
   }
-  await entryRows.first().getByLabel(t("bot.entry.aliases")).fill("Topic 0\nموضوع 0");
+  await entryRows.first().getByRole("textbox", { name: t("bot.entry.aliases") }).fill("Topic 0\nموضوع 0");
   await entryRows.first().getByLabel(t("bot.entry.status")).selectOption("true");
   await pause.fill("90");
   await menu.selectOption("false");

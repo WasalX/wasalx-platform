@@ -67,7 +67,7 @@ export async function runCaseLifecycle({page,db,origin,tenantId,connectionId,bin
   const search=page.getByRole('searchbox',{name:'Search cases'});
   await search.fill(reference);
   const show=name=>page.getByRole('group',{name:'Filter by status'}).getByRole('button',{name,exact:true}).click();
-  const rowFor=ticket=>page.getByRole('row').filter({has:page.getByRole('button',{name:`Open support case #${ticket} in the agent workspace`,exact:true})});
+  const rowFor=ticket=>page.getByRole('row').filter({has:page.getByRole('button',{name:`Open case #${ticket}`,exact:true})});
   const prepare=rowFor(target.zammad_ticket_number).getByRole('button',{name:/^Start next case/u});
   await prepare.click();
   const dialog=page.getByRole('alertdialog');

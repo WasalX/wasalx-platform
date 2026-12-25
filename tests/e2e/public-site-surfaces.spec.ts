@@ -448,7 +448,7 @@ test("saved trigger rules match references and keep every linked ticket navigabl
       .locator(".inbox-history-entry")
       .last()
       .getByRole("button", {
-        name: (arabic ? "تذكرة " : "Ticket ") + id,
+        name: (arabic ? "حالة " : "Case ") + id,
         exact: true,
       })
       .click();
@@ -677,7 +677,7 @@ test("ticket status, status views and multiple email threads stay consistent wit
     .locator(".inbox-history-entry")
     .last()
     .getByRole("button", {
-      name: (arabic ? "تذكرة " : "Ticket ") + "#1042",
+      name: (arabic ? "حالة " : "Case ") + "#1042",
       exact: true,
     })
     .click();

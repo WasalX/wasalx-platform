@@ -76,7 +76,7 @@ export const placesByRole: Record<
     All: "library",
     Bots: "automation",
     "Case rules": "rules",
-    Clients: "routing",
+    Customers: "routing",
     Actions: "plugins",
   };
   const home = { Overview: "overview", Messages: "deliveries", Cases: "cases" };

@@ -87,7 +87,7 @@ if (role === "tenant_owner") {
 
     await open(page, "groups");
     await page
-      .getByRole("button", { name: "Configure Riyadh · Field team" })
+      .getByRole("button", { name: "Settings for Riyadh · Field team" })
       .click();
     const groupDialog = page.getByRole("dialog", {
       name: "Riyadh · Field team",
@@ -124,7 +124,7 @@ if (role === "tenant_owner") {
       );
     await page.getByRole("button", { name: "Try it" }).click();
     await expect(page.locator(".test-result")).toContainText(
-      "Would be held for review because it exceeds the group limit of 20.",
+      "A person would check this message, because it has more than 20 references.",
     );
     await page
       .getByRole("button", { name: "Ten-digit reference", exact: true })
@@ -284,8 +284,8 @@ if (role === "tenant_owner") {
         page.locator("select option").filter({
           hasText:
             language === "en"
-              ? /Count provenance.*Members: —/u
-              : /Count provenance.*الأعضاء: —/u,
+              ? /Count provenance.*members not known/u
+              : /Count provenance.*عدد الأعضاء غير معروف/u,
         }),
       ).toHaveCount(1);
       await expect(
@@ -307,7 +307,7 @@ if (role === "tenant_owner") {
 
     await open(page, "groups");
     await page
-      .getByRole("button", { name: "Configure Riyadh · Field team" })
+      .getByRole("button", { name: "Settings for Riyadh · Field team" })
       .click();
     const dialog = page.getByRole("dialog", { name: "Riyadh · Field team" });
     await dialog
@@ -328,7 +328,7 @@ if (role === "tenant_owner") {
     const originalRetention = await retention.inputValue();
     await retention.fill("0");
     await expect(history).toContainText(
-      "Retention must be between 1 and 3,650 days.",
+      "Days to keep messages must be between 1 and 3,650.",
     );
     await expect(save).toBeDisabled();
     await retention.fill(originalRetention === "120" ? "121" : "120");
@@ -416,7 +416,7 @@ if (role === "tenant_owner") {
     await open(page, "groups");
     await page
       .getByRole("button", {
-        name: "Configure Riyadh · Field team",
+        name: "Settings for Riyadh · Field team",
         exact: true,
       })
       .click();

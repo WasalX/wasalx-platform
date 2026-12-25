@@ -106,7 +106,7 @@ installApplicationHooks();
     test.skip(testInfo.project.name !== "desktop");
     await open(page, "groups");
     await expect(
-      page.getByRole("button", { name: "Configure Riyadh · Field team" }),
+      page.getByRole("button", { name: "Settings for Riyadh · Field team" }),
     ).toBeVisible();
     await open(page, "rules");
     await expect(page.getByRole("button", { name: /New rule/u })).toBeVisible();

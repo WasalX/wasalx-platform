@@ -314,11 +314,11 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
   await page.keyboard.press("Tab");
   await expect(reason).toBeFocused();
   await reason.fill("Approved group operations");
-  await policyRegion.getByRole("button", { name: "Save changes" }).click();
+  await policyRegion.getByRole("button", { name: "Save" }).click();
   await expect(policyRegion.getByRole("alert")).toContainText(
     "This service is temporarily unavailable.",
   );
-  await policyRegion.getByRole("button", { name: "Save changes" }).click();
+  await policyRegion.getByRole("button", { name: "Save" }).click();
   await expect(policyRegion.getByRole("status")).toContainText(
     "Saved.",
   );
@@ -545,7 +545,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expect(
     page.getByRole("listitem").filter({
       hasText:
-        /Returns desk.*extra linked connection was removed.*Disconnected/u,
+        /Returns desk.*Use the first one\. It still works\..*Disconnected/u,
     }),
   ).toBeVisible();
   await expect(navigationLink(page, "Channels").locator("em")).toHaveCount(

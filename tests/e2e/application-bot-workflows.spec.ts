@@ -823,7 +823,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(sourceCard.getByLabel("Every (minutes)")).toHaveValue("60");
     await connector.selectOption("ZOHO");
     await expect(sourceCard.getByLabel("Zoho CRM address")).toBeVisible();
-    await expect(sourceCard.getByLabel("Service")).toHaveValue("");
+    await expect(sourceCard.getByRole("combobox", { name: /^Service/u })).toHaveValue("");
     await connector.selectOption("HTTP_JSON");
     await expect(sourceCard.getByLabel("Web address (HTTPS)")).toBeVisible();
     await connector.selectOption("MANUAL");

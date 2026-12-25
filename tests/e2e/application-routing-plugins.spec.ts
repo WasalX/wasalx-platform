@@ -304,7 +304,7 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
     await open(page, "plugins");
     await page.getByRole("button", { name: "Edit action" }).click();
     const form = page.locator(".bot-action-form");
-    await form.getByRole("button", { name: "Try it" }).click();
+    await form.getByRole("button", { name: "Run test" }).click();
     await expect(form.getByRole("button", { name: "Running…" })).toBeDisabled();
     for (let second = 0; second < 32 && statusChecks <= 30; second += 1) {
       const previousChecks = statusChecks;
