@@ -102,13 +102,16 @@
 @media (max-width: 760px) {
   .header {
     min-block-size: 4rem;
+    flex-wrap: wrap;
     gap: var(--wx-space-1);
     padding: var(--wx-space-2);
     padding-inline-end: var(--wx-space-3);
   }
 
+  /* With large text the buttons move under the name instead of covering it. */
   .identity {
     min-block-size: 2.75rem;
+    min-inline-size: 6rem;
     gap: var(--wx-space-2);
   }
 

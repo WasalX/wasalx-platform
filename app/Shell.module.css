@@ -272,6 +272,8 @@
 .tabs a {
   display: flex;
   min-block-size: 2.75rem;
+  min-inline-size: 2.75rem;
+  justify-content: center;
   flex: none;
   align-items: center;
   border-block-end: 2px solid transparent;
@@ -522,6 +524,12 @@
     inset-inline-end: var(--wx-space-6);
   }
 
+  /* With large text the three tools stay touch size, so the title keeps its room. */
+  .tools > button,
+  .tools :global(.notification) {
+    inline-size: min(2.75rem, max(44px, 12vw));
+  }
+
   .account i {
     display: none;
   }
@@ -537,7 +545,12 @@
   }
 
   .heading {
-    padding-inline-end: calc(3 * var(--wx-space-12) + var(--wx-space-3));
+    --shell-tools-width: max(156px, 42vw);
+
+    padding-inline-end: min(
+      calc(3 * var(--wx-space-12) + var(--wx-space-3)),
+      var(--shell-tools-width)
+    );
   }
 
   .accountPage .heading {

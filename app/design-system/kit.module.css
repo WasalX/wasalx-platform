@@ -58,6 +58,8 @@
 .tag bdi {
   min-inline-size: 0;
   overflow: hidden;
+  /* Arabic letters are taller than the compact line and would lose their dots. */
+  line-height: var(--wx-line-height-relaxed);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -313,6 +315,13 @@ button.rowTitle::after {
   .avatar,
   .tile {
     border: 1px solid CanvasText;
+  }
+  .tag svg,
+  .tile svg {
+    color: CanvasText;
+  }
+  .dot {
+    background: CanvasText;
   }
   .segmented button[aria-pressed="true"] {
     forced-color-adjust: none;

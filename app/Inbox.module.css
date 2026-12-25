@@ -1,6 +1,6 @@
 /* The open private or email conversation: header, thread, reply field, and the details beside or above it. */
 .workspace { position: relative; display: grid; min-inline-size: 0; min-block-size: 0; block-size: var(--wx-inbox-block-size, calc(100dvh - var(--wx-space-4))); grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--wx-space-2); color: var(--wx-color-text); }
-.workspace:has(> aside) { grid-template-columns: minmax(0, 1fr) auto; }
+.workspace:has(> aside) { grid-template-columns: minmax(0, 1fr) min(18.25rem, 42%); }
 .conversation { position: relative; display: flex; min-inline-size: 0; min-block-size: 0; flex-direction: column; overflow: hidden; border: 1px solid var(--wx-color-border); border-radius: var(--wx-radius-panel); background: var(--wx-color-wall); }
 
 /* The heading takes focus when a conversation opens; it is not a control. */

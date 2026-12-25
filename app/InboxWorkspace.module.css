@@ -1,10 +1,11 @@
-/* The shell sets --wx-inbox-chrome to the height it keeps around the Inbox. */
+/* With large text the list takes a share of the width, so the conversation always keeps the rest.
+   The shell sets --wx-inbox-chrome to the height it keeps around the Inbox. */
 .workspace {
   display: grid;
   min-inline-size: 0;
   block-size: calc(100dvh - var(--wx-inbox-chrome, var(--wx-space-4)));
   min-block-size: 24rem;
-  grid-template-columns: 22.25rem minmax(0, 1fr);
+  grid-template-columns: min(22.25rem, 42%) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: var(--wx-space-2);
 }
@@ -24,7 +25,7 @@
 }
 @media (max-width: 1199px) {
   .workspace {
-    grid-template-columns: 18.75rem minmax(0, 1fr);
+    grid-template-columns: min(18.75rem, 42%) minmax(0, 1fr);
   }
 }
 @media (max-width: 760px) {
