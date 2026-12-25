@@ -25,6 +25,7 @@ import { assertSignedMailboxPaging, assertSignedMailboxTablet } from "./support/
 import { assertWorkspacePicker } from "./support/workspace-picker.fixture.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
 import { testTls } from "./helpers/meta-simulation-fixture.mjs";
+import { conversationFromTicket } from "../lib/conversation-list.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { languageTag, textDirection } from "../lib/i18n/locales.ts";
 import { chromium, expect } from "@playwright/test";
@@ -1837,6 +1838,15 @@ async function assertSignedOwnerPhone(t, { browser, context, identity, origin, r
         switch (operation) {
           case "CHECK":
             return { allowed: true };
+          case "CONVERSATION_LIST":
+            return { items: [conversationFromTicket(ticket)], next_cursor: null, counts: { all: 1, waiting: 0, mine: 0 } };
+          case "SAVED_REPLY_LIST":
+          case "TAG_LIST":
+            return { items: [], next_cursor: null, can_manage: false };
+          case "FIELD_LIST":
+            return { items: [], can_manage: false };
+          case "CONVERSATION_FIELDS_SHOW":
+            return { values: {} };
           case "LIST":
             return { items: !input.ticket_number || input.ticket_number === ticket.number ? [ticket] : [], next_cursor: null };
           case "SHOW":
@@ -1858,12 +1868,12 @@ async function assertSignedOwnerPhone(t, { browser, context, identity, origin, r
         await expect(page.locator("html")).toHaveAttribute("lang", locale);
         const inbox = await waitForTenantView(page, "inbox");
         const row = inbox.getByRole("button").filter({ hasText: ticket.title });
-        await expect(row).toContainText(team.name);
-        await expect(row).toContainText(copy["inbox.channel.email"]);
         await row.click();
-        await expect(inbox.getByRole("heading", { name: ticket.title, exact: true })).toBeVisible();
-        await expect(inbox.locator("#inbox-team")).toHaveValue(team.id);
+        await expect(inbox.getByRole("heading", { name: ticket.customer, exact: true })).toBeVisible();
         await expect(inbox.getByText(body, { exact: true })).toBeVisible();
+        await inbox.getByRole("button", { name: copy["conversationPieces.header.details"], exact: true }).click();
+        const details = page.getByRole("dialog", { name: copy["details.title"], exact: true });
+        await expect(details.getByRole("combobox", { name: copy["details.team"], exact: true })).toHaveValue(team.id);
       } finally {
         identity.workspace = undefined;
       }

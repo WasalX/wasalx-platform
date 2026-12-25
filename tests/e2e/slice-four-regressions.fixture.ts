@@ -9,6 +9,7 @@ import {
 } from "../helpers/browser-readiness.mjs";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { waitForTenantView } from "./tenant-view-ready";
+import { emptyConversationExtras } from "./conversation-page";
 
 const deliveryId = "16000000-0000-4000-8000-000000000003";
 const ticket: InboxTicket = {
@@ -128,6 +129,8 @@ export function registerSliceFourRegressionJourneys(
             operation: string;
             input?: Record<string, unknown>;
           };
+          const extras = emptyConversationExtras(operation);
+          if (extras) return route.fulfill({ json: extras });
           if (operation === "CHECK")
             return route.fulfill({ json: { allowed: true } });
           if (operation === "LIST") {

@@ -16,6 +16,7 @@ import {
   viewForNavigation,
 } from "./application-spec.fixture";
 import { expect, test } from "@playwright/test";
+import { emptyConversationExtras } from "./conversation-page";
 
 installApplicationHooks();
 if (role === "tenant_owner") registerOperationsScreenshots("en");
@@ -250,7 +251,8 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
       can_update: false, can_reply: false, owners: [], states: [{ id: "2", name: "open", closed: false }],
       upload_constraints: { accepted: null, maximum_file_bytes: 1048576, maximum_files: 1, maximum_total_bytes: 1048576 } };
     else if (operation === "ARTICLES" && exact({ ticket_id: selectedTicket.id, limit: 50 })) result = { items: [selectedArticle], next_cursor: null };
-    else return route.fallback();
+    else result = emptyConversationExtras(operation);
+    if (!result) return route.fallback();
     inboxReads.push({ operation, input });
     await route.fulfill({ status: 200, json: result });
   });
@@ -277,7 +279,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await open(page, "deliveries");
   await page.getByRole("button", { name: "Open case #10382" }).click();
   await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
-  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.customer, exact: true })).toBeVisible();
   await expect(page.locator('[data-article-id="9082"]')).toContainText(selectedArticle.body);
   expect(inboxReads).toEqual(expect.arrayContaining([
     { operation: "LIST", input: { ticket_number: "10382", limit: 1 } },
@@ -290,7 +292,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await expect(page.getByRole("heading", { level: 1, name: "Message delivery" })).toBeVisible();
   await page.goForward();
   await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
-  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.customer, exact: true })).toBeVisible();
   await expect(page.locator('[data-article-id="9082"]')).toContainText(selectedArticle.body);
 
   await page.goto("/app?view=deliveries&delivery=16000000-0000-4000-8000-000000000003");

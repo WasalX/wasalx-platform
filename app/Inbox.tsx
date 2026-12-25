@@ -823,7 +823,13 @@ export function Inbox({
             if (!currentAccess(generation)) return null;
           }
         }
-        setError({ text: operatorFailureMessage(failure, t("inbox.unknown")) });
+        // "Try again" would be the wrong advice while the first attempt may have arrived.
+        setError({
+          text:
+            (statusOf(failure) ?? 500) >= 500
+              ? t("inbox.unknown")
+              : operatorFailureMessage(failure, t("inbox.unknown")),
+        });
         return null;
       }
       return await finish(intent);

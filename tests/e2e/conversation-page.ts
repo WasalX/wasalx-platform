@@ -23,3 +23,18 @@ export function conversationPage(
     },
   };
 }
+
+/** Empty saved replies, tags and conversation fields, read by every open conversation. */
+export function emptyConversationExtras(operation: string) {
+  switch (operation) {
+    case "SAVED_REPLY_LIST":
+    case "TAG_LIST":
+      return { items: [], next_cursor: null, can_manage: false };
+    case "FIELD_LIST":
+      return { items: [], can_manage: false };
+    case "CONVERSATION_FIELDS_SHOW":
+      return { values: {} };
+    default:
+      return undefined;
+  }
+}

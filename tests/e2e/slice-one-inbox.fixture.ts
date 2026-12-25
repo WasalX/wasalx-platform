@@ -12,7 +12,7 @@ import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
-import { conversationPage } from "./conversation-page";
+import { conversationPage, emptyConversationExtras } from "./conversation-page";
 import { gotoWithClientChunksHeld } from "./tenant-view-ready";
 
 const inbox = "/api/inbox";
@@ -168,6 +168,13 @@ async function installInbox(
     const { operation, input } = route.request().postDataJSON();
     if (["PREVIEW", "REPLY", "UPDATE", "RECEIPT"].includes(operation))
       operations.push(operation);
+    // Filter choices still come from the loaded rows when these are empty.
+    if (operation === "WAITING_SUMMARY")
+      return route.fulfill({ json: { teams: [] } });
+    if (operation === "CONVERSATION_START_OPTIONS")
+      return route.fulfill({ json: { connections: [] } });
+    const extras = emptyConversationExtras(operation);
+    if (extras) return route.fulfill({ json: extras });
     if (operation === "CHECK")
       return route.fulfill({ json: { allowed: true } });
     if (operation === "LIST" && input.ticket_number)
@@ -256,7 +263,10 @@ async function installInbox(
           : {}),
         updated_at: changedAt,
       };
-      if (loseUpdate) return route.abort("failed");
+      if (loseUpdate) {
+        expectedFailure(inbox, 503);
+        return route.fulfill({ status: 503, json: {} });
+      }
       return route.fulfill({
         json: {
           state: "APPLIED",
@@ -407,6 +417,17 @@ export function registerSliceOneInboxJourneys(
     await expect(
       page.getByRole("heading", { name: first.customer!, exact: true }),
     ).toBeVisible();
+  };
+
+  // An open conversation fills the phone, so the navigation is one step back.
+  const leaveConversationOnPhone = async (page: Page) => {
+    if ((page.viewportSize()?.width ?? 0) === 390)
+      await page
+        .getByRole("button", {
+          name: t("conversationPieces.header.back"),
+          exact: true,
+        })
+        .click();
   };
 
   test.describe("Slice 1 Inbox", () => {
@@ -879,6 +900,7 @@ export function registerSliceOneInboxJourneys(
       const nav = page.getByRole("navigation", {
         name: t("tenant.navigation.primary"),
       });
+      await leaveConversationOnPhone(page);
       if ((page.viewportSize()?.width ?? 0) === 390)
         await page
           .getByRole("button", {
@@ -1014,6 +1036,7 @@ export function registerSliceOneInboxJourneys(
         if (dialog.type() === "confirm") confirmations.push(dialog.message());
         await dialog.accept();
       });
+      await leaveConversationOnPhone(page);
       if ((page.viewportSize()?.width ?? 0) === 390)
         await page
           .getByRole("button", {
@@ -1064,6 +1087,7 @@ export function registerSliceOneInboxJourneys(
         dialogs.push({ type: dialog.type(), message: dialog.message() });
         await dialog.accept();
       });
+      await leaveConversationOnPhone(page);
       if ((page.viewportSize()?.width ?? 0) === 390)
         await page
           .getByRole("button", {
