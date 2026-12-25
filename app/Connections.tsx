@@ -287,7 +287,7 @@ function NumberCard({
             state.id === "working" &&
             !isOfficial(row) ? (
             <button
-              className={`button ${styles.add}`}
+              className={`button icon-action ${styles.add}`}
               type="button"
               aria-label={t("channels.addGroupNamed", { name })}
               onClick={() => openGroups({ connection: id, add: true })}
