@@ -13,6 +13,7 @@ import { arabicCommonMessages } from "../lib/i18n/messages/ar/common.ts";
 import { operatorFailureMessage } from "../lib/operator-ui.ts";
 import { localizedUiError } from "../lib/ui-error.ts";
 import { fixtureListPage, listPageResponse } from "../lib/list-page.ts";
+import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -34,14 +35,14 @@ test("array list pages preserve tied rows, signal the last page, and reject inva
 
 test("logical UI retries retain one idempotency key through every bridge", async () => {
   const [botUi, routingUi, botRoute, bridge, botController, botService, retryRoute, deliveries] = await Promise.all([
-    read("app/BotAutomation.tsx"), read("app/ClientRouting.tsx"),
+    read("app/BotAutomation.tsx"), readCustomersSource(),
     read("app/api/bot-flows/assignments/[id]/state/route.ts"), read("lib/control-plane-data.ts"),
     read("services/control-api/src/bot-flows.controller.ts"), read("services/control-api/src/bot-flows.service.ts"),
     read("app/api/deliveries/[id]/retry/route.ts"), read("services/control-api/src/deliveries.controller.ts"),
   ]);
   assert.match(botUi,/mutationIntents\.current\.get\(intent\)[\s\S]*mutationIntents\.current\.delete\(intent\)/u);
   assert.match(botUi,/assignments\/\$\{encodeURIComponent[\s\S]*bot\.assignments[\s\S]*true/u);
-  assert.match(routingUi,/credentialOperation\.current\?\.fingerprint[\s\S]*credentialOperation\.current=null/u);
+  assert.match(routingUi,/credentialOperation\.current\?\.fingerprint[\s\S]*credentialOperation\.current\s*=\s*null/u);
   assert.match(routingUi,/mutationKeys\.current\.get\(intent\)[\s\S]*mutationKeys\.current\.delete\(intent\)/u);
   assert.match(botRoute,/request\.headers\.get\("idempotency-key"\)/u);
   assert.match(botRoute,/setBotAssignmentState\([\s\S]*,key\)/u);

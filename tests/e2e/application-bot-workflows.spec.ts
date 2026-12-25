@@ -671,52 +671,57 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     page.getByRole("heading", { level: 1, name: role === "agent" ? "Clients" : "Automation" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("heading", { name: "Configuration sources" }),
+    page.getByRole("heading", { name: "Where the list comes from" }),
   ).toBeVisible();
   await expect(
-    page.getByText("Notion client directory", { exact: true }),
+    page.getByText("Notion customer list", { exact: true }),
   ).toBeVisible();
-  await expect(
-    page.getByText("Last complete pull", { exact: true }),
-  ).toBeVisible();
+  await expect(page.getByText("Last updated", { exact: true })).toBeVisible();
+  await page
+    .locator(".routing-source-list")
+    .getByText("Details", { exact: true })
+    .click();
   await expect(page.getByText("Version 8", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("button", { name: "Copy webhook endpoint" }),
+    page.getByRole("button", { name: "Copy update address" }),
   ).toHaveCount(canWrite ? 1 : 0);
   await expect(page.getByText("Acme Logistics", { exact: true })).toBeVisible();
   await expect(
-    page.getByRole("region", { name: "Client routing table" }),
+    page.getByRole("region", { name: "Customers and their teams" }),
   ).toBeVisible();
+  await page.getByLabel("Search customers").fill("missing-client");
+  await expect(page.getByText("No customers match your search")).toBeVisible();
+  await page.getByLabel("Search customers").fill("");
   await page
-    .getByLabel("Search clients and match values")
-    .fill("missing-client");
-  await expect(page.getByText("No matching clients")).toBeVisible();
-  await page.getByLabel("Search clients and match values").fill("");
-  await page.getByLabel("Email").fill("operator@acme.example");
+    .locator("form.routing-simulator")
+    .getByLabel("Email")
+    .fill("operator@acme.example");
   await page
-    .getByRole("combobox", { name: "Initial queue", exact: true })
+    .getByRole("combobox", { name: "Team it starts in", exact: true })
     .selectOption("2");
-  await page.getByRole("button", { name: "Test route" }).click();
+  await page.getByRole("button", { name: "Try", exact: true }).click();
   await expect(page.locator(".routing-result")).toContainText(
     "Matched Acme Logistics",
   );
   if (canWrite && testInfo.project.name === "desktop") {
-    await page.getByRole("button", { name: "New draft" }).click();
+    await page.getByRole("button", { name: "Edit list" }).click();
     await expect(
-      page.getByRole("heading", { name: "Create routing draft" }),
+      page.getByRole("heading", { name: "Edit customers" }),
     ).toBeFocused();
     await expect(
-      page.getByRole("group", { name: "Configuration sources" }),
+      page.getByRole("group", { name: "Customers", exact: true }),
+    ).toBeVisible();
+    const steps = page.getByRole("group", { name: "Steps", exact: true });
+    await steps.getByRole("button", { name: "Sources" }).click();
+    await expect(
+      page.getByRole("group", { name: "Where the list comes from" }),
     ).toBeVisible();
     await expect(
-      page.getByRole("group", { name: "Clients and ownership" }),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("combobox", { name: "Connector", exact: true }).first(),
+      page.getByRole("combobox", { name: "Comes from", exact: true }).first(),
     ).toHaveValue("MANUAL");
     await page.getByRole("button", { name: "Add source" }).click();
     const connector = page
-      .getByRole("combobox", { name: "Connector", exact: true })
+      .getByRole("combobox", { name: "Comes from", exact: true })
       .last();
     const sourceCard = connector.locator("xpath=ancestor::article");
     expect(
@@ -730,52 +735,49 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(
       sourceCard.getByLabel("Notion data source query URL"),
     ).toBeVisible();
-    await expect(
-      sourceCard.getByLabel("Connected Notion workspace"),
-    ).not.toHaveValue("");
-    await sourceCard.getByLabel("Sync mode").selectOption("HYBRID");
-    await expect(
-      sourceCard.getByLabel("Refresh interval (minutes)"),
-    ).toHaveValue("60");
+    await expect(sourceCard.getByLabel("Notion workspace")).not.toHaveValue("");
+    await sourceCard.getByLabel("Updates").selectOption("HYBRID");
+    await expect(sourceCard.getByLabel("Every (minutes)")).toHaveValue("60");
     await connector.selectOption("ZOHO");
     await expect(sourceCard.getByLabel("Zoho CRM v8 module URL")).toBeVisible();
-    await expect(sourceCard.getByLabel("Connected data service")).toHaveValue(
-      "",
-    );
+    await expect(sourceCard.getByLabel("Connection")).toHaveValue("");
     await connector.selectOption("HTTP_JSON");
     await expect(sourceCard.getByLabel("HTTPS endpoint")).toBeVisible();
     await connector.selectOption("MANUAL");
     await page.getByRole("button", { name: "Remove source" }).last().click();
+    await steps.getByRole("button", { name: "Customers" }).click();
     const clientCard = page
-      .getByRole("group", { name: "Clients and ownership" })
-      .getByLabel("Client ID")
+      .getByRole("group", { name: "Customers", exact: true })
+      .getByLabel("Customer ID")
       .first()
-      .locator("xpath=ancestor::article");
-    await expect(clientCard.getByLabel("Client name")).toHaveValue(
+      .locator("xpath=ancestor::li[@data-customer]");
+    await expect(clientCard.getByLabel("Name", { exact: true })).toHaveValue(
       "Acme Logistics",
     );
-    await expect(clientCard.getByLabel("Support team")).not.toHaveValue("");
-    await expect(clientCard.getByLabel("Escalation group")).not.toHaveValue("");
+    await expect(clientCard.getByLabel("Goes to")).not.toHaveValue("");
+    await expect(clientCard.getByLabel("If escalated")).not.toHaveValue("");
     expect(
       await clientCard
-        .getByLabel("Type")
+        .getByLabel("Kind")
         .first()
         .locator("option")
         .evaluateAll((options) =>
           options.map((option) => (option as HTMLOptionElement).value),
         ),
     ).toEqual(["DOMAIN", "EMAIL", "CLIENT_IDENTIFIER", "WHATSAPP_GROUP"]);
-    await clientCard.getByRole("button", { name: "Add match value" }).click();
+    await clientCard
+      .getByRole("button", { name: "Add another way to recognize them" })
+      .click();
     const matcher = clientCard.locator(".routing-matcher-row").last();
-    await matcher.getByLabel("Type").selectOption("WHATSAPP_GROUP");
-    await expect(matcher.getByLabel("Connection")).toBeVisible();
+    await matcher.getByLabel("Kind").selectOption("WHATSAPP_GROUP");
+    await expect(matcher.getByLabel("WhatsApp number")).toBeVisible();
     expect(
-      await matcher.getByLabel("Connection").locator("option").count(),
+      await matcher.getByLabel("WhatsApp number").locator("option").count(),
     ).toBeGreaterThan(1);
-    await matcher.getByRole("button", { name: "Remove match" }).click();
-    await expect(page.getByText("Advanced: edit as text")).toBeVisible();
-    await page.getByText("Advanced: edit as text").click();
-    await expect(page.getByLabel("Routing settings as text")).toBeVisible();
+    await matcher.getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByText("Edit as text")).toBeVisible();
+    await page.getByText("Edit as text").click();
+    await expect(page.getByLabel("The list as text")).toBeVisible();
     // Use the existing request interceptor to read the actual server body;
     // the browser Response.body reader can remain pending after a successful save.
     let createdRouting: { id: string; version: number } | undefined;
@@ -791,26 +793,26 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
         response.request().method() === "POST" &&
         response.status() === 201,
     );
-    await page.getByRole("button", { name: "Create draft" }).click();
+    await page.getByRole("button", { name: "Save changes" }).click();
     await createdRoutingResponse;
     expect(createdRouting).toBeDefined();
     if (!createdRouting)
       throw new Error("The created routing draft identity is missing");
     await expect(
-      page.getByText("Routing draft created. Review it, then activate it."),
+      page.getByText("Saved. Publish when you are ready."),
     ).toBeVisible();
     await page
       .getByRole("button", {
         name: new RegExp(`^Version ${createdRouting.version} Created `, "u"),
       })
       .click();
-    await page.getByRole("button", { name: "Review activation" }).click();
+    await page.getByRole("button", { name: "Review and publish" }).click();
     const activateRoutingDialog = page.getByRole("dialog", {
-      name: `Activate routing version ${createdRouting.version}?`,
+      name: `Publish version ${createdRouting.version}?`,
     });
     await expect(
       activateRoutingDialog.getByRole("heading", {
-        name: `Activate routing version ${createdRouting.version}?`,
+        name: `Publish version ${createdRouting.version}?`,
       }),
     ).toBeVisible();
     await expect(
@@ -818,9 +820,9 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     ).toBeFocused();
     await activateRoutingDialog.getByRole("button", { name: "Cancel" }).click();
     await expect(
-      page.getByRole("button", { name: "Review activation" }),
+      page.getByRole("button", { name: "Review and publish" }),
     ).toBeFocused();
-    await page.getByRole("button", { name: "Review activation" }).click();
+    await page.getByRole("button", { name: "Review and publish" }).click();
     const activatedRoutingResponse = page.waitForResponse(
       (response) =>
         new URL(response.url()).pathname ===
@@ -829,12 +831,12 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
         response.ok(),
     );
     await activateRoutingDialog
-      .getByRole("button", { name: "Activate routing" })
+      .getByRole("button", { name: "Publish", exact: true })
       .click();
     await activatedRoutingResponse;
     await expect(
       page.getByText(
-        "Routing version activated in WasalX. Check the ticket routing sync status below.",
+        "Published in WasalX. Check that ticket routing is in sync below.",
       ),
     ).toBeVisible();
   }

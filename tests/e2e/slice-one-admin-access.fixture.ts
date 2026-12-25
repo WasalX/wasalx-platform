@@ -305,7 +305,7 @@ export function registerSliceOneAdminAndAccessJourneys(
           { exact: true },
         ),
       });
-    await expect(activeVersion).toContainText(t("automation.status.active"));
+    await expect(activeVersion).toContainText(t("customers.state.live"));
     expect(await readRoutingCatalog(request)).toEqual(before);
     await expect(
       (await newDraft(page)).getByLabel(t("routing.editor.versionName")),

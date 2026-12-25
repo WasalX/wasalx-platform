@@ -10,6 +10,7 @@ import { prerenderToNodeStream } from "react-dom/static";
 import { setPagesClientAssets } from "vinext/server/pages-client-assets";
 import { lazyViewStyles } from "../build/lazy-view-styles-vite-plugin.ts";
 import { withLazyViewStyles } from "../build/lazy-view-styles.ts";
+import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 const root = new URL("../", import.meta.url);
 const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
@@ -30,7 +31,7 @@ test("operator data refreshes automatically while visible and preserves manual r
     readTenantPortalSource(),
     read("app/CaseLifecycle.tsx"),
     read("app/BotAutomation.tsx"),
-    read("app/ClientRouting.tsx"),
+    readCustomersSource(),
     read("app/api/dashboard/route.ts"),
     read("app/platform/PlatformConsole.tsx"),
     read("lib/i18n/messages/en/platform.ts"),
@@ -65,7 +66,10 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(routing, /const \[hasLoaded, setHasLoaded\] = useState\(false\)/u);
   assert.match(routing, /if \(error && !hasLoaded\)/u);
   // Later errors retain New draft; open/busy/loading or missing detail prevents premature editing.
-  assert.match(routing, /disabled=\{editor !== null \|\| busy \|\| loading \|\| Boolean\(selected && !definition\)\}/u);
+  assert.match(routing, /const editBlocked =\s*editor !== null \|\| busy \|\| loading \|\| Boolean\(selected && !definition\);/u);
+  // Both ways into the editor, the page buttons and a row, share that one gate.
+  assert.equal([...routing.matchAll(/disabled=\{editBlocked\}/gu)].length, 3);
+  assert.match(routing, /canWrite && !editBlocked\s*\?\s*\(id\) => void newDraft\(\{ id \}\)\s*:\s*null/u);
   assert.match(routing, /connected: "common\.status\.connected"/u);
   assert.match(dashboard, /authenticatePortalRequest\(request\)/u);
   assert.match(dashboard, /"cache-control": "private, no-store"/u);
@@ -202,7 +206,7 @@ test("visible refresh preserves slow requests, coalesces foreground events and r
 });
 
 test("group searches and routing qualification status fence superseded requests", async () => {
-  const [groups, routing] = await Promise.all([readTenantPortalSource(), read("app/ClientRouting.tsx")]);
+  const [groups, routing] = await Promise.all([readTenantPortalSource(), readCustomersSource()]);
   assert.match(groups, /const connectionIds = connections\.map/u);
   assert.match(groups, /!controller\.signal\.aborted && filterFence\.isCurrent\(request\)/u);
   assert.match(groups, /pageFence\.invalidate\(\s*\);\s*pageController\s*\.current\s*\?\.abort\(\s*\)/u);
@@ -212,9 +216,9 @@ test("group searches and routing qualification status fence superseded requests"
   assert.match(groups, /disabled=\{\s*bulkSelectionTooLarge\s*\|\|\s*selectedActivationCodes\.length\s*>\s*0\s*\}/u);
   assert.match(groups, /t\("tenant\.group\.bulk\.limit", \{ count: formatNumber\(100, locale\) \}\)/u);
   assert.match(routing, /if \(qualificationVersion\.current !== versionId \|\| signal\?\.aborted\) return/u);
-  assert.match(routing, /qualificationVersion\.current === versionId && qualificationFence\.current\.isCurrent\(request\)/u);
-  assert.match(routing, /useVisibleRefresh\(\(signal\) => loadSources\(signal\), sourceStates\.length > 0, sourceJobsPending \? 3_000 : 30_000\)/u);
-  assert.match(routing, /selected\?\.state === "DRAFT", qualificationJobsPending \? 3_000 : 30_000/u);
+  assert.match(routing, /qualificationVersion\.current === versionId &&\s*qualificationFence\.current\.isCurrent\(request\)/u);
+  assert.match(routing, /useVisibleRefresh\(\s*\(signal\) => loadSources\(signal\),\s*sourceStates\.length > 0,\s*sourceJobsPending \? 3_000 : 30_000,?\s*\)/u);
+  assert.match(routing, /selected\?\.state === "DRAFT",\s*qualificationJobsPending \? 3_000 : 30_000/u);
   assert.doesNotMatch(routing, /\bif\s*\(\s*document\s*\.visibilityState\s*===\s*"visible"\s*\)\s*void\s+loadQualifications/u);
 });
 
@@ -891,8 +895,11 @@ test("workflow assignment health includes every operational state",async()=>{
 });
 
 test("routing does not claim no active version while older pages remain",async()=>{
-  const source=await read("app/ClientRouting.tsx");
-  assert.match(source,/hasLoaded && !error && !versionCursor && !versions\.some\(\(row\) => row\.state === "ACTIVE"\)/u);
+  const source=await readCustomersSource();
+  assert.match(source,/const active = versions\.find\(\(row\) => row\.state === "ACTIVE"\) \?\? null;/u);
+  assert.match(source,/hasLoaded && !error && !versionCursor && !active \?/u);
+  // Nor does it call a draft waiting, or count its changes, against a live version it has not loaded.
+  assert.match(source,/\(active\s*\?\s*Number\(row\.version\) > Number\(active\.version\)\s*:\s*!versionCursor\)/u);
 });
 
 test("runtime modes and rule governance projections cannot masquerade as production", async () => {
@@ -973,7 +980,7 @@ test("plugins are a reusable workspace surface and direct flows expose a visual 
 test("Connections manages shared OAuth data-service bindings",async()=>{
   const [app,routing,visibleRefresh,bots,callback,enTenant,arTenant,enAutomation,arAutomation]=await Promise.all([
     readTenantPortalSource(),
-    read("app/ClientRouting.tsx"),
+    readCustomersSource(),
     read("app/use-visible-refresh.ts"),
     read("app/BotAutomation.tsx"),
     read("app/api/client-routing/oauth/notion/callback/route.ts"),
@@ -993,7 +1000,7 @@ test("Connections manages shared OAuth data-service bindings",async()=>{
   assert.match(routing, /routingIntegrationData\(\s*requestError:\s*\(\s*status:\s*number\s*\)\s*=>\s*string\s*,\s*signal\?:\s*AbortSignal\s*,?\s*\)[\s\S]*cache:\s*"no-store"\s*,\s*signal\b/u);
   assert.match(routing, /useVisibleRefresh\(\s*\(\s*signal\s*\)\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!loading\s*&&\s*!refreshing\s*&&\s*!connecting\s*,?\s*\)/u);
   assert.match(visibleRefresh, /\bif\s*\(\s*document\s*\.visibilityState\s*!==\s*"visible"\s*\)\s*\{[^{}]*?\bactive\s*\?\.abort\(\s*\)/u);
-  assert.match(routing,/fetch\("\/api\/client-routing\/integrations\/notion\/start"/u);
+  assert.match(routing,/fetch\(\s*"\/api\/client-routing\/integrations\/notion\/start"/u);
   assert.match(routing, /row\.id\s*===\s*hint\.integrationId\s*&&\s*row\.state\s*===\s*"CONNECTED"/u);
   assert.match(routing, /window\s*\.sessionStorage\s*\.setItem\(\s*pendingDataConnectionKey\s*,\s*integrationId\s*,?\s*\)/u);
   assert.match(routing,/<ul className="data-connection-list">/u);
@@ -1065,7 +1072,7 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
   assert.match(source, /\blet\s+metaSectionLoaded\s*=\s*false;\s*const\s+MetaTemplatePreparation\s*=\s*lazy\(\s*async\s+\(\s*\)\s*=>\s*\{\s*const\s+\{\s*MetaTemplatePreparation:\s*loaded\s*,?\s*\}\s*=\s*await\s+import\(\s*"\.\/MetaTemplatePreparation"\s*,?\s*\);\s*metaSectionLoaded\s*=\s*true;/u);
   assert.match(source, /detail\.provider === "META" \? \(\s*<Suspense fallback=\{<SectionLoading \/>\}>\s*\{!sessionExpired \? <MetaTemplatePreparation/u);
   // Skeleton loaders keep aria-busy on the skeleton and announce through one plain status inside it (#325).
-  const skeletons = [readTenantPortalSource(), ...await Promise.all(["app/BotAutomation.tsx", "app/ClientRouting.tsx", "app/CaseLifecycle.tsx", "app/NativeRoutingSync.tsx"].map(read))].join("\n");
+  const skeletons = [readTenantPortalSource(), ...await Promise.all([read("app/BotAutomation.tsx"), readCustomersSource(), read("app/CaseLifecycle.tsx"), read("app/NativeRoutingSync.tsx")])].join("\n");
   assert.deepEqual([...skeletons.matchAll(/<\w+ [^>]*role="status"[^>]*>/gu)].map((match) => match[0]).filter((tag) => tag.includes("aria-busy")), [], "a live region is never busy");
   const statuses = [...skeletons.matchAll(/<\w+ className="[^"]*" aria-busy="true"><p className="sr-only" role="status" aria-label=\{t\("([\w.]+)"\)\}>\{t\("\1"\)\}<\/p>/gu)].map((match) => match[1]);
   assert.deepEqual(statuses, ["tenant.settings.loading", "tenant.privacy.loading", "tenant.privacy.detail.loading", "tenant.team.loading", "bot.flows.loadingDetail", "bot.conversations.loadingExecution", "plugins.loading", "bot.canvas.loading", "routing.detail.loading"]);

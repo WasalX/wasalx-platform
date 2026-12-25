@@ -6,6 +6,7 @@ import { tenantPortalFiles } from "./helpers/tenant-portal-source.mjs";
 
 import { arabicMessages } from "../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../lib/i18n/messages/en/index.ts";
+import { customersFiles } from "./helpers/customers-source.mjs";
 
 const clientSurfaces = [
   "../app/MarketingInbox.tsx",
@@ -14,7 +15,7 @@ const clientSurfaces = [
   "../app/ReportBody.tsx",
   "../app/ReportChart.tsx",
   "../app/BotAutomation.tsx",
-  "../app/ClientRouting.tsx",
+  ...customersFiles.map((path) => `../${path}`),
   "../app/CaseLifecycle.tsx",
   "../app/cases/AssignDialog.tsx",
   "../app/cases/AssignList.tsx",

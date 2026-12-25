@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { sourceText } from "./helpers/css-source.mjs";
+import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 const read = async (path) => sourceText(path, await readFile(new URL(`../${path}`, import.meta.url), "utf8"));
 
@@ -62,7 +63,7 @@ test("automation validation and assignment blockers stay actionable and field-as
 });
 
 test("routing editor focus and sync errors are operator-safe", async () => {
-  const routing = await read("app/ClientRouting.tsx");
+  const routing = await readCustomersSource();
 
   assert.match(routing, /id="routing-editor-title" tabIndex=\{-1\}/u);
   assert.match(routing, /editorReturnFocus\.current\?\.focus\(\{ preventScroll: true \}\)/u);
@@ -84,7 +85,7 @@ test("routing editor focus and sync errors are operator-safe", async () => {
   assert.doesNotMatch(routing, /requiresRoutingStepUp|reauthenticate\|أعد التحقق/u);
   // The version date sits on its own line, so no visible separator precedes it (#599).
   assert.doesNotMatch(routing, /<span aria-hidden="true"> · <\/span>\s*<small>\s*<span className="sr-only">\{t\("routing\.versions\.createdAt"\)\}/u);
-  assert.match(routing, /<span className="sr-only">\{t\("routing\.versions\.createdAt"\)\} <\/span>\s*<bdi>/u);
+  assert.match(routing, /<span className="sr-only">\s*\{t\("routing\.versions\.createdAt"\)\}(?: |\{" "\})\s*<\/span>\s*<bdi>/u);
 });
 
 test("new automation hardening copy is complete in English and Arabic", async () => {

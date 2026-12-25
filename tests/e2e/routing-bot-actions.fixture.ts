@@ -168,6 +168,9 @@ export function registerRoutingBotActionJourneys(
       }) => {
         await open(page, "routing");
         const card = sourceCard(page, directory.name);
+        await card
+          .getByText(t("customers.source.details"), { exact: true })
+          .click();
         await expect(
           card.getByText(
             t("routing.sources.revision", {

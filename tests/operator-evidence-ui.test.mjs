@@ -5,6 +5,7 @@ import test from "node:test";
 import { getBoundaryMessages } from "../lib/i18n/messages/boundary.ts";
 import { arabicMessages, englishMessages } from "../lib/i18n/messages/index.ts";
 import { readTenantPortalSource, tenantPortalFiles } from "./helpers/tenant-portal-source.mjs";
+import { customersFiles, readCustomersSource } from "./helpers/customers-source.mjs";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -16,7 +17,7 @@ test("workflow schema inspection is read-only and restricted to flow administrat
 });
 
 test("the saved routing configuration is shown only to routing writers", async () => {
-  const source = await read("app/ClientRouting.tsx");
+  const source = await readCustomersSource();
   // Writers get the closed disclosure; read-only roles get nothing in its place.
   assert.match(source, /\{canWrite \? \(\s*<details className="routing-raw">\s*<summary>\{t\("routing\.detail\.raw"\)\}<\/summary>\s*<pre>\{JSON\.stringify\(definition, null, 2\)\}<\/pre>\s*<\/details>\s*\) : null\}/u);
   assert.equal(source.match(/JSON\.stringify\(definition, null, 2\)/gu)?.length, 1);
@@ -29,7 +30,7 @@ test("automation and tenant screens show no raw flow definition or developer ter
   assert.match(source, /<details className="routing-raw">\s*<summary>\{t\("bot\.flow\.schema\.title"\)\}<\/summary>\s*<p>\{t\("bot\.flow\.schema\.help"\)\}<\/p>\s*<pre dir="ltr" aria-label=\{t\("bot\.flow\.schema\.label"\)\}><code>\{JSON\.stringify\(definition/u);
   assert.doesNotMatch(source, /<details className="routing-raw"[^>]*\sopen/u);
   // Example input values come from the catalogues, never a literal in code.
-  for (const file of [...tenantPortalFiles, "app/ClientRouting.tsx", "app/BotAutomation.tsx", "app/CaseLifecycle.tsx", "app/platform/PlatformConsole.tsx"]) {
+  for (const file of [...tenantPortalFiles, ...customersFiles, "app/BotAutomation.tsx", "app/CaseLifecycle.tsx", "app/platform/PlatformConsole.tsx"]) {
     assert.doesNotMatch(await read(file), /placeholder="/u, file);
   }
   const values = (text) => [...text.matchAll(/^ {2}"[^"]+": "((?:[^"\\]|\\.)*)",\r?$/gmu)].map((match) => match[1].replace(/\{[^}]+\}/gu, ""));

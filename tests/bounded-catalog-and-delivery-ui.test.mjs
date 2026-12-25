@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
+import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 const root = new URL("../", import.meta.url);
 const source = (path) => readFile(new URL(path, root), "utf8");
@@ -10,7 +11,7 @@ const source = (path) => readFile(new URL(path, root), "utf8");
 test("automation and routing use bounded catalogs with on-demand details", async () => {
   const [automation, routing] = await Promise.all([
     source("app/BotAutomation.tsx"),
-    source("app/ClientRouting.tsx"),
+    readCustomersSource(),
   ]);
   assert.match(automation, /\/api\/bot-flows\/catalog\?limit=25/);
   assert.match(automation, /\/api\/bot-flows\/actions\/catalog\?limit=50/);
