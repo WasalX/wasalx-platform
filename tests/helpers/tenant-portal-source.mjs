@@ -54,6 +54,8 @@ export const tenantPortalFiles = [
   "app/people/RolesTable.tsx",
   "app/people/SupportAccess.tsx",
   "app/MetaCostDisclosure.tsx",
+  "app/MessageTemplates.tsx",
+  "app/MessageTemplateEditor.tsx",
   "app/MetaTemplateList.tsx",
 ];
 

@@ -74,7 +74,7 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(routing, /connected: "common\.status\.connected"/u);
   assert.match(dashboard, /authenticatePortalRequest\(request\)/u);
   assert.match(dashboard, /"cache-control": "private, no-store"/u);
-  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 16);
+  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 17);
   assert.match(shell, /useVisibleRefresh\(refresh, phase !== "connected" && !signedOut, 2_000\)/u, "linking a phone polls only until it is connected");
   assert.match(shell, /const loadDashboard = useCallback\(async \(signal\?: AbortSignal\)[\s\S]{0,300}fetch\("\/api\/dashboard", \{ cache: "no-store", signal \}\)/u);
   assert.match(shell, /shouldPauseAutomaticRefresh\(\)[\s\S]{0,200}loadDashboard\(signal\)/u);
@@ -715,7 +715,7 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   ]);
   assert.equal((app.match(/<dialog\b/gu) ?? []).length, 0, "tenant surfaces must delegate native dialog behavior");
   assert.equal((modal.match(/<dialog\b/gu) ?? []).length, 1, "only ModalDialog may render a native dialog");
-  assert.equal((app.match(/<ModalDialog\b/gu) ?? []).length, 24, "every tenant dialog surface must use ModalDialog");
+  assert.equal((app.match(/<ModalDialog\b/gu) ?? []).length, 25, "every tenant dialog surface must use ModalDialog");
   for (const accessibleName of [
     'aria-labelledby="invite-member-title"',
     'aria-labelledby="rule-order-title"',
@@ -1087,7 +1087,7 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
   const official = source.match(/\{official \? \(\s*<div data-number-account hidden=\{tab !== "account"\}>\s*<Card [^>]*>\s*<h3 [^>]*>\{t\("number\.official\.title"\)\}<\/h3>\s*<Suspense fallback=\{<SectionLoading \/>\}>\s*(<Fold id="access"[\s\S]*?)<\/Suspense>\s*<\/Card>/u)?.[1];
   assert.ok(official, "the official number folds share one compact loading state");
   assert.match(official, /<Fold id="move" /u);
-  assert.match(source, /<div className=\{styles\.templates\} hidden=\{tab !== "templates"\}>\s*<Suspense fallback=\{<SectionLoading \/>\}>\s*\{!sessionExpired \? <MetaTemplatePreparation/u);
+  assert.match(source, /<div className=\{styles\.templates\} hidden=\{tab !== "templates"\}>\s*<Suspense fallback=\{<SectionLoading \/>\}>\s*\{!sessionExpired \? <MessageTemplates [^\n]*\s*\{!sessionExpired \? <MetaTemplatePreparation/u);
   // Skeleton loaders keep aria-busy on the skeleton and announce through one plain status inside it (#325).
   const skeletons = [readTenantPortalSource(), ...await Promise.all([readBotsSource(), readCustomersSource(), read("app/CaseLifecycle.tsx"), read("app/NativeRoutingSync.tsx")])].join("\n");
   assert.deepEqual([...skeletons.matchAll(/<\w+ [^>]*role="status"[^>]*>/gu)].map((match) => match[0]).filter((tag) => tag.includes("aria-busy")), [], "a live region is never busy");
