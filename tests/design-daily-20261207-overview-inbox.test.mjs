@@ -332,7 +332,7 @@ test("Inbox and GroupInbox isolate mixed-script card text with inline bdi (#1347
   assert.match(privateThread, /<bdi dir="auto">\{detail\.title\}<\/bdi>/u);
   assert.match(
     inbox,
-    /<ConversationHeader\s[\s\S]*?name=\{detail \? name : `#\$\{selectedNumber\}`\}/u,
+    /<ConversationHeader\s[\s\S]*?name=\{detail \? name : ticketName \|\| `#\$\{selectedNumber\}`\}/u,
   );
   assert.match(inbox, /<bdi>#\{detail\.number\}<\/bdi>/u);
   assert.doesNotMatch(

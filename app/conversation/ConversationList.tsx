@@ -520,11 +520,6 @@ export function ConversationList({
       <div className={styles.body}>
         {problem ? (
           <div className={styles.problem} role="alert">
-            <IconTile
-              filled
-              hue={problem === "denied" ? "gray" : "coral"}
-              icon={problem === "denied" ? "lock" : "alert"}
-            />
             <p id="inbox-list-problem">
               {t(
                 problem === "denied" && owner
@@ -532,6 +527,11 @@ export function ConversationList({
                   : `inboxList.${problem}`,
               )}
             </p>
+            <IconTile
+              filled
+              hue={problem === "denied" ? "gray" : "coral"}
+              icon={problem === "denied" ? "lock" : "alert"}
+            />
             <button
               className="wx-button wx-button-secondary"
               onClick={() => {

@@ -166,13 +166,13 @@ test("Inbox renders empty-list access/load alerts inside the list pane without s
   );
   assert.match(
     css,
-    /\.problem \{\s*display: flex;\s*flex-direction: column;\s*align-items: flex-start;\s*gap: var\(--wx-space-3\);/u,
+    /\.problem \{\s*display: flex;\s*flex-direction: column;\s*align-items: center;\s*gap: var\(--wx-space-3\);/u,
   );
   assert.match(css, /\.problem p \{\s*margin: 0;\s*\}/u);
   // The open conversation keeps one alert of its own, inside the conversation.
   const conversationStart = inbox.indexOf("aria-busy={conversationLoading}");
-  assert.equal(inbox.match(/className=\{styles\.alert\} role="alert"/gu)?.length, 1);
-  assert.ok(conversationStart > 0 && inbox.indexOf('className={styles.alert} role="alert"') > conversationStart);
+  assert.equal(inbox.match(/className=\{styles\.alert\}\s+role="alert"/gu)?.length, 1);
+  assert.ok(conversationStart > 0 && inbox.search(/className=\{styles\.alert\}\s+role="alert"/u) > conversationStart);
 });
 
 test("TicketEventEditor localizes step-index dropdown labels with formatNumber (#214)", async () => {

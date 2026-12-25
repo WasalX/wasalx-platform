@@ -1639,8 +1639,8 @@ export function Inbox({
           busy && unknown && !error ? null : (
             <div
               className={styles.alert}
-              data-unconfirmed={Boolean(unknown) || undefined}
               role="alert"
+              data-unconfirmed={Boolean(unknown) || undefined}
             >
               <p>{error?.text || t("inbox.unknown")}</p>
               {unknown ? (

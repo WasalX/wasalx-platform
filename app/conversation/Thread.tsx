@@ -220,7 +220,9 @@ export function Thread({
     const failed = article.delivery_state === "FAILED";
     // Your own replies stand on your side; only other people need a name.
     const mine =
-      side === "team" && Boolean(viewer) && article.author === viewer;
+      side === "team" &&
+      Boolean(viewer) &&
+      articleAuthor(article, t) === viewer;
     const menu: MenuAction[] = [];
     if (article.body && article.body_complete)
       menu.push({
