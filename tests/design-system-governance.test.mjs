@@ -285,7 +285,7 @@ test("every sidebar navigation item has its own shared line icon, never a text g
   assert.match(navigation, /<MarketingIcon\s+name=\{place\.icon\}\s*\/>/u, "places render the shared aria-hidden icon");
   assert.match(navigation, /<MarketingIcon\s+name=\{section\.icon\}\s*\/>/u, "settings sections render the shared aria-hidden icon");
   const places = [...(await read("app/places.ts")).matchAll(/\bicon:\s*"([^"]+)"/gu)].map(([, name]) => name);
-  assert.equal(places.length, 19);
+  assert.equal(places.length, 20);
   for (const name of places) assert.ok(lineIcons.has(name), `places.ts uses a MarketingIcon line icon, not "${name}"`);
   assert.match(globals, /\[dir="rtl"\]\s+\.marketing-icon-send\s*\{\s*transform:\s*scaleX\(-1\)\s*;?\s*\}/u, "the direction-bearing send icon mirrors in Arabic");
 });
@@ -591,7 +591,7 @@ test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565",
   assert.match(connections, /<MarketingIcon\s+name="plus"\s*\/>\s*<span\s+className="connect-number-action-label"\s*>/u, "Connect number uses the shared plus icon and its label");
   assert.match(home, /<Button onClick=\{onConnect\} variant="primary">\s*\{t\("home\.setup\.connectAction"\)\}\s*<\/Button>/u, "Home setup connects a number with the shared button");
   assert.match(app, /<b\s+dir="auto"\s+title=\{\s*user\.displayName\s*\}\s*>\s*\{\s*user\.displayName\s*\}\s*<\/b>/u, "the truncating name element takes its own direction and keeps the full name as its title");
-  assert.match(settings, /<div\s+className=\{`input-prefix [^`]*`\}\s+dir="ltr"\s*>/u, "the slug URL reads left to right in Arabic too");
+  assert.match(settings, /id="workspace-slug"\s+dir="ltr"/u, "the short name reads left to right in Arabic too");
   for (const [source, key] of [[mailbox, "setupRequired"], [mailbox, "templateReview"], [mailboxList, "loading"]]) {
     assert.match(source, new RegExp(String.raw`<Card>\s*(?:\{loading \? \(\s*)?<p className="workspace-access-state"[^>]*>\s*\{t\("mailboxes\.${key}"\)\}`, "u"), `mailboxes.${key} sits in the padded muted body of a card`);
   }

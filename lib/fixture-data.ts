@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { workspaceLogoValid } from "../packages/core/src/workspace-logo.ts";
 import type {
   CompanySignInChange,
   CompanySignInSettings,
@@ -48,6 +50,11 @@ const workspaceSettings = {
   security_policy_state: "REQUESTED",
   policy_verified_at: null,
   policy_verification_evidence_sha256: null,
+  default_locale: null as string | null,
+  time_zone: null as string | null,
+  contact_email: "help@northstar.example" as string | null,
+  help_desk_time_zone_pending: false,
+  logo_sha256: null as string | null,
   version: 1,
   updated_at: new Date().toISOString(),
 };
@@ -1190,7 +1197,13 @@ const clientRoutingQualifications: Array<Record<string, unknown>> = [];
 
 export async function getDashboardData() {
   return {
-    tenant: { ...tenant, role: fixturePersona().role },
+    tenant: {
+      ...tenant,
+      role: fixturePersona().role,
+      time_zone: workspaceSettings.time_zone,
+      contact_email: workspaceSettings.contact_email,
+      logo: workspaceSettings.logo_sha256,
+    },
     connections: structuredClone(connections),
     groups: structuredClone(groups),
     rules: structuredClone(rules),
@@ -2282,6 +2295,24 @@ export async function reviewAction(
         : "REPROCESS_QUEUED";
   return { id, state: item.state, version: item.version, duplicate: false };
 }
+let workspaceLogo: string | null = null;
+export async function getWorkspaceLogo() {
+  if (!workspaceLogo || !workspaceSettings.logo_sha256)
+    throw Object.assign(new Error("The workspace has no logo"), { status: 404 });
+  return { image: workspaceLogo, sha256: workspaceSettings.logo_sha256 };
+}
+export async function saveWorkspaceLogo(image: unknown) {
+  if (typeof image !== "string" || !workspaceLogoValid(Buffer.from(image, "base64")))
+    throw Object.assign(new Error("Choose another picture for the logo"), { status: 400 });
+  workspaceLogo = image;
+  workspaceSettings.logo_sha256 = createHash("sha256").update(image, "base64").digest("hex");
+  return { logo_sha256: workspaceSettings.logo_sha256 };
+}
+export async function removeWorkspaceLogo() {
+  workspaceLogo = null;
+  workspaceSettings.logo_sha256 = null;
+  return { logo_sha256: workspaceSettings.logo_sha256 };
+}
 const companySignInSettings: CompanySignInSettings = {
   available: true,
   callback_url: "https://identity.wasalx.example/broker/northstar/endpoint",
@@ -2378,6 +2409,9 @@ export async function updateWorkspaceSettings(
     security_policy_state: "REQUESTED",
     policy_verified_at: null,
     policy_verification_evidence_sha256: null,
+    default_locale: input.defaultLocale ? String(input.defaultLocale) : null,
+    time_zone: input.timeZone ? String(input.timeZone) : null,
+    contact_email: input.contactEmail ? String(input.contactEmail) : null,
     version: workspaceSettings.version + 1,
     updated_at: now(),
   };

@@ -95,6 +95,28 @@ export async function verifyWorkspaceClosure({
 
     const tenantId = await seedWorkspace(asTenant);
     const other = await seedWorkspace(asTenant);
+    for (const id of [tenantId, other]) {
+      await asTenant(
+        id,
+        `INSERT INTO tenant_settings (tenant_id,contact_email) VALUES ($1,'help@example.test')
+         ON CONFLICT (tenant_id) DO UPDATE SET contact_email=EXCLUDED.contact_email`,
+        [id],
+      );
+      await asTenant(
+        id,
+        "INSERT INTO workspace_logos (tenant_id,image,sha256) VALUES ($1,'\\x01',repeat('a',64))",
+        [id],
+      );
+    }
+    const presentation = async (id) =>
+      (
+        await asTenant(
+          id,
+          `SELECT contact_email,(SELECT count(*)::int FROM workspace_logos WHERE tenant_id=$1) AS logos
+             FROM tenant_settings WHERE tenant_id=$1`,
+          [id],
+        )
+      )[0];
     const slug = `closure-${tenantId.slice(0, 8)}`;
     const key = randomUUID();
     const close = (requestKey = key, confirmation = slug, days = 7) =>
@@ -267,6 +289,14 @@ export async function verifyWorkspaceClosure({
     const closed = await closureOf(tenantId);
     assert.equal(closed.state, "CLOSED");
     assert.ok(closed.closed_at);
+    assert.deepEqual(await presentation(tenantId), {
+      contact_email: null,
+      logos: 0,
+    });
+    assert.deepEqual(await presentation(other), {
+      contact_email: "help@example.test",
+      logos: 1,
+    });
     await refused(resume(), "55000");
     assert.equal(await advance(), 0);
 

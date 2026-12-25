@@ -967,8 +967,33 @@ export const englishTenantMessages = {
   "tenant.settings.heading.security": "Session security",
   "tenant.settings.readOnly.title": "Only the owner can change this",
   "tenant.settings.general.name": "Name",
-  "tenant.settings.general.slug": "Address",
-  "tenant.settings.general.slugPrefix": "wasalx.app/",
+  "tenant.settings.general.slug": "Short name",
+  "tenant.settings.general.slugHelp": "Lowercase letters, numbers and hyphens. No link depends on it.",
+  "tenant.settings.general.contactEmail": "Contact email",
+  "tenant.settings.general.contactEmailHelp": "Everyone in the workspace sees it on their account page, to know who to ask.",
+  "tenant.settings.general.locale": "Language",
+  "tenant.settings.general.localeHelp": "For people who have not chosen a language. Applies the next time they sign in.",
+  "tenant.settings.general.timeZone": "Time zone",
+  "tenant.settings.general.timeZoneHelp": "Dates, times and reports use this time zone for everyone, and so does the help desk. With Same as device, reports and the help desk keep the zone they have.",
+  "tenant.settings.general.timeZonePending":
+    "The help desk has not switched to the new time zone yet. Reports use the previous one until it does.",
+  "tenant.settings.general.logo":
+    "Logo",
+  "tenant.settings.general.logoHelp":
+    "A PNG, JPEG or WebP picture. It shows beside the workspace name and saves as soon as you choose it.",
+  "tenant.settings.general.logoChoose":
+    "Choose picture",
+  "tenant.settings.general.logoReplace":
+    "Change",
+  "tenant.settings.general.logoRemove":
+    "Remove",
+  "tenant.settings.general.logoSaved":
+    "Logo saved.",
+  "tenant.settings.general.logoRemoved":
+    "Logo removed.",
+  "tenant.settings.general.logoInvalid":
+    "This picture can’t be used. Choose a PNG, JPEG or WebP under 10 MB.",
+  "tenant.settings.general.followBrowser": "Same as device",
   "tenant.settings.general.accent": "Color",
   "tenant.settings.general.theme": "Appearance",
   "tenant.settings.general.themeSystem": "Same as device",
@@ -1057,6 +1082,7 @@ export const englishTenantMessages = {
     "The name needs at least two characters.",
   "tenant.settings.validation.slug":
     "The address can use lowercase letters, numbers and single hyphens.",
+  "tenant.settings.validation.contactEmail": "Enter a valid contact email or leave it empty.",
   "tenant.settings.validation.accent": "Choose a color.",
   "tenant.settings.validation.disclosure":
     "Write the group notice.",

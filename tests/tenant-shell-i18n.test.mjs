@@ -123,7 +123,7 @@ test("tenant shell uses the locale provider, explicit render time, and document 
     readTenantPortalSource(),
     readFile(new URL("../app/app/page.tsx", import.meta.url), "utf8"),
   ]);
-  assert.match(page, /<MessagesProvider renderedAt=\{renderedAt\}>/u);
+  assert.match(page, /<MessagesProvider renderedAt=\{renderedAt\} workspaceTimeZone=\{workspaceTimeZone\(dashboard\)\}>/u);
   for (const [name, locale] of [["EnglishProvider", "en"], ["ArabicProvider", "ar"]]) {
     assert.match(await readFile(new URL(`../app/${name}.tsx`, import.meta.url), "utf8"), new RegExp(`<I18nProvider \\{\\.\\.\\.props\\} locale="${locale}"`, "u"));
   }

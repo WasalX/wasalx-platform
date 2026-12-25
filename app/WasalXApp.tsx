@@ -276,7 +276,7 @@ function TenantWasalXApp({
   role: TenantRole;
   inboxScope: string;
 }) {
-  const { t, locale, direction } = useI18n();
+  const { t, locale, direction, setWorkspaceTimeZone } = useI18n();
   const [shellHydrated, setShellHydrated] = useState(false);
   useEffect(() => {
     let active = true;
@@ -312,6 +312,8 @@ function TenantWasalXApp({
   const canReadInbox = !isPrivateDemo && can(role, "ticket:read");
   const canAnswer = !isPrivateDemo && can(role, "ticket:write");
   const [liveData, setLiveData] = useState(initialData);
+  const workspaceTimeZone = typeof liveData.tenant.time_zone === "string" ? liveData.tenant.time_zone : null;
+  useEffect(() => setWorkspaceTimeZone(workspaceTimeZone), [setWorkspaceTimeZone, workspaceTimeZone]);
   const [dashboardFreshness, setDashboardFreshness] = useState<"confirmed" | "stale">("confirmed");
   const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView! : landing);
   const screenFeatureOn = useWorkspaceFeature(isPrivateDemo ? null : view === "routing" ? "routing.customer" : view === "plugins" ? "automation.plugin-actions" : null);
@@ -1150,6 +1152,7 @@ function TenantWasalXApp({
                   theme={themeChoice ?? theme}
                   onThemeChange={chooseTheme}
                   availability={canAnswer ? executeAvailability : undefined}
+                  contactEmail={typeof liveData.tenant.contact_email === "string" ? liveData.tenant.contact_email : null}
                   mutationHeaders={mutationHeaders}
                   signingOut={signingOut}
                   onSignOut={() => void signOut()}
@@ -1380,6 +1383,7 @@ function TenantWasalXApp({
                 canManage={canManageTeam}
                 mutationHeaders={mutationHeaders}
                 supportTeamCount={supportTeamCount?.scope === inboxScope ? supportTeamCount : null}
+                onChangeRole={canManageTeam ? () => navigate("team") : undefined}
                 supportTeams={canManageTeam ? <Suspense fallback={<SectionLoading />}>
                   <SupportTeams key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} owner={role === "tenant_owner"} onCountChange={reportSupportTeamCount} />
                 </Suspense> : null}
@@ -1425,6 +1429,7 @@ function TenantWasalXApp({
                 isPrivateDemo={isPrivateDemo}
                 isFixturePreview={runtime === "FIXTURE"}
                 mutationHeaders={mutationHeaders}
+                saved={() => void loadDashboard()}
                 mailboxAdministration={canWriteSettings ? <Suspense fallback={<SectionLoading />}>
                   <MailboxAdministration key={inboxScope} execute={executeWorkspace} scope={inboxRecoveryScope} />
                 </Suspense> : null}

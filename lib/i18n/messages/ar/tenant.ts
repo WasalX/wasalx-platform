@@ -925,8 +925,34 @@ export const arabicTenantMessages = {
   "tenant.settings.heading.security": "أمان الجلسة",
   "tenant.settings.readOnly.title": "المالك وحده يمكنه تغيير هذا",
   "tenant.settings.general.name": "الاسم",
-  "tenant.settings.general.slug": "العنوان",
-  "tenant.settings.general.slugPrefix": "wasalx.app/",
+  "tenant.settings.general.slug": "الاسم المختصر",
+  "tenant.settings.general.slugHelp": "أحرف إنجليزية صغيرة وأرقام وشرطات. لا يعتمد عليه أي رابط.",
+  "tenant.settings.general.contactEmail": "بريد التواصل",
+  "tenant.settings.general.contactEmailHelp": "يراه كل من في مساحة العمل في صفحة حسابه، ليعرف من يسأل.",
+  "tenant.settings.general.locale": "اللغة",
+  "tenant.settings.general.localeHelp": "لمن لم يختر لغة. تُطبَّق عند تسجيل دخوله التالي.",
+  "tenant.settings.general.timeZone": "المنطقة الزمنية",
+  "tenant.settings.general.timeZoneHelp":
+    "تظهر التواريخ والأوقات والتقارير بهذه المنطقة الزمنية للجميع، وكذلك في نظام الدعم. عند اختيار «مثل الجهاز»، تبقى التقارير ونظام الدعم على منطقتهما الحالية.",
+  "tenant.settings.general.timeZonePending":
+    "لم يستخدم نظام الدعم المنطقة الزمنية الجديدة حتى الآن. تبقى التقارير على المنطقة السابقة إلى أن يستخدمها.",
+  "tenant.settings.general.logo":
+    "الشعار",
+  "tenant.settings.general.logoHelp":
+    "صورة PNG أو JPEG أو WebP. تظهر بجانب اسم مساحة العمل، وتُحفظ فور اختيارها.",
+  "tenant.settings.general.logoChoose":
+    "اختيار صورة",
+  "tenant.settings.general.logoReplace":
+    "تغيير",
+  "tenant.settings.general.logoRemove":
+    "إزالة",
+  "tenant.settings.general.logoSaved":
+    "تم حفظ الشعار.",
+  "tenant.settings.general.logoRemoved":
+    "تمت إزالة الشعار.",
+  "tenant.settings.general.logoInvalid":
+    "تعذّر استخدام هذه الصورة. اختر صورة PNG أو JPEG أو WebP أصغر من 10 ميغابايت.",
+  "tenant.settings.general.followBrowser": "مثل الجهاز",
   "tenant.settings.general.accent": "اللون",
   "tenant.settings.general.theme": "المظهر",
   "tenant.settings.general.themeSystem": "مثل الجهاز",
@@ -1012,6 +1038,7 @@ export const arabicTenantMessages = {
     "يجب أن يتكون الاسم من حرفين على الأقل.",
   "tenant.settings.validation.slug":
     "يمكن أن يحتوي العنوان على أحرف لاتينية صغيرة وأرقام وشرطات مفردة.",
+  "tenant.settings.validation.contactEmail": "أدخل بريد تواصل صحيحًا أو اتركه فارغًا.",
   "tenant.settings.validation.accent":
     "اختر لونًا.",
   "tenant.settings.validation.disclosure":

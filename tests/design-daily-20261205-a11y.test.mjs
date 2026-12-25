@@ -125,7 +125,7 @@ test("TeamAccess shows Teams alone, People by default, and lazy panels without l
   assert.match(team, /import "\.\/TeamAccess\.css";/u);
   assert.match(app, /supportTeams=\{canManageTeam \? <Suspense fallback=\{<SectionLoading \/>\}>\s*<SupportTeams/u);
   const teamsIndex = team.indexOf('if (showsTeams) return <div className="team-layout">{supportTeams}</div>;');
-  const rolesIndex = team.indexOf('activeTab === "roles" ? (');
+  const rolesIndex = team.indexOf("if (showsRoles)");
   const accountsIndex = team.indexOf('activeTab === "accounts" ? (');
   const peopleIndex = team.indexOf("<PeopleTable>");
   assert.ok(teamsIndex > 0, "Teams renders the supportTeams slot alone");

@@ -119,6 +119,7 @@ test("Settings shows only the sections a role may open and keeps older links", (
   assert.equal(at("settings", "mailboxes", "tenant_admin"), "general");
   assert.equal(at("team", null), "people");
   assert.equal(at("team", "teams"), "teams");
+  assert.equal(at("team", "roles", "auditor"), "roles");
   assert.equal(at("team", "teams", "supervisor"), "people");
   assert.equal(at("billing", null), "billing");
   assert.equal(at("support", null), "support");

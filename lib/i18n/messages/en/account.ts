@@ -9,6 +9,7 @@ export const englishAccountMessages = {
   "account.availabilityFailed": "Your availability did not change. Try again.",
   "account.availabilityUnknown": "We could not confirm this change.",
   "account.checkAgain": "Check again",
+  "account.contact": "Workspace contact",
   "account.workspaces": "Workspaces",
   "alerts.title": "Alerts",
   "alerts.hint":
@@ -67,6 +68,10 @@ export const englishAccountMessages = {
   "auditLog.action.settings.sign_in_domain_removed": "removed a sign-in domain",
   "auditLog.action.settings.workspace_updated":
     "changed the workspace settings",
+  "auditLog.action.settings.workspace_logo_changed":
+    "changed the workspace logo",
+  "auditLog.action.settings.workspace_logo_removed":
+    "removed the workspace logo",
   "auditLog.action.settings.conversation_setup_changed":
     "changed the conversation settings",
   "auditLog.action.settings.customer_email_changed":

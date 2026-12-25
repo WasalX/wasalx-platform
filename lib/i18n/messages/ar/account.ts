@@ -9,6 +9,7 @@ export const arabicAccountMessages = {
   "account.availabilityFailed": "لم تتغير حالة توفرك. حاول مرة أخرى.",
   "account.availabilityUnknown": "تعذر تأكيد هذا التغيير.",
   "account.checkAgain": "تحقق مرة أخرى",
+  "account.contact": "جهة التواصل في مساحة العمل",
   "account.workspaces": "مساحات العمل",
   "alerts.title": "التنبيهات",
   "alerts.hint":
@@ -65,6 +66,8 @@ export const arabicAccountMessages = {
   "auditLog.action.settings.sign_in_domain_verified": "وثّق نطاقًا لتسجيل الدخول",
   "auditLog.action.settings.sign_in_domain_removed": "أزال نطاقًا لتسجيل الدخول",
   "auditLog.action.settings.workspace_updated": "غيّر إعدادات مساحة العمل",
+  "auditLog.action.settings.workspace_logo_changed": "غيّر شعار مساحة العمل",
+  "auditLog.action.settings.workspace_logo_removed": "أزال شعار مساحة العمل",
   "auditLog.action.settings.conversation_setup_changed":
     "غيّر إعدادات المحادثات",
   "auditLog.action.settings.customer_email_changed": "غيّر إعدادات بريد العملاء",

@@ -68,6 +68,8 @@
     "src/meta-template-preparation-contract.ts",
     "src/meta-billing-policy-contract.ts",
     "src/operator-field-rules.ts",
+    "src/workspace-logo.ts",
+    "src/workspace-profile.ts",
     "src/public-address.ts",
     "src/company-sign-in.ts",
     "src/feature-flags.ts",

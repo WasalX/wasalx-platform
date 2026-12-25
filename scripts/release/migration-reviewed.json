@@ -237,5 +237,8 @@
   {"file": "0236_notifications.sql", "sha256": "f203128831e41898ac43cbc1d7315a033bafda9e84c8ab9f8043be645223a44c", "destructive": false},
   {"file": "0237_invitation_account_setup.sql", "sha256": "3296bd19d3351de5de6c5d0040a0a4198ba70c581eb988e0670e090f77cce268", "destructive": false},
   {"file": "0238_owner_invitation.sql", "sha256": "517e7fe176f7f5b2d32c82526a28318d6f69cf6283989d09998eca2035dfec75", "destructive": false},
-  {"file": "0239_company_sign_in.sql", "sha256": "119904bb64c295b4b092e13d2eaeb3a31e350c0c6b1d7ef840e6515cee212eef", "destructive": false}
+  {"file": "0239_company_sign_in.sql", "sha256": "119904bb64c295b4b092e13d2eaeb3a31e350c0c6b1d7ef840e6515cee212eef", "destructive": false},
+  {"file": "0240_workspace_profile.sql", "sha256": "9c6995b78a47c01561b4f5434909185bc041ca10e162ae299b740aa1c369b798", "destructive": false},
+  {"file": "0241_help_desk_time_zone.sql", "sha256": "74b3f9e779c7c6f4a2b6266544bbe0006d7e9825afdbd7c6c8f9ae4f343ef101", "destructive": false},
+  {"file": "0242_workspace_logo.sql", "sha256": "3e674e778453fcf9066600bebf564807513e9ebad000e2a726cc6f6f20b4e984", "destructive": false}
 ]

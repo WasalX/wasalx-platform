@@ -21,6 +21,7 @@ export const arabicShellMessages = {
   "shell.settingsGroup.security": "الأمان",
   "shell.settings.general": "عام",
   "shell.settings.people": "الأشخاص",
+  "shell.settings.roles": "الأدوار",
   "shell.settings.teams": "الفرق",
   "shell.settings.billing": "الفوترة",
   "shell.settings.email": "البريد",

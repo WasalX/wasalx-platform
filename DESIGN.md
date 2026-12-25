@@ -67,6 +67,7 @@ Eight hues: violet, teal, amber, coral, sky, pink, lime and gray. Each has a sof
 
 **The Tag Rule.** Only a status is filled: teal is fine, amber waits or needs a look, coral failed. Every other tag (team, topic, tag, channel) is a white outline with gray text and a colored icon or dot. The same name always gets the same hue (`hueFor` in `kit.tsx`).
 **The Token-Only Rule.** New code uses `var(--wx-color-*)`, `var(--wx-hue-*)` or the legacy `--bg/--surface/--text/...` aliases. No hex, `rgb()` or named color outside `tokens.css`; tints are `color-mix()` of a token. `tests/design-system-governance.test.mjs` enforces this for every `app/**/*.css` file except `tokens.css`.
+**The Workspace Color.** The one color that is data: each workspace's own color fills its avatar on the account page, with black or white text from `readableTextOn` (always 4.5:1 or better). A workspace logo takes the place of the color and initials there; the portal shrinks it to a 192 px square PNG. Neither replaces a token.
 **The AA Rule.** Text and solid-action pairs meet 4.5:1 in both themes, every hue's text meets it on its fill and on every surface, and dots and field borders meet 3:1; the governance test checks it.
 
 ## Typography

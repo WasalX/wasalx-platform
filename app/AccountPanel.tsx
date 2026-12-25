@@ -25,6 +25,8 @@ export function AccountPanel(props: {
   onThemeChange: (choice: ThemeChoice) => void;
   /** Absent for people who cannot answer conversations. Must keep its identity between renders. */
   availability?: WorkspaceExecutor;
+  /** Who to ask about this workspace, when it names someone. */
+  contactEmail?: string | null;
   mutationHeaders: Record<string, string>;
   signingOut: boolean;
   onSignOut: () => void;
@@ -91,6 +93,14 @@ export function AccountPanel(props: {
       <Card aria-labelledby="account-workspaces" className={styles.workspaces}>
         <SectionHead id="account-workspaces" title={t("account.workspaces")} />
         {props.workspace}
+        {props.contactEmail ? (
+          <div className={styles.setting}>
+            <span>{t("account.contact")}</span>
+            <a className={styles.contact} href={`mailto:${props.contactEmail}`}>
+              <bdi dir="ltr">{props.contactEmail}</bdi>
+            </a>
+          </div>
+        ) : null}
       </Card>
       <Button
         className={styles.signOut}

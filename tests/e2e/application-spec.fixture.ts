@@ -100,6 +100,7 @@ export const placesByRole: Record<
   const admin = {
     General: "settings",
     People: "team",
+    Roles: "team",
     Teams: "team",
     Billing: "billing",
     ...setup,
@@ -113,6 +114,7 @@ export const placesByRole: Record<
     supervisor: all({
       General: "settings",
       People: "team",
+      Roles: "team",
       ...setup,
       "Sign-in": "settings",
       "Audit log": "audit",
@@ -130,6 +132,7 @@ export const placesByRole: Record<
         {
           General: "settings",
           People: "team",
+          Roles: "team",
           Billing: "billing",
           ...security,
           "Support access": "support",

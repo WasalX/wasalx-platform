@@ -97,6 +97,8 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
     "auditLog.action.support_access.denied",
     "auditLog.action.support_access.revoked",
     "auditLog.action.settings.workspace_updated",
+    "auditLog.action.settings.workspace_logo_changed",
+    "auditLog.action.settings.workspace_logo_removed",
     "auditLog.action.settings.company_sign_in_saved",
     "auditLog.action.settings.company_sign_in_removed",
     "auditLog.action.settings.company_sign_in_required",
