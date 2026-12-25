@@ -37,7 +37,7 @@ export type InboxDetail = InboxTicket &
     recipient_delivery?: InboxRecipientDelivery | null;
     can_update: boolean;
     can_reply: boolean;
-    owners: Array<{ id: string; name: string }>;
+    owners: Array<{ id: string; name: string; available?: boolean }>;
     states: Array<{ id: string; name: string; closed: boolean }>;
   };
 export type InboxArticle = {

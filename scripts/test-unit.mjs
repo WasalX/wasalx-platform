@@ -361,6 +361,7 @@ export const unitFiles = [
   "tests/promotion-source.test.mjs",
   "tests/deploy-record.test.mjs",
   "tests/automation-cases-i18n.test.mjs",
+  "tests/conversation-details.test.mjs",
   "tests/browser-readiness.test.mjs",
   "tests/bundled-editor-security.test.mjs",
   "tests/cases-current.test.mjs",
