@@ -1,4 +1,5 @@
 import type { NativeAccountObservation } from "../../lib/control-plane-data";
+import type { Access } from "../teams/access.ts";
 import type { TenantRole } from "../../lib/tenant-permissions.ts";
 
 export type TeamMember = {
@@ -16,6 +17,8 @@ export type TeamMember = {
   nativeObservation?: NativeAccountObservation;
 };
 
+export type InvitedTeam = { team_id: string; access: Access[] };
+
 export type TeamInvitation = {
   id: string;
   email: string;
@@ -26,6 +29,8 @@ export type TeamInvitation = {
   version: number;
   created_at: string;
   updated_at: string;
+  /** The support teams the person joins. An older server does not send them. */
+  teams?: InvitedTeam[];
   delivery_state: string | null;
   delivery_attempts?: number;
   delivery_error_code?: string | null;
@@ -38,6 +43,8 @@ export type TeamData = {
   invitations: TeamInvitation[];
   capabilities: {
     can_invite: boolean;
+    /** Absent from an older server, which would ignore the teams. */
+    can_invite_to_teams?: boolean;
     can_manage_members: boolean;
     can_manage_owners: boolean;
   };

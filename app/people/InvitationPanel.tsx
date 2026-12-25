@@ -6,18 +6,22 @@ import { Button } from "../design-system/primitives";
 import { useI18n } from "../I18nProvider";
 import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import { RelativeTime, ScrollRegion, Status } from "../tenant-ui";
+import { accessLabel, type MemberTeam } from "./member-teams.ts";
 import { PanelFeedback } from "./PanelFeedback";
 import { invitationDeliveryUnknown, type TeamInvitation } from "./types";
 import styles from "./People.module.css";
 
 export function InvitationPanel({
   invitation,
+  teams,
   busy,
   error,
   close,
   mutate,
 }: {
   invitation: TeamInvitation;
+  /** The teams the person joins, by name. */
+  teams: readonly MemberTeam[];
   busy: "resend" | "revoke" | null;
   error: string | null;
   close: () => void;
@@ -86,6 +90,21 @@ export function InvitationPanel({
               <dt>{t("tenant.team.columns.role")}</dt>
               <dd>{t(`tenant.role.${invitation.role}`)}</dd>
             </div>
+            {teams.length ? (
+              <div>
+                <dt>{t("teamsAdmin.title")}</dt>
+                <dd>
+                  <ul className={styles.invitedTeams} role="list">
+                    {teams.map((team) => (
+                      <li key={team.id}>
+                        <bdi>{team.name}</bdi>
+                        <small>{t(accessLabel(team.access))}</small>
+                      </li>
+                    ))}
+                  </ul>
+                </dd>
+              </div>
+            ) : null}
             <div>
               <dt>{t("people.columns.status")}</dt>
               <dd>

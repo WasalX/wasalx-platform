@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   hasAccess,
   type Access,
@@ -13,6 +13,8 @@ export type MemberTeam = { id: string; name: string; access: Access[] };
 export type MemberTeams = {
   /** How many active teams the workspace has. */
   total: number;
+  /** The active teams by ID. */
+  names: ReadonlyMap<string, string>;
   /** The teams of each person the help desk knows, by the person's workspace user ID. */
   people: ReadonlyMap<string, readonly MemberTeam[]>;
 };
@@ -63,7 +65,11 @@ export async function readMemberTeams(
     // Every team lists the same people, so the first one tells how many reads the rest take.
     if (index === 0 && reads * teams.length > READ_LIMIT) return null;
   }
-  return { total: teams.length, people };
+  return {
+    total: teams.length,
+    names: new Map(teams.map((team) => [team.id, team.name])),
+    people,
+  };
 }
 
 /** Undefined while reading, null when the teams cannot be shown. */
@@ -71,7 +77,11 @@ export function useMemberTeams(
   execute: Execute | undefined,
   /** Changes when a person's role or state changes; null while the people are not loaded. */
   roster: string | null,
-): MemberTeams | null | undefined {
+): [
+  MemberTeams | null | undefined,
+  /** Shows a confirmed change without reading every team again. */
+  (personId: string, team: MemberTeam) => void,
+] {
   const [read, setRead] = useState<{
     roster: string;
     teams: MemberTeams | null;
@@ -86,8 +96,19 @@ export function useMemberTeams(
       });
     return () => controller.abort();
   }, [execute, roster]);
-  if (!execute) return null;
-  return read && read.roster === roster ? read.teams : undefined;
+  const remember = useCallback((personId: string, team: MemberTeam) => {
+    setRead((current) => {
+      if (!current?.teams) return current;
+      const people = new Map(current.teams.people);
+      const others = (people.get(personId) ?? []).filter(
+        (own) => own.id !== team.id,
+      );
+      people.set(personId, [...others, team]);
+      return { ...current, teams: { ...current.teams, people } };
+    });
+  }, []);
+  if (!execute) return [null, remember];
+  return [read && read.roster === roster ? read.teams : undefined, remember];
 }
 
 export function accessLabel(access: readonly Access[]) {

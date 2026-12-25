@@ -20,8 +20,11 @@ import {
 import { useI18n } from "../I18nProvider";
 import { ModalDialog } from "../ModalDialog";
 import { apiError, ReauthenticateLink } from "../tenant-ui";
+import type { Execute } from "../teams/access.ts";
 import { capabilityLevel, ROLE_CAPABILITIES } from "./role-capabilities.ts";
+import { InviteTeams } from "./InviteTeams";
 import { RoleOptions } from "./RoleOptions";
+import { NO_PICK, pickedAccess, useTeamChoices } from "./team-choices.ts";
 import type { TeamMember } from "./types";
 import styles from "./People.module.css";
 
@@ -29,12 +32,15 @@ export function InviteDialog({
   role,
   mutationHeaders,
   idempotencyKey,
+  readTeams,
   close,
   complete,
 }: {
   role: string;
   mutationHeaders: Record<string, string>;
   idempotencyKey: string;
+  /** Absent when the server cannot keep teams with an invitation, or this account may not manage them. */
+  readTeams: Execute | undefined;
   close: () => void;
   complete: () => Promise<void>;
 }) {
@@ -45,10 +51,17 @@ export function InviteDialog({
   const [expires, setExpires] = useState(
     String(INVITATION_EXPIRY_DAYS.default),
   );
+  const choices = useTeamChoices(readTeams);
+  const [picks, setPicks] = useState([NO_PICK]);
+  // Owners and administrators manage every team, and an auditor has no help desk account.
+  const offersTeams =
+    (memberRole === "supervisor" || memberRole === "agent") &&
+    (choices === undefined ||
+      Boolean(choices?.invited && choices.teams.length));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [invalidField, setInvalidField] = useState<
-    "email" | "name" | "role" | "expiry" | null
+    "email" | "name" | "role" | "expiry" | "teams" | null
   >(null);
   const closeGuard = useDialogCloseGuard(close, saving);
   // Field errors are catalogue text linked to their field (WCAG 3.3.1); Send stays enabled and moves focus to the first one.
@@ -58,6 +71,7 @@ export function InviteDialog({
   const nameInput = useRef<HTMLInputElement>(null);
   const roleInput = useRef<HTMLSelectElement>(null);
   const expiryInput = useRef<HTMLInputElement>(null);
+  const teamsInput = useRef<HTMLSelectElement>(null);
   const expiryRange = t("tenant.team.invite.fieldErrors.expiryRange", {
     min: formatNumber(INVITATION_EXPIRY_DAYS.min, locale),
     max: formatNumber(INVITATION_EXPIRY_DAYS.max, locale),
@@ -111,6 +125,11 @@ export function InviteDialog({
     setSaving(true);
     setError(null);
     setInvalidField(null);
+    const teams = offersTeams
+      ? picks
+          .filter((pick) => pick.teamId)
+          .map((pick) => ({ team_id: pick.teamId, access: pickedAccess(pick) }))
+      : [];
     try {
       const response = await fetch("/api/team/invitations", {
         method: "POST",
@@ -120,6 +139,7 @@ export function InviteDialog({
           displayName: displayName.trim() || undefined,
           role: memberRole,
           expiresInDays: Number(expires),
+          ...(teams.length ? { teams } : {}),
         }),
       });
       if (!response.ok) {
@@ -138,7 +158,9 @@ export function InviteDialog({
                 ? "role"
                 : code === "INVITATION_EXPIRY_INVALID"
                   ? "expiry"
-                  : null;
+                  : code === "INVITATION_TEAMS_INVALID"
+                    ? "teams"
+                    : null;
         if (field) {
           flushSync(() => setInvalidField(field));
           ({
@@ -146,6 +168,7 @@ export function InviteDialog({
             name: nameInput,
             role: roleInput,
             expiry: expiryInput,
+            teams: teamsInput,
           })[field].current?.focus();
           return;
         }
@@ -313,6 +336,18 @@ export function InviteDialog({
                   list: formatList(capabilities, locale),
                 })}
           </p>
+        ) : null}
+        {offersTeams ? (
+          <InviteTeams
+            invalid={invalidField === "teams"}
+            onChange={(next) => {
+              setPicks(next);
+              if (invalidField === "teams") setInvalidField(null);
+            }}
+            picks={picks}
+            selectRef={teamsInput}
+            teams={choices?.teams}
+          />
         ) : null}
         <div className="modal-actions">
           <button

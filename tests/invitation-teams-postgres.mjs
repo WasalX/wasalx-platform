@@ -146,12 +146,15 @@ export async function verifyInvitationTeams(adminUrl) {
   const accept = async (email) =>
     (
       await withTenant("", () =>
-        client.query("SELECT * FROM app.accept_tenant_invitation($1,$2,$3,$4)", [
-          createHash("sha256").update(token).digest("hex"),
-          `subject-${email}`,
-          email,
-          "Invited Person",
-        ]),
+        client.query(
+          "SELECT * FROM app.accept_tenant_invitation($1,$2,$3,$4)",
+          [
+            createHash("sha256").update(token).digest("hex"),
+            `subject-${email}`,
+            email,
+            "Invited Person",
+          ],
+        ),
       )
     ).rows[0];
   const stored = async (id) =>
@@ -211,10 +214,9 @@ export async function verifyInvitationTeams(adminUrl) {
     );
     await client.query("SAVEPOINT refused");
     await assert.rejects(
-      client.query(
-        "UPDATE tenant_invitations SET role='auditor' WHERE id=$1",
-        [first.id],
-      ),
+      client.query("UPDATE tenant_invitations SET role='auditor' WHERE id=$1", [
+        first.id,
+      ]),
       { code: "23514" },
     );
     await client.query("ROLLBACK TO SAVEPOINT refused");

@@ -31,6 +31,7 @@ import {
 } from "./NativeAccountStatus";
 import { PageActions, PageRecord } from "./PageActions";
 import { InvitationPanel } from "./people/InvitationPanel";
+import { AddTeamDialog } from "./people/AddTeamDialog";
 import { InviteDialog } from "./people/InviteDialog";
 import { MemberPanel } from "./people/MemberPanel";
 import { ActiveMark } from "./people/ActiveMark";
@@ -137,6 +138,7 @@ export function TeamAccess({
   mutationHeaders,
   supportTeams = null,
   readTeams,
+  recoveryScope,
   onChangeRole,
 }: {
   role: string;
@@ -147,6 +149,8 @@ export function TeamAccess({
   supportTeams?: ReactNode;
   /** Reads the support teams of the people; absent when this account may not. */
   readTeams?: Execute;
+  /** Names the record of a team change whose result is unknown; the Teams section uses the same one. */
+  recoveryScope?: string;
   /** From the Roles section, rendered alone at `tab=roles`, to People. */
   onChangeRole?: () => void;
   supportTeamCount?: { count: number; hasMore: boolean } | null;
@@ -230,6 +234,7 @@ export function TeamAccess({
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteKey, setInviteKey] = useState(() => crypto.randomUUID());
   const [editing, setEditing] = useState<TeamMember | null>(null);
+  const [addingTeam, setAddingTeam] = useState(false);
   const [invitationId, setInvitationId] = useState<string | null>(null);
   const [invitationError, setInvitationError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"resend" | "revoke" | null>(null);
@@ -289,7 +294,7 @@ export function TeamAccess({
       invitationId === null &&
       busy === null,
   );
-  const teams = useMemberTeams(
+  const [teams, rememberTeam] = useMemberTeams(
     readTeams,
     showsPeople && data
       ? data.members
@@ -580,6 +585,7 @@ export function TeamAccess({
                               ? "owner"
                               : () => {
                                   setNotice(null);
+                                  setAddingTeam(false);
                                   setEditing(member);
                                 }
                             : null
@@ -592,8 +598,8 @@ export function TeamAccess({
                         teams={
                           teams === null ? undefined : (
                             <TeamNames
-                              people={teams}
-                              personId={member.user_id}
+                              own={teams?.people.get(member.user_id) ?? []}
+                              total={teams?.total}
                             />
                           )
                         }
@@ -612,7 +618,17 @@ export function TeamAccess({
                       <InvitationRow
                         invitation={invitation}
                         key={invitation.id}
-                        teams={teams === null ? undefined : null}
+                        teams={
+                          teams === null ? undefined : invitedTeams(
+                              invitation,
+                              teams,
+                            ).length ? (
+                            <TeamNames
+                              own={invitedTeams(invitation, teams)}
+                              total={teams?.total}
+                            />
+                          ) : null
+                        }
                         open={
                           ownerOnly(invitation.role)
                             ? "owner"
@@ -675,6 +691,7 @@ export function TeamAccess({
           close={() => setInvitationId(null)}
           error={invitationError}
           invitation={selectedInvitation}
+          teams={invitedTeams(selectedInvitation, teams)}
           key={selectedInvitation.id}
           mutate={(action, confirmUnknownDelivery) =>
             void mutateInvitation(
@@ -690,6 +707,9 @@ export function TeamAccess({
           role={role}
           mutationHeaders={mutationHeaders}
           idempotencyKey={inviteKey}
+          readTeams={
+            data.capabilities.can_invite_to_teams ? readTeams : undefined
+          }
           close={() => setInviteOpen(false)}
           complete={async () => {
             setInviteKey(crypto.randomUUID());
@@ -707,6 +727,16 @@ export function TeamAccess({
           observation={observationFor(editing)}
           observationUnavailable={nativeAccountRead.unavailable}
           teams={teams}
+          addTeam={
+            readTeams &&
+            recoveryScope &&
+            editing.state === "ACTIVE" &&
+            editing.role !== "auditor" &&
+            // Without a case account there is nobody to add.
+            (!teams || teams.people.has(editing.user_id))
+              ? () => setAddingTeam(true)
+              : null
+          }
           openTeams={
             hasSupportTeams
               ? () => {
@@ -723,8 +753,38 @@ export function TeamAccess({
           }}
         />
       ) : null}
+      {editing && addingTeam && readTeams && recoveryScope ? (
+        <AddTeamDialog
+          member={editing}
+          own={teams?.people.get(editing.user_id)}
+          execute={readTeams}
+          scope={recoveryScope}
+          close={() => setAddingTeam(false)}
+          added={(team) => {
+            rememberTeam(editing.user_id, team);
+            setAddingTeam(false);
+            setNotice(
+              t("people.member.teamAdded", {
+                name: `\u2068${editing.display_name}\u2069`,
+                team: `\u2068${team.name}\u2069`,
+              }),
+            );
+          }}
+        />
+      ) : null}
     </div>
   );
+}
+
+/** The teams an invitation names that still exist; an older server does not send any. */
+function invitedTeams(
+  invitation: TeamInvitation,
+  teams: MemberTeams | null | undefined,
+): MemberTeam[] {
+  return (invitation.teams ?? []).flatMap(({ team_id, access }) => {
+    const name = teams?.names.get(team_id);
+    return name ? [{ id: team_id, name, access }] : [];
+  });
 }
 
 function PeopleTable({
@@ -779,7 +839,7 @@ function PersonRow({
   email: string | null;
   role: TeamMember["role"];
   you?: boolean;
-  /** Undefined without a teams column, null for an invitation. */
+  /** Undefined without a teams column, null for an invitation that names none. */
   teams?: ReactNode;
   /** Opens the person; "owner" says why it cannot; null shows nothing. */
   action: (() => void) | "owner" | null;
@@ -833,19 +893,19 @@ function PersonRow({
 
 /** One team by name, more as a count; nothing for a person the help desk does not know. */
 function TeamNames({
-  people,
-  personId,
+  own,
+  total,
 }: {
-  people: MemberTeams | undefined;
-  personId: string;
+  own: readonly MemberTeam[];
+  /** How many teams there are; undefined while they are read. */
+  total: number | undefined;
 }) {
   const { locale, t } = useI18n();
-  const own: readonly MemberTeam[] = people?.people.get(personId) ?? [];
-  if (!people || !own.length) return null;
+  if (!own.length) return null;
   if (own.length === 1) return <bdi title={own[0]!.name}>{own[0]!.name}</bdi>;
   return (
     <span>
-      {own.length === people.total
+      {own.length === total
         ? t("reports.allTeams")
         : t(
             `workspaceSetup.targets.teams.${pluralCategory(locale, own.length)}`,
