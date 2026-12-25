@@ -114,11 +114,11 @@
   padding: 0;
 }
 
-/* Covers the messages above the composer, as wide as its positioned parent. */
+/* Stands on the composer's field and covers the messages above, as wide as its positioned parent. */
 .suggestions {
   position: absolute;
   inset-inline: 0;
-  inset-block-end: calc(100% + var(--wx-space-2));
+  inset-block-end: 0;
   z-index: 5;
   display: flex;
   max-block-size: min(20rem, 45dvh);
@@ -138,19 +138,32 @@
 }
 
 .chip {
+  display: inline-flex;
   flex: none;
-  max-inline-size: 14rem;
-  min-block-size: 2rem;
+  max-inline-size: 16rem;
+  min-block-size: var(--wx-control-height);
+  align-items: center;
+  gap: var(--wx-space-2);
   padding: 0 var(--wx-space-3);
   border: 1px solid var(--wx-color-border-strong);
-  border-radius: var(--wx-radius-dialog);
+  border-radius: var(--wx-radius-control);
   background: var(--wx-color-surface);
-  color: var(--wx-color-text);
-  font-size: var(--wx-font-size-2);
+  color: var(--wx-color-accent-strong);
+  font-size: var(--wx-font-size-3);
   font-weight: var(--wx-weight-medium);
+  white-space: nowrap;
+}
+
+.chip svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+  flex: none;
+}
+
+.chip bdi {
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .chip:hover:not(:disabled) {

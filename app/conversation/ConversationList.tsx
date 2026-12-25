@@ -32,7 +32,12 @@ import {
 import { formatNumber } from "../../lib/i18n/format";
 import type { InboxPage, InboxTicket } from "../../lib/inbox-contract";
 import { createLatestRequestFence } from "../../lib/operator-ui";
-import { EmptyNote, IconButton, Segmented } from "../design-system/kit";
+import {
+  EmptyNote,
+  IconButton,
+  IconTile,
+  Segmented,
+} from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import {
   isCurrentUrlView,
@@ -515,6 +520,11 @@ export function ConversationList({
       <div className={styles.body}>
         {problem ? (
           <div className={styles.problem} role="alert">
+            <IconTile
+              filled
+              hue={problem === "denied" ? "gray" : "coral"}
+              icon={problem === "denied" ? "lock" : "alert"}
+            />
             <p id="inbox-list-problem">
               {t(
                 problem === "denied" && owner
@@ -543,9 +553,16 @@ export function ConversationList({
             ) : null}
           </div>
         ) : !rows ? (
-          <p aria-busy="true" className={styles.loading}>
-            {t("inboxList.loading")}
-          </p>
+          <div aria-busy="true" className={styles.loading}>
+            <p className="sr-only">{t("inboxList.loading")}</p>
+            {[0, 1, 2, 3, 4, 5].map((row) => (
+              <span aria-hidden="true" key={row}>
+                <i />
+                <b />
+                <b />
+              </span>
+            ))}
+          </div>
         ) : rows.items.length ? (
           <>
             {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Arrow keys move between the buttons inside; the list itself is not a control. */}
@@ -599,6 +616,28 @@ export function ConversationList({
                 : show.view === "waiting"
                   ? "check"
                   : "inbox"
+            }
+            action={
+              text || filtersOn ? (
+                <button
+                  className="wx-button wx-button-secondary"
+                  onClick={() => {
+                    if (query) changeQuery("");
+                    if (filtersOn)
+                      changeFilters({
+                        ...DEFAULT_CONVERSATION_FILTERS,
+                        view: show.view,
+                      });
+                  }}
+                  type="button"
+                >
+                  {t(
+                    filtersOn
+                      ? "inboxList.clearFilters"
+                      : "inboxList.clearSearch",
+                  )}
+                </button>
+              ) : undefined
             }
             title={t(
               text || filtersOn

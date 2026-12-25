@@ -25,6 +25,7 @@ const keepFocus = (event: ReactMouseEvent) => event.preventDefault();
 
 export function Composer({
   above,
+  attachTool,
   blockedReason,
   busy,
   canSend,
@@ -68,7 +69,7 @@ export function Composer({
   const ready = canSend && !busy && !disabled;
   const recording = replacement !== undefined && replacement !== null;
   const canNote = Boolean(onModeChange) && !note;
-  const hasTray = Boolean(tools || canNote);
+  const hasTray = Boolean(attachTool || tools || canNote);
   const left = maxLength === undefined ? Infinity : maxLength - value.length;
   const sendLabel = t(
     busy
@@ -174,7 +175,8 @@ export function Composer({
             <textarea
               aria-describedby={blockedReason ? reasonId : undefined}
               aria-label={label}
-              dir="auto"
+              // An empty field keeps the page direction, so the placeholder reads the right way round.
+              dir={value ? "auto" : undefined}
               disabled={disabled}
               id={id}
               maxLength={maxLength}
@@ -227,24 +229,27 @@ export function Composer({
             }}
             role="presentation"
           >
-            {tools}
-            {canNote ? (
-              <IconButton
-                className={styles.phoneOnly}
-                disabled={busy || disabled}
-                icon="lock"
-                label={t("conversationPieces.composer.note")}
-                onClick={() => switchMode("note", true)}
-              />
-            ) : null}
-            {ready && sendMenu?.length ? (
-              <IconButton
-                className={styles.phoneOnly}
-                icon="send"
-                label={t("conversationPieces.composer.sendOptions")}
-                onClick={() => setSendMenuOpen(true)}
-              />
-            ) : null}
+            <span className={styles.attach}>{attachTool}</span>
+            <span className={styles.more}>
+              {tools}
+              {canNote ? (
+                <IconButton
+                  className={styles.phoneOnly}
+                  disabled={busy || disabled}
+                  icon="lock"
+                  label={t("conversationPieces.composer.note")}
+                  onClick={() => switchMode("note", true)}
+                />
+              ) : null}
+              {ready && sendMenu?.length ? (
+                <IconButton
+                  className={styles.phoneOnly}
+                  icon="send"
+                  label={t("conversationPieces.composer.sendOptions")}
+                  onClick={() => setSendMenuOpen(true)}
+                />
+              ) : null}
+            </span>
           </div>
         ) : null}
         {voiceTool ? <div className={styles.voice}>{voiceTool}</div> : null}

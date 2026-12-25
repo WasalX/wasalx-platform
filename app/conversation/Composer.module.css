@@ -6,7 +6,9 @@
   color: var(--text);
 }
 
+/* The list of saved replies opens inside this and covers it, right above the field. */
 .above {
+  position: relative;
   display: flex;
   min-inline-size: 0;
   flex-direction: column;
@@ -17,9 +19,9 @@
   position: relative;
   display: grid;
   grid-template-areas:
-    "field field field field field"
-    "modes tools quick voice send";
-  grid-template-columns: auto auto auto auto 1fr;
+    "field field field field field field"
+    "modes attach quick tools voice send";
+  grid-template-columns: auto auto auto auto auto 1fr;
   align-items: center;
   border: 1px solid var(--border);
   border-radius: var(--wx-radius-panel);
@@ -144,10 +146,19 @@
 }
 
 .tools {
+  display: contents;
+}
+
+.attach,
+.more {
   display: flex;
   min-inline-size: 0;
   grid-area: tools;
   align-items: center;
+}
+
+.attach {
+  grid-area: attach;
 }
 
 .quick {

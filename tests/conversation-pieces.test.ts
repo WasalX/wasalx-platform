@@ -17,6 +17,7 @@ import {
   parseRecentEmoji,
   placePanel,
   splitLinks,
+  splitNumbers,
   withRecentEmoji,
   type ComposerKey,
 } from "../app/conversation/piece-logic.ts";
@@ -185,6 +186,23 @@ test("only complete web addresses become links and sentence marks stay outside",
       text,
     );
   }
+});
+
+test("only a long number that stands alone is marked, and no text is lost", () => {
+  assert.deepEqual(splitNumbers("Request 1234567890, please"), [
+    "Request ",
+    "1234567890",
+    ", please",
+  ]);
+  for (const text of [
+    "12345",
+    "#10382",
+    "+966500000001",
+    "AB123456",
+    "2026-12-25",
+    "",
+  ])
+    assert.deepEqual(splitNumbers(text), [text]);
 });
 
 test("recent emoji come only from the known set, newest first", () => {

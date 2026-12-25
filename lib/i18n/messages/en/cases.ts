@@ -52,7 +52,7 @@ export const englishCaseMessages = {
   "inbox.description":
     "Read requests, reply, and keep every conversation with its team.",
   "inbox.failed":
-    "The conversation workspace could not be loaded. Check your connection and try again.",
+    "Could not load this conversation. Check your connection and try again.",
   "inbox.accessDenied":
     "Conversation access is unavailable. Ask your workspace owner to check your team access.",
   "inbox.accessDeniedOwner":
@@ -78,9 +78,9 @@ export const englishCaseMessages = {
   "inbox.unavailable":
     "This conversation is unavailable or outside your current team access.",
   "inbox.unknown":
-    "The result has not been confirmed. Check the submission before sending another message.",
-  "inbox.checkSubmission": "Check submission",
-  "inbox.reload": "Reload conversations",
+    "Not confirmed yet. Your message or change may have gone through.",
+  "inbox.checkSubmission": "Check again",
+  "inbox.reload": "Try again",
   "inbox.savedRefreshFailed":
     "Saved. The latest conversation could not be loaded. Reload to see the update.",
   "inbox.notApplied": "Nothing was submitted. Your draft is ready to send.",
@@ -286,7 +286,7 @@ export const englishCaseMessages = {
     "The rest of this message could not be loaded. Reload the conversation if it changed, then try again.",
   "ticketExtras.storageUnavailable":
     "Submission recovery is unavailable. Restore browser storage before making changes.",
-  "ticketExtras.cancelUnstarted": "Check and stop if it has not started",
+  "ticketExtras.cancelUnstarted": "Stop if not started",
   "ticketExtras.previewFailed":
     "The reply preview could not be loaded. Check the conversation and try again.",
   "ticketExtras.channel.internal_note":

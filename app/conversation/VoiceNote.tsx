@@ -20,15 +20,19 @@ const EXTENSIONS: Record<string, string> = {
   "audio/webm": "webm",
 };
 
-/** A recording format that this browser makes and this conversation accepts. */
-export function voiceNoteType(limits: InboxUploadConstraints) {
-  if (typeof MediaRecorder === "undefined") return null;
-  if (!navigator.mediaDevices?.getUserMedia) return null;
-  // Our own security headers can switch the microphone off for the whole site.
+/** False when the browser cannot record or the site's own headers switch the microphone off. */
+export function canRecord() {
+  if (typeof MediaRecorder === "undefined") return false;
+  if (!navigator.mediaDevices?.getUserMedia) return false;
   const policy = (
     document as { featurePolicy?: { allowsFeature(name: string): boolean } }
   ).featurePolicy;
-  if (policy && !policy.allowsFeature("microphone")) return null;
+  return !policy || policy.allowsFeature("microphone");
+}
+
+/** A recording format that this browser makes and this conversation accepts. */
+export function voiceNoteType(limits: InboxUploadConstraints) {
+  if (!canRecord()) return null;
   return (
     TYPES.find((type) => {
       const base = type.split(";")[0]!;

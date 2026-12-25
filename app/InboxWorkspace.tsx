@@ -125,6 +125,9 @@ export function InboxWorkspace({
             ticketId={
               ticket && chosen?.ticket_number === ticket ? chosen.id : null
             }
+            ticketName={
+              ticket && chosen?.ticket_number === ticket ? chosen.name : null
+            }
             selectTicket={selectTicket}
             canWrite={canWrite}
             scope={scope}

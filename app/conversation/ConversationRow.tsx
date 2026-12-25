@@ -13,7 +13,6 @@ import { Avatar, Tag, hueFor } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import styles from "./ConversationList.module.css";
 
-const STATUS_TAGS = 2;
 const ALL_TAGS = 3;
 
 export function waitTime(since: string, now: number, locale: Locale) {
@@ -96,13 +95,17 @@ export const ConversationRow = memo(function ConversationRow({
         {t("inboxList.email")}
       </Tag>,
     );
+  const tags = item.tags.map((tag) => (
+    <Tag hue={hueFor(tag)} key={`tag:${tag}`}>
+      {tag}
+    </Tag>
+  ));
+  // What needs attention, then what it is about; a narrow row drops the rest.
   const shown = [
-    ...status.slice(0, STATUS_TAGS),
-    ...item.tags.map((tag) => (
-      <Tag hue={hueFor(tag)} key={`tag:${tag}`}>
-        {tag}
-      </Tag>
-    )),
+    ...status.slice(0, 1),
+    ...tags.slice(0, 1),
+    ...status.slice(1),
+    ...tags.slice(1),
   ].slice(0, ALL_TAGS);
   // A group preview already names its sender.
   const preview =

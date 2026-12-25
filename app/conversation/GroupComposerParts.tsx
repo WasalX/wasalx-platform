@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatBytes, formatInitials } from "../../lib/i18n/format";
 import { Avatar, IconButton } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
@@ -212,54 +212,40 @@ export function GroupRecording({
   );
 }
 
-/** Attach and mention; the shared composer lays them out for desktop and phone. */
-export function GroupComposerTools({
+/** Opens the file dialog with the types this group takes. */
+export function GroupAttachButton({
   accept,
   disabled,
   onFiles,
-  onMention,
-  children,
 }: {
   accept: readonly string[];
   disabled: boolean;
   onFiles: (files: File[]) => void;
-  onMention: () => void;
-  children?: ReactNode;
 }) {
   const { t } = useI18n();
   const input = useRef<HTMLInputElement>(null);
+  if (!accept.length) return null;
   return (
     <>
-      {accept.length ? (
-        <>
-          <input
-            ref={input}
-            id="wx-group-files"
-            type="file"
-            hidden
-            multiple
-            disabled={disabled}
-            accept={accept.join(",")}
-            onChange={(event) => {
-              const files = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              if (files.length) onFiles(files);
-            }}
-          />
-          <IconButton
-            icon="clip"
-            label={t("attachments.choose")}
-            disabled={disabled}
-            onClick={() => input.current?.click()}
-          />
-        </>
-      ) : null}
-      {children}
-      <IconButton
-        icon="at"
-        label={t("groups.mention")}
+      <input
+        ref={input}
+        id="wx-group-files"
+        type="file"
+        hidden
+        multiple
         disabled={disabled}
-        onClick={onMention}
+        accept={accept.join(",")}
+        onChange={(event) => {
+          const files = Array.from(event.currentTarget.files ?? []);
+          event.currentTarget.value = "";
+          if (files.length) onFiles(files);
+        }}
+      />
+      <IconButton
+        icon="clip"
+        label={t("attachments.choose")}
+        disabled={disabled}
+        onClick={() => input.current?.click()}
       />
     </>
   );

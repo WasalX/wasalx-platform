@@ -843,6 +843,54 @@ export function registerSliceOneInboxJourneys(
       });
     });
 
+    test("a typed slash offers the saved replies, and Ctrl+Enter sends and closes", async ({
+      page,
+    }) => {
+      const fixture = await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      await page.route("**/api/inbox", (route) =>
+        route.request().postDataJSON().operation === "SAVED_REPLY_LIST"
+          ? route.fulfill({
+              json: {
+                items: [
+                  {
+                    id: "1",
+                    name: "Synthetic check",
+                    shortcut: "check",
+                    body: "Synthetic saved reply",
+                    language: null,
+                    team_ids: [],
+                    active: true,
+                    version: "1",
+                  },
+                ],
+                next_cursor: null,
+                can_manage: false,
+              },
+            })
+          : route.fallback(),
+      );
+      await start(page);
+      await message(page).fill("/ch");
+      const option = page.getByRole("option", { name: /Synthetic check/u });
+      await expect(option).toBeInViewport({ ratio: 1 });
+      const [box, fieldBox] = await Promise.all([
+        option.boundingBox(),
+        message(page).boundingBox(),
+      ]);
+      expect(box!.y + box!.height).toBeLessThanOrEqual(fieldBox!.y);
+      await message(page).press("Enter");
+      await expect(message(page)).toHaveValue("Synthetic saved reply");
+      expect(fixture.sends).toEqual([]);
+      await message(page).press("Control+Enter");
+      await expect(
+        page.getByText(t("conversation.caseClosed"), { exact: true }),
+      ).toBeVisible();
+      expect(fixture.sends).toHaveLength(1);
+      expect(fixture.updates.map((input) => input.state_id)).toEqual(["4"]);
+    });
+
     test("sends and closes with one choice, then reopens", async ({ page }) => {
       const fixture = await installInbox(page, (path, status) =>
         expectFailure(page, path, status),

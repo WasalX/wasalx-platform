@@ -37,6 +37,8 @@ export type MessageBubbleProps = {
   quote?: { author: string; text: string; onOpen?: () => void };
   /** Photos, files and voice notes. */
   attachments?: ReactNode;
+  /** Email shows its files after the text; elsewhere the text is the caption. */
+  filesLast?: boolean;
   /** Under the bubble: case chips, "Not sent" with its retry, reactions. */
   footer?: ReactNode;
   menu?: readonly MenuAction[];
@@ -83,7 +85,9 @@ export type ComposerProps = {
   sendMenu?: readonly MenuAction[];
   /** Quick reply chips, quote, staged files, warnings. */
   above?: ReactNode;
-  /** Icon buttons: attach, saved replies, emoji, voice. */
+  /** The attach button; it stands before the saved replies. */
+  attachTool?: ReactNode;
+  /** Icon buttons after the saved replies: emoji, mention. */
   tools?: ReactNode;
   /** One icon button that phones keep inside the text box, such as saved replies. */
   quickTool?: ReactNode;

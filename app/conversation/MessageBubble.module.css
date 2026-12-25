@@ -159,6 +159,26 @@
   unicode-bidi: isolate;
 }
 
+/* A long number in a customer's message is what people look for first. */
+.number {
+  font-weight: inherit;
+  unicode-bidi: isolate;
+}
+
+.message[data-side="customer"] .number {
+  border-radius: var(--wx-radius-tag);
+  background: var(--wx-hue-violet-soft);
+  color: var(--wx-hue-violet-text);
+  padding-block: var(--wx-space-1);
+  padding-inline: var(--wx-space-2);
+  font-weight: var(--wx-weight-semibold);
+}
+
+/* The Arabic font has taller lines; the mark must stay inside its own. */
+[lang|="ar"] .message[data-side="customer"] .number {
+  padding-block: 0;
+}
+
 /* Stands on the last line when it fits, else on its own line. */
 .stamp {
   display: inline-flex;

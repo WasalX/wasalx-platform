@@ -105,6 +105,7 @@ export function Inbox({
   mutationHeaders,
   targetTicketNumber,
   ticketId = null,
+  ticketName = null,
   selectTicket,
   canWrite,
   scope,
@@ -119,6 +120,8 @@ export function Inbox({
   targetTicketNumber: string | null;
   /** Known when the conversation was opened from the list; a deep link has only the number. */
   ticketId?: string | null;
+  /** From the list row, so the name stands there while the messages load. */
+  ticketName?: string | null;
   selectSource?: (source: InboxSourceContext) => void;
   selectTicket: (number: string | null) => void;
   canWrite: boolean;
@@ -1375,17 +1378,6 @@ export function Inbox({
         {assignLabel}
       </Button>
     ) : null;
-  const tools = detail ? (
-    <>
-      <TicketAttachButton
-        disabled={locked || Boolean(uploadingKey)}
-        id="inbox-files"
-        limits={detail.upload_constraints}
-        onSelect={(files) => void upload(files)}
-      />
-      <EmojiPicker disabled={locked} onPick={insert} />
-    </>
-  ) : null;
   const values = {
     customer: detail?.customer ?? "",
     agent: detail?.owners.find((item) => item.id === viewerId)?.name ?? "",
@@ -1531,6 +1523,7 @@ export function Inbox({
               {
                 id: "send-and-close",
                 icon: "check",
+                shortcut: "mod+enter",
                 label: t("conversation.sendAndClose", {
                   number: detail.number,
                 }),
@@ -1551,7 +1544,15 @@ export function Inbox({
           />
         )
       }
-      tools={tools}
+      attachTool={
+        <TicketAttachButton
+          disabled={locked || Boolean(uploadingKey)}
+          id="inbox-files"
+          limits={detail.upload_constraints}
+          onSelect={(files) => void upload(files)}
+        />
+      }
+      tools={<EmojiPicker disabled={locked} onPick={insert} />}
       value={sendingThis ? "" : draft}
       voiceTool={
         voiceType ? (
@@ -1621,7 +1622,7 @@ export function Inbox({
                       ]
                     : undefined
             }
-            name={detail ? name : `#${selectedNumber}`}
+            name={detail ? name : ticketName || `#${selectedNumber}`}
             onBack={() => selectTicket(null)}
             onDetails={detail ? toggleDetails : undefined}
             status={
@@ -1636,7 +1637,11 @@ export function Inbox({
         {error || unknown ? (
           // While the send is on its way its message says so; the check appears only when it is in doubt.
           busy && unknown && !error ? null : (
-            <div className={styles.alert} role="alert">
+            <div
+              className={styles.alert}
+              data-unconfirmed={Boolean(unknown) || undefined}
+              role="alert"
+            >
               <p>{error?.text || t("inbox.unknown")}</p>
               {unknown ? (
                 <>
@@ -1742,7 +1747,7 @@ export function Inbox({
               {composer}
             </div>
           </>
-        ) : (
+        ) : selectedNumber && error ? null : (
           <div className={styles.empty}>
             <h2>{t("inbox.choose")}</h2>
             {selectedNumber && !error ? <p>{t("inbox.unavailable")}</p> : null}
