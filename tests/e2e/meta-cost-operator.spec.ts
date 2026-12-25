@@ -4,10 +4,7 @@ import {expect,test,type Page,type Route,type Locator} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
-import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
-import {englishPlatformMessages} from '../../lib/i18n/messages/en/platform';
-import {arabicPlatformMessages} from '../../lib/i18n/messages/ar/platform';
+import {getMessages} from '../../lib/i18n/messages/index';
 import {createTranslator} from '../../lib/i18n/translate';
 import {formatNumber} from '../../lib/i18n/format';
 import type {MetaCostTariffInput,MetaCostSelectorEvidence} from '../../packages/core/src/meta-cost';
@@ -16,7 +13,7 @@ import { requireSignedOperatorFixture } from './fixture-prerequisites.mjs';
 // A signed operator session opens the real platform. Only cost and metering APIs are mocked.
 const locale=process.env.WASALX_E2E_LOCALE==='ar'?'ar':'en';
 const browserLocale=locale==='ar'?'en-US':'ar-SA';
-const t=createTranslator<Readonly<Record<string,string>>>({...(locale==='ar'?arabicTenantMessages:englishTenantMessages),...(locale==='ar'?arabicPlatformMessages:englishPlatformMessages)});
+const t=createTranslator<Readonly<Record<string,string>>>(getMessages(locale));
 const platformUrl=process.env.WASALX_E2E_PLATFORM_URL;
 const tenant=process.env.WASALX_E2E_PLATFORM_TENANT_ID??'',tenantName=process.env.WASALX_E2E_PLATFORM_TENANT_NAME??'';
 test.use({locale:browserLocale});
@@ -60,12 +57,24 @@ async function setup(page:Page){
  const dialog=page.getByRole('main').locator('#costs');await expect(dialog).toBeVisible();
  await expect(dialog.getByRole('combobox',{name:t('platform.form.workspace'),exact:true}).locator('option:checked')).toHaveText(tenantName);
  await dialog.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(account);
+ await dialog.getByRole('combobox',{name:t('officialAdmin.costs.month'),exact:true}).selectOption('custom');
  await dialog.getByLabel(t('cost.from'),{exact:true}).fill(from.slice(0,16));await dialog.getByLabel(t('cost.to'),{exact:true}).fill(to.slice(0,16));
  const management=dialog.getByRole('region',{name:t('cost.manage.title'),exact:true});await expect(management).toBeVisible();
  const statement=dialog.getByRole('region',{name:t('cost.statement.manage'),exact:true});
  return{dialog,management,statement,rows,tariffs,writes,errors,expected,setWrite:(fn:typeof onWrite)=>{onWrite=fn;}};
 }
 async function enabled(locator:Locator){return await locator.count()>0&&await locator.isEnabled();}
+
+/** Prices and statements open one row or form at a time. */
+async function openTool(toggle:Locator){
+ await expect(toggle).toHaveAttribute('aria-expanded','false');
+ await pressWhenReady(toggle,'Enter');
+ await expect(toggle).toHaveAttribute('aria-expanded','true');
+}
+const addPrices=(management:Locator)=>openTool(management.getByRole('button',{name:t('operatorTools.prices.add'),exact:true}));
+const addStatement=(statement:Locator)=>openTool(statement.getByRole('button',{name:t('operatorTools.statements.add'),exact:true}));
+const openReassess=(management:Locator)=>management.locator('summary').filter({hasText:t('cost.manage.reassess')}).click();
+const statementRow=(statement:Locator)=>statement.locator(`button[data-record="${statementId}"]`);
 
 async function chooseCostFile(page:Page,field:Locator,name:string,upload:ReturnType<typeof file>,direction:'ltr'|'rtl'){
  const input=field.getByLabel(name,{exact:true});
@@ -93,6 +102,7 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
  const h=await test.step("Open cost management",()=>setup(page));const reassess=h.management.getByRole('group',{name:t('cost.manage.reassess'),exact:true});
  const ratePreview=h.management.getByRole('group',{name:t('cost.manage.tariff'),exact:true});
  await test.step("Check cost reassessment navigation",async()=>{
+  await openReassess(h.management);
   await expect(page.locator('html')).toHaveAttribute('lang',locale);
   await expect(page.locator('html')).toHaveAttribute('dir',locale==='ar'?'rtl':'ltr');
   expect(await page.evaluate(()=>navigator.language)).toBe(browserLocale);
@@ -105,6 +115,7 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
   await route.fulfill({json:{ok:true}});
  });
  const rateInput=await test.step("Load cost tariff preview",async()=>{
+  await addPrices(h.management);
   const rateInput=await chooseCostFile(page,ratePreview,t('cost.manage.rateFile'),file(tariff(),'rates-نوفمبر.json'),'ltr');
   await expect(h.management.getByRole('table',{name:t('cost.manage.preview'),exact:true})).toContainText('USD 0.123456789012');
   return rateInput;
@@ -129,10 +140,19 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
  });
  await test.step("Save and activate cost tariff",async()=>{
   expect(h.writes).toHaveLength(0);await pressWhenReady(h.management.getByRole('button',{name:t('cost.manage.saveDraft'),exact:true}),'Enter');
+  // Saving closes the form; opening it again starts without the saved file.
+  await expect(rateInput).toHaveCount(0);
+  const add=h.management.getByRole('button',{name:t('operatorTools.prices.add'),exact:true});
+  await expect(add).toBeFocused();
+  await addPrices(h.management);
   await expect(rateInput).toHaveValue('');
   await expect(rateInput).toHaveAccessibleDescription(t('cost.manage.noFile'));
+  await expect(h.management.getByRole('button',{name:t('cost.manage.saveDraft'),exact:true})).toHaveCount(0);
+  await pressWhenReady(add,'Enter');await expect(rateInput).toHaveCount(0);
+  await openTool(h.management.locator(`button[data-record="${tariffId}"]`));
   const activation=h.management.getByRole('button',{name:t('cost.manage.activate'),exact:true});await expect(activation).toBeDisabled();
   await h.management.getByRole('combobox',{name:t('cost.manage.acceptance'),exact:true}).selectOption(policyB);await pressWhenReady(activation,'Enter');await expect(activation).toHaveCount(0);
+  await expect(h.management.locator('article')).toContainText(t('operatorTools.state.inUse'));
  });
  const checks=()=>reassess.getByRole('checkbox');
  const last=reassess.getByRole('checkbox').last();
@@ -203,7 +223,7 @@ test('operator cost drafts, accepted activation and every bounded reassessment p
 test('statement file replacements invalidate all four imported actions and stale read completions',async({page},info)=>{
  await page.addInitScript(()=>{const original=File.prototype.text;const controls={release:undefined as undefined|(()=>void),finished:false};Object.assign(window,{costFileRead:controls});File.prototype.text=function(){if(this.name!=='delayed.json')return original.call(this);return new Promise(resolve=>{controls.finished=false;controls.release=()=>{void original.call(this).then(value=>{resolve(value);controls.finished=true;});};});};});
  const h=await setup(page);
- await test.step('Select statement version',()=>h.statement.getByRole('combobox',{name:t('cost.statement.version'),exact:true}).selectOption(statementId));
+ await test.step('Open the statement and the new statement form',async()=>{await addStatement(h.statement);await openTool(statementRow(h.statement));});
  await expect(h.statement.getByRole('button',{name:t('cost.statement.recordReview'),exact:true})).toBeDisabled();
  await h.statement.locator('summary').filter({hasText:t('cost.statement.retention')}).click();await h.statement.locator('summary').filter({hasText:t('cost.statement.recovery')}).click();
  const review={expectedVersion:3,expectedInputSha256:'f'.repeat(64),expectedCurrentHeadId:null,reviewSha256:'3'.repeat(64),subjectCoverage:'VERIFIED_NO_SUBJECT_DATA',subjectRefs:[],priorAdjustments:[],originalSha256:null};
@@ -266,12 +286,12 @@ test('statement file replacements invalidate all four imported actions and stale
    return route.fulfill({ json: { id: statementId, state: sourceState } });
   });
   await h.dialog.getByLabel(t("cost.from"), { exact: true }).fill(from.slice(0, 16));
-  const select = h.statement.getByRole("combobox", { name: t("cost.statement.version"), exact: true });
-  await select.selectOption("");
-  await select.selectOption(statementId);
+  const toggle = statementRow(h.statement);
+  if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
+  await openTool(toggle);
   const upload = h.statement.getByLabel(t("cost.statement.original"), { exact: true });
   const chooser = page.waitForEvent("filechooser");
-  await upload.click();
+  await h.statement.getByText(t("cost.statement.original"), { exact: true }).click();
   await (await chooser).setFiles([]);
   await expect(upload).toHaveValue("");
   expect(transfers).toEqual([]);
@@ -296,10 +316,11 @@ test('statement file replacements invalidate all four imported actions and stale
 for(const kind of ['tariff','statement'] as const)test(`operator ${kind} uncertainty retains the original parent path body and key across scope changes`,async({page})=>{
  const h=await setup(page);let original:Write|undefined;
  h.setWrite(async(route,write)=>{if(!original){original=structuredClone(write);h.expected.push({url:route.request().url(),status:502});return route.fulfill({status:502,json:{error:'Platform response is unavailable; reconcile the original operation'}});}expect(write).toEqual(original);await route.fulfill({json:{duplicate:true,id:kind==='tariff'?tariffId:statementId}});});
- if(kind==='tariff'){await h.management.getByLabel(t('cost.manage.rateFile'),{exact:true}).setInputFiles(file(tariff()));await h.management.getByRole('button',{name:t('cost.manage.saveDraft'),exact:true}).click();}
- else{await h.statement.getByLabel(t('cost.statement.descriptionFile'),{exact:true}).setInputFiles(file(description()));await h.statement.getByRole('button',{name:t('cost.statement.reserve'),exact:true}).click();}
+ if(kind==='tariff'){await addPrices(h.management);await h.management.getByLabel(t('cost.manage.rateFile'),{exact:true}).setInputFiles(file(tariff()));await h.management.getByRole('button',{name:t('cost.manage.saveDraft'),exact:true}).click();}
+ else{await addStatement(h.statement);await h.statement.getByLabel(t('cost.statement.descriptionFile'),{exact:true}).setInputFiles(file(description()));await h.statement.getByRole('button',{name:t('cost.statement.reserve'),exact:true}).click();}
  const reconcile=h.dialog.getByRole('button',{name:t('cost.manage.reconcile'),exact:true});await expect(reconcile).toBeVisible();expect(h.writes).toHaveLength(1);
  await h.dialog.getByRole('combobox',{name:t('cost.account'),exact:true}).selectOption(otherAccount);await h.dialog.getByLabel(t('cost.from'),{exact:true}).fill('2026-09-01T00:00');
+ await addPrices(h.management);await openReassess(h.management);
  await expect(h.dialog.getByLabel(t('cost.manage.rateFile'),{exact:true})).toBeDisabled();
  await expect(h.dialog.getByLabel(t('cost.manage.selectorFile'),{exact:true})).toBeDisabled();expect(h.writes).toHaveLength(1);
  await pressWhenReady(reconcile,'Enter');await expect(reconcile).toHaveCount(0);expect(h.writes).toHaveLength(2);expect(h.writes[1]).toEqual(h.writes[0]);
@@ -310,6 +331,7 @@ test('operator tariff and selector replacement reads never submit stale imported
  await page.addInitScript(()=>{const original=File.prototype.text;const controls={release:undefined as undefined|(()=>void),finished:false};Object.assign(window,{costImportRead:controls});
   File.prototype.text=function(){if(this.name!=='delayed.json')return original.call(this);return new Promise(resolve=>{controls.finished=false;controls.release=()=>{void original.call(this).then(value=>{resolve(value);controls.finished=true;});};});};});
  const h=await setup(page),reassess=h.management.getByRole('group',{name:t('cost.manage.reassess'),exact:true});
+ await addPrices(h.management);await openReassess(h.management);
  for(const kind of ['tariff','selector'] as const){
   const input=h.management.getByLabel(t(kind==='tariff'?'cost.manage.rateFile':'cost.manage.selectorFile'),{exact:true});
   const action=()=>kind==='tariff'?h.management.getByRole('button',{name:t('cost.manage.saveDraft'),exact:true}):reassess.getByRole('button',{name:t('cost.manage.reassessSelected',{count:formatNumber(1,locale)}),exact:true});
@@ -355,6 +377,7 @@ test(
       name: t("cost.manage.reassessSelected", { count: formatNumber(count, locale) }),
       exact: true,
     });
+    await openReassess(h.management);
     await expect(submit(0)).toBeDisabled();
     await pager.getByRole("button", { name: t("cost.next"), exact: true }).click();
     await expect(pager.getByRole("button", { name: t("cost.next"), exact: true })).toBeDisabled();

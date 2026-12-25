@@ -138,7 +138,6 @@
 .workerList small,.supportList small,.usageList small,.quotaSection small { color: var(--wx-color-text-muted); font-size: var(--wx-font-size-2); overflow-wrap: anywhere; }
 .workerKey { color: var(--wx-color-text-muted); font-size: var(--wx-font-size-2); overflow-wrap: anywhere; }
 .workerKey code { color: var(--wx-color-text); font: var(--wx-weight-semibold) var(--wx-font-size-3) var(--wx-font-mono); }
-.costs { padding: var(--wx-space-4); }
 .empty { margin: 0; padding: var(--wx-space-8); color: var(--wx-color-text-muted); text-align: center; }
 .pagination { display: flex; min-height: var(--wx-control-height); align-items: center; justify-content: center; gap: var(--wx-space-3); border-top: 1px solid var(--wx-color-border); padding: var(--wx-space-3); color: var(--wx-color-text-muted); font-size: var(--wx-font-size-2); }
 .consentNote,.warningBox { display: flex; align-items: flex-start; gap: var(--wx-space-3); border: 1px solid var(--wx-color-border); border-radius: var(--wx-radius-panel); padding: var(--wx-space-3); }
@@ -283,7 +282,6 @@
 @media (any-pointer: coarse) {
   .deletionForm :is(select, input, button) { min-block-size: 2.75rem; }
 }
-.deletionRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--wx-space-4); margin: var(--wx-space-4); }
 .deletionForm :is(input, select) { border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-control); padding: var(--wx-space-2) var(--wx-space-3); background: var(--wx-color-surface-raised); color: var(--wx-color-text); }
 .deletionForm :is(input:not([type="file"]), select) { block-size: var(--wx-control-height); padding-block: 0; }
 

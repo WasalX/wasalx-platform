@@ -471,11 +471,11 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             <div className={styles.toolbar}>
               <TenantSelect tenants={tenants.items} opened={openedTenant} value={costTenantId ?? ""} change={(tenantId) => { window.location.hash = `costs/${tenantId}`; }} />
             </div>
-            {costTenantId ? <div className={`${styles.panel} ${styles.costs}`}><PlatformMetaCosts key={costTenantId} tenantId={costTenantId} csrfToken={operator.csrfToken} /></div> : null}
+            {costTenantId ? <div className={styles.stack}><PlatformMetaCosts key={costTenantId} tenantId={costTenantId} csrfToken={operator.csrfToken} /></div> : null}
           </section>
 
           <div className={styles.stack} id="reviews" hidden={view.place !== "reviews"}>
-            <MetaDeletionReview csrfToken={operator.csrfToken} />
+            <MetaDeletionReview csrfToken={operator.csrfToken} active={view.place === "reviews"} />
             <MoveReview tenants={tenants.items} disabled={loadingTenants || busy} review={(tenant) => setModal({ kind: "meta-transition", tenant })} />
           </div>
         </div>

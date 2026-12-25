@@ -1,5 +1,13 @@
 "use client";
-import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   parseMetaCostSelectorEvidence,
   parseMetaCostTariff,
@@ -7,13 +15,27 @@ import {
   type MetaCostSelectorEvidence,
 } from "../../packages/core/src/meta-cost";
 import { formatDateTime, formatNumber } from "../../lib/i18n/format";
+import { languageTag, type Locale } from "../../lib/i18n/locales";
 import { platformRequest } from "../../lib/platform-client";
 import { useI18n } from "../I18nProvider";
-import { MetaCostDisclosure } from "../MetaCostDisclosure";
+import {
+  Card,
+  EmptyNote,
+  IconTile,
+  SectionHead,
+  Tag,
+} from "../design-system/kit";
 import type { CostUsage } from "../MetaCostUsage";
-import { ScrollRegion } from "../tenant-ui";
-import styles from "../MetaCostUsage.module.css";
+import { ScrollRegion, SectionLoading } from "../tenant-ui";
+import costStyles from "../MetaCostUsage.module.css";
 import { MetaCostStatementManagement } from "./MetaCostStatementManagement";
+import styles from "./OperatorTools.module.css";
+import { OperatorFile } from "./OperatorFile";
+import { costPeriod } from "./cost-period";
+
+const MetaCostUsage = lazy(async () => ({
+  default: (await import("../MetaCostUsage")).MetaCostUsage,
+}));
 
 type OperatorScope = { tenantId: string; csrfToken: string };
 type Tariff = {
@@ -27,43 +49,21 @@ type Tariff = {
 };
 type Mutation = (path: string, body: unknown) => Promise<boolean>;
 
-function CostJsonPicker({
-  label,
-  inputRef,
-  fileName,
-  onSelect,
-}: {
-  label: string;
-  inputRef: Ref<HTMLInputElement>;
-  fileName: string;
-  onSelect: (file: File | undefined) => void;
-}) {
-  const { t } = useI18n();
-  const statusId = useId();
-  return (
-    <div className={styles.filePicker}>
-      <label>
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".json,application/json"
-          className="wx-visually-hidden"
-          aria-describedby={statusId}
-          onChange={(event) => onSelect(event.currentTarget.files?.[0])}
-        />
-        <span className="wx-button">{label}</span>
-      </label>
-      <span id={statusId} role="status" className={styles.fileStatus}>
-        {fileName ? (
-          <>
-            {t("cost.manage.selectedFile")} <bdi>{fileName}</bdi>
-          </>
-        ) : (
-          t("cost.manage.noFile")
-        )}
-      </span>
-    </div>
-  );
+/** One market reads as its country; several read as a count. */
+function marketName(
+  definition: MetaCostTariffInput,
+  locale: Locale,
+  count: (total: number) => string,
+) {
+  const markets = [...new Set(definition.rates.map((rate) => rate.market))];
+  if (markets.length !== 1) return count(markets.length);
+  const market = markets[0]!;
+  return /^[A-Z]{2}$/u.test(market)
+    ? (new Intl.DisplayNames(languageTag(locale), {
+        type: "region",
+        fallback: "code",
+      }).of(market) ?? market)
+    : market;
 }
 
 export function PlatformMetaCosts({ tenantId, csrfToken }: OperatorScope) {
@@ -134,53 +134,64 @@ export function PlatformMetaCosts({ tenantId, csrfToken }: OperatorScope) {
     }
   };
   return (
-    <>
-      {feedback ? (
-        <p role={feedback === "cost.manage.saved" ? "status" : "alert"}>
-          {t(feedback)}
-        </p>
-      ) : null}
-      {uncertain ? (
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            if (intent.current)
-              void mutate(intent.current.path, intent.current.body);
-          }}
+    <div className={styles.tools}>
+      {feedback || uncertain ? (
+        <div
+          className={styles.notice}
+          data-tone={feedback === "cost.manage.saved" ? "done" : "problem"}
         >
-          {t("cost.manage.reconcile")}
-        </button>
+          {feedback ? (
+            <p role={feedback === "cost.manage.saved" ? "status" : "alert"}>
+              {t(feedback)}
+            </p>
+          ) : null}
+          {uncertain ? (
+            <button
+              type="button"
+              className={styles.secondary}
+              disabled={busy}
+              onClick={() => {
+                if (intent.current)
+                  void mutate(intent.current.path, intent.current.body);
+              }}
+            >
+              {t("cost.manage.reconcile")}
+            </button>
+          ) : null}
+        </div>
       ) : null}
-      <MetaCostDisclosure
-        canExport
-        platform={scope}
-        refreshKey={revision}
-        management={(snapshot, account, window) =>
-          account === "unattributed" ? null : (
-            <div key={account}>
-              <Management
-                scope={scope}
-                snapshot={snapshot}
-                accountId={account}
-                mutate={mutate}
-                busy={busy}
-                uncertain={uncertain}
-              />
-              <MetaCostStatementManagement
-                scope={scope}
-                accountId={account}
-                window={window}
-                revision={revision}
-                mutate={mutate}
-                busy={busy}
-                uncertain={uncertain}
-              />
-            </div>
-          )
-        }
-      />
-    </>
+      <Suspense fallback={<SectionLoading />}>
+        <MetaCostUsage
+          open
+          canExport
+          platform={scope}
+          refreshKey={revision}
+          management={(snapshot, account, window) =>
+            account === "unattributed" ? null : (
+              <div key={account} className={styles.stack}>
+                <Management
+                  scope={scope}
+                  snapshot={snapshot}
+                  accountId={account}
+                  mutate={mutate}
+                  busy={busy}
+                  uncertain={uncertain}
+                />
+                <MetaCostStatementManagement
+                  scope={scope}
+                  accountId={account}
+                  window={window}
+                  revision={revision}
+                  mutate={mutate}
+                  busy={busy}
+                  uncertain={uncertain}
+                />
+              </div>
+            )
+          }
+        />
+      </Suspense>
+    </div>
   );
 }
 
@@ -215,6 +226,9 @@ function Management({
     }),
     [policy, setPolicy] = useState<Record<string, string>>({}),
     [feedback, setFeedback] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false),
+    [opened, setOpened] = useState("");
+  const addButton = useRef<HTMLButtonElement>(null);
   const [paging, setPaging] = useState({ scope: "", index: 0 });
   const alive = useRef(true),
     fileGeneration = useRef({ tariff: 0, selector: 0 });
@@ -274,6 +288,8 @@ function Management({
   const root = `meta-costs/tenants/${scope.tenantId}`;
   const submit = async (path: string, body: unknown) => {
     if ((await mutate(path, body)) && alive.current) {
+      if (adding && definition) addButton.current?.focus();
+      setAdding(false);
       setDefinition(null);
       setTariffFileName("");
       if (tariffInput.current) tariffInput.current.value = "";
@@ -330,381 +346,491 @@ function Management({
     }
   };
   return (
-    <section className={styles.management} aria-label={t("cost.manage.title")}>
-      <h3>{t("cost.manage.title")}</h3>
-      <p className={styles.help}>{t("cost.manage.description")}</p>
+    <Card aria-label={t("cost.manage.title")} className={styles.card}>
+      <SectionHead
+        title={t("cost.manage.title")}
+        action={
+          <button
+            ref={addButton}
+            type="button"
+            className={styles.secondary}
+            aria-expanded={adding}
+            data-action="add"
+            onClick={() => setAdding((open) => !open)}
+          >
+            {t("operatorTools.prices.add")}
+          </button>
+        }
+      />
       {feedback ? (
-        <p role={feedback === "cost.manage.saved" ? "status" : "alert"}>
+        <p role="alert" className={styles.problem}>
           {t(feedback)}
         </p>
       ) : null}
-      <fieldset disabled={busy || uncertain} className={styles.fieldset}>
-        <legend>{t("cost.manage.tariff")}</legend>
-        <CostJsonPicker
-          label={t("cost.manage.rateFile")}
-          inputRef={tariffInput}
-          fileName={tariffFileName}
-          onSelect={(file) => void readFile(file, "tariff")}
-        />
-        {definition ? (
-          <>
-            <p>
-              {t(`cost.purpose.${definition.purpose}`)} ·{" "}
-              {t(`cost.mode.${definition.evidenceMode}`)} ·{" "}
-              <bdi>{definition.currency}</bdi> ·{" "}
-              {t(`cost.rounding.${definition.rounding}`)}
-            </p>
-            <p>
-              {formatDateTime(definition.effectiveFrom, locale, {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}{" "}
-              –{" "}
-              {formatDateTime(definition.effectiveTo, locale, {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}{" "}
-              · <bdi>{definition.timezone}</bdi>
-            </p>
-            <ScrollRegion
-              className={styles.tableWrap}
-              aria-label={t("cost.manage.preview")}
-            >
-              <table>
-                <caption>{t("cost.manage.preview")}</caption>
-                <thead>
-                  <tr>
-                    <th>{t("cost.manage.category")}</th>
-                    <th>{t("cost.manage.marketTier")}</th>
-                    <th>{t("cost.manage.price")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {definition.rates.map((rate, index) => (
-                    <tr key={index}>
-                      <td>
-                        {t(`cost.category.${rate.category}`)}
-                        <small>
-                          {t(`cost.schedule.${rate.schedule}`)} ·{" "}
-                          {t(`cost.pricingType.${rate.pricingType}`)}
-                        </small>
-                      </td>
-                      <td>
-                        <bdi>
-                          {rate.market} / {rate.tier}
-                        </bdi>
-                      </td>
-                      <td>
-                        <bdi dir="ltr">
-                          {definition.currency} {rate.unitPrice}
-                        </bdi>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </ScrollRegion>
-            <label>
-              {t("cost.manage.replaces")}
-              <select
-                value={supersedes}
-                onChange={(event) => setSupersedes(event.target.value)}
-              >
-                <option value="">{t("cost.manage.newPeriod")}</option>
-                {active
-                  .filter(
-                    (item) =>
-                      item.definition.purpose === definition.purpose &&
-                      item.definition.evidenceMode === definition.evidenceMode,
-                  )
-                  .map((item, index) => (
-                    <option key={item.id} value={item.id}>
-                      {t("cost.manage.version", {
-                        count: formatNumber(index + 1, locale),
-                      })}{" "}
-                      ·{" "}
-                      {formatDateTime(item.created_at, locale, {
-                        dateStyle: "medium",
-                      })}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <details>
-              <summary>{t("cost.manage.source")}</summary>
-              <p className={styles.digest}>
-                <bdi dir="ltr">{definition.sourceSha256}</bdi>
+      {adding ? (
+        <fieldset
+          disabled={busy || uncertain}
+          className={`${costStyles.fieldset} ${styles.detail}`}
+        >
+          <legend className="wx-visually-hidden">
+            {t("cost.manage.tariff")}
+          </legend>
+          <OperatorFile
+            label={t("cost.manage.rateFile")}
+            inputRef={tariffInput}
+            fileName={tariffFileName}
+            onSelect={(file) => void readFile(file, "tariff")}
+          />
+          {definition ? (
+            <>
+              <p>
+                {t(`cost.purpose.${definition.purpose}`)} ·{" "}
+                {t(`cost.mode.${definition.evidenceMode}`)} ·{" "}
+                <bdi>{definition.currency}</bdi> ·{" "}
+                {t(`cost.rounding.${definition.rounding}`)}
               </p>
-            </details>
-            <button
-              type="button"
-              onClick={() =>
-                void submit(`${root}/tariffs`, {
-                  definition,
-                  supersedesId: supersedes || null,
-                })
-              }
-            >
-              {t("cost.manage.saveDraft")}
-            </button>
-          </>
-        ) : null}
-      </fieldset>
+              <p>
+                {formatDateTime(definition.effectiveFrom, locale, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })}{" "}
+                –{" "}
+                {formatDateTime(definition.effectiveTo, locale, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })}{" "}
+                · <bdi>{definition.timezone}</bdi>
+              </p>
+              <ScrollRegion
+                className={costStyles.tableWrap}
+                aria-label={t("cost.manage.preview")}
+              >
+                <table>
+                  <caption>{t("cost.manage.preview")}</caption>
+                  <thead>
+                    <tr>
+                      <th>{t("cost.manage.category")}</th>
+                      <th>{t("cost.manage.marketTier")}</th>
+                      <th>{t("cost.manage.price")}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {definition.rates.map((rate, index) => (
+                      <tr key={index}>
+                        <td>
+                          {t(`cost.category.${rate.category}`)}
+                          <small>
+                            {t(`cost.schedule.${rate.schedule}`)} ·{" "}
+                            {t(`cost.pricingType.${rate.pricingType}`)}
+                          </small>
+                        </td>
+                        <td>
+                          <bdi>
+                            {rate.market} / {rate.tier}
+                          </bdi>
+                        </td>
+                        <td>
+                          <bdi dir="ltr">
+                            {definition.currency} {rate.unitPrice}
+                          </bdi>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </ScrollRegion>
+              <label>
+                {t("cost.manage.replaces")}
+                <select
+                  value={supersedes}
+                  onChange={(event) => setSupersedes(event.target.value)}
+                >
+                  <option value="">{t("cost.manage.newPeriod")}</option>
+                  {active
+                    .filter(
+                      (item) =>
+                        item.definition.purpose === definition.purpose &&
+                        item.definition.evidenceMode ===
+                          definition.evidenceMode,
+                    )
+                    .map((item, index) => (
+                      <option key={item.id} value={item.id}>
+                        {t("cost.manage.version", {
+                          count: formatNumber(index + 1, locale),
+                        })}{" "}
+                        ·{" "}
+                        {formatDateTime(item.created_at, locale, {
+                          dateStyle: "medium",
+                        })}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <details>
+                <summary>{t("cost.manage.source")}</summary>
+                <p className={costStyles.digest}>
+                  <bdi dir="ltr">{definition.sourceSha256}</bdi>
+                </p>
+              </details>
+              <button
+                type="button"
+                className={styles.primary}
+                onClick={() =>
+                  void submit(`${root}/tariffs`, {
+                    definition,
+                    supersedesId: supersedes || null,
+                  })
+                }
+              >
+                {t("cost.manage.saveDraft")}
+              </button>
+            </>
+          ) : null}
+        </fieldset>
+      ) : null}
       {tariffs.length ? (
-        <fieldset disabled={busy || uncertain} className={styles.fieldset}>
-          <legend>{t("cost.manage.versions")}</legend>
+        <div className={styles.list}>
           {tariffs.map((item, index) => {
             const chosen =
               policy[item.id] ??
               (item.accepted_policies.length === 1
                 ? item.accepted_policies[0]!.id
                 : "");
+            const name = t("operatorTools.prices.name", {
+              market: marketName(item.definition, locale, (total) =>
+                t("operatorTools.prices.markets", {
+                  count: formatNumber(total, locale),
+                }),
+              ),
+              period: costPeriod(
+                item.definition.effectiveFrom,
+                item.definition.effectiveTo,
+                item.definition.timezone,
+                locale,
+              ),
+            });
+            const version = t("cost.manage.version", {
+              count: formatNumber(index + 1, locale),
+            });
+            const state =
+              item.state === "DRAFT"
+                ? "draft"
+                : active.includes(item)
+                  ? "inUse"
+                  : "replaced";
+            const open = opened === item.id;
             return (
-              <div className={styles.version} key={item.id}>
-                <h4>
-                  {t("cost.manage.version", {
-                    count: formatNumber(index + 1, locale),
-                  })}{" "}
-                  · {t(`cost.tariffState.${item.state}`)}
-                </h4>
-                <p>
-                  {t(`cost.purpose.${item.definition.purpose}`)} ·{" "}
-                  {t(`cost.mode.${item.definition.evidenceMode}`)} ·{" "}
-                  <bdi>{item.definition.currency}</bdi>
-                </p>
-                <p>
-                  {formatDateTime(item.definition.effectiveFrom, locale, {
-                    dateStyle: "medium",
-                  })}{" "}
-                  –{" "}
-                  {formatDateTime(item.definition.effectiveTo, locale, {
-                    dateStyle: "medium",
-                  })}
-                </p>
-                <details>
-                  <summary>{t("cost.manage.reviewVersion")}</summary>
-                  <p>
-                    <bdi>{item.definition.timezone}</bdi> ·{" "}
-                    {t(`cost.rounding.${item.definition.rounding}`)}
-                  </p>
-                  <ul>
-                    {item.definition.rates.map((rate, ordinal) => (
-                      <li key={ordinal}>
-                        {t(`cost.category.${rate.category}`)} ·{" "}
-                        {t(`cost.schedule.${rate.schedule}`)} ·{" "}
-                        {t(`cost.pricingType.${rate.pricingType}`)} ·{" "}
-                        <bdi>
-                          {rate.market} / {rate.tier}
-                        </bdi>{" "}
-                        ·{" "}
-                        <bdi dir="ltr">
-                          {item.definition.currency} {rate.unitPrice}
-                        </bdi>
-                      </li>
-                    ))}
-                  </ul>
-                  <p className={styles.digest}>
-                    <bdi dir="ltr">{item.definition.sourceSha256}</bdi>
-                  </p>
-                </details>
-                {item.state === "DRAFT" ? (
-                  <>
-                    {item.definition.purpose === "CUSTOMER_TARIFF" ? (
-                      <label>
-                        {t("cost.manage.acceptance")}
-                        <select
-                          value={chosen}
-                          onChange={(event) =>
-                            setPolicy({
-                              ...policy,
-                              [item.id]: event.target.value,
-                            })
-                          }
-                        >
-                          <option value="">
-                            {t("cost.manage.acceptanceRequired")}
-                          </option>
-                          {item.accepted_policies.map((accepted, ordinal) => (
-                            <option key={accepted.id} value={accepted.id}>
-                              {t("cost.manage.acceptanceVersion", {
-                                count: formatNumber(ordinal + 1, locale),
-                              })}{" "}
-                              ·{" "}
-                              {formatDateTime(accepted.createdAt, locale, {
-                                dateStyle: "medium",
-                              })}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+              <Fragment key={item.id}>
+                <article>
+                  <IconTile icon="money" />
+                  <span className={styles.text}>
+                    <b dir="auto">{name}</b>
+                    <small>
+                      {t(`operatorTools.state.${state}`)} · {version}
+                    </small>
+                  </span>
+                  <span className={styles.end}>
+                    {state === "inUse" ? (
+                      <Tag className={styles.ok} hue="teal" icon="check">
+                        {t("operatorTools.state.inUse")}
+                      </Tag>
                     ) : null}
                     <button
                       type="button"
-                      disabled={
-                        item.definition.purpose === "CUSTOMER_TARIFF" && !chosen
-                      }
-                      onClick={() =>
-                        void submit(`${root}/tariffs/${item.id}/activate`, {
-                          expectedDefinitionSha256: item.definition_sha256,
-                          policyVersionId:
-                            item.definition.purpose === "CUSTOMER_TARIFF"
-                              ? chosen
-                              : null,
-                        })
-                      }
+                      className={styles.secondary}
+                      aria-expanded={open}
+                      aria-label={t("operatorTools.actionFor", {
+                        action: t(
+                          state === "draft"
+                            ? "operatorTools.review"
+                            : "operatorTools.view",
+                        ),
+                        name: `${name}, ${version}`,
+                      })}
+                      data-record={item.id}
+                      onClick={() => setOpened(open ? "" : item.id)}
                     >
-                      {t("cost.manage.activate")}
+                      {t(
+                        state === "draft"
+                          ? "operatorTools.review"
+                          : "operatorTools.view",
+                      )}
                     </button>
-                  </>
+                  </span>
+                </article>
+                {open ? (
+                  <fieldset
+                    disabled={busy || uncertain}
+                    className={`${costStyles.fieldset} ${styles.detail}`}
+                  >
+                    <legend className="wx-visually-hidden">
+                      {t("cost.manage.reviewVersion")}
+                    </legend>
+                    <p>
+                      {t(`cost.purpose.${item.definition.purpose}`)} ·{" "}
+                      {t(`cost.mode.${item.definition.evidenceMode}`)} ·{" "}
+                      <bdi>{item.definition.currency}</bdi>
+                    </p>
+                    <p>
+                      {formatDateTime(item.definition.effectiveFrom, locale, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                        timeZone: item.definition.timezone,
+                      })}{" "}
+                      –{" "}
+                      {formatDateTime(item.definition.effectiveTo, locale, {
+                        dateStyle: "medium",
+                        timeStyle: "short",
+                        timeZone: item.definition.timezone,
+                      })}
+                    </p>
+                    <p>
+                      <bdi>{item.definition.timezone}</bdi> ·{" "}
+                      {t(`cost.rounding.${item.definition.rounding}`)}
+                    </p>
+                    <ul className={styles.rates}>
+                      {item.definition.rates.map((rate, ordinal) => (
+                        <li key={ordinal}>
+                          {t(`cost.category.${rate.category}`)} ·{" "}
+                          {t(`cost.schedule.${rate.schedule}`)} ·{" "}
+                          {t(`cost.pricingType.${rate.pricingType}`)} ·{" "}
+                          <bdi>
+                            {rate.market} / {rate.tier}
+                          </bdi>{" "}
+                          ·{" "}
+                          <bdi dir="ltr">
+                            {item.definition.currency} {rate.unitPrice}
+                          </bdi>
+                        </li>
+                      ))}
+                    </ul>
+                    <details>
+                      <summary>{t("cost.manage.source")}</summary>
+                      <p className={costStyles.digest}>
+                        <bdi dir="ltr">{item.definition.sourceSha256}</bdi>
+                      </p>
+                    </details>
+                    {item.state === "DRAFT" ? (
+                      <>
+                        {item.definition.purpose === "CUSTOMER_TARIFF" ? (
+                          <label>
+                            {t("cost.manage.acceptance")}
+                            <select
+                              value={chosen}
+                              onChange={(event) =>
+                                setPolicy({
+                                  ...policy,
+                                  [item.id]: event.target.value,
+                                })
+                              }
+                            >
+                              <option value="">
+                                {t("cost.manage.acceptanceRequired")}
+                              </option>
+                              {item.accepted_policies.map(
+                                (accepted, ordinal) => (
+                                  <option key={accepted.id} value={accepted.id}>
+                                    {t("cost.manage.acceptanceVersion", {
+                                      count: formatNumber(ordinal + 1, locale),
+                                    })}{" "}
+                                    ·{" "}
+                                    {formatDateTime(
+                                      accepted.createdAt,
+                                      locale,
+                                      {
+                                        dateStyle: "medium",
+                                      },
+                                    )}
+                                  </option>
+                                ),
+                              )}
+                            </select>
+                          </label>
+                        ) : null}
+                        <button
+                          type="button"
+                          className={styles.primary}
+                          disabled={
+                            item.definition.purpose === "CUSTOMER_TARIFF" &&
+                            !chosen
+                          }
+                          onClick={() =>
+                            void submit(`${root}/tariffs/${item.id}/activate`, {
+                              expectedDefinitionSha256: item.definition_sha256,
+                              policyVersionId:
+                                item.definition.purpose === "CUSTOMER_TARIFF"
+                                  ? chosen
+                                  : null,
+                            })
+                          }
+                        >
+                          {t("cost.manage.activate")}
+                        </button>
+                      </>
+                    ) : null}
+                  </fieldset>
                 ) : null}
-              </div>
+              </Fragment>
             );
           })}
-        </fieldset>
-      ) : null}
-      <fieldset disabled={busy || uncertain} className={styles.fieldset}>
-        <legend>{t("cost.manage.reassess")}</legend>
-        <p>{t("cost.manage.reassessHelp")}</p>
-        <label>
-          {t("cost.basis")}
-          <select
-            value={purpose}
-            onChange={(event) => {
-              setPurpose(event.target.value as typeof purpose);
-              setSelected([]);
-            }}
-          >
-            <option value="UPSTREAM_REFERENCE">
-              {t("cost.purpose.UPSTREAM_REFERENCE")}
-            </option>
-            <option value="CUSTOMER_TARIFF">
-              {t("cost.purpose.CUSTOMER_TARIFF")}
-            </option>
-          </select>
-        </label>
-        <CostJsonPicker
-          label={t("cost.manage.selectorFile")}
-          inputRef={selectorInput}
-          fileName={selectorFileName}
-          onSelect={(file) => void readFile(file, "selector")}
-        />
-        <label>
-          <input
-            type="checkbox"
-            checked={clearSelector}
-            onChange={(event) => {
-              fileGeneration.current.selector++;
-              setClearSelector(event.currentTarget.checked);
-              setSelector(null);
-              setSelectorFileName("");
-              if (selectorInput.current) selectorInput.current.value = "";
-              setSelectorRead("UNCHANGED");
-              setFeedback(null);
-            }}
-          />
-          {t("cost.manage.clearSelector")}
-        </label>
-        {selector ? (
-          <p>
-            {t(`cost.mode.${selector.evidenceMode}`)} ·{" "}
-            <bdi>
-              {selector.market} / {selector.tier}
-            </bdi>{" "}
-            · {t(`cost.schedule.${selector.schedule}`)}
-          </p>
-        ) : null}
-        <div className={styles.selection}>
-          {pageRows.map((row, index) => (
-            <label key={row.deliveryId}>
-              <input
-                type="checkbox"
-                checked={selected.includes(row.id!)}
-                onChange={(event) =>
-                  setSelected(
-                    event.target.checked
-                      ? [...selected, row.id!]
-                      : selected.filter((id) => id !== row.id),
-                  )
-                }
-              />
-              <span>
-                {t("cost.manage.message", {
-                  count: formatNumber(page * 100 + index + 1, locale),
-                })}{" "}
-                ·{" "}
-                {formatDateTime(row.deliveredAt ?? row.observedAt, locale, {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                })}
-                <small>
-                  {t(`cost.mode.${row.evidenceMode}`)} ·{" "}
-                  {t(`cost.state.${row.state}`)}
-                </small>
-              </span>
-            </label>
-          ))}
         </div>
-        {pageCount > 1 ? (
-          <nav aria-label={t("cost.manage.reassessPages")}>
-            <button
-              type="button"
-              disabled={page === 0}
-              onClick={() => {
-                setPaging({ scope: rowScope, index: page - 1 });
+      ) : adding ? null : (
+        <EmptyNote icon="money" title={t("operatorTools.prices.empty")} />
+      )}
+      <details className={styles.more}>
+        <summary>{t("cost.manage.reassess")}</summary>
+        <fieldset disabled={busy || uncertain} className={costStyles.fieldset}>
+          <legend className="wx-visually-hidden">
+            {t("cost.manage.reassess")}
+          </legend>
+          <p>{t("cost.manage.reassessHelp")}</p>
+          <label>
+            {t("cost.basis")}
+            <select
+              value={purpose}
+              onChange={(event) => {
+                setPurpose(event.target.value as typeof purpose);
                 setSelected([]);
               }}
             >
-              {t("cost.previous")}
-            </button>
-            <span aria-live="polite">
-              {t("cost.page", {
-                page: formatNumber(page + 1, locale),
-                count: formatNumber(pageCount, locale),
-              })}
-            </span>
-            <button
-              type="button"
-              disabled={page + 1 === pageCount}
-              onClick={() => {
-                setPaging({ scope: rowScope, index: page + 1 });
-                setSelected([]);
+              <option value="UPSTREAM_REFERENCE">
+                {t("cost.purpose.UPSTREAM_REFERENCE")}
+              </option>
+              <option value="CUSTOMER_TARIFF">
+                {t("cost.purpose.CUSTOMER_TARIFF")}
+              </option>
+            </select>
+          </label>
+          <OperatorFile
+            label={t("cost.manage.selectorFile")}
+            inputRef={selectorInput}
+            fileName={selectorFileName}
+            onSelect={(file) => void readFile(file, "selector")}
+          />
+          <label className={styles.check}>
+            <input
+              type="checkbox"
+              checked={clearSelector}
+              onChange={(event) => {
+                fileGeneration.current.selector++;
+                setClearSelector(event.currentTarget.checked);
+                setSelector(null);
+                setSelectorFileName("");
+                if (selectorInput.current) selectorInput.current.value = "";
+                setSelectorRead("UNCHANGED");
+                setFeedback(null);
               }}
+            />
+            {t("cost.manage.clearSelector")}
+          </label>
+          {selector ? (
+            <p>
+              {t(`cost.mode.${selector.evidenceMode}`)} ·{" "}
+              <bdi>
+                {selector.market} / {selector.tier}
+              </bdi>{" "}
+              · {t(`cost.schedule.${selector.schedule}`)}
+            </p>
+          ) : null}
+          <div className={costStyles.selection}>
+            {pageRows.map((row, index) => (
+              <label key={row.deliveryId}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(row.id!)}
+                  onChange={(event) =>
+                    setSelected(
+                      event.target.checked
+                        ? [...selected, row.id!]
+                        : selected.filter((id) => id !== row.id),
+                    )
+                  }
+                />
+                <span>
+                  {t("cost.manage.message", {
+                    count: formatNumber(page * 100 + index + 1, locale),
+                  })}{" "}
+                  ·{" "}
+                  {formatDateTime(row.deliveredAt ?? row.observedAt, locale, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}
+                  <small>
+                    {t(`cost.mode.${row.evidenceMode}`)} ·{" "}
+                    {t(`cost.state.${row.state}`)}
+                  </small>
+                </span>
+              </label>
+            ))}
+          </div>
+          {pageCount > 1 ? (
+            <nav
+              className={styles.pages}
+              aria-label={t("cost.manage.reassessPages")}
             >
-              {t("cost.next")}
-            </button>
-          </nav>
-        ) : null}
-        <button
-          type="button"
-          disabled={
-            selectorRead === "PENDING" ||
-            selectorRead === "INVALID" ||
-            !currentSelection.length ||
-            (selector !== null &&
-              currentSelection.some(
-                (row) => row.evidenceMode !== selector.evidenceMode,
-              ))
-          }
-          onClick={() =>
-            void submit(`${root}/accounts/${accountId}/reassess`, {
-              purpose,
-              items: currentSelection.map((row) => ({
-                deliveryId: row.deliveryId,
-                expectedHeadId: row.id,
-                ...(selector
-                  ? { selectorEvidence: selector }
-                  : clearSelector
-                    ? { selectorEvidence: null }
-                    : {}),
-              })),
-            })
-          }
-        >
-          {t("cost.manage.reassessSelected", {
-            count: formatNumber(currentSelection.length, locale),
-          })}
-        </button>
-      </fieldset>
-    </section>
+              <button
+                type="button"
+                className={styles.secondary}
+                disabled={page === 0}
+                onClick={() => {
+                  setPaging({ scope: rowScope, index: page - 1 });
+                  setSelected([]);
+                }}
+              >
+                {t("cost.previous")}
+              </button>
+              <span aria-live="polite">
+                {t("cost.page", {
+                  page: formatNumber(page + 1, locale),
+                  count: formatNumber(pageCount, locale),
+                })}
+              </span>
+              <button
+                type="button"
+                className={styles.secondary}
+                disabled={page + 1 === pageCount}
+                onClick={() => {
+                  setPaging({ scope: rowScope, index: page + 1 });
+                  setSelected([]);
+                }}
+              >
+                {t("cost.next")}
+              </button>
+            </nav>
+          ) : null}
+          <button
+            type="button"
+            className={styles.primary}
+            disabled={
+              selectorRead === "PENDING" ||
+              selectorRead === "INVALID" ||
+              !currentSelection.length ||
+              (selector !== null &&
+                currentSelection.some(
+                  (row) => row.evidenceMode !== selector.evidenceMode,
+                ))
+            }
+            onClick={() =>
+              void submit(`${root}/accounts/${accountId}/reassess`, {
+                purpose,
+                items: currentSelection.map((row) => ({
+                  deliveryId: row.deliveryId,
+                  expectedHeadId: row.id,
+                  ...(selector
+                    ? { selectorEvidence: selector }
+                    : clearSelector
+                      ? { selectorEvidence: null }
+                      : {}),
+                })),
+              })
+            }
+          >
+            {t("cost.manage.reassessSelected", {
+              count: formatNumber(currentSelection.length, locale),
+            })}
+          </button>
+        </fieldset>
+      </details>
+    </Card>
   );
 }

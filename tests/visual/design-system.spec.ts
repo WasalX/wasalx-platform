@@ -104,9 +104,9 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     await page.setViewportSize({width,height:844});
     await page.goto(`/iframe.html?id=product-platform-operations--${locale==="ar"?"arabic":"dark"}&viewMode=story&globals=a11y.manual:!true#meta-deletion`);
     const root=page.locator("#meta-deletion");await root.getByRole("button",{name:messages["platform.deletion.refresh"],exact:true}).click();
-    await root.getByRole("button",{name:messages["platform.deletion.review"],exact:true}).click();
+    await root.locator("article").getByRole("button").filter({hasText:messages["operatorTools.review"]}).click();
     // Playwright follows the enclosing label to its enabled select for toBeDisabled.
-    await expect(root.getByRole("option",{name:messages["platform.deletion.state.REFUSED"],exact:true})).toHaveJSProperty("disabled",true);
+    await expect(root.getByRole("option",{name:messages["operatorTools.deletion.state.REFUSED"],exact:true})).toHaveJSProperty("disabled",true);
     const disposition=root.getByRole("combobox",{name:messages["platform.deletion.disposition"],exact:true});
     await expect(disposition).toHaveValue("NEEDS_INFORMATION");
     await disposition.focus();await disposition.press("End");
@@ -117,7 +117,7 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     await root.getByRole("button",{name:messages["platform.deletion.saveReview"],exact:true}).click();
     await expect(root.getByRole("alert")).toBeVisible();await expect(root.locator('input[type="file"]')).toBeDisabled();
     await root.getByRole("button",{name:messages["platform.deletion.retry"],exact:true}).click();
-    await expect(root).toContainText(messages["platform.deletion.state.NEEDS_INFORMATION"]);await expect.poll(()=>posts).toBe(2);
+    await expect(root.locator("article")).toContainText(messages["operatorTools.deletion.state.NEEDS_INFORMATION"]);await expect.poll(()=>posts).toBe(2);
     expect(await root.evaluate(element=>element.scrollWidth-element.clientWidth)).toBeLessThanOrEqual(1);
     const accessibility=await (await axeOnReady(page, "#meta-deletion")).withTags(["wcag2a","wcag2aa","wcag21a","wcag21aa"]).analyze();expect(accessibility.violations).toEqual([]);
     const screenshot = await root.screenshot({ path: `output/playwright/inbox/synthetic/deletion-review-${locale}-${width}.png` });
