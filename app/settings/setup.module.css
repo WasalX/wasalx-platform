@@ -18,7 +18,6 @@
 .field > label, .field > legend { color: var(--muted); padding: 0; font-size: var(--wx-font-size-2); }
 .field > legend { margin-block-end: var(--wx-space-1); }
 .control { inline-size: 100%; min-inline-size: 0; block-size: var(--wx-control-height-touch); border: 1px solid var(--wx-color-border-field); border-radius: var(--wx-radius-control); background: var(--surface); color: var(--text); padding-inline: var(--wx-space-3); font: inherit; font-size: var(--wx-font-size-3); }
-.control[aria-invalid="true"] { border-color: var(--danger); }
 .error { margin: 0; color: var(--danger); font-size: var(--wx-font-size-2); }
 .pair { display: flex; gap: var(--wx-space-2); }
 .switchRow { display: flex; min-block-size: var(--wx-control-height-touch); align-items: center; justify-content: space-between; gap: var(--wx-space-3); }

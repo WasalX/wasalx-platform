@@ -22,7 +22,6 @@
 .ranges { display: flex; flex-direction: column; align-items: flex-end; gap: var(--wx-space-2); padding-block: var(--wx-space-1); }
 .ranges > li { display: flex; align-items: center; gap: var(--wx-space-2); }
 .time { inline-size: 5.25rem; block-size: var(--wx-control-height-touch); border: 1px solid var(--wx-color-border-field); border-radius: var(--wx-radius-control); appearance: none; background: var(--surface); color: var(--text); padding: 0 var(--wx-space-1); font: inherit; font-size: var(--wx-font-size-3); text-align: center; text-align-last: center; }
-.time[aria-invalid="true"] { border-color: var(--danger); }
 .dayNote { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--wx-space-2); padding-block-end: var(--wx-space-3); }
 
 .list { margin-inline: calc(-1 * var(--wx-space-4)); }
@@ -33,4 +32,9 @@
 
 @media (max-width: 1000px) {
   .columns { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  /* Two times and a remove button go under a long day name. */
+  .day { flex-wrap: wrap; row-gap: 0; }
+  .dayName { flex: none; }
 }
