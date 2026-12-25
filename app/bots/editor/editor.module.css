@@ -1,12 +1,11 @@
-/* The editor takes the place of the list it was opened from; dialogs and messages stay. */
-:has(> .editor) > :not(.editor):not(dialog):not(:global(.bot-feedback)) { display: none; }
-
 .editor { display: flex; min-inline-size: 0; flex-direction: column; background: var(--surface); }
 .editor :is(h2, p) { margin: 0; }
 .head { display: flex; align-items: center; gap: var(--wx-space-3); border-block-end: 1px solid var(--border); padding: var(--wx-space-3) var(--wx-space-4); }
 .headTile { display: contents; }
 .head .name { display: flex; min-inline-size: 0; flex: 1; flex-direction: column; gap: 0; }
 .head .name input { min-block-size: 0; block-size: 1.75rem; inline-size: 100%; max-inline-size: 28rem; margin-inline-start: calc(-1 * var(--wx-space-2)); border-color: transparent; background: transparent; padding: 0 var(--wx-space-2); font-size: var(--wx-font-size-4); font-weight: var(--wx-weight-semibold); text-overflow: ellipsis; }
+/* A Latin name still sits beside its icon in an Arabic page. */
+[dir="rtl"] .head .name input { text-align: right; }
 .head .name input:hover, .head .name input:focus { border-color: var(--wx-color-border-field); }
 .head .name > span { display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 var(--wx-space-2); }
 .head h2 { color: var(--muted); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); }

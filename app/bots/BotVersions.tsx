@@ -311,6 +311,10 @@ function VersionChanges({
                       <bdi>{after}</bdi>
                     ) : change.kind === "removed" ? (
                       <bdi>{before}</bdi>
+                    ) : before === after ? (
+                      <>
+                        <bdi>{after}</bdi> · {t("botList.changes.other")}
+                      </>
                     ) : (
                       <>
                         <bdi>{before}</bdi>{" "}

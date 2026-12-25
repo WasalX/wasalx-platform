@@ -128,7 +128,11 @@
   /* The button stays static so its overlay still covers the whole row. */
   .item .open { margin-block-start: calc(-1 * var(--wx-space-12)); margin-inline: auto calc(-1 * var(--wx-space-12)); }
   .compare { inline-size: 100%; }
+  :has(> .compare) { flex-wrap: wrap; }
+  .compare select { flex: 1; min-inline-size: 0; }
   .above { justify-self: start; }
+  .switchRow .rowText { flex-basis: 10rem; }
+  .rowEnd { margin-inline-start: auto; }
 }
 @media (forced-colors: active) {
   .switch { border: 1px solid ButtonText; }
