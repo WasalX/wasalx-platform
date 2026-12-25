@@ -78,7 +78,7 @@ x-full-zammad-environment: &full-zammad-environment
 
 x-full-zammad-service: &full-zammad-service
   profiles: [full]
-  image: wasalx/zammad:7.2.3-wasalx-0.5.101
+  image: wasalx/zammad:7.2.3-wasalx-0.5.102
 
   build:
     context: .
@@ -88,8 +88,8 @@ x-full-zammad-service: &full-zammad-service
       NODE_IMAGE: node:24-trixie-slim@sha256:0711b541c1c33a8a530ac4f0d391baa9a15b3d804695b1b24a47daa5fb60e74d
       COMMIT_SHA: ${COMMIT_SHA:-unknown}
       WASALX_CANDIDATE_TREE: ${WASALX_CANDIDATE_TREE:-unfrozen}
-      WASALX_PACKAGE_VERSION: "0.5.101"
-      WASALX_PACKAGE_SHA256: 0b6b76562b7c7d28a2c64a6626e4610523b746292e3e17b36c4560f6e6e5b1cb
+      WASALX_PACKAGE_VERSION: "0.5.102"
+      WASALX_PACKAGE_SHA256: 284bcc2718ffa36028bb3062f3b11242ec072ffe3d538e48f16bb35df1dc3063
 
   init: true
   mem_limit: 1g
@@ -276,8 +276,8 @@ services:
       METERING_RECONCILE_INTERVAL_MS: "60000"
       PROVISIONING_DRIVER_URL: ${WASALX_PROVISIONING_DRIVER_URL:-}
       PROVISIONING_DRIVER_JWT_SECRET: ${WASALX_PROVISIONING_DRIVER_JWT_SECRET:-}
-      WASALX_ZAMMAD_PACKAGE_VERSION: ${WASALX_ZAMMAD_PACKAGE_VERSION:-0.5.101}
-      WASALX_ZAMMAD_PACKAGE_SHA256: ${WASALX_ZAMMAD_PACKAGE_SHA256:-0b6b76562b7c7d28a2c64a6626e4610523b746292e3e17b36c4560f6e6e5b1cb}
+      WASALX_ZAMMAD_PACKAGE_VERSION: ${WASALX_ZAMMAD_PACKAGE_VERSION:-0.5.102}
+      WASALX_ZAMMAD_PACKAGE_SHA256: ${WASALX_ZAMMAD_PACKAGE_SHA256:-284bcc2718ffa36028bb3062f3b11242ec072ffe3d538e48f16bb35df1dc3063}
 
       ZAMMAD_CONFIGURATOR_IMAGE: ${WASALX_ZAMMAD_CONFIGURATOR_IMAGE:-}
       ZAMMAD_NGINX_IMAGE: ${WASALX_ZAMMAD_NGINX_IMAGE:-}
@@ -1172,8 +1172,8 @@ services:
         node --version;
         pg_dump --version;
         printf '%s  %s\n'
-        '0b6b76562b7c7d28a2c64a6626e4610523b746292e3e17b36c4560f6e6e5b1cb'
-        '/app/artifacts/wasalx-0.5.101.zpm' | sha256sum --check --strict
+        '284bcc2718ffa36028bb3062f3b11242ec072ffe3d538e48f16bb35df1dc3063'
+        '/app/artifacts/wasalx-0.5.102.zpm' | sha256sum --check --strict
 
     user: "1000:1000"
     read_only: true
