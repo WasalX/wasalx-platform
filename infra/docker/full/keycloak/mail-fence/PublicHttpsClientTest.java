@@ -52,10 +52,11 @@ final class PublicHttpsClientTest {
     for (String address : List.of("1.1.1.1", "172.32.0.1", "2606:4700::1111"))
       check(PublicHttpsClientFactory.isPublic(InetAddress.getByName(address)), address);
     check(
-        PublicHttpsClientFactory.hosts(" Portal.example.test, ,b.example.test")
-            .equals(Set.of("portal.example.test", "b.example.test")),
+        PublicHttpsClientFactory.privateHosts(
+                "https://Portal.example.test:8445", " Desk.example.test, ,b.example.test")
+            .equals(Set.of("portal.example.test", "desk.example.test", "b.example.test")),
         "private hosts");
-    check(PublicHttpsClientFactory.hosts(null).isEmpty(), "no private hosts");
+    check(PublicHttpsClientFactory.privateHosts(null, null).isEmpty(), "no private hosts");
   }
 
   private static void testCalls() throws Exception {

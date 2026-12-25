@@ -2,11 +2,13 @@ package org.wasalx.keycloak;
 
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.URI;
 import java.net.UnknownHostException;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.apache.http.HttpHost;
 import org.apache.http.conn.DnsResolver;
 import org.apache.http.impl.conn.SystemDefaultDnsResolver;
@@ -21,6 +23,7 @@ import org.keycloak.connections.httpclient.HttpClientBuilder;
  * HTTPS addresses.
  */
 public final class PublicHttpsClientFactory extends DefaultHttpClientFactory {
+  private static final String PORTAL = "WASALX_PORTAL_PUBLIC_ORIGIN";
   private static final String PRIVATE_HOSTS = "WASALX_KEYCLOAK_PRIVATE_HTTPS_HOSTS";
 
   /** Takes the place of Keycloak's own factory, which has the same ID and order 0. */
@@ -31,7 +34,9 @@ public final class PublicHttpsClientFactory extends DefaultHttpClientFactory {
 
   @Override
   protected HttpClientBuilder newHttpClientBuilder() {
-    return builder(SystemDefaultDnsResolver.INSTANCE, hosts(System.getenv(PRIVATE_HOSTS)));
+    return builder(
+        SystemDefaultDnsResolver.INSTANCE,
+        privateHosts(System.getenv(PORTAL), System.getenv(PRIVATE_HOSTS)));
   }
 
   static HttpClientBuilder builder(DnsResolver dns, Set<String> privateHosts) {
@@ -65,13 +70,14 @@ public final class PublicHttpsClientFactory extends DefaultHttpClientFactory {
     return new HttpClientBuilder(client);
   }
 
-  static Set<String> hosts(String raw) {
-    return raw == null
-        ? Set.of()
-        : Arrays.stream(raw.split(","))
-            .map(host -> host.strip().toLowerCase(Locale.ROOT))
-            .filter(host -> !host.isEmpty())
-            .collect(Collectors.toUnmodifiableSet());
+  /** The portal and any other listed hosts, which sign-out calls may reach at a private address. */
+  static Set<String> privateHosts(String portalOrigin, String others) {
+    String portal = portalOrigin == null ? null : URI.create(portalOrigin.strip()).getHost();
+    return Stream.concat(
+            Stream.ofNullable(portal), Arrays.stream((others == null ? "" : others).split(",")))
+        .map(host -> host.strip().toLowerCase(Locale.ROOT))
+        .filter(host -> !host.isEmpty())
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   /** The same ranges as packages/core/src/public-address.ts. */
