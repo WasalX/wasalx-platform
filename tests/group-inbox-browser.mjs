@@ -3,6 +3,7 @@ import { axeOnReady, pressWhenReady } from "./helpers/browser-readiness.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { chromium, expect } from "@playwright/test";
+import { emptyConversationExtras } from "./e2e/conversation-page.ts";
 import { languageTag } from "../lib/i18n/locales.ts";
 import { syntheticBrowserTrace } from "./helpers/synthetic-browser-trace.mjs";
 
@@ -102,7 +103,7 @@ async function fixture(page) {
         return reply({ items, next_cursor: null, counts: { all: items.length, waiting: 0, mine: 0 } });
       }
       case "GROUP_CHECK": return reply({ allowed: true });
-      case "SAVED_REPLY_LIST": return reply({ items: [], next_cursor: null });
+      case "SAVED_REPLY_LIST": case "TAG_LIST": case "FIELD_LIST": case "CONVERSATION_FIELDS_SHOW": return reply(emptyConversationExtras(operation));
       case "GROUP_SHOW": return reply(groups.find(group => group.id === input.group_id));
       case "GROUP_MESSAGES": return reply({ items: input.before ? [input.before === OLD
         ? message(ANCIENT, "Customer request before the historical source.", { provider_timestamp: ancientMessageTime })
