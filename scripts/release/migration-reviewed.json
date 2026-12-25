@@ -222,5 +222,6 @@
   {"file": "0221_agent_conversation_starts.sql", "sha256": "1544a24715dd677266c69b250af171b7f47314ce4cc6ee32f2770e94ad7e41da", "destructive": false},
   {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false},
   {"file": "0223_platform_operator_roles.sql", "sha256": "540947e595a55c71d7e88433bd1dc3160c21f51a0566ac54447ebdf3651bc270", "destructive": false},
-  {"file": "0224_workspace_closures.sql", "sha256": "12d9857a5138f914c253a894bc50eb5e9b7e8eb31632a2d18acc166ed6990be5", "destructive": false}
+  {"file": "0224_workspace_closures.sql", "sha256": "12d9857a5138f914c253a894bc50eb5e9b7e8eb31632a2d18acc166ed6990be5", "destructive": false},
+  {"file": "0225_platform_sending_stop.sql", "sha256": "99894a2c80d61009fc252682006a661196d835e4f69c9d8bd64f3c88f7f90a4c", "destructive": false}
 ]

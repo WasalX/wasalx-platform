@@ -199,7 +199,7 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     const places = root.getByRole("navigation", { name: t("platform.navigation.label") });
     await places.getByRole("link", { name: t("platform.navigation.capacity"), exact: true }).click();
     await button(root, "operator.sending.stop").click();
-    await dialog.getByRole("textbox").fill("Linked phones are being blocked");
+    await dialog.getByRole("textbox").fill("Numbers are being blocked");
     await evidence("sending-stop");
     await button(dialog, "operator.sending.stop").click();
     await expect(root.getByText(t("operator.sending.stopped"), { exact: true })).toBeVisible();

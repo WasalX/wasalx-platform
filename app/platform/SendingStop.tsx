@@ -14,7 +14,7 @@ import type { SendingControl } from "./platform-types";
 
 const PATH = "waha-outbound-safety";
 
-/** Stops or resumes sending from linked phones in every workspace. The official WhatsApp API does not pass this control. */
+/** Stops or resumes sending from every number in every workspace. */
 export function SendingStop({
   operator,
   mayChange,

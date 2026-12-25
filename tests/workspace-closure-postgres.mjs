@@ -86,6 +86,7 @@ export async function verifyWorkspaceClosure({
   ]);
   try {
     await verifyRoles({ admin, platform, call, refused });
+    await verifySendingStop({ admin, repository, call });
 
     const tenantId = await seedWorkspace(asTenant);
     const other = await seedWorkspace(asTenant);
@@ -299,6 +300,17 @@ export async function verifyWorkspaceClosure({
       provisioning.end(),
       repository.close(),
     ]);
+  }
+}
+
+/** The worker sees the operators' stop and its end. */
+async function verifySendingStop({ admin, repository, call }) {
+  const sendingEnabled = async () =>
+    (await repository.pool.query("SELECT app.platform_sending_enabled() AS enabled")).rows[0].enabled;
+  for (const enabled of [false, true]) {
+    const { version } = await call(admin, "get_waha_platform_outbound_control");
+    await call(admin, "set_waha_platform_outbound_control", version, enabled, owner, "Synthetic check", "sending");
+    assert.equal(await sendingEnabled(), enabled);
   }
 }
 
