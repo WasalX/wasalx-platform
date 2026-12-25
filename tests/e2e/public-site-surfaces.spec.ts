@@ -988,7 +988,7 @@ test("visitors switch between customer requests and team replies without mixing 
     arabic ? "طلبات الفروع" : "Branch requests",
   );
   await expect(demo.locator(".inbox-composer-context")).toContainText(
-    "ST- + 4",
+    arabic ? "ST- + عدد الأرقام: 4" : "ST- + 4",
   );
   for (const button of [customer, staff]) {
     expect(
