@@ -162,7 +162,7 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
   // Every role sees the approved templates, their languages and the exact text before anyone copies.
   const approved = section().getByRole('list', { name: admin['officialAdmin.templates.list'], exact: true });
   await expect(approved.locator(':scope > li')).toHaveCount(2);
-  await approved.locator('summary').filter({ hasText: 'appointment_reminder' }).click();
+  await approved.locator('summary').filter({ hasText: 'Appointment reminder' }).click();
   await expect(approved.getByText('Hello {{1}}, your appointment is tomorrow.')).toBeVisible();
   await expect(approved.getByText('مرحبًا {{1}}، موعدك غدًا.')).toBeVisible();
   const search = section().getByRole('searchbox', { name: admin['officialAdmin.templates.search'], exact: true });

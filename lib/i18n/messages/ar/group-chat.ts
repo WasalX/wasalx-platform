@@ -33,6 +33,13 @@ export const arabicGroupChatMessages = {
   "groupChat.reactionDone": "تم",
   "groupChat.openCases": "الحالات المفتوحة: {count}",
   "groupChat.openCases.one": "حالة مفتوحة واحدة",
+  "groupChat.caseState.refused": "لا يمكنك تغيير هذه الحالة.",
+  "groupChat.caseState.failed": "تعذّر تحميل الحالة. أعد المحاولة.",
+  "groupChat.caseState.unknown": "لا نعرف بعد إن تغيّرت الحالة.",
+  "groupChat.caseState.notChanged": "لم تتغيّر الحالة. أعد المحاولة.",
+  "groupChat.caseState.storage":
+    "يمنع هذا المتصفح الحفظ، لذلك لا يمكن تغيير الحالات هنا.",
+  "groupChat.caseState.check": "تحقق مجددًا",
   "groupChat.load.image": "تحميل الصورة",
   "groupChat.load.video": "تحميل الفيديو",
   "groupChat.load.audio": "تحميل الرسالة الصوتية",

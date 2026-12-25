@@ -626,6 +626,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
 
   const editText = (text: string) => { if (!group) return;
     updateDraft(group.id, value => ({ ...value, text, mentions: value.mentions.filter(person => groupMentionAppears(text, person.mention_token)) })); };
+  const saved = useSavedReplies(active && canWrite && shownGroup ? execute : null, conversation?.team_id ?? undefined);
   const typed = (text: string) => {
     editText(text);
     const at = mentionAtCaret(text, composer.current?.selectionStart ?? text.length);
@@ -786,6 +787,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
                 onClick={() => void run(() => reconcile(item, "cancel"))}>{t(item.kind === "SEND" || item.kind === "REACTION" ? "groups.cancelIfUnadmitted" : "groups.cancelTicketIfUnadmitted")}</button>}</div>
           </div>)}
           <p role="status" className={notice === t("groups.accepted") ? "wx-visually-hidden" : "wx-group-notice"}>{notice}</p>
+          {typeable && !recording && !contextMode && messages[0]?.from_me === false && !draft?.text && !draft?.attachments.length
+            ? <SavedReplyChips replies={saved.replies} values={replyValues} disabled={!writable} onPick={text => insert(text)} /> : null}
           {canWrite ? <Composer id="wx-group-message" mode="reply" inputRef={composer} label={t("groups.message")} placeholder={t("groupChat.placeholder")}
             value={draft?.text ?? ""} onChange={typed} onSubmit={submit} maxLength={4096} busy={sending} disabled={fieldDisabled}
             canSend={writable && !recording && Boolean(draft?.text.trim() || draft?.attachments.length)}
@@ -809,6 +812,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     {group && detailsShown ? <GroupDetails name={group.name} number={conversation?.connection_name ?? null} team={conversation?.team ?? null} people={people}
       peopleCount={group.participant_count ?? null} cases={tickets} moreCases={Boolean(ticketCursor)} busy={busy} overlay={!wide}
       onLoadCases={() => void run(() => loadTickets(ticketCursor ?? undefined))} onOpenCase={selectTicket} onOpenMessage={showMessage}
+      canWrite={canWrite} execute={execute} recoveryScope={recoveryScope}
+      onCaseChanged={() => { notifyConversationsChanged(); void loadTickets().catch(() => undefined); }}
       onSetUp={onSetUpGroup ? () => onSetUpGroup(group.id) : undefined} onClose={() => setDetailsOverlay(false)} /> : null}
     {action && group ? <GroupCaseDialog key={`${action.message.id}:${action.mode}`} mode={action.mode} cases={tickets} moreCases={Boolean(ticketCursor)} teams={teams} initialTitle={caseTitle(action.message)}
       busy={busy} disabled={!ready || action.message.latest_mutation === "REVOKED"} error={error} onLoadCases={() => void run(() => loadTickets(ticketCursor ?? undefined))}

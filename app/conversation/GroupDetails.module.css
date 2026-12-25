@@ -69,7 +69,7 @@
 
 .identity h3 {
   margin: 0;
-  font-size: var(--wx-font-size-4);
+  font-size: var(--wx-font-size-5);
   font-weight: var(--wx-weight-semibold);
   overflow-wrap: anywhere;
 }
@@ -132,14 +132,14 @@
 .cases > li {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: var(--wx-space-2);
   border: 1px solid var(--wx-color-border);
   border-radius: var(--wx-radius-panel);
   padding: var(--wx-space-3) var(--wx-space-4);
 }
 
-.cases p {
+.cases p,
+.caseTitle > bdi {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
@@ -150,12 +150,50 @@
   overflow-wrap: anywhere;
 }
 
-.caseTop {
+.caseTop,
+.caseLine {
   display: flex;
   inline-size: 100%;
   align-items: center;
   justify-content: space-between;
   gap: var(--wx-space-2);
+}
+
+.caseTitle {
+  position: relative;
+  min-inline-size: 0;
+  min-block-size: 1.5rem;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  text-align: start;
+  cursor: pointer;
+}
+
+.caseLine > .link {
+  flex: none;
+  align-self: center;
+}
+
+.link:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.notice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--wx-space-2);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-hue-amber-soft);
+  color: var(--wx-hue-amber-text);
+  padding: var(--wx-space-3);
+  font-size: var(--wx-font-size-2);
+}
+
+.notice p {
+  margin: 0;
 }
 
 .caseNumber,
@@ -181,6 +219,7 @@
 }
 
 .caseNumber:hover,
+.caseTitle:hover > bdi,
 .link:hover {
   text-decoration: underline;
 }
@@ -195,6 +234,7 @@
   display: flex;
   min-inline-size: 0;
   flex-direction: column;
+  align-items: flex-start;
   font-size: var(--wx-font-size-3);
   overflow-wrap: anywhere;
 }
@@ -219,10 +259,31 @@
   .overlay {
     inline-size: 100%;
     border: 0;
+    background: var(--wx-color-page);
   }
 
   .bar {
     justify-content: flex-start;
+    background: var(--wx-color-page);
+  }
+
+  .bar h2 {
+    font-size: var(--wx-font-size-5);
+  }
+
+  .overlay .body {
+    margin-inline: var(--wx-space-3);
+    margin-block-end: calc(var(--wx-space-3) + env(safe-area-inset-bottom));
+    border: 1px solid var(--wx-color-border);
+    border-radius: var(--wx-radius-panel);
+    background: var(--wx-color-surface);
+    padding-block-end: var(--wx-space-6);
+  }
+
+  /* The buttons bring their own height. */
+  .cases > li {
+    gap: 0;
+    padding-block: var(--wx-space-1);
   }
 
   .back {
@@ -238,6 +299,7 @@
   }
 
   .caseNumber,
+  .caseTitle,
   .link {
     min-block-size: var(--wx-control-height-touch);
   }

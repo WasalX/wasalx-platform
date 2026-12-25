@@ -20,7 +20,7 @@ const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 const summary = [];
 
 async function translations(locale) {
-  const source = (await Promise.all(["cases", "group-chat", "conversation-pieces", "inbox-list"]
+  const source = (await Promise.all(["cases", "group-chat", "details", "conversation-pieces", "inbox-list"]
     .map(area => readFile(`lib/i18n/messages/${locale}/${area}.ts`, "utf8")))).join("\n");
   const values = Object.fromEntries([...source.matchAll(/"([^"]+)":\s*("(?:[^"\\]|\\.)*")/gu)].map(match => [match[1], JSON.parse(match[2])]));
   return (key, vars = {}) => {
@@ -87,7 +87,8 @@ async function fixture(page) {
       case "LIST": return reply({ items: [{ id: "42", number: "1042", title: "Delivery update", customer: "Customer", team: "Customer support", team_id: "2",
         owner_id: "12", owner: "Maya", updated_at: stamp, closed: false, state: "open", channel: "whatsapp" }], next_cursor: null });
       case "SHOW": return reply({ id: "42", number: "1042", title: "Delivery update", customer: "Customer", team: "Customer support", team_id: "2", owner_id: "12", owner: "Maya",
-        updated_at: stamp, closed: false, state: "open", channel: "whatsapp", can_update: true, can_reply: true, owner_team_id: "2", owners: [], teams: [], states: [],
+        updated_at: stamp, closed: tickets[0].state_category === "CLOSED", state: tickets[0].state_category === "CLOSED" ? "closed" : "open", channel: "whatsapp", can_update: true, can_reply: true, owner_team_id: "2", owners: [], teams: [],
+        states: [{ id: "2", name: "open", closed: false }, { id: "4", name: "closed", closed: true }],
         upload_constraints: { accepted: null, maximum_file_bytes: 50000000, maximum_files: 10, maximum_total_bytes: 50000000 } });
       case "ARTICLES": return reply({ items: [{ id: "901", has_source: true, body: "Earlier original customer request.", body_complete: true, total_characters: 34,
         body_sha256: "0".repeat(64), internal: false, author: "Customer", sender: "Customer", created_at: stamp, attachments: [] }], next_cursor: null });
@@ -119,6 +120,15 @@ async function fixture(page) {
       ]);
       case "GROUP_READ": return reply({ acknowledged: true });
       case "GROUP_REMOVE_UPLOAD": return reply({ removed: true });
+      case "UPDATE": {
+        assert.equal(writes.some(write => write.input.operation_id === input.operation_id), false, "UI never replays an uncertain write");
+        writes.push({ operation, input: structuredClone(input) });
+        tickets[0].state_category = input.state_id === "4" ? "CLOSED" : "OPEN";
+        receipts.set(input.operation_id, { state: "APPLIED" });
+        if (failNext.delete(operation)) return route.abort("failed");
+        return reply({ state: "APPLIED" });
+      }
+      case "RECEIPT": return reply(receipts.get(input.operation_id) ?? { state: "UNKNOWN" });
       case "GROUP_RECEIPT": case "GROUP_TICKET_RECEIPT": {
         const value = receipts.get(input.operation_id) ?? { state: "UNKNOWN" };
         if (input.action === "CANCEL_IF_UNADMITTED" && value.cancel) return reply(value.cancel);
@@ -234,7 +244,6 @@ try {
     };
     const related = () => group().locator('.wx-group-related [data-case="1042"]');
     const showSource = () => related().getByRole("button", { name: t("groupChat.showMessage") }).click();
-    const loadPhoto = () => group().getByRole("button", { name: t("groupChat.load.image"), exact: true }).click();
     const writes = operation => state.writes.filter(write => write.operation === operation);
     const assertNoNewReads = (count, start, phase) => assert.equal(state.count("GROUP_READ"), count,
       `source context must not acknowledge unseen newer messages: ${JSON.stringify({ locale, phase,
@@ -450,6 +459,20 @@ try {
     await expect(row(OLD)).toHaveAttribute("data-source-target", "true");
     assertNoNewReads(relatedReads, relatedCalls, "historical older page");
     await button("groups.latest").click();
+    // A case closes beside the chat; a lost answer blocks the next change until its receipt is read.
+    const caseButton = key => related().getByRole("button", { name: `${t(key)} #1042`, exact: true });
+    await caseButton("details.closeCase").click();
+    await expect(caseButton("details.reopen")).toBeEnabled();
+    assert.equal(writes("UPDATE").at(-1).input.state_id, "4");
+    state.failNext.set("UPDATE", true);
+    await caseButton("details.reopen").click();
+    const caseAlert = group().locator(".wx-group-related").getByRole("alert");
+    await expect(caseAlert).toContainText(t("groupChat.caseState.unknown"));
+    await expect(caseButton("details.closeCase")).toBeDisabled();
+    await caseAlert.getByRole("button", { name: t("groupChat.caseState.check"), exact: true }).click();
+    await expect(caseAlert).toHaveCount(0);
+    await expect(caseButton("details.closeCase")).toBeEnabled();
+    assert.equal(writes("UPDATE").length, 2, "checking a lost change never sends it again");
     await related().getByRole("button", { name: "#1042", exact: true }).click();
     await expect(group()).toBeHidden();
     const readsWhileHidden = state.count("GROUP_READ"), groupChecksWhileHidden = state.count("GROUP_CHECK");
@@ -586,7 +609,6 @@ try {
     await choose("Customers A");
 
     // Media object URLs and synthetic microphone tracks are released when the pane hides.
-    await loadPhoto();
     await expect(group().getByRole("img", { name: t("groups.imageAttachment") })).toBeVisible();
     await button("groups.recordVoice").click();
     await expect(button("groups.discardVoice")).toBeVisible();
@@ -613,15 +635,14 @@ try {
     };
     for (const bodyKind of ["json", "blob"]) {
       await page.locator("[data-conversation='case:42']").click();
-      await reopenGroupMedia();
       const heldBefore = await page.evaluate(() => window.__groupUi.heldMediaBodies);
       state.mediaStatus = bodyKind === "json" ? 403 : 200;
       await page.evaluate(kind => { window.__groupUi.holdMediaBody = kind; }, bodyKind);
-      await loadPhoto();
+      // Photos load by themselves when they come near the screen.
+      await reopenGroupMedia();
       await expect.poll(() => page.evaluate(() => window.__groupUi.heldMediaBodies)).toBe(heldBefore + 1);
       await page.locator("[data-conversation='case:42']").click();
       await reopenGroupMedia();
-      await loadPhoto();
       const image = group().getByRole("img", { name: t("groups.imageAttachment") });
       await expect(image).toBeVisible();
       const currentUrl = await image.getAttribute("src"), openedBeforeRelease = await page.evaluate(() => window.__groupUi.opened.length);

@@ -455,9 +455,13 @@ function GroupMedia({
   const objectUrl = useRef<string | null>(null);
   const controller = useRef<AbortController | null>(null);
   const loaded = useRef<HTMLDivElement>(null);
+  const pressed = useRef(false);
+  const image =
+    message.media_kind === "image" &&
+    /^image\/(png|jpeg|gif|webp)$/u.test(message.media_mime_type ?? "");
   // The load button goes away, so the keyboard continues on what it brought.
   useEffect(() => {
-    if (url && document.activeElement === document.body)
+    if (pressed.current && url && document.activeElement === document.body)
       loaded.current
         ?.querySelector<HTMLElement>("audio, video, a")
         ?.focus({ preventScroll: true });
@@ -517,10 +521,33 @@ function GroupMedia({
       if (currentLoad()) setBusy(false);
     }
   };
+  const autoload = useRef(load);
+  useEffect(() => {
+    autoload.current = load;
+  });
+  useEffect(() => {
+    const box = loaded.current;
+    if (!image || !visible || !box) return;
+    // Photos load only when they stay near the screen; the button remains for a failed one.
+    let timer = 0;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        window.clearTimeout(timer);
+        if (!entries.at(-1)?.isIntersecting) return;
+        timer = window.setTimeout(() => {
+          observer.disconnect();
+          void autoload.current();
+        }, 150);
+      },
+      { rootMargin: "400px" },
+    );
+    observer.observe(box);
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
+  }, [image, visible]);
   const filename = message.media_filename || t("groups.attachment");
-  const image =
-    message.media_kind === "image" &&
-    /^image\/(png|jpeg|gif|webp)$/u.test(message.media_mime_type ?? "");
   return (
     <div ref={loaded} className="wx-group-media">
       {!url ? (
@@ -528,7 +555,10 @@ function GroupMedia({
           type="button"
           className="wx-group-media-load"
           disabled={busy}
-          onClick={() => void load()}
+          onClick={() => {
+            pressed.current = true;
+            void load();
+          }}
         >
           <MarketingIcon name={mediaIcons[message.media_kind ?? "document"]} />
           <span>
@@ -542,8 +572,15 @@ function GroupMedia({
       ) : (
         <>
           {image ? (
-            // eslint-disable-next-line @next/next/no-img-element -- Authorized in-memory blob URLs cannot use the remote image optimizer.
-            <img src={url} alt={t("groups.imageAttachment")} />
+            <a
+              className="wx-group-photo"
+              href={url}
+              download={message.media_filename || "attachment"}
+              title={t("groups.download", { filename })}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- Authorized in-memory blob URLs cannot use the remote image optimizer. */}
+              <img src={url} alt={t("groups.imageAttachment")} />
+            </a>
           ) : null}
           {message.media_kind === "audio" ? (
             // eslint-disable-next-line jsx-a11y/media-has-caption -- Customer-provided audio has no supplied transcript; the limitation is disclosed below.
@@ -566,14 +603,16 @@ function GroupMedia({
           {message.media_kind === "video" || message.media_kind === "audio" ? (
             <p>{t("groups.noTranscript")}</p>
           ) : null}
-          <a
-            className="wx-group-download"
-            href={url}
-            download={message.media_filename || "attachment"}
-          >
-            <MarketingIcon name="file" />
-            <bdi>{t("groups.download", { filename })}</bdi>
-          </a>
+          {image ? null : (
+            <a
+              className="wx-group-download"
+              href={url}
+              download={message.media_filename || "attachment"}
+            >
+              <MarketingIcon name="file" />
+              <bdi>{t("groups.download", { filename })}</bdi>
+            </a>
+          )}
         </>
       )}
       {failed ? <p role="alert">{t("groups.mediaFailed")}</p> : null}

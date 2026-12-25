@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { formatNumber } from "../../lib/i18n/format";
 import {
   checkConversationStart,
   customerPhone,
@@ -32,6 +33,7 @@ import type { NewConversationProps } from "./contracts";
 import { NewCaseForm, useNewCase } from "./NewCase";
 import { Field, focusFirstError } from "./NewConversationField";
 import { notifyPending, useUnconfirmedStart } from "./new-conversation-pending";
+import { templateLabel } from "./template-send";
 import styles from "./NewConversation.module.css";
 
 type Way = "whatsapp" | "case";
@@ -139,7 +141,7 @@ function WhatsAppForm({
   onUnavailable: (reason: Unavailable) => void;
   recoveryScope: string;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const key = startStorageKey(recoveryScope);
   const mounted = useMounted();
   const working = useRef(false);
@@ -548,8 +550,8 @@ function WhatsAppForm({
                 {listed.map((item) => (
                   <option key={item.id} value={item.id}>
                     {repeated(item)
-                      ? `${isolate(item.name)} (${item.language})`
-                      : item.name}
+                      ? `${isolate(templateLabel(item.name))} (${item.language})`
+                      : templateLabel(item.name)}
                   </option>
                 ))}
               </select>
@@ -568,7 +570,9 @@ function WhatsAppForm({
                     error={submitted ? valueErrors[index] : undefined}
                     id={`new-conversation-value-${index + 1}`}
                     key={index}
-                    label={t("newConversation.value", { number: index + 1 })}
+                    label={t("newConversation.value", {
+                      number: formatNumber(index + 1, locale),
+                    })}
                   >
                     {(field) => (
                       <input
@@ -606,7 +610,7 @@ function WhatsAppForm({
                     ) : (
                       <bdi className={styles.blank} key={index}>
                         {t("newConversation.value", {
-                          number: part.variable + 1,
+                          number: formatNumber(part.variable + 1, locale),
                         })}
                       </bdi>
                     ),

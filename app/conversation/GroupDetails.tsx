@@ -6,6 +6,8 @@ import { Avatar, IconButton, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { ModalDialog } from "../ModalDialog";
 import type { GroupParticipant, GroupTicket } from "./group-types";
+import type { WorkspaceExecutor } from "../settings/workspace-executor";
+import { useCaseState } from "./use-case-state";
 import styles from "./GroupDetails.module.css";
 
 const PEOPLE_SHOWN = 6;
@@ -21,6 +23,10 @@ export type GroupDetailsProps = {
   cases: readonly GroupTicket[];
   moreCases: boolean;
   busy: boolean;
+  canWrite: boolean;
+  execute: WorkspaceExecutor;
+  recoveryScope: string;
+  onCaseChanged: () => void;
   /** Desktop shows a column; smaller screens open it over the chat. */
   overlay: boolean;
   onLoadCases: () => void;
@@ -75,12 +81,21 @@ function DetailsBody({
   cases,
   moreCases,
   busy,
+  canWrite,
+  execute,
+  recoveryScope,
+  onCaseChanged,
   onLoadCases,
   onOpenCase,
   onOpenMessage,
   onSetUp,
 }: GroupDetailsProps) {
   const { t, locale } = useI18n();
+  const caseState = useCaseState({
+    execute,
+    onChanged: onCaseChanged,
+    recoveryScope,
+  });
   const [allPeople, setAllPeople] = useState(false);
   const firstExtra = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -126,6 +141,21 @@ function DetailsBody({
       ) : null}
       <section className={`${styles.section} wx-group-related`}>
         <h3>{t("groupChat.cases")}</h3>
+        {caseState.notice ? (
+          <div className={styles.notice} role="alert">
+            <p>{t(`groupChat.caseState.${caseState.notice}`)}</p>
+            {caseState.notice === "unknown" && canWrite ? (
+              <button
+                type="button"
+                className="wx-button wx-button-secondary"
+                disabled={caseState.busy}
+                onClick={caseState.check}
+              >
+                {t("groupChat.caseState.check")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {ordered.length ? (
           <ul className={styles.cases}>
             {ordered.map((item) => (
@@ -145,23 +175,51 @@ function DetailsBody({
                     {t(`groups.ticketStatus.${item.state_category}`)}
                   </Tag>
                 </div>
-                <p>
-                  <bdi dir="auto">{item.title}</bdi>
-                </p>
-                {item.links[0] ? (
-                  <button
-                    type="button"
-                    className={styles.link}
-                    disabled={busy}
-                    onClick={() => onOpenMessage(item.links[0]!.message_id)}
-                  >
-                    {t("groupChat.showMessage")}
-                    <span className={styles.hidden}>
-                      {" "}
-                      <bdi dir="ltr">#{item.ticket_number}</bdi>
-                    </span>
-                  </button>
-                ) : null}
+                <div className={styles.caseLine}>
+                  {item.links[0] ? (
+                    <button
+                      type="button"
+                      className={styles.caseTitle}
+                      disabled={busy}
+                      title={t("groupChat.showMessage")}
+                      onClick={() => onOpenMessage(item.links[0]!.message_id)}
+                    >
+                      <bdi dir="auto">{item.title}</bdi>
+                      <span className={styles.hidden}>
+                        {" "}
+                        {t("groupChat.showMessage")}{" "}
+                        <bdi dir="ltr">#{item.ticket_number}</bdi>
+                      </span>
+                    </button>
+                  ) : (
+                    <p>
+                      <bdi dir="auto">{item.title}</bdi>
+                    </p>
+                  )}
+                  {canWrite ? (
+                    <button
+                      type="button"
+                      className={styles.link}
+                      disabled={busy || caseState.blocked}
+                      onClick={() =>
+                        caseState.change(
+                          item.ticket_number,
+                          item.state_category === "OPEN",
+                        )
+                      }
+                    >
+                      {t(
+                        item.state_category === "OPEN"
+                          ? "details.closeCase"
+                          : "details.reopen",
+                      )}
+                      <span className={styles.hidden}>
+                        {" "}
+                        <bdi dir="ltr">#{item.ticket_number}</bdi>
+                      </span>
+                    </button>
+                  ) : null}
+                </div>
               </li>
             ))}
           </ul>
