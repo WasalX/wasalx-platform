@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
+import { botEditor } from "./bot-editor.fixture";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 
 const clock = new Date("2026-11-29T00:00:00.000Z");
@@ -110,24 +111,16 @@ export function registerWorkflowOutputJourneys(
     ).toBeFocused();
     const name = `Workflow media ${locale} ${testInfo.project.name}`;
     await editor.getByLabel(t("bot.editor.name"), { exact: true }).fill(name);
-    await editor
-      .getByRole("combobox", { name: t("bot.editor.newStepType"), exact: true })
-      .selectOption("send_media");
-    await editor
-      .getByRole("button", { name: t("bot.editor.addStep"), exact: true })
-      .click();
+    const bot = botEditor(page);
+    const mediaNodeId = await bot.addStep("send_media");
     const savedMedia = page.getByRole("combobox", {
       name: t("bot.media.file"),
       exact: true,
     });
     const media = editor.locator(".bot-node-card").filter({ has: savedMedia });
-    const mediaNodeId = (await media.getAttribute("id"))!.replace(
-      /^bot-node-/u,
-      "",
-    );
-    await editor
-      .locator("#bot-node-location select[id$='-next']")
-      .selectOption(mediaNodeId);
+    const location = await bot.openStep("location");
+    await location.locator("select[id$='-next']").selectOption(mediaNodeId);
+    await bot.openStep(mediaNodeId);
     await media.locator("select[id$='-next']").selectOption("handoff");
     const picker = media.locator(savedMedia);
     const upload = media.getByLabel(t("bot.media.upload"));
@@ -159,9 +152,7 @@ export function registerWorkflowOutputJourneys(
     await expect(media.getByRole("alert")).toHaveCount(0);
     expect(readbacks).toContainEqual([asset.id]);
 
-    await editor
-      .getByRole("button", { name: t("bot.editor.save"), exact: true })
-      .click();
+    await bot.save();
     await expect(editor).toHaveCount(0);
     const catalog = await page.request.get("/api/bot-flows/catalog?limit=25");
     expect(catalog.ok()).toBe(true);
@@ -199,8 +190,10 @@ export function registerWorkflowOutputJourneys(
       .locator(".bot-flow-detail")
       .getByRole("button", { name: t("bot.flow.clone"), exact: true })
       .click();
+    await bot.openStep(mediaNodeId);
     await expect(picker).toHaveValue(asset.id);
     await expect(picker.locator("option:checked")).toHaveText(asset.filename);
+    await bot.closePanel();
     await editor
       .getByRole("button", { name: t("bot.editor.close"), exact: true })
       .click();

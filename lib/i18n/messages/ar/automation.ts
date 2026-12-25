@@ -210,7 +210,7 @@ export const arabicAutomationMessages = {
     "لن تُستدعى {action} في هذه المعاينة. ماذا يحدث بعدها؟",
   "bot.simulator.success": "نجح",
   "bot.simulator.failure": "فشل",
-  "bot.simulator.shareRiyadh": "مشاركة موقع مثال في الرياض",
+  "bot.simulator.shareRiyadh": "مشاركة موقع للتجربة",
   "bot.conversations.title": "المحادثات المباشرة",
   "bot.conversations.help":
     "تُعرض الحالة التشغيلية الآمنة فقط. لا تُعرض هويات العملاء أو محتوى الرسائل هنا.",
@@ -487,7 +487,7 @@ export const arabicAutomationMessages = {
   "bot.keepOpen.summaryNoReturn":
     "العودة التلقائية معطّلة؛ القائمة الرئيسية {menu}؛ حل التذكرة بواسطة العميل {resolution}.",
   "bot.comparison.setting.keepOpenPolicy": "تغيّرت سياسة التذكرة المفتوحة",
-  "bot.editor.title": "مسودة التدفق",
+  "bot.editor.title": "مسودة البوت",
   "bot.canvas.edit": "تعديل خطوة {name}",
   "bot.canvas.edge": "من {from} إلى {to}: {transition}",
   "bot.canvas.edgeRole": "انتقال في مسار العمل",
@@ -512,7 +512,7 @@ export const arabicAutomationMessages = {
   "bot.canvas.minimap": "الخريطة المصغرة لمسار العمل",
   "bot.canvas.handle": "ربط مسار العمل",
   "bot.editor.settings": "إعدادات البوت",
-  "bot.editor.name": "اسم التدفق",
+  "bot.editor.name": "اسم البوت",
   "bot.editor.firstStep": "الخطوة الأولى",
   "bot.editor.maxSteps": "الحد الأقصى للخطوات التلقائية",
   "bot.editor.maxStepsHelp": "يوقف الحلقة الخاطئة قبل أن تواصل الرد.",

@@ -1,3 +1,4 @@
+import { botEditor } from "./bot-editor.fixture";
 import { expect, type Page, type TestInfo } from "@playwright/test";
 import { captureViewport } from "./viewport-capture";
 import type { DepartmentDefaultPolicy, NativeRoutingSyncCommand, NativeRoutingSyncStatus } from "../../packages/core/src/native-routing-contract.ts";
@@ -182,7 +183,9 @@ export async function fixedHandoffOwnerJourney(page: Page, testInfo: TestInfo, l
   const owner = editor.locator("#bot-node-handoff-owner");
   const group = editor.locator("#bot-node-handoff-group");
   const newFlow = () => panel.getByRole("button", { name: t("bot.flows.new"), exact: true }).click();
+  const bot = botEditor(page);
   await newFlow();
+  await bot.openStep("handoff");
   await target.selectOption("FIXED");
   await group.selectOption("5");
   await expect(owner).toHaveValue("");
@@ -193,18 +196,21 @@ export async function fixedHandoffOwnerJourney(page: Page, testInfo: TestInfo, l
   await expect(editor.getByRole("alert").filter({ hasText: t("bot.node.unavailableOwner") })).toBeVisible();
   await group.selectOption("5");
   const name = `Fixed owner ${locale} ${testInfo.project.name}`;
+  await bot.closePanel();
   await editor.getByLabel(t("bot.editor.name"), { exact: true }).fill(name);
-  await editor.getByRole("button", { name: t("bot.editor.save"), exact: true }).click();
+  await bot.save();
   await expect(editor).toHaveCount(0);
   expect(writes).toHaveLength(1);
   expect(writes[0]!.nodes.find(node => node.type === "handoff")).toMatchObject({ target: "FIXED", zammadGroupId: "5", zammadOwnerId: "7" });
   await page.reload();
   await panel.locator(".bot-version-list button").filter({ has: page.getByText(name, { exact: true }) }).first().click();
   await panel.getByRole("button", { name: t("bot.flow.clone"), exact: true }).click();
+  await bot.openStep("handoff");
   await expect(owner).toHaveValue("7");
   await owner.selectOption("");
+  await bot.closePanel();
   await editor.getByLabel(t("bot.editor.name"), { exact: true }).fill(`${name} omitted`);
-  await editor.getByRole("button", { name: t("bot.editor.save"), exact: true }).click();
+  await bot.save();
   await expect(editor).toHaveCount(0);
   // A clone uses its separate endpoint. Read the saved draft to verify omission
   // without activating it or touching the existing published flow.

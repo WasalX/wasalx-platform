@@ -140,7 +140,7 @@
   .head { flex-wrap: wrap; gap: var(--wx-space-2); background: transparent; padding: 0 0 var(--wx-space-3); }
   .headTile { display: none; }
   .head .name { flex: 1 1 8rem; }
-  .head .name small, .head h2::after { display: none; }
+  .head h2::after { display: none; }
   .problems { border: 0; border-radius: var(--wx-radius-panel); }
   .editor .stage { background: transparent; }
   .stageBar { padding-inline: 0; }

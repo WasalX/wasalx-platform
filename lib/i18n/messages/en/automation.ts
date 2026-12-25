@@ -219,7 +219,7 @@ export const englishAutomationMessages = {
     "{action} is not called in this preview. What should happen?",
   "bot.simulator.success": "It works",
   "bot.simulator.failure": "It fails",
-  "bot.simulator.shareRiyadh": "Share example Riyadh location",
+  "bot.simulator.shareRiyadh": "Share an example location",
   "bot.conversations.title": "Direct conversations",
   "bot.conversations.help":
     "Safe operational state only. Customer identities and message content are not shown here.",
@@ -500,7 +500,7 @@ export const englishAutomationMessages = {
   "bot.keepOpen.summaryNoReturn":
     "Automatic return disabled; Main menu {menu}; customer resolution {resolution}.",
   "bot.comparison.setting.keepOpenPolicy": "Open-ticket policy changed",
-  "bot.editor.title": "Flow draft",
+  "bot.editor.title": "Bot draft",
   "bot.canvas.edit": "Edit {name} step",
   "bot.canvas.edge": "From {from} to {to}: {transition}",
   "bot.canvas.edgeRole": "workflow transition",
@@ -524,7 +524,7 @@ export const englishAutomationMessages = {
   "bot.canvas.minimap": "Workflow minimap",
   "bot.canvas.handle": "Connect workflow path",
   "bot.editor.settings": "Bot settings",
-  "bot.editor.name": "Flow name",
+  "bot.editor.name": "Bot name",
   "bot.editor.firstStep": "First step",
   "bot.editor.maxSteps": "Maximum automatic steps",
   "bot.editor.maxStepsHelp":

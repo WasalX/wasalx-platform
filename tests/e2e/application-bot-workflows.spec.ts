@@ -3,6 +3,7 @@ import {
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
 import { waitForTenantView } from "./tenant-view-ready";
+import { botEditor } from "./bot-editor.fixture";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { ticketEventWorkflowJourney } from "./ticket-event-workflows.fixture";
 import { verifyDeliveryTimelineKeyboardScroll } from "./delivery-timeline.fixture";
@@ -76,7 +77,7 @@ installApplicationHooks();
     );
     mode = "pass";
     await dialog.getByRole("button", { name: "Reload", exact: true }).click();
-    await expect(dialog).toContainText("Request location");
+    await expect(dialog).toContainText("Ask for a location");
     await expect(dialog).not.toContainText("Unavailable workflow step");
     await page.keyboard.press("Escape");
     mode = "hold";
@@ -90,7 +91,7 @@ installApplicationHooks();
     releases[0]();
     await expect(dialog.locator('[aria-busy="true"]')).toBeVisible();
     releases[1]();
-    await expect(dialog).toContainText("Request location");
+    await expect(dialog).toContainText("Ask for a location");
     await expect(dialog.locator('[aria-busy="true"]')).toHaveCount(0);
     expect(requests - before).toBe(2);
   },
@@ -127,10 +128,12 @@ installApplicationHooks();
     await assertTargets(".bot-automation .button.small", 48);
     await page.getByRole("button", { name: "New flow", exact: true }).click();
     await expect(
-      page.getByRole("heading", { name: "Flow draft" }),
+      page.getByRole("heading", { name: "Bot draft" }),
     ).toBeVisible();
     await assertTargets(".bot-automation .button.small", 48);
-    await assertTargets(".workflow-graph .react-flow__controls-button", 48, 44);
+    await expect(page.locator(".workflow-graph")).toHaveCount(0);
+    await assertTargets(".bot-flow-editor button[data-step]", 48, 44);
+    await assertTargets(".bot-flow-editor ol button[aria-label]", 44, 44);
     await page
       .getByRole("button", { name: "Close editor", exact: true })
       .click();
@@ -177,6 +180,8 @@ installApplicationHooks();
 test("one-to-one bot configuration, simulation, handoff, and role boundaries stay usable", async ({
   page,
 }, testInfo) => {
+  const bot = botEditor(page);
+  const phone = testInfo.project.name === "mobile-390";
   const clonedFlowVersions = new Map<number, string>();
   const saveClonedVersion = async (expectedVersion: number) => {
     const pending = page.waitForResponse(
@@ -186,7 +191,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
           new URL(response.url()).pathname,
         ),
     );
-    await page.getByRole("button", { name: "Save as new draft" }).click();
+    await bot.save();
     const response = await pending;
     expect(response.ok()).toBe(true);
     const created = (await response.json()) as { id: string; version: number };
@@ -258,7 +263,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await expect(executionDialog).toContainText(
     "External action retry requested",
   );
-  await expect(executionDialog).toContainText("Request location");
+  await expect(executionDialog).toContainText("Ask for a location");
   await expect(executionDialog).not.toContainText("zammad_ticket");
   await page.keyboard.press("Escape");
   await expect(executionDialog).toBeHidden();
@@ -401,33 +406,26 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
         });
       });
       await page.getByRole("button", { name: "Clone as draft" }).click();
-      await expect(
-        page.getByLabel("Show one execution on the canvas"),
-      ).toHaveValue("85000000-0000-4000-8000-000000000001");
+      await expect(page.getByLabel("Show one chat")).toHaveValue(
+        "85000000-0000-4000-8000-000000000001",
+      );
       await expect(
         page
           .locator(".workflow-node-overlay")
-          .filter({ hasText: "Hand off to a person" }),
-      ).toHaveText("Hand off to a person");
-      await page
-        .getByRole("combobox", { name: "New step type", exact: true })
-        .selectOption("send_media");
-      await page.getByRole("button", { name: "Add step" }).click();
-      const mediaNode = directEditor
-        .locator(".bot-node-card")
-        .filter({ hasText: "Send media" })
-        .last();
-      const mediaNodeId = (await mediaNode.getAttribute("id"))?.replace(
-        /^bot-node-/u,
-        "",
+          .filter({ hasText: "Hand over to a person" }),
+      ).toHaveText("Hand over to a person");
+      const mediaNodeId = await bot.addStep("send_media");
+      const mediaNode = directEditor.locator(`#bot-node-${mediaNodeId}`);
+      // A step nothing leads to is named as a problem that opens it.
+      await expect(directEditor.getByRole("alert").first()).toContainText(
+        "No step leads here.",
       );
-      expect(mediaNodeId).toBeTruthy();
-      const locationNode = directEditor.locator(
-        '.bot-node-card:has(select[id$="-type"] option[value="request_location"]:checked)',
-      );
-      await expect(locationNode).toHaveCount(1);
-      await locationNode.getByLabel("Next step").selectOption(mediaNodeId!);
-      await expect(mediaNode.getByLabel("Saved media")).toHaveValue("");
+      const locationNode = await bot.openStep("location");
+      await locationNode.getByLabel("Then").selectOption(mediaNodeId);
+      await directEditor
+        .getByRole("button", { name: /^Fix .*Choose a file/u })
+        .click();
+      await expect(mediaNode.getByLabel("Saved file")).toHaveValue("");
       await mediaNode.getByLabel("Add a file").setInputFiles({
         name: "blocked.exe",
         mimeType: "application/x-msdownload",
@@ -441,7 +439,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
         mimeType: "image/png",
         buffer: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
       });
-      await expect(mediaNode.getByLabel("Saved media")).toHaveValue(
+      await expect(mediaNode.getByLabel("Saved file")).toHaveValue(
         mediaAssetId,
       );
       await mediaNode
@@ -485,43 +483,48 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     const newFlowButton = page.getByRole("button", { name: "New flow" });
     await newFlowButton.click();
     await expect(
-      page.getByRole("heading", { name: "Flow draft" }),
+      page.getByRole("heading", { name: "Bot draft" }),
     ).toBeFocused();
     await expect(page.getByLabel("Flow definition")).toHaveCount(0);
-    const workflowCanvas = page.getByRole("region", {
-      name: "Interactive workflow graph",
-    });
-    await expect(workflowCanvas).toBeVisible();
-    await expect(workflowCanvas.getByLabel("Workflow minimap")).toBeVisible();
-    const firstCanvasNode = workflowCanvas
-      .getByRole("button", { name: /^Edit .+ node$/u })
-      .first();
-    const secondCanvasNode = workflowCanvas
-      .getByRole("button", { name: /^Edit .+ node$/u })
-      .nth(1);
-    await pressWhenReady(firstCanvasNode, "Enter");
-    await expect(firstCanvasNode).toHaveClass(/selected/u);
-    await page.keyboard.down("ControlOrMeta");
-    await pressWhenReady(secondCanvasNode, "Enter");
-    await page.keyboard.up("ControlOrMeta");
-    await expect(firstCanvasNode).toHaveClass(/selected/u);
-    await expect(secondCanvasNode).toHaveClass(/selected/u);
-    // Focusing a step outside the phone viewport pans it into view, so measure after focus.
-    const firstPosition = await readyBoundingBox(firstCanvasNode);
-    const secondPosition = await readyBoundingBox(secondCanvasNode);
-    await secondCanvasNode.press("ArrowRight");
-    const movedPosition = await readyBoundingBox(firstCanvasNode);
-    const secondMovedPosition = await readyBoundingBox(secondCanvasNode);
-    expect(movedPosition?.x).toBeGreaterThan(firstPosition?.x ?? 0);
-    expect(secondMovedPosition?.x).toBeGreaterThan(secondPosition?.x ?? 0);
-    const movedTransforms = await Promise.all(
-      [firstCanvasNode, secondCanvasNode].map((node) =>
-        node.evaluate((element) => (element as HTMLElement).style.transform),
-      ),
-    );
-    await page.getByLabel("Flow name").fill("Recovered operator draft");
+    let movedTransforms: string[] = [];
+    if (phone) {
+      await expect(page.locator(".workflow-graph")).toHaveCount(0);
+      await expect(bot.steps).toHaveCount(3);
+    } else {
+      const workflowCanvas = page.getByRole("region", {
+        name: "Bot steps",
+      });
+      await expect(workflowCanvas).toBeVisible();
+      const firstCanvasNode = workflowCanvas
+        .getByRole("button", { name: /^Edit .+ step/u })
+        .first();
+      const secondCanvasNode = workflowCanvas
+        .getByRole("button", { name: /^Edit .+ step/u })
+        .nth(1);
+      await pressWhenReady(firstCanvasNode, "Enter");
+      await expect(firstCanvasNode).toHaveClass(/selected/u);
+      await page.keyboard.down("ControlOrMeta");
+      await pressWhenReady(secondCanvasNode, "Enter");
+      await page.keyboard.up("ControlOrMeta");
+      await expect(firstCanvasNode).toHaveClass(/selected/u);
+      await expect(secondCanvasNode).toHaveClass(/selected/u);
+      // Focusing a step outside the phone viewport pans it into view, so measure after focus.
+      const firstPosition = await readyBoundingBox(firstCanvasNode);
+      const secondPosition = await readyBoundingBox(secondCanvasNode);
+      await secondCanvasNode.press("ArrowRight");
+      const movedPosition = await readyBoundingBox(firstCanvasNode);
+      const secondMovedPosition = await readyBoundingBox(secondCanvasNode);
+      expect(movedPosition?.x).toBeGreaterThan(firstPosition?.x ?? 0);
+      expect(secondMovedPosition?.x).toBeGreaterThan(secondPosition?.x ?? 0);
+      movedTransforms = await Promise.all(
+        [firstCanvasNode, secondCanvasNode].map((node) =>
+          node.evaluate((element) => (element as HTMLElement).style.transform),
+        ),
+      );
+    }
+    await page.getByLabel("Bot name").fill("Recovered operator draft");
     await expect(
-      page.getByText("Recovery copy saved on this device", { exact: true }),
+      page.getByText("Copy kept on this device", { exact: true }),
     ).toBeVisible();
     await page.reload();
     await waitForTenantView(page, "automation");
@@ -532,28 +535,41 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
         { exact: true },
       ),
     ).toBeVisible();
-    await expect(page.getByLabel("Flow name")).toHaveValue(
+    await expect(page.getByLabel("Bot name")).toHaveValue(
       "Recovered operator draft",
     );
+    await bot.openStep("handoff");
     await expect(
-      page.getByRole("combobox", { name: /^Handoff destination(?: |$)/u }),
+      page.getByRole("combobox", { name: /^Hand over to(?: |$)/u }),
     ).toHaveValue("CLIENT_PRIMARY");
-    const recoveredCanvasNodes = page
-      .getByRole("region", { name: "Interactive workflow graph" })
-      .getByRole("button", { name: /^Edit .+ node$/u });
-    await expect(recoveredCanvasNodes).toHaveCount(3);
-    expect(
-      await Promise.all(
-        [recoveredCanvasNodes.nth(0), recoveredCanvasNodes.nth(1)].map((node) =>
-          node.evaluate((element) => (element as HTMLElement).style.transform),
+    await expect(bot.steps).toHaveCount(3);
+    if (!phone) {
+      const recoveredCanvasNodes = page
+        .getByRole("region", { name: "Bot steps" })
+        .getByRole("button", { name: /^Edit .+ step/u });
+      await expect(recoveredCanvasNodes).toHaveCount(3);
+      expect(
+        await Promise.all(
+          [recoveredCanvasNodes.nth(0), recoveredCanvasNodes.nth(1)].map(
+            (node) =>
+              node.evaluate(
+                (element) => (element as HTMLElement).style.transform,
+              ),
+          ),
         ),
-      ),
-    ).toEqual(movedTransforms);
-    const nodeTypes = await page
-      .getByRole("combobox", { name: "New step type", exact: true })
-      .locator("option")
+      ).toEqual(movedTransforms);
+    }
+    await bot.closePanel();
+    const addStepButton = directEditor.getByRole("button", {
+      name: "Add step",
+      exact: true,
+    });
+    await addStepButton.click();
+    const picker = page.getByRole("dialog", { name: "Add a step" });
+    const nodeTypes = await picker
+      .locator("button[data-step-type]")
       .evaluateAll((options) =>
-        options.map((option) => (option as HTMLOptionElement).value),
+        options.map((option) => option.getAttribute("data-step-type")),
       );
     expect(nodeTypes).toEqual([
       "send_text",
@@ -566,8 +582,12 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       "handoff",
       "end",
     ]);
+    await page.keyboard.press("Escape");
+    await expect(picker).toHaveCount(0);
+    await expect(addStepButton).toBeFocused();
+    await bot.openStep("handoff");
     await page
-      .getByRole("combobox", { name: /^Handoff destination(?: |$)/u })
+      .getByRole("combobox", { name: /^Hand over to(?: |$)/u })
       .selectOption("FIXED");
     const fixedSupportTeam = page.locator('select[id$="-group"]');
     await expect(fixedSupportTeam).toHaveValue("2");
@@ -575,23 +595,28 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       "Riyadh Operations",
     );
     await page
-      .getByRole("combobox", { name: /^Handoff destination(?: |$)/u })
+      .getByRole("combobox", { name: /^Hand over to(?: |$)/u })
       .selectOption("CLIENT_ESCALATION");
     await expect(fixedSupportTeam).toHaveCount(0);
     await page
-      .getByRole("combobox", { name: /^Handoff destination(?: |$)/u })
+      .getByRole("combobox", { name: /^Hand over to(?: |$)/u })
       .selectOption("CLIENT_PRIMARY");
+    await bot.openSettings();
+    await directEditor.locator("details > summary").last().click();
     await page
       .getByRole("combobox", { name: /^Editing direction(?: |$)/u })
       .selectOption("rtl");
-    await page.getByLabel("Flow name").fill("دعم العملاء");
+    await bot.closePanel();
+    await page.getByLabel("Bot name").fill("دعم العملاء");
+    await bot.openStep("welcome");
     await page.getByLabel("Question").fill("كيف يمكننا مساعدتك؟");
     await expect(directEditor.locator(".bot-editor-layout")).toHaveAttribute(
       "dir",
       "rtl",
     );
-    await page.getByRole("button", { name: "Add step" }).click();
-    await expect(directEditor.locator(".bot-node-card")).toHaveCount(4);
+    await bot.addStep("send_text");
+    await expect(bot.steps).toHaveCount(4);
+    await bot.closePanel();
     await expect(page.getByText("Draft needs attention.")).toBeVisible();
     await page.getByRole("button", { name: "Close editor" }).click();
     await expect(
@@ -603,8 +628,9 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await page.getByRole("button", { name: "Discard changes" }).click();
     await expect(newFlowButton).toBeFocused();
   }
+  await page.locator(".bot-simulator details > summary").click();
   await page.getByLabel("Example values").fill("{");
-  await page.getByRole("button", { name: "Start simulation" }).click();
+  await page.getByRole("button", { name: "Start over" }).click();
   await expect(page.getByLabel("Example values")).toHaveAttribute(
     "aria-invalid",
     "true",
@@ -616,11 +642,9 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     ),
   ).toBeVisible();
   await page.getByLabel("Example values").fill("{}");
-  await page.getByRole("button", { name: "Start simulation" }).click();
+  await page.getByRole("button", { name: "Start over" }).click();
   await page.getByRole("button", { name: "Share my location" }).click();
-  await page
-    .getByRole("button", { name: "Share example Riyadh location" })
-    .click();
+  await page.getByRole("button", { name: "Share an example location" }).click();
   await expect(page.locator(".bot-transcript")).toContainText(
     "A person will join shortly.",
   );
@@ -630,19 +654,20 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       .getByRole("combobox", { name: "Starter", exact: true })
       .selectOption("lookup");
     await page.getByRole("button", { name: "New flow" }).click();
+    await bot.openStep("handoff");
     await expect(
-      page.getByRole("combobox", { name: /^Handoff destination(?: |$)/u }),
+      page.getByRole("combobox", { name: /^Hand over to(?: |$)/u }),
     ).toHaveValue("CLIENT_ESCALATION");
-    await page.getByRole("button", { name: "Save as new draft" }).click();
+    await bot.save();
     await page
       .getByRole("button", { name: /Order lookup/u })
       .last()
       .click();
     await expect(page.getByLabel("Example values")).toHaveValue(
-      '{"message.text":"ORD-42","action.status":"shipped"}',
+      '{"message.text":"Hello","action.status":"done"}',
     );
-    await page.getByRole("button", { name: "Start simulation" }).click();
-    await page.getByRole("button", { name: "Simulate failure" }).click();
+    await page.getByRole("button", { name: "Start over" }).click();
+    await page.getByRole("button", { name: "It fails" }).click();
     await expect(page.locator(".bot-transcript")).toContainText(
       "We could not retrieve the order. A person will help.",
     );

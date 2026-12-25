@@ -377,14 +377,22 @@ export function FlowEditor({
       />
     </>
   ) : panel.kind === "settings" ? (
-    <BotFlowSettings
-      value={value}
-      setValue={setValue}
-      saving={saving}
-      entryError={entryError}
-      direction={direction}
-      setDirection={setDirection}
-    />
+    <>
+      {sheet && error && errorPanel.kind === "settings" ? (
+        // The sheet covers the list of problems.
+        <p className={styles.stepProblem} role="status">
+          {error}
+        </p>
+      ) : null}
+      <BotFlowSettings
+        value={value}
+        setValue={setValue}
+        saving={saving}
+        entryError={entryError}
+        direction={direction}
+        setDirection={setDirection}
+      />
+    </>
   ) : null;
   const tryOut = parsed ? (
     // A changed draft starts the conversation again, so the preview never shows an older bot.
