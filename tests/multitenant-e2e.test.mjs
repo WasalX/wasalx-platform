@@ -2196,15 +2196,15 @@ async function readPagedConnection(context, origin, locale) {
   try {
     await page.goto(`${origin}/app?view=connections`);
     await expect(page.locator("html")).toHaveAttribute("lang", locale);
-    const catalog = page.getByRole("region", { name: copy["tenant.connections.messagingTitle"], exact: true }).getByRole("table");
+    const catalog = page.getByRole("region", { name: copy["tenant.connections.messagingTitle"], exact: true });
     await catalog.getByText(finalConnectionName, { exact: true }).waitFor();
-    const names = await catalog.locator("tbody td:first-child b > bdi").allTextContents();
+    const names = await catalog.locator("[data-connection-action] > bdi").allTextContents();
     assert.deepEqual(names, [
       "BETA-ONLY-CONNECTION",
       ...Array.from({ length: 201 }, (_, index) => `Paged connection ${201 - index}`),
     ]);
 
-    const row = catalog.getByRole("row").filter({ has: page.getByText(finalConnectionName, { exact: true }) });
+    const row = catalog.getByRole("listitem").filter({ has: page.getByText(finalConnectionName, { exact: true }) });
     await row.getByRole("button", {
       name: copy["tenant.connections.viewNamed"].replace("{name}", finalConnectionName),
       exact: true,

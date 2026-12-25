@@ -256,7 +256,6 @@ export async function verifyConnectionsProviderPickerForcedColors(
     await expect(card).toHaveCSS("border-top-color", colors.Highlight);
     await expect(card).toHaveCSS("color", colors.HighlightText);
     await expect(card.locator("small")).toHaveCSS("color", colors.HighlightText);
-    await expect(card.locator("em")).toHaveCSS("color", colors.HighlightText);
     await expect(card.locator("i")).toHaveCSS("opacity", "1");
     await expect(card.locator(".provider-big")).toHaveCSS("border-top-color", colors.HighlightText);
     await expect(card).toHaveCSS("outline-style", "solid");

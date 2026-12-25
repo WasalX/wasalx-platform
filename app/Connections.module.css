@@ -7,10 +7,10 @@
   min-inline-size: 0;
   gap: var(--wx-space-3);
 }
-.filters {
-  display: flex;
+.numbers > :global(.toolbar) {
   flex-wrap: wrap;
-  gap: var(--wx-space-2);
+  border: 0;
+  padding: 0;
 }
 .list {
   display: grid;
@@ -90,10 +90,6 @@
 .end > button {
   position: relative;
 }
-.working {
-  background: transparent;
-  border-color: transparent;
-}
 
 @media (max-width: 760px) {
   .card {
@@ -108,8 +104,8 @@
     justify-content: flex-start;
   }
   .end > button {
+    flex-basis: 100%;
     min-block-size: var(--wx-control-height-touch);
-    margin-inline-start: auto;
   }
 }
 @media (forced-colors: active) {

@@ -368,7 +368,7 @@ function PairingCode({
           dir="ltr"
           disabled={pending}
           inputMode="tel"
-          placeholder="+12025550100"
+          placeholder={t("channels.link.phoneExample")}
           type="tel"
           value={phone}
           onChange={(event) => {

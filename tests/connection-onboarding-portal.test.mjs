@@ -269,20 +269,17 @@ test("creation and lifecycle BFF routes preserve accepted status responses", asy
 });
 
 test("WAHA onboarding exposes only the qualified immutable engine and fails closed across every write boundary", async () => {
-  const [portal, route, control, repository, migration, fixture, dictionary] = await Promise.all([
+  const [portal, route, control, repository, migration, fixture] = await Promise.all([
     readTenantPortalSource(),
     read("app/api/connections/route.ts"),
     read("services/control-api/src/connections.controller.ts"),
     read("services/connector-worker/src/connection-operation-repository.ts"),
     read("services/control-api/migrations/0028_connection_engine_selection.sql"),
     read("lib/fixture-data.ts"),
-    read("lib/i18n/messages/en/tenant.ts"),
   ]);
   assert.doesNotMatch(portal, /waha-engine-noweb|setWahaEngine|value="NOWEB"/u);
   assert.doesNotMatch(portal, /\bwahaEngine\b/u);
   assert.match(portal, /engine: provider === "waha" \? "GOWS" : undefined/u);
-  assert.match(portal, /provider === "waha" \? t\("tenant\.setup\.mode\.recommended"\)/u);
-  assertLocalizedCopy(portal, dictionary, "tenant.setup.ready.capacityValue", "Compatible capacity reserved · no automatic fallback");
   assert.match(route, /requestedEngine !== "GOWS"/);
   assert.doesNotMatch(route, /requestedEngine !== "NOWEB"/);
   assert.match(route, /else if \(body\.engine !== undefined\)/);

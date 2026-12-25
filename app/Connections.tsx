@@ -13,6 +13,7 @@ import {
   isDuplicateIdentityRejection,
   RelativeTime,
   SectionLoading,
+  Toolbar,
 } from "./tenant-ui";
 import styles from "./Connections.module.css";
 
@@ -92,17 +93,11 @@ export function Connections({
           {t("tenant.connections.messagingTitle")}
         </h2>
         {filterable ? (
-          <div className={styles.filters}>
-            <div className="search">
-              <MarketingIcon name="search" />
-              <input
-                aria-label={t("tenant.connections.search")}
-                placeholder={t("tenant.connections.search")}
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-            </div>
+          <Toolbar
+            query={query}
+            setQuery={setQuery}
+            placeholder={t("tenant.connections.search")}
+          >
             <select
               aria-label={t("tenant.connections.filterState")}
               className="filter-button"
@@ -116,7 +111,7 @@ export function Connections({
                 </option>
               ))}
             </select>
-          </div>
+          </Toolbar>
         ) : null}
         {filtered.length ? (
           <ul className={styles.list}>
@@ -219,7 +214,6 @@ function NumberCard({
       </div>
       <div className={styles.end}>
         <Tag
-          className={state.tone === "success" ? styles.working : undefined}
           filled
           hue={HUES[state.tone]}
           icon={

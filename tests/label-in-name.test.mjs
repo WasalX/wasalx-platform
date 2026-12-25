@@ -175,8 +175,17 @@ async function labelledControls() {
 test("every statically known control name starts with its visible label in English and Arabic", async () => {
   const controls = await labelledControls();
   const checkedKeys = new Set(controls.map((control) => control.labelKey));
+  // A number's card names it at run time, so its messages carry the visible label first themselves.
+  for (const messages of Object.values(catalogs)) {
+    assert.match(messages["tenant.connections.viewNamed"], /^\{name\}/u);
+    for (const action of ["finish", "reconnect"])
+      assert.ok(
+        messages[`channels.action.${action}Named`].startsWith(
+          messages[`channels.action.${action}`],
+        ),
+      );
+  }
   for (const key of [
-    "tenant.connections.viewNamed",
     "cases.action.startFor",
     "bot.entry.removeRow",
   ]) {

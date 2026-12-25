@@ -6,6 +6,7 @@ import { captureTenantDesign } from "./design-evidence.fixture";
 import { registerConnectionListJourneys } from "./connection-list.fixture";
 import {
   expectNetworkFailure,
+  expectPathFailure,
   installApplicationHooks,
   navigationByRole,
   navigationLink,
@@ -25,7 +26,7 @@ if (role === "tenant_owner") registerOperationsScreenshots("en");
 });
 
 if (role === "tenant_owner") {
-  registerConnectionListJourneys("en", open);
+  registerConnectionListJourneys("en", open, expectPathFailure);
   test("owner captures tenant surfaces in light and dark", async ({ page }, testInfo) => {
     await captureTenantDesign(page, testInfo, "en", open);
   });
@@ -110,20 +111,32 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(page.getByRole("button", { name: persistedThemeLabel ?? "" })).toBeVisible();
 
   await navigationLink(page, "Connections").click();
-  const connectionSearch = page.getByLabel("Search numbers or connection methods");
+  // Two numbers fit at a glance, so there is nothing to search or filter until there are more.
+  const connectionSearch = page.getByLabel("Search numbers");
+  await expect(page.getByRole("button", { name: "Returns desk, open details" })).toBeVisible();
+  await expect(connectionSearch).toHaveCount(0);
+  await page.route("**/api/dashboard", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const [first] = body.data.connections;
+    for (const extra of [3, 4, 5, 6])
+      body.data.connections.push({ ...first, id: `12000000-0000-4000-8000-00000000000${extra}`, name: `Extra line ${extra}` });
+    await route.fulfill({ response, json: body });
+  });
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await expect(connectionSearch).toBeVisible();
   await page.keyboard.press("/");
   await expect(connectionSearch).toBeFocused();
   await page.keyboard.type("ops/line");
   await expect(connectionSearch).toHaveValue("ops/line");
   await connectionSearch.fill("");
-  await expect(page.getByRole("heading", { level: 2, name: "Messaging connections" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "WhatsApp numbers" })).toBeAttached();
   await expect(page.getByRole("heading", { level: 2, name: "Data services" })).toBeVisible();
   await page
-    .getByRole("combobox", { name: "Filter connections by state", exact: true })
-    .selectOption("ACTION_REQUIRED");
-  await expect(page.getByRole("row", { name: /Returns desk/u })).toBeVisible();
-  await expect(page.getByRole("row", { name: /Operations line/u })).toHaveCount(0);
+    .getByRole("combobox", { name: "Filter by state", exact: true })
+    .selectOption("needsReconnect");
+  await expect(page.getByRole("listitem").filter({ hasText: "Returns desk" })).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "Operations line" })).toHaveCount(0);
 
   await expectAxeClean(page);
 

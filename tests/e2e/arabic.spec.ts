@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { expectAxeClean } from "../helpers/axe";
 import {
+  expectBackendError,
   installArabicHooks,
   open,
   role,
@@ -23,7 +24,7 @@ if (role === "tenant_owner") registerOperationsScreenshots("ar");
 );
 
 if (role === "tenant_owner") {
-  registerConnectionListJourneys("ar", open);
+  registerConnectionListJourneys("ar", open, expectBackendError);
   test("owner captures tenant surfaces in light and dark", async ({
     page,
   }, testInfo) => {

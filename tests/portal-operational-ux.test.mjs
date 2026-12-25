@@ -68,7 +68,8 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(routing, /connected: "common\.status\.connected"/u);
   assert.match(dashboard, /authenticatePortalRequest\(request\)/u);
   assert.match(dashboard, /"cache-control": "private, no-store"/u);
-  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 12);
+  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 13);
+  assert.match(shell, /useVisibleRefresh\(refresh, phase !== "connected" && !signedOut, 2_000\)/u, "linking a phone polls only until it is connected");
   assert.match(shell, /const loadDashboard = useCallback\(async \(signal\?: AbortSignal\)[\s\S]{0,300}fetch\("\/api\/dashboard", \{ cache: "no-store", signal \}\)/u);
   assert.match(shell, /shouldPauseAutomaticRefresh\(\)[\s\S]{0,200}loadDashboard\(signal\)/u);
   for (const fence of ["workspaceLoadFence", "openReviewsLoadFence", "dashboardLoadFence"]) {
@@ -107,7 +108,7 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(shell, /stored !== "privacy" \|\| canReadPrivacy/u);
   assert.match(shell, /function\s+InviteMemberDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
   assert.match(shell, /function\s+MemberAccessDialog[\s\S]*?useDialogCloseGuard\(\s*close\s*,\s*saving\s*,?\s*\)[\s\S]*?onChangeCapture=\{\s*closeGuard\.markDirty\s*\}/u);
-  assert.match(shell, /states\.map\(\(value\) => \(?\s*<option key=\{value\} value=\{value\}>\s*\{t\(statusPresentation\(value\)\[0\]\)\}/u);
+  assert.match(shell, /states\.map\(\(value\) => \(?\s*<option key=\{value\} value=\{value\}>\s*\{t\(`channels\.state\.\$\{value\}`\)\}/u);
   assert.match(platform, /useVisibleRefresh\(async \(signal\) =>/u);
   assertLocalizedCopy(platform, english, "platform.feedback.refreshFailed", "Background refresh failed. WasalX will retry automatically.");
   assert.match(arabic, /"platform\.feedback\.refreshFailed":/u);
@@ -869,7 +870,8 @@ test("shared shell stays truthful, bounded, and operable on mobile", async () =>
     ["FAILED", false, true, "CONFIGURATION_REQUIRED", false, "FAILED"],
   ]) assert.equal(evaluate(state, transport, held, { meta_routing_reason: reason }, inbound), expected);
   assertDictionaryCopy(messages, "tenant.connection.guidance.verifying.title", "Verifying connection");
-  assertDictionaryCopy(messages, "tenant.setup.providers.metaMeta", "Official one-to-one messaging");
+  assertDictionaryCopy(messages, "tenant.setup.providers.metaTitle", "One-to-one with customers");
+  assertDictionaryCopy(messages, "tenant.setup.providers.metaBody", "Official WhatsApp");
   assert.doesNotMatch(messages, /groups when eligible/u);
   assert.match(source, /className="mobile-navigation-toggle"/u);
   assert.match(source, /data-mobile-navigation-open=\{mobileNavigationOpen\}/u);

@@ -41,6 +41,7 @@ export const arabicChannelsMessages = {
   "channels.link.useCode": "استخدام رمز نصي بدلًا من ذلك",
   "channels.link.useQr": "استخدام رمز QR على شاشة أخرى",
   "channels.link.phone": "رقم واتساب",
+  "channels.link.phoneExample": "+12025550100",
   "channels.link.phoneInvalid":
     "أدخل الرقم كاملًا مع رمز الدولة، مثل ‎+12025550100.",
   "channels.link.getCode": "طلب الرمز",

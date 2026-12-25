@@ -43,6 +43,7 @@ export const englishChannelsMessages = {
   "channels.link.useCode": "Use a code instead",
   "channels.link.useQr": "Use a QR code on another screen",
   "channels.link.phone": "WhatsApp number",
+  "channels.link.phoneExample": "+12025550100",
   "channels.link.phoneInvalid":
     "Enter the full number with its country code, such as +12025550100.",
   "channels.link.getCode": "Get code",

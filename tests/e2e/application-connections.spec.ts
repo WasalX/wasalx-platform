@@ -283,7 +283,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
 
   await open(page, "connections");
   await page
-    .getByRole("button", { name: "View details: Operations line connection" })
+    .getByRole("button", { name: "Operations line, open details" })
     .click();
   const dialog = page.getByRole("dialog", { name: "Connection details" });
   const policyRegion = dialog.getByRole("region", { name: "Group messaging" });
@@ -480,7 +480,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
 
     await open(page, "connections");
     await page
-      .getByRole("button", { name: "View details: Returns desk connection" })
+      .getByRole("button", { name: "Returns desk, open details" })
       .click();
     await expect(
       page.getByRole("heading", { name: "Your session has ended" }),
@@ -527,7 +527,7 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
 
   await open(page, "connections");
   const opener = page.getByRole("button", {
-    name: "View details: Returns desk connection",
+    name: "Returns desk, open details",
   });
   await opener.click();
   const dialog = page.getByRole("dialog", { name: "Connection details" });
@@ -543,8 +543,9 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();
   await expect(
-    page.getByRole("row", {
-      name: /Returns desk.*Revoked.*extra linked connection was removed/u,
+    page.getByRole("listitem").filter({
+      hasText:
+        /Returns desk.*extra linked connection was removed.*Disconnected/u,
     }),
   ).toBeVisible();
   await expect(navigationLink(page, "Connections").locator("em")).toHaveCount(
