@@ -623,6 +623,11 @@ export function registerTeamActionJourneys(
             ),
           });
         }
+        if (operation === "SAVED_REPLY_LIST") {
+          return route.fulfill({
+            json: { items: [], next_cursor: null, can_manage: false },
+          });
+        }
         if (operation === "GROUP_PARTICIPANTS") {
           return route.fulfill({ json: [] });
         }
