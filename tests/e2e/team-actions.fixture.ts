@@ -501,7 +501,7 @@ export function registerTeamActionJourneys(
           const supportTop = await top(support);
           supportRead.resolve();
           await expect(support.getByRole("button", {
-            name: `Synthetic customer support · ${t("teamsAdmin.active")}`,
+            name: "Synthetic customer support",
             exact: true,
           })).toBeVisible();
           await expect(supportLoading).toHaveCount(0);
@@ -821,63 +821,38 @@ export function registerTeamActionJourneys(
         name: t("teamsAdmin.title"),
         exact: true,
       });
-      const selected = supportTeams.getByRole("button", {
-        name: /Synthetic customer support/u,
-      });
-      await selected.click();
-      await expect(selected).toHaveAttribute("aria-current", "true");
-      // The edited team carries the accent wash and a full 1 px accent ring (#920).
-      const selection = await selected.evaluate((button) => {
-        const probe = document.createElement("span");
-        probe.style.color = "var(--wx-color-accent)";
-        probe.style.backgroundColor = "var(--wx-color-accent-wash)";
-        button.appendChild(probe);
-        const tokens = getComputedStyle(probe);
-        const accent = tokens.color;
-        const wash = tokens.backgroundColor;
-        probe.remove();
-        const style = getComputedStyle(button);
-        const ring = ["top", "right", "bottom", "left"].map((side) =>
-          ["width", "style", "color"].map((part) => style.getPropertyValue(`border-${side}-${part}`)).join(" "),
-        );
-        return { accent, wash, background: style.backgroundColor, ring };
-      });
-      expect(selection.background).toBe(selection.wash);
-      expect(selection.ring).toEqual(Array(4).fill(`1px solid ${selection.accent}`));
+      const line = supportTeams.getByRole("listitem").filter({ hasText: "Synthetic customer support" });
+      await expect(line.getByText(t("teamsAdmin.active"), { exact: true })).toBeVisible();
+      await line.getByRole("button", { name: "Synthetic customer support", exact: true }).click();
+      // The open team takes the place of the list and focus moves to its name.
+      const openTeam = supportTeams.getByRole("heading", { name: "Synthetic customer support", exact: true });
+      await expect(openTeam).toBeFocused();
+      await expect(line).toHaveCount(0);
       const teamName = supportTeams.getByRole("textbox", {
         name: t("teamsAdmin.name"),
         exact: true,
       });
       await expect(teamName).toHaveValue("Synthetic customer support");
-      await selected.evaluate((button) =>
-        button.scrollIntoView({ block: "center", behavior: "instant" }),
-      );
-      await expect(selected).toBeInViewport();
+      await openTeam.scrollIntoViewIfNeeded();
       await expect(teamName).toBeInViewport();
-      // Issue 1037: single-line fields keep the control height (the 44 px touch target on coarse pointers) in both scripts.
+      // Issue 1037: single-line fields keep one height in both scripts: 44 px in the team form, the control height (44 px on coarse pointers) elsewhere.
       const controlHeight = await page.evaluate(() => (matchMedia("(any-pointer: coarse)").matches ? 44 : 36));
-      const expectControlHeights = async (scope: Locator) => {
+      const expectControlHeights = async (scope: Locator, height = controlHeight) => {
         const heights = await scope
           .locator('input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select')
           .evaluateAll((fields) => fields.map((field) => Math.round(field.getBoundingClientRect().height)));
         expect(heights.length).toBeGreaterThan(0);
-        expect(heights).toEqual(heights.map(() => controlHeight));
+        expect(heights).toEqual(heights.map(() => height));
       };
-      await expectControlHeights(supportTeams.locator("form.settings-form"));
-      // Member access is a panel heading at the panel title and body sizes, and no fieldset draws the browser border.
-      const typeOf = (target: Locator) =>
-        target.evaluate((element) => {
-          const style = getComputedStyle(element);
-          return [style.fontSize, style.fontWeight, style.lineHeight];
-        });
+      await expectControlHeights(supportTeams.locator("form#team-form"), 44);
+      // People is a section heading, and no fieldset draws the browser border.
       const accessHeading = supportTeams.getByRole("heading", { name: t("teamsAdmin.access"), exact: true });
-      await expect(accessHeading.locator("xpath=../..")).toHaveClass(/(^|\s)panel-heading(\s|$)/u);
-      expect(await typeOf(accessHeading)).toEqual(
-        await typeOf(supportTeams.getByRole("heading", { name: t("teamsAdmin.title"), exact: true })),
-      );
-      expect(await typeOf(supportTeams.getByText(t("teamsAdmin.inherited"), { exact: true }))).toEqual(
-        await typeOf(supportTeams.getByText(t("teamsAdmin.body"), { exact: true })),
-      );
+      await expect(accessHeading).toBeVisible();
+      await expect(supportTeams.getByRole("switch", {
+        name: t("teams.accessFor").replace("{name}", "Synthetic agent").replace("{access}", t("teams.replyShort")),
+        exact: true,
+      })).toBeVisible();
+      await supportTeams.getByRole("button", { name: t("teams.exact").replace("{name}", "Synthetic agent"), exact: true }).click();
       const fieldsetBorders = await supportTeams
         .locator("fieldset")
         .evaluateAll((sets) => sets.map((set) => getComputedStyle(set).borderTopWidth));
@@ -886,7 +861,7 @@ export function registerTeamActionJourneys(
       await capture(
         "support-teams",
         "team",
-        supportTeams.getByRole("heading", { name: t("teamsAdmin.title"), exact: true }),
+        openTeam,
       );
       await teamTabs.getByRole("tab", { name: t("tenant.team.tabs.members") }).click();
       // The Members and Invitations panels keep the 16 px section gap.

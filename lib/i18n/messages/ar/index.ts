@@ -21,6 +21,8 @@ import { arabicBotsMessages } from "./bots.ts";
 import { arabicLibraryMessages } from "./library.ts";
 import { arabicPeopleMessages } from "./people.ts";
 import { arabicWorkspaceSetupMessages } from "./workspace-setup.ts";
+import { arabicTeamsMessages } from "./teams.ts";
+import { arabicEmailSetupMessages } from "./email-setup.ts";
 import { arabicSecurityMessages } from "./security.ts";
 import { arabicEntryMessages } from "./entry.ts";
 
@@ -46,6 +48,8 @@ export const arabicMessages = {
   ...arabicLibraryMessages,
   ...arabicPeopleMessages,
   ...arabicWorkspaceSetupMessages,
+  ...arabicTeamsMessages,
+  ...arabicEmailSetupMessages,
   ...arabicSecurityMessages,
   ...arabicEntryMessages,
 } as const satisfies DictionaryFor<typeof englishMessages>;
