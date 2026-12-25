@@ -38,6 +38,7 @@ export const viewsByRole: Record<string, string[]> = {
     "team",
     "support",
     "audit",
+    "releases",
     "settings",
   ],
   tenant_admin: [
@@ -54,6 +55,7 @@ export const viewsByRole: Record<string, string[]> = {
     "team",
     "support",
     "audit",
+    "releases",
     "settings",
   ],
   supervisor: [
@@ -69,6 +71,7 @@ export const viewsByRole: Record<string, string[]> = {
     "deliveries",
     "team",
     "audit",
+    "releases",
     "settings",
   ],
   agent: [
@@ -81,6 +84,7 @@ export const viewsByRole: Record<string, string[]> = {
     "plugins",
     "routing",
     "deliveries",
+    "releases",
   ],
   auditor: [
     "overview",
@@ -95,6 +99,7 @@ export const viewsByRole: Record<string, string[]> = {
     "team",
     "support",
     "audit",
+    "releases",
     "settings",
   ],
 };
@@ -116,6 +121,7 @@ export const titleKey: Record<string, keyof typeof arabicMessages> = {
   team: "shell.settings.people",
   support: "shell.settings.support",
   audit: "shell.settings.audit",
+  releases: "shell.settings.releases",
   settings: "shell.settings.general",
 };
 

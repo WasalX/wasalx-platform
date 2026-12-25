@@ -26,6 +26,7 @@ const VIEW_LABELS: Record<string, string> = {
   team: "shell.settings.people",
   support: "shell.settings.support",
   audit: "shell.settings.audit",
+  releases: "shell.settings.releases",
 };
 
 /** Opens a view in one step, by its link when the shell shows one, otherwise through the search dialog. */
