@@ -590,7 +590,7 @@ export async function captureTenantDesign(
         if (testInfo.project.name === "mobile-390") {
           // A touch phone has no shortcut key, so the hint is hidden in both languages.
           await expect(hint).toBeHidden();
-          // The select-all bar above the cards is one plain strip across the full width, closed by a line.
+          // The select-all bar above the cards is one plain strip between the card's insets, closed by a line.
           const bar = await page
             .locator(".table-scroll")
             .filter({ has: ready.groups })
@@ -598,6 +598,10 @@ export async function captureTenantDesign(
             .evaluate((row) => ({
               gap:
                 row.closest(".table-scroll")!.clientWidth -
+                2 *
+                  parseFloat(
+                    getComputedStyle(row.closest(".table-scroll")!).paddingLeft,
+                  ) -
                 row.getBoundingClientRect().width,
               line: [
                 getComputedStyle(row).borderBottomWidth,
