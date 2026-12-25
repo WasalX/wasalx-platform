@@ -13,6 +13,8 @@ import { CopyButton } from "./developer-ui";
 import setup from "../ConversationSetup.module.css";
 import styles from "./Developer.module.css";
 
+/** The API only reads. */
+const METHOD = "GET";
 const ERRORS = ["400", "401", "403", "429", "5xx"] as const;
 const VERIFY = `import { createHmac, timingSafeEqual } from "node:crypto";
 
@@ -86,7 +88,9 @@ export function ApiReference() {
           <details className={styles.operation} key={operation.id}>
             <summary>
               <span>{t(`developer.api.operation.${operation.id}`)}</span>
-              <code dir="ltr">{`GET ${operation.path}`}</code>
+              <code dir="ltr">
+                {METHOD} {operation.path}
+              </code>
             </summary>
             <p className={styles.permission}>
               {t("developer.api.permission")}{" "}
