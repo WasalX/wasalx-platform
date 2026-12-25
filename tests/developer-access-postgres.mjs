@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash, createHmac, randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { Client, Pool } from "pg";
 import { Module } from "../services/control-api/node_modules/@nestjs/common/index.js";
 import {
@@ -292,10 +292,11 @@ export async function verifyDeveloperAccess({
     const stored = (
       await admin.query("SELECT * FROM api_keys WHERE id=$1", [keyId])
     ).rows[0];
-    assert.equal(
-      stored.key_sha256,
-      createHash("sha256").update(key).digest("hex"),
+    const expected = await admin.query(
+      "SELECT encode(sha256(convert_to($1,'UTF8')),'hex') AS digest",
+      [key],
     );
+    assert.equal(stored.key_sha256, expected.rows[0].digest);
     assert.equal(stored.key_hint, `${key.slice(0, 8)}…${key.slice(-4)}`);
     assert.ok(!JSON.stringify(stored).includes(key.slice(8, -4)));
     assert.deepEqual(
