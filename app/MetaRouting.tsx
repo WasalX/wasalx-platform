@@ -19,7 +19,8 @@ import { formatDateTime, formatList } from "../lib/i18n/format";
 import { localizedUiError } from "../lib/ui-error";
 import { createLatestRequestFence } from "../lib/operator-ui";
 import { InlineConfirmation, ModalDialog } from "./ModalDialog";
-import { MetaFacts, MetaFold, MetaPanel } from "./MetaPanel";
+import { MetaFacts, MetaPanel } from "./MetaPanel";
+import panel from "./MetaPanel.module.css";
 import type { IconName } from "./MarketingIcon";
 import { Tag, type Hue } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
@@ -252,49 +253,54 @@ function ConnectionRouting({
               },
             ]}
           />
-          <MetaFold summary={t("tenant.metaRouting.review")}>
-            <p>{t("tenant.metaRouting.hold")}</p>
-            {data.observed ? (
-              <MetaFacts
-                items={[
-                  {
-                    label: t("officialNumber.routing.result"),
-                    value: t(
-                      data.observed.disposition === "REVOKED"
-                        ? "tenant.metaRouting.revoked"
-                        : data.observed.current
-                          ? "tenant.metaRouting.current"
-                          : "tenant.metaRouting.superseded",
-                    ),
-                  },
-                  {
-                    label: t("tenant.metaRouting.observedAt"),
-                    value: Number.isFinite(Date.parse(data.observed.observedAt))
-                      ? formatDateTime(data.observed.observedAt, locale)
-                      : t("tenant.metaRouting.none"),
-                  },
-                  {
-                    label: t("tenant.metaRouting.provenance"),
-                    value: t(`tenant.metaRouting.mode.${data.observed.mode}`),
-                  },
-                  {
-                    label: t("tenant.metaRouting.roles"),
-                    value: data.observed.roles.length
-                      ? formatList(
-                          data.observed.roles.map((role) =>
-                            t(`tenant.metaRouting.role.${role}`),
-                          ),
-                          locale,
-                        )
-                      : t("tenant.metaRouting.none"),
-                  },
-                ]}
-              />
-            ) : (
-              <p>{t("tenant.metaRouting.noReview")}</p>
-            )}
-            <p>{t("tenant.metaRouting.proofBoundary")}</p>
-          </MetaFold>
+          <details className={panel.fold}>
+            <summary>{t("tenant.metaRouting.review")}</summary>
+            <div>
+              <p>{t("tenant.metaRouting.hold")}</p>
+              {data.observed ? (
+                <MetaFacts
+                  items={[
+                    {
+                      label: t("officialNumber.routing.result"),
+                      value: t(
+                        data.observed.disposition === "REVOKED"
+                          ? "tenant.metaRouting.revoked"
+                          : data.observed.current
+                            ? "tenant.metaRouting.current"
+                            : "tenant.metaRouting.superseded",
+                      ),
+                    },
+                    {
+                      label: t("tenant.metaRouting.observedAt"),
+                      value: Number.isFinite(
+                        Date.parse(data.observed.observedAt),
+                      )
+                        ? formatDateTime(data.observed.observedAt, locale)
+                        : t("tenant.metaRouting.none"),
+                    },
+                    {
+                      label: t("tenant.metaRouting.provenance"),
+                      value: t(`tenant.metaRouting.mode.${data.observed.mode}`),
+                    },
+                    {
+                      label: t("tenant.metaRouting.roles"),
+                      value: data.observed.roles.length
+                        ? formatList(
+                            data.observed.roles.map((role) =>
+                              t(`tenant.metaRouting.role.${role}`),
+                            ),
+                            locale,
+                          )
+                        : t("tenant.metaRouting.none"),
+                    },
+                  ]}
+                />
+              ) : (
+                <p>{t("tenant.metaRouting.noReview")}</p>
+              )}
+              <p>{t("tenant.metaRouting.proofBoundary")}</p>
+            </div>
+          </details>
         </>
       ) : null}
       <div className={styles.actions}>

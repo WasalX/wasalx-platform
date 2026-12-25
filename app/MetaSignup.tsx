@@ -20,7 +20,7 @@ import {
   connectionNameProblem,
 } from "../packages/core/src/operator-field-rules.ts";
 import { localizedUiError } from "../lib/ui-error";
-import { MetaFold } from "./MetaPanel";
+import panel from "./MetaPanel.module.css";
 import type { IconName } from "./MarketingIcon";
 import { Tag, type Hue } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
@@ -979,22 +979,29 @@ function MetaSignupSession({
           {selectedVariant ? (
             <>
               {attempt && !attempt.canStartAgain ? (
-                <MetaFold summary={t("tenant.metaCoexistence.signup.consent")}>
-                  <dl className={styles.readiness}>
-                    {(["history", "contacts", "echoes"] as const).map((key) => (
-                      <div key={key}>
-                        <dt>{t(`tenant.metaCoexistence.signup.${key}`)}</dt>
-                        <dd>
-                          {t(
-                            attempt.coexistenceConsent?.[key]
-                              ? "tenant.metaCoexistence.signup.allowed"
-                              : "tenant.metaCoexistence.signup.notAllowed",
-                          )}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </MetaFold>
+                <details className={panel.fold}>
+                  <summary>
+                    {t("tenant.metaCoexistence.signup.consent")}
+                  </summary>
+                  <div>
+                    <dl className={styles.readiness}>
+                      {(["history", "contacts", "echoes"] as const).map(
+                        (key) => (
+                          <div key={key}>
+                            <dt>{t(`tenant.metaCoexistence.signup.${key}`)}</dt>
+                            <dd>
+                              {t(
+                                attempt.coexistenceConsent?.[key]
+                                  ? "tenant.metaCoexistence.signup.allowed"
+                                  : "tenant.metaCoexistence.signup.notAllowed",
+                              )}
+                            </dd>
+                          </div>
+                        ),
+                      )}
+                    </dl>
+                  </div>
+                </details>
               ) : (
                 <fieldset
                   className={styles.choices}
@@ -1011,10 +1018,13 @@ function MetaSignupSession({
                 </fieldset>
               )}
               <p>{t("tenant.metaCoexistence.signup.oneShot")}</p>
-              <MetaFold summary={t("officialNumber.phoneNeeds")}>
-                <p>{t("tenant.metaCoexistence.signup.eligibility")}</p>
-                <p>{t("tenant.metaCoexistence.signup.devices")}</p>
-              </MetaFold>
+              <details className={panel.fold}>
+                <summary>{t("officialNumber.phoneNeeds")}</summary>
+                <div>
+                  <p>{t("tenant.metaCoexistence.signup.eligibility")}</p>
+                  <p>{t("tenant.metaCoexistence.signup.devices")}</p>
+                </div>
+              </details>
             </>
           ) : null}
           {attempt && !scopeMismatch ? (
@@ -1353,9 +1363,10 @@ function MetaSignupSession({
             ) : null}
           </div>
           {!scopeMismatch && attempt?.status === "SELECTION_REQUIRED" ? (
-            <MetaFold summary={t("officialNumber.checks")}>
-              {readiness}
-            </MetaFold>
+            <details className={panel.fold}>
+              <summary>{t("officialNumber.checks")}</summary>
+              <div>{readiness}</div>
+            </details>
           ) : null}
         </div>
       </div>

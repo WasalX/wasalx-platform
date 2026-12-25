@@ -46,19 +46,3 @@ export function MetaFacts({
     </dl>
   );
 }
-
-/** Details most people do not need, one click away. */
-export function MetaFold({
-  children,
-  summary,
-}: {
-  children: ReactNode;
-  summary: ReactNode;
-}) {
-  return (
-    <details className={styles.fold}>
-      <summary>{summary}</summary>
-      <div>{children}</div>
-    </details>
-  );
-}

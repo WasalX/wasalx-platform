@@ -7,7 +7,7 @@ import {
   type FormEvent,
 } from "react";
 import { MetaSignup } from "./MetaSignup";
-import { MetaFold, MetaPanel } from "./MetaPanel";
+import { MetaPanel } from "./MetaPanel";
 import type { IconName } from "./MarketingIcon";
 import { Tag, type Hue } from "./design-system/kit";
 import panel from "./MetaPanel.module.css";
@@ -592,6 +592,10 @@ function Preview({
       ) : null}
     </>
   );
+  const affectedFlows =
+    view?.impact && view.impact.affectedFlowVersionCount !== null
+      ? formatNumber(view.impact.affectedFlowVersionCount, locale)
+      : label("unknown");
   return (
     <MetaPanel
       id={`account-preview-${connectionId}`}
@@ -664,44 +668,40 @@ function Preview({
               </ul>
             </div>
           ) : null}
-          <MetaFold summary={t("officialNumber.previewDetails")}>
-            <dl className={panel.facts}>
-              <div>
-                <dt>{label("actualPayer")}</dt>
-                <dd>{label("unknown")}</dd>
-              </div>
-              <div>
-                <dt>{label("sourceTemplates")}</dt>
-                <dd>
-                  <bdi>
-                    {view.impact.sourceTemplateCount !== null
-                      ? formatNumber(view.impact.sourceTemplateCount, locale)
-                      : label("unknown")}
-                  </bdi>
-                </dd>
-              </div>
-              <div>
-                <dt>{label("affectedFlows")}</dt>
-                <dd>
-                  <bdi>
-                    {view.impact.affectedFlowVersionCount !== null
-                      ? formatNumber(
-                          view.impact.affectedFlowVersionCount,
-                          locale,
-                        )
-                      : label("unknown")}
-                  </bdi>
-                </dd>
-              </div>
-            </dl>
-            <p>
-              {label(`inventory.${view.impact.phoneInventory}`)}
-              {view.impact.externalPhoneCount !== null
-                ? ` ${t("tenant.connection.accountPreview.externalCount", { count: formatNumber(view.impact.externalPhoneCount, locale) })}`
-                : ""}
-            </p>
-            <p>{label("snapshot")}</p>
-          </MetaFold>
+          <details className={panel.fold}>
+            <summary>{t("officialNumber.previewDetails")}</summary>
+            <div>
+              <dl className={panel.facts}>
+                <div>
+                  <dt>{label("actualPayer")}</dt>
+                  <dd>{label("unknown")}</dd>
+                </div>
+                <div>
+                  <dt>{label("sourceTemplates")}</dt>
+                  <dd>
+                    <bdi>
+                      {view.impact.sourceTemplateCount !== null
+                        ? formatNumber(view.impact.sourceTemplateCount, locale)
+                        : label("unknown")}
+                    </bdi>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{label("affectedFlows")}</dt>
+                  <dd>
+                    <bdi>{affectedFlows}</bdi>
+                  </dd>
+                </div>
+              </dl>
+              <p>
+                {label(`inventory.${view.impact.phoneInventory}`)}
+                {view.impact.externalPhoneCount !== null
+                  ? ` ${t("tenant.connection.accountPreview.externalCount", { count: formatNumber(view.impact.externalPhoneCount, locale) })}`
+                  : ""}
+              </p>
+              <p>{label("snapshot")}</p>
+            </div>
+          </details>
           {execution ? (
             <div
               className={styles.change}
@@ -874,47 +874,50 @@ function Preview({
                   {label("checkStatus")}
                 </button>
               </div>
-              <MetaFold summary={t("officialNumber.changeDetails")}>
-                <p>{label("execution.boundary")}</p>
-                <dl className={panel.facts}>
-                  <div>
-                    <dt>{label("execution.providerStatus")}</dt>
-                    <dd>
-                      {execution.providerStatus
-                        ? label(
-                            `execution.provider.${execution.providerStatus}`,
-                          )
-                        : label("unknown")}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>{label("execution.observedAt")}</dt>
-                    <dd>
-                      {execution.observedAt
-                        ? formatDateTime(execution.observedAt, locale)
-                        : label("unknown")}
-                    </dd>
-                  </div>
-                </dl>
-                {execution.history.length ? (
-                  <div className={styles.block}>
-                    <h4>{label("execution.history")}</h4>
-                    <ul className={panel.list}>
-                      {execution.history.map((entry, index) => (
-                        <li
-                          key={`${entry.stage}:${entry.attemptedAt}:${index}`}
-                        >
-                          {label(
-                            `execution.action.${entry.stage.toLowerCase()}`,
-                          )}{" "}
-                          · {label(`execution.outcome.${entry.outcome}`)} ·{" "}
-                          {formatDateTime(entry.attemptedAt, locale)}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
-              </MetaFold>
+              <details className={panel.fold}>
+                <summary>{t("officialNumber.changeDetails")}</summary>
+                <div>
+                  <p>{label("execution.boundary")}</p>
+                  <dl className={panel.facts}>
+                    <div>
+                      <dt>{label("execution.providerStatus")}</dt>
+                      <dd>
+                        {execution.providerStatus
+                          ? label(
+                              `execution.provider.${execution.providerStatus}`,
+                            )
+                          : label("unknown")}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{label("execution.observedAt")}</dt>
+                      <dd>
+                        {execution.observedAt
+                          ? formatDateTime(execution.observedAt, locale)
+                          : label("unknown")}
+                      </dd>
+                    </div>
+                  </dl>
+                  {execution.history.length ? (
+                    <div className={styles.block}>
+                      <h4>{label("execution.history")}</h4>
+                      <ul className={panel.list}>
+                        {execution.history.map((entry, index) => (
+                          <li
+                            key={`${entry.stage}:${entry.attemptedAt}:${index}`}
+                          >
+                            {label(
+                              `execution.action.${entry.stage.toLowerCase()}`,
+                            )}{" "}
+                            · {label(`execution.outcome.${entry.outcome}`)} ·{" "}
+                            {formatDateTime(entry.attemptedAt, locale)}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                </div>
+              </details>
             </div>
           ) : null}
           {canConfigure ? (

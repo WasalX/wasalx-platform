@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MetaFold, MetaPanel } from "./MetaPanel";
+import { MetaPanel } from "./MetaPanel";
 import { Tag } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
 import { localizedUiError, type UiErrorCode } from "../lib/ui-error";
@@ -252,9 +252,12 @@ function Activation({
           {t("tenant.metaActivation.refresh")}
         </button>
       </div>
-      <MetaFold summary={t("officialNumber.whatThisDoes")}>
-        <p>{t("tenant.metaActivation.scope")}</p>
-      </MetaFold>
+      <details className={styles.fold}>
+        <summary>{t("officialNumber.whatThisDoes")}</summary>
+        <div>
+          <p>{t("tenant.metaActivation.scope")}</p>
+        </div>
+      </details>
     </MetaPanel>
   );
 }
