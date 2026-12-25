@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 export const tenantPortalFiles = [
   "app/WasalXApp.tsx",
   "app/dashboard-data.ts",
+  "app/home-numbers.ts",
   "app/NotificationCenter.tsx",
   "app/Home.tsx",
   "app/Reports.tsx",

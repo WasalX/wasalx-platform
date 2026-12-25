@@ -58,19 +58,27 @@ export function registerSliceThreeUiRegressions(
   // #1321 + #1345: Overview attention links navigate directly to target connection, delivery, and review queue.
   async function verifyOverviewAttention(page: Page) {
     await open(page, "overview");
-    const attention = page.locator(
-      'section[aria-labelledby="overview-attention-title"]',
-    );
-    await expect(attention.locator("#overview-attention-title")).toHaveText(
-      t("tenant.overview.attention.title"),
-    );
+    const attention = page.getByRole("region", {
+      name: t("home.needs"),
+      exact: true,
+    });
+    const showAll = async () => {
+      const toggle = attention.locator("button[aria-expanded]");
+      await expect(attention.getByRole("listitem")).toHaveCount(3);
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    };
 
     const connectionRow = attention
-      .locator(".health-row")
+      .getByRole("listitem")
       .filter({ hasText: "Returns desk" });
     await connectionRow
       .getByRole("button", {
-        name: t("tenant.overview.attention.viewConnection"),
+        name: t(
+          role === "tenant_owner" || role === "tenant_admin"
+            ? "home.need.reconnect"
+            : "home.need.openNumber",
+        ),
         exact: true,
       })
       .click();
@@ -93,11 +101,11 @@ export function registerSliceThreeUiRegressions(
 
     await open(page, "overview");
     const deliveryRow = attention
-      .locator(".health-row")
+      .getByRole("listitem")
       .filter({ hasText: "#10381" });
     await deliveryRow
       .getByRole("button", {
-        name: t("tenant.overview.attention.viewDelivery"),
+        name: t("home.need.openMessage"),
         exact: true,
       })
       .click();
@@ -111,9 +119,10 @@ export function registerSliceThreeUiRegressions(
     );
 
     await open(page, "overview");
+    await showAll();
     const openReviewsButton = attention
       .getByRole("button", {
-        name: t("tenant.overview.attention.openReviews"),
+        name: t("home.need.openReview"),
         exact: true,
       })
       .first();

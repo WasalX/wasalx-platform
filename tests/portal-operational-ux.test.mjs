@@ -68,7 +68,7 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(routing, /connected: "common\.status\.connected"/u);
   assert.match(dashboard, /authenticatePortalRequest\(request\)/u);
   assert.match(dashboard, /"cache-control": "private, no-store"/u);
-  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 12);
+  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 13);
   assert.match(shell, /const loadDashboard = useCallback\(async \(signal\?: AbortSignal\)[\s\S]{0,300}fetch\("\/api\/dashboard", \{ cache: "no-store", signal \}\)/u);
   assert.match(shell, /shouldPauseAutomaticRefresh\(\)[\s\S]{0,200}loadDashboard\(signal\)/u);
   for (const fence of ["workspaceLoadFence", "openReviewsLoadFence", "dashboardLoadFence"]) {
@@ -119,7 +119,7 @@ test("overview metric titles carry no empty info marks", async () => {
   const [app, styles] = await Promise.all([read("app/WasalXApp.tsx"), read("app/globals.css")]);
   assert.doesNotMatch(app, /className="info"/u, "an info mark without a description offers nothing");
   assert.doesNotMatch(styles, /(?:^|\})\s*\.info\s*\{/mu, "the unused info mark style is removed");
-  assert.match(app, /<span>\s*\{t\("tenant\.overview\.workingConnections"\)\}\s*<\/span>/u);
+  assert.match(await read("app/Home.tsx"), /<dt>\{tile\.label\}<\/dt>/u);
 });
 
 test("visible refresh preserves slow requests, coalesces foreground events and recovers after cancellation or failure", async () => {
@@ -332,8 +332,10 @@ test("tenant shell fails closed on expiry and adapts its persisted sidebar witho
 test("operator attention stays deduplicated and diagnostics remain role restricted", async () => {
   const [source, operatorUi] = await Promise.all([readTenantPortalSource(), read("lib/operator-ui.ts")]);
   assert.match(source, /function unmatchedReviews\(data: DashboardData\)/u);
-  assert.match(source, /\.\.\.unmatchedReviews\(data\)\.map/u);
-  assert.match(source, /\bconst\s+attention\s*=\s*deliveryIssues\s*\+\s*reviewIssues\s*\+\s*connectionIssues\b/u);
+  // Home, its number in the navigation and the notifications share this one list.
+  assert.match(source, /const reviews = unmatchedReviews\(data\);/u);
+  for (const file of ["app/Home.tsx", "app/NotificationCenter.tsx"])
+    assert.match(await read(file), /const items = attentionItems\(data, \{/u);
   assert.match(source, /String\(connection\.state\)\.toUpperCase\(\) !== "REVOKED"/u);
   assert.match(source, /showDiagnostics=\{role === "auditor"\}/u);
   assert.match(source, /visibleReviewMetadata\(\s*detail\?\.safe_metadata\s*,\s*showDiagnostics\s*,\s*detail\?\.state\s*,?\s*\)/u);
@@ -588,9 +590,10 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /setAction\("revoke"\)/u);
   assert.match(app, /fetch\("\/api\/groups\/bulk-toggle"/u);
   assert.match(app, /result\.failed/u);
-  assertLocalizedCopy(app, messages, "tenant.notifications.title", "Operational notifications");
-  assertDictionaryCopy(messages, "tenant.notifications.count", "{count} operational notifications");
-  assertDictionaryCopy(messages, "tenant.notifications.countOne", "{count} operational notification");
+  const homeMessages = await read("lib/i18n/messages/en/home.ts");
+  assertLocalizedCopy(app, homeMessages, "home.notices.title", "Notifications");
+  assertDictionaryCopy(homeMessages, "home.notices.count", "{count} notifications");
+  assertDictionaryCopy(homeMessages, "home.notices.count.one", "1 notification");
 
   assert.doesNotMatch(app, /row\.excerpt/u);
   assertLocalizedCopy(app, messages, "tenant.deliveries.contentRedacted", "Message content redacted");
@@ -683,7 +686,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assertLocalizedCopy(app, messages, "tenant.connection.lifecycle.duplicateDisabled", "Recovery controls are disabled for this rejected duplicate. Use the existing working connection.");
   assert.match(app, /updated=\{reconcileConnection\}/u);
   assert.match(app, /setDetail\(nextDetail\);\s*updated\(nextDetail\);/u);
-  assert.match(app, /!isDuplicateIdentityRejection\(connection\.action_reason\)/u);
+  assert.match(app, /!isDuplicateIdentityRejection\((?:connection|row)\.action_reason\)/u);
   assert.match(app, /!isDuplicateIdentityRejection\(c\.action_reason\)/u);
   assert.match(app, /!isDuplicateIdentityRejection\(row\.action_reason\)/u);
   assert.match(css, /@media\(max-width:760px\).*\.connections-panel>\.panel-heading\{align-items:flex-start;flex-direction:column\}\.connections-panel>\.panel-heading>\.button\{margin-inline-start:0\}/su);

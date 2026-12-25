@@ -1,403 +1,699 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { useI18n } from "./I18nProvider";
-import { MarketingIcon } from "./MarketingIcon";
-import { formatNumber } from "../lib/i18n/format.ts";
-import { connectionDisplayState, connectionIsReady } from "../lib/connection-readiness.ts";
-import { connectionNeedsAttention, issueDeliveries, unmatchedReviews, type DashboardData, type NavigationTarget } from "./dashboard-data";
-import { type RecordRow, connectionNotReadyReasonKey, isDuplicateIdentityRejection, RelativeTime, duration, statusPresentation, Empty, reviewReason, safeNavigationTarget, DeliveryTable } from "./tenant-ui";
+import { Fragment, useId, useState, type ReactNode } from "react";
+import { useI18n, useRelativeClock } from "./I18nProvider";
+import { MarketingIcon, type IconName } from "./MarketingIcon";
+import {
+  Avatar,
+  Card,
+  EmptyNote,
+  hueFor,
+  IconTile,
+  Row,
+  SectionHead,
+  Tag,
+} from "./design-system/kit";
+import { Button } from "./design-system/primitives";
+import { formatInitials, formatNumber } from "../lib/i18n/format.ts";
+import { connectionIsReady } from "../lib/connection-readiness.ts";
+import type {
+  WaitingConversation,
+  WaitingSummary,
+} from "../lib/reports-contract";
+import {
+  attentionItems,
+  attentionTotal,
+  shortWait,
+  type AttentionItem,
+  type DashboardData,
+  type NavigationTarget,
+} from "./dashboard-data";
+import { useHomeNumbers, type HomeNumbers } from "./home-numbers";
+import type { WorkspaceExecutor } from "./settings/workspace-executor";
+import { isOpaqueIdentifier, RelativeTime, type RecordRow } from "./tenant-ui";
+import styles from "./Home.module.css";
 
-export function HomeOverview({
-  data,
-  navigate,
-  onConnect,
-  canConfigure,
-  canReadCases,
-  canReadReview,
-  canManageTeam,
-}: {
+/** A customer who waits longer than this is marked red. */
+const LONG_WAIT_SECONDS = 15 * 60;
+const NEEDS_SHOWN = 3;
+
+type Navigate = (view: string, target?: NavigationTarget) => void;
+type HomeProps = {
   data: DashboardData;
-  navigate: (view: string, target?: NavigationTarget) => void;
+  navigate: Navigate;
   onConnect?: () => void;
   canConfigure: boolean;
   canReadCases: boolean;
   canReadReview: boolean;
   canManageTeam: boolean;
+};
+
+export function HomeOverview({
+  execute,
+  ...props
+}: HomeProps & {
+  /** Reads live numbers. Leave out where the workspace has none, such as the private demo. */
+  execute?: WorkspaceExecutor;
+}) {
+  const { reload, ...numbers } = useHomeNumbers(
+    props.canReadCases ? execute : undefined,
+    props.canReadCases && props.canReadReview,
+  );
+  return <HomeScreen {...props} numbers={numbers} onReload={reload} />;
+}
+
+export function HomeScreen({
+  canConfigure,
+  canManageTeam,
+  canReadCases,
+  canReadReview,
+  data,
+  navigate,
+  numbers,
+  onConnect,
+  onReload,
+}: HomeProps & { numbers: HomeNumbers; onReload: () => void }) {
+  const { t, locale } = useI18n();
+  const items = attentionItems(data, {
+    canConfigure,
+    canManageTeam,
+    canReadReview,
+    locale,
+    t,
+  });
+  const noNumbers = data.connections.length === 0;
+  const setup = noNumbers && canConfigure && onConnect ? onConnect : null;
+  // People who answer but do not oversee others see their next conversations instead of the teams.
+  const agent = canReadCases && !canReadReview;
+  const supervisor = canReadCases && canReadReview && !canManageTeam;
+  const { waiting } = numbers;
+  // A new workspace shows its steps, not a row of zeros.
+  const quiet =
+    setup !== null &&
+    (!waiting ||
+      (waiting.totals.open === 0 && waiting.totals.answered_today === 0));
+
+  return (
+    <div className={canReadCases && !agent ? styles.home : styles.narrow}>
+      {canReadCases ? null : (
+        <div className={styles.notice}>
+          <MarketingIcon name="info" />
+          <p>
+            <b>{t("home.auditor.title")}</b>
+            {t("home.auditor.detail")}
+          </p>
+        </div>
+      )}
+      {setup ? (
+        <Setup
+          canManageTeam={canManageTeam}
+          navigate={navigate}
+          onConnect={setup}
+        />
+      ) : null}
+      {quiet ? null : waiting ? (
+        <Figures numbers={numbers} waiting={waiting} />
+      ) : numbers.state === "loading" ? (
+        <div className={styles.loading} role="status">
+          <span className="sr-only">{t("home.loading")}</span>
+        </div>
+      ) : (
+        <>
+          {numbers.state === "failed" ? (
+            <Card className={styles.failed}>
+              <p role="status">{t("home.unavailable")}</p>
+              <Button onClick={onReload}>{t("home.tryAgain")}</Button>
+            </Card>
+          ) : null}
+          {noNumbers ? (
+            <Card flush>
+              <EmptyNote icon="phone" title={t("home.noNumbers")} />
+            </Card>
+          ) : (
+            <Tiles
+              tiles={[
+                {
+                  id: "numbers",
+                  label: t("home.numbersWorking"),
+                  value: formatNumber(
+                    data.connections.filter(connectionIsReady).length,
+                    locale,
+                  ),
+                  unit: t("home.answeredOf", {
+                    count: formatNumber(data.connections.length, locale),
+                  }),
+                },
+                {
+                  id: "groups",
+                  label: t("home.groupsOn"),
+                  value: formatNumber(
+                    data.groups.filter((group) => Boolean(group.enabled))
+                      .length,
+                    locale,
+                  ),
+                },
+              ]}
+            />
+          )}
+        </>
+      )}
+      {agent && waiting ? (
+        <Conversations
+          action={
+            <Button onClick={() => navigate("inbox")} variant="primary">
+              {t("home.openInbox")}
+            </Button>
+          }
+          navigate={navigate}
+          rows={waiting.longest}
+          title={t("home.next")}
+        />
+      ) : null}
+      {items.length > 0 ? (
+        <Needs items={items} navigate={navigate} />
+      ) : agent || noNumbers ? null : (
+        <p className={styles.clear}>
+          <Tag filled hue="teal" icon="check">
+            {t("home.needsNothing")}
+          </Tag>
+        </p>
+      )}
+      {supervisor && waiting?.longest.some((row) => row.owner === null) ? (
+        <Conversations
+          assign
+          navigate={navigate}
+          rows={waiting.longest.filter((row) => row.owner === null)}
+          title={t("home.unassigned")}
+        />
+      ) : null}
+      {!agent && !quiet && waiting && waiting.teams.length > 0 ? (
+        <Teams waiting={waiting} />
+      ) : null}
+      {!canReadCases && data.audit.length > 0 ? (
+        <AuditPreview navigate={navigate} rows={data.audit.slice(0, 4)} />
+      ) : null}
+    </div>
+  );
+}
+
+type Tile = {
+  id: string;
+  label: string;
+  value: ReactNode;
+  unit?: string;
+  late?: boolean;
+  share?: number;
+};
+
+function Tiles({ hero = false, tiles }: { hero?: boolean; tiles: Tile[] }) {
+  return (
+    <Card as="div" className={hero ? styles.wideOnly : undefined} flush>
+      <dl className={styles.tiles} data-lead={tiles[0]?.share !== undefined}>
+        {tiles.map((tile) => (
+          <div key={tile.id}>
+            <dt>{tile.label}</dt>
+            <dd data-late={tile.late || undefined}>
+              <b>{tile.value}</b>
+              {tile.unit ? <span> {tile.unit}</span> : null}
+              {tile.share === undefined ? null : <Bar share={tile.share} />}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Card>
+  );
+}
+
+function Bar({ share }: { share: number }) {
+  return (
+    <span aria-hidden="true" className={styles.bar}>
+      <span
+        style={{ inlineSize: `${Math.min(100, Math.round(share * 100))}%` }}
+      />
+    </span>
+  );
+}
+
+const waitSeconds = (since: string, now: number) =>
+  Math.max(0, (now - Date.parse(since)) / 1_000);
+
+/** "22 min": the figure stands out, its unit does not. */
+function figure(text: string) {
+  return text
+    .split(/(\p{N}+)/u)
+    .filter((part) => part.trim())
+    .map((part, index) => (
+      <Fragment key={part}>
+        {index ? " " : null}
+        {/\p{N}/u.test(part) ? part : <small>{part.trim()}</small>}
+      </Fragment>
+    ));
+}
+
+function Figures({
+  numbers: { today, week },
+  waiting,
+}: {
+  numbers: HomeNumbers;
+  waiting: WaitingSummary;
 }) {
   const { t, locale } = useI18n();
-  const working = data.connections.filter((connection) => connectionIsReady(connection)).length;
-  const noConnections = data.connections.length === 0;
-  const noneWorking = data.connections.length > 0 && working === 0;
-  const activeGroups = data.groups.filter((g) => Boolean(g.enabled)).length;
-  const health=data.health??{};const deliveryHealth=(health.deliveries as RecordRow|undefined)??{};const inboxHealth=(health.inbox as RecordRow|undefined)??{};const zammadHealth=(health.zammad as RecordRow|undefined)??{};
-  const attentionDeliveries = issueDeliveries(data);
-  const deliveryIssues = Math.max(attentionDeliveries.length, Number(deliveryHealth.terminal ?? 0) + Number(deliveryHealth.outcome_unknown ?? 0));
-  const successful=data.deliveries.filter((d)=>["SENT","DELIVERED","READ"].includes(String(d.state))).length;
-  const inProgressDeliveries = Number(
-    deliveryHealth.pending ??
-      data.deliveries.filter((d) =>
-        ["QUEUED", "HELD", "SENDING", "PENDING", "FAILED_RETRYABLE"].includes(String(d.state)),
-      ).length,
-  );
-  const success=data.deliveries.length?Math.round(successful/data.deliveries.length*1000)/10:null;
-  const openUnmatchedReviews = canReadReview ? unmatchedReviews(data) : [];
-  const reviewIssues = canReadReview
-    ? (data.reviewSummary ? data.reviewSummary.attention : openUnmatchedReviews.length)
-    : 0;
-  const attentionConnections = data.connections.filter((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
-  const connectionIssues = attentionConnections.length;
-  const zammadState=String(zammadHealth.state??"").toUpperCase();
-  const zammadIssue=Boolean(zammadState)&&zammadState!=="WORKING";
-  const attention=deliveryIssues+reviewIssues+connectionIssues+(zammadIssue?1:0);
-  const attentionItems: Array<{
-    id: string;
-    title: ReactNode;
-    detail: string;
-    tone: "warning" | "danger";
-    actionLabel: string;
-    onOpen: () => void;
-  }> = [
-    ...attentionConnections.map((connection) => {
-      const state = connectionDisplayState(connection);
-      const notReadyWorking = state === "WORKING" && !connectionIsReady(connection);
-      const [statusKey, presentedTone] = statusPresentation(state);
-      return {
-        id: `connection-${String(connection.id)}`,
-        title: <bdi>{String(connection.name)}</bdi>,
-        detail: t(notReadyWorking ? connectionNotReadyReasonKey(connection) : statusKey),
-        tone: notReadyWorking ? ("warning" as const) : presentedTone === "danger" ? ("danger" as const) : ("warning" as const),
-        actionLabel: t("tenant.overview.attention.viewConnection"),
-        onOpen: () => navigate("connections", { connection: String(connection.id) }),
-      };
-    }),
-    ...attentionDeliveries.map((delivery) => {
-      const review = canReadReview
-        ? safeNavigationTarget(
-            typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null,
-            "review",
-          )
-        : null;
-      const [statusKey] = statusPresentation(delivery.state);
-      const reference =
-        typeof delivery.ticket_number === "string" && delivery.ticket_number
-          ? delivery.ticket_number
-          : t("tenant.deliveries.table.noCase");
-      return {
-        id: `delivery-${String(delivery.id)}`,
-        title: t("tenant.notifications.deliveryReview", { reference }),
-        detail: t(statusKey),
-        tone: String(delivery.state) === "OUTCOME_UNKNOWN" ? ("warning" as const) : ("danger" as const),
-        actionLabel: t("tenant.overview.attention.viewDelivery"),
-        onOpen: () =>
-          navigate(
-            "deliveries",
-            canReadReview && review ? { workspace: "review", review } : { delivery: String(delivery.id) },
-          ),
-      };
-    }),
-    ...(canReadReview && openUnmatchedReviews.length > 0
-      ? openUnmatchedReviews.map((review) => ({
-          id: `review-${String(review.id)}`,
-          title: reviewReason(review, t),
-          detail: t("tenant.status.actionRequired"),
-          tone: "warning" as const,
-          actionLabel: t("tenant.overview.attention.openReviews"),
-          onOpen: () => navigate("deliveries", { workspace: "review", review: String(review.id) }),
-        }))
-      : canReadReview && reviewIssues > 0
-        ? [
-            {
-              id: "review-queue-summary",
-              title: t("tenant.notifications.operatorReview"),
-              detail: t("tenant.status.supervisorAction"),
-              tone: "warning" as const,
-              actionLabel: t("tenant.overview.attention.openReviews"),
-              onOpen: () => navigate("deliveries", { workspace: "review" }),
-            },
-          ]
-        : []),
-    ...(zammadIssue
-      ? [
-          {
-            id: "case-workspace-health",
-            title: t("tenant.health.caseAttention"),
-            detail: t("tenant.notifications.caseAttentionBody"),
-            tone: "danger" as const,
-            actionLabel: canManageTeam
-              ? t("tenant.actions.openTeamAccess")
-              : t("tenant.actions.viewDetails"),
-            onOpen: () => {
-              if (canManageTeam) navigate("team");
-              else document.getElementById("system-health")?.scrollIntoView({ block: "center" });
-            },
-          },
-        ]
-      : []),
+  const now = useRelativeClock();
+  const count = (value: number) => formatNumber(value, locale);
+  const since = waiting.teams
+    .map((team) => team.longest_wait_since)
+    .concat(waiting.longest.map((row) => row.waiting_since))
+    .filter((value): value is string => value !== null)
+    .sort((left, right) => Date.parse(left) - Date.parse(right))[0];
+  const longest = since ? waitSeconds(since, now) : null;
+  const all = today && today.conversations > 0 ? today : null;
+  const share = all ? all.answered / all.conversations : undefined;
+  const reply = week?.first_reply_median_seconds;
+  const tiles: Tile[] = [
+    {
+      id: "answered",
+      label: t("home.answered"),
+      value: count(all ? all.answered : waiting.totals.answered_today),
+      unit: all
+        ? t("home.answeredOf", { count: count(all.conversations) })
+        : undefined,
+      share,
+    },
+    {
+      id: "waiting",
+      label: t("home.waiting"),
+      value: count(waiting.totals.waiting),
+      unit:
+        waiting.totals.waiting === 1
+          ? t("home.waitingUnit.one")
+          : t("home.waitingUnit"),
+    },
   ];
-  const visibleAttentionItems = attentionItems.slice(0, 5);
-  const hiddenAttentionCount = attentionItems.length - visibleAttentionItems.length;
-  const openAttention = () => {
-    const delivery = data.deliveries.find((row) => String(row.state).includes("FAILED") || String(row.state) === "OUTCOME_UNKNOWN");
-    const connection = data.connections.find((row) => connectionNeedsAttention(row) && !isDuplicateIdentityRejection(row.action_reason));
-    if (delivery) {
-      const review = canReadReview
-        ? safeNavigationTarget(typeof delivery.outcome_review_id === "string" ? delivery.outcome_review_id : null, "review")
-        : null;
-      navigate("deliveries", canReadReview && review ? { workspace: "review", review } : { delivery: String(delivery.id) });
-    }
-    else if (canReadReview && reviewIssues) navigate("deliveries", { workspace: "review" });
-    else if (connection) navigate("connections", { connection: String(connection.id) });
-    else document.getElementById("system-health")?.scrollIntoView({ block: "center" });
-  };
+  if (waiting.totals.waiting === 0 || longest !== null)
+    tiles.push({
+      id: "longest",
+      label: t("home.longest"),
+      value:
+        longest === null
+          ? t("home.nobody")
+          : figure(shortWait(longest, locale)),
+      late: longest !== null && longest >= LONG_WAIT_SECONDS,
+    });
+  if (reply !== null && reply !== undefined)
+    tiles.push({
+      id: "reply",
+      label: t("home.firstReply"),
+      value: figure(shortWait(reply, locale)),
+    });
   return (
     <>
-      <div className="metrics">
-        <button type="button" onClick={() => navigate("connections")} className="metric">
-          <span>
-            {t("tenant.overview.workingConnections")}
-          </span>
-          <strong>
-            {formatNumber(working, locale)}
-            <small> / {formatNumber(data.connections.length, locale)}</small>
-          </strong>
-          <footer>
-            <b className={noConnections ? "" : connectionIssues || noneWorking ? "warning-text" : "positive"}>
-              {noConnections
-                ? t("tenant.overview.noNumbersConnected")
-                : connectionIssues
-                  ? t(
-                      connectionIssues === 1
-                        ? "tenant.overview.requireAction.one"
-                        : "tenant.overview.requireAction",
-                      { count: formatNumber(connectionIssues, locale) },
-                    )
-                  : noneWorking?t("tenant.health.noWorkingConnections"):t("tenant.overview.healthy")}
+      <Tiles hero={all !== null} tiles={tiles} />
+      {all ? (
+        <Card as="div" className={styles.phoneOnly}>
+          <p>
+            <b>
+              {t("home.phoneAnswered", {
+                answered: count(all.answered),
+                count: count(all.conversations),
+              })}
             </b>
             <span>
-              {t(noConnections && canConfigure ? "tenant.overview.openConnections" : "tenant.actions.viewAll")}{" "}
-              <span className="reading-arrow" aria-hidden="true">
-                <MarketingIcon name="arrow" />
-              </span>
+              {t("home.phoneWaiting", { count: count(waiting.totals.waiting) })}
             </span>
-          </footer>
-        </button>
-        <button type="button" onClick={() => navigate("groups")} className="metric">
-          <span>
-            {t("tenant.overview.activeGroups")}
-          </span>
-          <strong>{formatNumber(activeGroups, locale)}</strong>
-          <footer>
-            <b>{t("tenant.overview.bindingsConfigured", { count: formatNumber(data.groups.filter(group=>group.zammad_group&&group.zammad_group!=="Not configured").length, locale) })}</b>
-            <span>{t("tenant.actions.manage")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span></span>
-          </footer>
-        </button>
-        <button type="button" onClick={() => navigate("deliveries")} className="metric">
-          <span>
-            {t("tenant.overview.deliverySuccess")}
-          </span>
-          <strong>{success===null?"—":formatNumber(success / 100, locale, { style:"percent", maximumFractionDigits:1 })}</strong>
-          <footer>
-            <b className="positive">{t("tenant.overview.successfulCount", { count: formatNumber(successful, locale) })}</b>
-            <span>{t("tenant.overview.retainedCount", { count: formatNumber(data.deliveries.length, locale) })}</span>
-          </footer>
-        </button>
-        <button
-          type="button"
-          onClick={openAttention}
-          className={`metric ${attention ? "attention" : ""}`}
-        >
-          <span>
-            {t("tenant.overview.needsAttention")}
-          </span>
-          <strong>{formatNumber(attention, locale)}</strong>
-          <footer>
-            <b className={attention?"warning-text":"positive"}>{t(attention?"tenant.status.actionRequired":"tenant.overview.healthy")}</b>
-            <span>{t("tenant.actions.resolve")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span></span>
-          </footer>
-        </button>
-      </div>
-      {noConnections && canConfigure && onConnect ? (
-        <section
-          className="panel recent connections-panel overview-setup-panel"
-          aria-labelledby="overview-connect-setup-title"
-        >
-          <div className="panel-heading">
-            <div>
-              <h2 id="overview-connect-setup-title">
-                {t("tenant.overview.noNumbersConnected")}
-              </h2>
-              <p>{t("tenant.connections.messagingHelp")}</p>
-            </div>
-            <button
-              className="button primary icon-action connect-number-action"
-              type="button"
-              aria-label={t("tenant.connections.connect")}
-              title={t("tenant.connections.connect")}
-              onClick={onConnect}
-            >
-              <MarketingIcon name="plus" />
-              <span className="connect-number-action-label">
-                {t("tenant.connections.connect")}
-              </span>
-            </button>
-          </div>
-        </section>
+          </p>
+          <Bar share={all.answered / all.conversations} />
+        </Card>
       ) : null}
-      {visibleAttentionItems.length > 0 ? (
-        <section className="panel recent" aria-labelledby="overview-attention-title">
-          <div className="panel-heading">
-            <div>
-              <h2 id="overview-attention-title">{t("tenant.overview.attention.title")}</h2>
-              <p>{t("tenant.overview.attention.description")}</p>
-            </div>
-            {hiddenAttentionCount > 0 ? (
-              <span className="tag">
-                {t(
-                  hiddenAttentionCount === 1
-                    ? "tenant.overview.attention.more.one"
-                    : "tenant.overview.attention.more",
-                  { count: formatNumber(hiddenAttentionCount, locale) },
-                )}
-              </span>
-            ) : null}
-          </div>
-          <div className="health-list">
-            {visibleAttentionItems.map((item) => (
-              <div className="health-row" key={item.id}>
-                <span className="health-icon warn" aria-hidden="true">!</span>
-                <span>
-                  <b>{item.title}</b>
-                  <small className={item.tone === "danger" ? "danger-text" : "warning-text"}>
-                    {item.detail}
-                  </small>
-                </span>
-                <button type="button" className="text-button" onClick={item.onOpen}>
-                  {item.actionLabel}{" "}
-                  <span className="reading-arrow" aria-hidden="true">
-                    <MarketingIcon name="arrow" />
-                  </span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-      <div className="overview-grid">
-        <section className="panel activity-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>{t("tenant.overview.deliveryWindow")}</h2>
-              <p>{t("tenant.overview.deliveryWindowDescription")}</p>
-            </div>
-          </div>
-          <div className="health-list">
-            <Health name={t("tenant.status.successful")} value={formatNumber(Number(deliveryHealth.successful??successful),locale)} detail={t("tenant.status.sentDeliveredRead")}/>
-            <Health name={t("tenant.status.needsReview")} value={formatNumber(deliveryIssues+reviewIssues,locale)} detail={t("tenant.status.supervisorAction")} warn={deliveryIssues+reviewIssues>0}/>
-            <Health name={t("tenant.overview.inProgressDeliveries")} value={formatNumber(inProgressDeliveries, locale)} detail={t("tenant.status.pendingSendingRetrying")}/>
-            <Health name={t("tenant.overview.totalRetained")} value={formatNumber(Number(deliveryHealth.total??data.deliveries.length),locale)} detail={t("tenant.overview.currentWindow")}/>
-          </div>
-        </section>
-        <section className="panel" id="system-health">
-          <div className="panel-heading">
-            <div>
-              <h2>{t("tenant.health.title")}</h2>
-              <p>{t("tenant.health.description")}</p>
-            </div>
-          </div>
-          <div className="health-list">
-            <Health name={t("tenant.health.incomingActivity")} value={duration(inboxHealth.queue_age_seconds, locale)} detail={t("tenant.health.oldestAcceptedMessage")} warn={Number(inboxHealth.queue_age_seconds??0)>60}/>
-            <Health name={t("tenant.health.caseWorkspace")} value={zammadIssue?t("tenant.status.needsAttention"):t("tenant.status.working")} detail={zammadHealth.last_healthy_at?<><span>{t("tenant.health.lastHealthy")} </span><RelativeTime value={zammadHealth.last_healthy_at} pastOnly/></>:t("tenant.health.noRecentUpdate")} warn={zammadIssue}/>
-            <Health name={t("tenant.health.pendingDeliveries")} value={duration(deliveryHealth.queue_age_seconds, locale)} detail={t("tenant.overview.oldestPendingDelivery")} warn={Number(deliveryHealth.queue_age_seconds??0)>60}/>
-            {noConnections ? (
-              <div className="health-row">
-                <span className="rule-index" aria-hidden="true">—</span>
-                <span>
-                  <b>{t("tenant.health.whatsAppConnections")}</b>
-                  <small>
-                    <span className="status status-neutral">
-                      <i aria-hidden="true" />
-                      {t("tenant.overview.noNumbersConnected")}
-                    </span>
-                  </small>
-                </span>
-                <button type="button" className="text-button" onClick={() => navigate("connections")}>
-                  {t(canConfigure ? "tenant.overview.openConnections" : "tenant.actions.viewAll")}{" "}
-                  <span className="reading-arrow" aria-hidden="true">
-                    <MarketingIcon name="arrow" />
-                  </span>
-                </button>
-              </div>
-            ) : (
-              <Health
-                name={t("tenant.health.whatsAppConnections")}
-                value={`${formatNumber(working, locale)} / ${formatNumber(data.connections.length, locale)}`}
-                detail={
-                  connectionIssues
-                    ? t(
-                        connectionIssues === 1
-                          ? "tenant.health.requireRecovery.one"
-                          : "tenant.health.requireRecovery",
-                        { count: formatNumber(connectionIssues, locale) },
-                      )
-                    : noneWorking
-                      ? t("tenant.health.noWorkingConnections")
-                      : t("tenant.health.noConnectionIncidents")
-                }
-                warn={connectionIssues>0||noneWorking}
-              />
-            )}
-          </div>
-        </section>
-      </div>
-      <section className="panel recent">
-        <div className="panel-heading">
-          <div>
-            <h2>{t("tenant.overview.recentDeliveries")}</h2>
-            <p>{t("tenant.overview.recentDeliveriesDescription")}</p>
-          </div>
-          <button
-            type="button"
-            className="text-button"
-            onClick={() => navigate("deliveries")}
-          >
-            {t("tenant.overview.viewAllDeliveries")} <span className="reading-arrow" aria-hidden="true"><MarketingIcon name="arrow" /></span>
-          </button>
-        </div>
-        {data.deliveries.length ? (
-          <DeliveryTable rows={data.deliveries.slice(0, 4)} compact openCase={canReadCases ? (ticket) => navigate("inbox", { ticket }) : undefined} />
-        ) : (
-          <Empty
-            title={t("tenant.deliveries.empty.title")}
-            body={t("tenant.deliveries.empty.body")}
-          />
-        )}
-      </section>
     </>
   );
 }
 
-function Health({
-  name,
-  value,
-  detail,
-  warn = false,
+function Needs({
+  items,
+  navigate,
 }: {
-  name: string;
-  value: string;
-  detail: React.ReactNode;
-  warn?: boolean;
+  items: AttentionItem[];
+  navigate: Navigate;
+}) {
+  const { t, locale } = useI18n();
+  const [all, setAll] = useState(false);
+  const id = useId();
+  const total = attentionTotal(items);
+  return (
+    <section aria-labelledby={`${id}-title`} className={styles.section}>
+      <SectionHead
+        action={
+          items.length > NEEDS_SHOWN ? (
+            <button
+              aria-controls={`${id}-list`}
+              aria-expanded={all}
+              className={styles.link}
+              onClick={() => setAll((value) => !value)}
+              type="button"
+            >
+              {all
+                ? t("home.seeLess")
+                : t("home.seeAll", { count: formatNumber(total, locale) })}
+            </button>
+          ) : null
+        }
+        id={`${id}-title`}
+        title={t("home.needs")}
+      />
+      <ul className={styles.needs} id={`${id}-list`}>
+        {items.slice(0, all ? undefined : NEEDS_SHOWN).map((item, index) => (
+          <li key={item.id}>
+            <IconTile filled hue={item.hue} icon={item.icon} />
+            <span>
+              <b id={`${id}-${item.id}`}>{item.title}</b>
+              <small>{item.detail}</small>
+            </span>
+            {item.action ? (
+              <Button
+                aria-describedby={`${id}-${item.id}`}
+                onClick={() => navigate(item.action!.view, item.action!.target)}
+                variant={index === 0 ? "primary" : "secondary"}
+              >
+                {item.action.label}
+              </Button>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function WaitTag({
+  children,
+  seconds,
+}: {
+  children: ReactNode;
+  seconds: number;
 }) {
   return (
-    <div className="health-row">
-      <span className={`health-icon ${warn ? "warn" : ""}`} aria-hidden="true">
-        {warn ? "!" : "✓"}
-      </span>
-      <span>
-        <b>{name}</b>
-        <small>{detail}</small>
-      </span>
-      <strong>{value}</strong>
-    </div>
+    <Tag
+      filled
+      hue={seconds >= LONG_WAIT_SECONDS ? "coral" : "amber"}
+      icon="clock"
+    >
+      {children}
+    </Tag>
+  );
+}
+
+function Teams({ waiting }: { waiting: WaitingSummary }) {
+  const { t, locale } = useI18n();
+  const now = useRelativeClock();
+  const id = useId();
+  const most = Math.max(1, ...waiting.teams.map((team) => team.open));
+  return (
+    <section aria-labelledby={id} className={styles.section}>
+      <SectionHead id={id} title={t("home.teams")} />
+      <Card as="div" flush>
+        <ul className={styles.teams}>
+          {waiting.teams.map((team) => {
+            const seconds = team.longest_wait_since
+              ? waitSeconds(team.longest_wait_since, now)
+              : 0;
+            const time = shortWait(seconds, locale);
+            return (
+              <li key={team.id}>
+                <b>
+                  <i aria-hidden="true" data-hue={hueFor(team.name)} />
+                  <bdi>{team.name}</bdi>
+                </b>
+                <Bar share={team.open / most} />
+                <span className={styles.open}>
+                  {t("home.teamOpen", {
+                    count: formatNumber(team.open, locale),
+                  })}
+                </span>
+                <span className={styles.state}>
+                  {team.waiting > 0 ? (
+                    <WaitTag seconds={seconds}>
+                      <span className={styles.wideText}>
+                        {t("home.teamWaiting", {
+                          count: formatNumber(team.waiting, locale),
+                          time,
+                        })}
+                      </span>
+                      <span className={styles.phoneText}>{time}</span>
+                    </WaitTag>
+                  ) : (
+                    <span className={styles.answered}>
+                      <MarketingIcon name="check" />
+                      <span className={styles.wideText}>
+                        {t("home.teamClear")}
+                      </span>
+                      <span className={styles.phoneText}>
+                        {t("home.teamClearShort")}
+                      </span>
+                    </span>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
+    </section>
+  );
+}
+
+/** Waiting conversations, longest wait first; each opens in the Inbox. */
+function Conversations({
+  action,
+  assign = false,
+  navigate,
+  rows,
+  title,
+}: {
+  action?: ReactNode;
+  assign?: boolean;
+  navigate: Navigate;
+  rows: WaitingConversation[];
+  title: string;
+}) {
+  const { t, locale } = useI18n();
+  const now = useRelativeClock();
+  const id = useId();
+  return (
+    <Card aria-labelledby={id} flush>
+      <div className={styles.cardHead}>
+        <SectionHead action={action} id={id} title={title} />
+      </div>
+      {rows.length ? (
+        rows.map((row) => {
+          const seconds = waitSeconds(row.waiting_since, now);
+          const open = () => navigate("inbox", { ticket: row.ticket_number });
+          return (
+            <Row
+              detail={
+                <>
+                  {row.team ? (
+                    <>
+                      <bdi>{row.team}</bdi> ·{" "}
+                    </>
+                  ) : null}
+                  <bdi dir="ltr">#{row.ticket_number.replace(/^#/u, "")}</bdi>
+                </>
+              }
+              end={
+                <>
+                  <WaitTag seconds={seconds}>
+                    {shortWait(seconds, locale)}
+                  </WaitTag>
+                  {assign ? (
+                    <Button
+                      aria-label={`${t("home.assign")}: ${row.name}`}
+                      onClick={open}
+                    >
+                      {t("home.assign")}
+                    </Button>
+                  ) : (
+                    <span aria-hidden="true" className={styles.chevron}>
+                      <MarketingIcon name="chevronend" />
+                    </span>
+                  )}
+                </>
+              }
+              key={`${row.kind}:${row.id}`}
+              lead={
+                <Avatar
+                  badge={
+                    row.kind === "group"
+                      ? "people"
+                      : row.kind === "email"
+                        ? "email"
+                        : undefined
+                  }
+                  initials={formatInitials(row.name, locale)}
+                  name={row.name}
+                />
+              }
+              onOpen={assign ? undefined : open}
+              title={<bdi>{row.name}</bdi>}
+            />
+          );
+        })
+      ) : (
+        <EmptyNote icon="check" title={t("home.nextNothing")} />
+      )}
+    </Card>
+  );
+}
+
+function Setup({
+  canManageTeam,
+  navigate,
+  onConnect,
+}: {
+  canManageTeam: boolean;
+  navigate: Navigate;
+  onConnect: () => void;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  const steps: {
+    icon: IconName;
+    title: string;
+    detail: string;
+    action?: ReactNode;
+  }[] = [
+    {
+      icon: "phone",
+      title: t("home.setup.connect"),
+      detail: t("home.setup.connectDetail"),
+      action: (
+        <Button onClick={onConnect} variant="primary">
+          {t("home.setup.connectAction")}
+        </Button>
+      ),
+    },
+    {
+      icon: "people",
+      title: t("home.setup.invite"),
+      detail: t("home.setup.inviteDetail"),
+      action: canManageTeam ? (
+        <Button onClick={() => navigate("team")}>
+          {t("home.setup.inviteAction")}
+        </Button>
+      ) : null,
+    },
+    {
+      icon: "send",
+      title: t("home.setup.reply"),
+      detail: t("home.setup.replyDetail"),
+    },
+  ];
+  return (
+    <section aria-labelledby={id} className={styles.setup}>
+      <h2 id={id}>{t("home.setup.title")}</h2>
+      <ol>
+        {steps.map((step, index) => (
+          <li data-current={index === 0 || undefined} key={step.icon}>
+            <IconTile
+              filled={index === 0}
+              hue={index === 0 ? "violet" : "gray"}
+              icon={step.icon}
+            />
+            <span>
+              <b>{step.title}</b>
+              <small>{step.detail}</small>
+            </span>
+            {step.action}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function AuditPreview({
+  navigate,
+  rows,
+}: {
+  navigate: Navigate;
+  rows: RecordRow[];
+}) {
+  const { t, locale } = useI18n();
+  const id = useId();
+  const area = (action: unknown) => {
+    switch (String(action ?? "").split(/[._]/u, 1)[0]) {
+      case "connection":
+      case "waha":
+      case "meta":
+        return t("home.audit.connection");
+      case "group":
+        return t("home.audit.group");
+      case "rule":
+        return t("home.audit.rule");
+      case "client":
+      case "routing":
+        return t("home.audit.routing");
+      case "team":
+      case "invitation":
+        return t("home.audit.team");
+      case "settings":
+        return t("home.audit.settings");
+      case "privacy":
+        return t("home.audit.privacy");
+      case "support":
+        return t("home.audit.support");
+      case "case":
+        return t("home.audit.case");
+      case "delivery":
+      case "review":
+        return t("home.audit.message");
+      case "bot":
+      case "conversation":
+        return t("home.audit.bot");
+      case "audit":
+        return t("home.audit.title");
+      default:
+        return t("home.audit.workspace");
+    }
+  };
+  const person = (row: RecordRow) => {
+    const type = String(row.actor_type ?? "");
+    const name = String(row.actor_display_name ?? row.actor ?? "").trim();
+    if (type === "USER" && name && !isOpaqueIdentifier(name)) return name;
+    return ["USER", "WORKSPACE_USER", "WORKSPACE_AGENT"].includes(type)
+      ? t("home.audit.someone")
+      : "WasalX";
+  };
+  return (
+    <Card aria-labelledby={id} flush>
+      <div className={styles.cardHead}>
+        <SectionHead
+          action={
+            <Button onClick={() => navigate("audit")}>
+              {t("home.audit.open")}
+            </Button>
+          }
+          id={id}
+          title={t("home.audit.title")}
+        />
+      </div>
+      {rows.map((row) => {
+        const name = person(row);
+        return (
+          <Row
+            detail={area(row.action)}
+            end={
+              <span className={styles.time}>
+                <RelativeTime pastOnly value={row.created_at} />
+              </span>
+            }
+            key={String(row.id)}
+            lead={
+              <Avatar initials={formatInitials(name, locale)} name={name} />
+            }
+            title={<bdi>{name}</bdi>}
+          />
+        );
+      })}
+    </Card>
   );
 }

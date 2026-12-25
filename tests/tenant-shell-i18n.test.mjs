@@ -10,6 +10,7 @@ import ts from "typescript";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { formatNumber } from "../lib/i18n/format.ts";
+import { getMessages } from "../lib/i18n/messages/index.ts";
 
 test("rule inspection renders saved parameters, escaped literals, and explicit missing values in both locales", async () => {
   const source = readTenantPortalSource();
@@ -75,6 +76,7 @@ test("audit events have distinct localized actions while direct-flow events reta
     "workspace_email.route_manually_overridden": "tenant.audit.action.mailRouteOverridden",
     "delivery.retry_requested_from_workspace": "tenant.audit.action.workspaceDeliveryRetry",
   };
+  for (const locale of ["en", "ar"]) assert.ok(getMessages(locale)["home.need.noneWorking"], locale);
   for (const dictionary of [englishTenantMessages, arabicTenantMessages]) {
     const t = createTranslator(dictionary);
     for (const [action, key] of Object.entries(actions)) {
@@ -223,9 +225,7 @@ test("owner-facing health, access and settings states stay truthful and consiste
   const [inbox, mailboxes, mailboxAdmin, serviceAccess, routing] = await Promise.all(["app/Inbox.tsx",
     "app/MailboxSettings.tsx", "app/MailboxAdministration.tsx", "app/ServiceAccess.tsx", "app/NativeRoutingSync.tsx"].map(read));
   // Zero working connections is never reported as healthy.
-  assert.match(source, /const noneWorking = data\.connections\.length > 0 && working === 0;/u);
-  assert.match(source, /noneWorking\?t\("tenant\.health\.noWorkingConnections"\):t\("tenant\.overview\.healthy"\)/u);
-  assert.match(source, /warn=\{connectionIssues>0\|\|noneWorking\}/u);
+  assert.match(source, /numbers\.length === 0 &&\s*data\.connections\.length > 0 &&\s*!data\.connections\.some\(connectionIsReady\)\s*\)\s*items\.push/u);
   // Only pending invitations show an expiry; generic audit actors share one mark.
   assert.match(source, /invitation\.state === "PENDING" \? <small>\{t\("tenant.[a-z]+.invitations.expires"\)\}/u);
   assert.match(source, /: "WX"\}\s*<\/span>\s*<span className="audit-line"/u);
@@ -238,8 +238,9 @@ test("owner-facing health, access and settings states stay truthful and consiste
   assert.match(mailboxes, /!rows\.length && !error \? <p className="workspace-access-state">\{t\("mailboxes\.empty"\)\}/u);
   // Ticket routing shows one state without internal revision counters.
   assert.doesNotMatch(routing, /desiredRevision, locale|nativeRouting\.(?:revisions|notChecked)/u);
+  for (const locale of ["en", "ar"]) assert.ok(getMessages(locale)["home.need.noneWorking"], locale);
   for (const dictionary of [englishTenantMessages, arabicTenantMessages]) {
-    for (const key of ["tenant.health.noWorkingConnections", "tenant.rules.matches.one"]) assert.ok(dictionary[key], key);
+    for (const key of ["tenant.rules.matches.one"]) assert.ok(dictionary[key], key);
     assert.doesNotMatch(dictionary["tenant.rules.governedVersion"], /Governed|المحكوم/u);
   }
 });

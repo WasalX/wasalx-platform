@@ -8,17 +8,13 @@ import { withFixtureTenant } from "../meta-routing-fixture.mjs";
 
 const seeded = 101;
 
-function overviewAttention(scope, needsText) {
-  return scope
-    .locator(".metric")
-    .filter({ hasText: needsText })
-    .locator("strong");
-}
-
-export async function readOverviewAttention(page, needsText) {
-  const workspace = await waitForTenantView(page, "overview");
-  const text = await overviewAttention(workspace, needsText).textContent();
-  const count = Number((text ?? "").replaceAll(",", "").trim());
+// The bell names every problem that Home lists, also when three or fewer fit without "See all".
+export async function readOverviewAttention(page) {
+  await waitForTenantView(page, "overview");
+  const text = await page
+    .locator('[data-application-ready="true"] .notification-center > button')
+    .getAttribute("aria-label");
+  const count = Number(/^[\d,]+/u.exec(text ?? "")?.[0].replaceAll(",", ""));
   assert.ok(Number.isSafeInteger(count), `unexpected count: ${text}`);
   return count;
 }
@@ -56,7 +52,6 @@ export async function assertSignedReviewSummary(
     return response.json();
   };
   const readEnglishOverview = async (context) => {
-    const enCopy = getMessages("en");
     const cookie = { name: "wasalx_locale", value: "en", url: origin };
     await context.addCookies([cookie]);
     const page = await context.newPage();
@@ -75,10 +70,7 @@ export async function assertSignedReviewSummary(
           requestAnimationFrame(() => requestAnimationFrame(done));
         });
       });
-      return await readOverviewAttention(
-        page,
-        enCopy["tenant.overview.needsAttention"],
-      );
+      return await readOverviewAttention(page);
     } finally {
       await page.close();
     }
@@ -137,10 +129,11 @@ export async function assertSignedReviewSummary(
           await expect(view.locator("html")).toHaveAttribute("lang", locale);
           const dir = textDirection(locale);
           await expect(view.locator("html")).toHaveAttribute("dir", dir);
-          const needsText = copy["tenant.overview.needsAttention"];
-          const attention = overviewAttention(overview, needsText);
-          const expectedAttention = formatNumber(expectedTotal, locale);
-          await expect(attention).toHaveText(expectedAttention);
+          const count = formatNumber(expectedTotal, locale);
+          const seeAll = copy["home.seeAll"].replace("{count}", count);
+          await expect(
+            overview.getByRole("button", { name: seeAll, exact: true }),
+          ).toBeVisible();
 
           await view.goto(`${origin}/app?view=deliveries&workspace=review`);
           const deliveries = await waitForTenantView(view, "deliveries");
