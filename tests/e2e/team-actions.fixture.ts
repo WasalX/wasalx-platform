@@ -67,7 +67,7 @@ const memberPath = `/api/team/members/${member.id}`;
 
 const groupInboxPrimaryId = "41000000-0000-4000-8000-000000000011";
 const groupInboxSecondaryId = "41000000-0000-4000-8000-000000000012";
-const groupInboxPrimaryName = "Riyadh · Last mile";
+const groupInboxPrimaryName = "Riyadh · Field team";
 const groupInboxLatestMessage =
   "Shipment 1234567890 needs an updated delivery window.";
 const groupInboxMediaCapabilities = {
@@ -1045,7 +1045,7 @@ export function registerTeamActionJourneys(
         }),
       ).toBeVisible();
       await expect(
-        rulesLayout.getByText("Ten-digit shipment ID", { exact: true }),
+        rulesLayout.getByText("Ten-digit reference", { exact: true }),
       ).toBeVisible();
       await expect(
         rulesLayout.getByRole("heading", {
@@ -1070,7 +1070,7 @@ export function registerTeamActionJourneys(
           name: t("tenant.rules.activeSet"),
           exact: true,
         }),
-        rulesLayout.getByText("Ten-digit shipment ID", { exact: true }),
+        rulesLayout.getByText("Ten-digit reference", { exact: true }),
       );
 
       if (testInfo.project.name === "desktop") {

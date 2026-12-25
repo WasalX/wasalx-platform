@@ -57,7 +57,7 @@ async function routingFieldInk(page: Page, png: Buffer) {
 export function registerOperationsScreenshots(locale: "en" | "ar") {
   const messages = getMessages(locale);
   const deliveryRow = (page: Page) =>
-    page.getByRole("row", { name: /Riyadh · Last mile/u });
+    page.getByRole("row", { name: /Riyadh · Field team/u });
   const routingEditor = (page: Page) =>
     page.getByRole("heading", {
       name: messages["routing.editor.title"],
@@ -99,7 +99,7 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
             name: messages["routing.clients.tableLabel"],
             exact: true,
           })
-          .getByText("Acme Logistics", { exact: true }),
+          .getByText("Acme Services", { exact: true }),
       open: (page: Page) =>
         page.getByRole("button", {
           name: messages["routing.versions.new"],
