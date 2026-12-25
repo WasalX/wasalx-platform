@@ -67,12 +67,12 @@ export async function verifyBilling({
         "SELECT app.tenant_billing_invoices(NULL,50) AS result",
       )
     ).invoices;
-  const addNumber = (tenantId, client = admin) =>
+  const addNumber = (tenantId, client = admin, state = "PROVISIONING") =>
     client.query(
       `INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference)
-     SELECT id,$1::uuid,'Synthetic','META','CLOUD_API','PROVISIONING','secret://'||$1::text||'/connections/'||id||'/meta'
+     SELECT id,$1::uuid,'Synthetic','META','CLOUD_API',$2,'secret://'||$1::text||'/connections/'||id||'/meta'
      FROM gen_random_uuid() AS id RETURNING id`,
-      [tenantId],
+      [tenantId, state],
     );
   // Moves the current period into the past, in place of waiting for it to end.
   const endPeriod = (interval) =>
@@ -629,6 +629,8 @@ export async function verifyBilling({
     assert.equal(await records(), 0);
     assert.ok((await invoices()).some(({ id }) => id === invoice.id));
 
+    await verifyOperatorList({ admin, app, clock, platform, addNumber });
+
     // No runtime role touches the tables, and each function answers one role.
     for (const client of [app, clock, platform])
       for (const table of [
@@ -690,4 +692,51 @@ export async function verifyBilling({
       [admin, app, clock, platform].map((client) => client.end()),
     );
   }
+}
+
+/** The operators' workspace list names the live plan and counts connected numbers, per workspace. */
+async function verifyOperatorList({ admin, app, clock, platform, addNumber }) {
+  const [planned, cancelled, bare] = [randomUUID(), randomUUID(), randomUUID()];
+  const query = `operator-list-${planned.slice(0, 8)}`;
+  for (const id of [planned, cancelled, bare])
+    await admin.query(
+      "INSERT INTO tenants(id,name,slug,state) VALUES($1,$2,$3,'ACTIVE')",
+      [id, query, `${query}-${id.slice(0, 8)}`],
+    );
+  await admin.query(
+    `WITH plan AS (INSERT INTO billing_plans(plan_key,state,self_service)
+       VALUES($3,'ACTIVE',false) RETURNING id),
+     version AS (INSERT INTO billing_plan_versions(plan_id,version,name_en,name_ar,currency,price_minor,billing_interval,created_by)
+       SELECT id,1,'Listed plan','باقة القائمة','SAR',0,'MONTH','billing-test' FROM plan RETURNING id)
+     INSERT INTO tenant_subscriptions(tenant_id,plan_version_id,state,anchor_at,current_period_start,current_period_end)
+     SELECT tenant,version.id,state,now(),now(),now()+interval '1 month'
+       FROM version,(VALUES($1::uuid,'ACTIVE'),($2::uuid,'CANCELLED')) AS row(tenant,state)`,
+    [planned, cancelled, query],
+  );
+  const states = [
+    [
+      planned,
+      ["WORKING", "PAUSED", "PROVISIONING", "AWAITING_AUTH", "REVOKED"],
+    ],
+    [cancelled, ["WORKING"]],
+  ];
+  for (const [id, list] of states)
+    for (const state of list) await addNumber(id, admin, state);
+  const sql =
+    "SELECT app.operator_list_tenant_operations('list-operator','list-test',NULL,$1,50,NULL) AS result";
+  const { items } = (await platform.query(sql, [query])).rows[0].result;
+  const row = (id) => {
+    const { plan, number_count } = items.find((item) => item.tenant_id === id);
+    return { plan, number_count };
+  };
+  assert.equal(items.length, 3);
+  assert.deepEqual(row(planned), {
+    plan: { nameEn: "Listed plan", nameAr: "باقة القائمة" },
+    number_count: 2,
+  });
+  assert.deepEqual(row(cancelled), { plan: null, number_count: 1 });
+  assert.deepEqual(row(bare), { plan: null, number_count: 0 });
+  assert.equal(items[0].tenant_state, "ACTIVE", "the other fields stay");
+  for (const client of [app, clock])
+    await assert.rejects(client.query(sql, [query]), code("42501"));
 }

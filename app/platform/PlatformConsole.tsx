@@ -2,6 +2,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { formatCurrency, formatDateTime, formatDuration, formatInitials, formatNumber, formatRelativeTime } from "../../lib/i18n/format.ts";
+import { pluralCategory } from "../../lib/i18n/translate.ts";
+import { planName } from "../billing/presentation";
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import { NativeDateField, ScrollRegion } from "../tenant-ui";
 import { LocaleSwitcher } from "../LocaleSwitcher";
@@ -106,6 +108,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const filterInitialized = useRef(false);
   const filterRequest = useRef(0);
   const visibleTenants = tenants.items;
+  const showsNumbers = visibleTenants.some((tenant) => tenant.number_count !== undefined);
   const captureLag = overview.metering_capture ? number(overview.metering_capture.lag_seconds) : undefined;
   const captureState = captureLag === undefined ? "UNKNOWN" : captureLag === 0 ? "HEALTHY" : "STALE";
   const monthCost = monthCostSummary(overview.month_cost_summary, locale, t);
@@ -417,13 +420,15 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                   aria-label={t("platform.tenants.tableLabel")}
                 >
                   <table>
-                    <thead><tr><th scope="col">{t("platform.tenants.columns.workspace")}</th><th scope="col">{t("operator.columns.status")}</th><th scope="col">{t("platform.tenants.columns.progress")}</th><th scope="col">{t("platform.tenants.columns.updated")}</th></tr></thead>
+                    <thead><tr><th scope="col">{t("platform.tenants.columns.workspace")}</th>{showsNumbers ? <th scope="col">{t("operator.columns.plan")}</th> : null}<th scope="col">{t("operator.columns.status")}</th>{showsNumbers ? <th scope="col">{t("operator.columns.connectedNumbers")}</th> : null}<th scope="col" className={styles.wideOnly}>{t("platform.tenants.columns.progress")}</th><th scope="col" className={styles.wideOnly}>{t("platform.tenants.columns.updated")}</th></tr></thead>
                     <tbody>{visibleTenants.map((tenant) => (
                       <tr key={tenant.tenant_id} className={styles.opens}>
                         <td><button type="button" dir="auto" disabled={loadingTenants} onClick={() => { setOpenedTenant(tenant); window.location.hash = `tenants/${tenant.tenant_id}`; }}>{tenant.name}</button></td>
+                        {showsNumbers ? <td>{tenant.plan ? <bdi>{planName(tenant.plan, locale)}</bdi> : null}</td> : null}
                         <td><WorkspaceStatus tenant={tenant} /></td>
-                        <td>{Number(tenant.progress_percent ?? 100) < 100 || tenant.safe_error ? <Progress tenant={tenant} /> : null}</td>
-                        <td><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></td>
+                        {showsNumbers ? <td className={styles.numbers}>{tenant.number_count === undefined ? null : t(`library.count.numbers.${pluralCategory(locale, tenant.number_count)}`, { count: formatNumber(tenant.number_count, locale) })}</td> : null}
+                        <td className={styles.wideOnly}>{Number(tenant.progress_percent ?? 100) < 100 || tenant.safe_error ? <Progress tenant={tenant} /> : null}</td>
+                        <td className={styles.wideOnly}><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></td>
                       </tr>
                     ))}</tbody>
                   </table>

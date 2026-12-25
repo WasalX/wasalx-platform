@@ -111,6 +111,8 @@ const tenants: TenantOperationsPage = {
     {
       tenant_id: "10000000-0000-4000-8000-000000000001",
       name: "Northstar Group",
+      plan: { nameEn: "Standard", nameAr: "القياسية" },
+      number_count: 3,
       slug: "northstar",
       tenant_state: "ACTIVE",
       allowed_actions: ["SUSPEND"],
@@ -141,6 +143,8 @@ const tenants: TenantOperationsPage = {
     {
       tenant_id: "10000000-0000-4000-8000-000000000002",
       name: "Cedar Foods",
+      plan: { nameEn: "Standard", nameAr: "القياسية" },
+      number_count: 0,
       slug: "apex-field",
       tenant_state: "PROVISIONING",
       operation_id: "20000000-0000-4000-8000-000000000002",
@@ -166,6 +170,8 @@ const tenants: TenantOperationsPage = {
     {
       tenant_id: "10000000-0000-4000-8000-000000000003",
       name: "Blue Harbor Clinics",
+      plan: { nameEn: "Isolated", nameAr: "المعزولة" },
+      number_count: 2,
       slug: "rimal",
       tenant_state: "PROVISIONING",
       operation_id: "20000000-0000-4000-8000-000000000003",
@@ -196,6 +202,8 @@ const tenants: TenantOperationsPage = {
     {
       tenant_id: "10000000-0000-4000-8000-000000000004",
       name: "Palm Studio",
+      plan: null,
+      number_count: 1,
       slug: "safwa",
       tenant_state: "SUSPENDED",
       operation_id: "20000000-0000-4000-8000-000000000004",

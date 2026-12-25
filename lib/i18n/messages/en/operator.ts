@@ -12,6 +12,8 @@ export const englishOperatorMessages = {
   "operator.account.signOut": "Sign out",
   "operator.summary.attention": "Need attention",
   "operator.columns.status": "Status",
+  "operator.columns.plan": "Plan",
+  "operator.columns.connectedNumbers": "Numbers",
   "operator.columns.numbers": "Numbers in use",
   "operator.workspace.back": "All workspaces",
   "operator.workspace.missing": "This workspace is not in the list.",

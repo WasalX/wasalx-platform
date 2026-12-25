@@ -84,6 +84,8 @@
 .opens td button::after { content: ""; position: absolute; inset: 0; }
 .identifier { direction: ltr; unicode-bidi: isolate; }
 .tableScroll td time { white-space: nowrap; }
+.tableScroll td bdi { overflow-wrap: break-word; }
+.tableScroll .numbers { white-space: nowrap; }
 .progress { min-width: 8rem; }
 .progress>span { display: block; overflow: hidden; height: var(--wx-space-1); margin-bottom: var(--wx-space-1); border-radius: var(--wx-radius-control); background: var(--wx-hue-gray-soft); }
 .progress i { display: block; height: 100%; border-radius: inherit; background: var(--wx-color-accent-solid); }
@@ -207,6 +209,11 @@
 .drawerActions { display: flex; justify-content: flex-end; gap: var(--wx-space-2); margin-block-start: auto; border-top: 1px solid var(--wx-color-border); padding: var(--wx-space-3) var(--wx-space-4); }
 .supportConfirmation { margin: var(--wx-space-4); }
 .deletionActions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--wx-space-2); }
+/* Beside the menu a tablet has no room for setup progress and the last change; the workspace page shows both. */
+@media (760px < width <= 64rem) {
+  .tableScroll .wideOnly { display: none; }
+}
+
 @media (max-width: 64rem) {
   .twoColumn { grid-template-columns: minmax(0,1fr); }
 }

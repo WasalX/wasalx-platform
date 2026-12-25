@@ -117,6 +117,9 @@ export type TenantOperation = {
   completed_at?: string;
   zammad_state?: string;
   zammad_version?: string;
+  /** The plan and the connected numbers; an older control API sends neither. */
+  plan?: { nameEn: string; nameAr: string } | null;
+  number_count?: number;
   created_at: string;
   updated_at: string;
 };
