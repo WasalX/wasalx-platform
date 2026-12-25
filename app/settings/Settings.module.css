@@ -70,7 +70,7 @@
   inline-size: auto;
   block-size: var(--wx-control-height);
   min-inline-size: 0;
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--wx-color-border-field);
   border-radius: var(--wx-radius-control);
   background-color: var(--surface);
   color: var(--text);

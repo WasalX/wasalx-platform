@@ -247,7 +247,7 @@
 /* Scoped review controls: preserve the incumbent forms and checkbox geometry. */
 .transitionFields { display: grid; gap: var(--wx-space-4); margin-block: var(--wx-space-4); min-inline-size: 0; }
 .transitionFields label, .transitionSelect { display: grid; gap: var(--wx-space-2); min-inline-size: 0; }
-.transitionFields input:not([type="checkbox"]), .transitionFields select, .transitionFields textarea, .transitionSelect select { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; max-inline-size: 100%; padding: var(--wx-space-3); border: 1px solid var(--wx-color-border); border-radius: var(--wx-radius-control); background: var(--wx-color-surface); color: inherit; font: inherit; }
+.transitionFields input:not([type="checkbox"]), .transitionFields select, .transitionFields textarea, .transitionSelect select { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; max-inline-size: 100%; padding: var(--wx-space-3); border: 1px solid var(--wx-color-border-field); border-radius: var(--wx-radius-control); background: var(--wx-color-surface); color: inherit; font: inherit; }
 .transitionFields :is(input:not([type="checkbox"]), select), .transitionSelect select { block-size: var(--wx-control-height); padding: 0 var(--wx-space-3); }
 .transitionFields textarea { min-block-size: 9rem; resize: vertical; }
 .transitionFields .transitionCheck { display: flex; align-items: flex-start; gap: var(--wx-space-2); }
@@ -265,7 +265,7 @@
   .deletionForm :is(select, input, button) { min-block-size: 2.75rem; }
 }
 .deletionRow { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--wx-space-4); margin: var(--wx-space-4); }
-.deletionForm :is(input, select) { border: 1px solid var(--wx-color-border-strong); border-radius: var(--wx-radius-control); padding: var(--wx-space-2) var(--wx-space-3); background: var(--wx-color-surface-raised); color: var(--wx-color-text); }
+.deletionForm :is(input, select) { border: 1px solid var(--wx-color-border-field); border-radius: var(--wx-radius-control); padding: var(--wx-space-2) var(--wx-space-3); background: var(--wx-color-surface-raised); color: var(--wx-color-text); }
 .deletionForm :is(input:not([type="file"]), select) { block-size: var(--wx-control-height); padding-block: 0; }
 
 @media (any-pointer: coarse) {

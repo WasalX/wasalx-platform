@@ -13,7 +13,7 @@
   min-inline-size: 12rem;
   max-inline-size: none;
   block-size: var(--wx-control-height-touch);
-  border-color: var(--border-strong);
+  border-color: var(--wx-color-border-field);
   background: var(--surface);
 }
 .more {
@@ -304,7 +304,7 @@
 .confirm :is(input, textarea) {
   inline-size: 100%;
   min-block-size: var(--wx-control-height);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--wx-color-border-field);
   border-radius: var(--wx-radius-control);
   background: var(--surface);
   color: var(--text);
