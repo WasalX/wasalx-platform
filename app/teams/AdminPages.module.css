@@ -255,6 +255,13 @@
   font-size: var(--wx-font-size-3);
 }
 
+.hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  line-height: var(--wx-line-height-default);
+}
+
 .field textarea {
   block-size: auto;
   min-block-size: 6rem;

@@ -1055,9 +1055,9 @@ export function registerSliceSixJourneys(
         .click();
       const name = page.locator("#workspace-name");
       const slug = page.locator("#workspace-slug");
-      const save = page.getByRole("button", {
-        name: t("tenant.settings.actions.save"),
-        exact: true,
+      // Company sign-in has a Save of its own on the same page.
+      const save = page.locator('button[form="settings-form"]', {
+        hasText: t("tenant.settings.actions.save"),
       });
       const discard = page.getByRole("button", {
         name: t("tenant.settings.actions.discard"),

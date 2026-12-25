@@ -234,6 +234,28 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   await bot.closePanel();
   await editor.getByLabel(t("bot.editor.name")).fill(name);
   await expect(editor.getByText(t("bot.editor.localSaved"), { exact: true })).toBeVisible();
+  // The same browser, with this draft belonging to a colleague and one kept from before drafts had an owner.
+  const draftKeys = () => page.evaluate(() => Object.keys(localStorage).filter(key => /^wasalx:.*-draft:/u.test(key)));
+  const [ownKey] = await draftKeys();
+  const [, , , workspace, , ...source] = ownKey!.split(":");
+  const colleagueKey = ["wasalx:automation-draft:flow", workspace, "colleague", ...source].join(":");
+  const unownedKey = ["wasalx:workflow-draft", workspace, ...source].join(":");
+  const draft = await page.evaluate(({ ownKey, colleagueKey, unownedKey }) => {
+    const text = localStorage.getItem(ownKey)!;
+    localStorage.setItem(colleagueKey, text);
+    localStorage.setItem(unownedKey, text);
+    localStorage.removeItem(ownKey);
+    return text;
+  }, { ownKey: ownKey!, colleagueKey, unownedKey });
+  await page.reload();
+  await ready();
+  await expect.poll(draftKeys).toEqual([colleagueKey]);
+  await newFlow.click();
+  await expect(editor.getByLabel(t("bot.editor.name"))).not.toHaveValue(name);
+  await expect(page.getByText(t("bot.notice.recovered"), { exact: true })).toHaveCount(0);
+  await expect.poll(async () => (await draftKeys()).sort()).toEqual([colleagueKey, ownKey].sort());
+  expect(await page.evaluate(key => localStorage.getItem(key), colleagueKey)).toBe(draft);
+  await page.evaluate(({ key, text }) => localStorage.setItem(key, text), { key: ownKey!, text: draft });
   await page.reload();
   await ready();
   await newFlow.click();

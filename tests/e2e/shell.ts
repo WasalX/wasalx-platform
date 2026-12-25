@@ -38,6 +38,8 @@ export async function navigateToView(page: Page, view: string) {
     .first();
   if (await link.isVisible()) return link.click();
   const copy = await messages(page);
+  // A language change reloads the page, and it takes shortcuts only once it is ready.
+  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
   await page.keyboard.press("Control+K");
   const dialog = page.getByRole("dialog", {
     name: copy["tenant.quickJump.title"],

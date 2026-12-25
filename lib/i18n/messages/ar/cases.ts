@@ -233,6 +233,7 @@ export const arabicCaseMessages = {
   "mailboxes.folder": "المجلد",
   "mailboxes.password": "كلمة المرور",
   "mailboxes.passwordHelp": "محفوظة",
+  "mailboxes.passwordAgain": "تغيّر الخادم أو اسم المستخدم، لذا أدخل كلمة المرور مرة أخرى.",
   "mailboxes.saveDraft": "حفظ",
   "mailboxes.saved": "تم الحفظ",
   "mailboxes.active": "يعمل",

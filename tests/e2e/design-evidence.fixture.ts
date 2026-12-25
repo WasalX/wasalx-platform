@@ -337,13 +337,12 @@ export async function captureTenantDesign(
           page.locator('section[aria-labelledby="mailboxes-heading"]'),
           "Customer email lives in its own Settings section, not detached below General",
         ).toHaveCount(0);
-        const [prefix, slug] = await Promise.all(
-          [
-            ready.settings.locator(".input-prefix > span"),
-            ready.settings.locator("#workspace-slug"),
-          ].map(async (target) => (await readyBoundingBox(target))!),
+        await expect(ready.settings.locator("#workspace-slug")).toHaveCSS(
+          "direction",
+          "ltr",
         );
-        expect(prefix.x + prefix.width).toBeLessThanOrEqual(slug.x + 1);
+        // The short name opens nothing, so it is not shown as a web address.
+        await expect(ready.settings).not.toContainText("wasalx.app/");
         await expect(page.locator('button b[dir="auto"]')).toHaveCSS(
           "direction",
           "ltr",
