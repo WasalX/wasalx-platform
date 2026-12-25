@@ -1,14 +1,26 @@
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaRoutingConfigurationDto, MetaThreadActionDto, MetaThreadControlCommand, MetaThreadRoutingDto } from "../../lib/meta-routing-contract";
+import type { ApprovedTemplate, StartConversationOptions } from "../../lib/start-conversation-contract";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
 import { formatList } from "../../lib/i18n/format";
 import { captureViewport } from "./viewport-capture";
 
 const denials = new WeakMap<Page, { url: string; status: number }[]>();
+/** The approved template list every official number shows; other workspace requests pass through. */
+export async function installMetaTemplateListFixture(page: Page, templates: ApprovedTemplate[] = []) {
+  await page.route("**/api/inbox", route => {
+    const request = route.request().postDataJSON() as { operation?: string; input?: { connection_id?: string } } | null;
+    if (request?.operation !== "CONVERSATION_START_OPTIONS" || !request.input?.connection_id) return route.fallback();
+    const value: StartConversationOptions = { connections: [], connection_id: request.input.connection_id, templates_state: "READY", templates, teams: [] };
+    return route.fulfill({ json: value });
+  });
+}
+
 /** A conservative read fixture for other local portal journeys; never accepts a write. */
 export async function installMetaRoutingReadFixture(page: Page) {
+  await installMetaTemplateListFixture(page);
   await page.route("**/api/connections/*/meta/routing", route => {
     if (route.request().method() !== "GET") return route.fallback();
     const value: MetaRoutingConfigurationDto = { sessionId: "33000000-0000-4000-8000-000000000070", configurationVersion: 0, reviewVersion: 0,

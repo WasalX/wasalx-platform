@@ -25,6 +25,7 @@ export const tenantPortalFiles = [
   "app/Audit.tsx",
   "app/TeamAccess.tsx",
   "app/MetaCostDisclosure.tsx",
+  "app/MetaTemplateList.tsx",
 ];
 
 export function readTenantPortalSource() {
