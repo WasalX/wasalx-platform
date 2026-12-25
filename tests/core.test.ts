@@ -122,6 +122,6 @@ test("Connect number and the invite display name use the server's own rules", as
     // Token replacement's submit guard checks the same token rule on the token it sends.
     ["app/ConnectionDetail.tsx", /metaAccessTokenProblem\(token\) !== null/u],
     ["app/ConnectionDetail.tsx", /metaNumericIdProblem\(value\)/u],
-    ["app/TeamAccess.tsx", /invitationDisplayNameProblem\(displayName\)/u],
+    ["app/people/InviteDialog.tsx", /invitationDisplayNameProblem\(displayName\)/u],
   ] as const) assert.match(await readFile(new URL(`../${path}`, import.meta.url), "utf8"), rule, path);
 });

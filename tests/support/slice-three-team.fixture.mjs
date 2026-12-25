@@ -120,10 +120,15 @@ export async function assertSignedTeamBrowserJourneys(
               [2, "#member-state", "SUSPENDED", "SUSPENDED"],
             ]) {
               await manage();
-              await dialog.locator(field).selectOption(value);
+              if (field === "#member-state") await dialog.locator(field).click();
+              else await dialog.locator(field).selectOption(value);
               await dialog
                 .getByRole("button", {
-                  name: copy["tenant.team.member.save"],
+                  name: copy[
+                    field === "#member-state"
+                      ? "people.member.suspendConfirm"
+                      : "tenant.team.member.save"
+                  ],
                   exact: true,
                 })
                 .click();

@@ -367,26 +367,20 @@ export async function assertSignedSessionJourneys(
                 };
                 assert.deepEqual(await supportRequest(), [saved]);
                 await openView("/app?view=support");
-                const row = page
-                  .getByRole("row")
+                const request = page
+                  .getByRole("article")
                   .filter({ hasText: supportReason });
-                await row
-                  .getByRole("button", {
-                    name: copy("tenant.support.actions.review"),
-                  })
-                  .click();
-                const dialog = page.getByRole("dialog");
                 await expect(
-                  dialog.getByText(copy("tenant.support.drawer.readOnly"), {
+                  request.getByText(copy("people.support.ownerOnly"), {
                     exact: true,
                   }),
                 ).toBeVisible();
                 await expect(
-                  dialog.getByText(supportReason, { exact: true }),
+                  request.getByText(supportReason, { exact: true }),
                 ).toBeVisible();
                 for (const action of ["approve", "deny", "revoke"]) {
                   await expect(
-                    dialog.getByRole("button", {
+                    request.getByRole("button", {
                       name: copy(`tenant.support.actions.${action}Ellipsis`),
                     }),
                   ).toHaveCount(0);

@@ -228,16 +228,9 @@ export async function assertNativeStepUpJourneys(
               "wasalx_session",
               sessionPrefix,
             );
-          const row = page.getByRole("row").filter({ hasText: reason });
+          const row = page.getByRole("article").filter({ hasText: reason });
           const approve = async () => {
             await row
-              .getByRole("button", {
-                name: copy["tenant.support.actions.review"],
-                exact: true,
-              })
-              .click();
-            const dialog = page.getByRole("dialog");
-            await dialog
               .getByRole("button", {
                 name: copy["tenant.support.actions.approveEllipsis"],
                 exact: true,

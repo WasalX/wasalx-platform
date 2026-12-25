@@ -382,7 +382,7 @@ test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)
   assert.equal(arCases("inbox.channel.whatsapp"), "واتساب");
 });
 
-test("Team view organizes 3 URL-synced tabs, count badges, member search, and RBAC (#1380)", async () => {
+test("Team view keeps its URL-synced screens, attention count, member search, and RBAC (#1380)", async () => {
   const [app, team, supportTeams, teamCss, tenantUi] = await Promise.all([
     read("app/WasalXApp.tsx"),
     read("app/TeamAccess.tsx"),
@@ -392,8 +392,8 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   ]);
 
   // URL round-trip and unknown/restricted tab fallbacks.
-  const allTeamTabs = ["members", "teams", "accounts"];
-  const readOnlyTeamTabs = ["members", "accounts"];
+  const allTeamTabs = ["members", "teams", "accounts", "roles"];
+  const readOnlyTeamTabs = ["members", "accounts", "roles"];
   assert.equal(
     readUrlEnumParam("?view=team&tab=teams", "tab", allTeamTabs, "members"),
     "teams",
@@ -443,31 +443,25 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
     `${origin}/app?view=team`,
   );
 
-  // 3-tab .tabs workspace with ARIA roles, RTL-aware arrow keyboarding, and count/attention badges.
+  // Settings lists People and Teams; the address picks the screen and the attention count sits on its button.
   assert.match(
     team,
-    /const TEAM_TABS = \["members", "teams", "accounts"\] as const;/u,
+    /const TEAM_TABS = \["members", "teams", "accounts", "roles"\] as const;/u,
   );
   assert.match(
     team,
-    /className="tabs team-tabs"\s+role="tablist"\s+aria-label=\{t\("tenant\.team\.tabs\.label"\)\}/u,
+    /const PEOPLE_TABS: readonly TeamTab\[\] = \["members", "accounts", "roles"\];/u,
+  );
+  assert.doesNotMatch(team, /role="tab(?:list|panel)?"/u);
+  assert.match(team, /<nav aria-label=\{t\("people\.more"\)\}/u);
+  assert.match(
+    team,
+    /className="team-account-attention"\s+filled\s+hue=\{accountDanger \? "coral" : "amber"\}\s+icon="alert"/u,
   );
   assert.match(
     team,
-    /role="tab"\s+aria-selected=\{activeTab === item\}\s+aria-controls=\{`team-panel-\$\{item\}`\}/u,
+    /<span className="sr-only">[\s\S]{0,60}t\("people\.accountsAttention"\)/u,
   );
-  assert.match(
-    team,
-    /id=\{`team-panel-\$\{activeTab\}`\}\s+role="tabpanel"\s+aria-labelledby=\{`team-tab-\$\{activeTab\}`\}/u,
-  );
-  assert.match(
-    team,
-    /event\.key === "ArrowRight"\s*\?\s*\(direction === "rtl" \? -1 : 1\)\s*:\s*\(direction === "rtl" \? 1 : -1\)/u,
-  );
-  assert.match(team, /tenant\.team\.tabs\.pendingBadge/u);
-  assert.match(team, /tenant\.team\.tabs\.attentionLabel/u);
-  assert.match(team, /team-tab-badge-warning/u);
-  assert.match(team, /team-tab-badge-danger/u);
   assert.match(
     supportTeams,
     /onCountChange\?\.\(\{ count: teams\.length, hasMore: cursor !== null \}\)/u,
@@ -488,16 +482,16 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   // In-page / Toolbar member search filter + Empty no-matches state with one-click clear.
   assert.match(
     team,
-    /<Toolbar query=\{memberQuery\} setQuery=\{updateMemberQuery\} placeholder=\{t\("tenant\.team\.search\.placeholder"\)\}>/u,
+    /<Toolbar\s+query=\{memberQuery\}\s+setQuery=\{updateMemberQuery\}\s+placeholder=\{t\("tenant\.team\.search\.placeholder"\)\}\s*>/u,
   );
-  assert.match(team, /tenant\.team\.search\.noMembersTitle/u);
-  assert.match(team, /tenant\.team\.search\.noInvitationsTitle/u);
-  assert.match(team, /tenant\.team\.search\.clear/u);
+  assert.match(
+    team,
+    /<EmptyNote\s+action=\{\s*searchNeedle \? \(\s*<Button onClick=\{clearMemberQuery\}>\s*\{t\("tenant\.team\.search\.clear"\)\}[\s\S]{0,180}title=\{t\(\s*searchNeedle \? "people\.noMatches" : "people\.empty",?\s*\)\}/u,
+  );
   assert.match(tenantUi, /export function Empty\(\{\s*title,\s*body,\s*action,/u);
 
-  // Forced-colors and mobile parity rules live in TeamAccess.css.
-  assert.match(teamCss, /@media \(forced-colors: active\)/u);
-  assert.match(teamCss, /\.team-tab-panel > \.panel/u);
+  // Phone cards live in TeamAccess.css.
+  assert.match(teamCss, /\.team-members-table tbody tr/u);
 
   // Existing RBAC boundaries remain fail-closed and untouched.
   assert.deepEqual(
@@ -512,46 +506,42 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   assert.match(app, /const canManageTeam = can\(role, "team:write"\);/u);
   assert.match(
     team,
-    /const activeTab: TeamTab = tab === "teams" && !hasSupportTeams \? "members" : tab;/u,
+    /const allowed = hasSupportTeams \? TEAM_TABS : PEOPLE_TABS;/u,
   );
   assert.match(team, /data\.capabilities\.can_invite/u);
   assert.match(
     team,
-    /data\.capabilities\.can_manage_members && !\(role === "tenant_admin" && member\.role === "tenant_owner"\)/u,
+    /role === "tenant_admin" && personRole === "tenant_owner"/u,
   );
-  assert.match(team, /owner=\{role==="tenant_owner"\}/u);
+  assert.match(
+    team,
+    /data\.capabilities\.can_manage_members\s*\? ownerOnly\(member\.role\)\s*\? "owner"/u,
+  );
+  assert.match(team, /owner=\{role === "tenant_owner"\}/u);
 
   // EN and AR copy parity for all new Team tab & search keys.
   const en = createTranslator(englishTenantMessages);
   const ar = createTranslator(arabicTenantMessages);
   const teamKeys = [
-    "tenant.team.tabs.label",
-    "tenant.team.tabs.members",
-    "tenant.team.tabs.teams",
-    "tenant.team.tabs.accounts",
-    "tenant.team.tabs.pendingBadge",
-    "tenant.team.tabs.attentionLabel",
     "tenant.team.search.placeholder",
     "tenant.team.search.count",
     "tenant.team.search.clear",
-    "tenant.team.search.noMembersTitle",
-    "tenant.team.search.noMembersBody",
-    "tenant.team.search.noInvitationsTitle",
-    "tenant.team.search.noInvitationsBody",
   ];
-  for (const key of teamKeys) {
-    assert.ok(englishTenantMessages[key], `Missing EN key: ${key}`);
-    assert.ok(arabicTenantMessages[key], `Missing AR key: ${key}`);
-    assert.notEqual(englishTenantMessages[key], arabicTenantMessages[key]);
+  const peopleKeys = [
+    "people.more",
+    "people.accounts",
+    "people.accountsAttention",
+    "people.roles.title",
+    "people.noMatches",
+    "people.past",
+  ];
+  for (const key of [...teamKeys, ...peopleKeys]) {
+    assert.ok(englishMessages[key], `Missing EN key: ${key}`);
+    assert.ok(arabicMessages[key], `Missing AR key: ${key}`);
+    assert.notEqual(englishMessages[key], arabicMessages[key]);
   }
-  assert.equal(en("tenant.team.tabs.members"), "Members & invitations");
-  assert.equal(en("tenant.team.tabs.teams"), "Support teams");
-  assert.equal(en("tenant.team.tabs.accounts"), "Ticket accounts");
-  assert.equal(ar("tenant.team.tabs.members"), "الأعضاء والدعوات");
-  assert.equal(ar("tenant.team.tabs.teams"), "فرق الدعم");
-  assert.equal(ar("tenant.team.tabs.accounts"), "حسابات التذاكر");
-  assert.equal(en("tenant.team.tabs.pendingBadge", { count: "2" }), "2 pending");
-  assert.equal(ar("tenant.team.tabs.pendingBadge", { count: "٢" }), "٢ معلّقة");
+  assert.equal(englishMessages["people.accounts"], "Case accounts");
+  assert.equal(arabicMessages["people.accounts"], "حسابات الحالات");
   assert.equal(
     en("tenant.team.search.count", { visible: "1", total: "4" }),
     "1 of 4",
@@ -562,38 +552,7 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   );
 });
 
-test("Team tab badge resets nested span cascade for tone and forced-colors parity (#1380)", async () => {
-  const teamCss = await read("app/TeamAccess.css");
-
-  // Nested spans inside .team-tab-badge (such as the ! glyph) reset globals.css .tabs button span margin and inherit badge tone + forced-colors text.
-  assert.match(
-    teamCss,
-    /\.team-tabs button \.team-tab-badge span \{\s*margin-inline-start: 0;\s*color: inherit;\s*\}/u,
-  );
-  const dangerBadgeIndex = teamCss.indexOf(
-    ".team-tabs button .team-tab-badge-danger",
-  );
-  const nestedSpanIndex = teamCss.indexOf(
-    ".team-tabs button .team-tab-badge span",
-  );
-  assert.ok(
-    dangerBadgeIndex > 0 && nestedSpanIndex > dangerBadgeIndex,
-    "Nested badge span rule follows badge variant rules in non-descending specificity order",
-  );
-});
-
-test("Team active-tab scrollIntoView depends on boolean hasData, not data identity (#1380)", async () => {
-  const team = await read("app/TeamAccess.tsx");
-
-  assert.match(team, /const hasData = Boolean\(data\);/u);
-  assert.match(
-    team,
-    /useLayoutEffect\(\(\) => \{\s*if \(hasData\) tabsRef\.current\?\.querySelector<HTMLElement>\(`#team-tab-\$\{activeTab\}`\)\?\.scrollIntoView\(\{ block: "nearest", inline: "nearest" \}\);\s*\}, \[activeTab, hasData\]\);/u,
-  );
-  assert.doesNotMatch(team, /scrollIntoView[\s\S]{0,80}\[activeTab,\s*data\]/u);
-});
-
-test("SupportTeams reports paginated hasMore count, renders partial badge, and clears on 401/403 denial (#1380)", async () => {
+test("SupportTeams reports paginated hasMore count and clears on 401/403 denial (#1380)", async () => {
   const [app, team, supportTeams] = await Promise.all([
     read("app/WasalXApp.tsx"),
     read("app/TeamAccess.tsx"),
@@ -616,25 +575,10 @@ test("SupportTeams reports paginated hasMore count, renders partial badge, and c
     team,
     /supportTeamCount\?: \{ count: number; hasMore: boolean \} \| null/u,
   );
-  assert.match(
-    team,
-    /supportTeamCount\.hasMore\s*\?\s*\(\s*<span title=\{t\("tenant\.list\.loadedRecords"\)\}>\s*<bdi dir="ltr" aria-hidden="true">\{formatNumber\(supportTeamCount\.count, locale\)\}\+<\/bdi>\s*<span className="sr-only">[\s\S]{0,160}tenant\.team\.tabs\.moreCountLabel[\s\S]{0,160}<\/span>\s*<\/span>\s*\)\s*:\s*\(\s*<span>\{formatNumber\(supportTeamCount\.count, locale\)\}<\/span>\s*\)/u,
-  );
-
-  const en = createTranslator(englishTenantMessages);
-  const ar = createTranslator(arabicTenantMessages);
-  assert.equal(
-    en("tenant.team.tabs.moreCountLabel", { count: "50" }),
-    "50 or more loaded",
-  );
-  assert.equal(
-    ar("tenant.team.tabs.moreCountLabel", { count: "٥٠" }),
-    "٥٠ أو أكثر محمّلة",
-  );
 });
 
 test("Team copy avoids control API leaks and matches E.164 validation (#1377)", async () => {
-  const team = await read("app/TeamAccess.tsx");
+  const team = await read("app/people/MemberPanel.tsx");
 
   for (const [key, value] of Object.entries(englishMessages)) {
     assert.doesNotMatch(
@@ -651,7 +595,7 @@ test("Team copy avoids control API leaks and matches E.164 validation (#1377)", 
     );
   }
   assert.doesNotMatch(
-    arabicTenantMessages["tenant.team.member.protection"],
+    arabicMessages["people.member.self"],
     /وصل إكس/u,
   );
 
@@ -721,7 +665,7 @@ test("Team and Mailbox secondary section CTAs stay secondary while Invite remain
 
   assert.match(
     team,
-    /<button className="button primary icon-action" onClick=\{\(\) => setInviteOpen\(true\)\}><MarketingIcon name="plus" \/>\{t\("tenant\.team\.actions\.invite"\)\}<\/button>/u,
+    /<PageActions>\s*<Button\s+className=\{styles\.invite\}\s+onClick=\{\(\) => setInviteOpen\(true\)\}\s+variant="primary"\s*>\s*<MarketingIcon name="plus" \/>\s*\{t\("tenant\.team\.actions\.invite"\)\}\s*<\/Button>/u,
   );
   assert.match(
     supportTeams,
@@ -734,14 +678,27 @@ test("Team and Mailbox secondary section CTAs stay secondary while Invite remain
 });
 
 test("Decorative status glyphs and avatars in TeamAccess and WorkspaceAccess are aria-hidden (#1377)", async () => {
-  const [team, workspaceAccess] = await Promise.all([
-    read("app/TeamAccess.tsx"),
+  const [kit, workspaceAccess, ...people] = await Promise.all([
+    read("app/design-system/kit.tsx"),
     read("app/WorkspaceAccess.tsx"),
+    read("app/TeamAccess.tsx"),
+    read("app/people/InvitationPanel.tsx"),
+    read("app/people/InviteDialog.tsx"),
+    read("app/people/MemberPanel.tsx"),
+    read("app/people/PanelFeedback.tsx"),
+    read("app/people/RolesTable.tsx"),
+    read("app/people/SupportAccess.tsx"),
   ]);
+  const team = people.join("\n");
 
+  // Initials come only from the shared Avatar, which hides itself.
+  assert.match(
+    kit.slice(kit.indexOf("export function Avatar(")),
+    /^[\s\S]{0,900}?<span\s+aria-hidden="true"/u,
+  );
   assert.match(
     team,
-    /<span className="avatar small" aria-hidden="true">\{formatInitials\(item\.operator_display_name, locale\) \|\| "OP"\}<\/span>/u,
+    /<Avatar\s+initials=\{formatInitials\(request\.operator_display_name, locale\) \|\| "OP"\}/u,
   );
   assert.doesNotMatch(
     team,
@@ -750,12 +707,8 @@ test("Decorative status glyphs and avatars in TeamAccess and WorkspaceAccess are
   );
   assert.doesNotMatch(
     team,
-    /<span className="avatar small">/u,
-    "SupportAccess avatar.small must set aria-hidden=true",
-  );
-  assert.match(
-    team,
-    /<p className="support-origin-note"><span aria-hidden="true">i<\/span>\{t\("tenant\.support\.originNote"\)\}<\/p>/u,
+    /className="avatar/u,
+    "People and support access use the shared Avatar",
   );
 
   assert.doesNotMatch(

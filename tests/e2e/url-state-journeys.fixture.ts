@@ -108,7 +108,7 @@ export function registerUrlStateJourneys(
   const number = (value: number) => formatNumber(value, locale);
 
   if (role === "tenant_admin") {
-    test("Team member search and section tabs persist in the URL across reload and history", async ({
+    test("Team member search and screens persist in the URL across reload and history", async ({
       page,
     }) => {
       await page.route("**/api/team", (route) =>
@@ -116,31 +116,25 @@ export function registerUrlStateJourneys(
       );
       await open(page, "team");
       const workspace = page.locator("#main-content");
-      const tablist = workspace.getByRole("tablist", {
-        name: t("tenant.team.tabs.label"),
+      const accountsButton = workspace
+        .getByRole("navigation", { name: t("people.more"), exact: true })
+        .getByRole("button", { name: t("people.accounts") });
+      const back = workspace.getByRole("button", {
+        name: t("people.back"),
         exact: true,
-      });
-      const membersTab = tablist.getByRole("tab", {
-        name: t("tenant.team.tabs.members"),
-      });
-      const accountsTab = tablist.getByRole("tab", {
-        name: t("tenant.team.tabs.accounts"),
       });
       const search = workspace.getByRole("textbox", {
         name: t("tenant.team.search.placeholder"),
         exact: true,
       });
-      const memberRows = workspace.locator(".team-members-table tbody tr");
-      const invitations = workspace.locator(".team-invitations article");
+      const people = workspace.locator(".team-members-table tbody tr");
+      const invitations = people.filter({ hasText: t("people.invited") });
+      const memberRows = people.filter({ hasNotText: t("people.invited") });
       const searchMeta = workspace.locator(".team-search-meta");
-      const noMembers = workspace
-        .locator(".empty")
-        .filter({ hasText: t("tenant.team.search.noMembersTitle") });
-      const noInvitations = workspace
-        .locator(".empty")
-        .filter({ hasText: t("tenant.team.search.noInvitationsTitle") });
+      const noMatches = workspace.getByText(t("people.noMatches"), {
+        exact: true,
+      });
 
-      await expect(membersTab).toHaveAttribute("aria-selected", "true");
       await expect(memberRows).toHaveCount(3);
       await expect(invitations).toHaveCount(1);
       await expect(searchMeta).toHaveCount(0);
@@ -149,15 +143,14 @@ export function registerUrlStateJourneys(
       await page.keyboard.press("/");
       await expect(search).toBeFocused();
 
-      // A name query narrows members, shows the count, empties invitations and syncs q.
+      // A name query narrows members, shows the count, hides invitations and syncs q.
       await search.fill("rami");
       await expect(memberRows).toHaveCount(1);
       await expect(memberRows.first()).toContainText("rami@example.test");
       await expect(searchMeta).toContainText(
-        t("tenant.team.search.count", { visible: number(1), total: number(3) }),
+        t("tenant.team.search.count", { visible: number(1), total: number(4) }),
       );
       await expect(invitations).toHaveCount(0);
-      await expect(noInvitations).toBeVisible();
       await expect.poll(() => urlParam(page, "q")).toBe("rami");
 
       await page.reload();
@@ -166,7 +159,7 @@ export function registerUrlStateJourneys(
       await expect(memberRows).toHaveCount(1);
       await expect(memberRows.first()).toContainText("rami@example.test");
       await expect(searchMeta).toContainText(
-        t("tenant.team.search.count", { visible: number(1), total: number(3) }),
+        t("tenant.team.search.count", { visible: number(1), total: number(4) }),
       );
 
       // The count's clear action restores every member and the invitation and drops q.
@@ -181,28 +174,29 @@ export function registerUrlStateJourneys(
       await expect(invitations).toHaveCount(1);
       await expect.poll(() => urlParam(page, "q")).toBeNull();
 
-      // An invitation-only match shows the no-members state with the invitation still listed.
+      // An invitation-only match lists just the invitation.
       await search.fill("dana");
-      await expect(noMembers).toBeVisible();
+      await expect(noMatches).toHaveCount(0);
       await expect(memberRows).toHaveCount(0);
       await expect(invitations).toHaveCount(1);
       await expect(invitations.first()).toContainText("dana@example.test");
       await expect(searchMeta).toContainText(
-        t("tenant.team.search.count", { visible: number(0), total: number(3) }),
+        t("tenant.team.search.count", { visible: number(1), total: number(4) }),
       );
 
-      // A query with no match empties both lists; the empty state's clear action restores them.
+      // A query with no match empties the list; the empty state's clear action restores them.
       await search.fill("no-such-member-1418");
-      await expect(noMembers).toBeVisible();
-      await expect(noInvitations).toBeVisible();
+      await expect(noMatches).toBeVisible();
+      await expect(people).toHaveCount(0);
       await expect.poll(() => urlParam(page, "q")).toBe("no-such-member-1418");
-      await noMembers
+      await workspace
+        .locator(".team-panel")
         .getByRole("button", {
           name: t("tenant.team.search.clear"),
           exact: true,
         })
         .click();
-      await expect(noMembers).toHaveCount(0);
+      await expect(noMatches).toHaveCount(0);
       await expect(memberRows).toHaveCount(3);
       await expect(invitations).toHaveCount(1);
       await expect(search).toHaveValue("");
@@ -213,14 +207,13 @@ export function registerUrlStateJourneys(
         name: t("tenant.workspaceAccess.title"),
         exact: true,
       });
-      await accountsTab.click();
-      await expect(accountsTab).toHaveAttribute("aria-selected", "true");
+      await accountsButton.click();
+      await expect(people).toHaveCount(0);
       await expect(accounts).toBeVisible();
       await expect.poll(() => urlParam(page, "tab")).toBe("accounts");
 
       await page.reload();
       await waitForTenantView(page, "team");
-      await expect(accountsTab).toHaveAttribute("aria-selected", "true");
       await expect(accounts).toBeVisible();
       await expect.poll(() => urlParam(page, "tab")).toBe("accounts");
 
@@ -232,8 +225,7 @@ export function registerUrlStateJourneys(
       await page.goBack();
       await waitForTenantView(page, "team");
       await expect.poll(() => urlParam(page, "tab")).toBe("accounts");
-      await expect(accountsTab).toHaveAttribute("aria-selected", "true");
-      await expect(membersTab).toHaveAttribute("aria-selected", "false");
+      await expect(people).toHaveCount(0);
       await expect(accounts).toBeVisible();
 
       await page.goForward();
@@ -241,11 +233,11 @@ export function registerUrlStateJourneys(
       expect(urlParam(page, "tab")).toBeNull();
       await page.goBack();
       await waitForTenantView(page, "team");
-      await expect(accountsTab).toHaveAttribute("aria-selected", "true");
+      await expect(accounts).toBeVisible();
 
       // The default tab is not written to the URL.
-      await membersTab.click();
-      await expect(membersTab).toHaveAttribute("aria-selected", "true");
+      await back.click();
+      await expect(accounts).toHaveCount(0);
       await expect(memberRows).toHaveCount(3);
       await expect.poll(() => urlParam(page, "tab")).toBeNull();
     });

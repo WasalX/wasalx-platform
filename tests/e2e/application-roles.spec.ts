@@ -22,30 +22,39 @@ installApplicationHooks();
 
     await open(page, "team");
     await expect(
-      page.getByRole("region", { name: "Team access summary" }),
-    ).toContainText("Tenant owner");
-    await page.getByRole("button", { name: /Invite member/u }).click();
+      page.getByRole("row").filter({ hasText: "Maya Al-Salem" }),
+    ).toContainText("Owner");
+    await page.getByRole("button", { name: "Invite", exact: true }).click();
     const inviteDialog = page.getByRole("dialog", {
-      name: "Invite a team member",
+      name: "Invite someone",
     });
     await inviteDialog
-      .getByLabel("Email address")
+      .getByLabel(/^Email/u)
       .fill(`e2e.operator+retry-${testInfo.retry}@example.test`);
-    await inviteDialog.getByLabel("Display name").fill("E2E Operator");
+    await inviteDialog.getByLabel(/^Name/u).fill("E2E Operator");
     await inviteDialog.getByRole("button", { name: "Send invitation" }).click();
     const invitationFeedback = page.locator('.team-feedback[role="status"]');
     await expect(invitationFeedback).toBeVisible();
-    await expect(invitationFeedback).toContainText("Invitation scheduled.");
+    await expect(invitationFeedback).toContainText("Invitation saved.");
 
     await open(page, "support");
-    await page.getByRole("button", { name: "Review" }).first().click();
-    const supportDialog = page.getByRole("dialog");
-    await expect(
-      supportDialog.getByRole("button", { name: "Approve metadata access…" }),
-    ).toBeVisible();
-    await supportDialog
-      .getByRole("button", { name: "Close support access" })
+    const pendingRequest = page
+      .getByRole("article")
+      .filter({ hasText: "asks to look in" })
+      .first();
+    await pendingRequest
+      .getByRole("button", { name: "Allow…", exact: true })
       .click();
+    const supportDecision = page.getByRole("alertdialog", {
+      name: "Allow WasalX support to look in?",
+    });
+    await expect(
+      supportDecision.getByRole("button", { name: "Allow access", exact: true }),
+    ).toBeEnabled();
+    await supportDecision
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click();
+    await expect(supportDecision).toHaveCount(0);
 
     await open(page, "settings");
     await page.getByRole("tab", { name: "Privacy & retention" }).click();

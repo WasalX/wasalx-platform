@@ -16,7 +16,6 @@ import {
   formatRelativeTime,
 } from "../../lib/i18n/format.ts";
 import { languageTag } from "../../lib/i18n/locales.ts";
-import { pluralCategory } from "../../lib/i18n/translate.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 import { parseTicketEventFlow } from "../../packages/core/src/ticket-event-flow.ts";
@@ -28,12 +27,6 @@ import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalFo
 
 const now = "2026-11-28T12:00:00.000Z";
 
-// An info mark beside wrapping text stays a circle; a flex row must not squash it.
-async function expectRoundMark(mark: Locator) {
-  await expect(mark).toBeVisible();
-  const box = (await readyBoundingBox(mark))!;
-  expect(box.width).toBeCloseTo(box.height, 0);
-}
 const member = {
   id: "32000000-0000-4000-8000-000000000061",
   user_id: "32000000-0000-4000-8000-000000000062",
@@ -279,7 +272,22 @@ export function registerTeamActionJourneys(
   const memberRow = (page: Page) =>
     page.getByRole("row").filter({ hasText: member.email });
   const invitationRow = (page: Page, email: string) =>
-    page.getByRole("article").filter({ hasText: email });
+    page.getByRole("row").filter({ hasText: email });
+  // An invitation opens from its row in the People list; its actions are in the panel.
+  const openInvitation = async (page: Page, email: string) => {
+    await invitationRow(page, email)
+      .getByRole("button", { name: t("tenant.team.actions.manage"), exact: true })
+      .click();
+    const panel = page.getByRole("dialog", { name: t("people.invitation.title"), exact: true });
+    await expect(panel.getByText(email, { exact: true })).toBeVisible();
+    return panel;
+  };
+  const inviteButton = (page: Page) =>
+    page.getByRole("button", { name: t("tenant.team.actions.invite"), exact: true });
+  const toolbarButton = (page: Page, key: "people.accounts" | "people.roles.title") =>
+    page.getByRole("navigation", { name: t("people.more"), exact: true }).getByRole("button", { name: t(key) });
+  const backToPeople = (page: Page) =>
+    page.locator(".team-layout").getByRole("button", { name: t("people.back"), exact: true });
   const notice = (page: Page) => page.locator('.team-feedback[role="status"]');
 
   // A rejected field's border and focus outline both take the theme's danger token (issue 919).
@@ -321,7 +329,7 @@ export function registerTeamActionJourneys(
       })
       .click();
     return page.getByRole("dialog", {
-      name: `${t("tenant.team.member.title")} ${member.display_name}`,
+      name: member.display_name,
       exact: true,
     });
   }
@@ -334,9 +342,13 @@ export function registerTeamActionJourneys(
       data.invitations.push(unknownInvitation);
       const writes = await openTeam(page, data);
       await expect(
-        memberRow(page).getByText(t("tenant.team.readOnly"), { exact: true }),
+        page.locator(".team-layout").getByText(t("tenant.team.readOnly"), { exact: true }),
       ).toBeVisible();
       const team = page.locator(".team-layout");
+      await expect(memberRow(page)).toBeVisible();
+      // Rows a read-only role sees carry no control, and an invitation it may not see is not listed.
+      await expect(team.getByRole("table").getByRole("button")).toHaveCount(0);
+      await expect(invitationRow(page, invitation.email)).toHaveCount(0);
       await expect(
         team.getByText(t("tenant.team.invitations.restrictedBody"), {
           exact: true,
@@ -350,7 +362,7 @@ export function registerTeamActionJourneys(
         "revoke",
       ] as const) {
         await expect(
-          team.getByRole("button", {
+          page.getByRole("button", {
             name: t(`tenant.team.actions.${key}`),
             exact: true,
           }),
@@ -370,7 +382,7 @@ export function registerTeamActionJourneys(
     });
   }
 
-  test("Team tablist with ticket-account attention badge does not overflow the viewport horizontally", async ({
+  test("Team toolbar with the case-account attention count does not overflow the viewport horizontally", async ({
     page,
   }, testInfo) => {
     const data = teamData(true);
@@ -402,25 +414,18 @@ export function registerTeamActionJourneys(
       }),
     );
     await openTeam(page, data);
-    const tablist = page.getByRole("tablist", {
-      name: t("tenant.team.tabs.label"),
-      exact: true,
-    });
-    const accountsTab = tablist.getByRole("tab", {
-      name: t("tenant.team.tabs.accounts"),
-    });
-    await expect(accountsTab.locator(".team-tab-badge .sr-only")).toHaveText(
-      new RegExp(t("tenant.team.tabs.attentionLabel"), "u"),
+    const accountsButton = toolbarButton(page, "people.accounts");
+    await expect(accountsButton.locator(".team-account-attention .sr-only")).toContainText(
+      t("people.accountsAttention"),
     );
+    await expect(accountsButton).toContainText(formatNumber(1, locale));
     const geometry = await page.evaluate(async () => {
       await document.fonts.ready;
       const root = document.documentElement;
-      const tabs = document.querySelector<HTMLElement>(".tabs.team-tabs");
       return {
         innerWidth: window.innerWidth,
         clientWidth: root.clientWidth,
         scrollWidth: root.scrollWidth,
-        tabsPosition: tabs ? getComputedStyle(tabs).position : null,
       };
     });
     if (testInfo.project.name === "mobile-390") {
@@ -428,7 +433,10 @@ export function registerTeamActionJourneys(
       expect(geometry.innerWidth).toBeLessThanOrEqual(390);
     }
     expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.innerWidth);
-    expect(geometry.tabsPosition).toBe("relative");
+    for (const key of ["people.roles.title", "people.accounts"] as const) {
+      const box = await readyBoundingBox(toolbarButton(page, key));
+      expect(box !== null && box.x >= 0 && box.x + box.width <= geometry.clientWidth).toBe(true);
+    }
   });
 
   if (locale === "ar") {
@@ -459,45 +467,31 @@ export function registerTeamActionJourneys(
 
         const team = page.locator(".team-layout");
         const skeleton = team.locator('.team-skeleton[aria-busy="true"]');
-        const summary = team.getByRole("region", { name: t("tenant.team.summary.label") });
-        const tablist = team.getByRole("tablist", { name: t("tenant.team.tabs.label"), exact: true });
-        const membersTab = tablist.getByRole("tab", { name: t("tenant.team.tabs.members") });
-        const teamsTab = tablist.getByRole("tab", { name: t("tenant.team.tabs.teams") });
-        const accountsTab = tablist.getByRole("tab", { name: t("tenant.team.tabs.accounts") });
-        const members = team.locator(".team-panel").filter({
-          has: page.getByRole("heading", { name: t("tenant.team.members.title"), exact: true }),
-        });
-        const invitations = team.locator(".team-panel").filter({
-          has: page.getByRole("heading", { name: t("tenant.team.invitations.title"), exact: true }),
-        });
+        const people = team.locator(".team-panel");
         const support = team.getByRole("region", { name: t("teamsAdmin.title"), exact: true });
         const accounts = team.getByRole("region", { name: t("tenant.workspaceAccess.title"), exact: true });
         const top = (target: Locator) => target.evaluate((element) =>
           element.getBoundingClientRect().top + window.scrollY,
         );
-        const anchors = () => Promise.all([summary, tablist].map(top));
-        const expectAnchored = async (before: number[]) => {
-          const after = await anchors();
-          for (const [index, position] of before.entries()) {
-            expect(Math.abs(after[index]! - position)).toBeLessThanOrEqual(1);
-          }
-        };
-
         try {
           await open(page, "team");
-          await expect(skeleton).toHaveCSS("min-block-size", width === 390 ? "1184px" : "736px");
+          await expect(skeleton).toHaveCSS("min-block-size", "480px");
           await page.evaluate(() => document.fonts.ready);
           const skeletonTop = await top(skeleton);
           teamRead.resolve();
           await expect(skeleton).toHaveCount(0);
           await expect(memberRow(page)).toBeVisible();
           await expect(invitationRow(page, invitation.email)).toBeVisible();
-          await expect(members).toBeVisible();
-          await expect(invitations).toBeVisible();
-          expect(Math.abs(await top(summary) - skeletonTop)).toBeLessThanOrEqual(1);
-          const loading = await anchors();
+          await expect(people).toBeVisible();
+          // The first thing in the layout takes the skeleton's place.
+          expect(
+            Math.abs(await top(team.locator(":scope > *").first()) - skeletonTop),
+          ).toBeLessThanOrEqual(1);
 
-          await teamsTab.click();
+          const panel = await manageMember(page);
+          await panel.getByRole("button", { name: t("people.member.teams"), exact: true }).click();
+          await expect(panel).toHaveCount(0);
+          await expect(people).toHaveCount(0);
           const supportLoading = support.getByRole("status").filter({ hasText: t("teamsAdmin.loading") });
           await expect(supportLoading).toBeVisible();
           const supportTop = await top(support);
@@ -507,21 +501,21 @@ export function registerTeamActionJourneys(
             exact: true,
           })).toBeVisible();
           await expect(supportLoading).toHaveCount(0);
-          await expectAnchored(loading);
           expect(Math.abs(await top(support) - supportTop)).toBeLessThanOrEqual(1);
 
-          await accountsTab.click();
+          await page.goBack();
+          await expect(people).toBeVisible();
+          await toolbarButton(page, "people.accounts").click();
           const accessLoading = accounts.getByRole("status").filter({ hasText: t("tenant.team.loading") });
           await expect(accessLoading).toHaveCSS("min-block-size", width === 390 ? "120px" : "88px");
           const accountsTop = await top(accounts);
           accessRead.resolve();
           await expect(accounts.getByText(t("tenant.workspaceAccess.disabled"), { exact: true })).toBeVisible();
           await expect(accessLoading).toHaveCount(0);
-          await expectAnchored(loading);
           expect(Math.abs(await top(accounts) - accountsTop)).toBeLessThanOrEqual(1);
-          expect(accountsTop).toBeGreaterThan(loading[1]!);
 
-          await membersTab.click();
+          await backToPeople(page).click();
+          await expect(people).toBeVisible();
         } finally {
           teamRead.resolve();
           supportRead.resolve();
@@ -549,7 +543,7 @@ export function registerTeamActionJourneys(
           await expect(control).toBeFocused();
           await people.click();
 
-          await team.getByRole("button", { name: t("tenant.team.actions.invite"), exact: true }).click();
+          await inviteButton(page).click();
           const dialog = page.getByRole("dialog");
           const close = dialog.getByRole("button", { name: t("tenant.team.invite.close"), exact: true });
           await expectArabicMobileFit(dialog.locator(".modal"));
@@ -575,7 +569,7 @@ export function registerTeamActionJourneys(
         const rows = (await response.json()) as Record<string, unknown>[];
         await route.fulfill({
           response,
-          json: rows.map((row) => {
+          json: [...rows, { ...rows[0], id: "51000000-0000-4000-8000-0000000000ff", state: "DENIED", access_expires_at: null }].map((row) => {
             const accessExpiresAt = row.access_expires_at ? activeUntil : null;
             const initialState = accessExpiresAt ? "APPROVED" : "PENDING";
             // The backend can expire its synthetic seed rows before this snapshot.
@@ -745,10 +739,7 @@ export function registerTeamActionJourneys(
             team.getByText(t("tenant.loading.section"), { exact: true }),
           ).toHaveCount(0);
           if (name !== "support-teams") {
-            await expect(
-              team.locator(`time[datetime="${member.updated_at}"]`),
-            ).toHaveText(formatPastRelativeTime(member.updated_at, locale, captureTime));
-            await expect(team.locator(".team-invite-meta small")).toHaveText(
+            await expect(invitationRow(page, invitation.email).locator("small").last()).toHaveText(
               `${t("tenant.team.invitations.expires")} ${formatRelativeTime(invitation.expires_at, locale, captureTime)}`,
             );
           }
@@ -761,102 +752,69 @@ export function registerTeamActionJourneys(
         });
       };
 
-      const pendingStatus = t("tenant.status.inProgress");
-      const pending = page.getByRole("row").filter({
-        has: page.getByText(pendingStatus, { exact: true }),
-      });
-      const review = pending.getByRole("button", {
-        name: t("tenant.support.actions.review"),
-        exact: true,
-      });
-      const pendingLabel = pending.getByText(pendingStatus, { exact: true });
-      await pendingLabel.scrollIntoViewIfNeeded();
-      const approvedLabel = page
-        .locator(".support-requests")
-        .getByText(t("tenant.status.approved"), { exact: true });
-      await approvedLabel.scrollIntoViewIfNeeded();
-      await expect(pendingLabel).toBeInViewport();
-      await expect(approvedLabel).toBeInViewport();
+      const requests = page.locator(".support-layout").getByRole("article");
+      const pending = requests.filter({ hasText: t("people.support.requestExpires") });
+      const approved = requests.filter({ hasNotText: t("people.support.requestExpires") });
+      await expect(pending).toHaveCount(1);
+      await expect(approved).toHaveCount(1);
+      const pendingLabel = pending.getByRole("heading", { level: 2 });
+      const approvedLabel = approved.getByRole("heading", { level: 2 });
+      await expect(pendingLabel).toContainText("Nora · WasalX Support");
+      await expect(pending.locator(`time[datetime="${new Date(captureTime + 23 * 3_600_000).toISOString()}"]`)).toBeVisible();
+      await expect(approved.locator(`time[datetime="${activeUntil}"]`)).toHaveText(
+        formatRelativeTime(activeUntil, locale, captureTime),
+      );
       // Avatar initials skip the "·" separator in operator names (#920).
-      const supportAvatar = page
-        .locator(".support-requests tr", { hasText: "Nora · WasalX Support" })
-        .locator(".avatar");
+      const earlier = page.getByRole("region", { name: t("people.support.earlier"), exact: true });
+      const supportAvatar = earlier.getByRole("listitem").locator('[aria-hidden="true"]').first();
       await expect(supportAvatar).toHaveText("NW");
       await expect(supportAvatar).not.toContainText("·");
-      // At 390 px the requests table stacks, so operator, status and Review need no sideways scroll (#934).
+      // At 390 px who, why and the time left need no sideways scroll (#934).
       if (testInfo.project.name === "mobile-390") {
         const viewport = page.viewportSize()?.width ?? 0;
-        const supportRow = page.locator(".support-requests tr", { hasText: "Nora · WasalX Support" });
-        expect(
-          await page.locator(".support-requests table").evaluate((table) => (table.parentElement ? table.parentElement.scrollWidth - table.parentElement.clientWidth : -1)),
-        ).toBe(0);
-        for (const target of [
-          supportRow.locator("td").first(),
-          supportRow.locator(".status"),
-          supportRow.getByRole("button", { name: t("tenant.support.actions.review"), exact: true }),
-        ]) {
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport);
+        for (const target of [pendingLabel, pending.locator("time"), pending.locator("dl")]) {
           const box = await readyBoundingBox(target);
           expect(box !== null && box.x >= 0 && box.x + box.width <= viewport).toBe(true);
         }
-        await expectRoundMark(page.locator(".support-origin-note > span"));
       }
-      await capture("support-access", "support", pendingLabel, approvedLabel);
-      await review.click();
-      const reviewDialog = page.getByRole("dialog");
-      await expect(
-        reviewDialog.getByText(pendingStatus, { exact: true }),
-      ).toBeVisible();
-      await expect(
-        reviewDialog.getByText(t("tenant.support.drawer.readOnly"), { exact: true }),
-      ).toBeVisible();
-      if (testInfo.project.name === "mobile-390") {
-        await expectRoundMark(reviewDialog.locator(".group-config-readonly > span"));
+      await pendingLabel.scrollIntoViewIfNeeded();
+      await capture("support-access", "support", pendingLabel);
+      // Only an owner decides: an administrator reads both requests and gets no decision button.
+      for (const request of [pending, approved]) {
+        await expect(request.getByText(t("people.support.ownerOnly"), { exact: true })).toBeVisible();
+        await expect(request.getByRole("button")).toHaveCount(0);
+        // The privacy boundary is stated on every request.
+        await expect(request.getByText(t("people.support.neverSeesList"), { exact: true })).toBeVisible();
+        await expect(request.getByText(t("people.support.scope.operational_metadata"), { exact: true })).toBeVisible();
       }
-      // Every fact row is full and no cell at the inline end keeps a divider (#920).
-      const facts = await reviewDialog.locator(".support-request-facts").evaluate((list) => {
+      // Every fact row is full width, and the head, facts and note share one inline start (#920, #1040).
+      const card = await approved.evaluate((article) => {
+        const list = article.querySelector("dl")!;
         const box = list.getBoundingClientRect();
-        return Array.from(list.children, (cell) => {
-          const rect = cell.getBoundingClientRect();
-          const style = getComputedStyle(cell);
-          const endGap = style.direction === "rtl" ? rect.left - box.left : box.right - rect.right;
-          return { top: rect.top, full: Math.abs(rect.width - box.width) < 1, atEnd: Math.abs(endGap) < 1, endBorder: style.borderInlineEndWidth };
-        });
+        const start = (element: Element) => {
+          const rect = element.getBoundingClientRect();
+          return Math.round(getComputedStyle(article).direction === "rtl" ? rect.right : rect.left);
+        };
+        return {
+          full: Array.from(list.children, (row) => Math.abs(row.getBoundingClientRect().width - box.width) < 1),
+          starts: Array.from(article.children, start),
+        };
       });
-      expect(facts.length).toBeGreaterThan(0);
-      for (const cell of facts) {
-        expect(cell.full || facts.filter((other) => other.top === cell.top).length > 1).toBe(true);
-        if (cell.atEnd) expect(cell.endBorder).toBe("0px");
-      }
-      // Issue 1040: header, body, section headings and evidence cells share the 16 px inset, in operator language.
-      const insets = await reviewDialog.locator(".operational-drawer").evaluate((panel) => {
-        const start = (element: Element) => getComputedStyle(element).paddingInlineStart;
-        return [
-          ".group-drawer-head",
-          ".operational-drawer-body",
-          ".connection-detail-section-head",
-          ".support-request-facts > div",
-          ".support-metadata-preview > span",
-        ].map((selector) => [selector, Array.from(panel.querySelectorAll(selector), start)] as const);
-      });
-      for (const [selector, values] of insets) {
-        expect(values.length, selector).toBeGreaterThan(0);
-        expect(values, selector).toEqual(values.map(() => "16px"));
-      }
-      await expect(reviewDialog.getByText(t("tenant.support.drawer.deliveryHealthBody"), { exact: true })).toBeVisible();
-      expect(t("tenant.support.drawer.deliveryHealthBody")).not.toMatch(/\bsafe\b|آمن/u);
-      await capture(
-        "support-access-review",
-        "support",
-        reviewDialog.locator(".group-drawer-head"),
-        reviewDialog.locator(".support-request-facts"),
-      );
+      expect(card.full).toEqual([true, true, true]);
+      expect(new Set(card.starts).size).toBe(1);
+      await capture("support-access-review", "support", approvedLabel, approved.locator("dl"));
 
       await open(page, "team");
       expect(await page.evaluate(() => Date.now())).toBe(captureTime);
-      const teamTabs = team.getByRole("tablist", { name: t("tenant.team.tabs.label"), exact: true });
-      await teamTabs.getByRole("tab", { name: t("tenant.team.tabs.accounts") }).click();
+      await toolbarButton(page, "people.accounts").click();
       await expect(accountsReady).toBeVisible();
-      await teamTabs.getByRole("tab", { name: t("tenant.team.tabs.teams") }).click();
+      await backToPeople(page).click();
+      const memberPanel = await manageMember(page);
+      await expect(memberPanel.locator(`time[datetime="${member.updated_at}"]`)).toHaveText(
+        formatPastRelativeTime(member.updated_at, locale, captureTime),
+      );
+      await memberPanel.getByRole("button", { name: t("people.member.teams"), exact: true }).click();
       const supportTeams = page.getByRole("region", {
         name: t("teamsAdmin.title"),
         exact: true,
@@ -903,50 +861,23 @@ export function registerTeamActionJourneys(
         "team",
         openTeam,
       );
-      await teamTabs.getByRole("tab", { name: t("tenant.team.tabs.members") }).click();
-      // The Members and Invitations panels keep the 16 px section gap.
-      const membersPanel = page.locator("section.panel").filter({
-        has: page.getByRole("heading", {
-          name: t("tenant.team.members.title"),
-          exact: true,
-        }),
-      });
-      const invitations = page.locator("section.panel").filter({
-        has: page.getByRole("heading", {
-          name: t("tenant.team.invitations.title"),
-          exact: true,
-        }),
-      });
-      const membersBox = await readyBoundingBox(membersPanel);
-      const invitationsBox = await readyBoundingBox(invitations);
-      expect(
-        Math.round((invitationsBox?.y ?? 0) - ((membersBox?.y ?? 0) + (membersBox?.height ?? 0))),
-      ).toBe(16);
-
-      const membersHeading = page.getByRole("heading", {
-        name: t("tenant.team.members.title"),
-        exact: true,
-      });
-      await membersHeading.evaluate((heading) =>
-        heading.scrollIntoView({ block: "center", behavior: "instant" }),
+      await page.goBack();
+      // People and waiting invitations share one list.
+      const membersTable = page.getByRole("table").filter({ has: memberRow(page) });
+      await expect(membersTable).toHaveCount(1);
+      await expect(membersTable.getByRole("row").filter({ hasText: invitation.email })).toHaveCount(1);
+      await memberRow(page).evaluate((row) =>
+        row.scrollIntoView({ block: "center", behavior: "instant" }),
       );
       const memberName = memberRow(page).getByText(member.display_name, {
         exact: true,
       });
-      await expect(membersHeading).toBeInViewport();
       await expect(memberName).toBeInViewport();
-      await expect(
-        page.getByRole("region", { name: t("tenant.team.summary.label") }).getByText(
-          t("tenant.team.summary.identities.one").replace("{count}", new Intl.NumberFormat(languageTag(locale)).format(1)),
-          { exact: true },
-        ),
-      ).toBeVisible();
       await expect(
         invitationRow(page, invitation.email).getByText(t("tenant.role.agent"), { exact: true }),
       ).toHaveCount(1);
       if (testInfo.project.name === "mobile-390") {
         const viewport = page.viewportSize()?.width ?? 0;
-        const membersTable = page.getByRole("table").filter({ has: memberRow(page) });
         expect(
           await membersTable.evaluate((table) => (table.parentElement ? table.parentElement.scrollWidth - table.parentElement.clientWidth : -1)),
         ).toBe(0);
@@ -966,10 +897,10 @@ export function registerTeamActionJourneys(
         const warning = getComputedStyle(probe).color;
         probe.remove();
         const badge = cell.querySelector(".status");
-        const note = cell.querySelector("[data-native-observation]");
+        const note = cell.querySelector("[data-native-observation] small");
         return {
           warning,
-          state: note?.getAttribute("data-native-observation"),
+          state: cell.querySelector("[data-native-observation]")?.getAttribute("data-native-observation"),
           badge: badge ? getComputedStyle(badge).color : null,
           note: note ? getComputedStyle(note).color : null,
         };
@@ -977,7 +908,7 @@ export function registerTeamActionJourneys(
       expect(tones.state).toBe("UNVERIFIED");
       expect([tones.badge, tones.note]).toEqual([tones.warning, tones.warning]);
       // Revoke is a danger button as tall as Resend, with a 24 px target (44 px on coarse pointers).
-      const invitationActions = invitationRow(page, invitation.email);
+      const invitationActions = await openInvitation(page, invitation.email);
       const buttonLook = (button: Locator) =>
         button.evaluate((element) => {
           const probe = document.createElement("span");
@@ -994,18 +925,21 @@ export function registerTeamActionJourneys(
       expect([revokeLook.color, revokeLook.border, revokeLook.height]).toEqual([revokeLook.danger, "solid", resendLook.height]);
       const coarsePointer = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
       expect(Math.min(revokeLook.width, revokeLook.height)).toBeGreaterThanOrEqual(coarsePointer ? 44 : 24);
-      // The outbound mark mirrors in right-to-left.
-      expect(await invitationActions.locator(".team-invite-icon").evaluate((mark) => getComputedStyle(mark).transform)).toBe(
-        locale === "ar" ? "matrix(-1, 0, 0, 1, 0, 0)" : "none",
-      );
+      await invitationActions.getByRole("button", { name: t("tenant.team.invite.close"), exact: true }).click();
+      await expect(invitationActions).toHaveCount(0);
+      // The mark that opens a row mirrors in right-to-left.
+      expect(
+        await invitationRow(page, invitation.email)
+          .getByRole("button", { name: t("tenant.team.actions.manage"), exact: true })
+          .locator("svg")
+          .evaluate((mark) => getComputedStyle(mark).transform),
+      ).toBe(locale === "ar" ? "matrix(-1, 0, 0, 1, 0, 0)" : "none");
       await capture(
         "team-access-members",
         "team",
         memberName,
       );
-      await page
-        .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
-        .click();
+      await inviteButton(page).click();
       const invite = page.getByRole("dialog", {
         name: t("tenant.team.invite.title"),
       });
@@ -1237,7 +1171,7 @@ export function registerTeamActionJourneys(
     });
   }
 
-  test("Team shows zero members and the empty invitation state", async ({
+  test("Team shows an empty people list and no invitation history", async ({
     page,
   }) => {
     const data = teamData(true);
@@ -1245,47 +1179,20 @@ export function registerTeamActionJourneys(
     data.invitations = [];
     await openTeam(page, data);
 
-    const summary = page.getByRole("region", {
-      name: t("tenant.team.summary.label"),
-    });
-    const zero = new Intl.NumberFormat(languageTag(locale)).format(0);
-    await expect(
-      summary.getByText(
-        t(`tenant.team.summary.identities.${pluralCategory(locale, 0)}`).replace("{count}", zero),
-        { exact: true },
-      ),
-    ).toBeVisible();
-    const members = page.locator("section").filter({
-      has: page.getByRole("heading", {
-        name: t("tenant.team.members.title"),
-        exact: true,
-      }),
-    });
-    await expect(members.getByRole("table")).toBeVisible();
-    await expect(members.getByRole("row")).toHaveCount(1);
-
-    const invitations = page.locator("section").filter({
-      has: page.getByRole("heading", {
-        name: t("tenant.team.invitations.title"),
-        exact: true,
-      }),
-    });
-    for (const key of [
-      "tenant.team.invitations.emptyTitle",
-      "tenant.team.invitations.emptyBody",
-    ] as const) {
-      await expect(invitations.getByText(t(key), { exact: true })).toBeVisible();
-    }
-    await expect(invitations.getByRole("article")).toHaveCount(0);
+    const people = page.getByRole("region", { name: t("people.list"), exact: true });
+    await expect(people.getByText(t("people.empty"), { exact: true })).toBeVisible();
+    await expect(people.getByRole("row")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: t("tenant.team.search.clear"), exact: true })).toHaveCount(0);
+    await expect(page.getByText(t("people.invited"), { exact: true })).toHaveCount(0);
+    await expect(page.locator(".team-layout details")).toHaveCount(0);
+    await expect(inviteButton(page)).toBeEnabled();
   });
 
   test("Team invitation blocks invalid email in the named field", async ({
     page,
   }) => {
     const writes = await openTeam(page, teamData(true));
-    await page
-      .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
-      .click();
+    await inviteButton(page).click();
     const dialog = page.getByRole("dialog", {
       name: t("tenant.team.invite.title"),
     });
@@ -1412,9 +1319,7 @@ export function registerTeamActionJourneys(
         });
       });
       await openTeam(page, teamData(true));
-      await page
-        .getByRole("button", { name: t("tenant.team.actions.invite"), exact: true })
-        .click();
+      await inviteButton(page).click();
       const dialog = page.getByRole("dialog", { name: t("tenant.team.invite.title") });
       const email = dialog.getByRole("textbox", { name: t("tenant.team.invite.email") });
       const role = dialog.getByRole("combobox", { name: t("tenant.team.invite.role") });
@@ -1482,18 +1387,17 @@ export function registerTeamActionJourneys(
       data.invitations = [{ ...invitation, expires_at: expiresAt }];
       await openTeam(page, data);
 
-      for (const [row, instant] of [
-        [memberRow(page), updatedAt],
-        [invitationRow(page, invitation.email), expiresAt],
-      ] as const) {
-        const timestamp = row.locator("time");
+      const expectInstant = async (scope: Locator, instant: string) => {
+        const timestamp = scope.locator("time");
         await expect(timestamp).toBeVisible();
         await expect(timestamp).toHaveAttribute("datetime", instant);
         await expect(timestamp).toHaveAttribute(
           "title",
           format.format(new Date(instant)),
         );
-      }
+      };
+      await expectInstant(invitationRow(page, invitation.email), expiresAt);
+      await expectInstant(await manageMember(page), updatedAt);
     });
   });
 
@@ -1524,12 +1428,13 @@ export function registerTeamActionJourneys(
       await route.fulfill({ json: data.invitations[1] });
     });
     const writes = await openTeam(page, data);
-    const resend = invitationRow(page, invitation.email).getByRole("button", {
+    const panel = await openInvitation(page, invitation.email);
+    const resend = panel.getByRole("button", {
       name: t("tenant.team.actions.resend"),
       exact: true,
     });
     await resend.click();
-    await expect(page.locator('.team-feedback[role="alert"]')).toContainText(
+    await expect(panel.getByRole("alert")).toContainText(
       t("common.errors.unavailable"),
     );
     await expect(notice(page)).toHaveCount(0);
@@ -1553,7 +1458,8 @@ export function registerTeamActionJourneys(
       });
     }
 
-    await invitationRow(page, unknownInvitation.email)
+    await expect(panel).toHaveCount(0);
+    await (await openInvitation(page, unknownInvitation.email))
       .getByRole("button", {
         name: t("tenant.team.actions.reviewResend"),
         exact: true,
@@ -1603,7 +1509,7 @@ export function registerTeamActionJourneys(
     });
     const writes = await openTeam(page, data);
     const row = invitationRow(page, invitation.email);
-    const revoke = row.getByRole("button", {
+    const revoke = (await openInvitation(page, invitation.email)).getByRole("button", {
       name: t("tenant.team.actions.revoke"),
       exact: true,
     });
@@ -1614,16 +1520,14 @@ export function registerTeamActionJourneys(
         isolation(invitation.email),
       ),
     );
+    // It leaves the people list and stays in the history, with nothing left to do on it.
+    await expect(row).toHaveCount(0);
+    await page.locator(".team-layout details summary").click();
     await expect(
       row.getByText(t("tenant.status.revoked"), { exact: true }),
     ).toBeVisible();
     await expect(revoke).toHaveCount(0);
-    await expect(
-      row.getByRole("button", {
-        name: t("tenant.team.actions.resend"),
-        exact: true,
-      }),
-    ).toHaveCount(0);
+    await expect(row.getByRole("button")).toHaveCount(0);
     expect(writes).toHaveLength(1);
     expect(new URL(writes[0].url()).pathname).toBe(revokePath);
     expect(writes[0].method()).toBe("POST");
@@ -1644,7 +1548,16 @@ export function registerTeamActionJourneys(
       display_name: "Team owner fixture",
       role: "tenant_owner",
     };
-    data.members.push(owner);
+    const self = {
+      ...member,
+      id: "32000000-0000-4000-8000-000000000067",
+      user_id: "32000000-0000-4000-8000-000000000068",
+      email: "team-self@example.test",
+      display_name: "Team self fixture",
+      role: "tenant_admin",
+      is_current_user: true,
+    };
+    data.members.push(owner, self);
     const updated = { ...member, role: "supervisor", version: 13 };
     await page.route(`**${memberPath}`, async (route) => {
       if (data.members[0] === updated) return fulfillError(page, route, 409);
@@ -1662,21 +1575,19 @@ export function registerTeamActionJourneys(
         exact: true,
       }),
     ).toHaveCount(0);
-    await page.getByRole("tab", { name: t("tenant.team.tabs.accounts") }).click();
-    const onboardingSize = await page
-      .getByText(t("tenant.workspaceAccess.onboarding"), { exact: true })
-      .evaluate((element) => getComputedStyle(element).fontSize);
-    await page.getByRole("tab", { name: t("tenant.team.tabs.members") }).click();
+    // No one can demote, suspend or remove their own access; the panel says why.
+    await page.getByRole("row").filter({ hasText: self.email })
+      .getByRole("button", { name: t("tenant.team.actions.manage"), exact: true })
+      .click();
+    const own = page.getByRole("dialog", { name: self.display_name, exact: true });
+    await expect(own.getByText(t("people.member.self"), { exact: true })).toBeVisible();
+    await expect(own.locator("#member-role")).toBeDisabled();
+    await expect(own.locator("#member-state")).toBeDisabled();
+    await expect(own.getByRole("button", { name: t("tenant.team.member.remove"), exact: true })).toBeDisabled();
+    await own.getByRole("button", { name: t("tenant.team.member.close"), exact: true }).click();
+    await expect(own).toHaveCount(0);
     const dialog = await manageMember(page);
-    // The protection note matches its sibling notices: a line icon and the notice text size.
-    const note = dialog.locator(".team-access-note");
-    await expect(
-      note.locator('svg.marketing-icon[aria-hidden="true"]'),
-    ).toHaveCount(1);
-    const noteSize = await note
-      .getByText(t("tenant.team.member.protection"), { exact: true })
-      .evaluate((element) => getComputedStyle(element).fontSize);
-    expect(noteSize).toBe(onboardingSize);
+    await expect(dialog.getByText(t("people.member.self"), { exact: true })).toHaveCount(0);
     const roles = dialog.getByRole("combobox", {
       name: t("tenant.team.invite.role"),
     });
@@ -1684,6 +1595,7 @@ export function registerTeamActionJourneys(
     await roles.selectOption({ label: t("tenant.role.supervisor") });
     const save = dialog.getByRole("button", {
       name: t("tenant.team.member.save"),
+      exact: true,
     });
     await save.click();
     const updatedMessage = t("tenant.team.notice.updated").replace(
@@ -1706,10 +1618,13 @@ export function registerTeamActionJourneys(
     // Start a fresh view so any success notice would come from this PATCH.
     await open(page, "team");
     await manageMember(page);
-    await dialog
-      .getByRole("combobox", { name: t("tenant.team.member.state") })
-      .selectOption({ label: t("tenant.team.member.stateSuspended") });
-    await save.click();
+    await dialog.getByRole("button", { name: t("people.member.suspend"), exact: true }).click();
+    const suspension = page.getByRole("alertdialog", { name: t("people.member.suspendTitle") });
+    await expect(suspension).toBeVisible();
+    expect(writes).toHaveLength(1);
+    await suspension
+      .getByRole("button", { name: t("people.member.suspendConfirm"), exact: true })
+      .click();
     await expect(dialog.getByRole("alert")).toContainText(
       t("common.errors.conflict"),
     );

@@ -239,17 +239,10 @@ export async function assertSignedSupportJourneys(
               [requests[0], "revoke", "REVOKED", 3, "revoked"],
               [requests[1], "deny", "DENIED", 2, "denied"],
             ]) {
-              const row = page
-                .getByRole("row")
+              const card = page
+                .getByRole("article")
                 .filter({ hasText: request.reason });
-              await row
-                .getByRole("button", {
-                  name: copy("tenant.support.actions.review"),
-                  exact: true,
-                })
-                .click();
-              const dialog = page.getByRole("dialog");
-              await dialog
+              await card
                 .getByRole("button", {
                   name: copy("tenant.support.actions." + action + "Ellipsis"),
                   exact: true,
@@ -293,11 +286,24 @@ export async function assertSignedSupportJourneys(
                 "owner " + action + " was rejected",
               );
               await expect(confirmation).toHaveCount(0);
-              await expect(
-                dialog.getByText(copy("tenant.status." + state.toLowerCase()), {
-                  exact: true,
-                }),
-              ).toBeVisible();
+              if (state === "APPROVED") {
+                await expect(
+                  card.getByRole("button", {
+                    name: copy("tenant.support.actions.revokeEllipsis"),
+                    exact: true,
+                  }),
+                ).toBeVisible();
+              } else {
+                await expect(card).toHaveCount(0);
+                await expect(
+                  page
+                    .getByRole("listitem")
+                    .filter({ hasText: request.reason })
+                    .getByText(copy("tenant.status." + state.toLowerCase()), {
+                      exact: true,
+                    }),
+                ).toBeVisible();
+              }
               await assertSaved({
                 ...request,
                 state,
@@ -306,12 +312,6 @@ export async function assertSignedSupportJourneys(
                 actor: owner.userId,
                 decisionReason,
               });
-              await dialog
-                .getByRole("button", {
-                  name: copy("tenant.support.drawer.close"),
-                  exact: true,
-                })
-                .click();
             }
           } finally {
             await context.close();
