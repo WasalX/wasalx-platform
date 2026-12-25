@@ -6,8 +6,8 @@ import type {
   HoursRow,
   WeekDay,
 } from "../../lib/hours-contract.ts";
-import { formatDateTime } from "../../lib/i18n/format.ts";
-import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
+import { formatDateTime, wallClock } from "../../lib/i18n/format.ts";
+import type { Locale } from "../../lib/i18n/locales.ts";
 
 export const DISPLAY_DAYS = [
   "sun",
@@ -171,16 +171,6 @@ export function readKeptDraft(value: unknown) {
   }
 }
 
-const EN_DAYS: Record<string, WeekDay> = {
-  Sun: "sun",
-  Mon: "mon",
-  Tue: "tue",
-  Wed: "wed",
-  Thu: "thu",
-  Fri: "fri",
-  Sat: "sat",
-};
-
 export type OpenState =
   | { state: "open" }
   | { state: "closed" }
@@ -191,30 +181,11 @@ export function openState(
   hours: Pick<HoursRow, "days" | "holidays" | "timezone">,
   now: number,
 ): OpenState {
-  let parts: Record<string, string>;
-  try {
-    parts = Object.fromEntries(
-      new Intl.DateTimeFormat("en-US", {
-        timeZone: hours.timezone,
-        weekday: "short",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-        hourCycle: "h23",
-      })
-        .formatToParts(now)
-        .map((part) => [part.type, part.value]),
-    );
-  } catch {
-    return { state: "closed" };
-  }
-  const today = DISPLAY_DAYS.indexOf(EN_DAYS[parts.weekday!]!);
-  const clock = `${parts.hour}:${parts.minute}`;
-  const midnight = Date.parse(
-    `${parts.year}-${parts.month}-${parts.day}T00:00Z`,
-  );
+  const local = wallClock(now, hours.timezone);
+  if (!local) return { state: "closed" };
+  const clock = local.slice(11);
+  const midnight = Date.parse(`${local.slice(0, 10)}T00:00Z`);
+  const today = new Date(midnight).getUTCDay();
   const off = new Set(hours.holidays.map((holiday) => holiday.date));
   for (let inDays = 0; inDays <= 31; inDays++) {
     const date = new Date(midnight + inDays * 86_400_000)
@@ -265,21 +236,6 @@ export function formatHolidayDate(date: string, locale: Locale, now: number) {
       : { year: "numeric" }),
     timeZone: "UTC",
   });
-}
-
-export function formatZone(timezone: string, locale: Locale) {
-  try {
-    return (
-      new Intl.DateTimeFormat(languageTag(locale), {
-        timeZone: timezone,
-        timeZoneName: "shortGeneric",
-      })
-        .formatToParts(0)
-        .find((part) => part.type === "timeZoneName")?.value ?? timezone
-    );
-  } catch {
-    return timezone;
-  }
 }
 
 /** Choices every 15 minutes, plus the stored time when it falls between them. */

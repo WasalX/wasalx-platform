@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { formatTimeZone } from "../lib/i18n/format.ts";
 import type { HoursDays, HoursRow } from "../lib/hours-contract.ts";
 import {
   draftFromRow,
   formatClock,
   formatDay,
-  formatZone,
   hoursInput,
   hoursProblems,
   openState,
@@ -190,8 +190,8 @@ test("times, days, zones and targets read in English and Arabic", () => {
   assert.match(formatClock("23:59", "en"), /^12:00\sAM$/iu);
   assert.equal(formatDay("sun", "en"), "Sunday");
   assert.equal(formatDay("fri", "ar"), "الجمعة");
-  assert.equal(formatZone("Asia/Riyadh", "en"), "Saudi Arabia Time");
-  assert.match(formatZone("Asia/Riyadh", "ar"), /السعودية/u);
+  assert.equal(formatTimeZone("Asia/Riyadh", "en"), "Saudi Arabia Time");
+  assert.match(formatTimeZone("Asia/Riyadh", "ar"), /السعودية/u);
   assert.equal(formatMinutes(90, "en"), "1 hour and 30 minutes");
   // Targets count open hours, so a day is written as hours.
   assert.equal(formatMinutes(1_440, "en"), "24 hours");

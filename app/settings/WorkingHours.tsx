@@ -10,7 +10,7 @@ import type {
   TargetRow,
   WeekDay,
 } from "../../lib/hours-contract.ts";
-import { formatNumber } from "../../lib/i18n/format.ts";
+import { formatNumber, formatTimeZone } from "../../lib/i18n/format.ts";
 import { pluralCategory } from "../../lib/i18n/translate.ts";
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import { PageActions } from "../PageActions";
@@ -30,7 +30,6 @@ import {
   formatClock,
   formatDay,
   formatHolidayDate,
-  formatZone,
   hoursInput,
   hoursProblems,
   MAX_HOLIDAYS,
@@ -44,6 +43,7 @@ import {
   type HoursProblems,
 } from "./hours-form";
 import { listAll, type SetupArea } from "./setup-records";
+import { NativeDateField } from "../tenant-ui";
 import { SetupDialog, SetupListState, SetupNotice } from "./SetupNotice";
 import setup from "./setup.module.css";
 import { useSetupRecords } from "./use-setup-records";
@@ -265,7 +265,7 @@ export function WorkingHours(props: SetupScreenProps) {
                   <bdi>{draft.name}</bdi>
                 </h2>
                 <span className={styles.zone}>
-                  {formatZone(draft.timezone, locale)}
+                  {formatTimeZone(draft.timezone, locale)}
                 </span>
                 {editable ? (
                   <IconButton
@@ -356,7 +356,7 @@ export function WorkingHours(props: SetupScreenProps) {
                     title={<bdi>{item.name}</bdi>}
                   >
                     <small>
-                      {formatZone(item.timezone, locale)}
+                      {formatTimeZone(item.timezone, locale)}
                       {item.used_by > 0
                         ? ` · ${t(
                             `workspaceSetup.hours.uses.${pluralCategory(locale, item.used_by)}`,
@@ -1062,26 +1062,26 @@ function HolidayDialog({
           value={value.name}
         />
       </div>
-      <div className={setup.field}>
-        <label htmlFor={`${id}-date`}>{t("workspaceSetup.holiday.date")}</label>
-        <input
-          aria-describedby={checked && problem ? `${id}-date-error` : undefined}
-          aria-invalid={checked && problem ? true : undefined}
-          className={setup.control}
-          id={`${id}-date`}
-          max="2999-12-31"
-          min="1000-01-01"
-          onChange={(event) => setValue({ ...value, date: event.target.value })}
-          ref={dateRef}
-          type="date"
-          value={value.date}
-        />
-        {checked && problem ? (
-          <p className={setup.error} id={`${id}-date-error`}>
-            {t(`workspaceSetup.holiday.${problem}`)}
-          </p>
-        ) : null}
-      </div>
+      <NativeDateField
+        aria-invalid={checked && problem ? true : undefined}
+        className={setup.control}
+        help={
+          checked && problem ? (
+            <span className={setup.error}>
+              {t(`workspaceSetup.holiday.${problem}`)}
+            </span>
+          ) : undefined
+        }
+        label={t("workspaceSetup.holiday.date")}
+        max="2999-12-31"
+        min="1000-01-01"
+        onChange={(event) =>
+          setValue({ ...value, date: event.currentTarget.value })
+        }
+        ref={dateRef}
+        type="date"
+        value={value.date}
+      />
     </SetupDialog>
   );
 }
