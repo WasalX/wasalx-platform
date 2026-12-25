@@ -221,3 +221,8 @@
     color: HighlightText;
   }
 }
+
+.contact {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}

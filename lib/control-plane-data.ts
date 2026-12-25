@@ -166,6 +166,14 @@ export type WorkspaceSettings = Row & {
   default_theme: "LIGHT" | "DARK" | "SYSTEM";
   version: number;
 };
+type WorkspacePresentation = Row & {
+  name: string;
+  accent_color: string;
+  default_theme: "LIGHT" | "DARK" | "SYSTEM";
+  default_locale: string | null;
+  time_zone: string | null;
+  contact_email: string | null;
+};
 export type NativeAccountObservation = {
   state: "VERIFIED" | "DRIFT" | "UNAVAILABLE" | "UNVERIFIED";
   checkedAt: string | null;
@@ -211,6 +219,10 @@ export async function currentPortalSession() {
   return loadStoredPortalSession(value);
 }
 
+export function getWorkspacePresentation(session: PortalSession, timeoutMs?: number) {
+  return call<WorkspacePresentation>(session, "/v1/workspace/presentation", {}, undefined, timeoutMs);
+}
+
 export async function getDashboardData() {
   const session = await currentPortalSession();
   const auditAllowed =
@@ -218,7 +230,6 @@ export async function getDashboardData() {
     session.role === "tenant_admin" ||
     session.role === "supervisor" ||
     session.role === "auditor";
-  const settingsAllowed = session.role !== "agent";
   const [connections, groups, ruleSets, deliveries, audit, health, workspace] = await Promise.all([
     callList<Row>(session, "/v1/connections"),
     call<Row[]>(session, "/v1/groups?limit=200"),
@@ -228,9 +239,7 @@ export async function getDashboardData() {
       ? call<Row[]>(session, "/v1/audit-events?routine=exclude")
       : Promise.resolve([]),
     call<Row>(session, "/v1/health"),
-    settingsAllowed
-      ? call<Row>(session, "/v1/settings/workspace")
-      : Promise.resolve(null),
+    getWorkspacePresentation(session),
   ]);
   const rules: TriggerRule[] = ruleSets.filter((set) => set.state === "ACTIVE").flatMap((set) =>
     ((set.rules as Row[] | null) ?? []).map((rule) => ({
@@ -258,13 +267,15 @@ export async function getDashboardData() {
   return {
     tenant: {
       id: session.tenantId,
-      name: session.tenantName,
+      name: workspace.name,
       slug: session.tenantSlug,
       plan: "Managed",
-      accent: "#5B5BD6",
+      accent: workspace.accent_color,
       role: session.role,
       runtime: "CONTROL_PLANE",
-      default_theme: workspace?.default_theme ?? "SYSTEM",
+      default_theme: workspace.default_theme,
+      time_zone: workspace.time_zone,
+      contact_email: workspace.contact_email,
     },
     connections: connections.map(normalizeConnection),
     groups: groups.map(normalizeGroup),
@@ -1091,6 +1102,7 @@ async function call<T>(
   path: string,
   init: RequestInit = {},
   onHeaders?: (headers: Headers) => void,
+  timeoutMs = 15_000,
 ) {
   const base = process.env.CONTROL_API_URL?.replace(/\/$/, "");
   if (!base) throw new Error("CONTROL_API_URL is required");
@@ -1118,7 +1130,7 @@ async function call<T>(
     headers,
     cache: "no-store",
     redirect: "error",
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(timeoutMs),
   }).then((result) => {
     span.setAttribute("http.response.status_code", result.status);
     return result;

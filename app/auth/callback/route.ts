@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { authorizationUrl, completeOidcLogin, createOidcTransaction, OidcLoginError, PortalMfaRequiredError, validOidcTransaction, type OidcLoginFailureReason, type OidcTransaction } from "../../../lib/oidc";
 import { OIDC_TRANSACTION_MAX_AGE_SECONDS, validOidcState } from "../../../lib/oidc-transaction-cookies";
 import { cookieSecure, finalizePortalLoginSession, parseCookies, PortalSessionError, portalPublicOrigin, sealPortalValue, sessionCookieName, transactionCookieName, unsealPortalValue } from "../../../lib/portal-session";
-import { getRequestLocale } from "../../../lib/i18n/request-locale";
+import { getWorkspacePresentation } from "../../../lib/control-plane-data";
+import { isLocale } from "../../../lib/i18n/locales";
+import { getRequestLocale, localeCookieSecure, workspaceLocaleCookieName } from "../../../lib/i18n/request-locale";
 import { createStoredPortalSession, deleteStoredPortalSession, loadStoredPortalSession } from "../../../lib/portal-session-store";
 
 export async function GET(request:Request){
@@ -25,6 +27,10 @@ export async function GET(request:Request){
     const response=NextResponse.redirect(new URL(transaction.returnTo,portalPublicOrigin()));
     response.cookies.set(sessionCookieName(),stored.id,{httpOnly:true,secure:cookieSecure(),sameSite:"lax",path:"/",maxAge:stored.maxAge});
     response.cookies.set(transactionCookieName(state),"",{httpOnly:true,secure:cookieSecure(),sameSite:"lax",path:"/",maxAge:0});
+    // The workspace's language is only a default: without a quick answer, sign-in goes on without it.
+    const presentation=await getWorkspacePresentation(session,2_000).catch(()=>null);
+    const workspaceLocale=presentation?.default_locale;
+    if(presentation)response.cookies.set(workspaceLocaleCookieName(),isLocale(workspaceLocale)?workspaceLocale:"",{httpOnly:true,secure:localeCookieSecure(),sameSite:"lax",path:"/",maxAge:isLocale(workspaceLocale)?stored.maxAge:0});
     response.headers.set("cache-control","no-store");
     return response;
   }catch(error){

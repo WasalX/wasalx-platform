@@ -39,10 +39,12 @@ import {
   normalizeInvitationDisplayName,
   normalizeInvitationEmail,
 } from "@wasalx/core/operator-field-rules";
+import { workspaceContactEmailValid, workspaceTimeZoneValid } from "@wasalx/core/workspace-profile";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const ROLES = new Set<TenantRole>(["tenant_owner", "tenant_admin", "supervisor", "agent", "auditor"]);
 const THEMES = new Set(["LIGHT", "DARK", "SYSTEM"]);
+const LOCALES = new Set(["en", "ar"]);
 
 type WorkspaceInput = {
   expectedVersion?: number;
@@ -60,6 +62,10 @@ type WorkspaceInput = {
   sessionTimeoutMinutes?: number;
   privilegedReauthMinutes?: number;
   supportAccessRequiresApproval?: boolean;
+  /** Null follows each person's browser; left out keeps the saved value. */
+  defaultLocale?: string | null;
+  timeZone?: string | null;
+  contactEmail?: string | null;
 };
 
 type MemberRow = {
@@ -112,9 +118,25 @@ export class TenantAdministrationController {
               s.mfa_required_roles,s.session_timeout_minutes,
               s.privileged_reauth_minutes,s.support_access_requires_approval,
               s.security_policy_state,s.policy_verified_at,
-              s.policy_verification_evidence_sha256,s.version,s.updated_at
+              s.policy_verification_evidence_sha256,
+              s.default_locale,s.time_zone,s.contact_email,s.version,s.updated_at
          FROM tenants t
          JOIN tenant_settings s ON s.tenant_id=t.id
+        WHERE t.id=$1`,
+      [request.principal.tenantId],
+    ))[0];
+    if (!row) throw new NotFoundException("Workspace settings were not found");
+    return row;
+  }
+
+  /** What the portal needs to present the workspace to every member, whatever their role. */
+  @Get("workspace/presentation")
+  @Requires("connection:read")
+  async presentation(@Req() request: AuthenticatedRequest) {
+    const row = (await this.database.rows<Record<string, unknown>>(
+      request.principal.tenantId,
+      `SELECT t.name,s.accent_color,s.default_theme,s.default_locale,s.time_zone,s.contact_email
+         FROM tenants t JOIN tenant_settings s ON s.tenant_id=t.id
         WHERE t.id=$1`,
       [request.principal.tenantId],
     ))[0];
@@ -138,15 +160,16 @@ export class TenantAdministrationController {
                   s.mfa_required_roles,s.session_timeout_minutes,
                   s.privileged_reauth_minutes,s.support_access_requires_approval,
                   s.security_policy_state,s.policy_verified_at,
-                  s.policy_verification_evidence_sha256,s.version,s.updated_at
+                  s.policy_verification_evidence_sha256,
+              s.default_locale,s.time_zone,s.contact_email,s.version,s.updated_at
              FROM tenants t JOIN tenant_settings s ON s.tenant_id=t.id
             WHERE t.id=$1`,
           [request.principal.tenantId],
         )).rows[0];
         if (!previous) throw new NotFoundException("Workspace settings were not found");
         const updated = (await client.query<Record<string, unknown>>(
-          `SELECT * FROM app.update_tenant_workspace(
-             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16
+          `SELECT * FROM app.save_tenant_workspace(
+             $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19
            )`,
           [
             input.expectedVersion,
@@ -164,6 +187,9 @@ export class TenantAdministrationController {
             input.sessionTimeoutMinutes,
             input.privilegedReauthMinutes,
             input.supportAccessRequiresApproval,
+            input.defaultLocale === undefined ? previous.default_locale ?? null : input.defaultLocale,
+            input.timeZone === undefined ? previous.time_zone ?? null : input.timeZone,
+            input.contactEmail === undefined ? previous.contact_email ?? null : input.contactEmail,
             request.principal.userId,
           ],
         )).rows[0];
@@ -173,8 +199,7 @@ export class TenantAdministrationController {
           targetType: "tenant",
           targetId: request.principal.tenantId,
           requestId: String(request.id),
-          previousValue: previous,
-          newValue: updated,
+          ...changedFields(previous, updated),
         });
         return updated;
       });
@@ -684,7 +709,25 @@ function validateWorkspace(body: WorkspaceInput) {
     sessionTimeoutMinutes: integerRange(body.sessionTimeoutMinutes, 15, 1440, "Session timeout"),
     privilegedReauthMinutes: integerRange(body.privilegedReauthMinutes, 5, 120, "Privileged reauthentication window"),
     supportAccessRequiresApproval: true,
+    ...validateProfile(body),
   };
+}
+
+function validateProfile(body: WorkspaceInput) {
+  const { defaultLocale, timeZone } = body;
+  if (defaultLocale != null && !LOCALES.has(defaultLocale)) throw new BadRequestException("Workspace language is invalid");
+  if (timeZone != null && !workspaceTimeZoneValid(timeZone)) throw new BadRequestException("Workspace time zone is invalid");
+  const contactEmail = body.contactEmail === undefined ? undefined : normalizeInvitationEmail(body.contactEmail) || null;
+  if (contactEmail && !workspaceContactEmailValid(contactEmail)) throw new BadRequestException("Contact email is invalid");
+  return { defaultLocale, timeZone, contactEmail };
+}
+
+/** The audit entry names only what changed; the version ties it to the save. */
+function changedFields(previous: Record<string, unknown>, updated: Record<string, unknown>) {
+  const changed = Object.keys(previous).filter((key) =>
+    key === "version" || (key !== "updated_at" && JSON.stringify(previous[key]) !== JSON.stringify(updated[key])));
+  const pick = (row: Record<string, unknown>) => Object.fromEntries(changed.map((key) => [key, row[key] ?? null]));
+  return { previousValue: pick(previous), newValue: pick(updated) };
 }
 
 function validateInvite(body: { email?: string; displayName?: string; role?: string; expiresInDays?: number }) {

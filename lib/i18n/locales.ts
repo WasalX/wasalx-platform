@@ -65,9 +65,12 @@ export function parseAcceptLanguage(
 
 export function resolveLocale(input: {
   cookie?: unknown;
+  /** The workspace's language, for people who have not chosen one. */
+  workspace?: unknown;
   acceptLanguage?: string | null;
 }): Locale {
   if (isLocale(input.cookie)) return input.cookie;
+  if (isLocale(input.workspace)) return input.workspace;
   return parseAcceptLanguage(input.acceptLanguage) ?? defaultLocale;
 }
 

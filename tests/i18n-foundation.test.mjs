@@ -31,6 +31,9 @@ import { operatorFailureMessage, operatorLocalFailure, operatorResponseFailure }
 
 test("locale resolution validates the cookie and honors weighted language preferences", () => {
   assert.equal(resolveLocale({ cookie: "ar", acceptLanguage: "en" }), "ar");
+  assert.equal(resolveLocale({ cookie: "en", workspace: "ar", acceptLanguage: "ar" }), "en");
+  assert.equal(resolveLocale({ workspace: "ar", acceptLanguage: "en" }), "ar");
+  assert.equal(resolveLocale({ workspace: "fr", acceptLanguage: "ar" }), "ar");
   assert.equal(resolveLocale({ cookie: "AR", acceptLanguage: "ar-SA" }), "ar");
   assert.equal(resolveLocale({ cookie: "fr", acceptLanguage: "en;q=0.7, ar-SA;q=0.9" }), "ar");
   assert.equal(resolveLocale({ cookie: undefined, acceptLanguage: "fr, ar;q=0.5" }), "ar");

@@ -9,6 +9,7 @@ export const arabicAccountMessages = {
   "account.availabilityFailed": "لم تتغير حالة توفرك. حاول مرة أخرى.",
   "account.availabilityUnknown": "تعذر تأكيد هذا التغيير.",
   "account.checkAgain": "تحقق مرة أخرى",
+  "account.contact": "جهة التواصل في مساحة العمل",
   "account.workspaces": "مساحات العمل",
   "auditLog.today": "اليوم",
   "auditLog.yesterday": "أمس",

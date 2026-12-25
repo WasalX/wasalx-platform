@@ -48,6 +48,9 @@ const workspaceSettings = {
   security_policy_state: "REQUESTED",
   policy_verified_at: null,
   policy_verification_evidence_sha256: null,
+  default_locale: null as string | null,
+  time_zone: null as string | null,
+  contact_email: "help@northstar.example" as string | null,
   version: 1,
   updated_at: new Date().toISOString(),
 };
@@ -1190,7 +1193,12 @@ const clientRoutingQualifications: Array<Record<string, unknown>> = [];
 
 export async function getDashboardData() {
   return {
-    tenant: { ...tenant, role: fixturePersona().role },
+    tenant: {
+      ...tenant,
+      role: fixturePersona().role,
+      time_zone: workspaceSettings.time_zone,
+      contact_email: workspaceSettings.contact_email,
+    },
     connections: structuredClone(connections),
     groups: structuredClone(groups),
     rules: structuredClone(rules),
@@ -2327,6 +2335,9 @@ export async function updateWorkspaceSettings(
     security_policy_state: "REQUESTED",
     policy_verified_at: null,
     policy_verification_evidence_sha256: null,
+    default_locale: input.defaultLocale ? String(input.defaultLocale) : null,
+    time_zone: input.timeZone ? String(input.timeZone) : null,
+    contact_email: input.contactEmail ? String(input.contactEmail) : null,
     version: workspaceSettings.version + 1,
     updated_at: now(),
   };

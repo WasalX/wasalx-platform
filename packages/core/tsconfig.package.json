@@ -64,6 +64,7 @@
     "src/meta-template-preparation-contract.ts",
     "src/meta-billing-policy-contract.ts",
     "src/operator-field-rules.ts",
+    "src/workspace-profile.ts",
     "src/feature-flags.ts"
   ],
   "exclude": [

@@ -9,6 +9,7 @@ export const englishAccountMessages = {
   "account.availabilityFailed": "Your availability did not change. Try again.",
   "account.availabilityUnknown": "We could not confirm this change.",
   "account.checkAgain": "Check again",
+  "account.contact": "Workspace contact",
   "account.workspaces": "Workspaces",
   "auditLog.today": "Today",
   "auditLog.yesterday": "Yesterday",

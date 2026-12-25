@@ -10,11 +10,13 @@ import {
   useState,
 } from "react";
 import { formatNumber } from "../lib/i18n/format.ts";
+import { localeMetadata, supportedLocales } from "../lib/i18n/locales.ts";
 import {
   confirmUnsavedNavigation,
   operatorFailureMessage,
   operatorLocalFailure,
 } from "../lib/operator-ui.ts";
+import { workspaceContactEmailValid } from "../packages/core/src/workspace-profile.ts";
 import { Card, SectionHead, Tag } from "./design-system/kit";
 import { Button } from "./design-system/primitives";
 import { useI18n } from "./I18nProvider";
@@ -51,6 +53,9 @@ type WorkspaceSettings = {
   support_access_requires_approval: boolean;
   security_policy_state: "REQUESTED" | "ACTIVE";
   policy_verified_at: string | null;
+  default_locale: "en" | "ar" | null;
+  time_zone: string | null;
+  contact_email: string | null;
   version: number;
   updated_at: string;
 };
@@ -73,6 +78,15 @@ const REAUTH_MINUTES = [5, 10, 15, 30, 60, 120];
 const withCurrent = (choices: number[], current: string) =>
   [...new Set([...choices, Number(current)])].sort((a, b) => a - b);
 
+const timeZoneChoices = (current: string) =>
+  [
+    ...new Set([
+      "UTC",
+      ...Intl.supportedValuesOf("timeZone"),
+      ...(current ? [current] : []),
+    ]),
+  ].sort();
+
 type WorkspaceForm = {
   name: string;
   slug: string;
@@ -88,6 +102,10 @@ type WorkspaceForm = {
   sessionTimeoutMinutes: string;
   privilegedReauthMinutes: string;
   supportAccessRequiresApproval: boolean;
+  /** Empty follows each person's browser. */
+  defaultLocale: string;
+  timeZone: string;
+  contactEmail: string;
 };
 
 function workspaceForm(settings: WorkspaceSettings): WorkspaceForm {
@@ -106,6 +124,9 @@ function workspaceForm(settings: WorkspaceSettings): WorkspaceForm {
     sessionTimeoutMinutes: String(settings.session_timeout_minutes),
     privilegedReauthMinutes: String(settings.privileged_reauth_minutes),
     supportAccessRequiresApproval: settings.support_access_requires_approval,
+    defaultLocale: settings.default_locale ?? "",
+    timeZone: settings.time_zone ?? "",
+    contactEmail: settings.contact_email ?? "",
   };
 }
 
@@ -117,6 +138,7 @@ export function Settings({
   isFixturePreview,
   mutationHeaders,
   mailboxAdministration,
+  saved,
 }: {
   recoveryScope: string;
   editable: boolean;
@@ -125,6 +147,8 @@ export function Settings({
   isFixturePreview: boolean;
   mutationHeaders: Record<string, string>;
   mailboxAdministration?: ReactNode;
+  /** The workspace changed, so the shell shows its new name, color and time zone. */
+  saved?: () => void;
 }) {
   const { locale, t } = useI18n();
   const canReadPrivacy =
@@ -260,6 +284,11 @@ export function Settings({
       form.slug.includes("--")
     )
       blockers.push(t("tenant.settings.validation.slug"));
+    if (
+      form.contactEmail.trim() &&
+      !workspaceContactEmailValid(form.contactEmail)
+    )
+      blockers.push(t("tenant.settings.validation.contactEmail"));
     if (!/^#[0-9a-f]{6}$/iu.test(form.accentColor))
       blockers.push(t("tenant.settings.validation.accent"));
     if (!form.groupDisclosureMessage.trim())
@@ -311,6 +340,9 @@ export function Settings({
             .split(",")
             .map((domain) => domain.trim())
             .filter(Boolean),
+          defaultLocale: form.defaultLocale || null,
+          timeZone: form.timeZone || null,
+          contactEmail: form.contactEmail.trim() || null,
           sessionTimeoutMinutes: Number(form.sessionTimeoutMinutes),
           privilegedReauthMinutes: Number(form.privilegedReauthMinutes),
         }),
@@ -322,6 +354,7 @@ export function Settings({
       setForm(nextForm);
       setSavedForm(nextForm);
       setNotice(t("tenant.settings.notice.saved"));
+      saved?.();
     } catch (saveError) {
       setError(
         operatorFailureMessage(saveError, t("tenant.settings.errors.save")),
@@ -446,6 +479,22 @@ export function Settings({
                     onChange={(event) => update("name", event.target.value)}
                   />
                 </label>
+                <label htmlFor="workspace-contact" className="settings-wide">
+                  {t("tenant.settings.general.contactEmail")}
+                  <input
+                    id="workspace-contact"
+                    dir="ltr"
+                    type="email"
+                    autoComplete="off"
+                    value={form.contactEmail}
+                    maxLength={320}
+                    readOnly={!editable}
+                    onChange={(event) =>
+                      update("contactEmail", event.target.value)
+                    }
+                  />
+                  <small>{t("tenant.settings.general.contactEmailHelp")}</small>
+                </label>
               </div>
               <div
                 className={`settings-fields ${styles.facts} ${styles.controls}`}
@@ -455,29 +504,25 @@ export function Settings({
                     {t("tenant.settings.general.slug")}
                   </label>
                   {editable ? (
-                    <div className={`input-prefix ${styles.address}`} dir="ltr">
-                      <span>
-                        <bdi>{t("tenant.settings.general.slugPrefix")}</bdi>
-                      </span>
-                      <input
-                        id="workspace-slug"
-                        dir="ltr"
-                        value={form.slug}
-                        maxLength={48}
-                        spellCheck={false}
-                        onChange={(event) =>
-                          update("slug", event.target.value.toLowerCase())
-                        }
-                      />
-                    </div>
+                    <input
+                      id="workspace-slug"
+                      dir="ltr"
+                      aria-describedby="workspace-slug-help"
+                      value={form.slug}
+                      maxLength={48}
+                      spellCheck={false}
+                      onChange={(event) =>
+                        update("slug", event.target.value.toLowerCase())
+                      }
+                    />
                   ) : (
                     <output id="workspace-slug">
-                      <bdi dir="ltr">
-                        {t("tenant.settings.general.slugPrefix")}
-                        {form.slug}
-                      </bdi>
+                      <bdi dir="ltr">{form.slug}</bdi>
                     </output>
                   )}
+                  <small id="workspace-slug-help" className={styles.factHelp}>
+                    {t("tenant.settings.general.slugHelp")}
+                  </small>
                 </div>
                 <div className={styles.fact}>
                   <label htmlFor="workspace-accent">
@@ -509,6 +554,59 @@ export function Settings({
                       />
                     </output>
                   )}
+                </div>
+                <div className={styles.fact}>
+                  <label htmlFor="workspace-locale">
+                    {t("tenant.settings.general.locale")}
+                  </label>
+                  <select
+                    id="workspace-locale"
+                    value={form.defaultLocale}
+                    disabled={!editable}
+                    aria-describedby="workspace-locale-help"
+                    onChange={(event) =>
+                      update("defaultLocale", event.target.value)
+                    }
+                  >
+                    <option value="">
+                      {t("tenant.settings.general.followBrowser")}
+                    </option>
+                    {supportedLocales.map((item) => (
+                      <option key={item} value={item}>
+                        {localeMetadata[item].label}
+                      </option>
+                    ))}
+                  </select>
+                  <small id="workspace-locale-help" className={styles.factHelp}>
+                    {t("tenant.settings.general.localeHelp")}
+                  </small>
+                </div>
+                <div className={styles.fact}>
+                  <label htmlFor="workspace-time-zone">
+                    {t("tenant.settings.general.timeZone")}
+                  </label>
+                  <select
+                    id="workspace-time-zone"
+                    value={form.timeZone}
+                    disabled={!editable}
+                    aria-describedby="workspace-time-zone-help"
+                    onChange={(event) => update("timeZone", event.target.value)}
+                  >
+                    <option value="">
+                      {t("tenant.settings.general.followBrowser")}
+                    </option>
+                    {timeZoneChoices(form.timeZone).map((zone) => (
+                      <option key={zone} value={zone}>
+                        {zone.replaceAll("_", " ")}
+                      </option>
+                    ))}
+                  </select>
+                  <small
+                    id="workspace-time-zone-help"
+                    className={styles.factHelp}
+                  >
+                    {t("tenant.settings.general.timeZoneHelp")}
+                  </small>
                 </div>
                 <div className={styles.fact}>
                   <label htmlFor="workspace-theme">

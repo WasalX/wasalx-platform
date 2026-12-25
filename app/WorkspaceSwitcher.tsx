@@ -1,6 +1,7 @@
 "use client";
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 import { formatInitials } from "../lib/i18n/format.ts";
+import { readableTextOn } from "../packages/core/src/workspace-profile.ts";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 
@@ -49,6 +50,10 @@ export function WorkspaceSwitcher({
   onLoadMore: (button: HTMLButtonElement) => void;
 }) {
   const { t, locale } = useI18n();
+  const color = String(tenant.accent ?? "");
+  const avatarColor = /^#[0-9a-f]{6}$/iu.test(color)
+    ? { backgroundColor: color, color: readableTextOn(color) }
+    : undefined;
   const initialsFor = (name: string) => formatInitials(name, locale) || "W";
   const moreMessage = (
     {
@@ -68,7 +73,7 @@ export function WorkspaceSwitcher({
       aria-label={t("tenant.workspace.currentIsolated")}
       title={String(tenant.name)}
     >
-      <span className="workspace-avatar" aria-hidden="true">
+      <span className="workspace-avatar" aria-hidden="true" style={avatarColor}>
         {initialsFor(String(tenant.name))}
       </span>
       <span className="workspace-identity">

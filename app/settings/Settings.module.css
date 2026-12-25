@@ -98,13 +98,8 @@
   min-inline-size: 11rem;
 }
 
-.address {
-  max-inline-size: 100%;
-}
-
-.address.address input:not([type="color"]) {
-  inline-size: 11rem;
-  border: 0;
+.fact .factHelp {
+  flex: 0 0 100%;
 }
 
 .fact .color.color {

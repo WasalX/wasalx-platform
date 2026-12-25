@@ -924,8 +924,15 @@ export const arabicTenantMessages = {
   "tenant.settings.heading.security": "أمان الجلسة",
   "tenant.settings.readOnly.title": "المالك وحده يمكنه تغيير هذا",
   "tenant.settings.general.name": "الاسم",
-  "tenant.settings.general.slug": "العنوان",
-  "tenant.settings.general.slugPrefix": "wasalx.app/",
+  "tenant.settings.general.slug": "الاسم المختصر",
+  "tenant.settings.general.slugHelp": "أحرف إنجليزية صغيرة وأرقام وشرطات. لا يعتمد عليه أي رابط.",
+  "tenant.settings.general.contactEmail": "بريد التواصل",
+  "tenant.settings.general.contactEmailHelp": "يراه كل من في مساحة العمل في صفحة حسابه، ليعرف من يسأل.",
+  "tenant.settings.general.locale": "اللغة",
+  "tenant.settings.general.localeHelp": "لمن لم يختر لغة. تُطبَّق عند تسجيل دخوله التالي.",
+  "tenant.settings.general.timeZone": "المنطقة الزمنية",
+  "tenant.settings.general.timeZoneHelp": "تظهر التواريخ والأوقات بهذه المنطقة للجميع.",
+  "tenant.settings.general.followBrowser": "مثل الجهاز",
   "tenant.settings.general.accent": "اللون",
   "tenant.settings.general.theme": "المظهر",
   "tenant.settings.general.themeSystem": "مثل الجهاز",
@@ -968,6 +975,7 @@ export const arabicTenantMessages = {
     "يجب أن يتكون الاسم من حرفين على الأقل.",
   "tenant.settings.validation.slug":
     "يمكن أن يحتوي العنوان على أحرف لاتينية صغيرة وأرقام وشرطات مفردة.",
+  "tenant.settings.validation.contactEmail": "أدخل بريد تواصل صحيحًا أو اتركه فارغًا.",
   "tenant.settings.validation.accent":
     "اختر لونًا.",
   "tenant.settings.validation.disclosure":

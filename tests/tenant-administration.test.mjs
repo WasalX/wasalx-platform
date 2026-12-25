@@ -13,6 +13,7 @@ import {
 import { TenantAdministrationController } from "../services/control-api/dist/tenant-administration.controller.js";
 import { InvitationTokenService } from "../services/control-api/dist/invitation-token.service.js";
 import { can } from "../services/control-api/dist/rbac.js";
+import { readableTextOn } from "../packages/core/dist/workspace-profile.js";
 
 const migration = await readFile(new URL("../services/control-api/migrations/0019_tenant_administration.sql", import.meta.url), "utf8");
 const app = await readTenantPortalSource();
@@ -98,10 +99,13 @@ test("workspace updates use optimistic concurrency and append immutable audit ev
     withTenant: async (tenantId, operation) => {
       assert.equal(tenantId, ownerRequest.principal.tenantId);
       return operation({
-        async query(sql) {
-          if (sql.includes("FROM tenants t JOIN tenant_settings")) return { rows: [{ name: "Before", slug: "before", version: 4 }] };
-          if (sql.includes("app.update_tenant_workspace")) return { rows: [{ tenant_id: tenantId, name: "After", slug: "after", version: 5 }] };
-          if (sql.includes("INSERT INTO audit_events")) { calls.push(sql); return { rows: [] }; }
+        async query(sql, values) {
+          if (sql.includes("FROM tenants t JOIN tenant_settings")) return { rows: [{ name: "Before", slug: "before", time_zone: "Asia/Riyadh", contact_email: null, version: 4 }] };
+          if (sql.includes("app.save_tenant_workspace")) {
+            assert.deepEqual(values.slice(15, 18), [null, "Asia/Riyadh", "help@example.test"], "a field left out keeps its saved value");
+            return { rows: [{ tenant_id: tenantId, name: "After", slug: "before", time_zone: "Asia/Riyadh", contact_email: "help@example.test", version: 5 }] };
+          }
+          if (sql.includes("INSERT INTO audit_events")) { calls.push(values); return { rows: [] }; }
           throw new Error(`Unexpected SQL ${sql}`);
         },
       });
@@ -124,9 +128,44 @@ test("workspace updates use optimistic concurrency and append immutable audit ev
     sessionTimeoutMinutes: 480,
     privilegedReauthMinutes: 15,
     supportAccessRequiresApproval: true,
+    contactEmail: " Help@Example.test ",
   });
   assert.equal(result.version, 5);
   assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(5, 7), [
+    { name: "Before", contact_email: null, version: 4 },
+    { name: "After", contact_email: "help@example.test", version: 5 },
+  ], "the audit entry holds only what changed");
+});
+
+test("workspace profile rejects an unknown language, a made-up time zone and a bad contact email", async () => {
+  const controller = new TenantAdministrationController({ withTenant: async () => assert.fail("database must not be called") }, {}, {});
+  const base = {
+    expectedVersion: 1,name: "Workspace",slug: "workspace",accentColor: "#5B5BD6",defaultTheme: "DARK",
+    groupDisclosureEnabled: true,groupDisclosureMessage: "Disclosure",ssoEnforcementRequested: false,
+    ssoEmailDomains: [],mfaRequiredRoles: ["tenant_owner"],
+    sessionTimeoutMinutes: 480,privilegedReauthMinutes: 15,supportAccessRequiresApproval: true,
+  };
+  for (const change of [
+    { defaultLocale: "fr" }, { defaultLocale: 1 },
+    { timeZone: "Mars/Base" }, { timeZone: "+03:00" }, { timeZone: 3 },
+    { contactEmail: "not-an-email" },
+  ]) await assert.rejects(() => controller.updateWorkspace(ownerRequest, { ...base, ...change }), BadRequestException, JSON.stringify(change));
+});
+
+test("text on the workspace color always reads at 4.5:1 or better", () => {
+  const luminance = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((start) => {
+      const value = Number.parseInt(hex.slice(start, start + 2), 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  for (let value = 0; value <= 0xffffff; value += 0x010305) {
+    const color = `#${value.toString(16).padStart(6, "0")}`;
+    const [dark, light] = [luminance(color), luminance(readableTextOn(color))].sort((a, b) => a - b);
+    assert.ok((light + 0.05) / (dark + 0.05) >= 4.5, color);
+  }
 });
 
 test("workspace policy validation rejects secret-bearing issuer URLs and unsafe activation metadata", async () => {
