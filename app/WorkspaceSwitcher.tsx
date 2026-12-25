@@ -2,6 +2,7 @@
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from "react";
 import { formatInitials } from "../lib/i18n/format.ts";
 import { useI18n } from "./I18nProvider";
+import { MarketingIcon } from "./MarketingIcon";
 
 export type WorkspaceOption = {
   id: string;
@@ -78,7 +79,7 @@ export function WorkspaceSwitcher({ tenant, loadState, moreState, workspaces, ha
             <small role="status">{moreMessage ? t(moreMessage) : ""}</small>
           </div>
         </details>
-      ) : loadState==="ready"?<span className="tag">{t("tenant.workspace.isolated")}</span>:null}
+      ) : loadState==="ready"?<span className="workspace-current"><MarketingIcon name="check" />{t("tenant.workspace.current")}</span>:null}
     </div>
   );
 }

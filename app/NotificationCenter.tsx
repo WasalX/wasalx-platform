@@ -7,7 +7,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type CSSProperties,
 } from "react";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
@@ -24,21 +23,6 @@ const NotificationPanel = lazy(async () => ({
   default: (await import("./NotificationPanel")).NotificationPanel,
 }));
 
-/** Beside the bell when it stands in the side rail, below it when it stands in a bar at the top. */
-function placeBeside(trigger: HTMLElement): CSSProperties {
-  const box = trigger.getBoundingClientRect();
-  const width = document.documentElement.clientWidth;
-  const rtl = getComputedStyle(trigger).direction === "rtl";
-  const start = rtl ? width - box.right : box.left;
-  const rail = start < 120;
-  return {
-    insetInlineStart: rail ? start + box.width + 8 : "auto",
-    insetInlineEnd: rail ? "auto" : width - start - box.width,
-    insetBlockStart: rail ? "auto" : box.bottom + 8,
-    insetBlockEnd: rail ? Math.max(8, window.innerHeight - box.bottom) : "auto",
-  };
-}
-
 export function NotificationCenter({
   canManageTeam = false,
   data,
@@ -51,12 +35,11 @@ export function NotificationCenter({
   canReadReview: boolean;
 }) {
   const { t, locale } = useI18n();
-  const [place, setPlace] = useState<CSSProperties | null>(null);
-  const open = place !== null;
+  const [open, setOpen] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useCallback((restoreFocus = false) => {
-    setPlace(null);
+    setOpen(false);
     if (restoreFocus)
       window.requestAnimationFrame(() => trigger.current?.focus());
   }, []);
@@ -86,16 +69,11 @@ export function NotificationCenter({
         close(true);
       }
     };
-    const resize = () => {
-      if (trigger.current) setPlace(placeBeside(trigger.current));
-    };
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("keydown", escape);
-    window.addEventListener("resize", resize);
     return () => {
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("keydown", escape);
-      window.removeEventListener("resize", resize);
     };
   }, [close, open]);
 
@@ -118,9 +96,7 @@ export function NotificationCenter({
         }
         aria-expanded={open}
         aria-controls="notifications"
-        onClick={(event) =>
-          open ? close() : setPlace(placeBeside(event.currentTarget))
-        }
+        onClick={() => (open ? close() : setOpen(true))}
         type="button"
       >
         <MarketingIcon name="bell" />
@@ -132,7 +108,6 @@ export function NotificationCenter({
             items={items}
             onClose={() => close(true)}
             onOpen={openItem}
-            place={place}
           />
         </Suspense>
       ) : null}

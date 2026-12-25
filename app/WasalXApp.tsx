@@ -1,4 +1,5 @@
 "use client";
+import type { ThemeChoice } from "./AccountPanel";
 import {
   type ReactNode,
   lazy,
@@ -317,6 +318,8 @@ function TenantWasalXApp({
   // Start from the theme last resolved for this browser (cookie seed) so light-mode users do not see a dark first paint.
   const seededTheme = useBoundaryPreferences("tenant").theme;
   const [theme, setTheme] = useState<"light" | "dark">(seededTheme);
+  const [themeChoice, setThemeChoice] = useState<ThemeChoice | null>(null);
+  const pickedTheme = useRef<ThemeChoice | null>(null);
   const applicationRootRef = useRef<HTMLDivElement>(null);
   const pageHeadingRef = useRef<HTMLHeadingElement>(null);
   const shellRetryRef = useRef<HTMLButtonElement>(null);
@@ -927,21 +930,28 @@ function TenantWasalXApp({
   useEffect(() => {
     let stored: string | null = null;
     try { stored = window.localStorage.getItem("wasalx.theme"); } catch { stored = null; }
-    const explicit = stored === "light" || stored === "dark" ? stored : null;
+    const choice = pickedTheme.current ?? (stored === "light" || stored === "dark" || stored === "system" ? stored
+      : tenantTheme === "LIGHT" ? "light" : tenantTheme === "DARK" ? "dark" : "system");
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
-      const next=explicit ?? (tenantTheme === "LIGHT" ? "light" : tenantTheme === "DARK" ? "dark" : media.matches ? "dark" : "light");
+      const next = choice === "system" ? media.matches ? "dark" : "light" : choice;
+      setThemeChoice(choice);
       setTheme(next);
       rememberBoundaryTheme("tenant",next,false);
     };
     apply();
-    if (!explicit && tenantTheme === "SYSTEM") media.addEventListener("change", apply);
+    if (choice === "system") media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [tenantTheme]);
-  const toggleTheme = () => {
-    const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    rememberBoundaryTheme("tenant",next);
+  }, [tenantTheme, themeChoice]);
+  const chooseTheme = (choice: ThemeChoice) => {
+    pickedTheme.current = choice;
+    if (choice === "system") {
+      try { window.localStorage.setItem("wasalx.theme", choice); } catch { /* Browser storage can be unavailable. */ }
+    } else {
+      setTheme(choice);
+      rememberBoundaryTheme("tenant", choice);
+    }
+    setThemeChoice(choice);
   };
   const switchWorkspace = (tenantId: string) => {
     if (!workspacePage || !workspaceLoadFence.current.isCurrent(workspacePage.request) || !shellVerified.current ||
@@ -1111,8 +1121,8 @@ function TenantWasalXApp({
                   person={{ name: user.displayName, email: user.email, role: t(`tenant.role.${role}`), initials: userInitials }}
                   workspace={workspaceSwitcher}
                   language={<LanguageControl ready={shellValidationState === "ready"} />}
-                  theme={theme}
-                  onThemeChange={toggleTheme}
+                  theme={themeChoice ?? theme}
+                  onThemeChange={chooseTheme}
                   availability={canAnswer ? executeAvailability : undefined}
                   signingOut={signingOut}
                   onSignOut={() => void signOut()}
@@ -1157,6 +1167,7 @@ function TenantWasalXApp({
                   canReadCases={can(role, "ticket:read")}
                   canReadReview={canReadReview}
                   canManageTeam={canReadTeam && canManageTeam}
+                  availability={canAnswer ? executeAvailability : undefined}
                 />
               </WorkspaceView>
             )}

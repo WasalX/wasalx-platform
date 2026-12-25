@@ -899,7 +899,7 @@ export const englishTenantMessages = {
   "tenant.workspace.plan": "{plan} workspace",
   "tenant.workspace.planManaged": "Managed",
   "tenant.workspace.planStandard": "Standard",
-  "tenant.workspace.isolated": "Isolated",
+  "tenant.workspace.current": "Current",
   "tenant.workspace.loadFailed":
     "Workspace switching is temporarily unavailable.",
   "tenant.workspace.loadMore": "Load more workspaces",

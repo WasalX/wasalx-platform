@@ -1,8 +1,8 @@
 "use client";
 
-import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { AttentionItem } from "./dashboard-data";
-import { EmptyNote, IconButton, IconTile } from "./design-system/kit";
+import { EmptyNote, IconTile } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import styles from "./NotificationCenter.module.css";
@@ -35,12 +35,10 @@ export function NotificationPanel({
   items,
   onClose,
   onOpen,
-  place,
 }: {
   items: AttentionItem[];
   onClose: () => void;
   onOpen: (item: AttentionItem) => void;
-  place: CSSProperties;
 }) {
   const { t } = useI18n();
   const panel = useRef<HTMLElement>(null);
@@ -61,8 +59,8 @@ export function NotificationPanel({
   useLayoutEffect(() => {
     // The top layer keeps the panel above and outside the rail, whatever the rail clips.
     panel.current?.showPopover?.();
-    // On a phone the panel covers the page, so focus moves into it.
-    if (window.matchMedia("(max-width: 760px)").matches) panel.current?.focus();
+    // The list covers the page, so focus moves into it.
+    panel.current?.focus();
   }, []);
 
   return (
@@ -72,16 +70,19 @@ export function NotificationPanel({
       id="notifications"
       popover="manual"
       ref={panel}
-      style={place}
       tabIndex={-1}
     >
       <header>
         <h2 id="notifications-title">{t("home.notices.title")}</h2>
-        <IconButton
-          icon="close"
-          label={t("home.notices.close")}
+        <button
+          aria-label={t("home.notices.close")}
           onClick={onClose}
-        />
+          title={t("home.notices.close")}
+          type="button"
+        >
+          <MarketingIcon name="close" />
+          <MarketingIcon name="chevronstart" />
+        </button>
       </header>
       {groups.length ? (
         groups.map((group) => (

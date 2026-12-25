@@ -396,6 +396,57 @@ test("first setup is offered once, only to people who may connect a number", () 
   }
 });
 
+test("a connected number without a group leads to the groups, once and only for a quiet workspace", () => {
+  const quiet = {
+    ...live,
+    waiting: {
+      teams: [],
+      totals: { waiting: 0, open: 0, unassigned: 0, answered_today: 0 },
+      longest: [],
+    },
+    today: null,
+    week: null,
+  };
+  const fresh = data({ groups: [{ id: "g", enabled: 0 }] });
+  const steps = (role, source, numbers = quiet, locale) =>
+    text(home(role, { data: source, numbers }, locale));
+  for (const role of tenantRoles)
+    assert.equal(
+      steps(role, fresh).includes("Two steps left"),
+      can(role, "connection:write"),
+      role,
+    );
+  assert.match(
+    steps("tenant_owner", fresh),
+    /Connect a number Main line Done Pick a group or chats Choose what opens a case Choose Send a test message/u,
+  );
+  assert.match(
+    steps("tenant_owner", fresh, quiet, "ar"),
+    /بقيت خطوتان .*Main line تم اختيار مجموعة أو محادثات/u,
+  );
+  const official = { ...working, provider: "META" };
+  for (const [reason, source, numbers] of [
+    ["a group is on", data(), quiet],
+    ["people write already", fresh, live],
+    ["live numbers are missing", fresh, none],
+    [
+      "an official number needs no group",
+      data({ connections: [official], groups: [] }),
+      quiet,
+    ],
+    [
+      "a reply was sent",
+      data({ groups: [], deliveries: [{ id: uuid(7), state: "SENT" }] }),
+      quiet,
+    ],
+  ])
+    assert.doesNotMatch(
+      steps("tenant_owner", source, numbers),
+      /Set up your workspace/u,
+      reason,
+    );
+});
+
 test("notifications list the same problems, grouped, with their number in the name", async () => {
   for (const [locale, name] of [
     ["en", "6 notifications"],

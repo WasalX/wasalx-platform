@@ -216,7 +216,11 @@ test("Connect number CTA moves out of the global topbar into Connections and Ove
   // Home offers to connect a number only while there is none and the person may do it.
   assert.match(
     home,
-    /const setup = noNumbers && canConfigure && onConnect \? onConnect : null;/u,
+    /const setup =\s*canConfigure && onConnect && \(noNumbers \|\| noGroups\) \? onConnect : null;/u,
+  );
+  assert.match(
+    home,
+    /action: number \? null : \(\s*<Button onClick=\{onConnect\} variant="primary">/u,
   );
   assert.equal(
     home.match(/onClick=\{onConnect\}/gu)?.length,

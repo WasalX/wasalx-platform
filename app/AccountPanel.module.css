@@ -139,6 +139,34 @@
   align-self: flex-start;
 }
 
+/* The shell's workspace switcher, as a plain row of this card. */
+.workspaces > :global(.workspace-switcher) {
+  border: 0;
+  background: transparent;
+  margin: var(--wx-space-2) 0 0;
+  padding: 0;
+}
+.workspaces :global(.workspace-avatar) {
+  inline-size: var(--wx-control-height);
+  block-size: var(--wx-control-height);
+}
+.workspaces :global(.workspace-identity > b) {
+  font-size: var(--wx-font-size-message);
+  font-weight: var(--wx-weight-semibold);
+}
+.workspaces :global(.workspace-current) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wx-space-1);
+  color: var(--wx-hue-teal-text);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+}
+.workspaces :global(.workspace-current) svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
 @media (max-width: 760px) {
   .choice button,
   .language fieldset button,

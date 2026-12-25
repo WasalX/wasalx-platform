@@ -1,15 +1,19 @@
+/* The notifications are a page of their own beside the rail. The top layer keeps them above the open screen, which stays as it was. */
 .panel {
   position: fixed;
-  inline-size: min(26rem, calc(100vw - var(--wx-space-8)));
-  max-block-size: min(40rem, calc(100dvh - var(--wx-space-16)));
+  box-sizing: border-box;
+  inline-size: auto;
+  max-inline-size: none;
+  block-size: auto;
+  max-block-size: none;
   overflow-y: auto;
-  border: 1px solid var(--border);
-  border-radius: var(--wx-radius-dialog);
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  border: 0;
+  background: var(--bg);
   color: var(--text);
+  inset-block: 0;
+  inset-inline: var(--wx-sidebar-width) 0;
   margin: 0;
-  padding: 0;
+  padding: var(--wx-space-8);
   overscroll-behavior: contain;
 }
 
@@ -17,16 +21,47 @@
   outline: 0;
 }
 
+.panel > * {
+  max-inline-size: 45rem;
+}
+
 .panel > header {
-  position: sticky;
-  z-index: 1;
-  inset-block-start: 0;
   display: flex;
+  min-block-size: 2.75rem;
   align-items: center;
   justify-content: space-between;
   gap: var(--wx-space-3);
-  background: var(--surface);
-  padding: var(--wx-space-3) var(--wx-space-4);
+  margin-block-end: var(--wx-space-4);
+}
+
+.panel > header button {
+  display: grid;
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: transparent;
+  color: var(--text);
+  padding: 0;
+}
+
+.panel > header button:hover {
+  background: var(--surface-2);
+}
+
+.panel > header button > svg {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+}
+
+.panel > header button > svg:last-child {
+  display: none;
+}
+
+[dir="rtl"] .panel > header button > svg:last-child {
+  transform: scaleX(-1);
 }
 
 .panel h2,
@@ -37,16 +72,20 @@
 }
 
 .panel h2 {
-  font-size: var(--wx-font-size-4);
+  font-size: var(--wx-font-size-6);
 }
 
 .panel h3 {
-  color: var(--muted);
-  padding: var(--wx-space-2) var(--wx-space-4);
-  font-size: var(--wx-font-size-2);
+  padding: var(--wx-space-4) var(--wx-space-4) var(--wx-space-2);
+  font-size: var(--wx-font-size-4);
 }
 
 .group {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  margin-block-end: var(--wx-space-3);
   padding-block-end: var(--wx-space-2);
 }
 
@@ -89,7 +128,7 @@
 }
 
 .text b {
-  font-size: var(--wx-font-size-3);
+  font-size: var(--wx-font-size-message);
   font-weight: var(--wx-weight-semibold);
   overflow-wrap: anywhere;
 }
@@ -115,36 +154,36 @@
   transform: scaleX(-1);
 }
 
-/* A phone shows the notifications as a screen of their own; the bell's position does not matter there. */
-@media (max-width: 760px) {
+/* Without the rail the page takes the whole window and has a way back before its title. */
+@media (max-width: 900px) {
   .panel {
-    inset: 0 !important;
-    inline-size: 100%;
+    inset-inline: 0;
+    padding: var(--wx-space-4) var(--wx-space-3);
+  }
+
+  .panel > * {
     max-inline-size: none;
-    block-size: 100%;
-    max-block-size: none;
-    border: 0;
-    border-radius: 0;
-    background: var(--bg);
-    padding: 0 var(--wx-space-3) var(--wx-space-4);
   }
 
   .panel > header {
-    background: var(--bg);
-    padding-inline: var(--wx-space-2) 0;
-  }
-
-  .group {
-    overflow: hidden;
-    border: 1px solid var(--border);
-    border-radius: var(--wx-radius-panel);
-    background: var(--surface);
+    justify-content: flex-start;
+    gap: var(--wx-space-1);
     margin-block-end: var(--wx-space-3);
   }
 
-  .panel h3 {
-    color: var(--text);
-    padding-block-start: var(--wx-space-4);
-    font-size: var(--wx-font-size-4);
+  .panel > header button {
+    order: -1;
+  }
+
+  .panel > header button > svg:first-child {
+    display: none;
+  }
+
+  .panel > header button > svg:last-child {
+    display: block;
+  }
+
+  .panel h2 {
+    font-size: var(--wx-font-size-5);
   }
 }

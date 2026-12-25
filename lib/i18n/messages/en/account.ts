@@ -1,6 +1,7 @@
 export const englishAccountMessages = {
   "account.language": "Language",
   "account.appearance": "Appearance",
+  "account.system": "System",
   "account.light": "Light",
   "account.dark": "Dark",
   "account.available": "Available for new cases",

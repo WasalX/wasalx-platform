@@ -10,7 +10,8 @@
   gap: var(--wx-space-6);
 }
 
-.narrow {
+/* Wins over the shell's own limit on the width of a screen. */
+div.narrow {
   max-inline-size: 47.5rem;
 }
 
@@ -160,7 +161,8 @@
 }
 
 .phoneOnly,
-.phoneText {
+.phoneText,
+.phoneAction {
   display: none;
 }
 
@@ -199,7 +201,7 @@
 }
 
 .needs li > span:not([data-hue]),
-.setup li > span:not([data-hue]) {
+.setup li > span:not([data-hue], .answered) {
   display: flex;
   min-inline-size: 0;
   flex: 1;
@@ -278,6 +280,14 @@
   block-size: 1rem;
 }
 
+.availability {
+  padding-block: var(--wx-space-2);
+}
+
+.availability:empty {
+  display: none;
+}
+
 .cardHead {
   padding: var(--wx-space-3) var(--wx-space-4) 0;
 }
@@ -311,9 +321,33 @@
   padding-block: var(--wx-space-8);
 }
 
+.setup[data-first-steps] {
+  min-block-size: calc(
+    100dvh - var(--shell-nav-height, 0px) - 2 * var(--wx-space-8)
+  );
+  box-sizing: border-box;
+  justify-content: center;
+}
+
+.setup header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wx-space-1);
+}
+
+.setup header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--wx-font-size-4);
+}
+
+.setup header > span {
+  display: none;
+}
+
 .setup h2 {
   margin: 0;
-  font-size: var(--wx-font-size-6);
+  font-size: calc(var(--wx-font-size-6) + var(--wx-space-1));
   font-weight: var(--wx-weight-semibold);
   line-height: var(--wx-line-height-compact);
 }
@@ -341,6 +375,51 @@
   border-color: var(--accent);
 }
 
+/* Small tablets have the phone frame, so a team shows its name and its wait. */
+@media (max-width: 900px) {
+  .section > :first-child {
+    padding-inline: var(--wx-space-2);
+  }
+
+  .teams .bar,
+  .open,
+  .wideText {
+    display: none;
+  }
+
+  .phoneText {
+    display: inline;
+  }
+
+  .teams {
+    padding-inline: var(--wx-space-4);
+  }
+
+  .teams li {
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* Enlarged text wraps the figures; each keeps one line between it and the next. */
+  .tiles {
+    display: flex;
+    flex-wrap: wrap;
+    overflow: hidden;
+  }
+
+  .tiles > div {
+    flex: 1 1 6.5rem;
+    border-block-start: 1px solid var(--border);
+    border-inline-start: 1px solid var(--border);
+    margin-block-start: -1px;
+    margin-inline-start: -1px;
+  }
+
+  .tiles[data-lead="true"] > :first-child {
+    flex-grow: 1.4;
+  }
+}
+
 /* The rail and narrower screens leave no room for three cards beside each other. */
 @media (max-width: 1100px) {
   .needs {
@@ -355,7 +434,7 @@
   }
 
   .needs b {
-    font-size: var(--wx-font-size-3);
+    font-size: var(--wx-font-size-message);
   }
 
   .tiles > div {
@@ -369,8 +448,7 @@
   }
 
   .wideOnly,
-  .teams .bar,
-  .open {
+  .wideAction {
     display: none;
   }
 
@@ -390,20 +468,7 @@
     font-size: var(--wx-font-size-5);
   }
 
-  .teams {
-    padding-inline: var(--wx-space-4);
-  }
-
-  .teams li {
-    display: flex;
-    justify-content: space-between;
-  }
-
-  .wideText {
-    display: none;
-  }
-
-  .phoneText {
+  .phoneAction {
     display: inline;
   }
 
@@ -420,7 +485,25 @@
     padding-block: var(--wx-space-4);
   }
 
-  .setup h2 {
+  .setup[data-first-steps] {
+    min-block-size: 0;
+  }
+
+  .setup header {
+    align-items: center;
     text-align: center;
+  }
+
+  .setup[data-first-steps] header > span {
+    display: grid;
+    inline-size: var(--wx-control-height-touch);
+    block-size: var(--wx-control-height-touch);
+    place-items: center;
+    border-radius: var(--wx-radius-control);
+    background: var(--wx-color-accent-solid);
+    color: var(--wx-color-on-solid);
+    font-size: var(--wx-font-size-5);
+    font-weight: var(--wx-weight-semibold);
+    margin-block-end: var(--wx-space-4);
   }
 }
