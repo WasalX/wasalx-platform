@@ -87,15 +87,17 @@ export function registerSliceSixJourneys(
           exact: true,
         }).click();
         const dialog = page.getByRole("dialog", { name: groupName, exact: true });
+        await dialog
+          .getByRole("tab", { name: t("groupSetup.tab.hours"), exact: true })
+          .click();
         await dialog.locator("#group-business-hours").selectOption("ZAMMAD_CALENDAR");
         await dialog.locator("#group-business-hours-calendar").fill(calendar.name);
         const option = dialog.getByRole("option").filter({ hasText: calendar.name });
         await expect(option).toContainText(calendar.timezone);
         await option.click();
+        // "Save and turn on" is offered only when saving turns the group on.
         const save = dialog.getByRole("button", {
-          name: t(binding.binding_state === "ACTIVE"
-            ? "tenant.group.configuration.footer.saveActivate"
-            : "tenant.group.configuration.footer.save"),
+          name: t("tenant.group.configuration.footer.save"),
           exact: true,
         });
         await expect(save).toBeEnabled();
@@ -205,8 +207,11 @@ export function registerSliceSixJourneys(
           name: groupName,
           exact: true,
         });
-        const history = dialog.getByRole("region", {
-          name: t("tenant.group.history.title"),
+        await dialog
+          .getByRole("tab", { name: t("groupSetup.tab.access"), exact: true })
+          .click();
+        const history = dialog.getByRole("tabpanel", {
+          name: t("groupSetup.tab.access"),
           exact: true,
         });
         const picker = history.getByRole("combobox", {
@@ -279,6 +284,10 @@ export function registerSliceSixJourneys(
           );
           await expect(remove).toHaveCount(0);
           expect((await readHistory()).grants).toEqual(initial.grants);
+          await dialog
+            .getByRole("tab", { name: t("groupSetup.tab.cases"), exact: true })
+            .click();
+          await dialog.getByText(t("groupSetup.more"), { exact: true }).click();
           await dialog
             .locator("#group-wasalx-name")
             .fill("Synthetic tablet draft");
@@ -516,13 +525,16 @@ export function registerSliceSixJourneys(
         })
         .click();
       const dialog = page.getByRole("dialog");
+      await dialog
+        .getByRole("tab", { name: t("groupSetup.tab.access"), exact: true })
+        .click();
       const retention = dialog.locator("#group-history-retention");
       const days = history.retention_days === 41 ? 42 : 41;
       await retention.fill(String(days));
       expectFailure(page, historyPath, 409);
       await dialog
         .getByRole("button", {
-          name: t("tenant.group.history.save"),
+          name: t("tenant.group.configuration.footer.save"),
           exact: true,
         })
         .click();
@@ -636,8 +648,12 @@ export function registerSliceSixJourneys(
         );
         const edit = async () => {
           await configure.click();
+          await dialog.getByText(t("groupSetup.more"), { exact: true }).click();
           await state.selectOption("DRAFT");
           await name.fill("Slice Six Group Binding");
+          await dialog
+            .getByRole("tab", { name: t("groupSetup.tab.hours"), exact: true })
+            .click();
           await businessHours.selectOption("ALWAYS");
           await expect(afterHoursDestination).toHaveCount(0);
           await expect(afterHoursAcknowledgement).toHaveCount(0);
@@ -750,6 +766,9 @@ export function registerSliceSixJourneys(
           null,
         ]);
 
+        await dialog
+          .getByRole("tab", { name: t("groupSetup.tab.access"), exact: true })
+          .click();
         const teamName = "Riyadh Operations";
         const remove = dialog.getByRole("button", {
           name: `${t("common.actions.remove")}: ${teamName}`,

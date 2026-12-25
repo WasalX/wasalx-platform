@@ -93,11 +93,17 @@ if (role === "tenant_owner") {
     await expect(
       groupDialog.getByRole("heading", { name: /Riyadh · Last mile/u }),
     ).toBeVisible();
+    await groupDialog.getByText("More settings", { exact: true }).click();
     await groupDialog
       .getByRole("combobox", { name: "Group state", exact: true })
       .selectOption("DRAFT");
-    await groupDialog.getByLabel("Agent reply label").fill("E2E Support");
-    await groupDialog.getByRole("button", { name: "Save draft" }).click();
+    await groupDialog
+      .getByRole("tab", { name: "Hours and replies", exact: true })
+      .click();
+    await groupDialog.locator("#group-agent-prefix").fill("E2E Support");
+    await groupDialog
+      .getByRole("button", { name: "Save", exact: true })
+      .click();
     await expect(page.locator(".toast")).toContainText(
       "Group configuration saved",
     );
@@ -172,12 +178,15 @@ if (role === "tenant_owner") {
             : "عدد الأعضاء غير متاح من واتساب",
           { exact: true },
         ),
-      ).toHaveText("—");
+      ).toHaveText(
+        language === "en" ? "People not known" : "عدد الأعضاء غير معروف",
+      );
       await expect(
-        page.getByRole("cell", {
-          name: language === "en" ? "7" : "٧",
-          exact: true,
-        }),
+        page
+          .locator(".group-table td")
+          .getByText(language === "en" ? "7 people" : "الأعضاء: ٧", {
+            exact: true,
+          }),
       ).toBeVisible();
       // Client navigation preserves the refreshed fixture; a full SSR reload would restore its original groups.
       await page
@@ -217,30 +226,30 @@ if (role === "tenant_owner") {
       .getByRole("button", { name: "Configure Riyadh · Last mile" })
       .click();
     const dialog = page.getByRole("dialog", { name: "Riyadh · Last mile" });
-    const history = dialog.getByRole("region", { name: "Agent group history" });
+    await dialog
+      .getByRole("tab", { name: "Access and history", exact: true })
+      .click();
+    const history = dialog.getByRole("tabpanel", {
+      name: "Access and history",
+    });
+    const save = dialog.getByRole("button", { name: "Save", exact: true });
     await expect(history).toBeVisible();
     await expect(history).toContainText("Earlier messages are never imported.");
 
     const capture = history.getByRole("checkbox", {
-      name: "Capture new group messages",
+      name: "Keep new messages",
     });
     if (!(await capture.isChecked())) await capture.check();
-    const retention = history.getByLabel("History retention in days");
+    const retention = history.locator("#group-history-retention");
     const originalRetention = await retention.inputValue();
     await retention.fill("0");
     await expect(history).toContainText(
       "Retention must be between 1 and 3,650 days.",
     );
-    await expect(
-      history.getByRole("button", { name: "Save history settings" }),
-    ).toBeDisabled();
+    await expect(save).toBeDisabled();
     await retention.fill(originalRetention === "120" ? "121" : "120");
-    await history
-      .getByRole("button", { name: "Save history settings" })
-      .click();
-    await expect(history.getByRole("status")).toContainText(
-      "Group history settings saved.",
-    );
+    await save.click();
+    await expect(history.getByRole("status")).toContainText("History saved.");
 
     const grants = history.locator(".group-history-grants");
     if (
@@ -328,8 +337,11 @@ if (role === "tenant_owner") {
       name: "Riyadh · Last mile",
       exact: true,
     });
-    const history = dialog.getByRole("region", {
-      name: "Agent group history",
+    await dialog
+      .getByRole("tab", { name: "Access and history", exact: true })
+      .click();
+    const history = dialog.getByRole("tabpanel", {
+      name: "Access and history",
       exact: true,
     });
     const picker = history.getByRole("combobox", {

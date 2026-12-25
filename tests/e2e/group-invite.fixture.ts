@@ -80,6 +80,10 @@ export function registerGroupInviteJourneys(
     page.getByRole("dialog", { name, exact: true });
   const section = (page: Page) =>
     drawer(page).getByRole("region", { name: label.title, exact: true });
+  const openAccess = (page: Page, name = group.name) =>
+    drawer(page, name)
+      .getByRole("tab", { name: t("groupSetup.tab.access"), exact: true })
+      .click();
   const action = (scope: Locator, name: string) =>
     scope.getByRole("button", { name, exact: true });
 
@@ -122,6 +126,7 @@ export function registerGroupInviteJourneys(
           });
           await open(page, "groups");
           await opener(page, group.name).click();
+          await openAccess(page);
           await expect(
             drawer(page).getByText(
               t("tenant.group.configuration.readOnlyTitle"),
@@ -194,6 +199,7 @@ export function registerGroupInviteJourneys(
                 })
                 .then(() => 0);
           await opener(page, group.name).click();
+          await openAccess(page);
           await expect(drawer(page)).toBeVisible();
           expect(await capability).toBe(status);
           await expect(
@@ -243,6 +249,7 @@ export function registerGroupInviteJourneys(
 
         await open(page, "groups");
         await opener(page, group.name).click();
+        await openAccess(page);
         const invite = section(page);
         const obtain = action(invite, label.get);
         await expect(obtain).toBeEnabled();
@@ -345,6 +352,7 @@ export function registerGroupInviteJourneys(
           })
           .click();
         await opener(page, otherGroup).click();
+        await openAccess(page, otherGroup);
         await expect(drawer(page, otherGroup)).toBeVisible();
         expect(await containsInviteInDrawer(drawer(page, otherGroup))).toBe(
           false,
@@ -355,6 +363,7 @@ export function registerGroupInviteJourneys(
           })
           .click();
         await opener(page, group.name).click();
+        await openAccess(page);
         await expect(obtain).toBeEnabled();
         expect(await containsInviteInDrawer(drawer(page))).toBe(false);
         await obtain.click();
@@ -426,6 +435,7 @@ export function registerGroupInviteJourneys(
         await page.clock.install({ time: new Date("2026-01-01T00:00:00Z") });
         await open(page, "groups");
         await opener(page, group.name).click();
+        await openAccess(page);
         const invite = section(page);
         const obtain = action(invite, label.get);
         await expect(obtain).toBeEnabled();
@@ -560,6 +570,7 @@ export function registerGroupInviteJourneys(
           localeMetadata[locale].direction,
         );
         await opener(page, group.name).click();
+        await openAccess(page);
         const invite = section(page);
         const obtain = action(invite, label.get);
         await expect(obtain).toBeEnabled();

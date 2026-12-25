@@ -105,7 +105,7 @@ test("Managed Groups hides select-all controls when no groups are visible (#1310
   assert.match(groups, /\{showSelectColumn \? <th className="select-column">/u);
   assert.match(groups, /\{showSelectColumn \? <td className="select-column">/u);
   assert.equal(
-    (groups.match(/colSpan=\{showSelectColumn \? 8 : 7\}/gu) ?? []).length,
+    (groups.match(/colSpan=\{showSelectColumn \? 6 : 5\}/gu) ?? []).length,
     2,
   );
 });

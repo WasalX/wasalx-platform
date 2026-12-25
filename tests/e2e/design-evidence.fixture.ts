@@ -340,14 +340,16 @@ export async function captureTenantDesign(
           await expect(table.getByRole("columnheader", { name: messages["tenant.group.columns.active"], exact: true })).toBeVisible();
         }
         // A chip is one pill that holds its whole label and stays inside its cell, at every width.
-        const spilledChips = await table.locator(".tag").evaluateAll((tags) =>
+        const spilledChips = await table.locator("td [data-hue]").evaluateAll((tags) =>
           tags
             .filter((tag) => {
               const box = tag.getBoundingClientRect();
               const cell = tag.closest("td")!.getBoundingClientRect();
               return (
                 tag.getClientRects().length !== 1 ||
-                tag.scrollWidth > tag.clientWidth + 1 ||
+                [tag, ...tag.querySelectorAll("bdi")].some(
+                  (part) => part.scrollWidth > part.clientWidth + 1,
+                ) ||
                 box.left < cell.left - 1 ||
                 box.right > cell.right + 1
               );
@@ -372,7 +374,7 @@ export async function captureTenantDesign(
                   .querySelector(".group-row-action button")!
                   .getBoundingClientRect();
                 const detail = row
-                  .querySelector(".tag")!
+                  .querySelector("td [data-hue]")!
                   .getBoundingClientRect();
                 return {
                   grid: style.display === "grid",
