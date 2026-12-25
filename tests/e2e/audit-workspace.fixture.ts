@@ -38,7 +38,7 @@ export function registerAuditPagingJourney(locale: "en" | "ar", role: string) {
       await scope.selectOption("include");
       await expect(page.getByText(copy["tenant.audit.emptyTitle"], { exact: true })).toBeVisible();
       await scope.selectOption("exclude");
-      const entries = page.locator(".audit-row");
+      const entries = page.locator("[data-audit-row]");
       const more = page.getByRole("button", { name: copy["tenant.audit.loadOlder"], exact: true });
       for (const count of [100, 200]) {
         await expect(entries).toHaveCount(count);
@@ -98,7 +98,7 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
   const exportButton = page.getByRole("button", { name: copy["tenant.audit.export.open"], exact: true });
   if (role === "agent") {
     await expect(page.getByRole("link", { name: copy["tenant.navigation.audit"], exact: true })).toHaveCount(0);
-    await expect(page.locator(".audit-row")).toHaveCount(0);
+    await expect(page.locator("[data-audit-row]")).toHaveCount(0);
     await expect(exportButton).toHaveCount(0);
     expect(requests).toEqual([]);
     return;
@@ -106,15 +106,23 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
   await expect(page.getByRole("heading", { level: 1, name: copy["tenant.title.audit"], exact: true })).toBeVisible();
   const heading = page.getByRole("heading", { level: 1, name: copy["tenant.title.audit"], exact: true });
   await page.getByRole("combobox", { name: copy["tenant.audit.scope.label"] }).selectOption("include");
-  const entries = page.locator(".audit-row");
+  const entries = page.locator("[data-audit-row]");
   await expect(entries).toContainText(actions.map(([, key]) => copy[`tenant.audit.action.${key}`]));
   await expect(entries).toHaveCount(rows.length);
   for (const [index, row] of rows.entries()) {
     await expect(entries.nth(index)).toContainText(index % 6 === 2 ? "Maya Al-Salem" : copy[`tenant.audit.actor.${["member", "agent", "member", "automation", "support", "automation"][index % 6]}`]);
-    if (role === "auditor") await expect(entries.nth(index)).toContainText(row.actor_id);
+    if (role === "auditor") {
+      // Raw references are the auditor's only, folded until asked for.
+      const reference = entries.nth(index).getByText(row.actor_id, { exact: true });
+      await expect(reference).toBeHidden();
+      await entries.nth(index).locator("summary").click();
+      await expect(reference).toBeVisible();
+      await expect(entries.nth(index).getByText(row.target, { exact: true })).toBeVisible();
+      await entries.nth(index).locator("summary").click();
+    }
     else await expect(entries.nth(index)).not.toContainText(row.actor_id);
   }
-  await expect(page.locator(".timeline")).not.toContainText(/zammad|group_workspace\.|workspace_email\.|connection\.meta_number_released/iu);
+  await expect(page.locator("[data-audit-log]")).not.toContainText(/zammad|group_workspace\.|workspace_email\.|connection\.meta_number_released/iu);
   const search = page.getByPlaceholder(copy["tenant.audit.search"], { exact: true });
   await search.fill(copy["tenant.audit.action.mailRoutePinned"]);
   await expect(entries).toHaveCount(1);
@@ -133,7 +141,7 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
   } else if (["tenant_owner", "auditor"].includes(role)) {
     await info.attach("audit-workspace", { body: await captureViewport(page, heading, [entries.first()]), contentType: "image/png" });
   }
-  expect((await (await axeOnReady(page, ".table-panel")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
+  expect((await (await axeOnReady(page, "[data-audit-log]")).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze()).violations).toEqual([]);
   if (role === "supervisor") await expect(exportButton).toHaveCount(0);
   else {
     await exportButton.click();
