@@ -6,7 +6,7 @@ import { formatInitials, formatNumber } from "../../lib/i18n/format";
 import type { ClientRoutingDefinition } from "../../packages/core/src/client-routing";
 import { Avatar, hueFor, IconTile, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
-import type { IconName } from "../MarketingIcon";
+import { MarketingIcon, type IconName } from "../MarketingIcon";
 import { WideTable } from "../tenant-ui";
 import {
   breakAtSeparators,
@@ -213,6 +213,7 @@ export function CustomerList({
   };
   const row = (
     key: string,
+    opens: boolean,
     name: ReactNode,
     matches: ReactNode,
     route: ReactNode,
@@ -220,7 +221,10 @@ export function CustomerList({
   ) => (
     <tr key={key}>
       <th scope="row">
-        <span className={styles.customer}>{name}</span>
+        <span className={styles.customer}>
+          {name}
+          {opens ? <MarketingIcon name="chevronend" /> : null}
+        </span>
       </th>
       <td data-label={columns.matches}>{matches}</td>
       <td data-label={columns.route}>{route}</td>
@@ -245,7 +249,10 @@ export function CustomerList({
       ) : null}
       {matching.length || !normalizedQuery ? (
         <WideTable label={t("routing.clients.tableLabel")}>
-          <table className={`stacked-table routing-table ${styles.table}`}>
+          <table
+            className={`stacked-table routing-table ${styles.table}`}
+            data-compact={edit ? "true" : undefined}
+          >
             <thead>
               <tr>
                 <th>{t("routing.clients.client")}</th>
@@ -258,14 +265,17 @@ export function CustomerList({
               {visible.map((client) =>
                 row(
                   client.id,
+                  edit !== null,
                   <>
                     <CustomerAvatar name={client.name} />
                     {edit ? (
                       <button onClick={() => edit(client.id)} type="button">
-                        {client.name}
+                        <bdi>{client.name}</bdi>
                       </button>
                     ) : (
-                      <b>{client.name}</b>
+                      <b>
+                        <bdi>{client.name}</bdi>
+                      </b>
                     )}
                   </>,
                   <Recognized
@@ -291,6 +301,7 @@ export function CustomerList({
                 ? null
                 : row(
                     "\u0000everyone",
+                    false,
                     <>
                       <IconTile filled icon="user" />
                       <b>{t("customers.everyone")}</b>
