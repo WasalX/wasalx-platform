@@ -5,16 +5,17 @@ import {actionResponse,observeUploadFile} from './simulation-native-media-ui.mjs
 import {assertMediaEnvelope} from './simulation-native-media-envelope.mjs';
 import {compareRetainedMedia} from './simulation-native-media-assertions.mjs';
 import {openPortalGroup,readPortalOperation} from './simulation-portal-operator.mjs';
-import {portalGroupRow,observePortalAction,loadPortalGroupMedia,portalGroupResult,sha} from './simulation-portal-groups.mjs';
+import {portalGroupRow,runPortalMessageAction,observePortalAction,loadPortalGroupMedia,portalGroupResult,sha} from './simulation-portal-groups.mjs';
 import {groupMediaPrefix,mediaLabels} from './simulation-portal-group-definitions.mjs';
 
 export async function stagePortalMedia({operator,fixture,checkpoint}){
  const {page}=operator,observer=fixture.kind==='voice'?await observeUploadFile(page,'files'):null;let bytes=observer?null:await readFile(fixture.path);
  try{
   if(observer){
-   await page.getByRole('button',{name:'Record voice message',exact:true}).click();await page.getByRole('button',{name:'Stop and attach recording',exact:true}).waitFor();
-   await new Promise(resolve=>setTimeout(resolve,1100));const response=await actionResponse(page,r=>new URL(r.url()).pathname==='/api/inbox/group-upload'&&r.request().method()==='POST',()=>page.getByRole('button',{name:'Stop and attach recording',exact:true}).click());assert(response.ok());
-   const value=await response.json();assert.equal(value.items.length,1);assert(Number(value.items[0].size)>0);assert.match(value.items[0].mime_type,/^audio\/webm/u);bytes=await observer.read();assert.equal(bytes.length,Number(value.items[0].size));await page.getByText(value.items[0].filename,{exact:true}).waitFor();
+   // Send ends the recording, uploads it and sends it as one message; the caller observes that send.
+   await page.getByRole('button',{name:'Record a voice message',exact:true}).click();await page.getByRole('timer').waitFor();
+   await new Promise(resolve=>setTimeout(resolve,1100));const response=await actionResponse(page,r=>new URL(r.url()).pathname==='/api/inbox/group-upload'&&r.request().method()==='POST',()=>page.locator('.wx-group-recording').getByRole('button',{name:'Send',exact:true}).click());assert(response.ok());
+   const value=await response.json();assert.equal(value.items.length,1);assert(Number(value.items[0].size)>0);assert.match(value.items[0].mime_type,/^audio\/webm/u);bytes=await observer.read();assert.equal(bytes.length,Number(value.items[0].size));
   }else{
    const response=await actionResponse(page,r=>new URL(r.url()).pathname==='/api/inbox/group-upload'&&r.request().method()==='POST',()=>page.locator('#wx-group-files').setInputFiles(fixture.path));assert(response.ok());const value=await response.json();assert.equal(value.items.length,1);assert.equal(Number(value.items[0].size),bytes.length);await page.getByText(value.items[0].filename,{exact:true}).waitFor();
   }
@@ -46,14 +47,16 @@ export async function runPortalGroupMedia(s,{files,mentionParticipant}){
   try{
    await page.setViewportSize({width:1440,height:1000});await openPortalGroup(operator,{groupId,messageId});await page.getByLabel('Group message',{exact:true}).waitFor();
    const before=await providerRead(),links=await scoped('SELECT id FROM message_links WHERE connection_id=$1 ORDER BY id',[connectionId]);let original,mention;
-   if(fixture.mime){original=await stagePortalMedia({operator,fixture,checkpoint});if(fixture.kind==='voice'){const row=await portalGroupResult(operator,{testId:groupMediaPrefix+'voice-send-renders-durable-delivery-state::detail-1',result:'passed',startedAt,proof:{actualRecordStopUpload:true,bytes:original.length,sha256:sha(original)}});results.push(row);await checkpoint({phase:'portal-media-result',...row});}}
-   else if(fixture.kind==='quote'){await portalGroupRow(operator,messageId).getByRole('button',{name:'Reply to this message',exact:true}).click();await page.getByLabel('Group message',{exact:true}).fill('Synthetic quote '+s.runId);}
+   if(fixture.mime&&fixture.kind!=='voice')original=await stagePortalMedia({operator,fixture,checkpoint});
+   else if(fixture.kind==='voice'){/* Recorded, uploaded and sent by one action below. */}
+   else if(fixture.kind==='quote'){await runPortalMessageAction(operator,messageId,'Reply');await page.getByLabel('Group message',{exact:true}).fill('Synthetic quote '+s.runId);}
    else if(fixture.kind==='mention'){
     const phone='+'+mentionParticipant.split('@')[0],participants=await readPortalOperation(operator,'GROUP_PARTICIPANTS',{group_id:groupId,query:phone});const matches=participants.filter(row=>row.phone===phone);assert.equal(matches.length,1);mention=matches[0];
-    await page.getByRole('button',{name:'Mention a participant',exact:true}).click();await page.getByLabel('Find a participant',{exact:true}).fill(phone);
-    const list=page.getByRole('group',{name:'Participants to mention',exact:true});await list.getByRole('button').filter({hasText:phone}).click();await page.getByLabel('Group message',{exact:true}).press('End');await page.getByLabel('Group message',{exact:true}).pressSequentially(' Synthetic mention '+s.runId);
+    await page.getByRole('button',{name:'Mention someone',exact:true}).click();await page.getByLabel('Group message',{exact:true}).pressSequentially(phone.slice(1));
+    const list=page.getByRole('listbox',{name:'People to mention',exact:true});await list.getByRole('option').filter({hasText:phone}).click();await page.getByLabel('Group message',{exact:true}).press('End');await page.getByLabel('Group message',{exact:true}).pressSequentially(' Synthetic mention '+s.runId);
    }else await page.getByLabel('Group message',{exact:true}).fill('Synthetic ticketless '+s.runId);
-   const sent=await observePortalAction({operator,operation:'GROUP_SEND',action:()=>page.getByRole('button',{name:'Send to group',exact:true}).click(),checkpoint,beforeDispatch:()=>{uncertain=true;s.markUncertain();}});assert(sent.value.accepted);
+   const sent=await observePortalAction({operator,operation:'GROUP_SEND',action:fixture.kind==='voice'?async()=>{original=await stagePortalMedia({operator,fixture,checkpoint});}:()=>page.locator('.wx-group').getByRole('button',{name:'Send',exact:true}).click(),checkpoint,beforeDispatch:()=>{uncertain=true;s.markUncertain();}});assert(sent.value.accepted);
+   if(fixture.kind==='voice'){assert(original?.length);assert.equal(sent.intent.upload_store_ids.length,1);const row=await portalGroupResult(operator,{testId:groupMediaPrefix+'voice-send-renders-durable-delivery-state::detail-1',result:'passed',startedAt,proof:{actualRecordStopUpload:true,bytes:original.length,sha256:sha(original)}});results.push(row);await checkpoint({phase:'portal-media-result',...row});}
    const key=`group-workspace:${operator.nativeUserId}:${sent.intent.request_token.toLowerCase()}`,roots=await scoped('SELECT id FROM delivery_outbox WHERE connection_id=$1 AND idempotency_key=$2',[connectionId,key]);assert.equal(roots.length,1);const root=roots[0];
    let rows;const until=Date.now()+120000;
    for(;;){rows=await scoped('SELECT id,state,attempts,external_message_id,zammad_ticket_id,zammad_article_id,batch_id,batch_sequence,batch_part_count,message_body,agent_display_name,agent_prefix_snapshot,agent_identity_placement_snapshot FROM delivery_outbox WHERE id=$1 OR(batch_id IS NOT NULL AND batch_id=(SELECT batch_id FROM delivery_outbox WHERE id=$1)) ORDER BY batch_sequence',[root.id]);if(rows.length&&rows.every(row=>row.state==='SENT'))break;assert(!rows.some(row=>['OUTCOME_UNKNOWN','FAILED_TERMINAL'].includes(row.state)),'Keep the exact failed or uncertain operation');assert(Date.now()<until,'Delivery unresolved; never resend');await new Promise(resolve=>setTimeout(resolve,300));}

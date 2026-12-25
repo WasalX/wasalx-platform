@@ -1926,6 +1926,18 @@ async function assertSignedGroupHistory({ admin, browser, context, identity, rol
     switch (operation) {
       case "GROUP_LIST":
         return groups.groups("fixture", undefined, input.after, input.limit, input.scope, input.selected);
+      case "CONVERSATION_LIST": {
+        // The list a person sees is the real access decision of the group workspace.
+        const page = await groups.groups("fixture", undefined, input.after, "50", "ALL");
+        const items = page.items.filter(item => !input.query || item.name.includes(input.query)).map(item => ({
+          kind: "group", id: item.id, ticket_number: null, title: item.name, name: item.name, preview: null, last_sender: "customer",
+          last_at: "2026-11-28T23:30:00.000Z", waiting_since: null, unread: item.unread_count, state: null, closed: false, team: null, team_id: null,
+          owner: null, owner_id: null, mine: item.access_scope === "MY", bot: false, tags: [], connection_id: null, connection_name: null, delivery_failed: false,
+        }));
+        return { items, next_cursor: null, counts: { all: items.length, waiting: 0, mine: items.filter(item => item.mine).length } };
+      }
+      case "GROUP_PARTICIPANTS":
+        return [];
       case "GROUP_SHOW": {
         const page = await groups.groups("fixture", undefined, undefined, "1", "ALL", input.group_id);
         assert.equal(page.items[0]?.id, input.group_id);
@@ -1967,34 +1979,34 @@ async function assertSignedGroupHistory({ admin, browser, context, identity, rol
           const instant = "2026-11-28T23:30:00.000Z";
           await page.clock.setFixedTime(new Date(instant));
           const inboxUrl = origin + "/app?view=inbox&workspace=groups";
-          const groupList = scope => page.waitForResponse(response =>
+          const conversations = page.waitForResponse(response =>
             new URL(response.url()).pathname === "/api/inbox" &&
-            response.request().postDataJSON()?.operation === "GROUP_LIST" &&
-            response.request().postDataJSON()?.input?.scope === scope);
-          const assignedList = groupList("MY");
+            response.request().postDataJSON()?.operation === "CONVERSATION_LIST");
           await page.goto(inboxUrl);
           await expect(page.locator("html")).toHaveAttribute("lang", locale);
           const inbox = await waitForTenantView(page, "inbox");
-          assert.equal((await assignedList).status(), 200);
-          const ungranted = groupList("ALL");
-          await inbox.locator("#wx-group-scope").selectOption("ALL");
-          const zero = await ungranted;
+          const zero = await conversations;
           assert.equal(zero.status(), 200);
-          assert.deepEqual((await zero.json()).items.map(({ id, access_scope }) => [id, access_scope]),
-            groupAdmin ? [[groupId, "UNASSIGNED"]] : []);
-          const group = page.getByRole("button").filter({ hasText: "Slice Six History" });
-          if (groupAdmin) await expect(group).toContainText(copy["groups.scope.UNASSIGNED"]);
-          else await expect(inbox.getByText(copy["groups.empty"], { exact: true })).toBeVisible();
+          assert.deepEqual((await zero.json()).items.map(({ id, mine }) => [id, mine]),
+            groupAdmin ? [[groupId, false]] : []);
+          const group = page.locator(`[data-conversation="group:${groupId}"]`);
+          if (groupAdmin) {
+            await expect(group).toContainText("Slice Six History");
+            await expect(group).not.toContainText(copy["inboxList.yours"]);
+          } else {
+            await expect(inbox.getByText(copy["inboxList.empty"], { exact: true })).toBeVisible();
+            await expect(group).toHaveCount(0);
+          }
 
           ({ rows: [mobileGrant] } = await withTenant(tenantB, client => client.query(`
             INSERT INTO group_workspace_grants (tenant_id,whatsapp_group_id,subject_type,subject_external_id,created_by)
             VALUES ($1,$2,'USER','42',$3) RETURNING id
           `, [tenantB, groupId, actor])));
           await page.reload();
-          await expect(group).toContainText(copy["groups.scope.MY"]);
+          await expect(group).toContainText(copy["inboxList.yours"]);
           await group.click();
           const history = page.getByRole("region", { name: copy["groups.history"] });
-          const messages = history.getByRole("listitem");
+          const messages = history.locator("[data-message-id]");
           const older = history.getByRole("button", { name: copy["groups.older"], exact: true });
           await expect(messages).toHaveCount(50);
           for (const count of [100, 150, 200, 201]) {
@@ -2002,12 +2014,15 @@ async function assertSignedGroupHistory({ admin, browser, context, identity, rol
             await expect(messages).toHaveCount(count);
           }
           await expect(older).toHaveCount(0);
-          await expect(messages.locator("p").filter({ hasText: /^Slice Six message \d+$/u })).toHaveText(
+          assert.deepEqual((await messages.allInnerTexts()).map(text => /Slice Six message \d+/u.exec(text)?.[0]),
             Array.from({ length: 201 }, (_, index) => "Slice Six message " + (index + 1)));
           const latest = messages.last().locator("time");
           await expect(latest).toHaveAttribute("datetime", instant);
-          await expect(latest).toHaveText(new Intl.DateTimeFormat(languageTag(locale), {
+          await expect(latest).toHaveAttribute("title", new Intl.DateTimeFormat(languageTag(locale), {
             dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York",
+          }).format(new Date(instant)));
+          await expect(latest).toHaveText(new Intl.DateTimeFormat(languageTag(locale), {
+            timeStyle: "short", timeZone: "America/New_York",
           }).format(new Date(instant)));
         } finally {
           await phone.close();
@@ -2039,10 +2054,11 @@ async function assertSignedGroupHistory({ admin, browser, context, identity, rol
               async (page, copy) => {
                 await page.goto(origin + "/app?view=inbox&workspace=groups");
                 const inbox = await waitForTenantView(page, "inbox");
-                const group = inbox
-                  .getByRole("button")
-                  .filter({ hasText: "Slice Six History" });
-                await expect(group).toContainText(copy["groups.scope.MY"]);
+                const group = inbox.locator(
+                  `[data-conversation="group:${groupId}"]`,
+                );
+                await expect(group).toContainText("Slice Six History");
+                await expect(group).toContainText(copy["inboxList.yours"]);
                 const [response] = await Promise.all([
                   page.waitForResponse((result) => {
                     if (
@@ -2069,7 +2085,7 @@ async function assertSignedGroupHistory({ admin, browser, context, identity, rol
                   name: copy["groups.history"],
                   exact: true,
                 });
-                const messages = history.getByRole("listitem");
+                const messages = history.locator("[data-message-id]");
                 await expect(messages).toHaveCount(50);
                 await expect(messages.last()).toContainText(
                   items[0].message_text,
@@ -2100,10 +2116,10 @@ async function assertSignedGroupHistory({ admin, browser, context, identity, rol
           dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York",
         }).format(new Date("2026-11-28T23:30:00.000Z"));
         await page.goto(origin + "/app?view=inbox&workspace=groups&group=" + groupId);
-        const message = page.getByRole("region", { name: "Group history" }).getByRole("listitem")
+        const message = page.getByRole("region", { name: "Messages", exact: true }).locator("[data-message-id]")
           .filter({ hasText: "Slice Six message 201" });
         await expect(message.locator("time")).toHaveAttribute("datetime", "2026-11-28T23:30:00.000Z");
-        await expect(message.locator("time")).toHaveText(displayed);
+        await expect(message.locator("time")).toHaveAttribute("title", displayed);
       } finally {
         await page.close();
       }

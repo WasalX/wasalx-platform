@@ -21,6 +21,7 @@ import { englishMessages } from "../../lib/i18n/messages/en/index.ts";
 import { parseTicketEventFlow } from "../../packages/core/src/ticket-event-flow.ts";
 import { adminFixture } from "../helpers/admin-bridge-fixture.mjs";
 import { adminCaptureTitle, journeyCapturePath } from "./journey-captures.mjs";
+import { conversationPage } from "./conversation-page";
 import { captureViewport } from "./viewport-capture";
 import { expectArabicMobileFit, expectTouchTarget, keyboardFocus, verifyPortalForcedColors } from "./ui-regression.fixture";
 
@@ -590,10 +591,40 @@ export function registerTeamActionJourneys(
         if (operation === "GROUP_CHECK") {
           return route.fulfill({ json: { allowed: true } });
         }
-        if (operation === "GROUP_LIST") {
+        if (operation === "CONVERSATION_LIST") {
           return route.fulfill({
-            json: { items: groupInboxGroups, next_cursor: null },
+            json: conversationPage(
+              [],
+              null,
+              groupInboxGroups.map((item) => ({
+                kind: "group",
+                id: item.id,
+                ticket_number: null,
+                title: item.name,
+                name: item.name,
+                preview: groupInboxLatestMessage,
+                last_sender: "customer",
+                last_at: new Date(captureTime).toISOString(),
+                waiting_since: null,
+                unread: item.unread_count,
+                state: null,
+                closed: false,
+                team: null,
+                team_id: null,
+                owner: null,
+                owner_id: null,
+                mine: item.access_scope === "MY",
+                bot: false,
+                tags: [],
+                connection_id: null,
+                connection_name: null,
+                delivery_failed: false,
+              })),
+            ),
           });
+        }
+        if (operation === "GROUP_PARTICIPANTS") {
+          return route.fulfill({ json: [] });
         }
         if (operation === "GROUP_SHOW") {
           const selectedGroup =
@@ -1048,18 +1079,14 @@ export function registerTeamActionJourneys(
       await capture("team-access-invite-email-rejected", "team", alert, email);
 
       await open(page, "inbox");
-      const groupConversations = page.getByRole("button", {
-        name: t("inbox.groupConversations"),
-        exact: true,
-      });
-      await groupConversations.click();
-      await expect(groupConversations).toHaveAttribute("aria-pressed", "true");
       const groupInbox = application.locator("section.wx-group");
-      const primaryGroup = groupInbox.getByRole("button", {
-        name: /Riyadh · Last mile/u,
-      });
+      const primaryGroup = application.locator(
+        `[data-conversation="group:${groupInboxPrimaryId}"]`,
+      );
       await expect(primaryGroup).toBeVisible();
+      await expect(primaryGroup).toContainText(groupInboxPrimaryName);
       await primaryGroup.click();
+      await expect(primaryGroup).toHaveAttribute("aria-current", "true");
       await expect(
         groupInbox.getByRole("heading", {
           level: 2,
