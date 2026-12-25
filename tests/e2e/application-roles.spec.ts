@@ -114,16 +114,18 @@ installApplicationHooks();
     await expect(page.getByRole("button", { name: /New rule/u })).toBeVisible();
     await open(page, "team");
     await expect(
-      page.getByRole("button", { name: /Invite member/u }),
+      page.getByRole("button", { name: "Invite", exact: true }),
     ).toBeVisible();
     await open(page, "support");
-    await page.getByRole("button", { name: "Review" }).first().click();
-    const supportDialog = page.getByRole("dialog");
-    await expect(supportDialog.getByText("Read-only access")).toBeVisible();
+    const supportRequest = page
+      .getByRole("article")
+      .filter({ hasText: "asks to look in" })
+      .first();
     await expect(
-      supportDialog.getByRole("button", { name: /Approve metadata access/u }),
-    ).toHaveCount(0);
-    await page.keyboard.press("Escape");
+      supportRequest.getByText("Only an owner can allow, deny or end this."),
+    ).toBeVisible();
+    // No request offers this role a decision.
+    await expect(page.getByRole("article").getByRole("button")).toHaveCount(0);
     await open(page, "settings");
     await expect(
       page.getByText("Only the owner can change this"),
@@ -166,7 +168,11 @@ installApplicationHooks();
       "Trying to send it again.",
     );
     await open(page, "team");
-    await expect(page.getByText("Read-only access")).toBeVisible();
+    await expect(
+      page
+        .getByRole("navigation", { name: "More about people" })
+        .getByText("Read only", { exact: true }),
+    ).toBeVisible();
     // A privacy link opens General instead for a role that cannot read privacy.
     const settings = await openSettingsSection(page, "privacy");
     await expect(settings).toHaveAccessibleName("General");

@@ -1,5 +1,6 @@
 .search {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--wx-space-3);
 }
@@ -18,8 +19,7 @@
 }
 .more {
   display: flex;
-  flex: none;
-  flex-direction: row;
+  flex-flow: row wrap;
   align-items: center;
   gap: var(--wx-space-2);
 }
@@ -429,16 +429,13 @@
 @media (width <= 760px) {
   .search {
     align-items: stretch;
-    flex-direction: column;
+    flex-flow: column nowrap;
   }
   .search > :first-child > label {
     min-inline-size: 0;
     flex-basis: 100%;
   }
   .search > :first-child {
-    flex-wrap: wrap;
-  }
-  .more {
     flex-wrap: wrap;
   }
   .people td {

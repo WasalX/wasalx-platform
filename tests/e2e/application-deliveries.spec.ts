@@ -103,12 +103,14 @@ installApplicationHooks();
       document.dispatchEvent(new Event("visibilitychange")),
     );
     await refreshed;
-    const paused = page.getByRole("row", { name: /Operations line/u });
+    const paused = page
+      .getByRole("listitem")
+      .filter({ hasText: "Operations line" });
     await expect(paused).toContainText("Paused");
-    await expect(paused).not.toContainText("Attention needed");
+    await expect(paused).not.toContainText("Needs reconnecting");
     await expect(
-      page.getByRole("row", { name: /Returns desk/u }),
-    ).toContainText("Action required");
+      page.getByRole("listitem").filter({ hasText: "Returns desk" }),
+    ).toContainText("Needs reconnecting");
   },
 );
 
