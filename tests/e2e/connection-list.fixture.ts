@@ -466,8 +466,33 @@ export function registerConnectionListJourneys(
       await expectNameStartsWithLabel(details, name);
     }
     // Only the number in trouble offers an action, and a handful of numbers needs no search.
-    await expect(rowFor(operations).getByRole("button")).toHaveCount(1);
-    await expect(rowFor(returns).getByRole("button")).toHaveCount(2);
+    const fixNames = (name: string) =>
+      (["finish", "reconnect"] as const).map((action) =>
+        rowFor(name).getByRole("button", {
+          name: interpolateMessage(messages[`channels.action.${action}Named`], {
+            name,
+          }),
+          exact: true,
+        }),
+      );
+    for (const button of fixNames(operations))
+      await expect(button).toHaveCount(0);
+    await expect(fixNames(returns)[1]!).toHaveCount(1);
+    // Each number lists its private chats and its groups, and a group opens its own setup.
+    await expect(
+      rowFor(returns).getByRole("button", {
+        name: interpolateMessage(messages["channels.privateChatsNamed"], {
+          name: returns,
+        }),
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      rowFor(returns).getByRole("button", {
+        name: "Returns approvals",
+        exact: true,
+      }),
+    ).toBeVisible();
     await expect(
       panel.getByRole("textbox", {
         name: messages["tenant.connections.search"],
@@ -542,7 +567,7 @@ export function registerConnectionListJourneys(
     const timeZone = "America/New_York";
     test.use({ timezoneId: timeZone });
 
-    test("list, health and operation timestamps show the local time across midnight", async ({
+    test("health and operation timestamps show the local time across midnight", async ({
       page,
     }) => {
       const heartbeat = "2026-11-28T23:30:00.000Z";
@@ -578,12 +603,6 @@ export function registerConnectionListJourneys(
         lastEventAt: lastEvent,
       });
       const row = rows.filter({ hasText: returns });
-      const listTime = row.locator("time");
-      await expect(listTime).toHaveAttribute("datetime", lastEvent);
-      await expect(listTime).toHaveAttribute(
-        "title",
-        format.format(new Date(lastEvent)),
-      );
       await row
         .getByRole("button", {
           name: messages["tenant.connections.viewNamed"].replace(

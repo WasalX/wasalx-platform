@@ -41,7 +41,8 @@ import styles from "./Shell.module.css";
 import quickJumpTriggerStyles from "./QuickJumpTrigger.module.css";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, apiError, WorkspaceLoading, SectionLoading, safeNavigationTarget } from "./tenant-ui";
-import { readUrlQueryParam } from "./url-view-state";
+import { readUrlQueryParam, syncUrlViewParams } from "./url-view-state";
+import type { GroupsTarget } from "./number/number-sources";
 
 const InboxWorkspace = lazy(async () => ({ default: (await import("./InboxWorkspace")).InboxWorkspace }));
 const SupportTeams = lazy(async () => ({ default: (await import("./SupportTeams")).SupportTeams }));
@@ -315,6 +316,7 @@ function TenantWasalXApp({
   const visibleNavigation = NAV.filter(([id]) => canAccessTenantView(id, role, isPrivateDemo));
   const places = visiblePlaces(role, isPrivateDemo);
   const landing = landingView(role, isPrivateDemo);
+  const canReadBots = !isPrivateDemo && can(role, "bot:read");
   const canReadInbox = !isPrivateDemo && can(role, "ticket:read");
   const canAnswer = !isPrivateDemo && can(role, "ticket:write");
   const [liveData, setLiveData] = useState(initialData);
@@ -349,6 +351,8 @@ function TenantWasalXApp({
   const [selectedDeliveryId, setSelectedDeliveryId] = useState<string | null>(null);
   const [deliveryWorkspace,setDeliveryWorkspace]=useState<"deliveries"|"review">("deliveries");
   const [selectedReviewId,setSelectedReviewId]=useState<string|null>(null);
+  // The group or "Add a group" step that Channels opened; closing it goes back to Channels.
+  const [groupsStart, setGroupsStart] = useState<GroupsTarget | null>(null);
   const [targetTicketNumber, setTargetTicketNumber] = useState<string | null>(null);
   const [targetGroupId, setTargetGroupId] = useState<string | null>(null);
   const [targetGroupMessageId, setTargetGroupMessageId] = useState<string | null>(null);
@@ -721,12 +725,19 @@ function TenantWasalXApp({
     setSectionTab(nextTab);
     setAccountOpen(false);
     if (viewChanged) setQuery("");
+    setGroupsStart(null);
     applyNavigationTarget(nextView, normalizedTarget);
     if (typeof window !== "undefined") {
       window.history[replace ? "replaceState" : "pushState"]({ wasalxView: nextView }, "", navigationUrl(window.location.href, nextView, normalizedTarget, landing));
       if (!viewChanged && (sectionChanged || normalizedTarget.tab !== undefined)) window.dispatchEvent(new Event("wasalx:settings-tab"));
       if (viewChanged || sectionChanged || accountOpen) focusPageHeading();
     }
+  };
+  const openGroups = (target: GroupsTarget) => {
+    navigate("groups");
+    if (target.group || target.add) setGroupsStart(target);
+    // The groups screen reads its number filter from the address when it opens.
+    else syncUrlViewParams({ filter: target.connection }, "groups");
   };
   useLayoutEffect(() => {
     const restore = (event?: PopStateEvent) => {
@@ -753,6 +764,7 @@ function TenantWasalXApp({
         setAccountOpen(account);
         if (accountOpen && !account && next === view && !sectionChanged) window.requestAnimationFrame(() => accountTriggerRef.current?.focus({ preventScroll: true }));
         setSectionTab(requestedTab);
+        setGroupsStart(null);
       }
       const url = new URL(window.location.href);
       setView(next);
@@ -1190,6 +1202,10 @@ function TenantWasalXApp({
                   onConnect={canConfigure ? () => setConnectionModal(true) : undefined}
                   canConfigure={canConfigure}
                   mutationHeaders={mutationHeaders}
+                  groups={liveData.groups}
+                  canReadBots={canReadBots}
+                  openBots={canReadBots ? () => navigate("automation") : undefined}
+                  openGroups={openGroups}
                 />
                 {!isPrivateDemo && can(role, "billing:read") && (
                   <MetaCostDisclosure
@@ -1236,6 +1252,8 @@ function TenantWasalXApp({
                   void loadDashboard();
                 }}
                 reload={() => void loadDashboard()}
+                start={groupsStart}
+                startClosed={() => navigate("connections")}
               />
               </WorkspaceView>
             )}
@@ -1448,9 +1466,11 @@ function TenantWasalXApp({
             canReadSettings={!isPrivateDemo && canReadSettings}
             canWriteSettings={canWriteSettings}
             canReadAudit={!isPrivateDemo && canAudit}
-            canReadBots={!isPrivateDemo && can(role, "bot:read")}
+            canReadBots={canReadBots}
+            canReadCosts={!isPrivateDemo && can(role, "billing:read")}
+            canExportCosts={can(role, "billing:export")}
             groups={liveData.groups}
-            openView={target => navigate(target)}
+            openView={target => target === "groups" ? openGroups({ connection: selectedConnectionId }) : navigate(target)}
             mutationHeaders={mutationHeaders}
             updated={reconcileConnection}
             close={() => navigate("connections")}

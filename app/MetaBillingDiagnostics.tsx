@@ -14,11 +14,14 @@ export function MetaBillingDiagnostics({
   canConfigure,
   mutationHeaders,
   refreshKey,
+  observed: report,
 }: {
   connectionId: string;
   canConfigure: boolean;
   mutationHeaders: Record<string, string>;
   refreshKey: number;
+  /** Says whether the last check found a payment method; null while unknown. */
+  observed?: (payment: "PRESENT" | "NONE" | null) => void;
 }) {
   const { t, locale } = useI18n();
   const scope = `${connectionId}:${refreshKey}:${locale}`;
@@ -117,6 +120,8 @@ export function MetaBillingDiagnostics({
   const observed = diagnostic?.reason === "OBSERVED";
   const present = observed && diagnostic.paymentMethod === "PRESENT";
   const missing = observed && diagnostic.paymentMethod === "NONE";
+  const payment = present ? "PRESENT" : missing ? "NONE" : null;
+  useEffect(() => report?.(payment), [payment, report]);
   const outcome = loading
     ? "loading"
     : pending

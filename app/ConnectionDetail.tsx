@@ -14,7 +14,8 @@ import { type ConnectionDetailRow, type RecordRow, isDuplicateIdentityRejection,
 import { ConnectionModal, metaAccessTokenError } from "./ConnectNumber";
 import { Card, IconButton } from "./design-system/kit";
 import { MarketingIcon } from "./MarketingIcon";
-import { Fold, RecentChanges, UsedIn } from "./number/NumberSections";
+import { Fold, isNumberTab, NUMBER_TAB_KEY, NumberTabs, type NumberTab, ReadyToUse, RecentChanges, UsedIn } from "./number/NumberSections";
+import { phoneNumberText } from "./number/number-sources";
 import styles from "./number/number.module.css";
 import { useDialogCloseGuard, DirtyCloseConfirmation } from "./dialog-close-guard";
 import { metaAccessTokenProblem, officialGroupTextProblem } from "../packages/core/src/operator-field-rules.ts";
@@ -27,6 +28,7 @@ const MetaTemplatePreparation = lazy(async () => { const { MetaTemplatePreparati
 const MetaLegacyMigration = lazy(async () => ({ default: (await import("./MetaLegacyMigration")).MetaLegacyMigration }));
 const MetaCoexistence = lazy(async () => ({ default: (await import("./MetaCoexistence")).MetaCoexistence }));
 const MetaBillingDiagnostics = lazy(async () => ({ default: (await import("./MetaBillingDiagnostics")).MetaBillingDiagnostics }));
+const MetaCostUsage = lazy(async () => ({ default: (await import("./MetaCostUsage")).MetaCostUsage }));
 const MetaCustomerPaymentPolicy = lazy(async () => ({ default: (await import("./MetaCustomerPaymentPolicy")).MetaCustomerPaymentPolicy }));
 const MetaRoutingConfiguration = lazy(async () => ({ default: (await import("./MetaRouting")).MetaRoutingConfiguration }));
 const MetaSavedAccessActivation = lazy(async () => ({ default: (await import("./MetaSavedAccessActivation")).MetaSavedAccessActivation }));
@@ -318,6 +320,8 @@ export function ConnectionDetail({
   mutationHeaders,
   canReadAudit = false,
   canReadBots = false,
+  canReadCosts = false,
+  canExportCosts = false,
   groups,
   openView,
   updated,
@@ -334,6 +338,8 @@ export function ConnectionDetail({
   canReadAudit?: boolean;
   /** Names the bot that answers private chats. */
   canReadBots?: boolean;
+  canReadCosts?: boolean;
+  canExportCosts?: boolean;
   /** The groups the workspace already loaded; only complete lists are counted. */
   groups?: RecordRow[];
   /** Opens the bots or groups screen from "Used in". */
@@ -351,11 +357,28 @@ export function ConnectionDetail({
   const [notice, setNotice] = useState<string | null>(null);
   const [actionPending, setActionPending] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  // A sign-in step leaves this page, so the open tab comes back with it; closing the number forgets it.
+  const [chosenTab, setChosenTab] = useState<NumberTab | null>(() => {
+    try {
+      const stored = sessionStorage.getItem(NUMBER_TAB_KEY);
+      return isNumberTab(stored) ? stored : null;
+    } catch {
+      return null;
+    }
+  });
+  const chooseTab = (next: NumberTab) => {
+    setChosenTab(next);
+    try { sessionStorage.setItem(NUMBER_TAB_KEY, next); } catch { /* The tab just is not remembered. */ }
+  };
+  const [payment, setPayment] = useState<"PRESENT" | "NONE" | null>(null);
   const disconnectTrigger = useRef<HTMLButtonElement>(null);
   const disconnectInput = useRef<HTMLInputElement>(null);
   const restoreDisconnectFocus = useRef(false);
   const disconnectOpened = useRef(false);
   const shellRef = useRef<HTMLDivElement>(null);
+  useEffect(() => () => {
+    try { sessionStorage.removeItem(NUMBER_TAB_KEY); } catch { /* Nothing was stored. */ }
+  }, []);
   useEffect(() => {
     if (disconnecting) {
       disconnectInput.current?.focus();
@@ -1031,6 +1054,11 @@ export function ConnectionDetail({
       {t(action === "pause" ? "number.pauseSending" : `tenant.connection.lifecycle.action.${action}`)}
     </button>
   );
+  const official = detail?.provider === "META";
+  const receiving = state === "WORKING" && transportReady && !routingHeld;
+  const accountNeeded = ["ACTION_REQUIRED", "REVOKED"].includes(state) || state === "WORKING" && transportReady && routingHeld;
+  const tab: NumberTab = !official ? "overview"
+    : chosenTab && (chosenTab !== "costs" || canReadCosts) ? chosenTab : accountNeeded ? "account" : "overview";
   const settled = guidanceState === "WORKING" && !duplicateIdentity;
   const bannerHue = ["FAILED", "ACTION_REQUIRED", "REVOKED"].includes(state) ? "coral"
     : lifecycleTransitionPending || guidanceState === "VERIFYING" ? "sky" : "amber";
@@ -1096,7 +1124,7 @@ export function ConnectionDetail({
             <div>
               <h2 tabIndex={-1}>{detail?.name ? <bdi dir="auto">{detail.name}</bdi> : t("tenant.connection.detailsLabel")}</h2>
               {detail ? (
-                <p><bdi dir="ltr">{String(detail.phone_e164 ?? detail.phone ?? t("tenant.connection.numberPending"))}</bdi></p>
+                <p><bdi dir="ltr">{phoneNumberText(detail.phone_e164 ?? detail.phone) || t("tenant.connection.numberPending")}</bdi></p>
               ) : loading ? (
                 <p>{t("tenant.connection.loadingLatestState")}</p>
               ) : null}
@@ -1180,7 +1208,9 @@ export function ConnectionDetail({
                 </div>
               </div>
             ) : null}
-            <div className={styles.columns}>
+            {official ? <NumberTabs value={tab} canReadCosts={canReadCosts} onChange={chooseTab} /> : null}
+            <div className={styles.columns} data-wide={tab === "templates" || tab === "costs" || undefined}
+              {...(official ? { id: "number-panel", role: "tabpanel", "aria-labelledby": `number-tab-${tab}` } : {})}>
               <div className={styles.column}>
             {detail.provider === "META" && state === "REVOKED" && canConfigure && !sessionExpired ? <Suspense fallback={<SectionLoading quiet={!metaSectionLoaded} />}><MetaNumberRelease
               tenantId={tenantId} actorId={actorId} connectionId={id} connectionName={String(detail.name ?? "")} mutationHeaders={mutationHeaders} busyChanged={setMetaNumberReleasePending}
@@ -1536,6 +1566,12 @@ export function ConnectionDetail({
                 ) : null}
               </section>
             ) : null}
+                {official ? (
+                  <div hidden={tab !== "overview"}>
+                    <ReadyToUse receiving={receiving} access={authorizationHealthState} accessText={authorizationState(authorizationHealthState, t)} payment={payment} openAccount={() => chooseTab("account")} />
+                  </div>
+                ) : null}
+                <div hidden={tab !== "overview"}>
                 <UsedIn
                   canReadBots={canReadBots}
                   connectionId={id}
@@ -1543,7 +1579,9 @@ export function ConnectionDetail({
                   groups={groups}
                   openView={openView}
                 />
-                {detail.provider === "META" ? (
+                </div>
+                {official ? (
+                  <div hidden={tab !== "account"}>
                   <Card aria-labelledby="number-official-title" className={styles.list} flush>
                     <h3 id="number-official-title">{t("number.official.title")}</h3>
                     <Suspense fallback={<SectionLoading />}>
@@ -1592,11 +1630,8 @@ export function ConnectionDetail({
                     <Fold id="routing" title={t("number.official.routing")} attention={state === "WORKING" && transportReady && routingHeld}>
                       {!sessionExpired ? <MetaRoutingConfiguration connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} /> : null}
                     </Fold>
-                    <Fold id="templates" title={t("number.official.templates")}>
-                      {!sessionExpired ? <MetaTemplatePreparation connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
-                    </Fold>
                     <Fold id="payment" title={t("number.official.payment")}>
-                      <MetaBillingDiagnostics key={id} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} />
+                      <MetaBillingDiagnostics key={id} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} observed={setPayment} />
                       <MetaCustomerPaymentPolicy key={`policy-${tenantId}-${actorId}-${id}`} tenantId={tenantId} actorId={actorId} connectionId={id} canConfigure={canConfigure} mutationHeaders={mutationHeaders} refreshKey={metaCredentialRevision} />
                     </Fold>
                     <Fold id="groups" title={t("number.official.groups")}>
@@ -1618,7 +1653,23 @@ export function ConnectionDetail({
                     </Fold>
                     </Suspense>
                   </Card>
+                  </div>
                 ) : null}
+                {official ? (
+                  <div className={styles.templates} hidden={tab !== "templates"}>
+                    <Suspense fallback={<SectionLoading />}>
+                      {!sessionExpired ? <MetaTemplatePreparation connectionId={id} tenantId={tenantId} actorId={actorId} canWrite={canConfigure} mutationHeaders={mutationHeaders} /> : null}
+                    </Suspense>
+                  </div>
+                ) : null}
+                {official && canReadCosts && !sessionExpired ? (
+                  <div className={styles.costs} hidden={tab !== "costs"}>
+                    <Suspense fallback={<SectionLoading />}>
+                      <MetaCostUsage open={tab === "costs"} canExport={canExportCosts} connectionName={String(detail.name ?? "")} />
+                    </Suspense>
+                  </div>
+                ) : null}
+                <div hidden={tab !== "overview"}>
                 <RecentChanges
                   canReadAudit={canReadAudit}
                   connectionId={id}
@@ -1633,8 +1684,9 @@ export function ConnectionDetail({
                     <p className="connection-detail-operation-error" role="alert">{t("tenant.errors.operationUnavailable")}</p>
                   ) : null}
                 </RecentChanges>
+                </div>
               </div>
-              <div className={styles.column}>
+              <div className={styles.column} hidden={tab === "templates" || tab === "costs"}>
                 <Card aria-labelledby="number-sending-title" className={styles.list} flush>
                   <h3 id="number-sending-title">{t("number.sending")}</h3>
                   <dl className={styles.facts}>
@@ -1658,7 +1710,8 @@ export function ConnectionDetail({
               />
             ) : null}
                 </Card>
-                <Card aria-labelledby="lifecycle-title" className={styles.actions}>
+                {/* A disconnected number has nothing left to do here. */}
+                {state === "REVOKED" && canConfigure && !duplicateIdentity && !operationPending && !canStart && !canDisconnect ? null : <Card aria-labelledby="lifecycle-title" className={styles.actions}>
                   <h3 id="lifecycle-title">{t("number.connection")}</h3>
                   {duplicateIdentity ? (
                     <p className={styles.quiet}>{t("tenant.connection.lifecycle.duplicateDisabled")}</p>
@@ -1705,7 +1758,7 @@ export function ConnectionDetail({
                       {t("tenant.connection.disconnect.open")}
                     </button>
                   ) : null}
-                </Card>
+                </Card>}
                 <Fold id="details" title={t("number.details")}>
                   <h3 id="connection-health-title">{t("tenant.connection.health.title")}</h3>
                   <dl className={styles.facts} aria-labelledby="connection-health-title">

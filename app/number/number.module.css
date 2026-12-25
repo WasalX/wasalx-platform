@@ -73,7 +73,11 @@ div.quiet { display: flex; align-items: center; justify-content: space-between; 
 .changes small { margin: 0; margin-inline-start: auto; color: var(--muted); font-size: var(--wx-font-size-2); }
 .changes bdi { color: var(--muted); }
 .changes ol { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.changes li { min-block-size: 2.75rem; border-block-start: 1px solid var(--border); }
+.changes li { position: relative; min-block-size: 2.75rem; padding-inline-start: var(--wx-space-6); }
+.changes li::before { position: absolute; inset-inline-start: 0; inset-block-start: calc(50% - .3125rem); z-index: 1; inline-size: .625rem; block-size: .625rem; border-radius: 50%; background: var(--wx-color-border-field); content: ""; }
+.changes li[data-tone="good"]::before { background: var(--wx-hue-teal-text); }
+.changes li[data-tone="bad"]::before { background: var(--wx-hue-amber-text); }
+.changes li + li::after { position: absolute; inset-inline-start: calc(.3125rem - .5px); inset-block: -50% 50%; inline-size: 1px; background: var(--border-strong); content: ""; }
 
 .buttons.buttons { flex-direction: column; margin: 0; padding: 0; }
 .actions :global(.button) { inline-size: 100%; min-block-size: var(--wx-control-height-touch); justify-content: center; font-size: var(--wx-font-size-3); }
@@ -94,7 +98,7 @@ div.quiet { display: flex; align-items: center; justify-content: space-between; 
 }
 @media (max-width: 760px) {
   .top :global(.modal-head) > :global(.button) { min-block-size: var(--wx-control-height-touch); }
-  .numberPage.numberPage { border: 0; border-radius: 0; }
+  .backdrop.backdrop > .numberPage.numberPage { max-block-size: none; border: 0; border-radius: 0; }
   .top :global(.modal-head) { gap: var(--wx-space-2); padding: var(--wx-space-3); }
   .top :global(.modal-head) h2 { font-size: var(--wx-font-size-4); }
   .top :global(.modal-head) > button:first-child { inline-size: var(--wx-control-height-touch); block-size: var(--wx-control-height-touch); }
@@ -108,4 +112,13 @@ div.quiet { display: flex; align-items: center; justify-content: space-between; 
 /* On a phone the page runs edge to edge; the dialog around it keeps only the safe areas. */
 @media (max-width: 760px) {
   .backdrop.backdrop { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+}
+.body [hidden] { display: none; }
+.columns[data-wide] { grid-template-columns: minmax(0, 1fr); }
+.tabs.tabs { flex: none; margin-block-start: calc(var(--wx-space-4) * -1); padding-inline: 0; }
+.costs > div { padding: 0; }
+@media (min-width: 761px) {
+  /* The number is a page: it fills the window on the page color instead of floating over the list. */
+  .backdrop.backdrop { padding-block: 0; background: var(--bg); }
+  .numberPage.numberPage { border: 0; border-radius: 0; box-shadow: none; }
 }

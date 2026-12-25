@@ -1,9 +1,24 @@
 "use client";
-import { lazy, Suspense, useState } from "react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { PageActions } from "./PageActions";
-import { Card, EmptyNote, IconTile, Tag, type Hue } from "./design-system/kit";
+import {
+  Card,
+  EmptyNote,
+  hueFor,
+  IconTile,
+  Tag,
+  type Hue,
+} from "./design-system/kit";
+import { groupDestination, groupHasRule, groupHasTeam } from "./groups/model";
+import {
+  activeBots,
+  type GroupsTarget,
+  phoneNumberText,
+  useBotAssignments,
+  useTeamNames,
+} from "./number/number-sources";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { pluralCategory } from "../lib/i18n/translate.ts";
 import { channelState, type ChannelTone } from "../lib/channel-state.ts";
@@ -11,7 +26,6 @@ import {
   type RecordRow,
   connectionNotReadyReasonKey,
   isDuplicateIdentityRejection,
-  RelativeTime,
   SectionLoading,
   Toolbar,
 } from "./tenant-ui";
@@ -23,6 +37,8 @@ const ConnectedDataServices = lazy(async () => ({
 
 /** Search and the state filter appear only when the numbers no longer fit at a glance. */
 const FILTERS_FROM = 6;
+/** A number with more groups than this shows the rest on the groups screen. */
+const GROUPS_SHOWN = 6;
 const HUES: Record<ChannelTone, Hue> = {
   success: "teal",
   warning: "amber",
@@ -42,6 +58,10 @@ export function Connections({
   onConnect,
   canConfigure,
   mutationHeaders,
+  groups = [],
+  canReadBots = false,
+  openBots,
+  openGroups,
 }: {
   rows: RecordRow[];
   query: string;
@@ -50,8 +70,20 @@ export function Connections({
   onConnect?: () => void;
   canConfigure: boolean;
   mutationHeaders: Record<string, string>;
+  /** The groups the workspace already loaded. */
+  groups?: RecordRow[];
+  /** Names the bot that answers private chats. */
+  canReadBots?: boolean;
+  openBots?: () => void;
+  /** Opens one group, the "Add a group" step, or the groups of one number. */
+  openGroups?: (target: GroupsTarget) => void;
 }) {
   const { t } = useI18n();
+  const bots = useBotAssignments(canReadBots);
+  const teamNames = useTeamNames(
+    groups.some((row) => /^\d+$/u.test(String(row.zammad_group ?? ""))) ||
+      Boolean(bots?.length),
+  );
   const [state, setState] = useState("ALL");
   const filterable = rows.length >= FILTERS_FROM;
   const states = [...new Set(rows.map((row) => stateOf(row).id))].sort();
@@ -63,7 +95,7 @@ export function Connections({
   const filtered = rows.filter(
     (row) =>
       (activeState === "ALL" || stateOf(row).id === activeState) &&
-      `${row.name} ${row.phone ?? ""} ${kind(row)}`
+      `${row.name} ${row.phone ?? ""} ${phoneNumberText(row.phone)} ${kind(row)}`
         .toLowerCase()
         .includes(search),
   );
@@ -114,17 +146,31 @@ export function Connections({
           </Toolbar>
         ) : null}
         {filtered.length ? (
-          <ul className={styles.list}>
-            {filtered.map((row) => (
-              <NumberCard
-                key={String(row.id)}
-                row={row}
-                kind={kind(row)}
-                canConfigure={canConfigure}
-                open={() => open(String(row.id))}
-              />
-            ))}
-          </ul>
+          <>
+            <div aria-hidden="true" className={styles.columns}>
+              <span>{t("channels.columns.conversations")}</span>
+              <span>{t("channels.columns.handledBy")}</span>
+              <span>{t("channels.columns.team")}</span>
+            </div>
+            <ul className={styles.list}>
+              {filtered.map((row) => (
+                <NumberCard
+                  key={String(row.id)}
+                  row={row}
+                  kind={kind(row)}
+                  canConfigure={canConfigure}
+                  open={() => open(String(row.id))}
+                  groups={groups.filter(
+                    (group) => group.connection_id === row.id,
+                  )}
+                  bots={activeBots(bots, String(row.id))}
+                  teamNames={teamNames}
+                  openBots={openBots}
+                  openGroups={openGroups}
+                />
+              ))}
+            </ul>
+          </>
         ) : (
           <Card as="div">
             <EmptyNote
@@ -149,18 +195,28 @@ function NumberCard({
   kind,
   canConfigure,
   open,
+  groups,
+  bots,
+  teamNames,
+  openBots,
+  openGroups,
 }: {
   row: RecordRow;
   kind: string;
   canConfigure: boolean;
   open: () => void;
+  groups: RecordRow[];
+  bots: RecordRow[] | null;
+  teamNames: ReadonlyMap<string, string>;
+  openBots?: () => void;
+  openGroups?: (target: GroupsTarget) => void;
 }) {
   const { t, locale } = useI18n();
   const id = String(row.id);
   const name = String(row.name);
   const state = stateOf(row);
   const action = canConfigure ? state.action : null;
-  const groups = Number(row.group_count ?? 0);
+  const groupCount = Number(row.group_count ?? 0);
   const duplicate = isDuplicateIdentityRejection(row.action_reason);
   const note = duplicate
     ? t("tenant.connection.guidance.duplicateRemoved.body")
@@ -169,77 +225,183 @@ function NumberCard({
       : state.action === "reconnect" && !canConfigure
         ? t("tenant.connections.actionRequiredBody")
         : null;
+  const team = (value: unknown) => {
+    const label = groupDestination(value, t, teamNames);
+    return <Tag hue={hueFor(label)}>{label}</Tag>;
+  };
+  const bot = bots?.[0];
   return (
-    <Card as="li" className={styles.card}>
-      <IconTile filled hue={HUES[state.tone]} icon="phone" />
-      <div className={styles.text}>
-        <button
-          className={styles.name}
-          type="button"
-          data-connection-action={id}
-          aria-label={t("tenant.connections.viewNamed", { name })}
-          onClick={open}
-        >
-          <bdi>{name}</bdi>
-        </button>
-        <p className={styles.meta}>
-          <bdi dir={row.phone ? "ltr" : undefined}>
-            {row.phone
-              ? String(row.phone)
-              : t("tenant.connection.numberPending")}
-          </bdi>
-          {groups > 0 || !isOfficial(row) ? (
-            <span>
-              {t(`channels.groups.${pluralCategory(locale, groups)}`, {
-                count: formatNumber(groups, locale),
-              })}
-            </span>
-          ) : null}
-          <span>
-            {row.last_event_at ? (
-              <>
-                {t("channels.lastActivity")}{" "}
-                <RelativeTime value={row.last_event_at} pastOnly />
-              </>
-            ) : (
-              t("channels.noActivity")
-            )}
-          </span>
-        </p>
-        {note ? (
-          <p className={styles.note} data-tone={state.tone}>
-            {note}
-          </p>
-        ) : null}
-      </div>
-      <div className={styles.end}>
-        <Tag
-          filled
-          hue={HUES[state.tone]}
-          icon={
-            state.tone === "success"
-              ? "check"
-              : state.tone === "neutral"
-                ? undefined
-                : "info"
-          }
-        >
-          {t(`channels.state.${state.id}`)}
-        </Tag>
-        <Tag className={styles.kind} hue={isOfficial(row) ? "sky" : "teal"}>
-          {kind}
-        </Tag>
-        {action ? (
+    <Card as="li" className={styles.card} flush>
+      <div className={styles.head}>
+        <IconTile filled hue={HUES[state.tone]} icon="phone" />
+        <div className={styles.text}>
           <button
-            className="button primary"
+            className={styles.name}
             type="button"
-            aria-label={t(`channels.action.${action}Named`, { name })}
+            data-connection-action={id}
+            aria-label={t("tenant.connections.viewNamed", { name })}
             onClick={open}
           >
-            {t(`channels.action.${action}`)}
+            <bdi>{name}</bdi>
           </button>
-        ) : null}
+          <p className={styles.meta}>
+            <bdi dir={row.phone ? "ltr" : undefined}>
+              {row.phone
+                ? phoneNumberText(row.phone)
+                : t("tenant.connection.numberPending")}
+            </bdi>
+          </p>
+          {note ? (
+            <p className={styles.note} data-tone={state.tone}>
+              {note}
+            </p>
+          ) : null}
+        </div>
+        <div className={styles.end}>
+          <Tag
+            className={state.tone === "success" ? styles.working : undefined}
+            filled
+            hue={HUES[state.tone]}
+            icon={
+              state.tone === "success"
+                ? "check"
+                : state.tone === "neutral"
+                  ? undefined
+                  : "alert"
+            }
+          >
+            {t(`channels.state.${state.id}`)}
+          </Tag>
+          {isOfficial(row) ? <span className={styles.kind}>{kind}</span> : null}
+          {action ? (
+            <button
+              className="button primary"
+              type="button"
+              aria-label={t(`channels.action.${action}Named`, { name })}
+              onClick={open}
+            >
+              {t(`channels.action.${action}`)}
+            </button>
+          ) : canConfigure &&
+            openGroups &&
+            state.id === "working" &&
+            !isOfficial(row) ? (
+            <button
+              className={`button ${styles.add}`}
+              type="button"
+              aria-label={t("channels.addGroupNamed", { name })}
+              onClick={() => openGroups({ connection: id, add: true })}
+            >
+              <MarketingIcon name="plus" />
+              {t("groupSetup.add.title")}
+            </button>
+          ) : null}
+        </div>
       </div>
+      <Route
+        icon="user"
+        label={t("number.privateChats")}
+        name={t("channels.privateChatsNamed", { name })}
+        open={openBots ?? open}
+        handledBy={
+          bot ? (
+            <Tag hue="violet" icon="bot">
+              {String(bot.flow_name ?? "")}
+            </Tag>
+          ) : bots ? (
+            <Tag>{t("number.noBot")}</Tag>
+          ) : null
+        }
+        team={bot?.zammad_group_id ? team(bot.zammad_group_id) : null}
+      />
+      {groups.slice(0, GROUPS_SHOWN).map((group) => (
+        <Route
+          key={String(group.id)}
+          icon="people"
+          label={<bdi dir="auto">{String(group.name)}</bdi>}
+          open={
+            openGroups &&
+            (() =>
+              openGroups({
+                connection: id,
+                group: String(group.id),
+                focusTeam: !groupHasTeam(group),
+              }))
+          }
+          handledBy={
+            groupHasRule(group) ? (
+              <Tag icon="tag">{String(group.rule_name)}</Tag>
+            ) : (
+              <Tag>{t("tenant.group.destinationNotConfigured")}</Tag>
+            )
+          }
+          team={
+            groupHasTeam(group) ? (
+              team(group.zammad_group)
+            ) : (
+              <Tag filled hue="amber" icon="alert">
+                {t(
+                  canConfigure ? "groupSetup.chooseTeam" : "groupSetup.noTeam",
+                )}
+              </Tag>
+            )
+          }
+        />
+      ))}
+      {groupCount > Math.min(groups.length, GROUPS_SHOWN) && openGroups ? (
+        <button
+          className={styles.all}
+          type="button"
+          onClick={() => openGroups({ connection: id })}
+        >
+          {t(`channels.allGroups.${pluralCategory(locale, groupCount)}`, {
+            count: formatNumber(groupCount, locale),
+          })}
+        </button>
+      ) : null}
     </Card>
+  );
+}
+
+/** One kind of conversation on a number: what it is, what handles it, and the team it goes to. */
+function Route({
+  handledBy,
+  icon,
+  label,
+  name,
+  open,
+  team,
+}: {
+  handledBy: ReactNode;
+  icon: "user" | "people";
+  label: ReactNode;
+  /** The accessible name where the visible label repeats on every number. */
+  name?: string;
+  open?: () => void;
+  team: ReactNode;
+}) {
+  return (
+    <div className={styles.route}>
+      <IconTile icon={icon} />
+      {open ? (
+        <button
+          aria-label={name}
+          className={styles.routeName}
+          onClick={open}
+          type="button"
+        >
+          {label}
+        </button>
+      ) : (
+        <b className={styles.routeName}>{label}</b>
+      )}
+      <span className={styles.tags}>
+        <i aria-hidden="true" className={styles.line} />
+        <span className={styles.handled}>{handledBy}</span>
+        <i aria-hidden="true" className={styles.line} />
+        <span className={styles.team}>{team}</span>
+      </span>
+      {open ? <MarketingIcon name="chevronend" /> : null}
+    </div>
   );
 }
