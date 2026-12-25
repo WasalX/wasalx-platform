@@ -31,6 +31,12 @@ export async function platformBinaryRequest(operator:{csrfToken:string},path:str
   return response;
 }
 
+export async function platformDownload(path: string) {
+  const response = await fetch(`/api/platform-console/${path}`, { cache: "no-store", redirect: "error" });
+  assertPlatformResponse(response);
+  return response.blob();
+}
+
 function assertPlatformResponse(response:Response){
   if(response.status===401){const returnTo=`${window.location.pathname}${window.location.search}${window.location.hash}`;window.location.assign(`/platform/auth/login?return_to=${encodeURIComponent(returnTo)}`);}
   if(!response.ok)throw Object.assign(new Error("platform_request_failed"),{status:response.status});

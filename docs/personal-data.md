@@ -26,6 +26,10 @@ Where WasalX holds personal data, how long it is kept and how it is deleted. [AG
 
 Audit history is append-only. New audit entries in the control database store UUID target IDs in lowercase. The optional `targetId` query parameter on `/api/audit` and `/api/audit/export` filters within the signed-in tenant before the page or export limit applies. Matching a UUID ignores case, including in historical entries. Other target IDs use exact spelling. Exports retain the original spelling of historical entries.
 
+The audit page and its export can also be limited by area, person or kind of actor, and date. The control API applies every filter inside the signed-in tenant. Areas come from the first part of the action name, listed once in [audit-areas.ts](../packages/core/src/audit-areas.ts). An export records the area, actor and dates it was limited to.
+
+Platform operators have their own log in the platform console. It lists what operators did, including the actions that are recorded only in the affected workspace's log, and never lists activity by workspace members. Opening or exporting it adds an entry to the same log. Record workspace changes with `appendAudit` in the same transaction as the change, and operator changes in `platform_operations_audit_events`. Never put secrets, message text, phone numbers or customer names in either.
+
 ## Retention
 
 Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours.

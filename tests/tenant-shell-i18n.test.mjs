@@ -15,6 +15,7 @@ import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { formatNumber } from "../lib/i18n/format.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
+import { auditArea } from "../packages/core/src/audit-areas.ts";
 
 test("rule inspection renders saved parameters, escaped literals, and explicit missing values in both locales", async () => {
   const source = readTenantPortalSource();
@@ -61,7 +62,7 @@ test("audit events have distinct localized actions while direct-flow events reta
   const helper = parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "friendlyAuditAction");
   assert.ok(helper);
   const compiled = ts.transpileModule(helper.getText(parsed), {}).outputText;
-  const friendlyAuditAction = new Function(`${compiled};return friendlyAuditAction;`)();
+  const friendlyAuditAction = new Function("auditArea", `${compiled};return friendlyAuditAction;`)(auditArea);
   const actions = {
     "connection.meta_number_released": "tenant.audit.action.metaNumberReleased",
     "bot_action.created": "tenant.audit.action.pluginActionCreated",

@@ -142,7 +142,7 @@ const SESSION_EXPIRED_EVENT = "wasalx:session-expired";
 
 const NAVIGATION_TARGET_KEYS = ["connection", "delivery", "ticket", "group", "message", "workspace", "review"] as const;
 /** What a view keeps in the address for itself; none of it means anything in another view. */
-const VIEW_KEYS = ["tab", "filter", "q", "bot", "period", "from", "to", "team"] as const;
+const VIEW_KEYS = ["tab", "filter", "q", "bot", "period", "from", "to", "team", "area", "actor"] as const;
 
 function navigationUrl(currentHref: string, nextView: string, target: NavigationTarget = {}, landing: string = "overview") {
   const url = new URL(currentHref);

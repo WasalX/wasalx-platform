@@ -77,6 +77,8 @@ The tenant API 401 journey (every role but `tenant_owner`, English and Arabic, d
 
 PostgreSQL integration verifies platform operator retries for provisioning, support access, metering and Meta routing reviews. See the [operator UUID replay fixture](../tests/operator-uuid-replay-postgres.mjs) for canonical and legacy receipts.
 
+PostgreSQL integration also checks the audit filters, people list and paging for one tenant beside another, and that the operators' log lists each operator change once, leaves out member activity and is refused to the application role. Storybook runs the operators' log in English and Arabic at 1440 and 390 px: filters, older activity, export and accessibility. [Audit log fixture](../tests/audit-log-postgres.mjs) · [Operator log](../tests/visual/design-system.spec.ts "the operators' audit log filters, pages and exports in ${locale} at ${width}px")
+
 ## Group invite links
 
 All three portal routes require a tenant administrator or owner. The path takes the WasalX group UUID. The service resolves the connection and provider from that group's tenant. The control API exposes the same routes under `/v1/groups`.

@@ -2880,4 +2880,11 @@ export const englishTenantMessages = {
   "tenant.quickJump.resultsCount": "{count} results",
   "tenant.quickJump.resultsCountOne": "1 result",
   "tenant.quickJump.closeLabel": "Close quick search",
+  "tenant.audit.category.billing": "changed billing",
+  "tenant.audit.category.release": "changed a release",
+  "tenant.audit.category.account": "changed an account",
+  "tenant.audit.category.platform": "changed a platform setting",
+  "tenant.audit.category.developer": "changed developer access",
+  "tenant.audit.category.notification": "changed notifications",
+  "tenant.audit.category.template": "changed a message template",
 } as const satisfies MessageDictionary;

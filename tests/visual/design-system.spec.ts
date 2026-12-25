@@ -124,3 +124,50 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     await testInfo.attach(`deletion-review-${locale}-${width}`,{body:screenshot,contentType:"image/png"});
   });
 }
+
+for (const [locale, width] of [["en", 1440], ["ar", 1440], ["en", 390], ["ar", 390]] as const) {
+  test(`the operators' audit log filters, pages and exports in ${locale} at ${width}px`, async ({ page }, testInfo) => {
+    const messages = getMessages(locale);
+    const text = (key: string) => (messages as Readonly<Record<string, string>>)[key]!;
+    const tenantId = "10000000-0000-4000-8000-000000000001";
+    const event = (index: number, action: string, extra = {}) => ({
+      id: `40000000-0000-4000-8000-00000000000${index}`, created_at: `2026-11-28T12:00:0${9 - index}.000000Z`,
+      operator_subject: "fixture-operator", operator_name: "Fixture operator", is_self: false, action,
+      target_type: "tenant", target_id: tenantId, tenant_id: tenantId, tenant_name: "Northstar Group",
+      details: { limit: 5000 }, request_id: `request-${index}`, ...extra,
+    });
+    const queries: string[] = [];
+    await page.route("**/api/platform-console/audit-events*", (route) => {
+      const query = new URL(route.request().url()).searchParams;
+      queries.push(query.toString());
+      if (query.has("cursor")) return route.fulfill({ json: { items: [event(3, "tenant.suspension_requested")], next_cursor: null } });
+      if (query.has("tenantId")) return route.fulfill({ json: { items: [], next_cursor: null } });
+      return route.fulfill({ json: { items: [event(1, "platform.quota_changed"), event(2, "platform.future_event", { is_self: true, tenant_id: null, tenant_name: null })], next_cursor: "next" } });
+    });
+    await page.route("**/api/platform-console/audit-events/export*", (route) => route.fulfill({ contentType: "text/csv", body: "time\r\n" }));
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`/iframe.html?id=product-platform-operations--${locale === "ar" ? "arabic" : "dark"}&viewMode=story&globals=a11y.manual:!true#audit`);
+    const root = page.locator("section#audit");
+    const rows = root.locator("[data-audit-row]");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toContainText(text("operatorAudit.action.platform.quota_changed"));
+    await expect(rows.nth(1)).toContainText(text("operatorAudit.action.other"));
+    await expect(rows.nth(1)).toContainText(text("operatorAudit.you"));
+    await root.getByRole("button", { name: text("operatorAudit.more"), exact: true }).click();
+    await expect(rows).toHaveCount(3);
+    await rows.first().locator("summary").click();
+    await expect(rows.first().getByText("platform.quota_changed", { exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    const accessibility = await (await axeOnReady(page, "section#audit")).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(accessibility.violations).toEqual([]);
+    await testInfo.attach(`operator-audit-${locale}-${width}`, { body: await page.screenshot(), contentType: "image/png" });
+
+    const download = page.waitForEvent("download");
+    await root.getByRole("button", { name: text("operatorAudit.export"), exact: true }).click();
+    expect((await download).suggestedFilename()).toMatch(/^wasalx-platform-audit-\d{4}-\d{2}-\d{2}\.csv$/u);
+    await root.getByRole("combobox", { name: text("operatorAudit.workspace"), exact: true }).selectOption(tenantId);
+    await expect(root.getByText(text("operatorAudit.empty"), { exact: true })).toBeVisible();
+    await root.getByRole("combobox", { name: text("operatorAudit.kind"), exact: true }).selectOption("all");
+    await expect.poll(() => queries.at(-1)).toBe(`tenantId=${tenantId}&reads=include`);
+  });
+}

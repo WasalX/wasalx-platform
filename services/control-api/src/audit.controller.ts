@@ -7,6 +7,13 @@ import {
   Res,
 } from "@nestjs/common";
 import type { FastifyReply } from "fastify";
+import {
+  AUDIT_ACTOR_GROUPS,
+  AUDIT_AREA_ROOTS,
+  AUDIT_NAMED_ROOTS,
+  isAuditArea,
+  type AuditActorGroup,
+} from "@wasalx/core/audit-areas";
 import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
@@ -34,6 +41,33 @@ const AUDIT_SELECT = `SELECT a.id,a.actor_type,a.actor_id,
 const AUDIT_TARGET_FILTER = `AND app.audit_target_hash(a.target_id) = app.audit_target_hash($5)
   AND app.audit_target_key(a.target_id) COLLATE "C" = app.audit_target_key($5)`;
 
+// The cursor's own row keeps the microseconds that its JSON timestamp loses. Without them, the
+// next page would skip events recorded in the same millisecond.
+const AUDIT_CURSOR_FILTER = `AND (a.created_at,a.id)<(COALESCE((SELECT last.created_at FROM audit_events last
+    WHERE last.tenant_id=$1 AND last.id=$3::uuid),$2::timestamptz),$3::uuid)`;
+
+const ACTOR_GROUP_FILTERS: Readonly<Record<AuditActorGroup, string>> = {
+  support: "AND a.actor_type='PLATFORM_OPERATOR'",
+  helpdesk: "AND a.actor_type IN ('ZAMMAD_USER','ZAMMAD_AGENT')",
+  automation:
+    "AND a.actor_type NOT IN ('USER','PLATFORM_OPERATOR','ZAMMAD_USER','ZAMMAD_AGENT')",
+};
+
+// The index holds each organization's actors in order, so this steps from one person to the next
+// instead of reading every event.
+const AUDIT_PEOPLE = `WITH RECURSIVE actors AS (
+    (SELECT a.actor_id FROM audit_events a
+      WHERE a.tenant_id=$1 AND a.actor_type='USER' ORDER BY a.actor_id LIMIT 1)
+    UNION ALL
+    SELECT (SELECT a.actor_id FROM audit_events a
+      WHERE a.tenant_id=$1 AND a.actor_type='USER' AND a.actor_id>actors.actor_id
+      ORDER BY a.actor_id LIMIT 1)
+    FROM actors WHERE actors.actor_id IS NOT NULL
+  )
+  SELECT u.id,u.display_name FROM (SELECT actor_id FROM actors WHERE actor_id IS NOT NULL LIMIT 1000) found
+    JOIN users u ON u.id::text=found.actor_id
+   ORDER BY lower(u.display_name),u.id`;
+
 @Controller("v1/audit-events")
 export class AuditController {
   constructor(private readonly database: DatabaseService) {}
@@ -46,19 +80,42 @@ export class AuditController {
     @Query("cursorId") cursorId?: unknown,
     @Query("routine") routineValue?: string,
     @Query("targetId") rawTargetId?: unknown,
+    @Query() query: Record<string, unknown> = {},
   ) {
     if ((cursor === undefined) !== (cursorId === undefined)) {
-      throw new BadRequestException("Audit cursor timestamp and ID must be provided together");
+      throw new BadRequestException(
+        "Audit cursor timestamp and ID must be provided together",
+      );
     }
-    const parsedCursor = cursor === undefined ? null : isoTimestamp(cursor, "cursor");
-    const parsedCursorId = cursorId === undefined ? null : uuid(cursorId, "cursor ID");
+    const parsedCursor =
+      cursor === undefined ? null : isoTimestamp(cursor, "cursor");
+    const parsedCursorId =
+      cursorId === undefined ? null : uuid(cursorId, "cursor ID");
     const includeRoutine = auditRoutine(routineValue) === "include";
     const targetId = auditTargetId(rawTargetId);
+    const values: unknown[] = [
+      request.principal.tenantId,
+      parsedCursor,
+      parsedCursorId,
+      includeRoutine,
+      ...(targetId === undefined ? [] : [targetId]),
+    ];
+    const from =
+      query.from === undefined ? undefined : isoTimestamp(query.from, "from");
+    const to =
+      query.to === undefined ? undefined : isoTimestamp(query.to, "to");
+    if (from && to && from >= to)
+      throw new BadRequestException("Audit from must be earlier than to");
+    const filters = [
+      from ? `AND a.created_at>=$${values.push(from)}` : "",
+      to ? `AND a.created_at<$${values.push(to)}` : "",
+      auditFilters(query, values),
+    ].join(" ");
     const rows = await this.database.rows<AuditRow>(
       request.principal.tenantId,
       `${AUDIT_SELECT}
        WHERE a.tenant_id=$1
-         AND ($2::timestamptz IS NULL OR (a.created_at,a.id)<($2,$3::uuid))
+         ${parsedCursor ? AUDIT_CURSOR_FILTER : "AND $2::timestamptz IS NULL AND $3::uuid IS NULL"}
          AND ($4::boolean OR NOT (
            a.actor_type='SYSTEM'
            AND a.action='privacy.job_succeeded'
@@ -81,10 +138,21 @@ export class AuditController {
            AND COALESCE(a.new_value->>'unmatchedDiagnostics','0')='0'
          ))
          ${targetId === undefined ? "" : AUDIT_TARGET_FILTER}
+         ${filters}
        ORDER BY a.created_at DESC,a.id DESC LIMIT 100`,
-      [request.principal.tenantId, parsedCursor, parsedCursorId, includeRoutine, ...(targetId === undefined ? [] : [targetId])],
+      values,
     );
     return rows.map(projectAuditRow);
+  }
+
+  @Get("people")
+  @Requires("audit:read")
+  people(@Req() request: AuthenticatedRequest) {
+    return this.database.rows<{ id: string; display_name: string }>(
+      request.principal.tenantId,
+      AUDIT_PEOPLE,
+      [request.principal.tenantId],
+    );
   }
 
   @Get("export")
@@ -96,23 +164,42 @@ export class AuditController {
     @Query("to") to?: unknown,
     @Query("limit") rawLimit?: string,
     @Query("targetId") rawTargetId?: unknown,
+    @Query() query: Record<string, unknown> = {},
   ) {
-    const toValue = to === undefined ? new Date().toISOString() : isoTimestamp(to, "to");
+    const toValue =
+      to === undefined ? new Date().toISOString() : isoTimestamp(to, "to");
     const fromValue =
       from === undefined
         ? new Date(new Date(toValue).getTime() - 30 * 86_400_000).toISOString()
         : isoTimestamp(from, "from");
     if (new Date(fromValue).getTime() >= new Date(toValue).getTime()) {
-      throw new BadRequestException("Audit export from must be earlier than to");
+      throw new BadRequestException(
+        "Audit export from must be earlier than to",
+      );
     }
-    if (new Date(toValue).getTime() - new Date(fromValue).getTime() > 366 * 86_400_000) {
-      throw new BadRequestException("Audit export range cannot exceed 366 days");
+    if (
+      new Date(toValue).getTime() - new Date(fromValue).getTime() >
+      366 * 86_400_000
+    ) {
+      throw new BadRequestException(
+        "Audit export range cannot exceed 366 days",
+      );
     }
     const limit = rawLimit === undefined ? 5_000 : Number(rawLimit);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10_000) {
-      throw new BadRequestException("Audit export limit must be between 1 and 10000");
+      throw new BadRequestException(
+        "Audit export limit must be between 1 and 10000",
+      );
     }
     const targetId = auditTargetId(rawTargetId);
+    const values: unknown[] = [
+      request.principal.tenantId,
+      fromValue,
+      toValue,
+      limit,
+      ...(targetId === undefined ? [] : [targetId]),
+    ];
+    const filters = auditFilters(query, values);
     const rows = await this.database.withTenant(
       request.principal.tenantId,
       async (client) => {
@@ -121,8 +208,9 @@ export class AuditController {
             `${AUDIT_SELECT}
              WHERE a.tenant_id=$1 AND a.created_at>=$2 AND a.created_at<$3
              ${targetId === undefined ? "" : AUDIT_TARGET_FILTER}
+             ${filters}
              ORDER BY a.created_at DESC,a.id DESC LIMIT $4`,
-            [request.principal.tenantId, fromValue, toValue, limit, ...(targetId === undefined ? [] : [targetId])],
+            values,
           )
         ).rows;
         await appendAudit(client, request.principal, {
@@ -133,6 +221,8 @@ export class AuditController {
           newValue: {
             from: fromValue,
             to: toValue,
+            ...(query.area === undefined ? {} : { area: query.area }),
+            ...(query.actor === undefined ? {} : { actor: query.actor }),
             requested_limit: limit,
             exported_rows: exported.length,
             redaction_policy: "SECRET_AND_MESSAGE_FIELDS",
@@ -167,18 +257,20 @@ export function auditCsv(rows: AuditRow[]) {
     "previous_value",
     "new_value",
   ];
-  const records = rows.map(projectAuditRow).map((row) => [
-    new Date(row.created_at).toISOString(),
-    row.actor_type,
-    row.actor_id,
-    row.actor_display_name ?? "",
-    row.action,
-    row.target_type,
-    row.target_id,
-    row.request_id,
-    safeJson(row.previous_value),
-    safeJson(row.new_value),
-  ]);
+  const records = rows
+    .map(projectAuditRow)
+    .map((row) => [
+      new Date(row.created_at).toISOString(),
+      row.actor_type,
+      row.actor_id,
+      row.actor_display_name ?? "",
+      row.action,
+      row.target_type,
+      row.target_id,
+      row.request_id,
+      safeJson(row.previous_value),
+      safeJson(row.new_value),
+    ]);
   return `\uFEFF${[header, ...records].map((record) => record.map(csvCell).join(",")).join("\r\n")}\r\n`;
 }
 
@@ -203,8 +295,10 @@ const PUBLIC_AUDIT_LABELS: Readonly<Record<string, string>> = {
   zammad_instance: "workspace_instance",
   "zammad_email.route_pinned": "workspace_email.route_pinned",
   "zammad_email.route_applied": "workspace_email.route_applied",
-  "zammad_email.route_manually_overridden": "workspace_email.route_manually_overridden",
-  "delivery.retry_requested_from_zammad": "delivery.retry_requested_from_workspace",
+  "zammad_email.route_manually_overridden":
+    "workspace_email.route_manually_overridden",
+  "delivery.retry_requested_from_zammad":
+    "delivery.retry_requested_from_workspace",
   zammad_ticket_id: "workspace_ticket_id",
   zammad_article_id: "workspace_article_id",
   zammad_group_id: "workspace_group_id",
@@ -230,22 +324,57 @@ const PUBLIC_AUDIT_LABELS: Readonly<Record<string, string>> = {
 };
 
 function publicAuditLabel(value: string) {
-  return Object.hasOwn(PUBLIC_AUDIT_LABELS, value) ? PUBLIC_AUDIT_LABELS[value]! : value;
+  return Object.hasOwn(PUBLIC_AUDIT_LABELS, value)
+    ? PUBLIC_AUDIT_LABELS[value]!
+    : value;
 }
 
 function publicAuditValue(value: unknown): unknown {
   const redacted = redactAuditValue(value);
-  if (!redacted || typeof redacted !== "object" || Array.isArray(redacted)) return redacted;
+  if (!redacted || typeof redacted !== "object" || Array.isArray(redacted))
+    return redacted;
   // Only generated top-level metadata is translated; authored values and correlation IDs stay exact.
-  return Object.fromEntries(Object.entries(redacted).map(([key, entry]) => [
-    publicAuditLabel(key),
-    ["scope_type", "disposition", "code", "error_code"].includes(key) && typeof entry === "string"
-      ? publicAuditLabel(entry) : entry,
-  ]));
+  return Object.fromEntries(
+    Object.entries(redacted).map(([key, entry]) => [
+      publicAuditLabel(key),
+      ["scope_type", "disposition", "code", "error_code"].includes(key) &&
+      typeof entry === "string"
+        ? publicAuditLabel(entry)
+        : entry,
+    ]),
+  );
 }
 
-function isoTimestamp(value: unknown, label: string) {
-  if (typeof value !== "string" || value.length > 40 || hasControlCharacters(value)) {
+/** Area and actor conditions shared by the list and the export. Adds their parameters to `values`. */
+function auditFilters(query: Record<string, unknown>, values: unknown[]) {
+  const conditions: string[] = [];
+  const { area, actor } = query;
+  if (area !== undefined) {
+    if (!isAuditArea(area))
+      throw new BadRequestException("Audit area is invalid");
+    conditions.push(
+      area === "workspace"
+        ? `AND app.audit_action_root(a.action)<>ALL($${values.push(AUDIT_NAMED_ROOTS)}::text[])`
+        : `AND app.audit_action_root(a.action)=ANY($${values.push(AUDIT_AREA_ROOTS[area])}::text[])`,
+    );
+  }
+  if (actor !== undefined) {
+    const group = AUDIT_ACTOR_GROUPS.find((value) => value === actor);
+    conditions.push(
+      group
+        ? ACTOR_GROUP_FILTERS[group]
+        : `AND a.actor_type='USER' AND a.actor_id=$${values.push(uuid(actor, "actor"))}`,
+    );
+  }
+  return conditions.join(" ");
+}
+
+export function isoTimestamp(value: unknown, label: string) {
+  if (
+    typeof value !== "string" ||
+    value.length > 40 ||
+    hasControlCharacters(value)
+  ) {
     throw new BadRequestException(`Audit ${label} timestamp is invalid`);
   }
   const timestamp = new Date(value);
@@ -257,7 +386,12 @@ function isoTimestamp(value: unknown, label: string) {
 
 function auditTargetId(value: unknown) {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || !value || value.length > 2048 || hasControlCharacters(value)) {
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.length > 2048 ||
+    hasControlCharacters(value)
+  ) {
     throw new BadRequestException("Audit target ID is invalid");
   }
   return value;
@@ -271,8 +405,13 @@ function auditRoutine(value: string | undefined) {
   return value;
 }
 
-function uuid(value: unknown, label: string) {
-  if (typeof value !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value)) {
+export function uuid(value: unknown, label: string) {
+  if (
+    typeof value !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
+      value,
+    )
+  ) {
     throw new BadRequestException(`Audit ${label} is invalid`);
   }
   return value.toLowerCase();
@@ -283,10 +422,12 @@ function safeJson(value: unknown) {
   return JSON.stringify(redactAuditValue(value));
 }
 
-function redactAuditValue(value: unknown, depth = 0): unknown {
+export function redactAuditValue(value: unknown, depth = 0): unknown {
   if (depth > 8) return "[DEPTH_LIMIT]";
   if (Array.isArray(value)) {
-    return value.slice(0, 100).map((entry) => redactAuditValue(entry, depth + 1));
+    return value
+      .slice(0, 100)
+      .map((entry) => redactAuditValue(entry, depth + 1));
   }
   if (!value || typeof value !== "object") {
     return typeof value === "string" && value.length > 2_000
@@ -298,7 +439,9 @@ function redactAuditValue(value: unknown, depth = 0): unknown {
       .slice(0, 200)
       .map(([key, entry]) => [
         key,
-        isSensitiveAuditKey(key) ? "[REDACTED]" : redactAuditValue(entry, depth + 1),
+        isSensitiveAuditKey(key)
+          ? "[REDACTED]"
+          : redactAuditValue(entry, depth + 1),
       ]),
   );
 }

@@ -6,6 +6,7 @@ export function allowedPlatformProxyRoute(method: string, path: string) {
       /^meta-deletion$/u,
       /^operations\/overview$/u,
       /^operations\/tenants$/u,
+      /^audit-events(?:\/export)?$/u,
       /^metering\/tenants\/[0-9a-f-]{36}$/iu,
       /^metering\/rates$/u,
       /^meta-costs\/tenants\/[0-9a-f-]{36}$/iu,

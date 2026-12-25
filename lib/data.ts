@@ -1,3 +1,4 @@
+import { matchesAuditFilter, type AuditFilter, type AuditPerson } from "./audit-filter.ts";
 import type { TriggerRule } from "./domain";
 import type { BotConversationPageQuery } from "./bot-conversations";
 import { portalDataBackend, sitesPrivateDemoError } from "./backend";
@@ -582,30 +583,37 @@ function auditTargetFilter(targetId: string | undefined) {
   };
 }
 
-export async function exportAuditCsv(input:{from:string;to:string;limit:number;targetId?:string}){
+export async function exportAuditCsv(input:{from:string;to:string;limit:number;targetId?:string;filter?:AuditFilter}){
   if(controlPlaneMode)return(await controlPlane()).exportAuditCsv(input);
   const target = auditTargetFilter(input.targetId);
   const source=fixtureMode
     ? (await fixture()).getDashboardData().then(data=>data.audit.filter(target.matches))
     : all<Record<string,unknown>>(
-      `SELECT * FROM audit_events WHERE tenant_id = ? AND created_at >= ? AND created_at < ?${target.sql} ORDER BY created_at DESC LIMIT ?`,
-      TENANT_ID,input.from,input.to,...target.values,input.limit,
+      `SELECT * FROM audit_events WHERE tenant_id = ? AND created_at >= ? AND created_at < ?${target.sql} ORDER BY created_at DESC`,
+      TENANT_ID,input.from,input.to,...target.values,
     );
-  const rows=(await source).slice(0,input.limit);
+  const rows=(await source).filter(row=>matchesAuditFilter(row,input.filter??{})).slice(0,input.limit);
   return{body:auditCsv(rows),filename:`wasalx-audit-${input.from.slice(0,10)}-${input.to.slice(0,10)}.csv`};
 }
 
-export async function getAuditEvents(cursor?:{createdAt:string;id:string},routine:"include"|"exclude"="exclude",targetId?:string){
-  if(controlPlaneMode)return(await controlPlane()).getAuditEvents(cursor,routine,targetId);
+export async function getAuditEvents(cursor?:{createdAt:string;id:string},routine:"include"|"exclude"="exclude",targetId?:string,filter:AuditFilter={}){
+  if(controlPlaneMode)return(await controlPlane()).getAuditEvents(cursor,routine,targetId,filter);
   const target = auditTargetFilter(targetId);
   const rows=fixtureMode
     ? (await fixture()).getDashboardData().then(data=>data.audit.filter(target.matches))
     : all<Record<string,unknown>>(
-      `SELECT * FROM audit_events WHERE tenant_id = ? AND (? IS NULL OR (created_at,id) < (?,?))${target.sql} ORDER BY created_at DESC,id DESC LIMIT 100`,
+      `SELECT * FROM audit_events WHERE tenant_id = ? AND (? IS NULL OR (created_at,id) < (?,?))${target.sql} ORDER BY created_at DESC,id DESC`,
       TENANT_ID,cursor?.createdAt??null,cursor?.createdAt??null,cursor?.id??null,...target.values,
     );
   const resolved=await rows;
-  return resolved.filter(row=>!cursor||String(row.created_at)<cursor.createdAt||(String(row.created_at)===cursor.createdAt&&String(row.id)<cursor.id)).slice(0,100);
+  return resolved.filter(row=>matchesAuditFilter(row,filter)).filter(row=>!cursor||String(row.created_at)<cursor.createdAt||(String(row.created_at)===cursor.createdAt&&String(row.id)<cursor.id)).slice(0,100);
+}
+
+export async function getAuditPeople():Promise<AuditPerson[]>{
+  if(controlPlaneMode)return(await controlPlane()).getAuditPeople();
+  const rows:Record<string,unknown>[]=await getAuditEvents(undefined,"include");
+  const people=new Map(rows.filter(row=>row.actor_type==="USER"&&row.actor_id).map(row=>[String(row.actor_id),String(row.actor)]));
+  return[...people].map(([id,display_name])=>({id,display_name}));
 }
 
 export async function inviteTeamMember(input:Record<string,unknown>,actor:string,idempotencyKey:string){

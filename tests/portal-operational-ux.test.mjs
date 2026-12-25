@@ -12,6 +12,7 @@ import { setPagesClientAssets } from "vinext/server/pages-client-assets";
 import { lazyViewStyles } from "../build/lazy-view-styles-vite-plugin.ts";
 import { withLazyViewStyles } from "../build/lazy-view-styles.ts";
 import { readCustomersSource } from "./helpers/customers-source.mjs";
+import { auditArea } from "../packages/core/src/audit-areas.ts";
 
 const root = new URL("../", import.meta.url);
 const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
@@ -403,9 +404,11 @@ test("audit history loads every retained page and keeps system identifiers out o
   assert.match(source, /t\("tenant\.audit\.actor\.automation"\)/u);
   assert.match(source, /action === "bot_action\.qualification_queued"[\s\S]{0,120}tenant\.audit\.action\.pluginActionTested/u);
   assertDictionaryCopy(english, "tenant.audit.action.pluginActionTested", "tested an action");
-  for (const alias of ['client: "routing"', 'review: "review"', 'waha: "connection"', 'zammad: "workspaceIntegration"']) {
-    assert.ok(source.includes(alias), `${alias} must render as a public audit category`);
-  }
+  for (const [action, area] of [
+    ["client_routing.activated", "routing"], ["review.resolved", "review"], ["waha.session_started", "connection"],
+    ["zammad.package_installed", "workspaceIntegration"], ["workspace_email.route_pinned", "workspaceIntegration"],
+    ["bot_action.created", "plugin"], ["bot_flow.created", "bot"], ["unknown.updated", "workspace"],
+  ]) assert.equal(auditArea(action), area, `${action} must render as a public audit category`);
   assertDictionaryCopy(english, "tenant.audit.loadOlder", "Load older activity");
   for (const dictionary of [english, arabic]) {
     assert.match(dictionary, /"tenant\.audit\.actor\.automation":/u);
@@ -654,7 +657,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /action: friendlyAuditAction\(action, t\)/u);
   assert.doesNotMatch(app, /action: showDiagnostics \? label\(action\)/u);
   assert.match(app, /"WORKSPACE_USER", "WORKSPACE_AGENT"/u);
-  assert.match(app, /\{canExport \? <PageActions><Button onClick=\{\(\) => \{ setExportError\(null\); setExportOpen\(true\); \}\}>/u);
+  assert.match(app, /\{canExport \? <PageActions><Button onClick=\{openExport\}>/u);
   assert.match(app, /\{canExport && exportOpen \? <ModalDialog/u);
   assert.match(app, /if \(tenantRole\) return <TenantWasalXApp/u);
   assert.doesNotMatch(app, /user\.role\s*\?\?\s*"tenant_owner"|isTenantRole\(\s*user\.role\s*,?\s*\)\s*\?\s*user\.role\s*:\s*"tenant_owner"/u);

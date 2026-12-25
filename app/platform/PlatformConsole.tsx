@@ -7,6 +7,7 @@ import { NativeDateField, ScrollRegion } from "../tenant-ui";
 import { LocaleSwitcher } from "../LocaleSwitcher";
 import { MarketingIcon, type IconName } from "../MarketingIcon";
 import { EmptyNote, IconTile, Tag } from "../design-system/kit";
+import { PlatformAudit } from "./PlatformAudit";
 import { MetaDeletionReview } from "./MetaDeletionReview";
 import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import { useVisibleRefresh } from "../use-visible-refresh";
@@ -38,6 +39,7 @@ const PLATFORM_PLACES = [
   { id: "support", icon: "support", label: "platform.navigation.support" },
   { id: "costs", icon: "money", label: "operator.navigation.costs" },
   { id: "reviews", icon: "list", label: "operator.navigation.reviews" },
+  { id: "audit", icon: "clock", label: "operator.navigation.auditShort" },
 ] as const satisfies readonly { id: string; icon: IconName; label: string }[];
 type PlatformPlace = typeof PLATFORM_PLACES[number]["id"];
 /** The address names the place and, for workspaces and costs, one workspace: `#tenants/<id>`. */
@@ -134,6 +136,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     // Opening or leaving one workspace removes the control that had focus.
     if (moved.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
     moved.current = false;
+    // The places scroll sideways on a phone; keep the open one in sight.
+    document.querySelector('#platform-navigation [aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [view]);
 
   useLayoutEffect(() => {
@@ -461,6 +465,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             </section>
           ) : null}
 
+          {view.place === "audit" ? <PlatformAudit csrfToken={operator.csrfToken} tenants={tenants.items} /> : null}
+
           {/* Costs and reviews stay mounted once opened: they hold requests whose result is not confirmed yet. */}
           <section className={styles.stack} id="costs" hidden={view.place !== "costs"} aria-label={t("operator.navigation.costs")}>
             <div className={`${styles.metrics} ${styles.longMetrics}`}>
@@ -621,6 +627,7 @@ const PLACE_TITLES = {
   support: "operator.support.title",
   costs: "operator.navigation.costs",
   reviews: "operator.navigation.reviews",
+  audit: "operator.navigation.audit",
 } as const satisfies Record<PlatformPlace, string>;
 
 function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { operator: Operator; signingOut: boolean; signOut: () => Promise<void>; theme: "dark" | "light"; toggleTheme: () => void }) {
