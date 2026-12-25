@@ -24,6 +24,7 @@
   margin-block-start: var(--wx-space-3);
   gap: var(--wx-space-3);
 }
+
 .dates label {
   display: flex;
   flex-direction: column;
@@ -31,6 +32,7 @@
   font-size: var(--wx-font-size-2);
   gap: var(--wx-space-1);
 }
+
 .dates input {
   block-size: var(--wx-control-height);
   border: 1px solid var(--wx-color-border-field);
@@ -159,9 +161,11 @@
   .dates > * {
     flex: 1 1 9rem;
   }
+
   .dates input {
     inline-size: 100%;
   }
+
   .dates input,
   .filters :global(.filter-select) select,
   .filters :global(.search) {
