@@ -3,6 +3,7 @@ import { textDirection, type Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { groupAnswers, groupId } from "./group-details.fixture";
+import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { emptyConversationExtras } from "./conversation-page";
 
 const message = (id: string, text: string, minute: number) => ({
@@ -160,7 +161,7 @@ export function registerGroupNoteJourneys(
       await expect(note).toHaveValue("Ask about @12 first");
       if (phone())
         await button(page, "conversationPieces.composer.addNote").click();
-      else await note.press("Enter");
+      else await pressWhenReady(note, "Enter", { alreadyFocused: true });
       await expect(note).toHaveValue("");
       await expect(thread(page)).toHaveCount(4);
       await expect(thread(page).last()).toContainText("Ask about @12 first");
@@ -199,8 +200,7 @@ export function registerGroupNoteJourneys(
       const choice = button(page, "conversationPieces.composer.note");
       if (phone()) await openNote(page);
       else {
-        await choice.focus();
-        await page.keyboard.press("Space");
+        await pressWhenReady(choice, "Space");
         await expect(choice).toHaveAttribute("aria-pressed", "true");
         await expect(choice).toBeFocused();
       }
