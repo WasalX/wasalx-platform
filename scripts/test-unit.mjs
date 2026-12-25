@@ -64,6 +64,7 @@ export const unitFiles = [
   "tests/portal-case-producers.test.mjs",
   "tests/portal-rule-command-producers.test.mjs",
   "tests/safe-retry.test.mjs",
+  "tests/start-conversation.test.ts",
   "tests/simulation-cases-business.test.mjs",
   "tests/simulation-command-stage.test.mjs",
   "tests/simulation-completed-review.test.mjs",
