@@ -12,6 +12,7 @@ import { arabicShellMessages } from "./shell.ts";
 import { arabicInboxListMessages } from "./inbox-list.ts";
 import { arabicConversationMessages } from "./conversation.ts";
 import { arabicConversationPiecesMessages } from "./conversation-pieces.ts";
+import { arabicNewConversationMessages } from "./new-conversation.ts";
 import { arabicGroupChatMessages } from "./group-chat.ts";
 import { arabicDetailsMessages } from "./details.ts";
 import { arabicHomeMessages } from "./home.ts";
@@ -39,6 +40,7 @@ export const arabicMessages = {
   ...arabicInboxListMessages,
   ...arabicConversationMessages,
   ...arabicConversationPiecesMessages,
+  ...arabicNewConversationMessages,
   ...arabicGroupChatMessages,
   ...arabicDetailsMessages,
   ...arabicHomeMessages,
