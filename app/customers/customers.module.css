@@ -265,6 +265,7 @@
 }
 
 .sourceList.sourceList header {
+  flex-wrap: wrap;
   align-items: center;
 }
 
@@ -273,7 +274,7 @@
 }
 
 .sourceList.sourceList header > span:nth-child(2) {
-  flex: 1;
+  flex: 1 1 8rem;
   gap: 0;
 }
 
@@ -530,9 +531,6 @@
 }
 
 .editorBar {
-  position: sticky;
-  z-index: 2;
-  inset-block-end: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -550,8 +548,13 @@
 }
 
 /* Connected systems, shown with the channels */
+.services header {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
 .services header > span:nth-child(2) {
-  flex: 1;
+  flex: 1 1 8rem;
 }
 
 @media (max-width: 980px) {

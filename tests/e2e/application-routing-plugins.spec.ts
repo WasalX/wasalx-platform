@@ -50,6 +50,10 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
         mutations.push(request.method());
     });
     await open(page, "routing");
+    await page
+      .locator(".routing-source-list")
+      .getByText("Details", { exact: true })
+      .click();
     await expect(page.getByText("Version 8", { exact: true })).toBeVisible();
     await expect(
       page.locator(".bot-version-list button.selected .status"),
@@ -81,6 +85,10 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
       await page.unroute("**/api/client-routing/sources");
       await alert.getByRole("button").click();
       await expect(alert).toHaveCount(0);
+      await page
+        .locator(".routing-source-list")
+        .getByText("Details", { exact: true })
+        .click();
       await expect(page.getByText("Version 8", { exact: true })).toBeVisible();
     }
     expect(mutations).toEqual([]);

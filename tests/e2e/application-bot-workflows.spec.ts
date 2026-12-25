@@ -674,6 +674,10 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     page.getByText("Notion customer list", { exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Last updated", { exact: true })).toBeVisible();
+  await page
+    .locator(".routing-source-list")
+    .getByText("Details", { exact: true })
+    .click();
   await expect(page.getByText("Version 8", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Copy update address" }),
@@ -702,10 +706,12 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       page.getByRole("heading", { name: "Edit customers" }),
     ).toBeFocused();
     await expect(
-      page.getByRole("group", { name: "Where the list comes from" }),
-    ).toBeVisible();
-    await expect(
       page.getByRole("group", { name: "Customers", exact: true }),
+    ).toBeVisible();
+    const steps = page.getByRole("group", { name: "Steps", exact: true });
+    await steps.getByRole("button", { name: "Sources" }).click();
+    await expect(
+      page.getByRole("group", { name: "Where the list comes from" }),
     ).toBeVisible();
     await expect(
       page.getByRole("combobox", { name: "Comes from", exact: true }).first(),
@@ -736,11 +742,12 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(sourceCard.getByLabel("HTTPS endpoint")).toBeVisible();
     await connector.selectOption("MANUAL");
     await page.getByRole("button", { name: "Remove source" }).last().click();
+    await steps.getByRole("button", { name: "Customers" }).click();
     const clientCard = page
       .getByRole("group", { name: "Customers", exact: true })
       .getByLabel("Customer ID")
       .first()
-      .locator("xpath=ancestor::article");
+      .locator("xpath=ancestor::li[@data-customer]");
     await expect(clientCard.getByLabel("Name", { exact: true })).toHaveValue(
       "Acme Logistics",
     );
