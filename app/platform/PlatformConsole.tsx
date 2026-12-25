@@ -87,11 +87,6 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const filterInitialized = useRef(false);
   const filterRequest = useRef(0);
   const visibleTenants = tenants.items;
-  const assigned = number(overview.worker_summary.assigned_sessions);
-  const capacity = number(overview.worker_summary.capacity);
-  const workerTotal = number(overview.worker_summary.workers);
-  const healthyWorkers = number(overview.worker_summary.healthy);
-  const workerAggregateState = workerTotal > 0 && healthyWorkers === workerTotal ? "HEALTHY" : workerTotal > 0 ? "UNHEALTHY" : "UNKNOWN";
   const captureLag = overview.metering_capture ? number(overview.metering_capture.lag_seconds) : undefined;
   const captureState = captureLag === undefined ? "UNKNOWN" : captureLag === 0 ? "HEALTHY" : "STALE";
   const monthCost = monthCostSummary(overview.month_cost_summary, locale, t);
@@ -140,6 +135,16 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     if (moved.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
     moved.current = false;
   }, [view]);
+
+  useLayoutEffect(() => {
+    // On a phone the places sit under the title, which may take several lines.
+    const header = heading.current?.parentElement;
+    const shell = header?.closest<HTMLElement>("[data-console]");
+    if (!header || !shell) return;
+    const observer = new ResizeObserver(() => shell.style.setProperty("--console-title-height", `${header.offsetHeight}px`));
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
 
   async function refresh(signal?: AbortSignal) {
     const pageCount = Math.max(1, Math.ceil(tenants.items.length / 50));
@@ -321,15 +326,15 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   }
 
   return (
-    <div className={`theme-${theme} wx-design-system ${styles.shell}`} dir={direction} lang={locale}>
+    <div data-console className={`theme-${theme} wx-design-system ${styles.shell}`} dir={direction} lang={locale}>
       <a className="skip-link" href="#platform-main">{t("platform.accessibility.skipToContent")}</a>
       <aside className={styles.sidebar}>
-        <span className={styles.operatorMark} aria-hidden="true">W</span>
+        <div className={styles.brand}><span className={styles.operatorMark} aria-hidden="true">W</span><b>{t("operator.navigation.console")}</b></div>
         <nav id="platform-navigation" aria-label={t("platform.navigation.label")} className={styles.navigation}>
           {PLATFORM_PLACES.map(({ id, icon, label }) => (
             <a key={id} aria-current={view.place === id ? "page" : undefined} href={`#${id}`}>
-              <span className={styles.navigationIcon}><MarketingIcon name={icon} /></span>
-              {t(label)}
+              <MarketingIcon name={icon} />
+              {id === "support" ? <><span className={styles.wideLabel}>{t("operator.support.title")}</span><span className={styles.phoneLabel}>{t(label)}</span></> : t(label)}
             </a>
           ))}
         </nav>
@@ -365,7 +370,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
           {view.place === "tenants" && !view.tenantId ? <>
             <section aria-label={t("platform.summary.label")} className={styles.metrics}>
               <Metric label={t("platform.navigation.tenants")} value={formatNumber(number(overview.tenant_summary.total), locale)} />
-              <Metric label={t("operator.summary.attention")} value={formatNumber(number(overview.tenant_summary.failed), locale)} attention={number(overview.tenant_summary.failed) > 0} />
+              <Metric label={t("operator.summary.attention")} value={formatNumber(number(overview.tenant_summary.failed), locale)} />
               <Metric label={t("operator.workspace.settingUp")} value={formatNumber(number(overview.tenant_summary.provisioning), locale)} />
             </section>
             <section className={styles.stack} id="tenants" aria-label={t("platform.navigation.tenants")}>
@@ -413,19 +418,16 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
 
           {view.place === "capacity" ? (
             <section className={styles.stack} id="capacity" aria-label={t("platform.workers.title")}>
-              <div className={`${styles.metrics} ${styles.longMetrics}`}>
-                <Metric label={t("platform.navigation.capacity")} value={formatNumber(workerTotal, locale)} />
-                <Metric label={t("platform.states.healthy")} value={t("platform.workers.healthyRatio", { healthy: formatNumber(healthyWorkers, locale), total: formatNumber(workerTotal, locale) })} attention={workerAggregateState === "UNHEALTHY"} />
-                <Metric label={t("operator.columns.numbers")} value={t("operator.workers.inUse", { used: formatNumber(assigned, locale), capacity: formatNumber(capacity, locale) })} />
-              </div>
               <div className={`${styles.panel} ${styles.workerList}`}>
+                {overview.workers.length ? <div className={styles.workerColumns} aria-hidden="true"><span>{t("platform.workers.keyLabel")}</span><span>{t("operator.columns.numbers")}</span><span>{t("operator.columns.status")}</span></div> : null}
                 {overview.workers.map((worker) => {
                   const sessions = number(worker.assigned_sessions);
                   const workerUtilization = worker.capacity ? Math.min(1, sessions / worker.capacity) : 1;
                   const reactivate = worker.lifecycle_state !== "ACTIVE";
                   const healthy = worker.health_state === "HEALTHY";
                   return <article key={worker.worker_key}>
-                    <span className={styles.workerIdentity}><span className={styles.workerKey}>{t("platform.workers.keyLabel")} <code dir="ltr">{worker.worker_key}</code></span><small><bdi dir="ltr">{worker.engine}</bdi> · {stateLabel(worker.rollout_mode, t)} · {worker.last_heartbeat_at ? t("platform.workers.lastHeartbeat", { time: formatRelativeTime(worker.last_heartbeat_at, locale, renderedAt) }) : t("platform.workers.noHeartbeat")}</small></span>
+                    <span className={styles.workerIdentity}><span className={styles.workerKey}>{t("platform.workers.keyLabel")} <code dir="ltr">{worker.worker_key}</code></span>{/* A healthy, stable worker needs no explanation; the others say what is known. */}
+                      {healthy && worker.rollout_mode === "STABLE" ? null : <small><bdi dir="ltr">{worker.engine}</bdi> · {stateLabel(worker.rollout_mode, t)} · {worker.last_heartbeat_at ? t("platform.workers.lastHeartbeat", { time: formatRelativeTime(worker.last_heartbeat_at, locale, renderedAt) }) : t("platform.workers.noHeartbeat")}</small>}</span>
                     <span className={styles.workerCapacity}><b>{t("operator.workers.inUse", { used: formatNumber(sessions, locale), capacity: formatNumber(worker.capacity, locale) })}</b><span aria-hidden="true"><i style={{ inlineSize: `${workerUtilization * 100}%` }} /></span></span>
                     <span className={styles.workerStates}>
                       {reactivate ? <Status value={worker.lifecycle_state} /> : null}
@@ -447,10 +449,9 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                   <h2 id={`support-${id}`}>{t(`operator.support.${id}`)}</h2>
                   {items.map((request) => <article key={request.id}>
                     <IconTile icon={id === "waiting" ? "clock" : "support"} hue={id === "open" ? "teal" : id === "waiting" ? "amber" : "gray"} />
-                    <span><b dir="auto">{request.tenant_name}</b><small dir="auto">{request.reason}</small><time dateTime={id === "open" && request.access_expires_at ? request.access_expires_at : request.requested_at}>{id === "open" && request.access_expires_at ? t("operator.support.ends", { time: formatRelativeTime(request.access_expires_at, locale, renderedAt) }) : t("platform.support.requested", { time: formatRelativeTime(request.requested_at, locale, renderedAt) })}</time></span>
+                    <span><button type="button" dir="auto" className={styles.supportOpen} disabled={loadingSupport === request.id} aria-label={t("platform.support.inspectLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request)}>{request.tenant_name}</button>{id === "open" && request.access_expires_at ? <time dateTime={request.access_expires_at}>{t("operator.support.ends", { time: formatRelativeTime(request.access_expires_at, locale, renderedAt) })}</time> : <small dir="auto">{request.reason}</small>}</span>
                     <span className={styles.supportActions}>
                       {id === "earlier" ? <Status value={request.state} /> : null}
-                      <button type="button" className={styles.secondaryButton} disabled={loadingSupport === request.id} aria-label={t("platform.support.inspectLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request)}>{loadingSupport === request.id ? t("platform.support.loading") : t("platform.support.inspect")}</button>
                       {id !== "earlier" ? <button type="button" className={styles.secondaryButton} disabled={loadingSupport === request.id} aria-label={t(id === "open" ? "operator.support.endLabel" : "operator.support.cancelLabel", { tenant: request.tenant_name })} onClick={() => void inspectSupport(request, true)}>{t(id === "open" ? "operator.support.end" : "platform.actions.cancel")}</button> : null}
                     </span>
                   </article>)}
@@ -639,6 +640,7 @@ function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { op
   return <div className={styles.account} ref={root}>
     <button ref={trigger} type="button" className={styles.accountButton} aria-label={t("operator.account.open")} aria-expanded={open} aria-controls="platform-account" onClick={() => setOpen((current) => !current)}>
       <span className={styles.avatar} aria-hidden="true">{formatInitials(operator.displayName, locale) || "OP"}</span>
+      <bdi className={styles.accountName}>{operator.displayName}</bdi>
     </button>
     <div className={styles.operatorCard} id="platform-account" hidden={!open}>
       <b dir="auto">{operator.displayName}</b>
@@ -743,7 +745,7 @@ function Progress({ tenant }: { tenant: TenantOperation }) {
   const { locale, t } = useI18n();
   const progress = Math.min(100, Math.max(0, Number(tenant.progress_percent ?? 0)));
   const step = tenant.current_step ? stateLabel(tenant.current_step, t) : t(progress === 100 ? "platform.states.complete" : "platform.states.queued");
-  return <div className={styles.progress}><span aria-hidden="true"><i style={{ inlineSize: `${progress}%` }} /></span><small>{formatNumber(progress / 100, locale, { style: "percent", maximumFractionDigits: 0 })} · {step}</small>{tenant.safe_error ? <small className={styles.progressError}>{t("platform.tenants.operationFailed")}</small> : null}{tenant.attempts !== undefined && tenant.max_attempts !== undefined ? <small>{t("platform.tenants.attempts", { attempts: formatNumber(tenant.attempts, locale), maximum: formatNumber(tenant.max_attempts, locale) })}</small> : null}</div>;
+  return <div className={styles.progress}><span aria-hidden="true"><i style={{ inlineSize: `${progress}%` }} /></span><small>{formatNumber(progress / 100, locale, { style: "percent", maximumFractionDigits: 0 })} · {step}</small></div>;
 }
 
 function Status({ value, label }: { value: string; label?: string }) {
@@ -751,7 +753,7 @@ function Status({ value, label }: { value: string; label?: string }) {
   const normalized = value.toUpperCase();
   const state = ["FAILED", "UNHEALTHY", "REVOKED", "DENIED", "NEEDS_ATTENTION"].some((item) => normalized.includes(item)) ? "danger" : ["HEALTHY", "ACTIVE", "WORKING", "COMPLETE", "APPROVED"].some((item) => normalized.includes(item)) ? "success" : ["SUSPENDED", "CANCELLED", "EXPIRED", "DRAINING", "DISABLED"].includes(normalized) ? "neutral" : "warning";
   const text = label ?? stateLabel(value, t);
-  if (state === "neutral") return <Tag>{text}</Tag>;
+  if (state === "neutral") return <Tag className={styles.statusPlain}>{text}</Tag>;
   if (state === "success") return <Tag className={styles.statusOk} hue="teal" icon="check">{text}</Tag>;
   return <Tag filled hue={state === "danger" ? "coral" : "amber"} icon={state === "danger" ? "alert" : "clock"}>{text}</Tag>;
 }
@@ -776,7 +778,7 @@ function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
     if (moved.current) (step === 1 ? firstField : secondField).current?.focus();
   }, [step]);
   // The second step stays disabled until the first is valid, so the browser never blocks on a hidden field.
-  return <Dialog title={t("platform.dialog.workspace.title")} feedback={feedback} busy={busy} close={close}>{(requestClose) => <form onSubmit={onSubmit}>
+  return <Dialog title={t("platform.dialog.workspace.title")} feedback={feedback} busy={busy} close={close}>{() => <form onSubmit={onSubmit}>
     <p className={styles.dialogStep} role="status">{t("operator.new.step", { step: formatNumber(step, locale), total: formatNumber(2, locale) })}</p>
     <fieldset className={styles.formGrid} hidden={step !== 1}>
       <legend className="wx-visually-hidden">{t("operator.new.company")}</legend>
@@ -784,7 +786,7 @@ function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
       <label className={styles.wide}>{t("platform.form.ownerName")}<input name="displayName" required maxLength={120} /></label>
       <label className={styles.wide}>{t("platform.form.ownerEmail")}<input dir="ltr" name="email" required type="email" maxLength={320} placeholder={t("operator.new.emailPlaceholder")} /></label>
     </fieldset>
-    <fieldset className={styles.formGrid} hidden={step !== 2} disabled={step !== 2}>
+    <fieldset className={`${styles.formGrid} ${styles.paired}`} hidden={step !== 2} disabled={step !== 2}>
       <legend className="wx-visually-hidden">{t("operator.workspace.setup")}</legend>
       <label className={styles.wide}>{t("platform.form.slug")}<input ref={secondField} dir="ltr" name="slug" required pattern={"[a-z0-9](?:[a-z0-9\\-]{0,61}[a-z0-9])?"} placeholder={t("platform.form.slugPlaceholder")} /></label>
       <label className={styles.wide}>{t("platform.form.ownerOidc")}<input dir="ltr" name="oidcSubject" required maxLength={255} /></label>
@@ -793,7 +795,7 @@ function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
       <label>{t("platform.form.zammadVersion")}<select dir="ltr" name="zammadVersion" defaultValue="7.2.3"><option value="7.2.3">7.2.3</option></select></label>
       <label>{t("platform.form.retentionDays")}<input name="retentionDays" required type="number" min={1} max={3650} defaultValue={90} /></label>
     </fieldset>
-    <DialogActions busy={busy} close={step === 1 ? requestClose : () => goTo(1)} closeLabel={step === 1 ? undefined : t("operator.new.back")} action={t(step === 1 ? "operator.new.next" : "platform.actions.startProvisioning")} />
+    <footer className={`${styles.dialogActions} ${styles.wideActions}`}>{step === 2 ? <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => goTo(1)}>{t("operator.new.back")}</button> : null}<button type="submit" className={styles.primaryButton} disabled={busy}>{t(busy ? "platform.actions.submitting" : step === 1 ? "operator.new.next" : "platform.actions.startProvisioning")}</button></footer>
   </form>}</Dialog>;
 }
 
@@ -839,9 +841,9 @@ function Dialog({ title, context, close, feedback, busy, children }: { title: Re
   }}><header><div>{context ? <p className={styles.eyebrow} dir="auto">{context}</p> : null}<h2 id="platform-dialog-title">{title}</h2></div><button type="button" disabled={busy} aria-label={t("platform.actions.closeDialog")} onClick={requestClose}><span aria-hidden="true">×</span></button></header>{feedback ? <div className={styles.dialogFeedback} role="alert">{feedback}</div> : null}{children(requestClose)}{confirmClose ? <InlineConfirmation className={styles.discardConfirmation} aria-labelledby="platform-discard-title" cancel={() => setConfirmClose(false)}><div><b id="platform-discard-title">{t("platform.dialog.discard.title")}</b><p>{t("platform.dialog.discard.body")}</p></div><div><button type="button" className={styles.secondaryButton} data-inline-confirm-initial-focus onClick={() => setConfirmClose(false)}>{t("platform.dialog.discard.keepEditing")}</button><button type="button" className={styles.dangerButton} onClick={close}>{t("platform.dialog.discard.discard")}</button></div></InlineConfirmation> : null}</section></ModalDialog>;
 }
 type DialogProps = { busy: boolean; feedback?: string; close: () => void; submit: (body: Record<string, unknown>) => void };
-function DialogActions({ busy, close, action, danger = false, closeLabel }: { busy: boolean; close: () => void; action: string; danger?: boolean; closeLabel?: string }) {
+function DialogActions({ busy, close, action, danger = false }: { busy: boolean; close: () => void; action: string; danger?: boolean }) {
   const { t } = useI18n();
-  return <footer className={styles.dialogActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{closeLabel ?? t("platform.actions.cancel")}</button><button type="submit" disabled={busy} className={danger ? styles.dangerButton : styles.primaryButton}>{busy ? t("platform.actions.submitting") : action}</button></footer>;
+  return <footer className={styles.dialogActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.cancel")}</button><button type="submit" disabled={busy} className={danger ? styles.dangerButton : styles.primaryButton}>{busy ? t("platform.actions.submitting") : action}</button></footer>;
 }
 
 function UsageDrawer({ usage, close }: { usage: TenantUsage; close: () => void }) {
