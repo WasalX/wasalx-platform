@@ -652,11 +652,10 @@ export function registerConnectionRecoveryJourneys(
     const dialog = page.getByRole("dialog", {
       name: t("tenant.connection.detailsLabel"),
     });
-    await expect(
-      dialog.getByRole("heading", {
-        name: t("tenant.connection.guidance.working.title"),
-      }),
-    ).toBeVisible();
+    await expect(dialog.locator("#connection-state-title")).toHaveText(
+      t("tenant.connection.guidance.working.title"),
+    );
+    await expect(dialog.locator("#connection-state-title")).toBeVisible();
     await dialog
       .getByRole("button", {
         name: t("tenant.connection.authorization.scan.finished"),
@@ -721,12 +720,10 @@ export function registerConnectionRecoveryJourneys(
     const dialog = page.getByRole("dialog", {
       name: t("tenant.connection.detailsLabel"),
     });
-    await expect(
-      dialog.getByRole("heading", {
-        name: t("tenant.connection.guidance.working.title"),
-        exact: true,
-      }),
-    ).toBeVisible();
+    await expect(dialog.locator("#connection-state-title")).toHaveText(
+      t("tenant.connection.guidance.working.title"),
+    );
+    await expect(dialog.locator("#connection-state-title")).toBeVisible();
     await expect(
       dialog.getByText(t("tenant.connection.authorization.title")),
     ).toHaveCount(0);
@@ -887,7 +884,7 @@ export function registerConnectionRecoveryJourneys(
     await input.fill("DISCONNECT");
     await expect(confirm).toBeEnabled();
     await panel
-      .getByRole("button", { name: t("common.actions.cancel"), exact: true })
+      .getByRole("button", { name: t("number.disconnect.keep"), exact: true })
       .click();
     await expect(panel).toHaveCount(0);
     await expect(trigger).toBeFocused();
@@ -896,7 +893,7 @@ export function registerConnectionRecoveryJourneys(
     await expect(input).toHaveValue("");
     await expect(confirm).toBeDisabled();
     await panel
-      .getByRole("button", { name: t("common.actions.cancel"), exact: true })
+      .getByRole("button", { name: t("number.disconnect.keep"), exact: true })
       .click();
     await expect(trigger).toBeFocused();
     expect(writes).toEqual([]);

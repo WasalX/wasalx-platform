@@ -21,6 +21,7 @@ import { arabicReportsMessages } from "./reports.ts";
 import { arabicCustomersMessages } from "./customers.ts";
 import { arabicActivityMessages } from "./activity.ts";
 import { arabicChannelsMessages } from "./channels.ts";
+import { arabicNumberMessages } from "./number.ts";
 import { arabicGroupSetupMessages } from "./group-setup.ts";
 import { arabicOfficialNumberMessages } from "./official-number.ts";
 import { arabicOfficialAdminMessages } from "./official-admin.ts";
@@ -61,6 +62,7 @@ export const arabicMessages = {
   ...arabicCustomersMessages,
   ...arabicActivityMessages,
   ...arabicChannelsMessages,
+  ...arabicNumberMessages,
   ...arabicGroupSetupMessages,
   ...arabicOfficialNumberMessages,
   ...arabicOfficialAdminMessages,

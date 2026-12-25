@@ -1,3 +1,4 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
@@ -20,6 +21,7 @@ export function consumeExpectedReconnectDenial(page: Page, message: ConsoleMessa
 
 /** Browser fixtures only: no actual Graph authorization or connection rotation. */
 export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role: string, testInfo: TestInfo) {
+  await openNumberSections(page);
   const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
   const t = (key: string) => messages[key]!;
   const alpha = "12000000-0000-4000-8000-000000000081";

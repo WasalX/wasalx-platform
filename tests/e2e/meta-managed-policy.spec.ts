@@ -1,4 +1,5 @@
 import { openAccount } from "./shell";
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import { installWorkspaceReadFixture } from "./workspace-read.fixture";
@@ -9,6 +10,7 @@ import {arabicTenantMessages} from '../../lib/i18n/messages/ar/tenant';
 import {englishCommonMessages} from '../../lib/i18n/messages/en/common';
 import {arabicCommonMessages} from '../../lib/i18n/messages/ar/common';
 test('approved managed terms record intent without a funding or send-ready claim',async({page},testInfo)=>{
+  await openNumberSections(page);
  const locale=process.env.WASALX_E2E_LOCALE??'en',role=process.env.WASALX_E2E_ROLE??'tenant_owner';
  const messages:Record<string,string>=locale==='ar'?{...arabicTenantMessages,...arabicCommonMessages}:{...englishTenantMessages,...englishCommonMessages};
  const t=(key:string)=>messages[key]!,id='12000000-0000-4000-8000-000000000081',choiceId='23000000-0000-4000-8000-000000000081';

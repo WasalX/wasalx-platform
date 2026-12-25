@@ -44,7 +44,7 @@ export async function checkReadonlyConnectionKeyboard(page,{navigate,origin,name
 
 export async function checkDisconnectKeyboard(page){
  const trigger=page.getByRole('button',{name:'Disconnect',exact:true});await trigger.waitFor({state:'visible'});assert(await trigger.isEnabled());await reachByTab(page,trigger);await page.keyboard.press('Enter');
- const panel=page.locator('.connection-detail-disconnect'),input=panel.getByRole('textbox'),cancel=panel.getByRole('button',{name:'Cancel',exact:true}),confirm=panel.getByRole('button',{name:'Disconnect WhatsApp',exact:true});
+ const panel=page.locator('.connection-detail-disconnect'),input=panel.getByRole('textbox'),cancel=panel.getByRole('button',{name:'Keep it',exact:true}),confirm=panel.getByRole('button',{name:'Disconnect WhatsApp',exact:true});
  await panel.waitFor();assert(await input.evaluate(e=>e===document.activeElement),'Disconnect input did not receive focus');assert.equal(await input.inputValue(),'');assert(await confirm.isDisabled());
  await page.keyboard.press('Tab');assert(await cancel.evaluate(e=>e===document.activeElement),'Cancel not next in keyboard order');await page.keyboard.press('Shift+Tab');assert(await input.evaluate(e=>e===document.activeElement));
  assert(await input.evaluate(e=>{const s=getComputedStyle(e);return e.matches(':focus-visible')&&(s.outlineStyle!=='none'&&parseFloat(s.outlineWidth)>0||s.boxShadow!=='none');}),'Disconnect focus indicator absent');

@@ -4229,7 +4229,7 @@ async function assertConnectionLifecycleRace(admin, context, origin) {
           .getByRole("heading", { name: "Connection paused", exact: true })
           .waitFor();
         const button = dialog.getByRole("button", {
-          name: index === 0 ? "Start" : "Restart",
+          name: index === 0 ? "Start" : "Reconnect",
           exact: true,
         });
         return { page, dialog, path, action, button };
@@ -4263,12 +4263,13 @@ async function assertConnectionLifecycleRace(admin, context, origin) {
     await loser.dialog
       .getByRole("heading", { name: "Connecting to WhatsApp", exact: true })
       .waitFor();
-    const winnerAction = winner.action === "start" ? "Start" : "Restart";
+    const winnerAction = winner.action === "start" ? "Start" : "Reconnect";
     await loser.dialog
       .locator(".connection-detail-operation")
       .getByText(winnerAction, { exact: true })
       .waitFor();
-    assert.equal(await loser.button.isDisabled(), true);
+    // The action is gone, or stays but cannot be pressed, while the winner runs.
+    assert.equal(await loser.button.count() === 0 || await loser.button.isDisabled(), true);
     assert.equal(submitted.length, 2);
     assert.ok(submitted.every(Boolean) && new Set(submitted).size === 2);
     const { rows } = await withConnectionFixtureTenant(admin, (client) =>

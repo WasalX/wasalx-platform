@@ -1,3 +1,4 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { expect, type Page, type Route } from "@playwright/test";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
@@ -59,6 +60,7 @@ export function execution(): MetaTransitionExecutionView {
 }
 
 export async function fixture(page: Page) {
+  await openNumberSections(page);
   let value: MetaTransitionPreviewView = {
     id: planId,
     revision: 2,

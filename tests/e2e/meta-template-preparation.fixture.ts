@@ -1,3 +1,4 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from '@playwright/test';
 import { captureViewport } from './viewport-capture';
@@ -19,6 +20,7 @@ export function consumeExpectedTemplateDenial(page: Page, message: ConsoleMessag
 
 /** Mock HTTP browser behavior only; no actual Meta, installed stack or migration proof. */
 export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 'ar', role: string, info: TestInfo) {
+  await openNumberSections(page);
   await page.clock.install();
   const messages: Readonly<Record<string, string>> = locale === 'ar' ? arabicTenantMessages : englishTenantMessages;
   const admin: Readonly<Record<string, string>> = locale === 'ar' ? arabicOfficialAdminMessages : englishOfficialAdminMessages;

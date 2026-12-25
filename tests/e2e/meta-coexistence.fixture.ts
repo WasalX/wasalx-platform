@@ -1,3 +1,4 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
@@ -21,6 +22,7 @@ export function consumeExpectedCoexistenceDenial(page: Page, message: ConsoleMes
 
 /** Mocked HTTP/SDK browser behavior only. No real Meta authorization or import proof. */
 export async function metaCoexistenceJourney(page: Page, locale: "en" | "ar", role: string, testInfo: TestInfo) {
+  await openNumberSections(page);
   const advancePastRequestDeadline = await installRequestDeadlineClock(page);
   const copy: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
   const t = (key: string) => copy[key]!;

@@ -21,7 +21,7 @@ export function registerConnectionNotFoundJourneys(
   role: string,
   expectFailure: (page: Page, path: string, status: number) => void,
 ) {
-  if (role !== "tenant_admin") return;
+  if (role !== "tenant_admin" && role !== "tenant_owner") return;
   const t = createTranslator(getMessages(locale));
 
   async function openConnectionLink(page: Page, id: string) {
@@ -304,7 +304,8 @@ export function registerConnectionNotFoundJourneys(
     await expectFocusOn(page, rowAction);
   });
 
-  test("a post-action refresh that answers 404 drops unsaved drafts and closes without a discard prompt", async ({
+  // Only a role that may change settings can leave this draft unfinished.
+  if (role === "tenant_owner") test("a post-action refresh that answers 404 drops unsaved drafts and closes without a discard prompt", async ({
     page,
   }) => {
     const connection = await routeRemovableConnection(page);
@@ -318,14 +319,14 @@ export function registerConnectionNotFoundJourneys(
     );
     const { dialog, rowAction } = await openLoadedConnection(page);
 
-    // An unfinished disconnect confirmation is an unsaved draft.
+    // An unfinished group messaging change is an unsaved draft.
     await dialog
       .getByRole("button", {
-        name: t("tenant.connection.disconnect.open"),
+        name: t("tenant.connection.sendPolicy.initiationToggle"),
         exact: true,
       })
       .click();
-    await dialog.locator(".connection-detail-disconnect input").fill("DISC");
+    await dialog.locator("#waha-send-policy-reason").fill("Unfinished");
     await expect(dialog.locator(".connection-detail-shell")).toHaveAttribute(
       "data-unsaved",
       "true",

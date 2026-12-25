@@ -1,3 +1,4 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady, pressWhenReady } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaRoutingConfigurationDto, MetaThreadActionDto, MetaThreadControlCommand, MetaThreadRoutingDto } from "../../lib/meta-routing-contract";
@@ -39,6 +40,7 @@ export function consumeExpectedRoutingDenial(page: Page, message: ConsoleMessage
 
 /** Local browser fixture only. The provider control result and account review are simulated. */
 export async function metaRoutingJourney(page: Page, locale: "en" | "ar", role: string, testInfo: TestInfo) {
+  await openNumberSections(page);
   const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
   const t = (key: string) => messages[`tenant.metaRouting.${key}`]!;
   const connectionId = "12000000-0000-4000-8000-000000000071", conversationId = "22000000-0000-4000-8000-000000000071";
