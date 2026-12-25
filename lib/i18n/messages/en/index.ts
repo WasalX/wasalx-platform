@@ -9,6 +9,7 @@ import { englishTenantMessages } from "./tenant.ts";
 import { englishShellMessages } from "./shell.ts";
 import { englishInboxListMessages } from "./inbox-list.ts";
 import { englishConversationMessages } from "./conversation.ts";
+import { englishConversationPiecesMessages } from "./conversation-pieces.ts";
 import { englishGroupChatMessages } from "./group-chat.ts";
 import { englishDetailsMessages } from "./details.ts";
 import { englishHomeMessages } from "./home.ts";
@@ -34,6 +35,7 @@ export const englishMessages = {
   ...englishShellMessages,
   ...englishInboxListMessages,
   ...englishConversationMessages,
+  ...englishConversationPiecesMessages,
   ...englishGroupChatMessages,
   ...englishDetailsMessages,
   ...englishHomeMessages,

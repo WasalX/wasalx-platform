@@ -37,8 +37,10 @@ test("both suites retain console guards, unchanged observation assertions and th
 test("navigation Inbox reads match exact current payloads and ticket roles without admitting auditor or broader reads",()=>{
  for(const role of ["tenant_owner","tenant_admin","supervisor","agent"]){assert.deepEqual(workspaceReadFixture(role,"POST",request("CHECK")),{allowed:true});assert.deepEqual(workspaceReadFixture(role,"POST",request("LIST",{limit:50,state:"open"})),{items:[],next_cursor:null});
  for(const input of [{limit:49,state:"open"},{limit:50,state:"closed"},{limit:50},{limit:50,state:"open",query:"text"},{limit:50,state:"open",before:"10"},{ticket_number:"123"}])assert.equal(workspaceReadFixture(role,"POST",request("LIST",input)),null);
+ assert.deepEqual(workspaceReadFixture(role,"POST",request("CONVERSATION_LIST",{view:"all",limit:50})),{items:[],next_cursor:null,counts:{waiting:0,mine:0,all:0}});
+ for(const input of [{view:"all",limit:49},{view:"mine",limit:50},{limit:50},{view:"all",limit:50,query:"text"},{view:"all",limit:50,cursor:"10"},{view:"all",limit:50,closed:true}])assert.equal(workspaceReadFixture(role,"POST",request("CONVERSATION_LIST",input)),null);
  assert.equal(workspaceReadFixture(role,"POST",request("CHECK",{unexpected:true})),null);}
- for(const role of ["auditor","unknown"])for(const [operation,input] of [["CHECK",{}],["LIST",{limit:50,state:"open"}]])assert.equal(workspaceReadFixture(role,"POST",request(operation,input)),null);
+ for(const role of ["auditor","unknown"])for(const [operation,input] of [["CHECK",{}],["LIST",{limit:50,state:"open"}],["CONVERSATION_LIST",{view:"all",limit:50}]])assert.equal(workspaceReadFixture(role,"POST",request(operation,input)),null);
 });
 
 test("Settings sibling reads are inert and limited to the current owner-only payloads",()=>{

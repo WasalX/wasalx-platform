@@ -28,6 +28,7 @@ import {
 } from "../lib/operator-ui";
 import type { MessageKey } from "../lib/i18n/messages";
 import { Composer } from "./conversation/Composer";
+import { notifyConversationsChanged } from "./conversation/conversations-changed";
 import { ConversationDetails } from "./conversation/ConversationDetails";
 import { ConversationHeader } from "./conversation/ConversationHeader";
 import { EmojiPicker } from "./conversation/EmojiPicker";
@@ -111,7 +112,6 @@ export function Inbox({
   isOwner = false,
   signingOut = false,
   onOpenTeamAccess,
-  onChanged,
 }: {
   mutationHeaders: Record<string, string>;
   targetTicketNumber: string | null;
@@ -126,8 +126,6 @@ export function Inbox({
   isOwner?: boolean;
   signingOut?: boolean;
   onOpenTeamAccess?: () => void;
-  /** After a reply or a change was saved, so the list can refresh at once. */
-  onChanged?: () => void;
 }) {
   const { t, locale } = useI18n();
   const deniedKey = inboxFailureKey(403, isOwner);
@@ -706,7 +704,7 @@ export function Inbox({
       ),
       quiet: true,
     });
-    onChanged?.();
+    notifyConversationsChanged();
     const id = String(intent.input.ticket_id);
     try {
       return selection.current.id === id ? await loadDetail(id) : null;
@@ -1342,24 +1340,26 @@ export function Inbox({
         {assignLabel}
       </Button>
     ) : null;
-  const menu: MenuAction[] = [];
-  if (detail && canUpdate && !detail.closed && !mine && closedState)
-    menu.push({
-      id: "close",
-      icon: "check",
-      label: t("conversation.closeCase"),
-      disabled: locked,
-      onSelect: () => setClosed(true),
-    });
-
-  if (detail?.closed && canUpdate)
-    menu.push({
-      id: "note",
-      icon: "lock",
-      label: t("conversation.writeNote"),
-      disabled: locked,
-      onSelect: () => changeMode("note"),
-    });
+  const menuItem =
+    !detail || !canUpdate
+      ? null
+      : detail.closed
+        ? ({
+            id: "note",
+            icon: "lock",
+            label: t("conversation.writeNote"),
+            disabled: locked,
+            onSelect: () => changeMode("note"),
+          } satisfies MenuAction)
+        : !mine && closedState
+          ? ({
+              id: "close",
+              icon: "check",
+              label: t("conversation.closeCase"),
+              disabled: locked,
+              onSelect: () => setClosed(true),
+            } satisfies MenuAction)
+          : null;
 
   const tools = detail ? (
     <>
@@ -1447,7 +1447,7 @@ export function Inbox({
         execute={execute}
         onSent={() => {
           setNotice({ text: t("conversation.sent"), quiet: true });
-          onChanged?.();
+          notifyConversationsChanged();
           void loadDetail(detail.id).catch(refreshFailed);
         }}
         recoveryScope={recoveryScope}
@@ -1573,7 +1573,7 @@ export function Inbox({
             actions={headerActions}
             detailsOpen={detail ? detailsOpen : undefined}
             headingRef={heading}
-            menu={menu.length ? menu : undefined}
+            menu={menuItem ? [menuItem] : undefined}
             name={detail ? name : `#${selectedNumber}`}
             onBack={() => selectTicket(null)}
             onDetails={detail ? toggleDetails : undefined}
@@ -1715,7 +1715,7 @@ export function Inbox({
           detail={detail}
           execute={execute}
           onChanged={() => {
-            onChanged?.();
+            notifyConversationsChanged();
             void loadDetail(detail.id).catch(refreshFailed);
           }}
           onClose={closeDetails}

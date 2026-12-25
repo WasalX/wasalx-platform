@@ -11,6 +11,7 @@ import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
+import { conversationPage } from "./conversation-page";
 import { gotoWithClientChunksHeld } from "./tenant-view-ready";
 
 const inbox = "/api/inbox";
@@ -160,36 +161,27 @@ async function installInbox(
     const { operation, input } = route.request().postDataJSON();
     if (operation === "CHECK")
       return route.fulfill({ json: { allowed: true } });
-    if (operation === "LIST") {
-      if (input.ticket_number) {
-        return route.fulfill({
-          json: {
-            items: [current, older, closed].filter(
-              (row) => row.number === input.ticket_number,
-            ),
-            next_cursor: null,
-          },
-        });
-      }
-      if (input.before) {
-        pages.push(input.before);
-        expect(input.before).toBe("synthetic-next");
-        expect(input.state).toBe("open");
-      }
-      const items =
-        input.state === "closed"
-          ? [closed]
-          : input.before
-            ? [older]
-            : input.state === "open"
-              ? [current]
-              : [current, older, closed];
+    if (operation === "LIST" && input.ticket_number)
       return route.fulfill({
         json: {
-          items,
-          next_cursor:
-            input.state === "open" && !input.before ? "synthetic-next" : null,
+          items: [current, older, closed].filter(
+            (row) => row.number === input.ticket_number,
+          ),
+          next_cursor: null,
         },
+      });
+    if (operation === "CONVERSATION_LIST") {
+      expect(input.view).toBe("all");
+      if (input.cursor) {
+        pages.push(input.cursor);
+        expect(input.cursor).toBe("synthetic-next");
+        expect(input.closed).toBeUndefined();
+      }
+      return route.fulfill({
+        json: conversationPage(
+          input.closed ? [closed] : input.cursor ? [older] : [current],
+          input.closed || input.cursor ? null : "synthetic-next",
+        ),
       });
     }
 
@@ -399,8 +391,8 @@ export function registerSliceOneInboxJourneys(
           releaseList = resolve;
         });
         await page.route("**/api/inbox", async (route) => {
-          const { operation, input } = route.request().postDataJSON();
-          if (operation !== "LIST" || !holdList || input.ticket_number)
+          const { operation } = route.request().postDataJSON();
+          if (operation !== "CONVERSATION_LIST" || !holdList)
             return route.fallback();
           holdList = false;
           listHeld();
@@ -415,9 +407,10 @@ export function registerSliceOneInboxJourneys(
         try {
           await open(page, "inbox");
           await expect(ticket(page)).toBeVisible();
-          // Selecting a conversation schedules a background list refresh; hold it while the detail loads.
+          // Coming back to the tab refreshes the list; hold that refresh while the detail loads.
           holdList = true;
           await ticket(page).click();
+          await page.evaluate(() => window.dispatchEvent(new Event("focus")));
           await held;
           await expect(heading).toBeVisible();
           await message(page).fill(draft);
@@ -442,7 +435,7 @@ export function registerSliceOneInboxJourneys(
           const scrollBefore = await page.evaluate(() => scrollY);
 
           const listDone = page.waitForResponse((response) =>
-            isInboxResponse(response, "LIST"),
+            isInboxResponse(response, "CONVERSATION_LIST"),
           );
           releaseList();
           await (await listDone).finished();
@@ -523,8 +516,8 @@ export function registerSliceOneInboxJourneys(
         let lists = 0;
         await page.route("**/api/inbox", async (route) => {
           const { operation, input } = route.request().postDataJSON();
-          if (operation !== "LIST") return route.fallback();
-          expect(input).toEqual({ limit: 50, state: "open" });
+          if (operation !== "CONVERSATION_LIST") return route.fallback();
+          expect(input).toEqual({ view: "all", limit: 50 });
           lists += 1;
           if (lists === 1) {
             await initialList;
@@ -539,7 +532,7 @@ export function registerSliceOneInboxJourneys(
         const list = workspace.locator("aside").filter({ has: page.locator("#inbox-search") });
         const alert = list.getByRole("alert");
         const geometry = () => readStableLayout(page, () => list.evaluate((pane) => {
-          const toolbar = pane.querySelector(":scope > div:has(#inbox-search)")!;
+          const toolbar = pane.querySelector(":scope > header")!;
           const listBox = pane.getBoundingClientRect();
           const toolbarBox = toolbar.getBoundingClientRect();
           return {
@@ -559,17 +552,17 @@ export function registerSliceOneInboxJourneys(
             expect(await page.evaluate(() => innerWidth)).toBe(390);
           }
           await expect(page).toHaveURL(/\/app\?view=inbox$/u);
-          await expect(list.getByText(t("inbox.loading"), { exact: true })).toBeVisible();
+          await expect(list.getByText(t("inboxList.loading"), { exact: true })).toBeVisible();
           const before = await geometry();
           failInitialList();
-          await expect(alert.getByText(t("inbox.failed"), { exact: true })).toBeVisible();
+          await expect(alert.getByText(t("inboxList.unavailable"), { exact: true })).toBeVisible();
           await expect(ticket(page)).toHaveCount(0);
           expect(await geometry()).toEqual(before);
 
           const retryRequested = page.waitForRequest((request) =>
             new URL(request.url()).pathname === inbox &&
-            request.postDataJSON()?.operation === "LIST");
-          await alert.getByRole("button", { name: t("inbox.reload"), exact: true }).click();
+            request.postDataJSON()?.operation === "CONVERSATION_LIST");
+          await alert.getByRole("button", { name: t("inboxList.retry"), exact: true }).click();
           await retryRequested;
           await expect(alert).toHaveCount(0);
           expect(await geometry()).toEqual(before);
@@ -594,7 +587,7 @@ export function registerSliceOneInboxJourneys(
       await expect(ticket(page)).toBeVisible();
       await expect(ticket(page, older.title)).toHaveCount(0);
       const more = page.getByRole("button", {
-        name: t("inbox.more"),
+        name: t("inboxList.more"),
         exact: true,
       });
       await more.click();
@@ -602,9 +595,10 @@ export function registerSliceOneInboxJourneys(
       await expect(more).toHaveCount(0);
       expect(fixture.pages).toEqual(["synthetic-next"]);
 
+      await page.locator('[aria-controls="inbox-filters"]').click();
       await page
-        .getByRole("combobox", { name: t("inbox.filter"), exact: true })
-        .selectOption("closed");
+        .getByRole("button", { name: t("inboxList.closed"), exact: true })
+        .click();
       await expect(ticket(page)).toHaveCount(0);
       await expect(ticket(page, older.title)).toHaveCount(0);
       await ticket(page, closed.title).click();
@@ -835,11 +829,11 @@ export function registerSliceOneInboxJourneys(
 
       // The Inbox loads on demand; its CSS module must style the server HTML (#1464).
       await gotoWithClientChunksHeld(page, `/app?view=inbox&ticket=${older.number}`, async () => {
-        const layout = page.locator("#main-content div[data-selected]:visible");
-        await expect(layout).toBeVisible();
-        const style = await layout.evaluate((node) => { const css = getComputedStyle(node); return { border: `${css.borderTopStyle} ${css.borderTopWidth}`, radius: css.borderTopLeftRadius }; });
-        expect(style.border).toBe("solid 1px");
-        expect(style.radius).not.toBe("0px");
+        const layout = page.locator("#main-content section[data-selected]");
+        await expect(layout).toBeAttached();
+        const style = await layout.evaluate((node) => { const css = getComputedStyle(node); return { display: css.display, areas: css.gridTemplateRows }; });
+        expect(style.display).toBe("grid");
+        expect(style.areas).not.toBe("none");
       });
       await expect(heading(page, older.title)).toBeVisible();
       await expect(message(page)).toHaveValue("");

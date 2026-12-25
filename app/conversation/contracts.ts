@@ -131,7 +131,11 @@ export type NewConversationProps = {
   recoveryScope: string;
   onOpened: (ticketNumber: string) => void;
   onClose: () => void;
-  /** Opens the existing form for a case by email or phone. */
+  /** The server decides; false hides every way to write. */
+  canWrite: boolean;
+  /** Sent with the files of a new case, which do not go through `execute`. */
+  mutationHeaders?: Record<string, string>;
+  /** Not used: the dialog holds the case form itself. */
   onNewCase?: () => void;
 };
 
@@ -143,4 +147,7 @@ export type ConversationListProps = {
   selected: { ticket: string | null; group: string | null };
   onOpen: (conversation: Conversation) => void;
   onNew?: () => void;
+  /** The denied state names the owner's own next step. */
+  owner?: boolean;
+  onOpenTeamAccess?: () => void;
 };

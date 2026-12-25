@@ -1,0 +1,360 @@
+.message {
+  --bubble: var(--surface);
+  --bubble-text: var(--text);
+  --bubble-muted: var(--muted);
+  --bubble-link: var(--accent-strong);
+  --bubble-edge: var(--border);
+  position: relative;
+  display: flex;
+  inline-size: fit-content;
+  max-inline-size: min(86%, 37.5rem);
+  gap: var(--wx-space-2);
+  margin-block-start: var(--wx-space-3);
+  scroll-margin-block: var(--wx-space-12);
+}
+
+.message[data-side="team"],
+.message[data-side="bot"],
+.message[data-side="note"] {
+  align-self: flex-end;
+  margin-inline-start: auto;
+}
+
+.message[data-side="team"] {
+  --bubble: var(--wx-color-accent-solid);
+  --bubble-text: var(--wx-color-on-solid);
+  --bubble-muted: var(--wx-color-on-solid);
+  --bubble-link: var(--wx-color-on-solid);
+  --bubble-edge: var(--wx-color-accent-solid);
+}
+
+.message[data-side="bot"] {
+  --bubble: var(--wx-hue-violet-soft);
+  --bubble-edge: color-mix(
+    in srgb,
+    var(--wx-hue-violet-solid) 24%,
+    var(--wx-hue-violet-soft)
+  );
+}
+
+.message[data-side="note"] {
+  --bubble: var(--wx-hue-amber-soft);
+  --bubble-text: var(--wx-hue-amber-text);
+  --bubble-muted: var(--wx-hue-amber-text);
+  --bubble-link: var(--wx-hue-amber-text);
+  --bubble-edge: color-mix(
+    in srgb,
+    var(--wx-hue-amber-solid) 32%,
+    var(--wx-hue-amber-soft)
+  );
+}
+
+/* Messages that follow one from the same side stand close together, also when each has its own list item. */
+.message[data-side="customer"]
+  + .message[data-side="customer"]:not([data-named]),
+.message[data-side="team"] + .message[data-side="team"]:not([data-named]),
+.message[data-side="bot"] + .message[data-side="bot"]:not([data-named]),
+.message[data-side="note"] + .message[data-side="note"]:not([data-named]),
+:has(> .message[data-side="customer"]:last-child)
+  + *
+  > .message[data-side="customer"]:first-child:not([data-named]),
+:has(> .message[data-side="team"]:last-child)
+  + *
+  > .message[data-side="team"]:first-child:not([data-named]),
+:has(> .message[data-side="bot"]:last-child)
+  + *
+  > .message[data-side="bot"]:first-child:not([data-named]),
+:has(> .message[data-side="note"]:last-child)
+  + *
+  > .message[data-side="note"]:first-child:not([data-named]) {
+  margin-block-start: var(--wx-space-1);
+}
+
+.message:focus {
+  outline: none;
+}
+
+.message:is(:focus-visible, [data-highlighted]) .bubble {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.avatar {
+  flex: none;
+}
+
+.message:not([data-named]) > .avatar {
+  visibility: hidden;
+}
+
+.column {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.message:not([data-side="customer"]) .column {
+  align-items: flex-end;
+}
+
+.line {
+  display: flex;
+  max-inline-size: 100%;
+  align-items: center;
+  gap: var(--wx-space-1);
+}
+
+.message:not([data-side="customer"]) .line {
+  flex-direction: row-reverse;
+}
+
+.bubble {
+  display: flow-root;
+  min-inline-size: 0;
+  border: 1px solid var(--bubble-edge);
+  border-radius: var(--wx-radius-panel);
+  border-end-start-radius: var(--wx-radius-tag);
+  background: var(--bubble);
+  color: var(--bubble-text);
+  padding: var(--wx-space-2) var(--wx-space-3);
+  font-size: var(--wx-font-size-message);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.message:not([data-side="customer"]) .bubble {
+  border-end-start-radius: var(--wx-radius-panel);
+  border-end-end-radius: var(--wx-radius-tag);
+}
+
+.author {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-1);
+  color: var(--hue-text, var(--bubble-muted));
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.message[data-side="bot"] .author {
+  color: var(--wx-hue-violet-text);
+}
+
+.author svg {
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+}
+
+.text {
+  display: flow-root;
+  text-align: start;
+  white-space: pre-wrap;
+}
+
+.text a {
+  color: var(--bubble-link);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  unicode-bidi: isolate;
+}
+
+/* Stands on the last line when it fits, else on its own line. */
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wx-space-1);
+  float: inline-end;
+  margin-block-start: var(--wx-space-1);
+  margin-inline-start: var(--wx-space-3);
+  color: var(--bubble-muted);
+  font-size: var(--wx-font-size-1);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.delivery {
+  display: inline-flex;
+}
+
+.delivery svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+  stroke-width: 2;
+}
+
+.delivery[data-state="DELIVERED"] {
+  opacity: 0.7;
+}
+
+.delivery[data-state="READ"] svg {
+  stroke-width: 2.5;
+}
+
+.overline {
+  color: var(--bubble-muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.overline summary {
+  inline-size: fit-content;
+  align-content: center;
+  cursor: pointer;
+  font-weight: var(--wx-weight-medium);
+}
+
+.quote {
+  display: flex;
+  inline-size: 100%;
+  flex-direction: column;
+  margin: 0 0 var(--wx-space-2);
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: color-mix(in srgb, var(--bubble-text) 9%, var(--bubble));
+  color: inherit;
+  padding: var(--wx-space-1) var(--wx-space-2);
+  font-size: var(--wx-font-size-2);
+  text-align: start;
+}
+
+.message[data-side="team"] .quote {
+  background: var(--wx-color-accent-solid-hover);
+}
+
+.quote b {
+  font-weight: var(--wx-weight-semibold);
+}
+
+.quote span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.message[data-side="team"]
+  :is(.quote, .bubble a, .bubble summary):focus-visible {
+  outline-color: var(--wx-color-on-solid);
+  outline-offset: 0;
+}
+
+.attachments {
+  display: flex;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--wx-space-2);
+}
+
+.attachments:not(:last-child) {
+  margin-block-end: var(--wx-space-1);
+}
+
+.text + .attachments {
+  margin-block-start: var(--wx-space-2);
+}
+
+.footer {
+  display: flex;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+  margin-block-start: var(--wx-space-1);
+  font-size: var(--wx-font-size-2);
+}
+
+/* Its space is always kept, so the bubble never moves when it appears. */
+.menuButton {
+  display: grid;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+  opacity: 0;
+}
+
+.menuButton svg {
+  stroke-width: 3;
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+
+.message:hover .menuButton,
+.menuButton:is(:focus-visible, [aria-expanded="true"]) {
+  opacity: 1;
+}
+
+.menuButton:is(:hover, [aria-expanded="true"]) {
+  background: var(--wx-hue-violet-soft);
+  color: var(--wx-hue-violet-text);
+}
+
+@media (hover: none) {
+  .menuButton {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 760px) {
+  .message {
+    max-inline-size: 90%;
+  }
+
+  .bubble {
+    font-size: var(--wx-font-size-4);
+  }
+
+  /* The bubble opens the menu by tap; the text selection of a long press would cover it. */
+  .bubble[data-has-menu] {
+    -webkit-touch-callout: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* Out of sight and out of the way, but still there for screen readers and keyboards. */
+  .menuButton {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    inline-size: 2.75rem;
+    block-size: 2.75rem;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .message:hover .menuButton,
+  .menuButton[aria-expanded="true"] {
+    opacity: 0;
+  }
+
+  .menuButton:focus-visible {
+    background: var(--surface);
+    opacity: 1;
+  }
+
+  button.quote,
+  .overline summary {
+    min-block-size: 2.75rem;
+  }
+}
+
+@media (forced-colors: active) {
+  .message:is(:focus-visible, [data-highlighted]) .bubble {
+    outline-color: Highlight;
+  }
+
+  .quote {
+    border: 1px solid CanvasText;
+  }
+
+  .menuButton {
+    border: 1px solid ButtonBorder;
+  }
+}

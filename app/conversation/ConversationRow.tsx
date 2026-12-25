@@ -1,0 +1,166 @@
+"use client";
+
+import { memo, type ReactNode } from "react";
+import type { Conversation } from "../../lib/conversations-contract";
+import { conversationKey, waitFor } from "../../lib/conversation-list";
+import {
+  formatDateTime,
+  formatInitials,
+  formatNumber,
+} from "../../lib/i18n/format";
+import type { Locale } from "../../lib/i18n/locales";
+import { Avatar, Tag, hueFor } from "../design-system/kit";
+import { useI18n } from "../I18nProvider";
+import styles from "./ConversationList.module.css";
+
+const STATUS_TAGS = 2;
+const ALL_TAGS = 3;
+
+export function waitTime(since: string, now: number, locale: Locale) {
+  const { value, unit } = waitFor(since, now);
+  return formatNumber(value, locale, {
+    style: "unit",
+    unit,
+    unitDisplay: "short",
+  });
+}
+
+/** Today shows the time, the last week the weekday, anything older the date. */
+export function rowTime(at: string, now: number, locale: Locale) {
+  const day = (value: string | number) =>
+    formatDateTime(value, locale, { dateStyle: "short" });
+  if (day(at) === day(now))
+    return formatDateTime(at, locale, { hour: "numeric", minute: "2-digit" });
+  return now - Date.parse(at) < 6 * 86_400_000
+    ? formatDateTime(at, locale, { weekday: "short" })
+    : formatDateTime(at, locale, { day: "numeric", month: "short" });
+}
+
+/** `wait` and `time` are text, so a row draws again only when they read differently. */
+export const ConversationRow = memo(function ConversationRow({
+  item,
+  long,
+  onOpen,
+  selected,
+  time,
+  wait,
+}: {
+  item: Conversation;
+  long: boolean;
+  onOpen: (item: Conversation) => void;
+  selected: boolean;
+  time: string;
+  wait: string | null;
+}) {
+  const { t, locale } = useI18n();
+  const status: ReactNode[] = [];
+  if (item.closed)
+    status.push(
+      <Tag filled icon="check" key="closed">
+        {t("inboxList.closed")}
+      </Tag>,
+    );
+  if (item.delivery_failed)
+    status.push(
+      <Tag filled hue="coral" icon="alert" key="failed">
+        {t("inboxList.notSent")}
+      </Tag>,
+    );
+  if (wait)
+    status.push(
+      <Tag filled hue={long ? "coral" : "amber"} icon="clock" key="waiting">
+        {t("inboxList.waiting", { time: wait })}
+      </Tag>,
+    );
+  if (item.bot)
+    status.push(
+      <Tag hue="violet" icon="bot" key="bot">
+        {t("inboxList.bot")}
+      </Tag>,
+    );
+  if (item.mine)
+    status.push(
+      <Tag hue="violet" icon="user" key="owner">
+        {t("inboxList.yours")}
+      </Tag>,
+    );
+  else if (item.owner)
+    status.push(
+      <Tag icon="user" key="owner">
+        {item.owner}
+      </Tag>,
+    );
+  if (item.kind === "email")
+    status.push(
+      <Tag icon="email" key="email">
+        {t("inboxList.email")}
+      </Tag>,
+    );
+  const shown = [
+    ...status.slice(0, STATUS_TAGS),
+    ...item.tags.map((tag) => (
+      <Tag hue={hueFor(tag)} key={`tag:${tag}`}>
+        {tag}
+      </Tag>
+    )),
+  ].slice(0, ALL_TAGS);
+  // A group preview already names its sender.
+  const preview =
+    item.preview && item.kind !== "group" && item.last_sender === "agent"
+      ? t("inboxList.fromTeam", { text: item.preview })
+      : item.preview && item.kind !== "group" && item.last_sender === "bot"
+        ? t("inboxList.fromBot", { text: item.preview })
+        : item.preview || item.title;
+  return (
+    <li>
+      <button
+        aria-current={selected ? "true" : undefined}
+        className={styles.row}
+        data-conversation={conversationKey(item)}
+        onClick={() => onOpen(item)}
+        type="button"
+      >
+        <Avatar
+          badge={item.kind === "group" ? "groups" : undefined}
+          initials={formatInitials(item.name, locale)}
+          name={item.name}
+        />
+        <span className={styles.rowText}>
+          <span className={styles.rowLine}>
+            <b className={styles.name}>
+              <bdi>{item.name}</bdi>
+            </b>
+            <span className="sr-only">
+              {" "}
+              {item.kind === "group" ? t("inboxList.group") : null}
+              {item.ticket_number ? (
+                <bdi>#{item.ticket_number}</bdi>
+              ) : null}{" "}
+            </span>
+            <time className={styles.time} dateTime={item.last_at}>
+              {time}
+            </time>
+          </span>
+          <span className={styles.rowLine}>
+            <span className={styles.preview} dir="auto">
+              {preview}
+            </span>
+            {item.unread ? (
+              <span className={styles.unread}>
+                <span aria-hidden="true">
+                  {formatNumber(item.unread, locale)}
+                </span>
+                <span className="sr-only">
+                  {t("inboxList.unread", {
+                    count: formatNumber(item.unread, locale),
+                  })}
+                </span>
+              </span>
+            ) : null}
+          </span>
+          {shown.length ? <span className={styles.tags}>{shown}</span> : null}
+        </span>
+      </button>
+    </li>
+  );
+});
