@@ -84,8 +84,13 @@ export function parseOperatorRoles(body: unknown): {
   return { expectedVersion, roles: [...new Set(value.roles)] };
 }
 
-function requireSubject(value: string) {
-  if (!value || value.length > 255 || /[\p{Cc}\p{Cf}]/u.test(value)) {
+function requireSubject(value: unknown) {
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.length > 255 ||
+    /[\p{Cc}\p{Cf}]/u.test(value)
+  ) {
     throw new BadRequestException("Operator is invalid");
   }
   return value;

@@ -27,6 +27,7 @@ import { accessCheckSignal, fetchAccessCheck, installShellFetch, shouldCoverOnRe
 import { readBoundedJson } from "../lib/bounded-json.ts";
 import { LIST_CURSOR_HEADER } from "../packages/core/src/list-page.ts";
 import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation, createLatestRequestFence, readReviewSummaryResponse, refreshReviewSummary, shouldPauseAutomaticRefresh, type ReviewSummary } from "../lib/operator-ui.ts";
+import { forgetUnownedAutomationDrafts } from "../lib/automation-drafts.ts";
 import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { useWorkspaceFeature } from "./use-workspace-features";
@@ -854,6 +855,7 @@ function TenantWasalXApp({
   const reportSupportTeamCount = useCallback((summary: { count: number; hasMore: boolean } | null) => {
     setSupportTeamCount(summary === null ? null : { scope: inboxScope, ...summary });
   }, [inboxScope]);
+  useEffect(() => forgetUnownedAutomationDrafts(() => window.localStorage), []);
   // Unsaved settings drafts mark themselves data-unsaved; warn before a reload, tab close or language switch discards them.
   // Capture runs before the screens' own guards, so a confirmed sign-out stops them and asks only once.
   useEffect(() => {
@@ -1287,6 +1289,7 @@ function TenantWasalXApp({
                   mutationHeaders={mutationHeaders}
                   connections={assignableConnections}
                   workspaceId={String(liveData.tenant.id)}
+                  recoveryScope={inboxRecoveryScope}
                   openTicket={!isPrivateDemo && can(role, "ticket:read") ? ticket => navigate("inbox", { ticket }) : undefined}
                 />
               </WorkspaceView>

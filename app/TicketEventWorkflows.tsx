@@ -20,6 +20,7 @@ import {
   operatorLocalFailure,
   operatorResponseFailure,
 } from "../lib/operator-ui.ts";
+import { automationDraftKey } from "../lib/automation-drafts.ts";
 import { formatList, formatNumber } from "../lib/i18n/format.ts";
 import { useI18n } from "./I18nProvider.tsx";
 import { InlineConfirmation } from "./ModalDialog.tsx";
@@ -59,7 +60,7 @@ type Props = {
   active: boolean;
   flows: Row[];
   canWrite: boolean;
-  workspaceId: string;
+  recoveryScope: string;
   mutationHeaders: Record<string, string>;
   onFlow: (row: Row) => void;
   nextCursor: string | null;
@@ -96,7 +97,7 @@ export function TicketEventWorkflows({
   active,
   flows,
   canWrite,
-  workspaceId,
+  recoveryScope,
   mutationHeaders,
   onFlow,
   nextCursor,
@@ -287,7 +288,11 @@ export function TicketEventWorkflows({
     return result;
   }
   function openDraft(definition: TicketEventDefinition, sourceId?: string) {
-    const storageKey = `wasalx:ticket-event-draft:${workspaceId}:${sourceId ?? `new:${definition.event}`}`;
+    const storageKey = automationDraftKey(
+      "ticket-event",
+      recoveryScope,
+      sourceId ?? `new:${definition.event}`,
+    );
     let recovered = definition,
       recoveryWritable = true;
     setNotice("");
