@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
+import { addCompanySignIn, companyRealm } from "./company-sign-in.fixture.mjs";
 import { addAccountProvisioner } from "./invited-account.fixture.mjs";
 import { pollFor } from "./poll-for.mjs";
 import {
@@ -107,11 +108,14 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
     };
     const provisionerSecret = randomBytes(32).toString("hex");
     addAccountProvisioner(realm, provisionerSecret);
-    const realmFile = join(scratch, realm.realm + "-realm.json");
-    await writeFile(realmFile, JSON.stringify(realm), {
-      mode: 0o644,
-      flag: "wx",
-    });
+    addCompanySignIn(realm);
+    const company = companyRealm(keycloak, issuer);
+    const realms = [realm, company.realm].map((data) => ({
+      data,
+      file: join(scratch, data.realm + "-realm.json"),
+    }));
+    for (const { data, file } of realms)
+      await writeFile(file, JSON.stringify(data), { mode: 0o644, flag: "wx" });
     const theme = "/opt/keycloak/themes/wasalx";
     const mount = (source, target) => [
       "--mount",
@@ -129,9 +133,11 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
         "local",
         "--publish",
         "127.0.0.1:" + keycloakPort + ":8080",
-        ...mount(
-          realmFile,
-          "/opt/keycloak/data/import/" + realm.realm + "-realm.json",
+        ...realms.flatMap(({ data, file }) =>
+          mount(
+            file,
+            "/opt/keycloak/data/import/" + data.realm + "-realm.json",
+          ),
         ),
         ...mount("infra/docker/full/keycloak/themes/wasalx", theme),
         ...mount("app/fonts", theme + "/login/resources/fonts"),
@@ -159,7 +165,7 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
     stopPortal = await nativeTenantRuntime(issuer, portalPort, {
       IDENTITY_PROVISIONER_CLIENT_SECRET: provisionerSecret,
     });
-    return { actors, issuer, origin, close };
+    return { actors, company, issuer, origin, provisionerSecret, close };
   } catch (error) {
     await close();
     throw error;

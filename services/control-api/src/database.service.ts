@@ -82,6 +82,17 @@ export class DatabaseService implements OnModuleDestroy {
     );
     return result.rows;
   }
+  /** The workspace whose company sign-in serves this verified email domain. */
+  async companySignInWorkspace(domain: string) {
+    const { rows } = await this.pool.query<{ id: string | null }>("SELECT app.company_sign_in_workspace($1) AS id", [domain]);
+    return rows[0]?.id ?? null;
+  }
+  /** Which of these workspaces require this person to use company sign-in. */
+  async companySignInRequired(subject: string, tenantIds: string[]) {
+    const { rows } = await this.pool.query<{ id: string }>(
+      "SELECT DISTINCT app.company_sign_in_required($1,$2::uuid[]) AS id", [subject, tenantIds]);
+    return rows.map(({ id }) => id);
+  }
   async acceptWebhookEvent(route:WebhookRoute,input:{providerEventId:string;eventType:string;payload:unknown;payloadSha256:string;routeKey:string;providerSessionKey:string;providerEngine:string;metaRoutingEvidence?:MetaRoutingEvidence;metaTestRecipientLink?:MetaTestRecipientLink;marketingPreference?:ReturnType<typeof parseMetaMarketingPreferences>[number]&{accountId:string}},verifiedAppId?:string){return this.withTenant(route.tenant_id,async client=>{
     const appId=verifiedAppId??process.env.META_APP_ID;
     const tenant=(await client.query<{active:boolean}>("SELECT app.lock_current_active_tenant_for_event_admission() AS active")).rows[0];

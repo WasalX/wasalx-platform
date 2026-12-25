@@ -78,6 +78,7 @@ export async function invitationSignIn(
   request: Request,
   token: string,
   email?: string,
+  provider?: string,
 ) {
   const { transaction, challenge } =
     await createInvitationOidcTransaction(token);
@@ -87,6 +88,7 @@ export async function invitationSignIn(
       challenge,
       undefined,
       email,
+      provider,
     ).toString(),
   });
   const cookies = parseCookies(request.headers.get("cookie") ?? "");

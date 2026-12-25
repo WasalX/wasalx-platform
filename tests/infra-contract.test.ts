@@ -641,6 +641,22 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
       const writes: { method: string; path: string; body: Record<string, unknown> }[] = [];
       const adminRequests: { method: string; path: string; clientId: string | null }[] = [];
       const lookedUpUsernames = new Set<string>();
+      const flows = new Map<string, Record<string, unknown>[]>([["wasalx-browser-step-up-v2", []]]);
+      const authentication = "/admin/realms/wasalx/authentication";
+      const executionId = (flow: string, name: unknown) => `${flow}:${name}`;
+      // Applies authentication flow changes the way Keycloak does, so the script reads back what it wrote.
+      const changeFlow = (method: string, path: string, body: Record<string, unknown>) => {
+        const [, flow, , action] = path.slice(authentication.length + 1).split("/");
+        if (path === `${authentication}/flows`) flows.set(String(body.alias), []);
+        else if (action === "flow") {
+          flows.get(flow)!.push({ id: executionId(flow, body.alias), displayName: body.alias, authenticationFlow: true });
+          flows.set(String(body.alias), []);
+        } else if (action === "execution") {
+          flows.get(flow)!.push({ id: executionId(flow, body.provider), providerId: body.provider, requirement: "DISABLED" });
+        } else if (method === "PUT") {
+          Object.assign(flows.get(flow)!.find(({ id }) => id === body.id)!, body);
+        }
+      };
       const mockFetch = subtest.mock.method(globalThis, "fetch", (input: string, init?: RequestInit) => {
         const { pathname: path, searchParams } = new URL(input);
         const method = init?.method ?? "GET";
@@ -652,6 +668,7 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
         if (method !== "GET") {
           const body = JSON.parse(String(init?.body));
           writes.push({ method, path, body });
+          if (path.startsWith(`${authentication}/`)) changeFlow(method, path, body);
           if (method === "POST" && path === tenantUsers) users.set(isolationPath, { ...body, id: isolationId });
           const created = method === "POST" && !path.includes("-mappings/");
           return new Response(null, { status: created ? 201 : 204 });
@@ -671,7 +688,12 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
         }
         if (path.endsWith("/credentials")) return Response.json([]);
         if (path === `${provisionerPath}/service-account-user`) return Response.json({ id: "provisioner-user" });
-        if (path === `${managementPath}/roles/manage-users`) return Response.json({ id: "manage-users-id", name: "manage-users" });
+        if (path.startsWith(`${managementPath}/roles/`)) {
+          const name = path.split("/").at(-1);
+          return Response.json({ id: `${name}-id`, name });
+        }
+        if (path === `${authentication}/flows`) return Response.json([...flows.keys()].map((alias) => ({ id: alias, alias })));
+        if (path.startsWith(`${authentication}/flows/`)) return Response.json(flows.get(path.split("/").at(-2)!));
         if (path === tenantUsers || path === platformUsers) {
           if (scenario.ambiguousUser) return Response.json([{ id: "first" }, { id: "second" }]);
           const field = searchParams.has("email") ? "email" : "username";
@@ -705,7 +727,25 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
         process.exitCode = previousExitCode;
       }
       if (scenario.provisionerSecret) {
-        const [client, ...grants] = writes.splice(3);
+        const setUp = writes.splice(3);
+        const [client, ...grants] = setUp.filter(({ path }) => !path.startsWith(authentication));
+        assert.deepEqual(flows.get("wasalx-browser-step-up-v2"), [
+          { id: "wasalx-browser-step-up-v2:identity-provider-redirector", providerId: "identity-provider-redirector",
+            requirement: "ALTERNATIVE", priority: 15 },
+        ]);
+        assert.deepEqual(flows.get("wasalx-company-step-up")!.map(({ displayName, requirement }) => [displayName, requirement]), [
+          ["wasalx-company-loa1", "CONDITIONAL"], ["wasalx-company-loa2", "CONDITIONAL"],
+        ]);
+        for (const [flow, authenticator, level, age] of [
+          ["wasalx-company-loa1", "allow-access-authenticator", "1", "28800"], ["wasalx-company-loa2", "auth-otp-form", "2", "0"],
+        ]) {
+          assert.deepEqual(flows.get(flow)!.map(({ providerId, requirement }) => [providerId, requirement]), [
+            ["conditional-level-of-authentication", "REQUIRED"], [authenticator, "REQUIRED"],
+          ]);
+          const condition = `${authentication}/executions/${executionId(flow, "conditional-level-of-authentication")}/config`;
+          assert.deepEqual(setUp.find(({ path }) => path === condition)?.body.config,
+            { "loa-condition-level": level, "loa-max-age": age });
+        }
         assert.equal(client.path, provisionerPath);
         const { publicClient, serviceAccountsEnabled, fullScopeAllowed, standardFlowEnabled, directAccessGrantsEnabled, secret } = client.body;
         assert.deepEqual(
@@ -713,10 +753,10 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
           { publicClient: false, serviceAccountsEnabled: true, fullScopeAllowed: false, standardFlowEnabled: false,
             directAccessGrantsEnabled: false, secret: scenario.provisionerSecret },
         );
-        const manageUsers = [{ id: "manage-users-id", name: "manage-users" }];
+        const roles = ["manage-users", "manage-identity-providers"].map((name) => ({ id: `${name}-id`, name }));
         assert.deepEqual(grants, [
-          { method: "POST", path: `${tenantUsers}/provisioner-user/role-mappings/clients/realm-management-0`, body: manageUsers },
-          { method: "POST", path: `${provisionerPath}/scope-mappings/clients/realm-management-0`, body: manageUsers },
+          { method: "POST", path: `${tenantUsers}/provisioner-user/role-mappings/clients/realm-management-0`, body: roles },
+          { method: "POST", path: `${provisionerPath}/scope-mappings/clients/realm-management-0`, body: roles },
         ]);
         assert.deepEqual(errors, []);
         return;

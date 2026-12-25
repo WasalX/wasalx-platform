@@ -48,6 +48,16 @@ export const englishAccountMessages = {
   "auditLog.action.support_access.approved": "approved support access",
   "auditLog.action.support_access.denied": "declined support access",
   "auditLog.action.support_access.revoked": "ended support access",
+  "auditLog.action.settings.company_sign_in_saved": "saved company sign-in",
+  "auditLog.action.settings.company_sign_in_removed": "removed company sign-in",
+  "auditLog.action.settings.company_sign_in_required":
+    "required company sign-in",
+  "auditLog.action.settings.company_sign_in_made_optional":
+    "made company sign-in optional",
+  "auditLog.action.settings.sign_in_domain_added": "added a sign-in domain",
+  "auditLog.action.settings.sign_in_domain_verified":
+    "verified a sign-in domain",
+  "auditLog.action.settings.sign_in_domain_removed": "removed a sign-in domain",
   "auditLog.action.settings.workspace_updated":
     "changed the workspace settings",
   "auditLog.action.settings.conversation_setup_changed":

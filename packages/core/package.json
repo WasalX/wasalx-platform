@@ -212,6 +212,14 @@
       "types": "./dist/operator-field-rules.d.ts",
       "default": "./dist/operator-field-rules.js"
     },
+    "./public-address": {
+      "types": "./dist/public-address.d.ts",
+      "default": "./dist/public-address.js"
+    },
+    "./company-sign-in": {
+      "types": "./dist/company-sign-in.d.ts",
+      "default": "./dist/company-sign-in.js"
+    },
     "./feature-flags": {
       "types": "./dist/feature-flags.d.ts",
       "default": "./dist/feature-flags.js"

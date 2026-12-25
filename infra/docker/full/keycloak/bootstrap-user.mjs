@@ -299,6 +299,7 @@ async function reconcile(token, qualificationOwner, qualificationOwnerId, isolat
     await reconcileTotpEnrollment(token, "wasalx", isolationOwnerUsername);
   }
   await reconcilePublicClients(token, config);
+  await reconcileCompanySignIn(token);
   await reconcileAccountProvisioner(token);
   stage = "platform password reset";
   await resetPassword(token, "wasalx-platform", platformOperatorUsername, platformPassword);
@@ -338,7 +339,7 @@ async function reconcilePublicClients(token, { portalOrigin, portalBackchannelOr
         "access.token.claim": "true",
         "introspection.token.claim": "true",
       },
-    }],
+    }, companySignInMapper],
     defaultClientScopes: ["basic", "web-origins", "acr", "roles", "profile", "email"],
     optionalClientScopes: ["address", "phone", "offline_access", "microprofile-jwt"],
   };
@@ -436,8 +437,83 @@ async function reconcilePublicClients(token, { portalOrigin, portalBackchannelOr
   }
 }
 
-// The control API signs in as this client to create accounts for invitees. It holds
-// manage-users in the staff realm and nothing else; operators live in another realm.
+// Names the company sign-in a session came from; absent for WasalX's own sign-in.
+const companySignInMapper = {
+  name: "company-sign-in",
+  protocol: "openid-connect",
+  protocolMapper: "oidc-usersessionmodel-note-mapper",
+  consentRequired: false,
+  config: {
+    "user.session.note": "identity_provider",
+    "claim.name": "identity_provider",
+    "jsonType.label": "String",
+    "id.token.claim": "true",
+    "access.token.claim": "true",
+    "introspection.token.claim": "true",
+  },
+};
+const staffBrowserFlow = "wasalx-browser-step-up-v2";
+const companyStepUpFlow = "wasalx-company-step-up";
+
+// Lets the portal send people straight to their company's sign-in, and asks them for
+// WasalX's own authenticator code when an action needs two-step evidence.
+async function reconcileCompanySignIn(token) {
+  if (!provisionerSecret) return;
+  const realm = "wasalx";
+  stage = `${realm} company sign-in`;
+  const call = async (path, method = "GET", body) => {
+    const response = await adminRequest(baseUrl, token, realm, `/authentication${path}`, method, body);
+    if (!response.ok) throw new Error(`Keycloak company sign-in reconciliation failed for ${realm}`);
+    return method === "GET" ? readJson(response) : response.body?.cancel();
+  };
+  const executions = flow => call(`/flows/${flow}/executions`);
+  const require = async (flow, match, requirement, change = {}) => {
+    const execution = (await executions(flow)).find(match);
+    await call(`/flows/${flow}/executions`, "PUT", { ...execution, requirement, ...change });
+    return execution;
+  };
+
+  const redirector = execution => execution.providerId === "identity-provider-redirector";
+  const redirect = (await executions(staffBrowserFlow)).find(redirector);
+  if (!redirect) await call(`/flows/${staffBrowserFlow}/executions/execution`, "POST", { provider: "identity-provider-redirector" });
+  // After the session cookie (10) and before the password form (20).
+  if (redirect?.requirement !== "ALTERNATIVE" || redirect.priority !== 15) {
+    await require(staffBrowserFlow, redirector, "ALTERNATIVE", { priority: 15 });
+  }
+
+  const flows = await call("/flows");
+  const existing = flows.find(flow => flow.alias === companyStepUpFlow);
+  if (existing) {
+    const steps = await executions(companyStepUpFlow);
+    if (steps.length === 6 && steps.every(step => step.requirement === (step.authenticationFlow ? "CONDITIONAL" : "REQUIRED")
+      && (step.providerId !== "conditional-level-of-authentication" || step.authenticationConfig))) return;
+    // An interrupted run left it incomplete.
+    await call(`/flows/${existing.id}`, "DELETE");
+  }
+  await call("/flows", "POST", {
+    alias: companyStepUpFlow, providerId: "basic-flow", topLevel: true, builtIn: false,
+    description: "Authenticator code after company sign-in, when the action needs it",
+  });
+  for (const [name, level, maximumAge, authenticator] of [
+    ["wasalx-company-loa1", "1", "28800", "allow-access-authenticator"],
+    ["wasalx-company-loa2", "2", "0", "auth-otp-form"],
+  ]) {
+    await call(`/flows/${companyStepUpFlow}/executions/flow`, "POST", {
+      alias: name, type: "basic-flow", provider: "registration-page-form", description: `LoA ${level} after company sign-in`,
+    });
+    await require(companyStepUpFlow, execution => execution.displayName === name, "CONDITIONAL");
+    for (const provider of ["conditional-level-of-authentication", authenticator]) {
+      await call(`/flows/${name}/executions/execution`, "POST", { provider });
+      const { id } = await require(name, execution => execution.providerId === provider, "REQUIRED");
+      if (provider !== authenticator) await call(`/executions/${id}/config`, "POST", {
+        alias: `${name}-condition`, config: { "loa-condition-level": level, "loa-max-age": maximumAge },
+      });
+    }
+  }
+}
+
+// The control API signs in as this client to create accounts for invitees and to set up
+// company sign-in. It holds two roles in the staff realm; operators live in another realm.
 async function reconcileAccountProvisioner(token) {
   if (!provisionerSecret) return;
   const realm = "wasalx";
@@ -470,12 +546,15 @@ async function reconcileAccountProvisioner(token) {
     return readJson(response);
   };
   const account = await read(`/clients/${id}/service-account-user`);
-  const role = await read(`/clients/${managementId}/roles/manage-users`);
+  const roles = [];
+  for (const name of ["manage-users", "manage-identity-providers"]) {
+    roles.push(await read(`/clients/${managementId}/roles/${name}`));
+  }
   for (const path of [
     `/users/${account.id}/role-mappings/clients/${managementId}`,
     `/clients/${id}/scope-mappings/clients/${managementId}`,
   ]) {
-    const response = await adminRequest(baseUrl, token, realm, path, "POST", [role]);
+    const response = await adminRequest(baseUrl, token, realm, path, "POST", roles);
     if (response.status !== 204) throw new Error(`Keycloak account provisioner role failed for ${realm}`);
   }
 }
@@ -526,6 +605,7 @@ try {
       throw new BootstrapLookupError("Keycloak seeded isolation user is missing for wasalx");
     }
     await reconcilePublicClients(token, clientOrigins, { requireExisting: true });
+    await reconcileCompanySignIn(token);
     await reconcileAccountProvisioner(token);
     process.stdout.write("Keycloak existing realms and users verified. Public clients reconciled.\n");
   } else {

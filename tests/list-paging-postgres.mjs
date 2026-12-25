@@ -10,7 +10,11 @@ import { SessionController } from "../services/control-api/dist/session.controll
 import { SupportAccessService } from "../services/control-api/dist/support-access.service.js";
 import { createMetaTemplatePreparationFixture } from "./meta-template-preparation-fixture-postgres.mjs";
 import { withFixtureTenant } from "./meta-routing-fixture.mjs";
-import { verifyAuditTargetLookup, verifyAuditTargetWrites, verifyStoppedDeliveryAudit } from "./audit-targets-postgres.mjs";
+import {
+  verifyAuditTargetLookup,
+  verifyAuditTargetWrites,
+  verifyStoppedDeliveryAudit,
+} from "./audit-targets-postgres.mjs";
 import { verifyReviewSummary } from "./review-summary-postgres.mjs";
 
 const timestamp = "2026-11-25T12:00:00.123456Z";
@@ -38,8 +42,14 @@ export async function verifyListPaging(options) {
     const bots = new BotFlowsController(new BotFlowsService(database, {}, {}));
     const suites = [
       ["canonical audit target writes", () => verifyAuditTargetWrites(f)],
-      ["legacy audit target lookup", () => verifyAuditTargetLookup(f, database)],
-      ["legacy stopped-delivery audit target", () => verifyStoppedDeliveryAudit(f, database)],
+      [
+        "legacy audit target lookup",
+        () => verifyAuditTargetLookup(f, database),
+      ],
+      [
+        "legacy stopped-delivery audit target",
+        () => verifyStoppedDeliveryAudit(f, database),
+      ],
       [
         "support access",
         () =>
@@ -121,7 +131,13 @@ export async function verifyListPaging(options) {
 async function assertReviewBoundary(f, review, expected) {
   const headers = new Map();
   const reply = { header: (name, value) => headers.set(name, value) };
-  const first = await review.list(f.request, undefined, undefined, "100", reply);
+  const first = await review.list(
+    f.request,
+    undefined,
+    undefined,
+    "100",
+    reply,
+  );
   const boundary = expected[99];
   assert.equal(first.at(-1).id, boundary);
   const cursor = headers.get("x-next-cursor");
@@ -176,6 +192,11 @@ async function assertWorkspaceDiscoveryBound(f) {
   const database = {
     resolveOidcMemberships: (...args) =>
       DatabaseService.prototype.resolveOidcMemberships.call(
+        { pool: f.app },
+        ...args,
+      ),
+    companySignInRequired: (...args) =>
+      DatabaseService.prototype.companySignInRequired.call(
         { pool: f.app },
         ...args,
       ),
@@ -260,7 +281,10 @@ async function assertWorkspaceDiscoveryBound(f) {
     "an existing account without an eligible membership cannot page discovery",
   );
 
-  await f.admin.query("UPDATE tenants SET name='Renamed workspace' WHERE id=$1", [boundary]);
+  await f.admin.query(
+    "UPDATE tenants SET name='Renamed workspace' WHERE id=$1",
+    [boundary],
+  );
   await assert.rejects(
     () => read(first.next),
     (error) => error.getStatus?.() === 409,
@@ -274,7 +298,10 @@ async function assertWorkspaceDiscoveryBound(f) {
   );
   const bounded = await read();
   assert.ok(bounded.ids.length > 0 && bounded.ids.length < 100);
-  assert.ok(bounded.next, "the byte bound does not truncate the workspace list");
+  assert.ok(
+    bounded.next,
+    "the byte bound does not truncate the workspace list",
+  );
   const rest = await read(bounded.next);
   assert.deepEqual([...bounded.ids, ...rest.ids], tenants);
   assert.equal(rest.next, undefined);
@@ -284,10 +311,10 @@ async function assertWorkspaceDiscoveryBound(f) {
   assert.equal(picker.ids[0], current);
   assert.ok(picker.next);
   const pickerRest = await read(picker.next, undefined, subject, current);
-  assert.deepEqual([...picker.ids, ...pickerRest.ids], [
-    current,
-    ...tenants.slice(0, 100),
-  ]);
+  assert.deepEqual(
+    [...picker.ids, ...pickerRest.ids],
+    [current, ...tenants.slice(0, 100)],
+  );
   assert.equal(pickerRest.next, undefined);
 }
 

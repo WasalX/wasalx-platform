@@ -46,14 +46,14 @@ export class TenantProvisioningService {
       const release = configuredRelease(spec.deployment.zammadVersion);
       const invited = spec.owner.oidcSubject === undefined;
       if (invited && !this.accounts.enabled) {
-        throw new UnprocessableEntityException({
-          code: "OWNER_ID_REQUIRED",
-          message: "Account creation is not configured, so the owner's sign-in ID is required",
-        });
+        throw ownerIdRequired("Account creation is not configured, so the owner's sign-in ID is required");
       }
       const ownerInvitation = invited ? this.tokens.issue() : undefined;
       const oidcSubject = spec.owner.oidcSubject
         ?? await this.accounts.reserve(spec.owner.email, spec.owner.displayName);
+      if (!oidcSubject) {
+        throw ownerIdRequired("This address belongs to an account that has not proved it, so the owner's sign-in ID is required");
+      }
       const persistedSpec: TenantProvisioningSpec = {
         ...spec,
         owner: { ...spec.owner, oidcSubject },
@@ -283,4 +283,8 @@ function mapProvisioningError(error: unknown) {
   return new ServiceUnavailableException(
     "The tenant provisioning control plane is temporarily unavailable",
   );
+}
+
+function ownerIdRequired(message: string) {
+  return new UnprocessableEntityException({ code: "OWNER_ID_REQUIRED", message });
 }

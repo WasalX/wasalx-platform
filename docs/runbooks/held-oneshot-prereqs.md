@@ -105,9 +105,11 @@ self-service password reset link.
 Upgrade the full Compose files and Keycloak image together. The Compose
 command requires the fenced providers, so an older image fails startup.
 
-Invitees create their own account from the invitation once `WASALX_FULL_IDENTITY_PROVISIONER_SECRET` is set in the private Compose environment. Use 32 to 256 random printable characters, for example from `openssl rand -hex 32`, then run the approved Keycloak bootstrap and restart the control API. The bootstrap adds the `wasalx-account-provisioner` client, whose only role is `manage-users` in the `wasalx` realm. To rotate the secret, change the value and repeat both steps.
+Invitees create their own account from the invitation once `WASALX_FULL_IDENTITY_PROVISIONER_SECRET` is set in the private Compose environment. Use 32 to 256 random printable characters, for example from `openssl rand -hex 32`, then run the approved Keycloak bootstrap and restart the control API. The bootstrap adds the `wasalx-account-provisioner` client, whose only roles are `manage-users` and `manage-identity-providers` in the `wasalx` realm. To rotate the secret, change the value and repeat both steps.
 
 The same secret lets operators create a workspace with only the owner's name and email. The owner's invitation is sent when setup completes, and an operator can send it again from the workspace page. Without the secret, the console asks for the owner's sign-in ID. The invited address cannot be changed later, because the workspace's case service is already tied to that account.
+
+It also turns on company sign-in in workspace settings. An owner enters the OpenID Connect address, client ID and client secret of their provider, proves their email domains with a DNS record, tries the sign-in, and can then require it. The control API needs outbound DNS and HTTPS for this, and Keycloak needs outbound HTTPS to each provider. The provider must send an `email` claim. Direct help-desk sign-in does not enforce the requirement.
 
 Without that secret, the invitee needs an email-verified account in the `wasalx` realm before accepting an invitation. Confirm control of the invitation address before provisioning.
 On the full-stack host, set `private_dir` to a directory outside the checkout owned by UID 1000 with mode `0700`. Set `email_file` to a private file containing the address on one line.

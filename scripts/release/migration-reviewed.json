@@ -222,5 +222,6 @@
   {"file": "0221_agent_conversation_starts.sql", "sha256": "1544a24715dd677266c69b250af171b7f47314ce4cc6ee32f2770e94ad7e41da", "destructive": false},
   {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false},
   {"file": "0223_invitation_account_setup.sql", "sha256": "3296bd19d3351de5de6c5d0040a0a4198ba70c581eb988e0670e090f77cce268", "destructive": false},
-  {"file": "0224_owner_invitation.sql", "sha256": "517e7fe176f7f5b2d32c82526a28318d6f69cf6283989d09998eca2035dfec75", "destructive": false}
+  {"file": "0224_owner_invitation.sql", "sha256": "517e7fe176f7f5b2d32c82526a28318d6f69cf6283989d09998eca2035dfec75", "destructive": false},
+  {"file": "0225_company_sign_in.sql", "sha256": "119904bb64c295b4b092e13d2eaeb3a31e350c0c6b1d7ef840e6515cee212eef", "destructive": false}
 ]

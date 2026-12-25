@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import type { Locale } from "./i18n/locales.ts";
-import { assertPrivilegedOidcClaims, discoverOidcMemberships, oidcConfiguration, oidcSessionBinding } from "./oidc.ts";
+import { assertPrivilegedOidcClaims, discoverOidcMemberships, identityProviderClaim, oidcConfiguration, oidcSessionBinding } from "./oidc.ts";
 import { BoundedBodyError, readBoundedBody, readBoundedJson } from "./bounded-json.ts";
 import { oidcTransactionCookieName } from "./oidc-transaction-cookies.ts";
 import {
@@ -106,6 +106,7 @@ export function invitationAuthorizationUrl(
   challenge: string,
   locale: Locale = "en",
   email?: string,
+  provider?: string,
 ) {
   const config = invitationOidcConfiguration();
   const url = new URL(config.authorizationEndpoint);
@@ -125,6 +126,7 @@ export function invitationAuthorizationUrl(
   url.searchParams.set("acr_values", required("OIDC_PRIVILEGED_ACR_VALUES"));
   // The provider fills in the invited address, so nobody signs in with another one by mistake.
   if (email) url.searchParams.set("login_hint", email);
+  if (provider) url.searchParams.set("kc_idp_hint", provider);
   return url;
 }
 
@@ -190,6 +192,7 @@ export async function completeInvitationAcceptance(input: {
       authenticatedAt:verified.authenticatedAt,
       authenticationMethods:verified.authenticationMethods,
       authenticationContext:verified.authenticationContext,
+      identityProvider:verified.identityProvider,
       csrfToken: randomToken(32),
       createdAt: now,
       sessionTimeoutSeconds,
@@ -262,7 +265,8 @@ async function verifyIdToken(
     return { subject: verified.payload.sub,mfa:true,oidcBinding:oidcSessionBinding(verified.payload),
       authenticatedAt:typeof verified.payload.auth_time==="number"?verified.payload.auth_time:undefined,
       authenticationMethods:Array.isArray(verified.payload.amr)?verified.payload.amr.filter((value):value is string=>typeof value==="string"):[],
-      authenticationContext:typeof verified.payload.acr==="string"?verified.payload.acr:undefined };
+      authenticationContext:typeof verified.payload.acr==="string"?verified.payload.acr:undefined,
+      identityProvider:identityProviderClaim(verified.payload) };
   } catch {
     throw new InvitationAcceptanceError("authentication_failed");
   }

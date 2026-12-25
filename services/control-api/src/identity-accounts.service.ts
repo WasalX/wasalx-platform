@@ -42,7 +42,12 @@ export class IdentityAccountsService {
   /** The identity ID for an address, creating an account that nobody can sign in to yet if there is none. */
   async reserve(email: string, displayName: string) {
     const existing = await this.find(email);
-    if (existing) return existing.id;
+    if (existing) {
+      // An unproved address could be someone else's claim to it, and this person becomes an owner.
+      if (existing.emailVerified === true || reserved(existing))
+        return existing.id;
+      return null;
+    }
     const [firstName = "", ...rest] = displayName.trim().split(/\s+/u);
     const response = await this.admin("POST", "/users", {
       username: email,
@@ -131,8 +136,9 @@ export class IdentityAccountsService {
     return undefined;
   }
 
-  private async admin(
-    method: "GET" | "POST" | "PUT",
+  /** Calls the staff realm's admin API as the provisioner client. */
+  async admin(
+    method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     body?: unknown,
   ) {
@@ -222,7 +228,7 @@ async function request(url: string, init: RequestInit) {
   }
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
+export async function boundedJson(response: Response): Promise<unknown> {
   const reader = response.body?.getReader();
   const chunks: Uint8Array[] = [];
   let bytes = 0;
@@ -243,7 +249,7 @@ async function boundedJson(response: Response): Promise<unknown> {
   }
 }
 
-function unavailable(reason: string) {
+export function unavailable(reason: string) {
   recordStructuredLog("error", "identity_accounts.unavailable", { reason });
   return new ServiceUnavailableException({
     code: "IDENTITY_PROVIDER_UNAVAILABLE",

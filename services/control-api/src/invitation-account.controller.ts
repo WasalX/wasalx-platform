@@ -13,6 +13,7 @@ import {
   accountPasswordProblem,
   personNameProblem,
 } from "@wasalx/core/operator-field-rules";
+import { companySignInAlias, emailDomain } from "@wasalx/core/company-sign-in";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { IdentityAccountsService } from "./identity-accounts.service.js";
@@ -36,7 +37,11 @@ export class InvitationAccountController {
       tokenHash(body.token),
     );
     if (!invitation) throw invitationGone();
+    const company = await this.database.companySignInWorkspace(
+      emailDomain(invitation.invited_email) ?? "",
+    );
     const needsAccount =
+      !company &&
       this.accounts.enabled &&
       (await this.accounts.state(invitation.invited_email)) !== "ready";
     return {
@@ -44,6 +49,7 @@ export class InvitationAccountController {
       display_name: invitation.invited_name,
       workspace_name: invitation.tenant_name,
       next: needsAccount ? "create_account" : "sign_in",
+      ...(company ? { provider: companySignInAlias(company) } : {}),
     };
   }
 

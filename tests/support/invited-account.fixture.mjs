@@ -12,6 +12,7 @@ import {
 } from "./signed-platform-fixture.mjs";
 
 const clientId = "wasalx-account-provisioner";
+const provisionerRoles = ["manage-users", "manage-identity-providers"];
 const inviteeEmail = (locale, width) =>
   `new-invitee-${locale}-${width}@example.test`;
 const reservedEmail = inviteeEmail("ar", 390);
@@ -34,7 +35,7 @@ export function addAccountProvisioner(realm, secret) {
     username: `service-account-${clientId}`,
     enabled: true,
     serviceAccountClientId: clientId,
-    clientRoles: { "realm-management": ["manage-users"] },
+    clientRoles: { "realm-management": provisionerRoles },
   });
   // A workspace owner's account exists before the owner sets it up.
   realm.users.push({
@@ -46,7 +47,7 @@ export function addAccountProvisioner(realm, secret) {
   });
   realm.clientScopeMappings = {
     ...realm.clientScopeMappings,
-    "realm-management": [{ client: clientId, roles: ["manage-users"] }],
+    "realm-management": [{ client: clientId, roles: provisionerRoles }],
   };
 }
 
@@ -198,7 +199,8 @@ export async function assertInvitedAccountJourneys(
   }
 }
 
-function totp(base32) {
+/** A code for the current period, or for a later one because Keycloak accepts each code once. */
+export function totp(base32, later = 0) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
   const bits = [...base32.replace(/\s/gu, "")]
     .map((character) =>
@@ -209,7 +211,7 @@ function totp(base32) {
     bits.match(/.{8}/gu).map((byte) => Number.parseInt(byte, 2)),
   );
   const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000) + later));
   const mac = createHmac("sha256", key).update(counter).digest();
   const value = mac.readUInt32BE(mac.at(-1) & 15) & 0x7fffffff;
   return String(value % 1_000_000).padStart(6, "0");

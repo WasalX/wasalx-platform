@@ -19,6 +19,8 @@ export type PortalSession = {
   authenticatedAt?: number;
   authenticationMethods?: string[];
   authenticationContext?: string;
+  /** The company sign-in this session came from. */
+  identityProvider?: string;
   csrfToken: string;
   createdAt: number;
   sessionTimeoutSeconds: number;

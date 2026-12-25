@@ -11,6 +11,8 @@ type InvitationPreview = {
   display_name: string | null;
   workspace_name: string;
   next: "create_account" | "sign_in";
+  /** The company sign-in that serves the invited address. */
+  provider?: string;
 };
 
 export async function POST(request: Request) {
@@ -23,11 +25,11 @@ export async function POST(request: Request) {
   if (preview?.status !== 200) {
     return invitationJson({ error: "The invitation could not be opened" }, 503);
   }
-  const { email, display_name, workspace_name, next } = preview.body;
+  const { email, display_name, workspace_name, next, provider } = preview.body;
   if (next === "create_account") {
     return invitationJson({
       account: { email, name: display_name, workspace: workspace_name },
     });
   }
-  return invitationSignIn(request, start.body.token, email);
+  return invitationSignIn(request, start.body.token, email, provider);
 }
