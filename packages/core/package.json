@@ -12,6 +12,10 @@
       "types": "./dist/business-hours.d.ts",
       "default": "./dist/business-hours.js"
     },
+    "./workspace-logo": {
+      "types": "./dist/workspace-logo.d.ts",
+      "default": "./dist/workspace-logo.js"
+    },
     "./workspace-profile": {
       "types": "./dist/workspace-profile.d.ts",
       "default": "./dist/workspace-profile.js"

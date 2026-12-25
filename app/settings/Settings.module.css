@@ -102,6 +102,22 @@
   flex: 0 0 100%;
 }
 
+.logo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.logo :global(.workspace-avatar) {
+  inline-size: var(--wx-control-height);
+  block-size: var(--wx-control-height);
+}
+
+.fact .logoError {
+  color: var(--danger);
+}
+
 .fact .color.color {
   inline-size: 2rem;
   block-size: 2rem;

@@ -173,6 +173,7 @@ type WorkspacePresentation = Row & {
   default_locale: string | null;
   time_zone: string | null;
   contact_email: string | null;
+  logo_sha256: string | null;
 };
 export type NativeAccountObservation = {
   state: "VERIFIED" | "DRIFT" | "UNAVAILABLE" | "UNVERIFIED";
@@ -276,6 +277,7 @@ export async function getDashboardData() {
       default_theme: workspace.default_theme,
       time_zone: workspace.time_zone,
       contact_email: workspace.contact_email,
+      logo: workspace.logo_sha256,
     },
     connections: connections.map(normalizeConnection),
     groups: groups.map(normalizeGroup),
@@ -836,6 +838,21 @@ export async function updateWorkspaceSettings(input: Record<string, unknown>) {
     method: "PUT",
     body: JSON.stringify(input),
   });
+}
+
+export async function getWorkspaceLogo() {
+  return call<{ image: string; sha256: string }>(await currentPortalSession(), "/v1/workspace/logo");
+}
+
+export async function saveWorkspaceLogo(image: unknown) {
+  return call<{ logo_sha256: string | null }>(await currentPortalSession(), "/v1/settings/workspace/logo", {
+    method: "PUT",
+    body: JSON.stringify({ image }),
+  });
+}
+
+export async function removeWorkspaceLogo() {
+  return call<{ logo_sha256: string | null }>(await currentPortalSession(), "/v1/settings/workspace/logo", { method: "DELETE" });
 }
 
 export async function getTeamAccess(): Promise<TeamAccessData> {

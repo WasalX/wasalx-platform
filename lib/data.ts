@@ -532,6 +532,24 @@ export async function getWorkspaceSettings(){
   throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
 }
 
+export async function getWorkspaceLogo(){
+  if(fixtureMode)return(await fixture()).getWorkspaceLogo();
+  if(controlPlaneMode)return(await controlPlane()).getWorkspaceLogo();
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
+export async function saveWorkspaceLogo(image:unknown){
+  if(fixtureMode)return(await fixture()).saveWorkspaceLogo(image);
+  if(controlPlaneMode)return(await controlPlane()).saveWorkspaceLogo(image);
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
+export async function removeWorkspaceLogo(){
+  if(fixtureMode)return(await fixture()).removeWorkspaceLogo();
+  if(controlPlaneMode)return(await controlPlane()).removeWorkspaceLogo();
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
 export async function updateWorkspaceSettings(input:Record<string,unknown>,actor:string){
   if(fixtureMode)return(await fixture()).updateWorkspaceSettings(input,actor);
   if(controlPlaneMode)return(await controlPlane()).updateWorkspaceSettings(input);

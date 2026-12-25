@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { workspaceLogoValid } from "../packages/core/src/workspace-logo.ts";
 import type { TriggerRule } from "./domain";
 import {
   BOT_CONVERSATION_PAGE_SIZE,
@@ -51,6 +53,8 @@ const workspaceSettings = {
   default_locale: null as string | null,
   time_zone: null as string | null,
   contact_email: "help@northstar.example" as string | null,
+  help_desk_time_zone_pending: false,
+  logo_sha256: null as string | null,
   version: 1,
   updated_at: new Date().toISOString(),
 };
@@ -1198,6 +1202,7 @@ export async function getDashboardData() {
       role: fixturePersona().role,
       time_zone: workspaceSettings.time_zone,
       contact_email: workspaceSettings.contact_email,
+      logo: workspaceSettings.logo_sha256,
     },
     connections: structuredClone(connections),
     groups: structuredClone(groups),
@@ -2289,6 +2294,24 @@ export async function reviewAction(
         ? "DISCARDED"
         : "REPROCESS_QUEUED";
   return { id, state: item.state, version: item.version, duplicate: false };
+}
+let workspaceLogo: string | null = null;
+export async function getWorkspaceLogo() {
+  if (!workspaceLogo || !workspaceSettings.logo_sha256)
+    throw Object.assign(new Error("The workspace has no logo"), { status: 404 });
+  return { image: workspaceLogo, sha256: workspaceSettings.logo_sha256 };
+}
+export async function saveWorkspaceLogo(image: unknown) {
+  if (typeof image !== "string" || !workspaceLogoValid(Buffer.from(image, "base64")))
+    throw Object.assign(new Error("Choose another picture for the logo"), { status: 400 });
+  workspaceLogo = image;
+  workspaceSettings.logo_sha256 = createHash("sha256").update(image, "base64").digest("hex");
+  return { logo_sha256: workspaceSettings.logo_sha256 };
+}
+export async function removeWorkspaceLogo() {
+  workspaceLogo = null;
+  workspaceSettings.logo_sha256 = null;
+  return { logo_sha256: workspaceSettings.logo_sha256 };
 }
 export async function getWorkspaceSettings() {
   return structuredClone(workspaceSettings);

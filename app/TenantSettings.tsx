@@ -25,6 +25,7 @@ import { PageActions } from "./PageActions";
 import { GroupHistoryDefaults, PrivacySettings } from "./settings/Privacy";
 import { Fact, SwitchRow, formatMinutes } from "./settings/parts";
 import styles from "./settings/Settings.module.css";
+import { WorkspaceLogo } from "./settings/WorkspaceLogo";
 import { apiError, RelativeTime } from "./tenant-ui";
 import {
   isCurrentUrlView,
@@ -56,6 +57,9 @@ type WorkspaceSettings = {
   default_locale: "en" | "ar" | null;
   time_zone: string | null;
   contact_email: string | null;
+  /** The help desk has not yet taken the saved time zone. */
+  help_desk_time_zone_pending?: boolean;
+  logo_sha256?: string | null;
   version: number;
   updated_at: string;
 };
@@ -350,7 +354,7 @@ export function Settings({
       if (!response.ok) throw operatorLocalFailure(await apiError(response));
       const updated = (await response.json()) as WorkspaceSettings;
       const nextForm = workspaceForm(updated);
-      setSettings(updated);
+      setSettings({ ...settings, ...updated });
       setForm(nextForm);
       setSavedForm(nextForm);
       setNotice(t("tenant.settings.notice.saved"));
@@ -524,6 +528,19 @@ export function Settings({
                     {t("tenant.settings.general.slugHelp")}
                   </small>
                 </div>
+                <WorkspaceLogo
+                  name={settings.name}
+                  accent={settings.accent_color}
+                  logo={settings.logo_sha256 ?? null}
+                  editable={editable}
+                  mutationHeaders={mutationHeaders}
+                  changed={(logo) => {
+                    setSettings((current) =>
+                      current ? { ...current, logo_sha256: logo } : current,
+                    );
+                    saved?.();
+                  }}
+                />
                 <div className={styles.fact}>
                   <label htmlFor="workspace-accent">
                     {t("tenant.settings.general.accent")}
@@ -607,6 +624,11 @@ export function Settings({
                   >
                     {t("tenant.settings.general.timeZoneHelp")}
                   </small>
+                  {settings.help_desk_time_zone_pending ? (
+                    <small className={styles.factHelp} role="status">
+                      {t("tenant.settings.general.timeZonePending")}
+                    </small>
+                  ) : null}
                 </div>
                 <div className={styles.fact}>
                   <label htmlFor="workspace-theme">

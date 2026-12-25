@@ -105,13 +105,15 @@ test("workspace updates use optimistic concurrency and append immutable audit ev
             assert.deepEqual(values.slice(15, 18), [null, "Asia/Riyadh", "help@example.test"], "a field left out keeps its saved value");
             return { rows: [{ tenant_id: tenantId, name: "After", slug: "before", time_zone: "Asia/Riyadh", contact_email: "help@example.test", version: 5 }] };
           }
+          if (sql.includes("AS pending")) return { rows: [{ pending: true }] };
           if (sql.includes("INSERT INTO audit_events")) { calls.push(values); return { rows: [] }; }
           throw new Error(`Unexpected SQL ${sql}`);
         },
       });
     },
   };
-  const controller = new TenantAdministrationController(database, {}, {});
+  const woken = [];
+  const controller = new TenantAdministrationController(database, {}, {}, {}, { wake: tenantId => woken.push(tenantId) });
   const result = await controller.updateWorkspace(ownerRequest, {
     expectedVersion: 4,
     name: "After",
@@ -131,6 +133,7 @@ test("workspace updates use optimistic concurrency and append immutable audit ev
     contactEmail: " Help@Example.test ",
   });
   assert.equal(result.version, 5);
+  assert.deepEqual(woken, [ownerRequest.principal.tenantId], "a time zone the help desk lacks is sent at once");
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].slice(5, 7), [
     { name: "Before", contact_email: null, version: 4 },

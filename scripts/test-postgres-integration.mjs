@@ -48,6 +48,7 @@ import { verifyGroupParticipantDedup } from "../tests/group-participant-dedup-po
 import { verifyDirectKeepOpenConstraints } from "../tests/direct-keep-open-postgres.mjs";
 import { verifyTeamNumberValidation } from "../tests/team-numbers-postgres.mjs";
 import { verifyWorkspaceProfile } from "../tests/workspace-profile-postgres.mjs";
+import { verifyWorkspaceExtras } from "../tests/workspace-extras-postgres.mjs";
 import { verifyOwnedWorkRestoration } from "../tests/owned-work-restoration-postgres.mjs";
 import { verifyParticipantIdentityProjection } from "../tests/participant-identity-postgres.mjs";
 import { verifyMetaSignup } from "../tests/meta-signup-postgres.mjs";
@@ -3144,7 +3145,7 @@ try{
   try{await timeScenario("directKeepOpenConstraints",()=>verifyDirectKeepOpenConstraints(quoteAdmin,botPrincipal.tenantId,{
     foreignTenantId:"20000000-0000-4000-8000-000000000002",botAssignmentId:botAssignment.assignment_id,botFlowVersionId:botV1.id,
     userId:botPrincipal.userId,adminUrl,existingConversationId:botConversation.id,
-  }));await timeScenario("teamNumberValidation",()=>verifyTeamNumberValidation(quoteAdmin,botPrincipal.tenantId));await timeScenario("workspaceProfile",()=>verifyWorkspaceProfile(quoteAdmin,{tenantId:botPrincipal.tenantId,userId:botPrincipal.userId,foreignTenantId:"20000000-0000-4000-8000-000000000002"}));await timeScenario("participantIdentityProjection",()=>verifyParticipantIdentityProjection(quoteAdmin,botPrincipal.tenantId));await timeScenario("groupParticipantDedup",()=>verifyGroupParticipantDedup(quoteAdmin,botPrincipal.tenantId));await timeScenario("groupQuoteProjection",()=>verifyGroupQuoteProjection(quoteAdmin,botPrincipal.tenantId));await timeScenario("ticketEventTargets",()=>verifyTicketEventTargets(quoteAdmin,botPrincipal.tenantId,{userId:botPrincipal.userId,foreignTenantId:"20000000-0000-4000-8000-000000000002",botAssignmentId:botAssignment.assignment_id,botFlowVersionId:botV1.id}));const designationStartedAt=new Date().toISOString();
+  }));await timeScenario("teamNumberValidation",()=>verifyTeamNumberValidation(quoteAdmin,botPrincipal.tenantId));await timeScenario("workspaceProfile",()=>verifyWorkspaceProfile(quoteAdmin,{tenantId:botPrincipal.tenantId,userId:botPrincipal.userId,foreignTenantId:"20000000-0000-4000-8000-000000000002"}));await timeScenario("workspaceExtras",()=>verifyWorkspaceExtras(quoteAdmin,{tenantId:botPrincipal.tenantId,foreignTenantId:"20000000-0000-4000-8000-000000000002"}));await timeScenario("participantIdentityProjection",()=>verifyParticipantIdentityProjection(quoteAdmin,botPrincipal.tenantId));await timeScenario("groupParticipantDedup",()=>verifyGroupParticipantDedup(quoteAdmin,botPrincipal.tenantId));await timeScenario("groupQuoteProjection",()=>verifyGroupQuoteProjection(quoteAdmin,botPrincipal.tenantId));await timeScenario("ticketEventTargets",()=>verifyTicketEventTargets(quoteAdmin,botPrincipal.tenantId,{userId:botPrincipal.userId,foreignTenantId:"20000000-0000-4000-8000-000000000002",botAssignmentId:botAssignment.assignment_id,botFlowVersionId:botV1.id}));const designationStartedAt=new Date().toISOString();
   await timeScenario("groupWorkspaceReceipts", async () => {
     await verifyGroupWorkspaceReceipts(quoteAdmin,appUrl);
   });

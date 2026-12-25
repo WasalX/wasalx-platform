@@ -973,7 +973,25 @@ export const englishTenantMessages = {
   "tenant.settings.general.locale": "Language",
   "tenant.settings.general.localeHelp": "For people who have not chosen a language. Applies the next time they sign in.",
   "tenant.settings.general.timeZone": "Time zone",
-  "tenant.settings.general.timeZoneHelp": "Dates and times show in this time zone for everyone.",
+  "tenant.settings.general.timeZoneHelp": "Dates, times and reports use this time zone for everyone, and so does the help desk. With Same as device, reports and the help desk keep the zone they have.",
+  "tenant.settings.general.timeZonePending":
+    "The help desk has not switched to the new time zone yet. Reports use the previous one until it does.",
+  "tenant.settings.general.logo":
+    "Logo",
+  "tenant.settings.general.logoHelp":
+    "A PNG, JPEG or WebP picture. It shows beside the workspace name and saves as soon as you choose it.",
+  "tenant.settings.general.logoChoose":
+    "Choose picture",
+  "tenant.settings.general.logoReplace":
+    "Change",
+  "tenant.settings.general.logoRemove":
+    "Remove",
+  "tenant.settings.general.logoSaved":
+    "Logo saved.",
+  "tenant.settings.general.logoRemoved":
+    "Logo removed.",
+  "tenant.settings.general.logoInvalid":
+    "This picture can’t be used. Choose a PNG, JPEG or WebP under 10 MB.",
   "tenant.settings.general.followBrowser": "Same as device",
   "tenant.settings.general.accent": "Color",
   "tenant.settings.general.theme": "Appearance",

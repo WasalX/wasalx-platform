@@ -931,7 +931,26 @@ export const arabicTenantMessages = {
   "tenant.settings.general.locale": "اللغة",
   "tenant.settings.general.localeHelp": "لمن لم يختر لغة. تُطبَّق عند تسجيل دخوله التالي.",
   "tenant.settings.general.timeZone": "المنطقة الزمنية",
-  "tenant.settings.general.timeZoneHelp": "تظهر التواريخ والأوقات بهذه المنطقة للجميع.",
+  "tenant.settings.general.timeZoneHelp":
+    "تظهر التواريخ والأوقات والتقارير بهذه المنطقة الزمنية للجميع، وكذلك في نظام الدعم. عند اختيار «مثل الجهاز»، تبقى التقارير ونظام الدعم على منطقتهما الحالية.",
+  "tenant.settings.general.timeZonePending":
+    "لم يستخدم نظام الدعم المنطقة الزمنية الجديدة حتى الآن. تبقى التقارير على المنطقة السابقة إلى أن يستخدمها.",
+  "tenant.settings.general.logo":
+    "الشعار",
+  "tenant.settings.general.logoHelp":
+    "صورة PNG أو JPEG أو WebP. تظهر بجانب اسم مساحة العمل، وتُحفظ فور اختيارها.",
+  "tenant.settings.general.logoChoose":
+    "اختيار صورة",
+  "tenant.settings.general.logoReplace":
+    "تغيير",
+  "tenant.settings.general.logoRemove":
+    "إزالة",
+  "tenant.settings.general.logoSaved":
+    "تم حفظ الشعار.",
+  "tenant.settings.general.logoRemoved":
+    "تمت إزالة الشعار.",
+  "tenant.settings.general.logoInvalid":
+    "تعذّر استخدام هذه الصورة. اختر صورة PNG أو JPEG أو WebP أصغر من 10 ميغابايت.",
   "tenant.settings.general.followBrowser": "مثل الجهاز",
   "tenant.settings.general.accent": "اللون",
   "tenant.settings.general.theme": "المظهر",

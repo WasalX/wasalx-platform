@@ -25,6 +25,7 @@ import { AuthService } from "./auth.service.js";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { InvitationTokenService } from "./invitation-token.service.js";
+import { HelpDeskTimeZoneService } from "./help-desk-time-zone.service.js";
 import { NativeMembershipService } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
 import type { TenantRole } from "./rbac.js";
@@ -98,6 +99,12 @@ type InvitationRow = {
   delivery_updated_at?: string | null;
 };
 
+/** Whether the help desk has not yet taken the workspace's time zone. */
+const HELP_DESK_TIME_ZONE_PENDING = `(s.time_zone IS NOT NULL AND EXISTS (
+                SELECT 1 FROM zammad_instances z
+                  LEFT JOIN help_desk_time_zones h ON h.tenant_id=z.tenant_id AND h.zammad_instance_id=z.id
+                 WHERE z.tenant_id=s.tenant_id AND z.state='WORKING' AND h.time_zone IS DISTINCT FROM s.time_zone))`;
+
 @Controller("v1")
 export class TenantAdministrationController {
   constructor(
@@ -105,6 +112,7 @@ export class TenantAdministrationController {
     private readonly tokens: InvitationTokenService,
     private readonly auth: AuthService,
     private readonly nativeMembership: NativeMembershipService,
+    private readonly helpDeskTimeZone: HelpDeskTimeZoneService,
   ) {}
 
   @Get("settings/workspace")
@@ -119,7 +127,9 @@ export class TenantAdministrationController {
               s.privileged_reauth_minutes,s.support_access_requires_approval,
               s.security_policy_state,s.policy_verified_at,
               s.policy_verification_evidence_sha256,
-              s.default_locale,s.time_zone,s.contact_email,s.version,s.updated_at
+              s.default_locale,s.time_zone,s.contact_email,s.version,s.updated_at,
+              ${HELP_DESK_TIME_ZONE_PENDING} AS help_desk_time_zone_pending,
+              (SELECT logo.sha256 FROM workspace_logos logo WHERE logo.tenant_id=t.id) AS logo_sha256
          FROM tenants t
          JOIN tenant_settings s ON s.tenant_id=t.id
         WHERE t.id=$1`,
@@ -135,8 +145,10 @@ export class TenantAdministrationController {
   async presentation(@Req() request: AuthenticatedRequest) {
     const row = (await this.database.rows<Record<string, unknown>>(
       request.principal.tenantId,
-      `SELECT t.name,s.accent_color,s.default_theme,s.default_locale,s.time_zone,s.contact_email
+      `SELECT t.name,s.accent_color,s.default_theme,s.default_locale,s.time_zone,s.contact_email,
+              logo.sha256 AS logo_sha256
          FROM tenants t JOIN tenant_settings s ON s.tenant_id=t.id
+         LEFT JOIN workspace_logos logo ON logo.tenant_id=t.id
         WHERE t.id=$1`,
       [request.principal.tenantId],
     ))[0];
@@ -152,7 +164,7 @@ export class TenantAdministrationController {
     }
     const input = validateWorkspace(body);
     try {
-      return await this.database.withTenant(request.principal.tenantId, async (client) => {
+      const saved = await this.database.withTenant(request.principal.tenantId, async (client) => {
         const previous = (await client.query<Record<string, unknown>>(
           `SELECT t.name,t.slug,s.accent_color,s.default_theme,
                   s.group_disclosure_enabled,s.group_disclosure_message,
@@ -201,8 +213,14 @@ export class TenantAdministrationController {
           requestId: String(request.id),
           ...changedFields(previous, updated),
         });
-        return updated;
+        const helpDesk = (await client.query<{ pending: boolean }>(
+          `SELECT ${HELP_DESK_TIME_ZONE_PENDING} AS pending FROM tenant_settings s WHERE s.tenant_id=$1`,
+          [request.principal.tenantId],
+        )).rows[0];
+        return { ...updated, help_desk_time_zone_pending: helpDesk?.pending === true };
       });
+      if (saved.help_desk_time_zone_pending) this.helpDeskTimeZone.wake(request.principal.tenantId);
+      return saved;
     } catch (error) {
       const code = postgresCode(error);
       if (code === "40001") throw new ConflictException("The workspace changed; reload before saving");
