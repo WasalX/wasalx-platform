@@ -68,7 +68,7 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(routing, /connected: "common\.status\.connected"/u);
   assert.match(dashboard, /authenticatePortalRequest\(request\)/u);
   assert.match(dashboard, /"cache-control": "private, no-store"/u);
-  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 12);
+  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 13);
   assert.match(shell, /const loadDashboard = useCallback\(async \(signal\?: AbortSignal\)[\s\S]{0,300}fetch\("\/api\/dashboard", \{ cache: "no-store", signal \}\)/u);
   assert.match(shell, /shouldPauseAutomaticRefresh\(\)[\s\S]{0,200}loadDashboard\(signal\)/u);
   for (const fence of ["workspaceLoadFence", "openReviewsLoadFence", "dashboardLoadFence"]) {
@@ -608,22 +608,21 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
 
   assert.match(app, /safeTestCurrent/u);
   assert.match(app, /disabled=\{!form\.name\.trim\(\) \|\| !safeTestCurrent \|\| saving\}/u);
-  assert.match(app, /\bsavedExamples:\s*\[\s*\{/u);
-  assert.match(app, /t\(rows\.length \? "tenant\.rules\.activeSet" : "tenant\.rules\.noActiveSet"\)/u);
-  assertDictionaryCopy(messages, "tenant.rules.activeSet", "Active rule set");
-  assertDictionaryCopy(messages, "tenant.rules.noActiveSet", "No active rule set");
-  assertLocalizedCopy(app, messages, "tenant.rules.noActiveSetBody", "Create and activate a governed version before assigning groups.");
+  assert.match(app, /\bsavedExamples:\s*\[tested\]/u);
+  assert.match(app, /t\(\s*rows\.length\s*\? "tenant\.rules\.activeSet"\s*: "tenant\.rules\.noActiveSet",?\s*\)/u);
+  assertDictionaryCopy(messages, "tenant.rules.activeSet", "Rules in use");
+  assertDictionaryCopy(messages, "tenant.rules.noActiveSet", "No rules in use");
+  assertLocalizedCopy(app, messages, "tenant.rules.noActiveSetBody", "Create and publish a rule, then choose it in a group's settings.");
   assert.doesNotMatch(app, /Production · version 3/u);
   assert.match(app, /RuleGovernanceDialog/u);
   assert.match(app, /\/api\/rule-sets\/compare/u);
   assert.match(app, /describeRuleChange\(change\)/u);
   assert.match(app, /fields\s*\.map\(\s*\(\s*field\s*\)\s*=>\s*\(?\s*<li\s+key=\{\s*field\.key\s*\}\s*>\s*<bdi>\s*\{\s*field\.summary\s*\}\s*<\/bdi>\s*<\/li>\s*\)?\s*,?\s*\)/u);
-  assert.match(app, /t\(kind === "UNCHANGED" && change\.kind === "CHANGED" \? "tenant\.rules\.comparison\.noMaterialChanges"/u);
+  assert.match(app, /t\(\s*kind === "UNCHANGED" &&\s*change\.kind === "CHANGED"\s*\? "tenant\.rules\.comparison\.noMaterialChanges"/u);
   assertDictionaryCopy(messages, "tenant.rules.comparison.noMaterialChanges", "No material field changes");
   assert.match(css, /\.rule-change-evidence li\{[^}]*overflow-wrap:anywhere/u);
   assert.match(app, /expectedActiveRuleSetId/u);
-  assert.match(app, /aria-label=\{t\("tenant\.rules\.inspectNamed", \{ name: rule\.name \}\)\}/u);
-  assertDictionaryCopy(messages, "tenant.rules.inspectNamed", "Inspect {name}");
+  assert.match(app, /onClick=\{\(\) => openEditor\(rule\)\}\s*>\s*<bdi>\{rule\.name\}<\/bdi>/u, "every rule opens by its own name");
   assert.match(rulesRoute, /import type \{ TriggerRule \}/u);
   assert.doesNotMatch(rulesRoute, /compileRule|re2-wasm/u);
   assert.match(rulesRoute, /request\.headers\.get\("idempotency-key"\)/u);
@@ -705,10 +704,11 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   ]);
   assert.equal((app.match(/<dialog\b/gu) ?? []).length, 0, "tenant surfaces must delegate native dialog behavior");
   assert.equal((modal.match(/<dialog\b/gu) ?? []).length, 1, "only ModalDialog may render a native dialog");
-  assert.equal((app.match(/<ModalDialog\b/gu) ?? []).length, 19, "every tenant dialog surface must use ModalDialog");
+  assert.equal((app.match(/<ModalDialog\b/gu) ?? []).length, 18, "every tenant dialog surface must use ModalDialog");
   for (const accessibleName of [
     'aria-labelledby="invite-member-title"',
-    'aria-labelledby="create-rule-title"',
+    'aria-labelledby="rule-order-title"',
+    'aria-labelledby="rule-history-title"',
     'aria-labelledby="reveal-message-title"',
     'aria-labelledby="delivery-detail-title"',
     'aria-labelledby="review-detail-title"',
@@ -744,7 +744,7 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   assert.match(modal, /if \(!busyRef\.current\) cancelRef\.current\(\)/u);
   assert.match(modal, /document\.activeElement instanceof HTMLButtonElement[\s\S]{0,100}document\.activeElement\.disabled/u);
   for (const busyConfirmation of ["operating", "pending", "saving"]) {
-    assert.match(app, new RegExp(`<InlineConfirmation busy=\\{${busyConfirmation}\\}`));
+    assert.match(app, new RegExp(`<InlineConfirmation\\s+busy=\\{${busyConfirmation}\\}`));
   }
   assert.match(app, /\bconst\s+loadFence\s*=\s*useRef\(\s*createLatestRequestFence\(\s*\)\s*,?\s*\);[\s\S]{0,600}\/api\/deliveries/u);
   assert.match(app, /\bconst\s+loadFence\s*=\s*useRef\(\s*createLatestRequestFence\(\s*\)\s*,?\s*\);[\s\S]{0,600}\/api\/reviews/u);
@@ -941,7 +941,7 @@ test("group commands are configured through the governed rule form without raw J
   assert.match(app, /hasBotActionCapability\(\s*row\s*,\s*"GROUP_COMMAND"\s*,?\s*\)/u);
   assert.doesNotMatch(app, /row\.kind\s*===\s*"HTTP_JSON"\s*&&\s*row\.http_method\s*===\s*"GET"/u);
   assert.match(app,/tenant\.rules\.command\.successReply/u);
-  assert.match(app,/fetch\(`\/api\/groups\?limit=200&after=/u);
+  assert.match(app,/fetch\(\s*`\/api\/groups\?limit=200&after=/u);
   assert.match(app,/testGroupNameCounts\.get\(name\)[\s\S]{0,240}tenant\.rules\.tester\.groupOptionDetailed/u);
   assertDictionaryCopy(en,"tenant.rules.tester.groupOptionDetailed","{name} · {connection} · {members} members");
   assert.match(styles,/\.rule-command-input\{display:grid/u);

@@ -1410,8 +1410,8 @@ export const arabicTenantMessages = {
   "tenant.rules.tester.sender.customer": "عميل",
   "tenant.rules.tester.sender.team": "شخص من فريقك",
   "tenant.rules.tester.sender.unknown": "شخص غير معروف",
-  "tenant.rules.teamPolicy.include": "تضمين رسائل الفريق",
-  "tenant.rules.teamPolicy.exclude": "استبعاد رسائل الفريق",
+  "tenant.rules.teamPolicy.include": "قراءة رسائل الفريق",
+  "tenant.rules.teamPolicy.exclude": "تجاهل رسائل الفريق",
   "tenant.team.member.whatsapp": "أرقام واتساب (اختيارية)",
   "tenant.team.member.whatsappHelp":
     "أدخل كل رقم دولي في سطر مستقل، مثل \u2066+12025550102\u2069. تتعرف قواعد المجموعات على جميع الأرقام المدرجة كأرقام للفريق. احذف الرقم لإزالة ارتباطه؛ إيقاف الوصول لا يزيل الأرقام.",

@@ -17,6 +17,7 @@ import {
   Status,
   Empty,
 } from "./tenant-ui";
+import styles from "./Rules.module.css";
 
 function idempotentHeaders(headers: Record<string, string>) {
   return { ...headers, "idempotency-key": crypto.randomUUID() };
@@ -203,18 +204,6 @@ export function RuleGovernanceDialog({
       );
     }
   };
-  const prepareRef = useRef(prepare);
-  useEffect(() => {
-    prepareRef.current = prepare;
-  });
-  const started = useRef(false);
-  useEffect(() => {
-    if (!start || started.current || !versions) return;
-    started.current = true;
-    const target = versions.find((item) => item.id === start.id);
-    if (target && canManage)
-      queueMicrotask(() => void prepareRef.current(start.kind, target));
-  }, [canManage, start, versions]);
   const execute = async () => {
     if (!operation || operating || readiness?.ready !== true) return;
     const active = versions?.find(
@@ -329,6 +318,18 @@ export function RuleGovernanceDialog({
       setOperating(false);
     }
   };
+  const prepareRef = useRef(prepare);
+  useEffect(() => {
+    prepareRef.current = prepare;
+  });
+  const started = useRef(false);
+  useEffect(() => {
+    if (!start || started.current || !versions) return;
+    started.current = true;
+    const target = versions.find((item) => item.id === start.id);
+    if (target && canManage)
+      queueMicrotask(() => void prepareRef.current(start.kind, target));
+  }, [canManage, start, versions]);
   const items = versions ?? [];
   const left = items.find((item) => item.id === leftId);
   const comparable = left
@@ -468,8 +469,8 @@ export function RuleGovernanceDialog({
                   <span className="rule-version-actions">
                     {canManage
                       ? (item.rules ?? []).map((rule, index) => (
-                          <label key={`${item.id}:${index}`}>
-                            {String(rule.name)} — {t("tenant.rules.teamPolicy")}
+                          <label className={styles.policy} key={`${item.id}:${index}`}>
+                            <bdi>{String(rule.name)}</bdi>
                             <select
                               disabled={operating || cloneSourceId !== null}
                               value={

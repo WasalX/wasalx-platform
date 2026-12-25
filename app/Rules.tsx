@@ -475,7 +475,7 @@ export function Rules({
                   ) : null}
                 </label>
               ) : null}
-              <div className="tester-actions">
+              <div className={styles.tryActions}>
                 <button
                   type="button"
                   className="button secondary"

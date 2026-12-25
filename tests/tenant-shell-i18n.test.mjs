@@ -14,11 +14,11 @@ import { formatNumber } from "../lib/i18n/format.ts";
 test("rule inspection renders saved parameters, escaped literals, and explicit missing values in both locales", async () => {
   const source = readTenantPortalSource();
   const parsed = ts.createSourceFile("WasalXApp.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  assert.match(source, /<RuleMatcherCondition rule=\{selectedRule\} locale=\{locale\} t=\{t\} \/>/u);
+  assert.match(source, /<RuleMatcherCondition\s+rule=\{rule\}\s+locale=\{locale\}\s+t=\{t\}\s*\/>/u);
   assert.ok(!parsed.statements.some(node => ts.isFunctionDeclaration(node) && node.name?.text === "RulePrefixFacts"));
   const component = parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "RuleMatcherCondition");
   assert.ok(component);
-  const compiled = ts.transpileModule(component.getText(parsed), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
+  const compiled = ts.transpileModule(component.getText(parsed).replace(/^export /u, ""), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
   const RuleMatcherCondition = new Function("React", "formatNumber", `${compiled};return RuleMatcherCondition;`)(React, formatNumber);
   for (const [locale, dictionary] of [["en", englishTenantMessages], ["ar", arabicTenantMessages]]) {
     const t = createTranslator(dictionary);
@@ -239,7 +239,9 @@ test("owner-facing health, access and settings states stay truthful and consiste
   // Ticket routing shows one state without internal revision counters.
   assert.doesNotMatch(routing, /desiredRevision, locale|nativeRouting\.(?:revisions|notChecked)/u);
   for (const dictionary of [englishTenantMessages, arabicTenantMessages]) {
-    for (const key of ["tenant.health.noWorkingConnections", "tenant.rules.matches.one"]) assert.ok(dictionary[key], key);
-    assert.doesNotMatch(dictionary["tenant.rules.governedVersion"], /Governed|المحكوم/u);
+    for (const key of ["tenant.health.noWorkingConnections", "tenant.rules.activeSet", "tenant.rules.noActiveSetBody"]) {
+      assert.ok(dictionary[key], key);
+      assert.doesNotMatch(dictionary[key], /governed|المحكوم|محكومًا/iu);
+    }
   }
 });

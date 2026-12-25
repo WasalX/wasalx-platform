@@ -1462,8 +1462,8 @@ export const englishTenantMessages = {
   "tenant.rules.tester.sender.customer": "Customer",
   "tenant.rules.tester.sender.team": "Someone in your team",
   "tenant.rules.tester.sender.unknown": "Someone unknown",
-  "tenant.rules.teamPolicy.include": "Include team messages",
-  "tenant.rules.teamPolicy.exclude": "Exclude team messages",
+  "tenant.rules.teamPolicy.include": "Read team messages",
+  "tenant.rules.teamPolicy.exclude": "Skip team messages",
   "tenant.team.member.whatsapp": "WhatsApp numbers (optional)",
   "tenant.team.member.whatsappHelp":
     "Enter one international number per line, for example +12025550102. Group rules recognize all listed numbers as team messages. Remove a number to end its association; suspending access keeps the numbers.",

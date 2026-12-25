@@ -422,6 +422,7 @@ function NewMenu({ open }: { open: Open }) {
           className={styles.menu}
           onKeyDown={move}
           role="menu"
+          tabIndex={-1}
         >
           {LIBRARY_KINDS.map((kind) => (
             <button
