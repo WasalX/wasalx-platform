@@ -229,7 +229,8 @@ const EXPECTED_LIVE_SETTINGS_TABS = {
   tenant_admin: [...PROFILE_TABS, "privacy", ...SETUP_TABS, "teams"],
   supervisor: [...PROFILE_TABS, ...SETUP_TABS],
   agent: [],
-  auditor: [...PROFILE_TABS, "privacy", ...SETUP_TABS],
+  // The inbox service that holds conversation setup refuses an auditor.
+  auditor: [...PROFILE_TABS, "privacy"],
 };
 
 const EXPECTED_DEMO_SETTINGS_TABS = {

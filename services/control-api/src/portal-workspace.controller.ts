@@ -3,7 +3,7 @@ import { createHash, createHmac } from "node:crypto";
 import { Readable } from "node:stream";
 import { MediaUploadAdmission, WORKSPACE_INLINE_MEDIA_TYPES } from "@wasalx/core/media";
 import { readWorkspaceUpload, validateWorkspaceUpload, WORKSPACE_UPLOAD_TYPE } from "./workspace-binary.js";
-import { appendAudit } from "./audit.js";
+import { appendAudit, appendOperationAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
@@ -11,7 +11,7 @@ import { refuseGroupSetupDeletion, withGroupSetupUsage } from "./portal-hours-us
 import { can } from "./rbac.js";
 import type { AuthenticatedRequest, Principal } from "./types.js";
 import { ZammadServiceSecretService } from "./zammad-service-secret.service.js";
-import { changesWorkspaceSetup, limitSetupManagement, SETUP_LISTS, SETUP_WRITES } from "./workspace-setup-operations.js";
+import { changesWorkspaceSetup, limitSetupManagement, SETUP_LISTS, SETUP_WRITES, setupAuditEvent } from "./workspace-setup-operations.js";
 
 const UPLOAD_PURPOSE = "wasalx.portal-workspace-upload.v1";
 const UPLOAD_PATH = "/api/v1/wasalx/portal-workspace/upload";
@@ -189,6 +189,16 @@ export class PortalWorkspaceController {
     if (identity && writesWorkspace(body)) await this.database.withTenant(request.principal.tenantId, client =>
       appendAudit(client, request.principal, { action: "team.service_access_changed", targetType: "zammad_instance", targetId: actor.instance_id,
         requestId: String(request.id), newValue: { operation: body.operation, request_id: body.input.request_id, state: (result as { state?: string }).state } }));
+    const change = setupAuditEvent(body, result);
+    if (change) {
+      try {
+        await this.database.withTenant(request.principal.tenantId, client => appendOperationAudit(client, request.principal,
+          { action: change.action, targetType: "zammad_instance", targetId: actor.instance_id, requestId: String(request.id), newValue: change.value }));
+      } catch {
+        // The change is saved. Checking its receipt records it, so the screen must ask again.
+        throw new ServiceUnavailableException({ code: "WORKSPACE_OUTCOME_UNKNOWN", message: "Check the operation before trying again." });
+      }
+    }
     if (BINARY.has(body.operation)) {
       const length = Number(response.headers.get("content-length"));
       if (!response.body || response.headers.get("content-length") === null || !Number.isSafeInteger(length) || length < 0 || length > 50_000_000)

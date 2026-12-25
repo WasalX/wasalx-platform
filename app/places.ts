@@ -100,12 +100,14 @@ export function canAccessSettingsTab(
     case "identity":
     case "security":
     case "groupHistory":
+      return !isPrivateDemo;
+    // These are read from the inbox service, which refuses roles without case access.
     case "hours":
     case "targets":
     case "replies":
     case "tags":
     case "rating":
-      return !isPrivateDemo;
+      return !isPrivateDemo && can(role, "ticket:read");
     case "privacy":
       return can(role, "privacy:read");
     case "mailboxes":

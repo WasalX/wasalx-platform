@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type {
   ConversationTagsResult,
-  TagList,
   TagRow,
 } from "../../lib/tags-contract";
 import { Tag, hueFor } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
+import { listAll } from "../settings/setup-records";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import { refused } from "./conversation-save";
 import { SaveNotice } from "./SaveNotice";
@@ -131,17 +131,10 @@ function TagPicker({
     const controller = new AbortController();
     void (async () => {
       try {
-        const items: TagRow[] = [];
-        let cursor: string | null = null;
-        do {
-          const page: TagList = await execute<TagList>(
-            "TAG_LIST",
-            { limit: 500, ...(cursor ? { cursor } : {}) },
-            controller.signal,
-          );
-          items.push(...page.items);
-          cursor = page.next_cursor;
-        } while (cursor && !controller.signal.aborted);
+        const items = await listAll<TagRow>(execute, "TAG_LIST", {
+          limit: 500,
+          signal: controller.signal,
+        });
         if (controller.signal.aborted) return;
         setRows(items);
         setProblem(null);

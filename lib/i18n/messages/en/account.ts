@@ -42,11 +42,16 @@ export const englishAccountMessages = {
   "auditLog.action.team.invitation_expired": "closed an expired invitation",
   "auditLog.action.team.service_access_changed":
     "changed the access of WasalX automations",
+  "auditLog.action.team.support_team_changed": "changed a support team",
   "auditLog.action.support_access.approved": "approved support access",
   "auditLog.action.support_access.denied": "declined support access",
   "auditLog.action.support_access.revoked": "ended support access",
   "auditLog.action.settings.workspace_updated":
     "changed the workspace settings",
+  "auditLog.action.settings.conversation_setup_changed":
+    "changed the conversation settings",
+  "auditLog.action.settings.customer_email_changed":
+    "changed the customer email settings",
   "auditLog.action.privacy.retention_policy_updated":
     "changed how long data is kept",
   "auditLog.action.privacy.export_requested": "asked for a data export",

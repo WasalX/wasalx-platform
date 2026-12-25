@@ -24,6 +24,7 @@ export const DEFAULT_CONVERSATION_FILTERS: ConversationFilters = {
   number: null,
   tag: null,
 };
+const NOBODY = "1";
 export const CONVERSATION_QUERY_LENGTH = 160;
 /** A customer who waits this long stands out. */
 export const LONG_WAIT_MINUTES = 15;
@@ -93,6 +94,8 @@ export function conversationListInput(
   limit: number,
   cursor?: string,
 ): ConversationListInput {
+  // Pasted text can hold tabs or line breaks, which the search refuses.
+  const search = query.replace(/\p{Cc}+/gu, " ").trim();
   return {
     view: filters.view,
     limit,
@@ -102,14 +105,15 @@ export function conversationListInput(
     ...(filters.team ? { team_id: filters.team } : {}),
     ...(filters.number ? { connection_id: filters.number } : {}),
     ...(filters.tag ? { tag: filters.tag } : {}),
-    ...(query.trim() ? { query: query.trim() } : {}),
+    ...(search ? { query: search } : {}),
     ...(cursor ? { cursor } : {}),
   };
 }
 
 /** A server without CONVERSATION_LIST still lists cases. Only what that answer proves is shown. */
 export function conversationFromTicket(ticket: InboxTicket): Conversation {
-  const owned = Boolean(ticket.owner);
+  // The help desk names its "nobody" account "-", which is not a person.
+  const owned = Boolean(ticket.owner) && ticket.owner_id !== NOBODY;
   return {
     kind:
       ticket.channel === "whatsapp"
@@ -130,7 +134,7 @@ export function conversationFromTicket(ticket: InboxTicket): Conversation {
     closed: ticket.closed,
     team: ticket.team,
     team_id: ticket.team_id,
-    owner: ticket.owner,
+    owner: owned ? ticket.owner : null,
     owner_id: owned ? ticket.owner_id : null,
     mine: false,
     bot: false,
