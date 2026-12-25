@@ -17,6 +17,7 @@ import {
   parseCompanyDetails,
   parseLegalText,
 } from "../packages/core/src/public-site.ts";
+import { PLATFORM_PERMISSION } from "../services/control-api/dist/platform-operator-auth.js";
 import { PublicSiteEditorController } from "../services/control-api/dist/public-site-editor.controller.js";
 import {
   AccessRequestReviewController,
@@ -496,4 +497,21 @@ test("a legal page keeps the last known text and never falls back to the default
   assert.deepEqual(await readPublicSite(), saved);
   assert.equal(calls, 3);
   assert.equal(await publicContactEmail(), "contact@example.invalid");
+});
+
+test("every operator endpoint for the public pages names its permission", () => {
+  for (const [controller, permission] of [
+    [AccessRequestReviewController, "workspaces:manage"],
+    [PublicSiteEditorController, "settings:manage"],
+  ] as const)
+    for (const name of Object.getOwnPropertyNames(controller.prototype))
+      if (name !== "constructor")
+        assert.equal(
+          Reflect.getMetadata(
+            PLATFORM_PERMISSION,
+            Reflect.get(controller.prototype, name) as object,
+          ),
+          permission,
+          name,
+        );
 });

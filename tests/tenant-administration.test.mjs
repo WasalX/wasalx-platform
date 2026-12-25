@@ -13,6 +13,7 @@ import {
 import { TenantAdministrationController } from "../services/control-api/dist/tenant-administration.controller.js";
 import { InvitationTokenService } from "../services/control-api/dist/invitation-token.service.js";
 import { can } from "../services/control-api/dist/rbac.js";
+import { readableTextOn } from "../packages/core/dist/workspace-profile.js";
 
 const migration = await readFile(new URL("../services/control-api/migrations/0019_tenant_administration.sql", import.meta.url), "utf8");
 const app = await readTenantPortalSource();
@@ -41,8 +42,17 @@ const ownerRequest = {
     email: "owner@example.test",
     displayName: "Owner",
     role: "tenant_owner",
+    authenticatedAt: Math.floor(Date.now() / 1_000),
+    authenticationMethods: ["mfa"],
   },
 };
+const reauthenticationPolicy = { rows: [{ privileged_reauth_minutes: 15 }] };
+const readsReauthenticationPolicy = (sql) => sql.startsWith("SELECT privileged_reauth_minutes FROM tenant_settings");
+const staleOwnerRequest = {
+  ...ownerRequest,
+  principal: { ...ownerRequest.principal, authenticatedAt: ownerRequest.principal.authenticatedAt - 16 * 60 },
+};
+const needsReauthentication = (error) => error instanceof ForbiddenException && error.getResponse().code === "REAUTHENTICATION_REQUIRED";
 
 test("tenant administration schema is forced-RLS, audited, token-safe, and delivery-role separated", () => {
   for (const table of ["tenant_settings", "tenant_invitations", "tenant_invitation_email_outbox"]) {
@@ -98,16 +108,22 @@ test("workspace updates use optimistic concurrency and append immutable audit ev
     withTenant: async (tenantId, operation) => {
       assert.equal(tenantId, ownerRequest.principal.tenantId);
       return operation({
-        async query(sql) {
-          if (sql.includes("FROM tenants t JOIN tenant_settings")) return { rows: [{ name: "Before", slug: "before", version: 4 }] };
-          if (sql.includes("app.update_tenant_workspace")) return { rows: [{ tenant_id: tenantId, name: "After", slug: "after", version: 5 }] };
-          if (sql.includes("INSERT INTO audit_events")) { calls.push(sql); return { rows: [] }; }
+        async query(sql, values) {
+          if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
+          if (sql.includes("FROM tenants t JOIN tenant_settings")) return { rows: [{ name: "Before", slug: "before", time_zone: "Asia/Riyadh", contact_email: null, version: 4 }] };
+          if (sql.includes("app.save_tenant_workspace")) {
+            assert.deepEqual(values.slice(11, 14), [null, "Asia/Riyadh", "help@example.test"], "a field left out keeps its saved value");
+            return { rows: [{ tenant_id: tenantId, name: "After", slug: "before", time_zone: "Asia/Riyadh", contact_email: "help@example.test", version: 5 }] };
+          }
+          if (sql.includes("AS pending")) return { rows: [{ pending: true }] };
+          if (sql.includes("INSERT INTO audit_events")) { calls.push(values); return { rows: [] }; }
           throw new Error(`Unexpected SQL ${sql}`);
         },
       });
     },
   };
-  const controller = new TenantAdministrationController(database, {}, {});
+  const woken = [];
+  const controller = new TenantAdministrationController(database, {}, {}, {}, { wake: tenantId => woken.push(tenantId) });
   const result = await controller.updateWorkspace(ownerRequest, {
     expectedVersion: 4,
     name: "After",
@@ -116,31 +132,106 @@ test("workspace updates use optimistic concurrency and append immutable audit ev
     defaultTheme: "DARK",
     groupDisclosureEnabled: true,
     groupDisclosureMessage: "Matched operational references are tracked as cases.",
-    ssoEnforcementRequested: true,
-    ssoProviderName: "Example Identity",
-    ssoIssuer: "https://identity.example.test",
-    ssoEmailDomains: ["example.test"],
     mfaRequiredRoles: ["tenant_owner", "tenant_admin"],
     sessionTimeoutMinutes: 480,
     privilegedReauthMinutes: 15,
     supportAccessRequiresApproval: true,
+    contactEmail: " Help@Example.test ",
   });
   assert.equal(result.version, 5);
+  assert.deepEqual(woken, [ownerRequest.principal.tenantId], "a time zone the help desk lacks is sent at once");
   assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].slice(5, 7), [
+    { name: "Before", contact_email: null, version: 4 },
+    { name: "After", contact_email: "help@example.test", version: 5 },
+  ], "the audit entry holds only what changed");
 });
 
-test("workspace policy validation rejects secret-bearing issuer URLs and unsafe activation metadata", async () => {
+test("workspace profile rejects an unknown language, a made-up time zone and a bad contact email", async () => {
   const controller = new TenantAdministrationController({ withTenant: async () => assert.fail("database must not be called") }, {}, {});
   const base = {
     expectedVersion: 1,name: "Workspace",slug: "workspace",accentColor: "#5B5BD6",defaultTheme: "DARK",
-    groupDisclosureEnabled: true,groupDisclosureMessage: "Disclosure",ssoEnforcementRequested: true,
-    ssoProviderName: "Identity",ssoEmailDomains: ["example.test"],mfaRequiredRoles: ["tenant_owner"],
+    groupDisclosureEnabled: true,groupDisclosureMessage: "Disclosure",mfaRequiredRoles: ["tenant_owner"],
     sessionTimeoutMinutes: 480,privilegedReauthMinutes: 15,supportAccessRequiresApproval: true,
   };
-  await assert.rejects(
-    () => controller.updateWorkspace(ownerRequest, { ...base, ssoIssuer: "https://fixture:placeholder@api.example.test/path" }),
-    (error) => error instanceof BadRequestException && /without credentials, query, or fragment/.test(error.message),
-  );
+  for (const change of [
+    { defaultLocale: "fr" }, { defaultLocale: 1 },
+    { timeZone: "Mars/Base" }, { timeZone: "+03:00" }, { timeZone: 3 },
+    { contactEmail: "not-an-email" },
+  ]) await assert.rejects(() => controller.updateWorkspace(ownerRequest, { ...base, ...change }), BadRequestException, JSON.stringify(change));
+});
+
+test("text on the workspace color always reads at 4.5:1 or better", () => {
+  const luminance = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((start) => {
+      const value = Number.parseInt(hex.slice(start, start + 2), 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  for (let value = 0; value <= 0xffffff; value += 0x010305) {
+    const color = `#${value.toString(16).padStart(6, "0")}`;
+    const [dark, light] = [luminance(color), luminance(readableTextOn(color))].sort((a, b) => a - b);
+    assert.ok((light + 0.05) / (dark + 0.05) >= 4.5, color);
+  }
+});
+
+test("security policy changes need a fresh sign-in but branding does not", async () => {
+  const stored = {
+    name: "Workspace", slug: "workspace", accent_color: "#5B5BD6", default_theme: "DARK",
+    group_disclosure_enabled: true, group_disclosure_message: "Disclosure",
+    mfa_required_roles: ["tenant_owner", "tenant_admin"], session_timeout_minutes: "480", privileged_reauth_minutes: 15,
+    support_access_requires_approval: true, version: 1,
+  };
+  const body = {
+    expectedVersion: 1, name: "Renamed", slug: "workspace", accentColor: "#112233", defaultTheme: "LIGHT",
+    groupDisclosureEnabled: true, groupDisclosureMessage: "Disclosure",
+    mfaRequiredRoles: ["tenant_admin", "tenant_owner"], sessionTimeoutMinutes: 480, privilegedReauthMinutes: 15,
+    supportAccessRequiresApproval: true,
+  };
+  let writes = 0;
+  const controller = new TenantAdministrationController({ withTenant: async (_tenantId, operation) => operation({ query: async (sql) => {
+    if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
+    if (sql.includes("FROM tenants t JOIN tenant_settings")) return { rows: [stored] };
+    if (sql.includes("app.save_tenant_workspace")) { writes += 1; return { rows: [{ version: 2 }] }; }
+    if (sql.includes("AS pending")) return { rows: [{ pending: false }] };
+    if (sql.includes("INSERT INTO audit_events")) return { rows: [] };
+    assert.fail(`Unexpected SQL ${sql}`);
+  } }) }, {}, {});
+  await controller.updateWorkspace(staleOwnerRequest, body);
+  assert.equal(writes, 1);
+  for (const change of [
+    { privilegedReauthMinutes: 120 }, { sessionTimeoutMinutes: 1440 }, { mfaRequiredRoles: ["tenant_owner"] },
+  ]) await assert.rejects(() => controller.updateWorkspace(staleOwnerRequest, { ...body, ...change }), needsReauthentication, JSON.stringify(change));
+  assert.equal(writes, 1);
+  await controller.updateWorkspace(ownerRequest, { ...body, privilegedReauthMinutes: 120 });
+  assert.equal(writes, 2);
+});
+
+test("giving, changing and removing workspace access needs a fresh sign-in", async () => {
+  const member = { id: "30000000-0000-4000-8000-000000000005", user_id: "40000000-0000-4000-8000-000000000005",
+    role: "agent", state: "ACTIVE", version: 1, whatsapp_numbers: [] };
+  let writes = 0;
+  const controller = new TenantAdministrationController({ withTenant: async (_tenantId, operation) => operation({ query: async (sql) => {
+    if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
+    if (sql.includes("pg_advisory_xact_lock") || sql.includes("idempotency_key=$2")) return { rows: [] };
+    if (sql.includes("FOR UPDATE OF m")) return { rows: [member] };
+    if (sql.startsWith("UPDATE tenant_memberships")) { writes += 1; return { rows: [{ ...member, version: 2 }] }; }
+    if (sql.includes("INSERT INTO audit_events")) return { rows: [] };
+    assert.fail(`Unexpected SQL ${sql}`);
+  } }) }, { issue: () => assert.fail("no invitation token before a fresh sign-in") }, {});
+  const passwordOnly = { ...ownerRequest, principal: { ...ownerRequest.principal, authenticationMethods: ["pwd"] } };
+  for (const request of [staleOwnerRequest, passwordOnly]) {
+    await assert.rejects(() => controller.invite(request, "stale-invite", { email: "next@example.test", role: "agent", expiresInDays: 7 }), needsReauthentication);
+    await assert.rejects(() => controller.resend(request, member.id, "stale-resend", { expiresInDays: 7 }), needsReauthentication);
+    await assert.rejects(() => controller.updateMember(request, member.id, { role: "tenant_owner", state: "ACTIVE", expectedVersion: 1 }), needsReauthentication);
+    await assert.rejects(() => controller.updateMember(request, member.id, { role: "agent", state: "SUSPENDED", expectedVersion: 1 }), needsReauthentication);
+    await assert.rejects(() => controller.removeMember(request, member.id, { expectedVersion: 1 }), needsReauthentication);
+  }
+  assert.equal(writes, 0);
+  // Saving phone numbers alone does not change access.
+  await controller.updateMember(staleOwnerRequest, member.id, { role: "agent", state: "ACTIVE", expectedVersion: 1, whatsappNumbers: [] });
+  assert.equal(writes, 1);
 });
 
 test("tenant administrators cannot invite or mutate owner access", async () => {
@@ -228,6 +319,7 @@ test("resend and revoke never mutate an invitation while any delivery is sending
     created_at: "2026-09-04T00:00:00.000Z", updated_at: "2026-09-04T00:00:00.000Z",
   };
   const database = { withTenant: async (_tenantId, operation) => operation({ query: async (sql) => {
+    if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
     if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
     if (sql.includes("idempotency_key=$2")) return { rows: [] };
     if (sql.includes("FROM tenant_invitations WHERE")) return { rows: [invitation] };
@@ -255,6 +347,7 @@ test("unknown invitation delivery requires explicit verification before resend",
       created_at: "2026-09-04T00:00:00.000Z", updated_at: "2026-09-04T00:00:00.000Z",
     };
     const database = { withTenant: async (_tenantId, operation) => operation({ query: async (sql) => {
+      if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
       if (sql.includes("pg_advisory_xact_lock") || sql.includes("idempotency_key=$2")) return { rows: [] };
       if (sql.includes("FROM tenant_invitations WHERE")) return { rows: [invitation] };
       if (sql.includes("state IN ('PENDING','SENDING','FAILED_RETRYABLE')")) return { rows: [] };
@@ -280,6 +373,7 @@ test("verified unknown resend records the decision and queues exactly one replac
   let audit;
   let receipt;
   const database = { withTenant: async (_tenantId, operation) => operation({ query: async (sql, values) => {
+    if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
     if (sql.includes("pg_advisory_xact_lock")) return { rows: [] };
     if (sql.includes("idempotency_key=$2")) return { rows: receipt ? [receipt] : [] };
     if (sql.includes("FROM tenant_invitations WHERE")) return { rows: [invitation] };
@@ -446,6 +540,7 @@ test("member mutations prevent self-lockout and removal of the last active owner
   );
 
   const lastOwnerDatabase = { withTenant: async (_tenantId, operation) => operation({ query: async (sql) => {
+    if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
     if (sql.includes("FOR UPDATE OF m")) return { rows: [{ id: "30000000-0000-4000-8000-000000000004", user_id: "40000000-0000-4000-8000-000000000004", email: "last@example.test", display_name: "Last", role: "tenant_owner", state: "ACTIVE", version: 1 }] };
     if (sql.startsWith("DELETE FROM tenant_memberships")) throw new Error("WASALX_LAST_ACTIVE_OWNER");
     throw new Error(`Unexpected SQL ${sql}`);
@@ -459,14 +554,14 @@ test("member mutations prevent self-lockout and removal of the last active owner
 test("portal tenant administration has full states, recovery, accessibility, and no-store BFFs", async () => {
   for (const key of [
     "shell.settings.people", "tenant.settings.errors.unavailable", "tenant.settings.actions.reload",
-    "tenant.settings.actions.discard", "tenant.settings.identity.enforceTitle", "tenant.settings.security.pendingTitle",
+    "tenant.settings.actions.discard", "companySignIn.require",
     "tenant.team.invite.title", "tenant.team.member.removeTitle", "people.member.self", "tenant.settings.readOnly.title",
     "tenant.settings.general.disclosureHelp",
   ]) assert.match(app, new RegExp(key.replaceAll(".", "\\.")));
-  for (const evidence of ["workspace-disclosure", "sso-provider", "session-timeout", "beforeunload"])
+  for (const evidence of ["workspace-disclosure", "company-domain", "session-timeout", "beforeunload"])
     assert.match(app, new RegExp(evidence));
   for (const copy of [
-    "Settings unavailable", "Everyone must use it",
+    "Settings unavailable", "Require it for company addresses",
     "Invite someone", "If you change the text, each group gets the new one once",
     "Turning a group on does not send it",
   ]) assert.match(tenantMessages, new RegExp(copy));

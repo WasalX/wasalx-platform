@@ -6,17 +6,29 @@ import { acceptCoexistence, type CoexistenceIngressInput } from "./meta-coexiste
 import type { MetaRoutingEvidence } from "@wasalx/core/meta-routing";
 import { resolveMetaTestStatusRecipientLink, type MetaTestRecipientLink } from "@wasalx/core/meta-test-recipient-link";
 import { parseWahaTestRecipientAllowlist } from "@wasalx/core/waha-test-recipient-scope";
+import type { TenantRole } from "@wasalx/core/tenant-permissions";
 import { setMetaTestPhoneTransaction } from "@wasalx/core/meta-test-phone-policy";
 import type { parseMetaMarketingPreferences } from "@wasalx/core/meta-marketing-preferences";
+
+/** A plan's blocking limit, raised by app.enforce_billing_limit wherever one more item is added. */
+function planLimitError(error:unknown){
+  if(!error||typeof error!=="object"||!("code" in error)||error.code!=="WX402")return undefined;
+  return new ConflictException({statusCode:409,error:"Conflict",code:"PLAN_LIMIT_REACHED",message:"The plan limit is reached. Change the plan or remove something first.",limit:"detail" in error?error.detail:undefined});
+}
 
 @Injectable()
 export class DatabaseService implements OnModuleDestroy {
   private readonly pool:Pool;
-  constructor(){const connectionString=process.env.DATABASE_URL;if(!connectionString)throw new Error("DATABASE_URL is required");this.pool=new Pool({connectionString,max:Number(process.env.DATABASE_POOL_SIZE??20),statement_timeout:15_000,application_name:"wasalx-control-api"})}
-  async withTenant<T>(tenantId:string,operation:(client:PoolClient)=>Promise<T>){const client=await this.pool.connect();try{await client.query("BEGIN");await setMetaTestPhoneTransaction(client,tenantId);const result=await operation(client);await client.query("COMMIT");return result}catch(error){await client.query("ROLLBACK");throw error}finally{client.release()}}
+  constructor(){const connectionString=process.env.DATABASE_URL;if(!connectionString)throw new Error("DATABASE_URL is required");this.pool=new Pool({connectionString,/* Compiling plans costs more than these short reads take. */options:"-c jit=off",max:Number(process.env.DATABASE_POOL_SIZE??20),statement_timeout:15_000,application_name:"wasalx-control-api"})}
+  async withTenant<T>(tenantId:string,operation:(client:PoolClient)=>Promise<T>){const client=await this.pool.connect();try{await client.query("BEGIN");await setMetaTestPhoneTransaction(client,tenantId);const result=await operation(client);await client.query("COMMIT");return result}catch(error){await client.query("ROLLBACK");throw planLimitError(error)??error}finally{client.release()}}
   async ready(){const result=await this.pool.query<{ok:number}>("SELECT 1 AS ok");return result.rows[0]?.ok===1}
   async pendingNativeMembershipTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_native_membership_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}
+  async pendingNotificationTenants() {
+    const result = await this.pool.query<{ tenant_id: string }>("SELECT app.pending_notification_tenants() AS tenant_id");
+    return result.rows.map((row) => row.tenant_id);
+  }
   async pendingNativeRoutingTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_native_routing_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}
+  async pendingHelpDeskTimeZoneTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_help_desk_time_zone_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}
   async receiveMetaDeletionReceipt(input:{appId:string;subjectDigest:string;payloadSha256:string;verificationKeyFingerprint:string;locator:string;issuedAt:number;expires?:number;maxAgeSeconds:number;retentionDays:number}) {
     const result=await this.pool.query<{result:{locator:string}}>("SELECT app.accept_meta_deletion_receipt($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",[input.appId,input.subjectDigest,input.payloadSha256,input.verificationKeyFingerprint,input.locator,input.issuedAt,input.expires??null,input.maxAgeSeconds,input.retentionDays]);
     if(!result.rows[0]?.result?.locator)throw new Error("Deletion receipt is unavailable");return result.rows[0].result;
@@ -30,6 +42,7 @@ export class DatabaseService implements OnModuleDestroy {
   async publicSite(){return(await this.pool.query<{site:Record<string,unknown>}>("SELECT app.public_site() AS site")).rows[0]!.site}
   async publicMessagingState(){return(await this.pool.query<{state:string}>("SELECT app.public_messaging_state() AS state")).rows[0]?.state??"unknown"}
   async rows<T extends QueryResultRow>(tenantId:string,sql:string,values:unknown[]=[]){return this.withTenant(tenantId,async(client)=>(await client.query<T>(sql,values)).rows)}
+  async resolveApiKey(digest:string){const result=await this.pool.query<{tenant_id:string;api_key_id:string;scopes:string[];touch_due:boolean}>("SELECT * FROM app.resolve_api_key($1)",[digest]);return result.rows[0]??null}
   async acceptTenantInvitation(input:{tokenHash:string;oidcSubject:string;email:string;displayName:string}){
     const result=await this.pool.query<{
       tenant_id:string;tenant_name:string;tenant_slug:string;user_id:string;membership_role:string;
@@ -38,6 +51,28 @@ export class DatabaseService implements OnModuleDestroy {
     ]);
     return result.rows[0]??null;
   }
+  async previewTenantInvitation(tokenHash:string){
+    const result=await this.pool.query<{invited_email:string;invited_name:string|null;tenant_name:string}>(
+      "SELECT * FROM app.preview_tenant_invitation($1)",[tokenHash],
+    );
+    return result.rows[0]??null;
+  }
+  /** Audits and locks the invitation while `create` runs; a failure leaves neither. */
+  async withInvitationAccount<T>(tokenHash:string,create:(email:string)=>Promise<T>){
+    const client=await this.pool.connect();
+    try{
+      await client.query("BEGIN");
+      const {rows}=await client.query<{invited_email:string}>("SELECT * FROM app.begin_invitation_account($1)",[tokenHash]);
+      const result=await create(rows[0]!.invited_email);
+      await client.query("COMMIT");
+      return result;
+    }catch(error){
+      await client.query("ROLLBACK");
+      throw error;
+    }finally{
+      client.release();
+    }
+  }
   async resolveWahaWebhookRoute(routeHash:string){const result=await this.pool.query<WebhookRoute>("SELECT * FROM app.resolve_waha_webhook_route($1)",[routeHash]);return result.rows[0]??null}
   async resolveMetaWebhookRoute(externalKey:string){const result=await this.pool.query<WebhookRoute>("SELECT * FROM app.resolve_meta_webhook_route($1)",[externalKey]);return result.rows[0]??null}
   async metaTestStatusRecipientLink(route:WebhookRoute,status:Record<string,unknown>,appId=process.env.META_APP_ID??""){
@@ -45,6 +80,10 @@ export class DatabaseService implements OnModuleDestroy {
       tenantId:route.tenant_id,connectionId:route.connection_id,appId,
       scope:parseWahaTestRecipientAllowlist(process.env.WASALX_TEST_RECIPIENT_ALLOWLIST),status,
     }));
+  }
+  async resolveMetaWebhookApp(appId:string){
+    const row=(await this.pool.query<{app_id:string;secret_reference:string;verify_token_reference:string;enabled:boolean}>("SELECT * FROM app.resolve_meta_webhook_app($1)",[appId])).rows[0];
+    return row?{appId:row.app_id,secretReference:row.secret_reference,verifyTokenReference:row.verify_token_reference,enabled:row.enabled}:null;
   }
   async resolveMetaIdentityWebhookRoute(externalKey:string){const result=await this.pool.query<WebhookRoute>("SELECT * FROM app.resolve_meta_identity_webhook_route($1)",[externalKey]);return result.rows[0]??null}
   async acceptMetaCoexistenceEvent(route: WebhookRoute, input: CoexistenceIngressInput, verifiedAppId?: string) {
@@ -64,6 +103,17 @@ export class DatabaseService implements OnModuleDestroy {
       [subject, after, afterNameSha256, requestedTenant, currentTenant],
     );
     return result.rows;
+  }
+  /** The workspace whose company sign-in serves this verified email domain. */
+  async companySignInWorkspace(domain: string) {
+    const { rows } = await this.pool.query<{ id: string | null }>("SELECT app.company_sign_in_workspace($1) AS id", [domain]);
+    return rows[0]?.id ?? null;
+  }
+  /** Which of these workspaces require this person to use company sign-in. */
+  async companySignInRequired(subject: string, tenantIds: string[]) {
+    const { rows } = await this.pool.query<{ id: string }>(
+      "SELECT DISTINCT app.company_sign_in_required($1,$2::uuid[]) AS id", [subject, tenantIds]);
+    return rows.map(({ id }) => id);
   }
   async acceptWebhookEvent(route:WebhookRoute,input:{providerEventId:string;eventType:string;payload:unknown;payloadSha256:string;routeKey:string;providerSessionKey:string;providerEngine:string;metaRoutingEvidence?:MetaRoutingEvidence;metaTestRecipientLink?:MetaTestRecipientLink;marketingPreference?:ReturnType<typeof parseMetaMarketingPreferences>[number]&{accountId:string}},verifiedAppId?:string){return this.withTenant(route.tenant_id,async client=>{
     const appId=verifiedAppId??process.env.META_APP_ID;
@@ -198,7 +248,7 @@ export type OidcMembership = OidcAccount & (
       tenant_name: string;
       tenant_slug: string;
       tenant_state: string;
-      membership_role: "tenant_owner" | "tenant_admin" | "supervisor" | "agent" | "auditor";
+      membership_role: TenantRole;
       mfa_required_roles: string[] | null;
       session_timeout_minutes: number | null;
     }

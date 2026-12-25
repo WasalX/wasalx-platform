@@ -47,12 +47,12 @@ test("automation and tenant screens show no raw flow definition or developer ter
 
 test("audit filtering searches only the role-safe presentation already shown on screen", async () => {
   const source = readTenantPortalSource();
-  assert.match(source, /const filteredEntries = normalizedQuery\s*\? entries\.filter\(\(row\) => Object\.values\(presentation\(row\)\)/u);
+  assert.match(source, /const filteredEntries = entries\.filter\(\(row\) => matchesAuditFilter\(row, activeFilter\)\s*&& \(!normalizedQuery \|\| Object\.values\(presentation\(row\)\)/u);
   assert.match(source, /<Toolbar query=\{query\} setQuery=\{setQuery\} placeholder=\{t\("tenant\.audit\.search"\)\}>/u);
   // The filtered entries, and only they, become the day groups whose rows show that same presentation.
   assert.match(source, /for \(const row of filteredEntries\) \{[\s\S]{0,240}days\.push\(\{ day, rows: \[row\] \}\)/u);
   assert.match(source, /days\.map\(\(\{ day, rows: dayRows \}\) =>[\s\S]*?dayRows\.map\(\(row\) => \{\s*const entry = presentation\(row\);/u);
-  assert.match(source, /filteredEntries\.length \? <Card[\s\S]*? : <Card><EmptyNote icon="list" title=\{t\(entries\.length \? "tenant\.audit\.noMatchesTitle" : "tenant\.audit\.emptyTitle"\)/u);
+  assert.match(source, /filteredEntries\.length \? <Card[\s\S]*? : <Card><EmptyNote icon="list" title=\{t\(hasActiveFilters \? "tenant\.audit\.noMatchesTitle" : "tenant\.audit\.emptyTitle"\)/u);
 });
 
 test("platform console copy names a provider only on its figures and never an internal component", async () => {

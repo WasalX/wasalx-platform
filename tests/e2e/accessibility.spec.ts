@@ -18,6 +18,7 @@ const SETTINGS_TABS = [
   "general",
   "security",
   "privacy",
+  "developer",
   "mailboxes",
   "hours",
   "targets",

@@ -4,6 +4,8 @@ import { englishMarketingMessages } from "./marketing.ts";
 import { englishPlatformMessages } from "./platform.ts";
 import { englishEntryMessages } from "./entry.ts";
 import { englishOperatorMessages } from "./operator.ts";
+import { englishOperatorBillingMessages } from "./operator-billing.ts";
+import { englishPlatformSettingsMessages } from "./platform-settings.ts";
 import { englishWorkspaceMessages } from "./workspace.ts";
 
 export const englishMessages = {
@@ -14,4 +16,6 @@ export const englishMessages = {
   ...englishPlatformMessages,
   ...englishEntryMessages,
   ...englishOperatorMessages,
+  ...englishPlatformSettingsMessages,
+  ...englishOperatorBillingMessages,
 } as const;

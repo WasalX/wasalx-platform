@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import styles from "./AccountPanel.module.css";
+import { AlertPreferences } from "./AlertPreferences";
 import { AvailabilityRow } from "./AvailabilityRow";
 import { Avatar, Card, SectionHead } from "./design-system/kit";
 import { Button } from "./design-system/primitives";
@@ -24,6 +25,11 @@ export function AccountPanel(props: {
   onThemeChange: (choice: ThemeChoice) => void;
   /** Absent for people who cannot answer conversations. Must keep its identity between renders. */
   availability?: WorkspaceExecutor;
+  /** Who to ask about this workspace, when it names someone. */
+  contactEmail?: string | null;
+  mutationHeaders: Record<string, string>;
+  /** Absent where there are no release notes to read. */
+  onOpenReleases?: () => void;
   signingOut: boolean;
   onSignOut: () => void;
 }) {
@@ -84,10 +90,25 @@ export function AccountPanel(props: {
             <span aria-hidden="true" />
           </button>
         </div>
+        {props.onOpenReleases ? (
+          <div className={styles.setting}>
+            <span>{t("shell.settings.releases")}</span>
+            <Button onClick={props.onOpenReleases}>{t("releases.open")}</Button>
+          </div>
+        ) : null}
       </Card>
+      <AlertPreferences mutationHeaders={props.mutationHeaders} />
       <Card aria-labelledby="account-workspaces" className={styles.workspaces}>
         <SectionHead id="account-workspaces" title={t("account.workspaces")} />
         {props.workspace}
+        {props.contactEmail ? (
+          <div className={styles.setting}>
+            <span>{t("account.contact")}</span>
+            <a className={styles.contact} href={`mailto:${props.contactEmail}`}>
+              <bdi dir="ltr">{props.contactEmail}</bdi>
+            </a>
+          </div>
+        ) : null}
       </Card>
       <Button
         className={styles.signOut}

@@ -9,7 +9,14 @@ export const englishAccountMessages = {
   "account.availabilityFailed": "Your availability did not change. Try again.",
   "account.availabilityUnknown": "We could not confirm this change.",
   "account.checkAgain": "Check again",
+  "account.contact": "Workspace contact",
   "account.workspaces": "Workspaces",
+  "alerts.title": "Alerts",
+  "alerts.hint":
+    "Choose which problems reach you, and how. This applies to you in this workspace only.",
+  "alerts.inApp": "In WasalX",
+  "alerts.email": "Email",
+  "alerts.failed": "Your choice was not saved. Try again.",
   "auditLog.today": "Today",
   "auditLog.yesterday": "Yesterday",
   "auditLog.areaLabel": "Area",
@@ -33,14 +40,16 @@ export const englishAccountMessages = {
   "auditLog.area.delivery": "Messages",
   "auditLog.area.review": "Reviews",
   "auditLog.area.integration": "Help desk",
+  "auditLog.area.developer": "API and webhooks",
   "auditLog.area.audit": "Audit log",
   "auditLog.area.workspace": "Workspace",
+  "auditLog.action.account.sign_in_created": "created a sign-in account",
   "auditLog.action.team.membership_updated": "changed a person's access",
   "auditLog.action.team.membership_removed":
     "removed a person from the workspace",
   "auditLog.action.team.invitation_created": "invited a person",
   "auditLog.action.team.invitation_resent": "sent an invitation again",
-  "auditLog.action.team.invitation_revoked": "canceled an invitation",
+  "auditLog.action.team.invitation_revoked": "cancelled an invitation",
   "auditLog.action.team.invitation_expired": "closed an expired invitation",
   "auditLog.action.team.service_access_changed":
     "changed the access of WasalX automations",
@@ -48,12 +57,28 @@ export const englishAccountMessages = {
   "auditLog.action.support_access.approved": "approved support access",
   "auditLog.action.support_access.denied": "declined support access",
   "auditLog.action.support_access.revoked": "ended support access",
+  "auditLog.action.settings.company_sign_in_saved": "saved company sign-in",
+  "auditLog.action.settings.company_sign_in_removed": "removed company sign-in",
+  "auditLog.action.settings.company_sign_in_required":
+    "required company sign-in",
+  "auditLog.action.settings.company_sign_in_made_optional":
+    "made company sign-in optional",
+  "auditLog.action.settings.sign_in_domain_added": "added a sign-in domain",
+  "auditLog.action.settings.sign_in_domain_verified":
+    "verified a sign-in domain",
+  "auditLog.action.settings.sign_in_domain_removed": "removed a sign-in domain",
   "auditLog.action.settings.workspace_updated":
     "changed the workspace settings",
+  "auditLog.action.settings.workspace_logo_changed":
+    "changed the workspace logo",
+  "auditLog.action.settings.workspace_logo_removed":
+    "removed the workspace logo",
   "auditLog.action.settings.conversation_setup_changed":
     "changed the conversation settings",
   "auditLog.action.settings.customer_email_changed":
     "changed the customer email settings",
+  "auditLog.action.notification.preference_updated":
+    "changed which alerts they get",
   "auditLog.action.privacy.retention_policy_updated":
     "changed how long data is kept",
   "auditLog.action.privacy.export_requested": "asked for a data export",
@@ -90,10 +115,74 @@ export const englishAccountMessages = {
   "auditLog.action.delivery.retry_requested": "asked to send a message again",
   "auditLog.action.client_routing.created": "created a client route",
   "auditLog.action.client_routing.activated": "turned on a client route",
+  "auditLog.action.developer.api_key_created": "created an API key",
+  "auditLog.action.developer.api_key_revoked": "revoked an API key",
+  "auditLog.action.developer.webhook_created": "added a webhook",
+  "auditLog.action.developer.webhook_updated": "changed a webhook",
+  "auditLog.action.developer.webhook_deleted": "deleted a webhook",
+  "auditLog.action.developer.webhook_secret_replaced": "replaced a webhook’s signing secret",
+  "auditLog.action.developer.webhook_event_resent": "sent a webhook event again",
   "auditLog.action.review.resolved": "resolved a review",
   "auditLog.action.review.discarded": "closed a review without action",
   "auditLog.action.meta.statement.exported":
     "exported a WhatsApp cost statement",
   "auditLog.action.meta.cost.exported": "exported WhatsApp costs",
   "auditLog.action.audit.exported": "exported the audit log",
+  "auditLog.before": "Before",
+  "auditLog.after": "After",
+  "auditLog.changes": "What was recorded",
+  "auditLog.personLabel": "Person",
+  "auditLog.everyone": "Everyone",
+  "auditLog.actorGroup.support": "WasalX support",
+  "auditLog.actorGroup.helpdesk": "Help desk accounts",
+  "auditLog.actorGroup.automation": "WasalX automation",
+  "auditLog.periodLabel": "Period",
+  "auditLog.period.any": "Any time",
+  "auditLog.period.7": "Last 7 days",
+  "auditLog.period.30": "Last 30 days",
+  "auditLog.period.90": "Last 90 days",
+  "auditLog.period.custom": "Choose dates",
+  "auditLog.from": "From",
+  "auditLog.through": "Through",
+  "auditLog.exportFiltered":
+    "The export keeps the area and person chosen on the page. Passwords, keys and message text are left out.",
+  "auditLog.area.billing": "Billing",
+  "auditLog.area.release": "Releases",
+  "auditLog.area.account": "Accounts",
+  "auditLog.area.platform": "WasalX platform",
+  "auditLog.area.notification": "Notifications",
+  "auditLog.area.template": "Message templates",
+  "auditLog.action.metering.quota_changed": "changed a usage limit",
+  "auditLog.action.support_access.requested": "asked for support access",
+  "auditLog.action.support_access.cancelled":
+    "cancelled a support access request",
+  "auditLog.action.support_access.metadata_inspected":
+    "looked at the workspace status",
+  "auditLog.action.support_access.expired": "closed expired support access",
+  "auditLog.action.tenant.suspension_requested":
+    "started suspending the workspace",
+  "auditLog.action.tenant.resumption_requested":
+    "started resuming the workspace",
+  "auditLog.action.billing.plan_changed": "changed the plan",
+  "auditLog.action.billing.subscription_cancelled": "cancelled the plan",
+  "auditLog.action.billing.subscription_ended": "ended the plan",
+  "auditLog.action.billing.subscription_renewed": "renewed the plan",
+  "auditLog.action.billing.details_updated": "changed the billing details",
+  "auditLog.action.billing.payment_recorded": "recorded a payment",
+  "auditLog.action.billing.invoice_voided": "voided an invoice",
+  "auditLog.action.billing.invoice_downloaded": "downloaded an invoice",
+  "auditLog.action.billing.invoices_exported": "exported the invoices",
+  "auditLog.action.platform.feature_access_changed":
+    "changed access to a feature",
+  "auditLog.action.workspace.closing_requested":
+    "started closing the workspace",
+  "auditLog.action.workspace.closing_cancelled":
+    "cancelled closing the workspace",
+  "auditLog.action.workspace.closing_retried": "retried a closing step",
+  "auditLog.action.workspace.grace_period_started":
+    "started the grace period before deletion",
+  "auditLog.action.workspace.deletion_started": "started deleting the data",
+  "auditLog.action.workspace.data_deleted": "finished deleting the data",
+  "auditLog.action.workspace.closed": "closed the workspace",
+  "auditLog.action.team.invitation_accepted": "accepted an invitation",
 } as const;

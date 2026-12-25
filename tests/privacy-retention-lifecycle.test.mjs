@@ -182,6 +182,13 @@ test("media download signatures use AWS byte-order when response metadata is sig
       "response-content-disposition",
       "response-content-type",
     ]);
+    const exportKey = `tenants/${tenantId}/privacy-exports/30000000-0000-4000-8000-000000000003.json`;
+    assert.match(await new PrivacyArtifactService().signedDownloadUrl(tenantId, exportKey, 60), /privacy-exports/u);
+    await assert.rejects(
+      () => new PrivacyArtifactService().signedDownloadUrl("20000000-0000-4000-8000-000000000002", exportKey, 60),
+      /artifact reference is invalid/u,
+      "one workspace must not sign another workspace's export",
+    );
   } finally {
     for (const key of keys) {
       if (saved[key] === undefined) delete process.env[key];

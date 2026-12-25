@@ -1,3 +1,4 @@
+import { companySignInAlias } from "../../../packages/core/src/company-sign-in.ts";
 import { notFound } from "next/navigation";
 import { NextResponse } from "next/server";
 import { isControlPlaneBackend } from "../../../lib/backend";
@@ -21,6 +22,9 @@ export async function GET(request:Request){
     returnTo:url.searchParams.get("return_to")??undefined,
     tenantId:current?.tenantId??url.searchParams.get("tenant_id")??undefined,
     stepUp,
+    // Company sign-in has no password here, so a fresh sign-in goes back to the company.
+    // Settings asks for it by name to try a new one.
+    provider:current&&url.searchParams.get("company")==="1"?companySignInAlias(current.tenantId):current?.identityProvider,
   });
   const target=authorizationUrl(transaction,challenge,locale);
   // "Sign in with another account" must show the identity provider's form instead of silently reusing the current session.

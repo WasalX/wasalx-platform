@@ -173,7 +173,7 @@ export async function verifyAccessRequests(adminUrl, appUrl, platformUrl) {
       [count("access_request.state_changed"), count("access_request.deleted")],
       [2, 1],
     );
-    assert.ok(count("access_request.list_viewed") >= 3);
+    assert.ok(count("access_request.listed") >= 3);
     assert.doesNotMatch(
       JSON.stringify(audit),
       /example\.invalid|Synthetic Person/u,

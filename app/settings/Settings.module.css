@@ -6,12 +6,14 @@
 
 .form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
   gap: var(--wx-space-4);
 }
 
 .card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-inline-size: 0;
   align-content: start;
   gap: var(--wx-space-3);
@@ -98,13 +100,24 @@
   min-inline-size: 11rem;
 }
 
-.address {
-  max-inline-size: 100%;
+.fact .factHelp {
+  flex: 0 0 100%;
 }
 
-.address.address input:not([type="color"]) {
-  inline-size: 11rem;
-  border: 0;
+.logo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.logo :global(.workspace-avatar) {
+  inline-size: var(--wx-control-height);
+  block-size: var(--wx-control-height);
+}
+
+.fact .logoError {
+  color: var(--danger);
 }
 
 .fact .color.color {
@@ -179,6 +192,9 @@
   justify-content: flex-end;
   gap: var(--wx-space-2);
 }
+.end > input {
+  padding-inline: var(--wx-space-2);
+}
 
 .save {
   display: flex;
@@ -189,6 +205,7 @@
 
 .editGroup {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--wx-space-3);
   border-block-start: 1px solid var(--border);
   padding-block-start: var(--wx-space-3);
@@ -237,6 +254,7 @@
 
 .list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: 0;
   padding: 0;
   list-style: none;

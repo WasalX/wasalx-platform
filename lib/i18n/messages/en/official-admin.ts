@@ -8,8 +8,7 @@ export const englishOfficialAdminMessages = {
   "officialAdmin.templates.search": "Search templates",
   "officialAdmin.templates.list": "Approved templates",
   "officialAdmin.templates.approved": "Approved",
-  "officialAdmin.templates.source":
-    "Templates are written and approved in Meta.",
+  "officialAdmin.templates.source": "Meta reviews and approves every template.",
   "officialAdmin.release.confirm": "Release {name}?",
   "officialAdmin.costs.month": "Month (UTC)",
   "officialAdmin.costs.custom": "Choose dates",

@@ -23,6 +23,7 @@ import { PlatformOperationsService } from "./platform-operations.service.js";
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
+  RequiresPlatform,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
 import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
@@ -36,12 +37,14 @@ export class PublicSiteEditorController {
   constructor(private readonly operations: PlatformOperationsService) {}
 
   @Get()
+  @RequiresPlatform("settings:manage")
   @Header("Cache-Control", "no-store")
   current() {
     return this.operations.publicSite();
   }
 
   @Get(":kind/history")
+  @RequiresPlatform("settings:manage")
   @Header("Cache-Control", "no-store")
   history(@Param("kind") kind: string, @Query("cursor") cursor?: string) {
     return this.operations.publicSiteHistory(
@@ -51,6 +54,7 @@ export class PublicSiteEditorController {
   }
 
   @Get(":kind/versions/:version")
+  @RequiresPlatform("settings:manage")
   @Header("Cache-Control", "no-store")
   version(@Param("kind") kind: string, @Param("version") version: string) {
     return this.operations.publicSiteVersion(
@@ -60,6 +64,7 @@ export class PublicSiteEditorController {
   }
 
   @Post(":kind")
+  @RequiresPlatform("settings:manage")
   @HttpCode(200)
   save(
     @Req() request: PlatformOperatorRequest,

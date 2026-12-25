@@ -1,3 +1,4 @@
+import { productFeatureEnabled } from "../../../packages/core/src/product-features.js";
 import type {ManagedFundingStore,ManagedFundingContext,FinancialCheckpoint,FundingReservation} from "./meta-managed-funding.js";
 import type {MetaActualRequestExecution} from "../../../packages/core/src/meta-account-policy.js";
 import type {MetaRuntimeEvidenceCandidate} from "./meta-request-provenance.js";
@@ -116,6 +117,7 @@ export type OperationFailure = {
 export interface ConnectionOperationStore extends ManagedFundingStore {
   coexistenceRequest?(job: ConnectionOperationJob, operationLeaseId: string, sessionLease: ProviderSessionLease,
     kind: "contacts" | "history", outcome: "CLAIMED" | "DISPATCH" | "ACCEPTED" | "REJECTED" | "UNKNOWN", requestId?: string): Promise<boolean>;
+  coexistenceEnabled?(tenantId: string): Promise<boolean>;
   finishCoexistence?(job: ConnectionOperationJob, operationLeaseId: string, sessionLease: ProviderSessionLease | undefined): Promise<void>;
   assertMetaSignupCurrent?(job: ConnectionOperationJob, operationLeaseId: string, sessionLease: ProviderSessionLease): Promise<void>;
   claimMetaSignupRegistration?(job: ConnectionOperationJob, operationLeaseId: string, sessionLease: ProviderSessionLease, attemptId: string): Promise<boolean>;
@@ -238,11 +240,11 @@ export class ConnectionOperationRepository implements ConnectionOperationStore {
 
   async coexistenceRequest(job: ConnectionOperationJob, operationLeaseId: string, sessionLease: ProviderSessionLease,
     kind: "contacts" | "history", outcome: "CLAIMED" | "DISPATCH" | "ACCEPTED" | "REJECTED" | "UNKNOWN", requestId?: string) {
-    if (outcome === "DISPATCH" && (process.env.META_SIGNUP_ENABLED !== "true" || process.env.META_COEXISTENCE_ENABLED !== "true")) return false;
     const config = { appId: process.env.META_APP_ID ?? "", configId: process.env.META_SIGNUP_BUSINESS_APP_CONFIG_ID ?? "",
       graphVersion: process.env.META_GRAPH_VERSION ?? "", secretReference: process.env.META_APP_SECRET_REFERENCE ?? "",
       origin: process.env.PORTAL_PUBLIC_ORIGIN ?? "", payerMode: "CUSTOMER", variant: "BUSINESS_APP" };
     return this.tenant(job.tenantId, async client => {
+      if (outcome === "DISPATCH" && !(await this.signupEnabled(client, true))) return false;
       await this.lockOperationFence(client, job, operationLeaseId);
       if (!(await this.lockConnection(client, job)).metaBindingCurrent) throw new ConnectionOperationLeaseLostError();
       await this.lockSessionFence(client, job, sessionLease);
@@ -272,13 +274,22 @@ export class ConnectionOperationRepository implements ConnectionOperationStore {
     });
   }
 
+  coexistenceEnabled(tenantId: string) {
+    return this.tenant(tenantId, client => productFeatureEnabled(client, "meta.coexistence"));
+  }
+
+  private async signupEnabled(client: PoolClient, businessApp: boolean) {
+    return await productFeatureEnabled(client, "meta.guided-signup")
+      && (!businessApp || await productFeatureEnabled(client, "meta.coexistence"));
+  }
+
   private async signupCurrent(client: PoolClient, job: ConnectionOperationJob) {
     const marker = job.providerSession?.providerStateData.metaSignup as Record<string, unknown> | undefined;
     const businessApp = marker?.variant === "BUSINESS_APP";
     const config = { appId: process.env.META_APP_ID ?? "", configId: (businessApp ? process.env.META_SIGNUP_BUSINESS_APP_CONFIG_ID : process.env.META_SIGNUP_CUSTOMER_CONFIG_ID) ?? "",
       graphVersion: process.env.META_GRAPH_VERSION ?? "", secretReference: process.env.META_APP_SECRET_REFERENCE ?? "",
       origin: process.env.PORTAL_PUBLIC_ORIGIN ?? "", payerMode: "CUSTOMER", ...(businessApp ? { variant: "BUSINESS_APP" } : {}) };
-    if (process.env.META_SIGNUP_ENABLED !== "true" || (businessApp && process.env.META_COEXISTENCE_ENABLED !== "true") || !marker) throw new ProviderError("Account setup configuration changed.", false, "META_SIGNUP_STATE_INVALID");
+    if (!marker || !(await this.signupEnabled(client, businessApp))) throw new ProviderError("Account setup configuration changed.", false, "META_SIGNUP_STATE_INVALID");
     const current = await client.query<{ current: boolean }>("SELECT app.meta_signup_operation_current($1,$2,$3,$4,$5,$6,$7,$8,$9) AS current",
       [job.tenantId, marker.attemptId, job.connectionId, job.id, config, job.providerSession?.opaqueSessionId,
         job.providerSession?.providerStateData.wabaId, marker.businessId,

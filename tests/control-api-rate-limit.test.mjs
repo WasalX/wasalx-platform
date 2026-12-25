@@ -45,7 +45,7 @@ function service(environment, redis) {
   }
 }
 
-function request(principal, handler = () => undefined) {
+function request(principal, handler = () => undefined, apiKey = undefined) {
   const headers = {};
   return {
     headers,
@@ -53,7 +53,7 @@ function request(principal, handler = () => undefined) {
       getHandler: () => handler,
       getClass: () => class {},
       switchToHttp: () => ({
-        getRequest: () => ({ principal }),
+        getRequest: () => ({ principal, apiKey }),
         getResponse: () => ({
           header: (name, value) => {
             headers[name] = value;
@@ -85,6 +85,25 @@ test("one member's limit does not affect a colleague or the same person in anoth
     await guard.canActivate(request(member("one", "tenant-b")).context),
     true,
   );
+});
+
+test("each API key has its own limit", async () => {
+  const guard = new RateLimitGuard(
+    service({ RATE_LIMIT_MEMBER_PER_MINUTE: "60" }, memoryRedis()),
+    new Reflector(),
+  );
+  const call = (id) =>
+    request(undefined, undefined, { id, tenantId: "tenant-a" });
+  for (let index = 0; index < 60; index += 1)
+    assert.equal(await guard.canActivate(call("key-1").context), true);
+  const limited = call("key-1");
+  await assert.rejects(
+    guard.canActivate(limited.context),
+    (error) => error.getStatus() === 429,
+  );
+  assert.equal(limited.headers["retry-after"], "42");
+  assert.equal(await guard.canActivate(call("key-2").context), true);
+  assert.equal(await guard.canActivate(request(member("key-1")).context), true);
 });
 
 test("invitation email is limited for the whole workspace", async () => {

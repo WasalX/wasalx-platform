@@ -24,6 +24,7 @@ import { PlatformOperationsService } from "./platform-operations.service.js";
 import {
   PlatformOperatorGuard,
   PlatformOperatorOnly,
+  RequiresPlatform,
   SkipTenantAuthentication,
 } from "./platform-operator-auth.js";
 import { SecretProvisioningService } from "./secret-provisioning.service.js";
@@ -117,6 +118,7 @@ export class AccessRequestReviewController {
   constructor(private readonly operations: PlatformOperationsService) {}
 
   @Get()
+  @RequiresPlatform("workspaces:manage")
   list(
     @Req() request: PlatformOperatorRequest,
     @Query("view") view = "open",
@@ -147,6 +149,7 @@ export class AccessRequestReviewController {
   }
 
   @Post(":id/state")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(200)
   setState(
     @Req() request: PlatformOperatorRequest,
@@ -175,6 +178,7 @@ export class AccessRequestReviewController {
   }
 
   @Post(":id/delete")
+  @RequiresPlatform("workspaces:manage")
   @HttpCode(200)
   remove(@Req() request: PlatformOperatorRequest, @Param("id") id: string) {
     return this.operations.deleteAccessRequest(

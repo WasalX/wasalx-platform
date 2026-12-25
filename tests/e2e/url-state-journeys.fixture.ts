@@ -1,3 +1,5 @@
+import { matchesAuditFilter, parseAuditFilter } from "../../lib/audit-filter";
+import { AUDIT_AREAS } from "../../packages/core/src/audit-areas";
 import { navigateToView } from "./shell";
 import { expect, test, type Page } from "@playwright/test";
 import type { TeamAccessData } from "../../lib/control-plane-data";
@@ -331,6 +333,7 @@ export function registerUrlStateJourneys(
           "replies",
           "tags",
           "rating",
+          "developer",
           "teams",
         ].map(sectionLabel),
       );
@@ -354,9 +357,21 @@ export function registerUrlStateJourneys(
       page,
     }) => {
       await page.clock.setFixedTime(new Date(now));
-      await page.route("**/api/audit?*", (route) =>
-        route.fulfill({ json: auditRows }),
+      const person = {
+        id: "34180000-0000-4000-8000-000000000099",
+        display_name: "Fixture member",
+      };
+      await page.route("**/api/audit/people", (route) =>
+        route.fulfill({ json: [person] }),
       );
+      await page.route("**/api/audit?*", (route) => {
+        const filter = parseAuditFilter(
+          new URL(route.request().url()).searchParams,
+        );
+        return route.fulfill({
+          json: auditRows.filter((row) => matchesAuditFilter(row, filter)),
+        });
+      });
       await page.goto("/app?view=audit&filter=all");
       const workspace = await waitForTenantView(page, "audit");
       const entries = workspace.locator("[data-audit-row]");
@@ -425,22 +440,54 @@ export function registerUrlStateJourneys(
         workspace.locator("[data-audit-log]").getByRole("heading", { level: 2 }),
       ).toHaveText(dayTitles);
 
-      // The category filter lists only loaded categories in a stable order and narrows the rows.
+      // The area filter always offers every area, asks the server for that area, and stays in the URL.
       await expect(category).toHaveValue("all");
-      await expect(category.locator("option")).toHaveText([
-        t("auditLog.allAreas"),
-        t("auditLog.area.connection"),
-        t("auditLog.area.group"),
-        t("auditLog.area.delivery"),
-        t("auditLog.area.workspace"),
-      ]);
+      await expect(category.locator("option")).toHaveCount(
+        AUDIT_AREAS.length + 1,
+      );
       await category.selectOption("group");
       await expect(entries).toHaveCount(2);
+      await expect.poll(() => urlParam(page, "area")).toBe("group");
       await expect(entries.nth(0)).toContainText(label(0));
       await expect(entries.nth(1)).toContainText(label(2));
       await category.selectOption("connection");
       await expect(entries).toHaveCount(1);
       await expect(entries.first()).toContainText(label(4));
+
+      // An area with no activity offers the way back, and a reload keeps the person and period.
+      await category.selectOption("billing");
+      await expect(entries).toHaveCount(0);
+      await clearFilters.click();
+      await expect(entries).toHaveCount(auditRows.length);
+      const people = workspace.getByRole("combobox", {
+        name: t("auditLog.personLabel"),
+        exact: true,
+      });
+      const period = workspace.getByRole("combobox", {
+        name: t("auditLog.periodLabel"),
+        exact: true,
+      });
+      await people.selectOption(person.id);
+      await expect(entries).toHaveCount(0);
+      await people.selectOption("automation");
+      await expect(entries).toHaveCount(auditRows.length);
+      await period.selectOption("custom");
+      const through = workspace.getByLabel(t("auditLog.through"), {
+        exact: true,
+      });
+      await expect(through).toBeVisible();
+      await page.reload();
+      await waitForTenantView(page, "audit");
+      await expect(people).toHaveValue("automation");
+      await expect(period).toHaveValue("custom");
+      await expect(entries).toHaveCount(auditRows.length);
+      await period.selectOption("any");
+      await expect(through).toHaveCount(0);
+      await people.selectOption("all");
+      await expect.poll(() => urlParam(page, "period")).toBeNull();
+      await expect.poll(() => urlParam(page, "actor")).toBeNull();
+      await category.selectOption("connection");
+      await expect(entries).toHaveCount(1);
 
       // A query outside the selected category shows no rows and one clear action that restores everything.
       await expect(clearFilters).toHaveCount(0);

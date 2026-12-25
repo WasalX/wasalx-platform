@@ -284,7 +284,7 @@ export function registerTeamActionJourneys(
   };
   const inviteButton = (page: Page) =>
     page.getByRole("button", { name: t("tenant.team.actions.invite"), exact: true });
-  const toolbarButton = (page: Page, key: "people.accounts" | "people.roles.title") =>
+  const toolbarButton = (page: Page, key: "people.accounts") =>
     page.getByRole("navigation", { name: t("people.more"), exact: true }).getByRole("button", { name: t(key) });
   const backToPeople = (page: Page) =>
     page.locator("#main-content").getByRole("button", { name: t("people.back"), exact: true });
@@ -433,19 +433,17 @@ export function registerTeamActionJourneys(
       expect(geometry.innerWidth).toBeLessThanOrEqual(390);
     }
     expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.innerWidth);
-    for (const key of ["people.roles.title", "people.accounts"] as const) {
-      const box = await readyBoundingBox(toolbarButton(page, key));
-      expect(box !== null && box.x >= 0 && box.x + box.width <= geometry.clientWidth).toBe(true);
-    }
+    const box = await readyBoundingBox(toolbarButton(page, "people.accounts"));
+    expect(box !== null && box.x >= 0 && box.x + box.width <= geometry.clientWidth).toBe(true);
   });
 
-  test("a link to who can do what opens it with its own name and way back", async ({ page }) => {
+  test("a link to the roles opens them as their own section, with a way to People", async ({ page }) => {
     await page.goto("/app?view=team&tab=roles");
     const main = page.locator("#main-content");
-    await expect(main.getByRole("heading", { level: 2, name: t("people.roles.title"), exact: true })).toBeVisible();
+    await expect(main.getByRole("heading", { level: 1, name: t("shell.settings.roles"), exact: true })).toBeVisible();
     await expect(page).toHaveURL(/[?&]tab=roles(?:&|$)/u);
     await expect(toolbarButton(page, "people.accounts")).toHaveCount(0);
-    await backToPeople(page).click();
+    await main.getByRole("button", { name: t("people.roles.change"), exact: true }).click();
     await expect(toolbarButton(page, "people.accounts")).toBeVisible();
     await expect(page).toHaveURL(/\?view=team$/u);
   });

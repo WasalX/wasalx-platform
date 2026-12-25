@@ -19,7 +19,7 @@ import {
 } from "../dialog-close-guard";
 import { useI18n } from "../I18nProvider";
 import { ModalDialog } from "../ModalDialog";
-import { apiError } from "../tenant-ui";
+import { apiError, ReauthenticateLink } from "../tenant-ui";
 import { capabilityLevel, ROLE_CAPABILITIES } from "./role-capabilities.ts";
 import { RoleOptions } from "./RoleOptions";
 import type { TeamMember } from "./types";
@@ -194,6 +194,7 @@ export function InviteDialog({
           >
             <span aria-hidden="true">!</span>
             <p>{error}</p>
+            <ReauthenticateLink error={error} returnTo="/app?view=team" />
           </div>
         ) : null}
         <label htmlFor="invite-email">

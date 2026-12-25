@@ -85,7 +85,7 @@ BEGIN
       FROM visible ORDER BY received_at, id LIMIT 1) END
   ) INTO result;
   INSERT INTO public.platform_operations_audit_events(operator_subject, action, target_type, target_id, safe_metadata, request_id)
-  VALUES (actor_subject, 'access_request.list_viewed', 'access_request', 'all', jsonb_build_object('open', open_value), audit_request_id);
+  VALUES (actor_subject, 'access_request.listed', 'access_request', 'all', jsonb_build_object('open', open_value), audit_request_id);
   RETURN result;
 END;
 $$;

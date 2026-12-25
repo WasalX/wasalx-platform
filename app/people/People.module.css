@@ -204,8 +204,42 @@
   text-align: start;
 }
 
-.roles tbody tr:last-child > * {
+.roles tbody:last-child tr:last-child > * {
   border-block-end: 0;
+}
+
+.roles tbody:not(:last-child) tr:last-child > * {
+  border-block-end: 1px solid var(--border);
+}
+
+.roles tbody .rolesArea > th {
+  background: var(--surface-2);
+  color: var(--muted);
+  padding-block: var(--wx-space-2);
+  font-size: var(--wx-font-size-2);
+}
+
+.rolesList {
+  margin: 0;
+}
+
+.rolesList dt {
+  border-block-start: 1px solid var(--border);
+  color: var(--text);
+  padding-block-start: var(--wx-space-3);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.rolesList dt:first-child {
+  border-block-start: 0;
+}
+
+.rolesList dd {
+  margin: 0;
+  color: var(--muted);
+  padding-block-end: var(--wx-space-3);
+  font-size: var(--wx-font-size-2);
 }
 
 .roles tbody th {

@@ -96,9 +96,10 @@ test("Settings shows only the sections a role may open and keeps older links", (
   assert.deepEqual(sections("tenant_admin"), owner.filter((id) => id !== "email"));
   assert.deepEqual(
     sections("supervisor"),
-    owner.filter((id) => !["teams", "email", "privacy", "support"].includes(id)),
+    owner.filter((id) => !["teams", "billing", "developer", "email", "privacy", "support"].includes(id)),
   );
-  assert.deepEqual(sections("agent"), []);
+  // Release notes are for everyone; agents open them from their account page.
+  assert.deepEqual(sections("agent"), ["releases"]);
   assert.deepEqual(
     sections("auditor"),
     // The inbox service that holds conversation setup refuses an auditor.
@@ -117,11 +118,16 @@ test("Settings shows only the sections a role may open and keeps older links", (
   assert.equal(at("settings", "groupHistory"), "privacy");
   assert.equal(at("settings", "mailboxes"), "email");
   assert.equal(at("settings", "mailboxes", "tenant_admin"), "general");
+  assert.equal(at("settings", "developer"), "developer");
+  assert.equal(at("settings", "developer", "supervisor"), "general");
   assert.equal(at("team", null), "people");
   assert.equal(at("team", "teams"), "teams");
+  assert.equal(at("team", "roles", "auditor"), "roles");
   assert.equal(at("team", "teams", "supervisor"), "people");
+  assert.equal(at("billing", null), "billing");
   assert.equal(at("support", null), "support");
   assert.equal(at("audit", null), "audit");
+  assert.equal(at("releases", null, "agent"), "releases");
   for (const { id } of SETTINGS_GROUPS) {
     assert.ok(englishShellMessages[`shell.settingsGroup.${id}`]);
     assert.ok(arabicShellMessages[`shell.settingsGroup.${id}`]);

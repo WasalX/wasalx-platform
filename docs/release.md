@@ -101,6 +101,20 @@ Promotion omits empty sections and keeps contributor details and PR text out of
 the release notes. The [release configuration](../.github/release.yml) defines
 the label mapping for Added, Fixed, Breaking & Upgrade Notes, and Security.
 
+### Notes for customers
+
+Workspaces read a second, shorter kind of note under **Settings > What's new**.
+Operators write it in the platform console under **Releases**, in English and
+Arabic, and publish or withdraw it there. The `platform_releases` table is its
+only source: a published row shows in every workspace at once, a draft in none,
+and only a draft can be deleted. Write the version as in the stable tag without
+its `v`, such as `1.4.0`, and publish after that version is installed.
+
+The same place lists the commit of the installed WasalX build
+(`WASALX_SOURCE_REVISION`, set when CI builds the control API image) and each
+workspace's help desk and add-on versions, the only ones that can differ
+between workspaces.
+
 ## Nightly installer evidence
 
 Scheduled runs and manual runs without a commit input search up to 50

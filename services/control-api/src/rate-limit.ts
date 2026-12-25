@@ -17,6 +17,7 @@ import {
 } from "@wasalx/observability";
 import type { FastifyReply } from "fastify";
 import { Redis } from "ioredis";
+import type { ApiKeyRequest } from "./api-key.js";
 import type { AuthenticatedRequest } from "./types.js";
 
 type Counter = { count: number; retryAfterSeconds: number };
@@ -175,7 +176,7 @@ export class RateLimitService implements OnModuleInit, OnModuleDestroy {
   }
 }
 
-/** Runs after AuthGuard, so the limit follows the verified member and not an address they share. */
+/** Runs after AuthGuard, so the limit follows the verified member or API key and not an address they share. */
 @Injectable()
 export class RateLimitGuard implements CanActivate {
   constructor(
@@ -184,14 +185,16 @@ export class RateLimitGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext) {
-    const principal = context
+    const { principal, apiKey } = context
       .switchToHttp()
-      .getRequest<AuthenticatedRequest>().principal;
-    if (!principal) return true;
-    const { tenantId, userId } = principal;
+      .getRequest<Partial<AuthenticatedRequest & ApiKeyRequest>>();
+    if (!principal && !apiKey) return true;
+    const tenantId = apiKey?.tenantId ?? principal!.tenantId;
     try {
       await this.limits.spend(
-        `member:${tenantId}:${userId}`,
+        apiKey
+          ? `api-key:${tenantId}:${apiKey.id}`
+          : `member:${tenantId}:${principal!.userId}`,
         this.limits.memberPerMinute,
         MINUTE,
       );

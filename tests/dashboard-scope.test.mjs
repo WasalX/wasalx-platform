@@ -103,7 +103,7 @@ test("the server asks only for what the open view needs", async (t) => {
   t.mock.method(globalThis, "fetch", async (url) => {
     const { pathname } = new URL(url);
     asked.push(pathname.replace("/v1/", ""));
-    return Response.json(/health|workspace$/u.test(pathname) ? {} : []);
+    return Response.json(/health|presentation$/u.test(pathname) ? {} : []);
   });
   const { getDashboardData } = await import(bridge);
   const read = async (role, scope) => {
@@ -112,7 +112,12 @@ test("the server asks only for what the open view needs", async (t) => {
     await getDashboardData(scope);
     return asked.toSorted();
   };
-  const always = ["connections", "deliveries", "health", "settings/workspace"];
+  const always = [
+    "connections",
+    "deliveries",
+    "health",
+    "workspace/presentation",
+  ];
   assert.deepEqual(await read("tenant_owner", "shell"), always);
   assert.deepEqual(
     await read("tenant_owner", "home"),

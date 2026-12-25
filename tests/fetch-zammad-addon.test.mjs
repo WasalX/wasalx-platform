@@ -6,6 +6,22 @@ import {mkdtemp,mkdir,readFile,writeFile,rm,access,rename} from "node:fs/promise
 import {tmpdir} from "node:os";
 import {dirname,join} from "node:path";
 import {pathToFileURL} from "node:url";
+test("local help-desk version copies agree with the installer release list",async()=>{
+ const read=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
+ const catalog=JSON.parse(await read("release/installer-images.json"));
+ const supported=Object.keys(catalog.tenantProvisioning.zammadImageIds);
+ for(const [file,pattern] of [
+  ["compose.full.yaml",/(?:wasalx\/zammad:|ghcr\.io\/zammad\/zammad:)(\d+\.\d+\.\d+)/gu],
+  ["infra/docker/Dockerfile.zammad",/image\.version="(\d+\.\d+\.\d+)-wasalx-/gu],
+  ["infra/docker/full/postgres/seed.sql",/'(\d+\.\d+\.\d+)-0000'/gu],
+  ["infra/docker/full/postgres/activate-zammad.sql",/version = '(\d+\.\d+\.\d+)-0000'/gu],
+  [".env.example",/IMAGE_BY_VERSION_JSON=\{"(\d+\.\d+\.\d+)"/gu],
+ ]) {
+  const versions=[...(await read(file)).matchAll(pattern)].map(match=>match[1]);
+  assert.ok(versions.length>0,file);
+  assert.ok(versions.every(version=>supported.includes(version)),`${file}: ${versions}`);
+ }
+});
 test("installer and deployment package pins agree with the public add-on source",async()=>{
  const read=path=>readFile(new URL("../"+path,import.meta.url),"utf8");
  const pin=validatePin(JSON.parse(await read("zammad-addon.json")));
@@ -25,6 +41,20 @@ test("installer and deployment package pins agree with the public add-on source"
   const digests=[...(await read(file)).matchAll(pattern)].map(match=>match[1]);
   assert.ok(digests.length>0,file);
   assert.ok(digests.every(digest=>digest===pin.packageSha256),file);
+ }
+ const version=String.raw`(\d+\.\d+\.\d+)`;
+ for(const [file,pattern] of [
+  ["infra/docker/Dockerfile.zammad",`(?:WASALX_PACKAGE_VERSION=|wasalx-)${version}`],
+  ["Dockerfile.workspace-configurator",`(?:wasalx-|package\\.version=")${version}`],
+  ["compose.full.yaml",`(?:-wasalx-|/wasalx-|WASALX_PACKAGE_VERSION: "|WASALX_ZAMMAD_PACKAGE_VERSION:-)${version}`],
+  [".env.example",`WASALX_ZAMMAD_PACKAGE_VERSION=${version}`],
+  ["infra/helm/wasalx/values.yaml",`packageVersion: "${version}"`],
+  ["scripts/build-zammad-previous-stable-image.sh",`WASALX_PACKAGE_VERSION="${version}"`],
+  ["services/workspace-configurator/src/config.ts",`(?:packageVersion !== "|wasalx-)${version}`],
+ ]) {
+  const versions=[...(await read(file)).matchAll(new RegExp(pattern,"gu"))].map(match=>match[1]);
+  assert.ok(versions.length>0,file);
+  assert.deepEqual([...new Set(versions)],[pin.packageVersion],file);
  }
  const ci=await read(".github/workflows/ci.yml");
  assert.match(ci,/pnpm run zammad:package/u);
