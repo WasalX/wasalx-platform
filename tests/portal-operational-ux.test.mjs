@@ -690,7 +690,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.doesNotMatch(css, /\.top-actions>\.connect-number-action|\.connect-number-action-label\{display:none\}/u);
   assert.match(css, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),input:where\(:not\(\[type="hidden"\]\):not\(\[type="checkbox"\]\):not\(\[type="radio"\]\)\),select,textarea[^}]*min-block-size:44px/u);
   assert.match(css, /@media\(any-pointer:coarse\).*\.modal-head>button.*min-inline-size:44px/su);
-  assert.match(css, /th,td,td small,\.status,[^\n]+font-size:var\(--wx-font-size-1\)/u);
+  assert.match(css, /th,td small,\.timeline [^\n]+font-size:var\(--wx-font-size-2\)/u);
   assert.doesNotMatch(css, /font-size:(?:9|10|11)px|font:(?:500|550|600|650) (?:9|10|11)px|font:9px/u);
   assert.doesNotMatch(css, /\.top-actions>\.button\.primary\{display:none\}/u);
 });
@@ -753,9 +753,9 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   assert.match(css, /\.modal-backdrop:not\(\[open\]\)\{display:none\}/u);
   assert.match(app, /className="modal-backdrop group-configuration-backdrop"/u);
   assert.match(css, /\.group-configuration-backdrop \.group-drawer\{[^}]*width:min\(920px,100%\);height:min\(90dvh,960px\);max-height:90dvh/u);
-  assert.match(css, /\.modal-backdrop::backdrop\{[^}]*background:var\(--overlay\);[^}]*backdrop-filter:blur\(6px\)/u);
-  assert.match(tokens, /--wx-color-overlay: rgb\(0 0 0 \/ 72%\)/u);
-  assert.match(css, /\.theme-dark \.modal\{border-color:color-mix\(in srgb,var\(--border-strong\) 78%,var\(--text\)\)\}/u);
+  assert.match(css, /\.modal-backdrop::backdrop\{[^}]*background:var\(--overlay\)/u);
+  assert.match(tokens, /--wx-color-overlay: rgb\(0 0 0 \/ 60%\)/u);
+  assert.match(css, /\.theme-dark \.modal\{border-color:var\(--border-strong\)\}/u);
   assert.match(css, /\.modal\{[^}]*box-shadow:var\(--shadow\)/u);
   assert.match(css, /@media\(forced-colors:active\)\{\.modal\{border-color:CanvasText;box-shadow:none\}/u);
   assert.match(app, /\bresolutionCode:\s*"DELIVERY_RETRY_REQUESTED"\s*,\s*confirmation:\s*actionRetryConfirmation\b/u);

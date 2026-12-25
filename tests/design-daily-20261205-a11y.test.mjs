@@ -434,10 +434,10 @@ test("Platform Console targets, MetaDeletionReview layout, forced-colors rules, 
 test("shell targets, desktop sidebar density, forced-colors inactive tabs, and mobile Settings scroll cue hold (#1309)", async () => {
   const globals = await read("app/globals.css");
 
-  // A1: .switch keeps 31x18 visual track with >= 24px fine-pointer hit target and 44x44 coarse target.
+  // A1: .switch keeps 42x24 visual track with >= 24px fine-pointer hit target and 44x44 coarse target.
   assert.match(
     globals,
-    /\.switch\{position:relative;--switch-thumb-offset:13px;flex:0 0 auto;width:31px;height:18px;/u,
+    /\.switch\{position:relative;--switch-thumb-offset:16px;flex:0 0 auto;width:42px;height:24px;/u,
   );
   assert.match(
     globals,
@@ -483,7 +483,7 @@ test("shell targets, desktop sidebar density, forced-colors inactive tabs, and m
   // A7: .search input fills the full control block size rather than measuring 18 px.
   assert.match(
     globals,
-    /\.search input\{flex:1;min-width:0;height:100%;min-block-size:0;border:0;background:transparent;color:var\(--text\);font-size:var\(--wx-font-size-1\)\}/u,
+    /\.search input\{flex:1;min-width:0;height:100%;min-block-size:0;border:0;background:transparent;color:var\(--text\);font-size:var\(--wx-font-size-3\)\}/u,
   );
 
   // A3: desktop sidebar nav uses tighter 32 px rows + 1 px gap and subtle non-gradient scroll styling.

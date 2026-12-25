@@ -15,7 +15,6 @@
   border: 1px solid var(--wx-color-border-strong);
   border-radius: var(--wx-radius-control);
   background: var(--wx-color-surface);
-  box-shadow: 0 1px 1px var(--wx-color-control-shadow);
   color: var(--wx-color-text);
   padding: 0 var(--wx-space-3);
   font: var(--wx-weight-medium) var(--wx-font-size-3) /
@@ -24,14 +23,13 @@
   transition:
     background var(--wx-duration-default) var(--wx-ease-enter),
     border-color var(--wx-duration-default) var(--wx-ease-enter),
-    box-shadow var(--wx-duration-default) var(--wx-ease-enter),
     color var(--wx-duration-default) var(--wx-ease-enter);
 }
 
 .wx-button:hover,
 [data-preview-state="hover"] .wx-button {
-  border-color: var(--wx-color-text-subtle);
-  background: var(--wx-color-surface-selected);
+  border-color: var(--wx-color-border-field);
+  background: var(--wx-color-surface-raised);
 }
 
 .wx-button:focus-visible,
@@ -123,18 +121,19 @@
   align-items: center;
   gap: var(--wx-space-2);
   border: 1px solid var(--wx-color-border);
-  border-radius: var(--wx-radius-dialog);
-  background: var(--wx-color-surface-raised);
-  color: var(--wx-color-text-muted);
-  padding: var(--wx-space-1) var(--wx-space-2);
-  font: var(--wx-weight-medium) var(--wx-font-size-1) /
+  border-radius: var(--wx-radius-tag);
+  background: var(--wx-color-surface);
+  color: var(--wx-hue-gray-text);
+  min-block-size: 1.5rem;
+  padding-inline: var(--wx-space-2);
+  font: var(--wx-weight-medium) var(--wx-font-size-2) /
     var(--wx-line-height-compact) var(--wx-font-sans);
   white-space: nowrap;
 }
 
 .wx-status::before {
-  width: var(--wx-space-2);
-  height: var(--wx-space-2);
+  width: 0.4375rem;
+  height: 0.4375rem;
   flex: none;
   border-radius: 50%;
   background: currentColor;
@@ -142,15 +141,21 @@
 }
 
 .wx-status-success {
-  color: var(--wx-color-success);
+  border-color: transparent;
+  background: var(--wx-hue-teal-soft);
+  color: var(--wx-hue-teal-text);
 }
 
 .wx-status-warning {
-  color: var(--wx-color-warning);
+  border-color: transparent;
+  background: var(--wx-hue-amber-soft);
+  color: var(--wx-hue-amber-text);
 }
 
 .wx-status-danger {
-  color: var(--wx-color-danger);
+  border-color: transparent;
+  background: var(--wx-hue-coral-soft);
+  color: var(--wx-hue-coral-text);
 }
 
 .wx-state-panel {
@@ -174,14 +179,15 @@
 
 .wx-state-icon {
   display: grid;
-  width: var(--wx-icon-size);
-  height: var(--wx-icon-size);
+  width: 2.5rem;
+  height: 2.5rem;
   flex: none;
   place-items: center;
-  border-radius: 50%;
-  background: var(--wx-color-surface-selected);
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-surface);
   color: var(--wx-color-text-muted);
-  font: var(--wx-weight-semibold) var(--wx-font-size-2) / 1 var(--wx-font-mono);
+  font: var(--wx-weight-semibold) var(--wx-font-size-3) / 1 var(--wx-font-sans);
 }
 
 .wx-state-panel[data-kind="partial"] .wx-state-icon {
@@ -199,14 +205,12 @@
 .wx-state-content h3 {
   margin: 0;
   font-size: var(--wx-font-size-4);
-  letter-spacing: -0.015em;
 }
 
 .wx-state-content p {
   margin: 0;
   color: var(--wx-color-text-muted);
-  font-size: var(--wx-font-size-2);
-  line-height: var(--wx-line-height-relaxed);
+  line-height: var(--wx-line-height-default);
 }
 
 .wx-skeleton-stack {
@@ -248,19 +252,18 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--wx-space-3);
-  border-bottom: 1px solid var(--wx-color-border);
-  padding: var(--wx-space-3) var(--wx-space-4);
+  padding: var(--wx-space-4) var(--wx-space-4) var(--wx-space-2);
 }
 
 .wx-data-panel h3 {
   margin: 0;
-  font-size: var(--wx-font-size-3);
+  font-size: var(--wx-font-size-4);
 }
 
 .wx-data-panel table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--wx-font-size-2);
+  font-size: var(--wx-font-size-3);
 }
 
 .wx-data-panel th,
@@ -271,7 +274,8 @@
 }
 
 .wx-data-panel th {
-  color: var(--wx-color-text-subtle);
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
   font-weight: var(--wx-weight-medium);
 }
 

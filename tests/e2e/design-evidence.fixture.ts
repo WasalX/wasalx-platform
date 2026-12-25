@@ -314,11 +314,11 @@ export async function captureTenantDesign(
           button.evaluate((element) => getComputedStyle(element.closest("td")!, "::before").content);
         const caption = await cellCaption(toggle);
         if (testInfo.project.name === "mobile-390") {
-          // Beside its warning note the paused switch keeps its full 31 x 18 track.
+          // Beside its warning note the paused switch keeps its full 42 x 24 track.
           await pausedToggle.scrollIntoViewIfNeeded();
           const pausedBox = (await readyBoundingBox(pausedToggle))!;
-          expect(pausedBox.width).toBeCloseTo(31, 0);
-          expect(pausedBox.height).toBeCloseTo(18, 0);
+          expect(pausedBox.width).toBeCloseTo(42, 0);
+          expect(pausedBox.height).toBeCloseTo(24, 0);
           // Phone captions name the state, not the toast event; the empty alt text keeps them out of the
           // accessibility tree because each switch's aria-pressed already announces that state.
           const stateCaption = (key: keyof typeof messages) => `"${messages[key]}" / ""`;
