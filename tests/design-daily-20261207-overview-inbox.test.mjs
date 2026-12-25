@@ -674,11 +674,11 @@ test("People, Teams and Email each show one primary action beside the page title
 
   assert.match(
     team,
-    /<PageActions>\s*<Button\s+className=\{styles\.invite\}\s+onClick=\{\(\) => setInviteOpen\(true\)\}\s+variant="primary"\s*>\s*<MarketingIcon name="plus" \/>\s*\{t\("tenant\.team\.actions\.invite"\)\}\s*<\/Button>/u,
+    /<PageActions>\s*<Button\s+className=\{styles\.invite\}\s+disabled=\{!data\}\s+onClick=\{\(\) => setInviteOpen\(true\)\}\s+variant="primary"\s*>\s*<MarketingIcon name="plus" \/>\s*\{t\("tenant\.team\.actions\.invite"\)\}\s*<\/Button>/u,
   );
   assert.match(
     supportTeams,
-    /<button type="button" className=\{`wx-button wx-button-primary \$\{styles\.create\}`\} disabled=\{blocked\} onClick=\{\(\) => void open\("new"\)\}><MarketingIcon name="plus" \/><span>\{t\("teamsAdmin\.createTeam"\)\}<\/span><\/button>/u,
+    /<button type="button" className=\{`wx-button wx-button-primary \$\{styles\.create\}`\} disabled=\{blocked \|\| teams === null\} onClick=\{\(\) => void open\("new"\)\}><MarketingIcon name="plus" \/><span>\{t\("teamsAdmin\.createTeam"\)\}<\/span><\/button>/u,
   );
   assert.match(
     mailbox,
