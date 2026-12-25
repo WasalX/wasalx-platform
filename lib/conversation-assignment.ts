@@ -41,7 +41,6 @@ export function readPendingAssignment(
     : null;
 }
 
-
 function forget({ storage, key }: Context) {
   try {
     storage.removeItem(key);

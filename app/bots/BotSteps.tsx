@@ -142,7 +142,9 @@ export function BotRules({
                 <div key={field}>
                   <dt>{t(`botList.handover.${field}`)}</dt>
                   <dd>
-                    {t(policy[field] ? "botList.state.on" : "botList.state.off")}
+                    {t(
+                      policy[field] ? "botList.state.on" : "botList.state.off",
+                    )}
                   </dd>
                 </div>
               ))

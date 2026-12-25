@@ -222,7 +222,7 @@
 }
 
 /* On a phone the card is the page itself. */
-@media (max-width: 40rem) {
+@media (width <= 40rem) {
   .panel {
     border: 0;
     border-radius: 0;

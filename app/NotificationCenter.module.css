@@ -155,7 +155,7 @@
 }
 
 /* Without the rail the page takes the whole window and has a way back before its title. */
-@media (max-width: 900px) {
+@media (width <= 900px) {
   .panel {
     inset-inline: 0;
     padding: var(--wx-space-4) var(--wx-space-3);

@@ -1,7 +1,7 @@
 <#-- Native keycloak.v2 footer extension; forms, MFA and recovery remain inherited. -->
 <#macro content>
   <div class="wasalx-auth-footer">
-    <#-- The logo above the card links home. -->
+<#-- The logo above the card links home. -->
     <a class="wasalx-mark" href="${properties.wasalxHomeUrl}"><span aria-hidden="true">W</span><span class="wasalx-visually-hidden">${msg("wasalxBackHome")}</span></a>
     <div class="wasalx-auth-links">
       <#if .globals.wasalxForgotPassword??><a href="${url.loginResetCredentialsUrl}">${msg("doForgotPassword")}</a></#if>

@@ -206,8 +206,8 @@ provisioner:
   reconcilerServiceAccountNamespace: ""
   workspaceBaseDomain: "support.example.com"
   oidcIssuer: "https://identity.example.com/realms/wasalx"
-  packageVersion: "0.5.101"
-  packageSha256: "0b6b76562b7c7d28a2c64a6626e4610523b746292e3e17b36c4560f6e6e5b1cb"
+  packageVersion: "0.5.102"
+  packageSha256: "284bcc2718ffa36028bb3062f3b11242ec072ffe3d538e48f16bb35df1dc3063"
 
   reconcileTimeoutMs: "45000"
   driverTimeoutMs: "60000"

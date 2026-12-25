@@ -277,7 +277,7 @@ test("portal requires a visible typed review path for unknown sends", async () =
   assert.match(portal, /resolutionCode:"DELIVERY_RETRY_REQUESTED",confirmation:actionRetryConfirmation/);
   assert.match(portal, /pattern="RETRY"/);
   assert.match(messages, /"tenant\.deliveries\.actions\.reviewOutcome": "Check"/);
-  assert.match(portal, /FAILED_TERMINAL" && row\.manual_retry_allowed === true/);
+  assert.match(portal, /FAILED_TERMINAL" &&\s*row\.manual_retry_allowed === true/);
   assert.match(portal, /tenant\.deliveries\.correctedReply/);
   assert.match(messages, /"tenant\.deliveries\.correctedReply": "Send a new reply from the case"/);
   assert.match(portal, /String\(row\.state\) === "BLOCKED"/);

@@ -36,6 +36,7 @@
 /* The shared placeholder rule reads --subtle, which is too weak on amber. */
 .box[data-mode="note"] {
   --subtle: var(--wx-hue-amber-text);
+
   border-color: color-mix(
     in srgb,
     var(--wx-hue-amber-solid) 32%,
@@ -264,7 +265,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .box {
     grid-template-areas:
       "tools tools tools"

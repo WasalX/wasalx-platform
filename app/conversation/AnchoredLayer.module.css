@@ -41,7 +41,7 @@
   }
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .layer {
     background: var(--overlay);
     overscroll-behavior: contain;

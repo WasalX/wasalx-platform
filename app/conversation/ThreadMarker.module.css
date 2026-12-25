@@ -31,7 +31,7 @@
 .marker[data-kind="new"]::after {
   content: "";
   flex: 1;
-  border-block-start: 1px solid currentColor;
+  border-block-start: 1px solid currentcolor;
   opacity: 0.3;
 }
 

@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type {
-  ConversationTagsResult,
-  TagRow,
-} from "../../lib/tags-contract";
+import type { ConversationTagsResult, TagRow } from "../../lib/tags-contract";
 import { Tag, hueFor } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
