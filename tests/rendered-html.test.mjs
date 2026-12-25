@@ -217,6 +217,19 @@ test("measures /app first-load JS the same for any build id and still counts cod
   assert.throws(() => build("a".repeat(40), { sameIndexes: true }), { code: "ERR_ASSERTION", message: /map to the same stand-in/u });
 });
 
+test("serves first-load scripts and styles compressed", async () => {
+  const html = await (await render()).text();
+  const assets = [...new Set(html.match(/\/_next\/static\/[^"\\ ]+\.(?:js|css)/gu))];
+  assert.ok(assets.some((path) => path.endsWith(".css")) && assets.some((path) => path.endsWith(".js")));
+  for (const path of assets) {
+    const response = await fetch(`${origin()}${path}`, { headers: { "accept-encoding": "br" } });
+    const size = (await response.arrayBuffer()).byteLength;
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get("cache-control") ?? "", /immutable/u, path);
+    if (size >= 4_096) assert.equal(response.headers.get("content-encoding"), "br", path);
+  }
+});
+
 test("keeps the built /app first-load JavaScript within budget (#183)", async (t) => {
   const html = await (await render()).text();
   const dist = new URL("../dist/", import.meta.url);
@@ -246,15 +259,10 @@ test("keeps the built /app first-load JavaScript within budget (#183)", async (t
   assertAppFirstLoadJsBudget({ gzip, brotli });
 });
 
-test("serves first-load scripts and styles compressed", async () => {
-  const html = await (await render()).text();
-  const assets = [...new Set(html.match(/\/_next\/static\/[^"\\ ]+\.(?:js|css)/gu))];
-  assert.ok(assets.some((path) => path.endsWith(".css")) && assets.some((path) => path.endsWith(".js")));
-  for (const path of assets) {
-    const response = await fetch(`${origin()}${path}`, { headers: { "accept-encoding": "br" } });
-    const size = (await response.arrayBuffer()).byteLength;
-    assert.equal(response.status, 200, path);
-    assert.match(response.headers.get("cache-control") ?? "", /immutable/u, path);
-    if (size >= 4_096) assert.equal(response.headers.get("content-encoding"), "br", path);
-  }
+test("leaves route handlers out of the page graph every page downloads", async () => {
+  const client = new URL("../dist/client/", import.meta.url);
+  const paths = (await readdir(client, { recursive: true })).filter((path) => path.endsWith(".js"));
+  const bodies = await Promise.all(paths.map((path) => readFile(new URL(path, client), "utf8")));
+  assert.ok(bodies.some((body) => body.includes("page:/app")), "the page graph is in the client build");
+  assert.deepEqual(paths.filter((_, index) => bodies[index].includes("route-handler:/")), []);
 });
