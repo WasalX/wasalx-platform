@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {readMetaTemplateInventory} from '../packages/core/dist/meta-template-inventory.js';
 import {assertMetaDirectEffectCurrent} from '../packages/core/dist/meta-direct-identity.js';
+import {metaRoutingRuntime} from '../packages/core/dist/meta-routing.js';
+import {InboundRepository} from '../services/connector-worker/dist/services/connector-worker/src/inbound-repository.js';
 import {OutboxRepository} from '../services/connector-worker/dist/services/connector-worker/src/repository.js';
 import {ZammadInternalController} from '../services/control-api/dist/zammad-internal.controller.js';
 
@@ -100,6 +102,30 @@ export async function verifyConversationStart({admin,tenantId,foreignTenantId,in
   assert.deepEqual(await open(),{open:false,rows:0});
   await assert.rejects(attempt(()=>admin.query(`INSERT INTO agent_conversation_starts(tenant_id,conversation_id,connection_id,provider_session_id,app_id,runtime_binding)
    VALUES($1,$2,$3,$4,$5,'{}')`,[tenantId,conversation[0].id,connectionId,asset.providerSessionId,appId])),{code:'42501'});
+  await admin.query('RESET ROLE');
+  await admin.query("INSERT INTO tenants(id,name,slug,state) VALUES($1,'Synthetic other workspace',$2,'ACTIVE')",[foreignTenantId,`start-${foreignTenantId}`]);
+  assert.deepEqual((await admin.query("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid='public.agent_conversation_starts'::regclass")).rows,
+   [{relrowsecurity:true,relforcerowsecurity:true}]);
+  assert.deepEqual((await admin.query(`SELECT conname FROM pg_constraint WHERE conrelid='public.agent_conversation_starts'::regclass AND contype='f'
+   AND NOT EXISTS(SELECT 1 FROM pg_attribute column_record WHERE column_record.attrelid=conrelid AND column_record.attnum=ANY(conkey) AND column_record.attname='tenant_id')`)).rows,[],
+   'Every reference is bound to the workspace');
+  const guarded=async()=>(await admin.query('SELECT allowed FROM app.agent_conversation_start_guard($1,$2,$3,$4,$5,$6,$7,$8::jsonb,NULL)',
+   [conversation[0].id,connectionId,asset.providerSessionId,asset.phoneNumberId,asset.wabaId,null,appId,JSON.stringify(metaRoutingRuntime(process.env))])).rows;
+  for(const name of ['wasalx_app','wasalx_connector_worker']){
+   await role(name);
+   assert.deepEqual(await open(),{open:true,rows:1});
+   assert.equal((await guarded()).length,1);
+   for(const statement of ['UPDATE agent_conversation_starts SET created_at=now()','DELETE FROM agent_conversation_starts'])
+    await assert.rejects(attempt(()=>admin.query(statement)),{code:'42501'},`${name} cannot change recorded starts`);
+   await role(name,foreignTenantId);
+   assert.deepEqual(await open(),{open:false,rows:0});
+   assert.deepEqual(await guarded(),[],`${name} gets no permission from another workspace`);
+  }
+  const foreignInsert=()=>attempt(()=>admin.query(`INSERT INTO agent_conversation_starts(tenant_id,conversation_id,connection_id,provider_session_id,app_id,runtime_binding)
+   VALUES($1,$2,$3,$4,$5,'{}')`,[foreignTenantId,conversation[0].id,connectionId,asset.providerSessionId,appId]));
+  await assert.rejects(foreignInsert(),{code:'42501'},'The worker cannot record a start');
+  await role('wasalx_app',foreignTenantId);
+  await assert.rejects(foreignInsert(),{code:'23503'},'A workspace cannot reference the conversation of another one');
 
   // The real worker check admits this template under the worker role, and only while it is one.
   await role('wasalx_connector_worker');
@@ -114,5 +140,27 @@ export async function verifyConversationStart({admin,tenantId,foreignTenantId,in
   await admin.query("UPDATE bot_conversations SET last_external_message_id='wamid.synthetic-first-reply' WHERE tenant_id=$1 AND id=$2",[tenantId,conversation[0].id]);
   assert.equal((await open()).open,false);
   assert.equal(await worker.metaDeliveryContextCurrent(admin,job),true,'A template already queued still leaves');
+
+  // The queries behind delivery marks and rating answers, on a delivered staff message.
+  // Only the synthetic delivery row skips triggers; both reads run under their own role and RLS.
+  await admin.query('RESET ROLE');
+  await admin.query('SET LOCAL session_replication_role=replica');
+  await admin.query("UPDATE delivery_outbox SET zammad_article_id='98721',state='DELIVERED' WHERE tenant_id=$1 AND id=$2",[tenantId,queued.id]);
+  await admin.query('SET LOCAL session_replication_role=origin');
+  await role('wasalx_app');
+  assert.deepEqual((await service.ticketDeliveries('Synthetic native claims',target.ticket_id,'98721,98722')).items.map(item=>item.article_id),['98721']);
+  const inbound=new InboundRepository({}),last=scope=>{
+   inbound.tenant=async(id,work)=>{await role('wasalx_connector_worker',scope);return work(admin)};
+   return inbound.lastDeliveredTicketArticle({tenantId,connectionId},digits);
+  };
+  assert.deepEqual(await last(tenantId),{ticketId:target.ticket_id,articleId:'98721'});
+  assert.equal(await last(foreignTenantId),null,'Another workspace scope cannot read the delivery');
+
+  // Deleting the conversation removes its start evidence with it.
+  await admin.query('RESET ROLE');
+  await admin.query('DELETE FROM delivery_outbox WHERE tenant_id=$1 AND bot_conversation_id=$2',[tenantId,conversation[0].id]);
+  await role('wasalx_app');
+  assert.equal((await admin.query('DELETE FROM bot_conversations WHERE tenant_id=$1 AND id=$2',[tenantId,conversation[0].id])).rowCount,1);
+  assert.deepEqual(await open(),{open:false,rows:0});
  }finally{await admin.query('ROLLBACK')}
 }
