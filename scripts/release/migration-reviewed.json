@@ -221,6 +221,6 @@
   {"file": "0220_meta_transition_list_cursor.sql", "sha256": "c574b77d3387e628c43d26d9e595061c9d87b7890f6a31057710adddba22f54d", "destructive": false},
   {"file": "0221_agent_conversation_starts.sql", "sha256": "1544a24715dd677266c69b250af171b7f47314ce4cc6ee32f2770e94ad7e41da", "destructive": false},
   {"file": "0222_delivery_ticket_lookup_index.sql", "sha256": "708ae350040e8870ab63625611c86c329690b1893a37a94878aa07b5202feb7d", "destructive": false},
-  {"file": "0275_platform_operator_roles.sql", "sha256": "c28ed44727506479c70b87f908d6606af25e532d9a23faae14fb6ca28d2c6f6e", "destructive": false},
-  {"file": "0276_workspace_closures.sql", "sha256": "12d9857a5138f914c253a894bc50eb5e9b7e8eb31632a2d18acc166ed6990be5", "destructive": false}
+  {"file": "0223_platform_operator_roles.sql", "sha256": "c28ed44727506479c70b87f908d6606af25e532d9a23faae14fb6ca28d2c6f6e", "destructive": false},
+  {"file": "0224_workspace_closures.sql", "sha256": "12d9857a5138f914c253a894bc50eb5e9b7e8eb31632a2d18acc166ed6990be5", "destructive": false}
 ]

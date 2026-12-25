@@ -47,7 +47,7 @@ export const arabicOperatorMessages = {
   "operator.roles.none": "بانتظار دور",
   "operator.roles.lastSeen": "آخر ظهور {time}",
   "operator.roles.change": "تغيير الأدوار",
-  "operator.roles.changeLabel": "تغيير أدوار {name}",
+  "operator.roles.changeLabel": "تغيير الأدوار: {name}",
   "operator.roles.dialogTitle": "أدوار {name}",
   "operator.roles.choose": "اختر دورًا واحدًا أو أكثر. دون دور لا توجد أي صلاحية.",
   "operator.roles.save": "حفظ الأدوار",

@@ -53,6 +53,10 @@ Use the [alert response runbook](docs/runbooks/alert-response.md) for runtime in
 - Unattended DEV promotion ([scripts/dev-install/README.md](scripts/dev-install/README.md)) selects a `main` SHA with published images and a passing full `ci-gate` + `code-scanning-gate`, verifying image provenance and [migration-reviewed.json](scripts/release/migration-reviewed.json).
 - [deploy.yml](.github/workflows/deploy.yml) records commit, image digests, and deploy outcomes. Production deploys require owner approval, a verified restorable backup, and post-deploy health checks.
 
+### First platform owner
+
+The first person to sign in to the operators' console after an install or upgrade becomes the platform owner, so sign in with the intended owner account before anyone else. Everyone after that waits until an owner gives them a role under Operators. The last owner cannot be removed. If every owner account is lost, a database administrator can restore one by setting `roles` to `{platform_owner}` on that person's row in `platform_operators`.
+
 ### Production backup and restore evidence
 
 Before first production start, verify automatic backups and prove one restore using [control-plane-backup-restore.md](docs/runbooks/control-plane-backup-restore.md), then rehearse quarterly and record sanitized results here.

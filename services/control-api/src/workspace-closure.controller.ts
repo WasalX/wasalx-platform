@@ -1,4 +1,14 @@
-import { BadRequestException, Body, Controller, Get, Headers, Param, Post, Req, UseGuards } from "@nestjs/common";
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  Post,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
 import { requireOperationKey } from "./idempotent-operation.js";
 import { platformDatabaseError } from "./platform-database-error.js";
 import {
@@ -18,9 +28,16 @@ export class WorkspaceClosureController {
   constructor(private readonly operations: PlatformOperationsRepository) {}
 
   @Get()
-  async status(@Req() request: PlatformOperatorRequest, @Param("tenantId") tenantId: string) {
+  async status(
+    @Req() request: PlatformOperatorRequest,
+    @Param("tenantId") tenantId: string,
+  ) {
     return this.operations
-      .workspaceClosure(requireUuid(tenantId), request.platformOperator, String(request.id))
+      .workspaceClosure(
+        requireUuid(tenantId),
+        request.platformOperator,
+        String(request.id),
+      )
       .catch(platformDatabaseError);
   }
 
@@ -34,7 +51,11 @@ export class WorkspaceClosureController {
   ) {
     return this.operations
       .closeWorkspace(
-        { tenantId: requireUuid(tenantId), idempotencyKey: requireOperationKey(key), ...parseClosure(body) },
+        {
+          tenantId: requireUuid(tenantId),
+          idempotencyKey: requireOperationKey(key),
+          ...parseClosure(body),
+        },
         request.platformOperator,
         String(request.id),
       )
@@ -43,17 +64,30 @@ export class WorkspaceClosureController {
 
   @Post("cancel")
   @RequiresPlatform("workspaces:close")
-  cancel(@Req() request: PlatformOperatorRequest, @Param("tenantId") tenantId: string, @Body() body: unknown) {
+  cancel(
+    @Req() request: PlatformOperatorRequest,
+    @Param("tenantId") tenantId: string,
+    @Body() body: unknown,
+  ) {
     return this.change(request, tenantId, "CANCEL", body);
   }
 
   @Post("retry")
   @RequiresPlatform("workspaces:close")
-  retry(@Req() request: PlatformOperatorRequest, @Param("tenantId") tenantId: string, @Body() body: unknown) {
+  retry(
+    @Req() request: PlatformOperatorRequest,
+    @Param("tenantId") tenantId: string,
+    @Body() body: unknown,
+  ) {
     return this.change(request, tenantId, "RETRY", body);
   }
 
-  private async change(request: PlatformOperatorRequest, tenantId: string, action: "CANCEL" | "RETRY", body: unknown) {
+  private async change(
+    request: PlatformOperatorRequest,
+    tenantId: string,
+    action: "CANCEL" | "RETRY",
+    body: unknown,
+  ) {
     const expectedVersion = Number(record(body).expectedVersion);
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
       throw new BadRequestException("Closing version is invalid");
@@ -70,11 +104,22 @@ export class WorkspaceClosureController {
 
 export function parseClosure(body: unknown) {
   const { confirmation, graceDays, reason } = record(body);
-  if (typeof confirmation !== "string" || !confirmation || confirmation.length > 63) {
+  if (
+    typeof confirmation !== "string" ||
+    !confirmation ||
+    confirmation.length > 63
+  ) {
     throw new BadRequestException("Type the workspace address to confirm");
   }
-  if (typeof graceDays !== "number" || !Number.isInteger(graceDays) || graceDays < 7 || graceDays > 90) {
-    throw new BadRequestException("The grace period must be between 7 and 90 days");
+  if (
+    typeof graceDays !== "number" ||
+    !Number.isInteger(graceDays) ||
+    graceDays < 7 ||
+    graceDays > 90
+  ) {
+    throw new BadRequestException(
+      "The grace period must be between 7 and 90 days",
+    );
   }
   const text = typeof reason === "string" ? reason.trim() : "";
   if (text.length < 3 || text.length > 500 || /[\p{Cc}\p{Cf}]/u.test(text)) {
@@ -91,7 +136,11 @@ function record(value: unknown) {
 }
 
 function requireUuid(value: string) {
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(value)) {
+  if (
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu.test(
+      value,
+    )
+  ) {
     throw new BadRequestException("Workspace ID must be a UUID");
   }
   return value;

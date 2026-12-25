@@ -27,7 +27,12 @@ export type PlatformRole = (typeof platformRoles)[number];
 
 const rolePermissions: Record<PlatformRole, readonly PlatformPermission[]> = {
   platform_owner: platformPermissions,
-  workspace_manager: ["platform:read", "workspaces:manage", "sending:control", "capacity:manage"],
+  workspace_manager: [
+    "platform:read",
+    "workspaces:manage",
+    "sending:control",
+    "capacity:manage",
+  ],
   support: ["platform:read", "support:request"],
   finance: ["platform:read", "costs:manage"],
   reviewer: ["platform:read", "reviews:manage"],
@@ -39,7 +44,11 @@ export function isPlatformRole(value: unknown): value is PlatformRole {
 }
 
 /** An operator may hold several roles. No role, or an unknown one, grants nothing. */
-export function permissionsForPlatformRoles(roles: readonly string[]): PlatformPermission[] {
-  const granted = new Set(roles.filter(isPlatformRole).flatMap((role) => rolePermissions[role]));
+export function permissionsForPlatformRoles(
+  roles: readonly string[],
+): PlatformPermission[] {
+  const granted = new Set(
+    roles.filter(isPlatformRole).flatMap((role) => rolePermissions[role]),
+  );
   return platformPermissions.filter((permission) => granted.has(permission));
 }

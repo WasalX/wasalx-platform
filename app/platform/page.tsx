@@ -56,7 +56,9 @@ async function PlatformView({ locale, returnTo, session }: {
 }) {
   const data = await loadPlatformData(session);
   if (!data) redirect(platformLoginPath(returnTo));
-  if ("waiting" in data) return <WaitingForRole email={session.email} locale={locale} />;
+  if (data.waiting) return <I18nProvider locale={locale} messages={getMessages(locale)} renderedAt={data.renderedAt}>
+    <WaitingForRole email={session.email} />
+  </I18nProvider>;
   const { access, overview, tenants } = data;
   return <I18nProvider locale={locale} messages={getMessages(locale)} renderedAt={new Date(overview.generated_at).getTime()}>
     <PlatformConsole
@@ -89,7 +91,7 @@ async function loadPlatformData(session: Awaited<ReturnType<typeof loadStoredPla
   try {
     // Roles come first: an operator without one may read nothing else.
     const access = await platformFetch<PlatformOperatorAccess>(session.accessToken, "operators/me");
-    if (!access.permissions.includes("platform:read")) return { waiting: true as const };
+    if (!access.permissions.includes("platform:read")) return { waiting: true as const, renderedAt: Date.now() };
     const [overview, tenants] = await Promise.all([
       platformFetch<PlatformOverview>(session.accessToken, "operations/overview"),
       platformFetch<TenantOperationsPage>(
@@ -97,7 +99,7 @@ async function loadPlatformData(session: Awaited<ReturnType<typeof loadStoredPla
         "operations/tenants?limit=50",
       ),
     ]);
-    return { access, overview, tenants };
+    return { waiting: false as const, access, overview, tenants };
   } catch (error) {
     if (
       error instanceof PlatformPortalSessionError ||

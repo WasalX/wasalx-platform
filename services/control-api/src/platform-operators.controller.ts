@@ -1,5 +1,18 @@
-import { BadRequestException, Body, Controller, Get, Param, Put, Query, Req, UseGuards } from "@nestjs/common";
-import { isPlatformRole, type PlatformRole } from "@wasalx/core/platform-permissions";
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  Put,
+  Query,
+  Req,
+  UseGuards,
+} from "@nestjs/common";
+import {
+  isPlatformRole,
+  type PlatformRole,
+} from "@wasalx/core/platform-permissions";
 import { platformDatabaseError } from "./platform-database-error.js";
 import {
   AnyPlatformOperator,
@@ -27,7 +40,10 @@ export class PlatformOperatorsController {
 
   @Get()
   @RequiresPlatform("operators:manage")
-  async list(@Req() request: PlatformOperatorRequest, @Query("cursor") cursor?: string) {
+  async list(
+    @Req() request: PlatformOperatorRequest,
+    @Query("cursor") cursor?: string,
+  ) {
     if (cursor !== undefined) requireSubject(cursor);
     return this.operations
       .operators(cursor, request.platformOperator, String(request.id))
@@ -51,7 +67,10 @@ export class PlatformOperatorsController {
   }
 }
 
-export function parseOperatorRoles(body: unknown): { expectedVersion: number; roles: PlatformRole[] } {
+export function parseOperatorRoles(body: unknown): {
+  expectedVersion: number;
+  roles: PlatformRole[];
+} {
   const value = body as { expectedVersion?: unknown; roles?: unknown } | null;
   if (!value || typeof value !== "object" || !Array.isArray(value.roles)) {
     throw new BadRequestException("Operator roles are required");
@@ -60,7 +79,8 @@ export function parseOperatorRoles(body: unknown): { expectedVersion: number; ro
   if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) {
     throw new BadRequestException("Operator version is invalid");
   }
-  if (!value.roles.every(isPlatformRole)) throw new BadRequestException("Operator role is unknown");
+  if (!value.roles.every(isPlatformRole))
+    throw new BadRequestException("Operator role is unknown");
   return { expectedVersion, roles: [...new Set(value.roles)] };
 }
 

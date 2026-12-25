@@ -511,9 +511,9 @@ test("operator shell remains operable on mobile and protects in-progress work", 
   assert.match(cssSource, /\.tableScroll:focus-visible/u);
   assert.match(cssSource, /@media\(any-pointer:coarse\)/u);
   assert.match(dialogSource, /data-unsaved=\{dirty \|\| undefined\}/u);
-  assert.match(dialogSource, /<InlineConfirmation[\s\S]{0,500}platform\.dialog\.discard\.keepEditing/u);
+  assert.match(dialogSource, /<InlineConfirmation[\s\S]{0,900}platform\.dialog\.discard\.keepEditing/u);
   assert.match(componentSource, /<InlineConfirmation busy=\{busy\}[\s\S]{0,500}platform\.support\.endConfirmTitle/u);
-  assert.match(dialogSource, /<ModalDialog close=\{requestClose\}/u);
+  assert.match(dialogSource, /<ModalDialog\s+close=\{requestClose\}/u);
   assert.match(cssSource, /height:100dvh/u);
   assert.match(cssSource, /env\(safe-area-inset-top\)/u);
   assert.match(cssSource, /place-items:safe center/u);

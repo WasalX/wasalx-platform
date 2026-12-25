@@ -356,6 +356,7 @@ export const unitFiles = [
   "tests/privacy-target-selection-ui.test.mjs",
   "tests/platform-support-access.test.mjs",
   "tests/platform-operations-metering.test.mjs",
+  "tests/platform-operator-permissions.test.mjs",
   "tests/platform-operator-portal.test.ts",
   "tests/audit-export.test.mjs",
   "tests/account-availability.test.ts",
