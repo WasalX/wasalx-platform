@@ -22,7 +22,7 @@ export async function observePortalMailFailure(operator,{ticketId,articleId,reci
  }else{
   assert.equal(article.preferences.delivery_status,'fail');assert.equal(article.preferences.delivery_retry,4);
   const status=operator.page.locator('[data-article-id="'+articleId+'"] [data-email-delivery="UNCONFIRMED"]');await status.waitFor({state:'visible'});assert((await status.innerText()).trim().length>0);
-  assert.equal(await status.getByRole('button',{name:/retry|resend/iu}).count(),0);await operator.page.locator('#inbox-message').waitFor({state:'visible'});assert(await operator.page.locator('#inbox-message').isEnabled());assert.equal(await operator.page.getByRole('button',{name:'Preview reply',exact:true}).count(),1);
+  assert.equal(await status.getByRole('button',{name:/retry|resend/iu}).count(),0);await operator.page.locator('#inbox-message').waitFor({state:'visible'});assert(await operator.page.locator('#inbox-message').isEnabled());assert.equal(await operator.page.getByRole('button',{name:'Send',exact:true}).count(),1);
  }
  const text=await operator.page.getByRole('region',{name:'Conversation history',exact:true}).innerText();assert(!text.includes('SIMULATED_PRIVATE_SENTINEL'));
  await operator.verify();return{ticketId:String(ticketId),articleId:String(articleId),visible:true,surface:'portal',scope:kind==='bounce'?'Current recipient warning; no article-specific delivery claim':'Native attempts exhausted with unconfirmed transport outcome; no resend action'};

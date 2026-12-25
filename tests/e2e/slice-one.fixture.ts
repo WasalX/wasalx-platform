@@ -5,6 +5,7 @@ import { getMessages } from "../../lib/i18n/messages/index";
 import { createTranslator } from "../../lib/i18n/translate";
 import { expectNameStartsWithLabel } from "./label-in-name";
 import { expectTouchTarget } from "./ui-regression.fixture";
+import { emptyConversationExtras } from "./conversation-page";
 
 const capturedAt = "2026-11-28T18:30:00.000-05:00";
 const clockTime = new Date("2026-11-29T00:00:00.000Z");
@@ -12,14 +13,15 @@ const casesPath = "/api/cases";
 const routingPath = "/api/client-routing";
 const catalogPath = `${routingPath}/catalog`;
 
-async function displayedTime(page: Page, locale: Locale) {
+async function displayedTime(
+  page: Page,
+  locale: Locale,
+  options: Intl.DateTimeFormatOptions,
+) {
   return page.evaluate(
-    ({ instant, tag }) =>
-      new Intl.DateTimeFormat(tag, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }).format(new Date(instant)),
-    { instant: capturedAt, tag: languageTag(locale) },
+    ({ instant, options, tag }) =>
+      new Intl.DateTimeFormat(tag, options).format(new Date(instant)),
+    { instant: capturedAt, options, tag: languageTag(locale) },
   );
 }
 
@@ -177,6 +179,8 @@ export function registerSliceOneJourneys(
           };
           await page.route("**/api/inbox", (route) => {
             const { operation, input } = route.request().postDataJSON();
+            const extras = emptyConversationExtras(operation);
+            if (extras) return route.fulfill({ json: extras });
             if (operation === "LIST" && input.ticket_number === number)
               return route.fulfill({
                 json: { items: [ticket], next_cursor: null },
@@ -209,12 +213,12 @@ export function registerSliceOneJourneys(
             new RegExp(`[?&]view=inbox(?:&|$).*ticket=${number}(?:&|$)`, "u"),
           );
           await expect(
-            page.getByRole("heading", { name: ticket.title, exact: true }),
+            page.getByRole("heading", { name: ticket.customer, exact: true }),
           ).toBeVisible();
           const history = page.locator('[data-article-id="1"]');
           await expect(history).toContainText(article.body);
           await expect(history.locator("time")).toHaveText(
-            await displayedTime(page, locale),
+            await displayedTime(page, locale, { timeStyle: "short" }),
           );
           await expect(history.locator("time")).toHaveAttribute(
             "datetime",
@@ -377,7 +381,10 @@ export function registerSliceOneJourneys(
           });
           await expect(
             lastPull.locator("xpath=following-sibling::dd[1]"),
-          ).toHaveText(await displayedTime(page, locale));
+          ).toHaveText(await displayedTime(page, locale, {
+            dateStyle: "medium",
+            timeStyle: "short",
+          }));
         } finally {
           await page.unrouteAll({ behavior: "wait" });
         }

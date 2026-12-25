@@ -9,6 +9,7 @@ import {
 } from "../helpers/browser-readiness.mjs";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { waitForTenantView } from "./tenant-view-ready";
+import { conversationPage, emptyConversationExtras } from "./conversation-page";
 
 const deliveryId = "16000000-0000-4000-8000-000000000003";
 const ticket: InboxTicket = {
@@ -22,7 +23,7 @@ const ticket: InboxTicket = {
   team_id: "2",
   owner: null,
   owner_id: "1",
-  customer: "Synthetic customer",
+  customer: "عميل Synthetic 7",
   channel: "whatsapp",
 };
 
@@ -128,8 +129,12 @@ export function registerSliceFourRegressionJourneys(
             operation: string;
             input?: Record<string, unknown>;
           };
+          const extras = emptyConversationExtras(operation);
+          if (extras) return route.fulfill({ json: extras });
           if (operation === "CHECK")
             return route.fulfill({ json: { allowed: true } });
+          if (operation === "CONVERSATION_LIST")
+            return route.fulfill({ json: conversationPage([ticket]) });
           if (operation === "LIST") {
             list.seen();
             await list.released;
@@ -158,13 +163,13 @@ export function registerSliceFourRegressionJourneys(
         // The conversation pane, not the list's own loading line.
         const loading = workspace
           .locator('div[aria-busy="true"]')
-          .filter({ hasText: t("inbox.loading") });
+          .filter({ hasText: t("conversation.loading") });
         const unavailable = workspace.getByText(t("inbox.unavailable"), {
           exact: true,
         });
         const heading = workspace.getByRole("heading", {
           level: 2,
-          name: ticket.title,
+          name: ticket.customer!,
           exact: true,
         });
         try {
@@ -189,17 +194,19 @@ export function registerSliceFourRegressionJourneys(
 
         // Mixed Arabic and Latin text is isolated inline; the card and heading follow the page direction.
         const card = workspace
-          .locator("strong")
-          .filter({ has: page.locator("bdi", { hasText: ticket.title }) });
+          .getByRole("button")
+          .filter({ hasText: `#${ticket.number}` });
         for (const element of [card, heading]) {
           await expect(element).toHaveCount(1);
           expect(
             await element.evaluate((node) => ({
               dir: node.getAttribute("dir"),
               direction: getComputedStyle(node).direction,
-              isolate: node.querySelector("bdi")?.getAttribute("dir"),
+              isolated: [...node.querySelectorAll("bdi, b[dir=auto]")].some(
+                (part) => part.textContent === "عميل Synthetic 7",
+              ),
             })),
-          ).toEqual({ dir: null, direction, isolate: "auto" });
+          ).toEqual({ dir: null, direction, isolated: true });
         }
       },
     );

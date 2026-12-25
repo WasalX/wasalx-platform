@@ -48,17 +48,9 @@ export const englishCaseMessages = {
   "cases.state.unknown": "Status unavailable",
   "cases.time.unknown": "Unknown",
   "inbox.title": "Inbox",
-  "inbox.workspace": "Conversation workspace",
-  "inbox.conversations": "Customer conversations",
   "inbox.groupConversations": "Group conversations",
   "inbox.description":
     "Read requests, reply, and keep every conversation with its team.",
-  "inbox.search": "Search conversations",
-  "inbox.filter": "Status",
-  "inbox.open": "Open",
-  "inbox.closed": "Closed",
-  "inbox.all": "All conversations",
-  "inbox.loading": "Loading conversations...",
   "inbox.failed":
     "The conversation workspace could not be loaded. Check your connection and try again.",
   "inbox.accessDenied":
@@ -69,19 +61,8 @@ export const englishCaseMessages = {
     "The case workspace is unavailable right now. Try again later.",
   "inbox.conflict":
     "This conversation changed. Reload it before saving your changes.",
-  "inbox.empty": "No conversations here",
-  "inbox.emptyBody":
-    "Try another search or status. New requests appear here when they reach your team.",
   "inbox.customer": "Customer",
-  "inbox.unassigned": "Unassigned",
   "inbox.channel.whatsapp": "WhatsApp",
-  "inbox.channel.email": "Email",
-  "inbox.channel.other": "Conversation",
-  "inbox.more": "Load more conversations",
-  "inbox.back": "Back to conversations",
-  "inbox.owner": "Assigned to",
-  "inbox.state": "Status",
-  "inbox.save": "Save changes",
   "inbox.history": "Conversation history",
   "inbox.older": "Load earlier messages",
   "inbox.note": "Internal note",
@@ -89,23 +70,13 @@ export const englishCaseMessages = {
   "inbox.teamReply": "Team reply",
   "inbox.customerMessage": "Customer message",
   "inbox.systemMessage": "System message",
-  "inbox.messageKind": "Message type",
-  "inbox.noteHelp": "Only your team can see this note.",
-  "inbox.replyHelp":
-    "Your reply follows the delivery channel for this conversation.",
-  "inbox.addNote": "Add note",
-  "inbox.send": "Send reply",
-  "inbox.saving": "Saving...",
   "inbox.replyUnavailable":
     "Customer replies are unavailable for this conversation. You can still add an internal note.",
   "inbox.readOnly":
     "You can read this conversation. Changes require team access.",
   "inbox.choose": "Choose a conversation",
-  "inbox.chooseBody":
-    "Customer messages, team replies and internal notes stay together here.",
   "inbox.unavailable":
     "This conversation is unavailable or outside your current team access.",
-  "inbox.saved": "Saved. Delivery continues in the background.",
   "inbox.unknown":
     "The result has not been confirmed. Check the submission before sending another message.",
   "inbox.checkSubmission": "Check submission",
@@ -113,70 +84,50 @@ export const englishCaseMessages = {
   "inbox.savedRefreshFailed":
     "Saved. The latest conversation could not be loaded. Reload to see the update.",
   "inbox.notApplied": "Nothing was submitted. Your draft is ready to send.",
-  "inbox.currentState": "Current status",
   "inbox.download": "Download {filename}",
   "inbox.downloadFailed":
     "The attachment could not be downloaded. Check your access and try again.",
-  "groups.title": "Groups",
+  "groups.title": "Group chat",
   "groups.loading": "Loading…",
-  "groups.scope": "Show groups",
-  "groups.scope.MY": "My groups",
-  "groups.scope.TEAM": "Team groups",
-  "groups.scope.UNASSIGNED": "Unassigned",
-  "groups.scope.ALL": "All accessible groups",
-  "groups.empty":
-    "No groups in this view. Choose another view or ask your workspace owner to check your access.",
-  "groups.emptyOwner":
-    "No groups in this view. Choose another view or review group access settings.",
-  "groups.unread": "{count} unread",
-  "groups.moreGroups": "Load more groups",
-  "groups.back": "Back to groups",
-  "groups.choose":
-    "Choose a group to read its messages and follow up with your team.",
-  "groups.unavailable":
-    "This group is unavailable or outside your current access.",
+  "groups.back": "Back to inbox",
+  "groups.choose": "Choose a conversation",
+  "groups.unavailable": "This group is not available to you.",
   "groups.whatsapp": "WhatsApp group",
-  "groups.history": "Group history",
+  "groups.history": "Messages",
   "groups.older": "Load earlier messages",
-  "groups.noMessages": "No messages to show yet.",
-  "groups.latest": "Return to latest messages",
-  "groups.newMessages": "{count} new messages — show latest",
+  "groups.noMessages": "No messages yet",
+  "groups.latest": "Go to the latest message",
+  "groups.newMessages": "{count} new messages. Go to the latest message",
+  "groups.newMessages.one": "{count} new message. Go to the latest message",
   "groups.yourTeam": "Your team",
   "groups.participant": "Participant",
   "groups.revoked": "This message was removed.",
   "groups.edited": "Edited",
   "groups.emptyText": "Message content is unavailable.",
-  "groups.quoteReply": "Reply to this message",
-  "groups.cancelQuote": "Cancel quoted reply",
-  "groups.quoteUnavailable":
-    "The quoted message is unavailable in this history view.",
+  "groups.quoteReply": "Reply",
+  "groups.cancelQuote": "Remove the quoted message",
+  "groups.quoteUnavailable": "The quoted message is not available.",
   "groups.message": "Group message",
-  "groups.senderTeam": "Sending as your connected team account to this group.",
-  "groups.send": "Send to group",
   "groups.saving": "Saving…",
-  "groups.accepted": "Saved. Delivery continues in the background.",
-  "groups.ticketSaved": "Ticket #{number} saved.",
+  "groups.accepted": "Message accepted. Delivery continues.",
+  "groups.ticketSaved": "Case #{number} opened",
   "groups.unknown":
-    "The result has not been confirmed. Check the submission before making another change in this group.",
-  "groups.checkSubmission": "Check submission",
-  "groups.pending":
-    "The submission is still being checked. No new message was sent.",
-  "groups.admitted":
-    "The submission is durably queued. Delivery has not been confirmed.",
-  "groups.cancelIfUnadmitted": "Check and stop if it has not started",
+    "We could not confirm your last change. Check it before you make another one in this group.",
+  "groups.checkSubmission": "Check again",
+  "groups.pending": "Still checking. Nothing was sent again.",
+  "groups.admitted": "Your change was accepted. Delivery is not confirmed yet.",
+  "groups.cancelIfUnadmitted": "Stop it if it has not started",
   "groups.cancelTicketIfUnadmitted":
-    "Check and stop if the ticket action has not started",
-  "groups.finishTicketLink": "Finish the existing ticket link",
+    "Stop it if the case change has not started",
+  "groups.finishTicketLink": "Finish adding the message",
   "groups.partialLink":
-    "The ticket was saved but its message link is incomplete. Finish the existing link without creating another ticket.",
-  "groups.ticketLinkComplete":
-    "The ticket and its original-message link are confirmed.",
-  "groups.notApplied":
-    "Nothing was submitted. Review your message before sending. Drafts from before a reload are not restored.",
+    "The case was saved, but the message is not in it yet. Finish it here; do not open another case.",
+  "groups.ticketLinkComplete": "The message is in the case",
+  "groups.notApplied": "Nothing was sent. Check your message, then send it.",
   "groups.failed":
     "The action could not be completed. Check your connection and try again.",
   "groups.conflict":
-    "This group changed. Reload and review the latest message before trying again.",
+    "This group changed. Load it again, then check the latest message before you try again.",
   "groups.denied":
     "Group access is unavailable. Ask your workspace owner to check your access.",
   "groups.deniedOwner":
@@ -184,21 +135,18 @@ export const englishCaseMessages = {
   "groups.serviceUnavailable":
     "Group conversations are unavailable right now. Try again later.",
   "groups.stale":
-    "The latest messages could not be loaded. Displayed content may be out of date. Reload to reconnect.",
-  "groups.reload": "Reload groups",
+    "The latest messages could not be loaded. What you see may be out of date.",
+  "groups.reload": "Try again",
   "groups.storageUnavailable":
-    "Submission recovery is unavailable in this browser. Restore browser storage before sending or changing tickets.",
+    "This browser blocks storage, so a change cannot be checked after a lost connection. Allow storage to send messages or change cases.",
   "groups.recoveryLimit":
-    "There are too many unconfirmed submissions. Resolve existing submissions before making another change.",
-  "groups.noTranscript":
-    "No captions or transcript are available for this customer attachment.",
+    "Too many changes are not confirmed yet. Check them before you make another one.",
+  "groups.noTranscript": "No transcript",
   "groups.recordingTooLarge":
-    "The recording exceeded this connection’s audio limit and was discarded. Record a shorter message.",
+    "The recording was too large and was deleted. Record a shorter one.",
   "groups.sendUnavailable":
-    "Sending is unavailable for this group. You can still read messages and accessible tickets.",
-  "groups.readOnly": "You can read this group. Changes require team access.",
-  "groups.draftHelp":
-    "Drafts stay while you switch groups and tickets. Reloading or leaving the workspace clears unsent content.",
+    "This number is not connected, so nothing can be sent. You can still read the messages.",
+  "groups.readOnly": "You can read this group. Replying needs team access.",
   "attachments.choose": "Attach files",
   "attachments.none": "No files attached",
   "groups.attachment": "Attachment",
@@ -210,46 +158,38 @@ export const englishCaseMessages = {
   "groups.mediaFailed":
     "The attachment could not be loaded. Check your access and try again.",
   "groups.fileRejected":
-    "These files exceed this connection’s supported types, sizes or file count. Choose smaller supported files.",
+    "These files are not accepted here, are too large, or are too many.",
   "groups.uploadFailed":
     "The files could not be attached. Check your connection and try again.",
   "groups.removeAttachment": "Remove {filename}",
-  "groups.recordVoice": "Record voice message",
-  "groups.stopVoice": "Stop and attach recording",
-  "groups.discardVoice": "Discard recording",
-  "groups.recording":
-    "Recording. Stops after one minute. Stop to review the attachment before sending.",
+  "groups.recordVoice": "Record a voice message",
+  "groups.discardVoice": "Delete recording",
+  "groups.recording": "Recording. It stops after one minute.",
   "groups.voiceUnavailable":
     "Voice recording is unavailable in this browser. You can attach a supported audio file instead.",
   "groups.voiceFailed":
     "Recording could not be completed. Check microphone permission and try again.",
-  "groups.mention": "Mention a participant",
-  "groups.participants": "Participants to mention",
-  "groups.findParticipant": "Find a participant",
-  "groups.noParticipants": "No participants found.",
+  "groups.mention": "Mention someone",
+  "groups.participants": "People to mention",
+  "groups.noParticipants": "Nobody found",
   "groups.participantsFailed":
-    "Participants could not be loaded. Try again before adding a mention.",
+    "The people in this group could not be loaded. Try again.",
   "groups.removeMention": "Remove mention for {name}",
-  "groups.relatedTickets": "Related tickets",
-  "groups.ticketStatus": "Ticket status",
   "groups.ticketStatus.OPEN": "Open",
   "groups.ticketStatus.CLOSED": "Closed",
-  "groups.ticketStatus.ALL": "All",
-  "groups.noTickets": "No related tickets in this view.",
-  "groups.moreTickets": "Load more tickets",
-  "groups.unassigned": "Unassigned",
+  "groups.noTickets": "No cases yet",
+  "groups.moreTickets": "Load more cases",
   "inbox.sourceUnavailable":
     "The source message is unavailable. Your access may have changed. Reload and try again.",
   "groups.sourceMessage": "Show source message",
-  "groups.createTicket": "Create ticket from message",
-  "groups.linkTicket": "Link message to ticket",
-  "groups.ticketTitle": "Ticket title",
-  "groups.ticketTeam": "Responsible team",
+  "groups.createTicket": "Open a case",
+  "groups.linkTicket": "Add to a case",
+  "groups.ticketTitle": "Title",
+  "groups.ticketTeam": "Team",
   "groups.chooseTeam": "Choose a team",
-  "groups.ticketNumber": "Ticket number",
-  "groups.save": "Save",
+  "groups.ticketNumber": "Case or reference number",
   "groups.cancel": "Cancel",
-  "groups.react": "Reaction",
+  "groups.react": "React",
   "groups.chooseReaction": "Choose a reaction",
   "groups.reactionLike": "Thumbs up",
   "groups.reactionThanks": "Heart",
@@ -262,12 +202,13 @@ export const englishCaseMessages = {
   "groups.delivery.SENT": "Sent",
   "groups.delivery.DELIVERED": "Delivered",
   "groups.delivery.READ": "Read",
-  "groups.delivery.FAILED_RETRYABLE": "Delivery will retry",
-  "groups.delivery.FAILED_TERMINAL": "Delivery failed",
-  "groups.delivery.OUTCOME_UNKNOWN": "Delivery unconfirmed",
+  "groups.delivery.FAILED_RETRYABLE":
+    "Not sent yet. It will be sent again by itself.",
+  "groups.delivery.FAILED_TERMINAL": "Not sent",
+  "groups.delivery.OUTCOME_UNKNOWN": "Delivery not confirmed",
   "groups.delivery.BLOCKED": "Delivery paused",
   "groups.deliveryHeld":
-    "Delivery is waiting for the connection or delivery policy. Do not resend this message.",
+    "Waiting for the number or the sending rules. Do not send it again.",
   "teamsAdmin.title": "Teams",
   "teamsAdmin.createTeam": "New team",
   "teamsAdmin.name": "Name",
@@ -295,7 +236,6 @@ export const englishCaseMessages = {
   "teamsAdmin.more": "Show more teams",
   "teamsAdmin.moreMembers": "Show more people",
   "teamsAdmin.corruptRecovery": "We cannot read the record of an earlier change, so saving is off. Keep this tab open and ask an administrator to check that change.",
-  "ticketExtras.newTicket": "New ticket",
   "ticketExtras.team": "Responsible team",
   "ticketExtras.chooseTeam": "Choose a team",
   "ticketExtras.findCustomer":
@@ -304,7 +244,6 @@ export const englishCaseMessages = {
   "ticketExtras.existingCustomer": "Existing customer",
   "ticketExtras.firstContact": "First contact",
   "ticketExtras.customerEmail": "Customer email",
-  "ticketExtras.customerName": "Customer name (optional)",
   "ticketExtras.chooseCustomer": "Choose an existing customer",
   "ticketExtras.subject": "Subject",
   "ticketExtras.messageKind": "Message type",
@@ -324,17 +263,12 @@ export const englishCaseMessages = {
     "Ticket options could not be loaded. Check your connection and try again.",
   "ticketExtras.createUnavailable":
     "Your current team access does not allow new tickets.",
-  "ticketExtras.createUnknown":
-    "The result has not been confirmed. Check the existing submission before creating another ticket.",
-  "ticketExtras.cancel": "Cancel",
   "ticketExtras.closeDraft": "Close draft",
   "ticketExtras.keepDraft": "Keep draft open",
   "ticketExtras.closeDraftHelp":
     "Closing clears this unsent draft. Attached files will expire if they are not used.",
   "ticketExtras.closeUnknownHelp":
     "Closing clears this draft but does not stop an unconfirmed submission. Its submission reference stays available in the inbox for checking.",
-  "ticketExtras.createNoteTicket": "Create ticket with note",
-  "ticketExtras.createEmailTicket": "Create ticket and email customer",
   "ticketExtras.attachmentsUnavailable":
     "Attachments are unavailable for this action.",
   "ticketExtras.bytes": "bytes",
@@ -353,27 +287,13 @@ export const englishCaseMessages = {
   "ticketExtras.storageUnavailable":
     "Submission recovery is unavailable. Restore browser storage before making changes.",
   "ticketExtras.cancelUnstarted": "Check and stop if it has not started",
-  "ticketExtras.created":
-    "Ticket saved. Email delivery continues in the background when selected.",
-  "ticketExtras.preview": "Preview reply",
   "ticketExtras.previewFailed":
     "The reply preview could not be loaded. Check the conversation and try again.",
-  "ticketExtras.previewRecipient": "Recipient:",
-  "ticketExtras.handover":
-    "A team handoff is required before this reply can be sent.",
   "ticketExtras.channel.internal_note":
     "Internal note — only your team can see it",
   "ticketExtras.channel.email": "Email",
   "ticketExtras.channel.whatsapp": "WhatsApp",
   "ticketExtras.channel.other": "Conversation",
-  "ticketExtras.routing.INTERNAL_ONLY": "This note stays with your team.",
-  "ticketExtras.routing.EMAIL":
-    "The configured team email address will be used.",
-  "ticketExtras.routing.WHATSAPP":
-    "The connected WhatsApp channel will be used.",
-  "ticketExtras.routing.HANDOVER_REQUIRED":
-    "Resolve the handoff before sending.",
-  "ticketExtras.routing.UNAVAILABLE": "Reply routing is unavailable.",
   "mailboxes.title": "Email",
   "mailboxes.body":
     "Connect customer mailboxes to your teams. Staff notification settings stay separate.",

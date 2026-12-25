@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {openPortalGroup,openPortalTicket,readPortalOperation,privateNativeRead,capturePortalOperatorEvidence} from './simulation-portal-operator.mjs';
-import {portalGroupRow,portalGroupResult,sha} from './simulation-portal-groups.mjs';
+import {portalGroupRow,assertNoPortalMessageAction,portalGroupResult,sha} from './simulation-portal-groups.mjs';
 import {groupMutationPrefix} from './simulation-portal-group-definitions.mjs';
 
 export async function observePortalGroupBusiness({operator,groupId,fixtures,checkpoint,scoped,connectionId}){
@@ -18,14 +18,14 @@ export async function observePortalGroupBusiness({operator,groupId,fixtures,chec
  });
  await check('message-mutations-and-attribution-render-safely::04',async()=>{
   const ack=byId.get(fixtures.reaction.id);assert(ack);assert.equal(ack.quoted_message?.id,fixtures.incoming.id);
-  const quote=portalGroupRow(operator,ack.id).locator('.wx-group-quote');await quote.waitFor();assert((await quote.innerText()).includes(fixtures.incoming.text));return{replyId:ack.id,sourceMessageId:ack.quoted_message.id,targetVisible:true};
+  const quote=portalGroupRow(operator,ack.id).locator('button[title="Go to the quoted message"]');await quote.waitFor();assert((await quote.innerText()).includes(fixtures.incoming.text));return{replyId:ack.id,sourceMessageId:ack.quoted_message.id,targetVisible:true};
  });
  await check('message-mutations-and-attribution-render-safely::05',async()=>{
-  const message=byId.get(fixtures.unsafeName.id);assert(message);const row=portalGroupRow(operator,message.id);await row.waitFor();const displayed=await row.locator('header b').first().innerText();assert.equal(displayed,fixtures.unsafeName.name);assert.equal(await row.locator('header script,header img,header svg,header iframe').count(),0);assert.equal(message.sender_phone,fixtures.unsafeName.phone);return{messageId:message.id,displayedName:displayed,phone:message.sender_phone,unsafeElements:0};
+  const message=byId.get(fixtures.unsafeName.id);assert(message);const row=portalGroupRow(operator,message.id);await row.waitFor();const displayed=portalMessageAuthor(await row.getByRole('article').getAttribute('aria-label'));assert.equal(displayed,fixtures.unsafeName.name);assert.equal(await row.locator('script,img,iframe,object,embed').count(),0);assert.equal(await row.locator('svg').evaluateAll(icons=>icons.filter(icon=>icon.getAttribute('aria-hidden')!=='true').length),0);assert.equal(message.sender_phone,fixtures.unsafeName.phone);return{messageId:message.id,displayedName:displayed,phone:message.sender_phone,unsafeElements:0};
  });
  await check('participant-nickname-consistency::fallback',async()=>{
   const pn=byId.get(fixtures.phoneFallback.id),lid=byId.get(fixtures.lidFallback.id);assert(pn&&lid);assert.equal(pn.sender_phone,fixtures.phoneFallback.phone);assert.equal(lid.sender_phone,null);
-  for(const fixture of [fixtures.phoneFallback,fixtures.lidFallback]){const row=portalGroupRow(operator,fixture.id);await row.waitFor();assert(!(await row.innerText()).includes(fixture.rawJid));await row.locator('header b').getByText('Participant',{exact:true}).waitFor();if(fixture.phone)await row.getByText(fixture.phone,{exact:true}).waitFor();}
+  for(const fixture of [fixtures.phoneFallback,fixtures.lidFallback]){const row=portalGroupRow(operator,fixture.id);await row.waitFor();assert(!(await row.innerText()).includes(fixture.rawJid));assert.equal(portalMessageAuthor(await row.getByRole('article').getAttribute('aria-label')),fixture.phone||'Participant');}
   await operator.page.reload();for(const fixture of [fixtures.phoneFallback,fixtures.lidFallback]){const row=portalGroupRow(operator,fixture.id);await row.waitFor();assert(!(await row.innerText()).includes(fixture.rawJid));}return{knownPhone:pn.sender_phone,unknownLidGeneric:true,rawJidsAbsent:true,reload:true};
  });
  return{results,viewport:operator.page.viewportSize()};
@@ -60,12 +60,15 @@ export async function observePortalNicknameSurfaces({operator,groupId,messageId,
  }finally{await page.setViewportSize(originalViewport);}
 }
 
+// A message is labelled "author, time"; the time never holds a comma in English.
+export const portalMessageAuthor=label=>String(label).slice(0,String(label).lastIndexOf(', '));
+
 export function portalMutationView(operator,groupId){
  return{
   surface:'portal',rows:async()=>(await readPortalOperation(operator,'GROUP_MESSAGES',{group_id:groupId})).items,
   render:async id=>{await operator.page.setViewportSize({width:1440,height:1000});await openPortalGroup(operator,{groupId,messageId:id});const row=portalGroupRow(operator,id);await row.waitFor();return row;},
-  assertEdited:async(row,text)=>{await row.getByText(text,{exact:true}).waitFor();await row.getByText('Edited',{exact:true}).waitFor();assert.equal(await row.locator('p b').count(),0);},
+  assertEdited:async(row,text)=>{await row.getByText(text,{exact:true}).waitFor();await row.getByText('Edited',{exact:true}).waitFor();assert.equal(await row.getByText(text,{exact:true}).locator('b').count(),0);},
   assertReaction:async id=>{await openPortalGroup(operator,{groupId,messageId:id});const row=portalGroupRow(operator,id);await row.waitFor();assert((await row.innerText()).includes('👍'));},
-  assertRevoked:async(row,text)=>{await row.getByText('This message was removed.',{exact:true}).waitFor();assert.equal(await row.getByText(text,{exact:true}).count(),0);assert.equal(await row.getByRole('button',{name:'Reply to this message',exact:true}).count(),0);assert.equal(await row.locator('img,video,audio').count(),0);},
+  assertRevoked:async(row,text)=>{await row.getByText('This message was removed.',{exact:true}).waitFor();assert.equal(await row.getByText(text,{exact:true}).count(),0);await assertNoPortalMessageAction(operator,await row.getAttribute('data-message-id'),'Reply');assert.equal(await row.locator('img,video,audio').count(),0);},
  };
 }

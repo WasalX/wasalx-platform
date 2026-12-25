@@ -31,6 +31,8 @@ export type InboxDetail = InboxTicket &
   Partial<ConversationDetail> & {
     teams: Array<{ id: string; name: string }>;
     owner_team_id: string;
+    /** Owner identifier of the signed-in person; absent from an older add-on. */
+    viewer_id?: string;
     upload_constraints: InboxUploadConstraints;
     recipient_delivery?: InboxRecipientDelivery | null;
     can_update: boolean;

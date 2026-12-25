@@ -960,8 +960,6 @@ export const englishTenantMessages = {
     "Case operations may be delayed until workspace health recovers.",
   "tenant.overview.requireAction": "{count} require action",
   "tenant.overview.requireAction.one": "{count} requires action",
-  "tenant.inbox.newTicketAccessRequired":
-    "New tickets are unavailable until conversation access is ready.",
   "tenant.status.working": "Working",
   "tenant.status.needsAttention": "Needs attention",
   "tenant.status.actionRequired": "Action required",

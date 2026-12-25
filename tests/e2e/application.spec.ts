@@ -18,6 +18,7 @@ import {
   titles,
 } from "./application-spec.fixture";
 import { expect, test } from "@playwright/test";
+import { emptyConversationExtras } from "./conversation-page";
 
 installApplicationHooks();
 if (role === "tenant_owner") registerOperationsScreenshots("en");
@@ -241,13 +242,13 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
     } else {
       await page.route("**/api/inbox", async (route) => {
         expect(route.request().method()).toBe("POST");
-        expect(route.request().postDataJSON()).toEqual({ operation: "LIST", input: { limit: 50, state: "open" } });
-        await route.fulfill({ json: { items: [], next_cursor: null } });
+        expect(route.request().postDataJSON()).toEqual({ operation: "CONVERSATION_LIST", input: { view: "all", limit: 50 } });
+        await route.fulfill({ json: { items: [], next_cursor: null, counts: { waiting: 0, mine: 0, all: 0 } } });
       });
       await inbox.click();
       await expect(page.getByRole("heading", { level: 1, name: titles.inbox })).toHaveCount(1);
-      await expect(page.getByRole("navigation", { name: "Conversation workspace" })).toBeVisible();
-      await expect(page.getByRole("heading", { name: "No conversations here" })).toBeVisible();
+      await expect(page.getByRole("complementary", { name: "Conversations" })).toBeVisible();
+      await expect(page.getByText("No conversations yet", { exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport);
     }
   }
@@ -274,13 +275,14 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
     const exact = (value: Record<string, unknown>) => JSON.stringify(Object.entries(input).sort()) === JSON.stringify(Object.entries(value).sort());
     let result: unknown;
     if (operation === "CHECK" && exact({})) result = { allowed: true };
-    else if (operation === "LIST" && exact({ limit: 50, state: "open" })) result = { items: [], next_cursor: null };
+    else if (operation === "CONVERSATION_LIST" && exact({ view: "all", limit: 50 })) result = { items: [], next_cursor: null, counts: { waiting: 0, mine: 0, all: 0 } };
     else if (operation === "LIST" && exact({ ticket_number: selectedTicket.number, limit: 1 })) result = { items: [selectedTicket], next_cursor: null };
     else if (operation === "SHOW" && exact({ ticket_id: selectedTicket.id })) result = { ...selectedTicket, teams: [{ id: selectedTicket.team_id, name: selectedTicket.team }], owner_team_id: selectedTicket.team_id,
       can_update: false, can_reply: false, owners: [], states: [{ id: "2", name: "open", closed: false }],
       upload_constraints: { accepted: null, maximum_file_bytes: 1048576, maximum_files: 1, maximum_total_bytes: 1048576 } };
     else if (operation === "ARTICLES" && exact({ ticket_id: selectedTicket.id, limit: 50 })) result = { items: [selectedArticle], next_cursor: null };
-    else return route.fallback();
+    else result = emptyConversationExtras(operation);
+    if (!result) return route.fallback();
     inboxReads.push({ operation, input });
     await route.fulfill({ status: 200, json: result });
   });
@@ -307,7 +309,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await open(page, "deliveries");
   await page.getByRole("button", { name: "Open case #10382" }).click();
   await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
-  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.customer, exact: true })).toBeVisible();
   await expect(page.locator('[data-article-id="9082"]')).toContainText(selectedArticle.body);
   expect(inboxReads).toEqual(expect.arrayContaining([
     { operation: "LIST", input: { ticket_number: "10382", limit: 1 } },
@@ -320,7 +322,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   await page.goForward();
   await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
-  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: selectedTicket.customer, exact: true })).toBeVisible();
   await expect(page.locator('[data-article-id="9082"]')).toContainText(selectedArticle.body);
 
   await page.goto("/app?view=deliveries&delivery=16000000-0000-4000-8000-000000000003");

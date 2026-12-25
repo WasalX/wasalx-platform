@@ -5,6 +5,7 @@ import { expect, test, type Page, type Response } from "@playwright/test";
 import type {
   InboxArticle,
   InboxDetail,
+  InboxReplyPreview,
   InboxTicket,
   InboxUploadConstraints,
 } from "../../lib/inbox-contract";
@@ -12,6 +13,7 @@ import type { Locale } from "../../lib/i18n/locales";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
 import { readStableLayout } from "../helpers/browser-readiness.mjs";
+import { conversationPage, emptyConversationExtras } from "./conversation-page";
 import { gotoWithClientChunksHeld } from "./tenant-view-ready";
 
 const inbox = "/api/inbox";
@@ -36,12 +38,14 @@ const older = {
   id: "41",
   number: "1041",
   title: "Synthetic older conversation",
+  customer: "Synthetic older customer",
 };
 const closed = {
   ...first,
   id: "40",
   number: "1040",
   title: "Synthetic closed conversation",
+  customer: "Synthetic closed customer",
   closed: true,
   state: "closed",
 };
@@ -115,6 +119,10 @@ async function installInbox(
   const history = [article("1", "Synthetic incoming message", "Customer")];
   const sends: Array<{ operation_id: string; expected_updated_at: string }> =
     [];
+  const updates: Array<Record<string, string>> = [];
+  const operations: string[] = [];
+  let previewAnswer: Partial<InboxReplyPreview> = {};
+  let loseUpdate = false;
   const pages: string[] = [];
   const receipts: string[] = [];
 
@@ -159,38 +167,38 @@ async function installInbox(
 
   await page.route("**/api/inbox", (route) => {
     const { operation, input } = route.request().postDataJSON();
+    if (["PREVIEW", "REPLY", "UPDATE", "RECEIPT"].includes(operation))
+      operations.push(operation);
+    // Filter choices still come from the loaded rows when these are empty.
+    if (operation === "WAITING_SUMMARY")
+      return route.fulfill({ json: { teams: [] } });
+    if (operation === "CONVERSATION_START_OPTIONS")
+      return route.fulfill({ json: { connections: [] } });
+    const extras = emptyConversationExtras(operation);
+    if (extras) return route.fulfill({ json: extras });
     if (operation === "CHECK")
       return route.fulfill({ json: { allowed: true } });
-    if (operation === "LIST") {
-      if (input.ticket_number) {
-        return route.fulfill({
-          json: {
-            items: [current, older, closed].filter(
-              (row) => row.number === input.ticket_number,
-            ),
-            next_cursor: null,
-          },
-        });
-      }
-      if (input.before) {
-        pages.push(input.before);
-        expect(input.before).toBe("synthetic-next");
-        expect(input.state).toBe("open");
-      }
-      const items =
-        input.state === "closed"
-          ? [closed]
-          : input.before
-            ? [older]
-            : input.state === "open"
-              ? [current]
-              : [current, older, closed];
+    if (operation === "LIST" && input.ticket_number)
       return route.fulfill({
         json: {
-          items,
-          next_cursor:
-            input.state === "open" && !input.before ? "synthetic-next" : null,
+          items: [current, older, closed].filter(
+            (row) => row.number === input.ticket_number,
+          ),
+          next_cursor: null,
         },
+      });
+    if (operation === "CONVERSATION_LIST") {
+      expect(input.view).toBe("all");
+      if (input.cursor) {
+        pages.push(input.cursor);
+        expect(input.cursor).toBe("synthetic-next");
+        expect(input.closed).toBeUndefined();
+      }
+      return route.fulfill({
+        json: conversationPage(
+          input.closed ? [closed] : input.cursor ? [older] : [current],
+          input.closed || input.cursor ? null : "synthetic-next",
+        ),
       });
     }
 
@@ -203,9 +211,13 @@ async function installInbox(
         ...ticket,
         can_update: true,
         can_reply: !ticket.closed,
-        teams: [],
-        owners: [],
-        states: [],
+        viewer_id: "12",
+        teams: [{ id: ticket.team_id, name: ticket.team }],
+        owners: [{ id: "12", name: "Synthetic agent" }],
+        states: [
+          { id: "2", name: "open", closed: false },
+          { id: "4", name: "closed", closed: true },
+        ],
         owner_team_id: ticket.team_id,
         upload_constraints: constraints,
       };
@@ -234,6 +246,33 @@ async function installInbox(
           can_send: true,
           handover_required: false,
           routing_notice: "WHATSAPP",
+          ...previewAnswer,
+        },
+      });
+    }
+    if (operation === "UPDATE") {
+      expect(input.expected_updated_at).toBe(current.updated_at);
+      updates.push(input);
+      conflictedOperation = input.operation_id;
+      current = {
+        ...current,
+        ...(input.owner_id
+          ? { owner_id: input.owner_id, owner: "Synthetic agent" }
+          : {}),
+        ...(input.state_id
+          ? { closed: input.state_id === "4", state: input.state_id === "4" ? "closed" : "open" }
+          : {}),
+        updated_at: changedAt,
+      };
+      if (loseUpdate) {
+        expectedFailure(inbox, 503);
+        return route.fulfill({ status: 503, json: {} });
+      }
+      return route.fulfill({
+        json: {
+          state: "APPLIED",
+          ticket_id: ticket.id,
+          operation_id: input.operation_id,
         },
       });
     }
@@ -272,7 +311,9 @@ async function installInbox(
       receipts.push(input.action);
       return route.fulfill({
         json:
-          input.action === "LOOKUP"
+          updates.some(({ operation_id }) => operation_id === input.operation_id)
+            ? { state: "APPLIED" }
+            : input.action === "LOOKUP"
             ? { state: "UNKNOWN" }
             : { state: "NOT_APPLIED", terminal: true },
       });
@@ -285,6 +326,14 @@ async function installInbox(
     pages,
     receipts,
     sends,
+    updates,
+    operations,
+    answerPreview: (answer: Partial<InboxReplyPreview>) => {
+      previewAnswer = answer;
+    },
+    loseUpdates: () => {
+      loseUpdate = true;
+    },
     get persistedBytes() {
       return persistedBytes;
     },
@@ -362,19 +411,24 @@ export function registerSliceOneInboxJourneys(
     page.getByRole("button").filter({ hasText: title });
   const message = (page: Page) => page.locator("#inbox-message");
   const send = (page: Page) =>
-    page.getByRole("button", { name: t("inbox.send"), exact: true });
-  const preview = async (page: Page, body: string) => {
-    await page
-      .getByRole("button", { name: t("ticketExtras.preview"), exact: true })
-      .click();
-    await expect(page.locator(".wx-ticket-preview")).toContainText(body);
-  };
+    page.getByRole("button", { name: t("conversationPieces.composer.send"), exact: true });
   const start = async (page: Page) => {
     await open(page, "inbox");
     await ticket(page).click();
     await expect(
-      page.getByRole("heading", { name: first.title, exact: true }),
+      page.getByRole("heading", { name: first.customer!, exact: true }),
     ).toBeVisible();
+  };
+
+  // An open conversation fills the phone, so the navigation is one step back.
+  const leaveConversationOnPhone = async (page: Page) => {
+    if ((page.viewportSize()?.width ?? 0) === 390)
+      await page
+        .getByRole("button", {
+          name: t("conversationPieces.header.back"),
+          exact: true,
+        })
+        .click();
   };
 
   test.describe("Slice 1 Inbox", () => {
@@ -400,8 +454,8 @@ export function registerSliceOneInboxJourneys(
           releaseList = resolve;
         });
         await page.route("**/api/inbox", async (route) => {
-          const { operation, input } = route.request().postDataJSON();
-          if (operation !== "LIST" || !holdList || input.ticket_number)
+          const { operation } = route.request().postDataJSON();
+          if (operation !== "CONVERSATION_LIST" || !holdList)
             return route.fallback();
           holdList = false;
           listHeld();
@@ -409,16 +463,17 @@ export function registerSliceOneInboxJourneys(
           return route.fallback();
         });
         const heading = page.getByRole("heading", {
-          name: first.title,
+          name: first.customer!,
           exact: true,
         });
         const draft = "Synthetic draft kept through the list refresh";
         try {
           await open(page, "inbox");
           await expect(ticket(page)).toBeVisible();
-          // Selecting a conversation schedules a background list refresh; hold it while the detail loads.
+          // Coming back to the tab refreshes the list; hold that refresh while the detail loads.
           holdList = true;
           await ticket(page).click();
+          await page.evaluate(() => window.dispatchEvent(new Event("focus")));
           await held;
           await expect(heading).toBeVisible();
           await message(page).fill(draft);
@@ -443,7 +498,7 @@ export function registerSliceOneInboxJourneys(
           const scrollBefore = await page.evaluate(() => scrollY);
 
           const listDone = page.waitForResponse((response) =>
-            isInboxResponse(response, "LIST"),
+            isInboxResponse(response, "CONVERSATION_LIST"),
           );
           releaseList();
           await (await listDone).finished();
@@ -485,7 +540,7 @@ export function registerSliceOneInboxJourneys(
           expectFailure(page, path, status),
           constraints,
         );
-        const picker = page.locator(".wx-ticket-attachments");
+        const picker = page.locator(".wx-ticket-files");
         const input = page.locator("#inbox-files");
         const reject = async (files: ReturnType<typeof selectedFile>[]) => {
           await start(page);
@@ -524,8 +579,8 @@ export function registerSliceOneInboxJourneys(
         let lists = 0;
         await page.route("**/api/inbox", async (route) => {
           const { operation, input } = route.request().postDataJSON();
-          if (operation !== "LIST") return route.fallback();
-          expect(input).toEqual({ limit: 50, state: "open" });
+          if (operation !== "CONVERSATION_LIST") return route.fallback();
+          expect(input).toEqual({ view: "all", limit: 50 });
           lists += 1;
           if (lists === 1) {
             await initialList;
@@ -540,7 +595,7 @@ export function registerSliceOneInboxJourneys(
         const list = workspace.locator("aside").filter({ has: page.locator("#inbox-search") });
         const alert = list.getByRole("alert");
         const geometry = () => readStableLayout(page, () => list.evaluate((pane) => {
-          const toolbar = pane.querySelector(":scope > div:has(#inbox-search)")!;
+          const toolbar = pane.querySelector(":scope > header")!;
           const listBox = pane.getBoundingClientRect();
           const toolbarBox = toolbar.getBoundingClientRect();
           return {
@@ -560,17 +615,17 @@ export function registerSliceOneInboxJourneys(
             expect(await page.evaluate(() => innerWidth)).toBe(390);
           }
           await expect(page).toHaveURL(/\/app\?view=inbox$/u);
-          await expect(list.getByText(t("inbox.loading"), { exact: true })).toBeVisible();
+          await expect(list.getByText(t("inboxList.loading"), { exact: true })).toBeVisible();
           const before = await geometry();
           failInitialList();
-          await expect(alert.getByText(t("inbox.failed"), { exact: true })).toBeVisible();
+          await expect(alert.getByText(t("inboxList.unavailable"), { exact: true })).toBeVisible();
           await expect(ticket(page)).toHaveCount(0);
           expect(await geometry()).toEqual(before);
 
           const retryRequested = page.waitForRequest((request) =>
             new URL(request.url()).pathname === inbox &&
-            request.postDataJSON()?.operation === "LIST");
-          await alert.getByRole("button", { name: t("inbox.reload"), exact: true }).click();
+            request.postDataJSON()?.operation === "CONVERSATION_LIST");
+          await alert.getByRole("button", { name: t("inboxList.retry"), exact: true }).click();
           await retryRequested;
           await expect(alert).toHaveCount(0);
           expect(await geometry()).toEqual(before);
@@ -595,7 +650,7 @@ export function registerSliceOneInboxJourneys(
       await expect(ticket(page)).toBeVisible();
       await expect(ticket(page, older.title)).toHaveCount(0);
       const more = page.getByRole("button", {
-        name: t("inbox.more"),
+        name: t("inboxList.more"),
         exact: true,
       });
       await more.click();
@@ -603,15 +658,16 @@ export function registerSliceOneInboxJourneys(
       await expect(more).toHaveCount(0);
       expect(fixture.pages).toEqual(["synthetic-next"]);
 
+      await page.locator('[aria-controls="inbox-filters"]').click();
       await page
-        .getByRole("combobox", { name: t("inbox.filter"), exact: true })
-        .selectOption("closed");
+        .getByRole("button", { name: t("inboxList.closed"), exact: true })
+        .click();
       await expect(ticket(page)).toHaveCount(0);
       await expect(ticket(page, older.title)).toHaveCount(0);
       await ticket(page, closed.title).click();
       await expect(page).toHaveURL(/[?&]ticket=1040(?:&|$)/u);
       await expect(
-        page.getByRole("heading", { name: closed.title, exact: true }),
+        page.getByRole("heading", { name: closed.customer, exact: true }),
       ).toBeVisible();
       await expect(page.locator('[data-article-id="3"]')).toContainText(
         "Synthetic closed history",
@@ -638,7 +694,6 @@ export function registerSliceOneInboxJourneys(
           exact: true,
         }),
       ).toBeVisible();
-      await preview(page, reply);
       const saved = page.waitForResponse((response) =>
         isInboxResponse(response, "REPLY"),
       );
@@ -679,39 +734,32 @@ export function registerSliceOneInboxJourneys(
       );
       await start(page);
       const reply = "Synthetic stale reply";
+      const checked = page.waitForResponse((response) =>
+        isInboxResponse(response, "PREVIEW"),
+      );
       await message(page).fill(reply);
-      await preview(page, reply);
+      await checked;
       fixture.changeTicket();
       const stale = page.waitForResponse((response) =>
         isInboxResponse(response, "REPLY"),
       );
       await send(page).click();
       expect((await stale).status()).toBe(409);
+      // The receipt closes the refused send by itself; the text stays and nothing left.
       await expect(
-        page.getByRole("alert").filter({ hasText: t("inbox.conflict") }),
+        page.getByText(t("conversation.changed"), { exact: true }),
       ).toBeVisible();
       expect(fixture.history).toHaveLength(1);
-
-      await page
-        .getByRole("button", { name: t("inbox.checkSubmission"), exact: true })
-        .click();
-      await page
-        .getByRole("button", {
-          name: t("ticketExtras.cancelUnstarted"),
-          exact: true,
-        })
-        .click();
       await expect(
-        page.getByText(t("inbox.notApplied"), { exact: true }),
-      ).toBeVisible();
-      expect(fixture.receipts).toEqual(["LOOKUP", "CANCEL_IF_UNADMITTED"]);
+        page.getByRole("button", { name: t("inbox.checkSubmission"), exact: true }),
+      ).toHaveCount(0);
+      expect(fixture.receipts).toEqual(["CANCEL_IF_UNADMITTED"]);
       await expect(message(page)).toHaveValue(reply);
       await page.goBack();
       await expect(page).toHaveURL(/\/app\?view=inbox$/u);
       await ticket(page).click();
       await expect(message(page)).toHaveValue(reply);
-      await expect(page.getByRole("heading", { name: first.title, exact: true })).toBeFocused();
-      await preview(page, reply);
+      await expect(page.getByRole("heading", { name: first.customer!, exact: true })).toBeFocused();
       await send(page).click();
       await expect(page.locator('[data-article-id="2"]')).toContainText(reply);
       expect(
@@ -723,6 +771,162 @@ export function registerSliceOneInboxJourneys(
       expect(fixture.history.slice(1)).toEqual([article("2", reply, "Agent")]);
     });
 
+    test("one press checks the reply and sends it", async ({ page }) => {
+      const fixture = await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      await start(page);
+      await message(page).fill("Synthetic one press reply");
+      await send(page).click();
+      await expect(page.locator('[data-article-id="2"]')).toContainText(
+        "Synthetic one press reply",
+      );
+      expect(fixture.operations.indexOf("PREVIEW")).toBe(0);
+      expect(fixture.operations.filter((name) => name === "REPLY")).toEqual([
+        "REPLY",
+      ]);
+      await expect(message(page)).toHaveValue("");
+    });
+
+    test("never sends when the check says the reply cannot be sent", async ({
+      page,
+    }) => {
+      const fixture = await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      fixture.answerPreview({ can_send: false });
+      await start(page);
+      await message(page).fill("Synthetic blocked reply");
+      await message(page).press("Control+Enter");
+      await expect(
+        page.getByText(t("conversation.notice.blocked"), { exact: true }),
+      ).toBeVisible();
+      await expect(send(page)).toBeDisabled();
+      await message(page).press("Control+Enter");
+      await expect(message(page)).toHaveValue("Synthetic blocked reply");
+      expect(fixture.sends).toEqual([]);
+      expect(fixture.operations).not.toContain("REPLY");
+    });
+
+    test("a reply that takes the chat over needs a second press", async ({
+      page,
+    }) => {
+      const fixture = await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      fixture.answerPreview({
+        handover_required: true,
+        routing_notice: "HANDOVER_REQUIRED",
+      });
+      await start(page);
+      await message(page).fill("Synthetic takeover reply");
+      await message(page).press("Control+Enter");
+      const notice = page.locator("[data-send-notice]");
+      await expect(notice).toHaveText(
+        t("conversation.notice.handoverConfirm"),
+      );
+      expect(fixture.sends).toEqual([]);
+      // Another text is another reply: it asks again.
+      await message(page).fill("Synthetic takeover reply, changed");
+      await message(page).press("Control+Enter");
+      await expect(notice).toHaveText(
+        t("conversation.notice.handoverConfirm"),
+      );
+      expect(fixture.sends).toEqual([]);
+      await expect(async () => {
+        if (!fixture.sends.length) await send(page).click({ timeout: 1_000 });
+        await expect(message(page)).toHaveValue("", { timeout: 1_000 });
+      }).toPass();
+      expect(fixture.sends).toHaveLength(1);
+      expect(fixture.sends[0]).toMatchObject({
+        body: "Synthetic takeover reply, changed",
+      });
+    });
+
+    test("sends and closes with one choice, then reopens", async ({ page }) => {
+      const fixture = await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      await start(page);
+      await message(page).fill("Synthetic last reply");
+      if ((page.viewportSize()?.width ?? 0) === 390)
+        await page
+          .getByRole("button", {
+            name: t("conversationPieces.composer.add"),
+            exact: true,
+          })
+          .click();
+      await page
+        .getByRole("button", {
+          name: t("conversationPieces.composer.sendOptions"),
+          exact: true,
+        })
+        .filter({ visible: true })
+        .click();
+      await page
+        .getByRole("menuitem", {
+          name: t("conversation.sendAndClose", { number: first.number }),
+        })
+        .click();
+      await expect(
+        page.getByText(t("conversation.caseClosed"), { exact: true }),
+      ).toBeVisible();
+      expect(fixture.operations.slice(-2)).toEqual(["REPLY", "UPDATE"]);
+      expect(fixture.updates.map((input) => input.state_id)).toEqual(["4"]);
+      await page
+        .getByRole("button", { name: t("conversation.reopen"), exact: true })
+        .first()
+        .click();
+      await expect(message(page)).toBeEnabled();
+      expect(fixture.updates.map((input) => input.state_id)).toEqual(["4", "2"]);
+    });
+
+    test("assigns at once and recovers an unknown result without a second write", async ({
+      page,
+    }) => {
+      const fixture = await installInbox(page, (path, status) =>
+        expectFailure(page, path, status),
+      );
+      await start(page);
+      fixture.loseUpdates();
+      const assign = page.getByRole("button", {
+        name: t("conversation.assignToMe"),
+        exact: true,
+      });
+      await assign.click();
+      const check = page.getByRole("button", {
+        name: t("inbox.checkSubmission"),
+        exact: true,
+      });
+      await expect(check).toBeVisible();
+      await expect(assign).toBeDisabled();
+      expect(fixture.updates).toEqual([
+        {
+          ticket_id: first.id,
+          operation_id: expect.any(String),
+          expected_updated_at: openedAt,
+          owner_id: "12",
+        },
+      ]);
+      // The reference survives a reload, and only the receipt settles it.
+      await page.reload();
+      await expect(check).toBeEnabled();
+      await check.click();
+      await expect(check).toHaveCount(0);
+      await expect(
+        page.getByText(t("conversation.mine"), { exact: false }).first(),
+      ).toBeVisible();
+      expect(fixture.receipts).toEqual(["LOOKUP"]);
+      expect(fixture.updates).toHaveLength(1);
+      expect(
+        await page.evaluate(() =>
+          Object.keys(sessionStorage).filter((key) =>
+            key.startsWith("wasalx:inbox-operation:"),
+          ),
+        ),
+      ).toEqual([]);
+    });
+
     test("discards an unsent reply on confirmation", async ({ page }) => {
       const fixture = await installInbox(page, (path, status) =>
         expectFailure(page, path, status),
@@ -732,6 +936,7 @@ export function registerSliceOneInboxJourneys(
       await message(page).fill(draft);
       await expect(message(page)).toHaveValue(draft);
 
+      await leaveConversationOnPhone(page);
       let confirmation: string | undefined;
       page.once("dialog", async (dialog) => {
         confirmation = dialog.message();
@@ -756,8 +961,8 @@ export function registerSliceOneInboxJourneys(
           key.startsWith("wasalx:inbox-draft:"),
         ),
       );
-    const heading = (page: Page, title: string) =>
-      page.getByRole("heading", { name: title, exact: true });
+    const heading = (page: Page, name: string) =>
+      page.getByRole("heading", { name, exact: true });
     // On a phone the Inbox has no account button: people leave it for Home first, which asks about the reply.
     const signOut = async (page: Page) => {
       if ((page.viewportSize()?.width ?? 0) === 390)
@@ -779,9 +984,8 @@ export function registerSliceOneInboxJourneys(
       await expect.poll(() => draftKeys(page)).toHaveLength(1);
 
       await page.reload();
-      await expect(heading(page, first.title)).toBeVisible();
+      await expect(heading(page, first.customer!)).toBeVisible();
       await expect(message(page)).toHaveValue(kept);
-      await preview(page, kept);
       const saved = page.waitForResponse((response) =>
         isInboxResponse(response, "REPLY"),
       );
@@ -822,16 +1026,16 @@ export function registerSliceOneInboxJourneys(
 
       // The Inbox loads on demand; its CSS module must style the server HTML (#1464).
       await gotoWithClientChunksHeld(page, `/app?view=inbox&ticket=${older.number}`, async () => {
-        const layout = page.locator("#main-content div[data-selected]:visible");
-        await expect(layout).toBeVisible();
-        const style = await layout.evaluate((node) => { const css = getComputedStyle(node); return { border: `${css.borderTopStyle} ${css.borderTopWidth}`, radius: css.borderTopLeftRadius }; });
-        expect(style.border).toBe("solid 1px");
-        expect(style.radius).not.toBe("0px");
+        const layout = page.locator("#main-content section[data-selected]");
+        await expect(layout).toBeAttached();
+        const style = await layout.evaluate((node) => { const css = getComputedStyle(node); return { display: css.display, areas: css.gridTemplateRows }; });
+        expect(style.display).toBe("grid");
+        expect(style.areas).not.toBe("none");
       });
-      await expect(heading(page, older.title)).toBeVisible();
+      await expect(heading(page, older.customer)).toBeVisible();
       await expect(message(page)).toHaveValue("");
       await page.goto(`/app?view=inbox&ticket=${first.number}`);
-      await expect(heading(page, first.title)).toBeVisible();
+      await expect(heading(page, first.customer!)).toBeVisible();
       await expect(message(page)).toHaveValue(kept);
       expect(
         await page.evaluate((key) => sessionStorage.getItem(key), foreign),
@@ -857,6 +1061,7 @@ export function registerSliceOneInboxJourneys(
         if (dialog.type() === "confirm") confirmations.push(dialog.message());
         await dialog.accept();
       });
+      await leaveConversationOnPhone(page);
       await signOut(page);
       await page.waitForURL(/\/app\?view=inbox$/u);
       await expect(
@@ -866,7 +1071,7 @@ export function registerSliceOneInboxJourneys(
       expect(logouts).toEqual(["POST"]);
       expect(await draftKeys(page)).toEqual([]);
       await ticket(page).click();
-      await expect(heading(page, first.title)).toBeVisible();
+      await expect(heading(page, first.customer!)).toBeVisible();
       await expect(message(page)).toHaveValue("");
     });
 
@@ -898,6 +1103,7 @@ export function registerSliceOneInboxJourneys(
         dialogs.push({ type: dialog.type(), message: dialog.message() });
         await dialog.accept();
       });
+      await leaveConversationOnPhone(page);
       const logout = page.waitForRequest("**/auth/logout");
       await signOut(page);
       await logout;
@@ -936,11 +1142,10 @@ export function registerSliceOneInboxJourneys(
       await start(page);
       await message(page).fill(kept);
       await page.reload();
-      await expect(heading(page, first.title)).toBeVisible();
+      await expect(heading(page, first.customer!)).toBeVisible();
       await expect(message(page)).toHaveValue("");
 
       await message(page).fill(kept);
-      await preview(page, kept);
       await send(page).click();
       await expect(page.locator('[data-article-id="2"]')).toContainText(kept);
       await expect(message(page)).toHaveValue("");

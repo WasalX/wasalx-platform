@@ -700,7 +700,7 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   for (const name of ["rule-governance-dialog", "privacy-detail-dialog"]) assert.ok(dialogs.delete(`global:${name}`), `.${name} is no longer a dialog; update DESIGN.md and this list together`);
   // Backdrops are full-screen layers, and drawers are side sheets with their own width rule (DESIGN.md, Drawer), not Dialogs.
   for (const [key, { name }] of dialogs) if (/(?:drawer|backdrop)$/iu.test(name)) dialogs.delete(key);
-  for (const key of ["global:team-dialog", "global:privacy-dialog", "global:privacy-confirm-dialog", "global:wx-ticket-create", "global:wx-group-modal", "app/platform/PlatformConsole.module.css:dialog", "app/CaseLifecycle.module.css:dialog"]) assert.ok(dialogs.has(key), `${key} is checked`);
+  for (const key of ["global:team-dialog", "global:privacy-dialog", "global:privacy-confirm-dialog", "app/conversation/NewConversation.module.css:dialog", "global:wx-group-modal", "app/platform/PlatformConsole.module.css:dialog", "app/CaseLifecycle.module.css:dialog"]) assert.ok(dialogs.has(key), `${key} is checked`);
   for (const { name, files } of dialogs.values()) {
     for (const file of files) {
       // Rules whose subject (last compound selector) carries the class, such as `.x`, `.modal.x` or `.x[open]`.
@@ -727,7 +727,7 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   const fieldset = globals.match(/\.settings-form>fieldset\{([^}]*)\}/u)?.[1] ?? "";
   assert.match(fieldset, /border:0(?:;|$)/u, "settings fieldsets draw no browser border for the legend to cut into");
   // Card groups (bot editor cards, .provider-options, .rule-command-config, .settings-role-grid) keep their border and are not listed.
-  for (const [file, selector] of [["app/globals.css", ".meta-template-preparation fieldset"], ["app/MetaCostUsage.module.css", ".fieldset"], ["app/platform/PlatformConsole.module.css", ".routingFields"], ["app/platform/PlatformConsole.module.css", ".routingFields fieldset"], ["app/NativeRoutingSync.module.css", ".policy"], ["app/GroupInbox.css", ".wx-group fieldset"]]) {
+  for (const [file, selector] of [["app/globals.css", ".meta-template-preparation fieldset"], ["app/MetaCostUsage.module.css", ".fieldset"], ["app/platform/PlatformConsole.module.css", ".routingFields"], ["app/platform/PlatformConsole.module.css", ".routingFields fieldset"], ["app/NativeRoutingSync.module.css", ".policy"]]) {
     const bodies = cssRules(await read(file)).filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body);
     assert.ok(bodies.length, `${file} styles ${selector}`);
     for (const body of bodies) assert.doesNotMatch(body, /border:\s*1px/u, `${selector} in ${file} draws no border; its legend is a title above the fields`);
@@ -744,7 +744,7 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
 test("List-pane filter fields keep the control height in Arabic (issue 1133)", async () => {
   // Every list-pane filter bar's single-line field rule; a new filter bar joins this list.
   const rules = [
-    ["app/Inbox.module.css", ".filters :is(input,select)"],
+    ["app/conversation/ConversationList.module.css", ".search input,.field select"],
     ["app/cases/cases.module.css", ".search"],
     ["app/globals.css", ".search"],
     ["app/globals.css", ".filter-select select"],
@@ -756,7 +756,7 @@ test("List-pane filter fields keep the control height in Arabic (issue 1133)", a
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     const bodies = [...css.matchAll(new RegExp(`(?:^|\\})${escaped}\\{([^}]*)\\}`, "gu"))].map((match) => match[1]);
     assert.ok(bodies.length, `${path} has a ${selector} rule`);
-    assert.ok(bodies.some((body) => /(?:^|;) ?block-size: ?var\(--wx-control-height(?:-touch)?\)/u.test(body)), `${path} ${selector} has a fixed block size equal to the control height, so Arabic line height cannot grow it`);
+    assert.ok(bodies.some((body) => /(?:^|;) ?block-size: ?var\(--wx-control-height(?:-touch)?\)/u.test(body)), `${path} ${selector} has a fixed block size equal to a control height, so Arabic line height cannot grow it`);
   }
 });
 
@@ -829,7 +829,6 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
     ["app/globals.css", ".privacy-dialog-fields select"],
     ["app/globals.css", ".data-credential-form select"],
     ["app/GroupInbox.css", ".wx-group-modal select"],
-    ["app/TicketInbox.css", ".wx-ticket-create select"],
     ["app/MetaCostUsage.module.css", ".fieldset select"],
     ["app/platform/PlatformConsole.module.css", ".dialog .formGrid select"],
   ];
@@ -839,6 +838,9 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
       `${path}: ${selector} must zero padding-block so Arabic text is not clipped`,
     );
   }
+
+  const newConversation = await read("app/conversation/NewConversation.module.css");
+  assert.match(newConversation, /\.field :is\(input, select\) \{\s*block-size: var\(--wx-control-height-touch\);\s*padding-block: 0;/u, "new conversation selects zero padding-block so Arabic text is not clipped");
 
   const circularMarks = [
     ["app/globals.css", ".settings-load-error>span"],
@@ -1038,9 +1040,9 @@ test("active tabs, navigation items and selected controls remain distinguishable
   assert.match(forcedPlatform, /\.navigation a\[aria-current="page"\]:focus-visible\s*\{outline:\s*2px solid Highlight;\s*outline-offset:\s*2px\}/u);
 
   const forcedGroupInbox = forcedBlock(groupInbox, "app/GroupInbox.css");
-  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\] span\s*\{\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\]:focus-visible\s*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;\s*\}/u);
+  assert.match(forcedGroupInbox, /\.wx-group-mentions li\[aria-selected="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGroupInbox, /\.wx-group-mentions li\[aria-selected="true"\] small\s*\{\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGroupInbox, /\.wx-group-messages > li\[data-source-target="true"\]\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
 
   const forcedSupportTeams = forcedBlock(supportTeams, "app/teams/AdminPages.module.css");
   assert.match(forcedSupportTeams, /\.switch\[aria-checked="true"\] > span\s*\{\s*forced-color-adjust:\s*none;\s*background:\s*Highlight;\s*\}/u);

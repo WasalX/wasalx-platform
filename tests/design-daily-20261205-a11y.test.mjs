@@ -154,31 +154,29 @@ test("TeamAccess organizes summary, URL-synced tabs, and lazy panels without lay
 });
 
 test("Inbox renders empty-list access/load alerts inside the list pane without shifting layout (#183)", async () => {
-  const [inbox, css] = await Promise.all([
+  const [list, css, inbox] = await Promise.all([
+    read("app/conversation/ConversationList.tsx"),
+    read("app/conversation/ConversationList.module.css"),
     read("app/Inbox.tsx"),
-    read("app/Inbox.module.css"),
   ]);
-  assert.match(
-    inbox,
-    /const inlineListError = Boolean\(error && !unknown && !rows\.length && !selectedNumber\);/u,
-  );
-  assert.match(
-    inbox,
-    /\{\(error \|\| unknown\) && !inlineListError \? <div className=\{styles\.feedback\} role="alert">/u,
-  );
-  const listStart = inbox.indexOf("<aside className={styles.list}>");
-  const listEnd = inbox.indexOf("</aside>", listStart);
-  assert.ok(listStart > 0 && listEnd > listStart);
-  const listPane = inbox.slice(listStart, listEnd);
+  const listPane = list.slice(list.indexOf("<div className={styles.body}>"));
   assert.match(
     listPane,
-    /inlineListError \? <div className=\{`\$\{styles\.feedback\} \$\{styles\.inlineFeedback\}`\} role="alert"><p>\{error\}<\/p><button type="button" className="wx-button wx-button-secondary"/u,
+    /^<div className=\{styles\.body\}>\s*\{problem \? \(\s*<div className=\{styles\.problem\} role="alert">\s*<p id="inbox-list-problem">/u,
+  );
+  assert.match(
+    listPane,
+    /<button\s+className="wx-button wx-button-secondary"\s+onClick=\{\(\) => \{\s*setProblem\(null\);\s*void load\("open"\);\s*\}\}\s+type="button"/u,
   );
   assert.match(
     css,
-    /\.inlineFeedback\{flex-direction:column;align-items:flex-start;gap:var\(--wx-space-3\);margin:var\(--wx-space-4\)\}/u,
+    /\.problem \{\s*display: flex;\s*flex-direction: column;\s*align-items: flex-start;\s*gap: var\(--wx-space-3\);/u,
   );
-  assert.match(css, /\.inlineFeedback p\{margin:0\}/u);
+  assert.match(css, /\.problem p \{\s*margin: 0;\s*\}/u);
+  // The open conversation keeps one alert of its own, inside the conversation.
+  const conversationStart = inbox.indexOf("aria-busy={conversationLoading}");
+  assert.equal(inbox.match(/className=\{styles\.alert\} role="alert"/gu)?.length, 1);
+  assert.ok(conversationStart > 0 && inbox.indexOf('className={styles.alert} role="alert"') > conversationStart);
 });
 
 test("TicketEventEditor localizes step-index dropdown labels with formatNumber (#214)", async () => {

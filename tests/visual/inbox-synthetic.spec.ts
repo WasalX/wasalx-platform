@@ -10,6 +10,7 @@ const repository = fileURLToPath(new URL("../../", import.meta.url));
 // Playwright rounds runs over a minute to tenths of a minute.
 const journeys = [
   { surface: "inbox", script: "tests/inbox-browser.mjs", observedSeconds: 69 },
+  { surface: "new-conversation", script: "tests/new-conversation-browser.mjs", observedSeconds: 60 },
   { surface: "groups", script: "tests/group-inbox-browser.mjs", observedSeconds: 63 },
   { surface: "administration", script: "tests/admin-browser.mjs", observedSeconds: 135 },
   { surface: "service-access", script: "tests/service-access-browser.mjs", observedSeconds: 81 },

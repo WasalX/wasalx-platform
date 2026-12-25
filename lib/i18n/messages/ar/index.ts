@@ -12,6 +12,8 @@ import { arabicTenantMessages } from "./tenant.ts";
 import { arabicShellMessages } from "./shell.ts";
 import { arabicInboxListMessages } from "./inbox-list.ts";
 import { arabicConversationMessages } from "./conversation.ts";
+import { arabicConversationPiecesMessages } from "./conversation-pieces.ts";
+import { arabicNewConversationMessages } from "./new-conversation.ts";
 import { arabicGroupChatMessages } from "./group-chat.ts";
 import { arabicDetailsMessages } from "./details.ts";
 import { arabicHomeMessages } from "./home.ts";
@@ -33,6 +35,7 @@ import { arabicEntryMessages } from "./entry.ts";
 import { arabicEventRulesMessages } from "./event-rules.ts";
 import { arabicConversationSetupMessages } from "./conversation-setup.ts";
 import { arabicOperatorMessages } from "./operator.ts";
+import { arabicQuickRepliesMessages } from "./quick-replies.ts";
 
 export const arabicMessages = {
   ...arabicCommonMessages,
@@ -47,6 +50,8 @@ export const arabicMessages = {
   ...arabicShellMessages,
   ...arabicInboxListMessages,
   ...arabicConversationMessages,
+  ...arabicConversationPiecesMessages,
+  ...arabicNewConversationMessages,
   ...arabicGroupChatMessages,
   ...arabicDetailsMessages,
   ...arabicHomeMessages,
@@ -68,4 +73,5 @@ export const arabicMessages = {
   ...arabicEventRulesMessages,
   ...arabicConversationSetupMessages,
   ...arabicOperatorMessages,
+  ...arabicQuickRepliesMessages,
 } as const satisfies DictionaryFor<typeof englishMessages>;

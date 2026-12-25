@@ -10,6 +10,8 @@ import { englishTenantMessages } from "./tenant.ts";
 import { englishShellMessages } from "./shell.ts";
 import { englishInboxListMessages } from "./inbox-list.ts";
 import { englishConversationMessages } from "./conversation.ts";
+import { englishConversationPiecesMessages } from "./conversation-pieces.ts";
+import { englishNewConversationMessages } from "./new-conversation.ts";
 import { englishGroupChatMessages } from "./group-chat.ts";
 import { englishDetailsMessages } from "./details.ts";
 import { englishHomeMessages } from "./home.ts";
@@ -31,6 +33,7 @@ import { englishEntryMessages } from "./entry.ts";
 import { englishEventRulesMessages } from "./event-rules.ts";
 import { englishConversationSetupMessages } from "./conversation-setup.ts";
 import { englishOperatorMessages } from "./operator.ts";
+import { englishQuickRepliesMessages } from "./quick-replies.ts";
 
 export const englishMessages = {
   ...englishCommonMessages,
@@ -45,6 +48,8 @@ export const englishMessages = {
   ...englishShellMessages,
   ...englishInboxListMessages,
   ...englishConversationMessages,
+  ...englishConversationPiecesMessages,
+  ...englishNewConversationMessages,
   ...englishGroupChatMessages,
   ...englishDetailsMessages,
   ...englishHomeMessages,
@@ -66,4 +71,5 @@ export const englishMessages = {
   ...englishEventRulesMessages,
   ...englishConversationSetupMessages,
   ...englishOperatorMessages,
+  ...englishQuickRepliesMessages,
 } as const;

@@ -933,8 +933,6 @@ export const arabicTenantMessages = {
     "قد تتأخر عمليات الحالات حتى تستعيد مساحة العمل سلامتها.",
   "tenant.overview.requireAction": "تتطلب الإجراء: {count}",
   "tenant.overview.requireAction.one": "يتطلب الإجراء: {count}",
-  "tenant.inbox.newTicketAccessRequired":
-    "إنشاء تذكرة جديدة غير متاح حتى يصبح الوصول إلى المحادثات جاهزًا.",
   "tenant.status.working": "يعمل",
   "tenant.status.needsAttention": "يتطلب الانتباه",
   "tenant.status.actionRequired": "الإجراء مطلوب",

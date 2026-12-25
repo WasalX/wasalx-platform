@@ -59,11 +59,12 @@ test("only roles that may set up or review get those parts of Home (#1311)", asy
   );
 });
 
-test("Inbox recovery action and New ticket note (#1311)", async () => {
-  const [app, workspace, inbox] = await Promise.all([
+test("Inbox recovery action and New conversation note (#1311)", async () => {
+  const [app, workspace, inbox, list] = await Promise.all([
     read("app/WasalXApp.tsx"),
     read("app/InboxWorkspace.tsx"),
     read("app/Inbox.tsx"),
+    read("app/conversation/ConversationList.tsx"),
   ]);
 
   // Only tenant_owner and tenant_admin have both team:read and team:write.
@@ -79,26 +80,28 @@ test("Inbox recovery action and New ticket note (#1311)", async () => {
   );
   assert.match(app, /canManageTeam=\{canReadTeam && canManageTeam\}/u);
   assert.match(workspace, /onOpenTeamAccess\?: \(\) => void;/u);
-  assert.match(workspace, /onOpenTeamAccess=\{onOpenTeamAccess\}/u);
+  assert.equal(
+    workspace.match(/onOpenTeamAccess=\{onOpenTeamAccess\}/gu)?.length,
+    2,
+    "Both the list and the open conversation receive it",
+  );
 
   // Secondary Open Team & access button renders only when denied and allowed.
-  assert.equal(
-    inbox.match(
-      /\{denied && onOpenTeamAccess \? <button type="button" className="wx-button wx-button-secondary" onClick=\{onOpenTeamAccess\}>\{t\("tenant\.actions\.openTeamAccess"\)\}<\/button> : null\}/gu,
-    )?.length,
-    2,
-    "Both Inbox alerts offer Open Team & access for permitted users",
+  assert.match(
+    inbox,
+    /\{denied && onOpenTeamAccess \? \(\s*<Button onClick=\{onOpenTeamAccess\}>\s*\{t\("tenant\.actions\.openTeamAccess"\)\}\s*<\/Button>\s*\) : null\}/u,
+  );
+  assert.match(
+    list,
+    /\{problem === "denied" && onOpenTeamAccess \? \(\s*<button\s+className="wx-button wx-button-secondary"\s+onClick=\{onOpenTeamAccess\}\s+type="button"\s*>\s*\{t\("inboxList\.openAccess"\)\}\s*<\/button>\s*\) : null\}/u,
   );
 
-  // Disabled New ticket exposes accessible context when access is denied.
+  // Disabled New conversation is described by the denied alert.
   assert.match(
-    inbox,
-    /disabled=\{!createReady \|\| denied\} aria-describedby=\{denied \? "inbox-new-ticket-unavailable" : undefined\} title=\{newTicketAccessNote\}/u,
+    list,
+    /aria-describedby=\{\s*problem === "denied" \? "inbox-list-problem" : undefined\s*\}[\s\S]*?disabled=\{problem === "denied"\}/u,
   );
-  assert.match(
-    inbox,
-    /\{canWrite && denied \? <small id="inbox-new-ticket-unavailable" className=\{styles\.notice\}>\{newTicketAccessNote\}<\/small> : null\}/u,
-  );
+  assert.match(list, /role="alert">\s*<p id="inbox-list-problem">/u);
 });
 
 test("Home actions stay distinct from the setup dialog in both languages (#1311, #1343)", () => {
@@ -134,7 +137,7 @@ test("Home actions stay distinct from the setup dialog in both languages (#1311,
 
   const homeKeys = Object.keys(englishMessages).filter((key) => key.startsWith("home."));
   assert.ok(homeKeys.length > 50);
-  for (const key of [...homeKeys, "tenant.actions.openTeamAccess", "tenant.inbox.newTicketAccessRequired"]) {
+  for (const key of [...homeKeys, "tenant.actions.openTeamAccess"]) {
     assert.ok(englishMessages[key], `Missing EN key: ${key}`);
     assert.ok(arabicMessages[key], `Missing AR key: ${key}`);
     assert.doesNotMatch(arabicMessages[key], /وصل إكس/u, `Arabic copy uses the WasalX brand (${key})`);
@@ -149,23 +152,23 @@ test("Inbox and GroupInbox guard deep-link loading before unavailable (#1347)", 
 
   assert.match(
     inbox,
-    /const conversationLoading = opening \|\| \(loading && Boolean\(selectedNumber\) && !detail\) \|\| Boolean\(active && selectedId && !detail && settledDetailId !== selectedId\);/u,
+    /const conversationLoading =\s*opening \|\|\s*\(loading && Boolean\(selectedNumber\) && !detail\) \|\|\s*Boolean\(active && selectedId && !detail && settledDetailId !== selectedId\);/u,
   );
   assert.match(
     inbox,
-    /<div className=\{styles\.conversation\} aria-busy=\{conversationLoading\}>/u,
+    /<div\s+aria-busy=\{conversationLoading\}\s+className=\{styles\.conversation\}/u,
   );
   assert.match(
     inbox,
-    /\{conversationLoading \? <p className=\{styles\.empty\}>\{t\("inbox\.loading"\)\}<\/p> : detail \? <>/u,
+    /\{conversationLoading \? \(\s*<p className=\{styles\.empty\}>\{t\("conversation\.loading"\)\}<\/p>\s*\) : detail \? \(\s*<>/u,
   );
   assert.match(
     inbox,
-    /if \(!selectedId\) \{ setSettledDetailId\(null\); setOpening\(false\); return; \}/u,
+    /if \(!selectedId\) \{\s*setSettledDetailId\(null\);\s*setOpening\(false\);\s*return;\s*\}/u,
   );
   assert.match(
     inbox,
-    /setSettledDetailId\(selectedId\); setOpening\(false\);/u,
+    /setSettledDetailId\(selectedId\);\s*setOpening\(false\);/u,
   );
 
   assert.match(
@@ -182,7 +185,7 @@ test("Inbox and GroupInbox guard deep-link loading before unavailable (#1347)", 
   );
   assert.match(
     groupInbox,
-    /\{groupLoading \? <p>\{t\("groups\.loading"\)\}<\/p> : !group \? <p>\{t\(selectedGroup \? "groups\.unavailable" : "groups\.choose"\)\}<\/p> : <>/u,
+    /\{groupLoading \|\| !group \? <>[\s\S]*?\{groupLoading \? <p className="wx-group-state" role="status">\{t\("groups\.loading"\)\}<\/p>\s*: <EmptyNote icon="chat" title=\{t\(selectedGroup \? "groups\.unavailable" : "groups\.choose"\)\} \/>\}\s*<\/> : <>/u,
   );
 });
 
@@ -193,7 +196,7 @@ test("Inbox and GroupInbox keep loaded detail mounted during list refresh (#1383
   ]);
 
   const conversationExpr = inbox.match(
-    /const conversationLoading = ([^;]+);/u,
+    /const conversationLoading =\s*([^;]+);/u,
   )?.[1];
   assert.ok(conversationExpr, "Missing conversationLoading in app/Inbox.tsx");
   const evalConversationLoading = (context) =>
@@ -312,39 +315,47 @@ test("Inbox and GroupInbox keep loaded detail mounted during list refresh (#1383
 });
 
 test("Inbox and GroupInbox isolate mixed-script card text with inline bdi (#1347)", async () => {
-  const [inbox, groupInbox] = await Promise.all([
-    read("app/Inbox.tsx"),
-    read("app/GroupInbox.tsx"),
-  ]);
+  const [inbox, row, privateThread, groupInbox, header, thread, composerParts, details] =
+    await Promise.all([
+      read("app/Inbox.tsx"),
+      read("app/conversation/ConversationRow.tsx"),
+      read("app/conversation/Thread.tsx"),
+      read("app/GroupInbox.tsx"),
+      read("app/conversation/ConversationHeader.tsx"),
+      read("app/conversation/GroupThread.tsx"),
+      read("app/conversation/GroupComposerParts.tsx"),
+      read("app/conversation/GroupDetails.tsx"),
+    ]);
 
+  assert.match(row, /<b className=\{styles\.name\} dir="auto">\s*\{item\.name\}\s*<\/b>/u);
+  assert.match(row, /<bdi>#\{item\.ticket_number\}<\/bdi>/u);
+  assert.match(privateThread, /<bdi dir="auto">\{detail\.title\}<\/bdi>/u);
   assert.match(
     inbox,
-    /<strong><bdi dir="auto">\{row\.title\}<\/bdi><\/strong>/u,
+    /<ConversationHeader\s[\s\S]*?name=\{detail \? name : `#\$\{selectedNumber\}`\}/u,
   );
-  assert.match(
-    inbox,
-    /<small><bdi dir="auto">\{row\.team\}<\/bdi> · <bdi dir="auto">\{row\.owner \|\| t\("inbox\.unassigned"\)\}<\/bdi><\/small>/u,
-  );
-  assert.match(
-    inbox,
-    /<h2 ref=\{heading\} tabIndex=\{-1\}><bdi dir="auto">\{detail\.title\}<\/bdi><\/h2>/u,
-  );
+  assert.match(inbox, /<bdi>#\{detail\.number\}<\/bdi>/u);
   assert.doesNotMatch(
-    inbox,
+    `${inbox}${row}${privateThread}`,
     /<(?:strong|small|h2)\b[^>]*\bdir="auto"/u,
     "Inbox block titles and metadata inherit document direction and wrap dynamic text in bdi",
   );
 
-  assert.match(groupInbox, /<b><bdi dir="auto">\{item\.name\}<\/bdi><\/b>/u);
+  // The group name goes to the shared header; people, quotes and files isolate theirs.
   assert.match(
     groupInbox,
-    /<h2 ref=\{heading\} tabIndex=\{-1\}><bdi dir="auto">\{group\.name\}<\/bdi><\/h2>/u,
+    /<ConversationHeader name=\{group\.name\} group headingRef=\{heading\}/u,
   );
-  assert.doesNotMatch(
-    groupInbox,
-    /<(?:b|h2)\b[^>]*\bdir="auto"/u,
-    "GroupInbox card and header titles inherit document direction and wrap dynamic text in bdi",
-  );
+  assert.match(header, /<h2[^>]*>\s*<bdi>\{name\}<\/bdi>\s*<\/h2>/u);
+  assert.match(composerParts, /<bdi>\{person\.name\}<\/bdi>/u);
+  assert.match(composerParts, /<bdi>\{file\.filename\}<\/bdi>/u);
+  assert.match(details, /<bdi dir="auto">\{name\}<\/bdi>/u);
+  for (const source of [groupInbox, header, thread, composerParts, details])
+    assert.doesNotMatch(
+      source,
+      /<(?:b|h2)\b[^>]*\bdir="auto"/u,
+      "Group titles inherit document direction and wrap dynamic text in bdi",
+    );
 });
 
 test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)", async () => {
@@ -359,7 +370,7 @@ test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)
   );
   assert.equal(
     arCases("groups.ticketSaved", { number: "32003" }),
-    "تم حفظ التذكرة \u2066#32003\u2069.",
+    "فُتحت الحالة \u2066#32003\u2069",
   );
 
   assert.match(
