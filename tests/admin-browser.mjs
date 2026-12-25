@@ -324,6 +324,20 @@ async function mailboxJourney(surface, locale) {
     await expect(label("mailboxes.address")).toBeDisabled(); await button("mailboxes.pause").click();
     await expect(label("mailboxes.address")).toBeEnabled();
     await label("mailboxes.name").fill("Synthetic updated delivery mailbox with a long supported display name");
+    // Another server or user needs its own password; the same one keeps the saved password.
+    for (const direction of ["inbound", "outbound"]) {
+      const group = page.getByRole("group", { name: t(`mailboxes.${direction}`), exact: true });
+      const password = group.getByLabel(t("mailboxes.password"), { exact: true }), again = group.getByText(t("mailboxes.passwordAgain"), { exact: true });
+      for (const key of ["mailboxes.host", "mailboxes.user"]) {
+        const field = group.getByLabel(t(key), { exact: true }), before = await field.inputValue();
+        await field.fill("other.example.invalid");
+        await expect(again).toBeVisible(); await expect(password).toHaveAttribute("required", "");
+        const saves = fixture.writes.length;
+        await button("mailboxes.saveDraft").click(); await expect(password).toBeFocused();
+        assert.equal(fixture.writes.length, saves, "A changed server or user must not be saved without its password");
+        await field.fill(before); await expect(again).toHaveCount(0); await expect(password).not.toHaveAttribute("required");
+      }
+    }
     await button("mailboxes.saveDraft").click(); await expect(button("mailboxes.activate")).toHaveCount(0);
     await expect(page.getByRole("status").filter({ hasText: t("mailboxes.saved") })).toBeVisible();
     // Pause also shows Saved. Save draft is enabled again after the new operation settles.
