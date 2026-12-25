@@ -152,34 +152,24 @@ export function TagsAndFields({ execute, recoveryScope }: SetupScreenProps) {
               {data.items.length ? (
                 <ul className={styles.tags}>
                   {data.items.map((row) => {
-                    const used = formatNumber(row.used, locale);
+                    const used = t("conversationSetup.tags.used", {
+                      count: formatNumber(row.used, locale),
+                    });
                     const chip = (
-                      <>
-                        <Tag hue={hueFor(row.name)}>{row.name}</Tag>
-                        <span
-                          aria-label={t("conversationSetup.tags.used", {
-                            count: used,
-                          })}
-                          role="img"
-                          title={t("conversationSetup.tags.used", {
-                            count: used,
-                          })}
-                        >
-                          {used}
-                        </span>
-                      </>
+                      <Tag hue={hueFor(row.name)}>{row.name}</Tag>
                     );
                     return (
                       <li key={row.id}>
                         {data.can_manage ? (
                           <button
                             onClick={() => show({ what: "tag", row })}
+                            title={used}
                             type="button"
                           >
                             {chip}
                           </button>
                         ) : (
-                          <span>{chip}</span>
+                          <span title={used}>{chip}</span>
                         )}
                       </li>
                     );

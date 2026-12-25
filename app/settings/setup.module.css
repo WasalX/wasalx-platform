@@ -15,7 +15,7 @@
 .dialogFoot > :first-child:not(:last-child)[data-start] { margin-inline-end: auto; }
 
 .field { display: flex; min-inline-size: 0; flex-direction: column; gap: var(--wx-space-1); margin: 0; border: 0; padding: 0; }
-.field > label, .field > legend { color: var(--muted); padding: 0; font-size: var(--wx-font-size-2); }
+.field > label:not(.check), .field > legend, .dialogBody :global(.native-date-field) > label { color: var(--muted); padding: 0; font-size: var(--wx-font-size-2); }
 .field > legend { margin-block-end: var(--wx-space-1); }
 .control { inline-size: 100%; min-inline-size: 0; block-size: var(--wx-control-height-touch); border: 1px solid var(--wx-color-border-field); border-radius: var(--wx-radius-control); background: var(--surface); color: var(--text); padding-inline: var(--wx-space-3); font: inherit; font-size: var(--wx-font-size-3); }
 .error { margin: 0; color: var(--danger); font-size: var(--wx-font-size-2); }
