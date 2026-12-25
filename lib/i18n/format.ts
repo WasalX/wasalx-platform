@@ -193,10 +193,16 @@ export function formatDuration(totalSeconds: number, locale: Locale) {
 }
 
 // Avatar initials skip name parts that start with a separator such as "·", so the mark shows only letters or digits.
+// Arabic letters join, so an Arabic name shows one letter, without its article.
 export function formatInitials(name: string, locale: Locale) {
-  return name
+  const parts = name
     .split(/\s+/u)
-    .filter((part) => /^[\p{L}\p{N}]/u.test(part))
+    .filter((part) => /^[\p{L}\p{N}]/u.test(part));
+  if (/^\p{Script=Arabic}/u.test(parts[0] ?? "")) {
+    const letter = Array.from(parts[0]!.replace(/^ال(?=\p{L}{2})/u, ""))[0]!;
+    return letter === "ه" ? "هـ" : letter;
+  }
+  return parts
     .slice(0, 2)
     .map((part) => Array.from(part)[0])
     .join("")

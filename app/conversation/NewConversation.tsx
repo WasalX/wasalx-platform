@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { formatNumber } from "../../lib/i18n/format";
 import {
   checkConversationStart,
   customerPhone,
@@ -140,7 +141,7 @@ function WhatsAppForm({
   onUnavailable: (reason: Unavailable) => void;
   recoveryScope: string;
 }) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const key = startStorageKey(recoveryScope);
   const mounted = useMounted();
   const working = useRef(false);
@@ -569,7 +570,9 @@ function WhatsAppForm({
                     error={submitted ? valueErrors[index] : undefined}
                     id={`new-conversation-value-${index + 1}`}
                     key={index}
-                    label={t("newConversation.value", { number: index + 1 })}
+                    label={t("newConversation.value", {
+                      number: formatNumber(index + 1, locale),
+                    })}
                   >
                     {(field) => (
                       <input
@@ -607,7 +610,7 @@ function WhatsAppForm({
                     ) : (
                       <bdi className={styles.blank} key={index}>
                         {t("newConversation.value", {
-                          number: part.variable + 1,
+                          number: formatNumber(part.variable + 1, locale),
                         })}
                       </bdi>
                     ),

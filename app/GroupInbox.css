@@ -102,7 +102,7 @@
   justify-self: start;
 }
 
-.wx-group-photo img {
+.wx-group-media .wx-group-photo img {
   display: block;
   max-inline-size: min(100%, 14rem);
 }
