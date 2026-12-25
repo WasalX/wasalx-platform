@@ -242,7 +242,7 @@
 }
 
 @media (max-width: 760px) {
-  .end {
+  .list .end {
     flex-direction: column;
     align-items: flex-end;
   }

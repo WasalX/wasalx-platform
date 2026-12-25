@@ -607,21 +607,21 @@ export const englishTenantMessages = {
     "The file could not be confirmed. Refresh to see its status before you try again.",
   "cost.statement.reload": "Refresh",
   "cost.statement.reserve": "Save statement",
-  "cost.statement.descriptionFile": "Choose the statement file (JSON)",
+  "cost.statement.descriptionFile": "Choose the statement file",
   "cost.statement.sourceSummary": "Total {amount} · {count} lines",
   "cost.statement.derivedHelp":
     "The amount comes from the accepted customer prices and published provider statements.",
   "cost.statement.retention": "How long to keep files",
   "cost.statement.retentionHelp":
     "Files cannot be kept longer than their records.",
-  "cost.statement.retentionFile": "Choose the approved policy file (JSON)",
+  "cost.statement.retentionFile": "Choose the approved policy file",
   "cost.statement.retentionDays":
     "Files: {source} days · Records: {record} days",
   "cost.statement.approveRetention": "Save approved policy",
   "cost.statement.review": "Review statement",
-  "cost.statement.original": "Choose the original file (PDF, CSV or JSON)",
+  "cost.statement.original": "Choose the original file (PDF, CSV or JSON file)",
   "cost.statement.downloadOriginal": "Download original",
-  "cost.statement.reviewFile": "Choose the completed review form (JSON)",
+  "cost.statement.reviewFile": "Choose the completed review form",
   "cost.statement.reviewWorksheet": "Download review form",
   "cost.statement.reviewBound": "This form matches the statement.",
   "cost.statement.reviewStale":
@@ -635,7 +635,7 @@ export const englishTenantMessages = {
   "cost.statement.recovery": "Storage and privacy review",
   "cost.statement.recoveryHelp":
     "Use final storage evidence or a completed privacy review. A timeout or a deleted file is not proof. Save the decision, then retry the privacy request if there is one.",
-  "cost.statement.recoveryFile": "Choose the completed decision form (JSON)",
+  "cost.statement.recoveryFile": "Choose the completed decision form",
   "cost.statement.recoveryWorksheet": "Download decision form",
   "cost.statement.recordDisposition": "Save storage decision",
   "cost.statement.privacyReview": "Privacy review {count}",
@@ -673,7 +673,7 @@ export const englishTenantMessages = {
   "cost.manage.invalidFile": "Choose a JSON file up to 64 KB for this account.",
   "cost.manage.reconcile": "Check again",
   "cost.manage.tariff": "New prices",
-  "cost.manage.rateFile": "Choose the price file (JSON)",
+  "cost.manage.rateFile": "Choose the price file",
   "cost.manage.noFile": "No file selected",
   "cost.manage.selectedFile": "Selected file:",
   "cost.manage.preview": "Check every price",
@@ -693,7 +693,7 @@ export const englishTenantMessages = {
   "cost.manage.reassessPages": "Message pages",
   "cost.manage.reassessHelp":
     "Choose up to 100 messages. Nothing is sent again.",
-  "cost.manage.selectorFile": "Choose new evidence (JSON, optional)",
+  "cost.manage.selectorFile": "Choose new evidence (optional)",
   "cost.manage.message": "Message {count}",
   "cost.manage.reassessSelected": "Price {count} again",
   "cost.manage.clearSelector": "Remove the saved evidence from these messages",
