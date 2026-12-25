@@ -192,7 +192,7 @@ test(
         name: t("tenant.connection.payment.title"),
         exact: true,
       }),
-    });
+    }).last();
     const check = section.getByRole("button", {
       name: t("tenant.connection.payment.check"),
       exact: true,
@@ -447,7 +447,7 @@ test.describe("in the user's time zone", () => {
         name: messages["tenant.connection.payment.title"],
         exact: true,
       }),
-    });
+    }).last();
     // 12:00 UTC is 08:00 in New York and 15:00 in Riyadh.
     const newYork = formatDateTime(checkedAt, locale, {
       dateStyle: "medium",
