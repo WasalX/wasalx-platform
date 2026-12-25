@@ -702,7 +702,11 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     const tenantNavigation = platformTenantNavigation(page);
     await waitForStep("the tenants hash to change", page.evaluate(() => { window.location.hash = "tenants"; }));
     await expect(tenantNavigation).toHaveAttribute("aria-current", "page");
-    await waitForStep("the first focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
+    // The menu can be ready a moment before the page listens for focus, so repeat the event until it refreshes.
+    await expect.poll(async () => {
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      return Boolean(refresh);
+    }, { message: "Focus should refresh the overview", timeout }).toBe(true);
     assert.equal(await waitForStep("the held overview response", refreshEntered.promise), 200);
     await waitForStep("the follow-up focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
     await waitForStep("the account menu to open", openPlatformAccount(page));

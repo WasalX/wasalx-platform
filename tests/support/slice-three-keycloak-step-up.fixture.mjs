@@ -132,7 +132,8 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
         "--log-driver",
         "local",
         "--publish",
-        "127.0.0.1:" + keycloakPort + ":8080",
+        // One port inside and outside, so that Keycloak reaches the company realm at its public address.
+        "127.0.0.1:" + keycloakPort + ":" + keycloakPort,
         ...realms.flatMap(({ data, file }) =>
           mount(
             file,
@@ -147,6 +148,7 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
         "--db=dev-mem",
         "--import-realm",
         "--hostname=" + keycloak,
+        "--http-port=" + keycloakPort,
       ],
       { timeout: 60_000 },
     );
