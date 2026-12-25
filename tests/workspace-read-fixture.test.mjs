@@ -4,7 +4,7 @@ import {readFile,readdir} from "node:fs/promises";
 import {workspaceReadFixture,installWorkspaceReadFixture} from "./e2e/workspace-read.fixture.ts";
 const request=(operation,input={})=>({operation,input});
 test("co-mounted reads admit actual owner/admin team panels and owner identity status only",()=>{
- for(const role of ["tenant_owner","tenant_admin"]){assert.deepEqual(workspaceReadFixture(role,"POST",request("TEAM_LIST",{limit:50})),{items:[],next_cursor:null});}
+ for(const role of ["tenant_owner","tenant_admin","supervisor"])for(const limit of [50,100]){assert.deepEqual(workspaceReadFixture(role,"POST",request("TEAM_LIST",{limit})),{items:[],next_cursor:null});}
  assert.deepEqual(workspaceReadFixture("tenant_owner","POST",request("TEAM_LIST",{limit:100})),{items:[],next_cursor:null});
  const status=workspaceReadFixture("tenant_owner","POST",request("IDENTITY_STATUS"));assert.equal(status.portal_ready,true);assert.equal(status.phase,"BOUND");assert.deepEqual(status.groups,[]);assert.equal(status.legacy_member,null);for(const key of ["can_initialize","can_prepare","can_bind","can_complete"])assert.equal(status[key],false);
 });
@@ -45,7 +45,8 @@ test("navigation Inbox reads match exact current payloads and ticket roles witho
 
 test("Settings sibling reads are inert and limited to the current owner-only payloads",()=>{
  assert.deepEqual(workspaceReadFixture("tenant_owner","POST",request("MAILBOX_LIST")),{items:[],next_cursor:null,can_create:false,mail_ready:false});
- for(const role of ["tenant_admin","supervisor","agent","auditor","unknown"]){assert.equal(workspaceReadFixture(role,"POST",request("MAILBOX_LIST")),null);assert.equal(workspaceReadFixture(role,"POST",request("TEAM_LIST",{limit:100})),null);}
+ for(const role of ["tenant_admin","supervisor","agent","auditor","unknown"]){assert.equal(workspaceReadFixture(role,"POST",request("MAILBOX_LIST")),null);}
+ for(const role of ["agent","auditor","unknown"])assert.equal(workspaceReadFixture(role,"POST",request("TEAM_LIST",{limit:100})),null);
  for(const input of [{before:"1"},{limit:100},{unexpected:true}])assert.equal(workspaceReadFixture("tenant_owner","POST",request("MAILBOX_LIST",input)),null);
  for(const operation of ["MAILBOX_CREATE","MAILBOX_SAVE","MAILBOX_VERIFY_START","MAILBOX_VERIFY_STATUS","MAILBOX_ACTIVATE","MAILBOX_PAUSE","MAILBOX_RECEIPT","MAILBOX_SIGNATURE_SHOW","MAILBOX_SIGNATURE_SAVE"])assert.equal(workspaceReadFixture("tenant_owner","POST",request(operation)),null);
 });
@@ -61,4 +62,14 @@ test("Home's report numbers are empty, exact and closed to roles without reports
  for(const role of ["tenant_owner","tenant_admin","supervisor"]){const report=workspaceReadFixture(role,"POST",request("REPORT_SUMMARY",days));assert.equal(report.totals.conversations,0);assert.deepEqual([report.by_day,report.by_team,report.by_agent],[[],[],[]]);
  for(const input of [{},{from:days.from},{...days,team_id:"2"},{...days,to:"today"},{...days,to:1}])assert.equal(workspaceReadFixture(role,"POST",request("REPORT_SUMMARY",input)),null);}
  for(const role of ["agent","auditor","unknown"])assert.equal(workspaceReadFixture(role,"POST",request("REPORT_SUMMARY",days)),null);
+});
+
+test("the help desk settings reads are empty, exact and closed to roles that cannot open them",()=>{
+ const reads=[["TAG_LIST",{limit:500}],["FIELD_LIST",{}],["SAVED_REPLY_LIST",{limit:100}],["HOURS_LIST",{limit:100}],["TARGET_LIST",{limit:100}],["TARGET_LIST",{}],["RATING_SHOW",{}]];
+ for(const [operation,input] of reads){
+  for(const role of ["tenant_owner","tenant_admin","supervisor"]){const result=workspaceReadFixture(role,"POST",request(operation,input));assert.equal(result.can_manage,role!=="supervisor");assert.deepEqual(result.items??[],[]);
+  assert.equal(workspaceReadFixture(role,"POST",request(operation,{...input,unexpected:true})),null);}
+  for(const role of ["agent","auditor","unknown"])assert.equal(workspaceReadFixture(role,"POST",request(operation,input)),null);
+ }
+ for(const operation of ["TAG_SAVE","FIELD_SAVE","SAVED_REPLY_SAVE","HOURS_SAVE","TARGET_SAVE","RATING_SAVE","SETUP_RECEIPT"])assert.equal(workspaceReadFixture("tenant_owner","POST",request(operation)),null);
 });

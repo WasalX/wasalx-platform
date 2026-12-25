@@ -36,7 +36,7 @@
 }
 
 /* A list chip shows its whole label; a long rule or team name wraps. */
-.whole bdi {
+td .whole bdi {
   overflow-wrap: anywhere;
   white-space: normal;
 }

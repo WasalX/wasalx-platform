@@ -523,7 +523,7 @@ export async function captureTenantDesign(
         // Durations, states and counts use the interface font; mono is only for values an operator copies.
         const counts =
           view === "overview"
-            ? [page.locator(".health-row > strong")]
+            ? [page.locator("#main-content dl dd > b")]
             : [
                 ready.cases.locator("time"),
                 page
@@ -544,7 +544,7 @@ export async function captureTenantDesign(
         expect(references.length).toBeGreaterThan(0);
         expect(references).not.toContain(false);
       }
-      if (view === "overview" || view === "cases" || view === "groups") {
+      if (view === "cases" || view === "groups") {
         // A visible table header band spans its whole scroll wrapper, with no empty scrollbar gutter at the inline end.
         // Phone cards keep their header row only for screen readers, clipped to 1 px.
         const shortfalls = await page
@@ -577,17 +577,30 @@ export async function captureTenantDesign(
         if (testInfo.project.name === "mobile-390") {
           // A touch phone has no shortcut key, so the hint is hidden in both languages.
           await expect(hint).toBeHidden();
-          // The select-all bar above the cards carries the header background across its full width.
+          // The select-all bar above the cards is one plain strip across the full width, closed by a line.
           const bar = await page
             .locator(".table-scroll")
             .filter({ has: ready.groups })
             .locator("thead tr")
             .evaluate((row) => ({
+              gap:
+                row.closest(".table-scroll")!.clientWidth -
+                row.getBoundingClientRect().width,
+              line: [
+                getComputedStyle(row).borderBottomWidth,
+                ...[...row.children].map(
+                  (cell) => getComputedStyle(cell).borderBottomWidth,
+                ),
+                getComputedStyle(
+                  row.closest("table")!.querySelector("tbody tr")!,
+                ).borderTopWidth,
+              ].some((width) => parseFloat(width) >= 1),
               bar: getComputedStyle(row).backgroundColor,
               cell: getComputedStyle(row.querySelector("th.select-column")!)
                 .backgroundColor,
             }));
-          expect(bar.bar).not.toBe("rgba(0, 0, 0, 0)");
+          expect(Math.abs(bar.gap)).toBeLessThanOrEqual(1);
+          expect(bar.line).toBe(true);
           expect(bar.bar).toBe(bar.cell);
         } else {
           // The hint sits whole inside the search box at its inline end, in both directions.
@@ -635,6 +648,8 @@ export async function captureTenantDesign(
         // WCAG 2.4.11: a control that Tab reaches below the fold is never left under the fixed bottom bar.
         const parked = await page.evaluate(() => {
           scrollTo(0, 0);
+          // Home fits one screen, so its content starts below the fold here; the cleanup below puts it back.
+          document.getElementById("main-content")!.style.paddingTop = "100vh";
           const focusable = [
             ...document.querySelectorAll<HTMLElement>(
               "a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),summary,[tabindex]:not([tabindex='-1'])",
@@ -671,6 +686,9 @@ export async function captureTenantDesign(
           element.removeAttribute("data-focus-probe");
           element.blur();
           document.body.style.removeProperty("padding-bottom");
+          document
+            .getElementById("main-content")!
+            .style.removeProperty("padding-top");
           scrollTo(0, 0);
         });
         await page.setViewportSize({ width: 820, height: 1_180 });
