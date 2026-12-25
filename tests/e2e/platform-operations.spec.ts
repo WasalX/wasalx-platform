@@ -317,6 +317,15 @@ test("workspace creation asks for a sign-in ID only when accounts cannot be crea
   page,
 }) => {
   const owners: unknown[] = [];
+  await page.route(`**${api}/tenants/deployment-options`, (route) =>
+    route.fulfill({
+      json: {
+        zammadVersions: ["9.1.0"],
+        resourceProfiles: ["small"],
+        regions: ["fixture-region-1"],
+      },
+    }),
+  );
   await page.route(`**${api}/tenants`, (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     const { owner } = route.request().postDataJSON();

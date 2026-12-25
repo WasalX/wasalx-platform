@@ -25,7 +25,7 @@ import { CompanySignIn } from "./settings/CompanySignIn";
 import { GroupHistoryDefaults, PrivacySettings } from "./settings/Privacy";
 import { Fact, SwitchRow, formatMinutes } from "./settings/parts";
 import styles from "./settings/Settings.module.css";
-import { apiError, ReauthenticateLink, RelativeTime } from "./tenant-ui";
+import { apiError, ReauthenticateLink } from "./tenant-ui";
 import {
   isCurrentUrlView,
   readUrlEnumParam,
