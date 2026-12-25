@@ -80,7 +80,7 @@ export async function assertSignedMailboxPaging(
               await more.click();
               await expect(rows).toHaveCount(count);
             }
-            await expect(rows.locator("[data-mailbox] bdi")).toHaveText(
+            await expect(rows.locator('bdi[dir="ltr"]')).toHaveText(
               mailboxes.map((row) => row.config.email),
             );
             await expect(more).toHaveCount(0);
@@ -155,14 +155,13 @@ export async function assertSignedMailboxTablet(
           request.postDataJSON()?.operation === "MAILBOX_SAVE"
         );
       }),
-      // The page heading holds the button of an open mailbox.
       page
         .getByRole("button", { name: copy["mailboxes.saveDraft"], exact: true })
         .click(),
     ]);
     assert.equal(accepted.status(), 200);
     await expect(
-      page.getByText(copy["mailboxes.saved"], { exact: true }),
+      region.getByText(copy["mailboxes.saved"], { exact: true }),
     ).toBeVisible();
     const { input } = accepted.request().postDataJSON();
     assert.equal(input.expected_version, initialVersion);

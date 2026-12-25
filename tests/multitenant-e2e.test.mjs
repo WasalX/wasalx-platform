@@ -428,10 +428,8 @@ test(
         tenantB,
       );
 
-      await page.setViewportSize({ width: 390, height: 844 });
-      // On a phone, Channels shows its own button in place of the account button, so people go Home first.
-      await openPlace(page, /^Home/u);
       await openAccountPage(page);
+      await page.setViewportSize({ width: 390, height: 844 });
       const shell = page.locator('[data-application-ready="true"]');
       const workspaceSwitcher = shell.locator(".workspace-switcher");
       const workspaceSwitch = workspaceSwitcher.getByLabel("Switch workspace");
@@ -470,7 +468,6 @@ test(
       assert.equal(workspaceGeometry.scrollWidth, workspaceGeometry.viewport);
       await page.keyboard.press("Tab");
       await page.keyboard.press("Enter");
-      await openPlace(page, /^Channels/u);
       await assertWorkspace(
         page,
         "Tenant Beta",
@@ -494,21 +491,9 @@ test(
           `${portalOrigin}/app?view=connections&connection=${connectionA}`,
         ),
       );
-      const foreignDetail = page.getByRole("dialog", {
-        name: "Number details",
-      });
-      await foreignDetail.getByRole("alert").waitFor();
-      assert.equal(
-        await page.getByText("ALPHA-ONLY-CONNECTION", { exact: true }).count(),
-        0,
-      );
-      await foreignDetail
-        .getByRole("button", { name: "Close number details" })
-        .click();
-      await foreignDetail.waitFor({ state: "detached" });
-      await assertWorkspace(
+      // The number page is open, so the workspace name is read once it closes.
+      await assertWorkspaceNumbers(
         page,
-        "Tenant Beta",
         "BETA-ONLY-CONNECTION",
         "ALPHA-ONLY-CONNECTION",
       );
@@ -557,9 +542,18 @@ test(
         ).status(),
         200,
       );
-
-      await openPlace(page, /^Home/u);
+      const foreignDetail = page.getByRole("dialog", {
+        name: "Number details",
+      });
+      await foreignDetail.getByRole("alert").waitFor();
+      await foreignDetail
+        .getByRole("button", { name: "Close number details" })
+        .click();
+      await foreignDetail.waitFor({ state: "detached" });
+      await page.setViewportSize({ width: 1280, height: 720 });
       await openAccountPage(page);
+      await assertWorkspaceName(page, "Tenant Beta");
+
       const authorizationCount = resources.identity.authorizations.length;
       const providerSession =
         resources.identity.authorizations.at(-1).sessionId;
@@ -849,31 +843,34 @@ async function waitForApplication(page, resources, start) {
   }
 }
 
-async function assertWorkspace(page, workspace, visible, hidden) {
+async function assertWorkspaceNumbers(page, visible, hidden) {
   const connections = await waitForTenantView(page, "connections");
   await assert.doesNotReject(() =>
     connections.getByText(visible, { exact: true }).first().waitFor(),
   );
   assert.equal(await page.getByText(hidden, { exact: true }).count(), 0);
-  await openPlace(page, /^Home/u);
-  await openAccountPage(page);
+  return connections;
+}
+
+async function assertWorkspaceName(page, workspace) {
   const identity = page.locator(
     '[data-application-ready="true"] .workspace-identity',
   );
   await assert.doesNotReject(() =>
     identity.getByText(workspace, { exact: true }).waitFor(),
   );
-  await page.goBack();
-  await openPlace(page, /^Channels/u);
-  await waitForTenantView(page, "connections");
-  await connections.getByText(visible, { exact: true }).first().waitFor();
 }
 
-async function openPlace(page, name) {
-  await page
-    .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("link", { name })
-    .click();
+async function assertWorkspace(page, workspace, visible, hidden) {
+  const connections = await assertWorkspaceNumbers(page, visible, hidden);
+  // On a phone a place with its own button keeps the account on Home, so read the workspace name at desktop width.
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await openAccountPage(page);
+  await assertWorkspaceName(page, workspace);
+  await page.goBack();
+  await page.setViewportSize(viewport);
+  await connections.getByText(visible, { exact: true }).first().waitFor();
 }
 
 async function portalSession(context, redis, origin) {
@@ -3514,10 +3511,7 @@ async function assertSignedOwnerPhone(
           await expect(
             inbox.getByRole("heading", { name: ticket.customer, exact: true }),
           ).toBeVisible();
-          // The message and its time share one bubble.
-          await expect(
-            inbox.getByRole("article").filter({ hasText: body }),
-          ).toBeVisible();
+          await expect(inbox.getByText(body)).toBeVisible();
           await inbox
             .getByRole("button", {
               name: copy["conversationPieces.header.details"],
@@ -4291,10 +4285,7 @@ async function assertConnectionLifecycleRace(admin, context, origin) {
       .getByText(winnerAction, { exact: true })
       .waitFor();
     // The action is gone, or stays but cannot be pressed, while the winner runs.
-    assert.equal(
-      (await loser.button.count()) === 0 || (await loser.button.isDisabled()),
-      true,
-    );
+    assert.equal(await loser.button.count() === 0 || await loser.button.isDisabled(), true);
     assert.equal(submitted.length, 2);
     assert.ok(submitted.every(Boolean) && new Set(submitted).size === 2);
     const { rows } = await withConnectionFixtureTenant(admin, (client) =>

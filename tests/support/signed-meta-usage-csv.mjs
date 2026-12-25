@@ -193,17 +193,16 @@ export async function assertSignedUsageCsv(
             const fromField = workspace.getByLabel(copy["cost.from"], {
               exact: true,
             });
-            await expect(fromField).toHaveValue(fixture.from.slice(0, 16));
-            await expect(
-              workspace.getByLabel(copy["cost.to"], { exact: true }),
-            ).toHaveValue(to.slice(0, 16));
-            // The exact dates appear once the person chooses their own period.
             await workspace
               .getByRole("combobox", {
                 name: copy["officialAdmin.costs.month"],
                 exact: true,
               })
               .selectOption("custom");
+            await expect(fromField).toHaveValue(fixture.from.slice(0, 16));
+            await expect(
+              workspace.getByLabel(copy["cost.to"], { exact: true }),
+            ).toHaveValue(to.slice(0, 16));
             await fromField.fill(from.slice(0, 16));
             await accounts.selectOption(fixture.accountId);
             const table = workspace.getByRole("table", {

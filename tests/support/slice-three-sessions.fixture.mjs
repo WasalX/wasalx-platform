@@ -125,18 +125,6 @@ export async function assertSignedSessionJourneys(
       for (const locale of ["en", "ar"]) {
         const copy = createTranslator(getMessages(locale));
         for (const width of [1440, 390]) {
-          const openPlace = (page, place) =>
-            page
-              .getByRole("navigation", {
-                name: copy("tenant.navigation.primary"),
-              })
-              .getByRole("link", { name: copy(place) })
-              .click();
-          const openAccount = async (page) => {
-            // On a phone, Channels shows its own button in place of the account button.
-            if (width === 390) await openPlace(page, "shell.place.home");
-            await openAccountPage(page);
-          };
           const sessionTest = (name, run, { openConnections = true } = {}) =>
             t.test(name, async () => {
               const context = await browser.newContext({
@@ -200,9 +188,15 @@ export async function assertSignedSessionJourneys(
                 "px: " +
                 role +
                 " switches to the other saved workspace",
-              async ({ page, context, initial, before, audit }) => {
+              async ({
+                page,
+                context,
+                initial,
+                before,
+                audit,
+              }) => {
                 const authorizations = identity.authorizations.length;
-                await openAccount(page);
+                await openAccountPage(page);
                 const workspace = page.getByRole("group", {
                   name: copy("tenant.workspace.currentIsolated"),
                 });
@@ -216,11 +210,20 @@ export async function assertSignedSessionJourneys(
                     exact: true,
                   })
                   .click();
+                const callback = page.waitForResponse(
+                  (response) =>
+                    new URL(response.url()).pathname === "/auth/callback",
+                );
                 await workspace
                   .getByRole("button", { name: "Tenant Beta", exact: true })
                   .click();
+                assert.equal((await callback).status(), 307);
+                await page.waitForURL((url) => url.pathname === "/app");
+                // On a phone the account page opens from Home, so return to Channels.
                 if (width === 390)
-                  await openPlace(page, "shell.place.channels");
+                  await waitForApplication(page, () =>
+                    page.goto(origin + "/app?view=connections"),
+                  );
                 await expect(
                   page.getByRole("button", {
                     name: copy("tenant.connections.viewNamed", {
@@ -265,11 +268,17 @@ export async function assertSignedSessionJourneys(
                 "px: " +
                 role +
                 " sign-out revokes the stored session",
-              async ({ page, context, initial: active, before, audit }) => {
+              async ({
+                page,
+                context,
+                initial: active,
+                before,
+                audit,
+              }) => {
                 const previousProviderSession =
                   identity.authorizations.at(-1).sessionId;
                 const logouts = identity.logouts.length;
-                await openAccount(page);
+                await openAccountPage(page);
                 const callback = page.waitForResponse(
                   (response) =>
                     new URL(response.url()).pathname === "/auth/callback",
@@ -334,11 +343,7 @@ export async function assertSignedSessionJourneys(
                     );
                     await expect(
                       page.getByRole("heading", {
-                        name: copy(
-                          role === "agent"
-                            ? "shell.place.inbox"
-                            : "shell.place.home",
-                        ),
+                        name: copy(role === "agent" ? "shell.place.inbox" : "shell.place.home"),
                         level: 1,
                       }),
                     ).toBeVisible();

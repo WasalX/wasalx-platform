@@ -279,7 +279,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
     <h2 id="support-teams-heading" className="sr-only">{t("teamsAdmin.title")}</h2>
     <PageActions>{selected !== null
       ? editing ? <Button form="team-form" type="submit" variant="primary" loading={busy} disabled={blocked || !draft.name.trim() || !dirty}>{t("teamsAdmin.save")}</Button> : null
-      : teams !== null || loading || denied ? <button type="button" className={`wx-button wx-button-primary ${styles.create}`} disabled={blocked || teams === null} onClick={() => void open("new")}><MarketingIcon name="plus" /><span>{t("teamsAdmin.createTeam")}</span></button> : null}</PageActions>
+      : teams !== null || loading || denied ? <button type="button" className={`wx-button wx-button-primary ${styles.create}`} disabled={blocked || teams === null && !denied} onClick={() => void open("new")}><MarketingIcon name="plus" /><span>{t("teamsAdmin.createTeam")}</span></button> : null}</PageActions>
     {selected !== null ? <PageRecord back={t("teamsAdmin.title")} disabled={busy} onBack={close} title={detail?.name ?? (selected === "new" ? t("teamsAdmin.createTeam") : teams?.find(team => team.id === selected)?.name ?? "")} titleRef={headingRef} /> : null}
     {error && !(pending && error === t("teamsAdmin.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}>
       <p role="alert">{listUnavailable ? t("teamsAdmin.listFailed") : error}</p>

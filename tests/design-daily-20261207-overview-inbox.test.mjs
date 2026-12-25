@@ -678,7 +678,7 @@ test("People, Teams and Email each show one primary action beside the page title
   );
   assert.match(
     supportTeams,
-    /<button type="button" className=\{`wx-button wx-button-primary \$\{styles\.create\}`\} disabled=\{blocked \|\| teams === null\} onClick=\{\(\) => void open\("new"\)\}><MarketingIcon name="plus" \/><span>\{t\("teamsAdmin\.createTeam"\)\}<\/span><\/button>/u,
+    /<button type="button" className=\{`wx-button wx-button-primary \$\{styles\.create\}`\} disabled=\{blocked \|\| teams === null && !denied\} onClick=\{\(\) => void open\("new"\)\}><MarketingIcon name="plus" \/><span>\{t\("teamsAdmin\.createTeam"\)\}<\/span><\/button>/u,
   );
   assert.match(
     mailbox,

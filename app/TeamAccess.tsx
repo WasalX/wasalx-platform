@@ -127,7 +127,6 @@ function openTab(next: TeamTab) {
 export function TeamAccess({
   role,
   currentUserId,
-  canManage,
   mutationHeaders,
   supportTeams = null,
 }: {
@@ -385,6 +384,9 @@ export function TeamAccess({
       ),
     [data, matches],
   );
+  const canInvite = data
+    ? data.capabilities.can_invite
+    : role === "tenant_owner" || role === "tenant_admin";
   const allInvitations = data?.capabilities.can_invite ? data.invitations : [];
   const invitations = allInvitations.filter((invitation) =>
     matches(invitation.display_name, invitation.email, invitation.role),
@@ -414,9 +416,8 @@ export function TeamAccess({
           titleId="people-record-title"
         />
       )}
-      {/* The button is there while the list loads, so the list does not move when it arrives. */}
-      {activeTab === "members" &&
-      (data ? data.capabilities.can_invite : loading && canManage) ? (
+      {/* The invite button holds its place while the list loads, so the page does not move. */}
+      {activeTab === "members" && canInvite && (data || loading) ? (
         <PageActions>
           <Button
             className={styles.invite}

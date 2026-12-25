@@ -67,7 +67,9 @@ export async function assertSignedTeamBrowserJourneys(
               }),
             ).toBeVisible();
             const workspace = await waitForTenantView(page, "team");
-            const table = workspace.locator(".team-members-table");
+            const table = workspace
+              .locator(".team-members-table")
+              .filter({ hasText: "team-page-5@example.test" });
             const stableMember = table
               .getByRole("row")
               .filter({ hasText: "team-page-5@example.test" });
@@ -77,15 +79,16 @@ export async function assertSignedTeamBrowserJourneys(
             await expect(stableMember).toBeVisible();
             await expect(lastPage).toBeVisible();
             const {
-              rows: [{ total }],
+              rows: [{ total, waiting }],
             } = await admin.query(
-              // The people list ends with the invitations that still wait for an answer.
-              `SELECT (SELECT count(*) FROM tenant_memberships WHERE tenant_id=$1)::int
-                + (SELECT count(*) FROM tenant_invitations WHERE tenant_id=$1 AND state='PENDING')::int AS total`,
+              `SELECT (SELECT count(*) FROM tenant_memberships WHERE tenant_id=$1)::int AS total,
+                      (SELECT count(*) FROM tenant_invitations
+                        WHERE tenant_id=$1 AND state NOT IN ('ACCEPTED','REVOKED'))::int AS waiting`,
               [tenantId],
             );
             assert.ok(total > 200);
-            await expect(table.getByRole("row")).toHaveCount(total + 1);
+            // Open invitations share the list with the members, under one header row.
+            await expect(table.getByRole("row")).toHaveCount(total + waiting + 1);
             const email = `team-browser-${(locale === "ar" ? 2 : 0) + offset}@example.test`;
             const {
               rows: [member],
@@ -122,8 +125,7 @@ export async function assertSignedTeamBrowserJourneys(
               [2, "#member-state", "SUSPENDED", "SUSPENDED"],
             ]) {
               await manage();
-              if (field === "#member-state")
-                await dialog.locator(field).click();
+              if (field === "#member-state") await dialog.locator(field).click();
               else await dialog.locator(field).selectOption(value);
               await dialog
                 .getByRole("button", {

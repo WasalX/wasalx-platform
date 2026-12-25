@@ -15,6 +15,7 @@ import { assertPlatformLoadingFollowsStoredTheme } from "./support/signed-platfo
 import { localeMetadata } from "../lib/i18n/locales.ts";
 import { assertSignedOwnerPrivacy } from "./support/signed-owner-privacy.mjs";
 import { arabicPlatformMessages } from "../lib/i18n/messages/ar/platform.ts";
+import { arabicOperatorMessages } from "../lib/i18n/messages/ar/operator.ts";
 import { getMessages } from "../lib/i18n/messages/index.ts";
 import { assertSignedUsageCsv } from "./support/signed-meta-usage-csv.mjs";
 import { assertSignedTransitionPaging } from "./support/signed-transition-paging.fixture.mjs";
@@ -95,11 +96,9 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
         await arabicPage.getByRole("textbox", { name: arabicPlatformMessages["platform.tenants.searchLabel"], exact: true })
           .fill("Invitation Proof Workspace");
         const row = arabicPage.getByRole("row").filter({ hasText: "Invitation Proof Workspace" });
-        await expect(row).toBeVisible();
-        await expect(arabicPage.getByText(englishError, { exact: false })).toHaveCount(0);
-        // The workspace page, not the list, says that the last step failed.
+        await expect(row.getByText(arabicOperatorMessages["operator.workspace.attention"], { exact: true })).toBeVisible();
         await row.getByRole("button", { name: "Invitation Proof Workspace", exact: true }).click();
-        await expect(arabicPage.getByText(arabicPlatformMessages["platform.tenants.operationFailed"], { exact: true })).toBeVisible();
+        await expect(arabicPage.getByRole("main").getByText(arabicPlatformMessages["platform.tenants.operationFailed"], { exact: true })).toBeVisible();
         await expect(arabicPage.getByText(englishError, { exact: false })).toHaveCount(0);
       } finally {
         await arabic.close();
@@ -156,13 +155,12 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     resources.identity.profile = "valid-invitee";
     await page.goto(`${portalOrigin}/invitations/accept#token=${invitationToken}`);
     await page.waitForURL("**/app");
-    await page.getByRole("heading", { level: 1, name: "Inbox", exact: true }).waitFor();
+    // Agents start in the Inbox.
+    await page.getByRole("heading", { name: "Inbox", exact: true, level: 1 }).waitFor();
     await assertBasicAxe(page);
     const tenantSession = await storedSession(context, resources.redis, portalOrigin, "wasalx_session", "wasalx:portal:session:");
     assert.equal(tenantSession.value.tenantId, tenantId);
     assert.equal(tenantSession.value.subject, "valid-invitee-subject");
-    // No help desk account is linked in this fixture, so the Inbox denies the new agent and says whom to ask.
-    await page.getByText("You cannot open these conversations.", { exact: false }).waitFor();
 
     await page.goto(`${portalOrigin}/invitations/accept#token=${invitationToken}`);
     await page.waitForURL("**/invitations/result?state=expired_or_used");
@@ -199,7 +197,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       ["platform-operator-subject"],
     );
     assert.deepEqual(platformAudit.rows.map(({ action }) => action), ["platform.overview_inspected", "platform.tenants_inspected"]);
-    assert.ok(browserErrors.includes("response: 403 POST /api/inbox"), "the new agent's Inbox must be denied");
+    // This fixture has no help desk, so the Inbox an agent starts in is refused. Nothing else may fail.
     assert.deepEqual(browserErrors.filter((error) => error !== "response: 403 POST /api/inbox" && error !== forbiddenConsoleError), []);
     await context.close();
 

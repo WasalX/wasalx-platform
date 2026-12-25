@@ -278,6 +278,7 @@ export const unitFiles = [
   "tests/redis-security.test.ts",
   "tests/portal-session.test.ts",
   "tests/portal-auth-hardening.test.ts",
+  "tests/dashboard-scope.test.mjs",
   "tests/portal-operational-ux.test.mjs",
   "tests/invitation-acceptance-portal.test.mjs",
   "tests/media.test.ts",
