@@ -3,7 +3,7 @@ import { BadRequestException, Body, Controller, Get, Header, HttpCode, NotFoundE
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { DatabaseService, type MetaLifecycleEventType, type MetaLifecycleRoute, type MetaRoutingRoute, type WebhookRoute } from "./database.service.js";
 import { admitMetaTemplateSafety } from "./meta-template-ingress.js";
-import { loadMetaWebhookApps, matchesMetaWebhookApp } from "./meta-webhook-apps.js";
+import { isMetaAppId, loadMetaWebhookApps, matchesMetaWebhookApp, type MetaWebhookApp } from "./meta-webhook-apps.js";
 import { classifyMetaLifecycleValue, metaLifecycleAccountId, metaLifecyclePayloadSha256, normalizeMetaDisplayPhoneNumber } from "@wasalx/core/meta-account-relation";
 import { metaCoexistenceUnits } from "@wasalx/core/meta-coexistence";
 import type { CoexistenceIngressInput } from "./meta-coexistence-ingress.js";
@@ -36,7 +36,7 @@ export class WebhookIngressController implements OnModuleInit{
 
   async onModuleInit() {
     if (!this.metaApps) return;
-    const app = this.selectMetaApp()!;
+    const app = this.defaultMetaApp()!;
     const configured = process.env.META_VERIFY_TOKEN;
     if (!configured) throw new Error(`META_VERIFY_TOKEN is required for META_WEBHOOK_APPS_FILE app ${app.appId}`);
 
@@ -85,7 +85,7 @@ export class WebhookIngressController implements OnModuleInit{
     @Query("hub.challenge") challenge: unknown = "",
     @Param("appId") requestedAppId?: string,
   ){
-    const app=this.selectMetaApp(requestedAppId);
+    const app=await this.selectMetaApp(requestedAppId);
     if(!(typeof mode==="string"&&typeof token==="string"&&typeof challenge==="string")){
       throw new BadRequestException("Meta verification parameters are invalid");
     }
@@ -98,7 +98,7 @@ export class WebhookIngressController implements OnModuleInit{
 
   @Post(["meta","meta/apps/:appId"])@HttpCode(200)
   async meta(@Req()request:RawWebhookRequest,@Body()body:MetaBody,@Param("appId") requestedAppId?:string){
-    const app=this.selectMetaApp(requestedAppId);
+    const app=await this.selectMetaApp(requestedAppId);
     const verifiedAppId=app?.appId;
     const boundReference=app?.secretReference;
     const reference=boundReference??process.env.META_APP_SECRET_REFERENCE;
@@ -362,9 +362,8 @@ export class WebhookIngressController implements OnModuleInit{
   }
   @Post("routing/:token")@HttpCode(202)
   async routing(@Param("token")token:string,@Req()request:RawWebhookRequest,@Body()body:Record<string,unknown>){
-    if(this.routingConnectors?.externalConnectorsEnabled!==true)throw new NotFoundException("Webhook route was not found");
     if(!/^[A-Za-z0-9_-]{43}$/.test(token))throw new NotFoundException("Webhook route was not found");if(!header(request,"content-type")?.toLowerCase().startsWith("application/json"))throw new BadRequestException("Webhook content type must be application/json");
-    const route=await this.database.resolveClientRoutingWebhookRoute(await sha256Hex(token));if(!route)throw new NotFoundException("Webhook route was not found");const raw=rawBody(request,1_000_000);const secret=await this.resolveRoutingSecret(route.secret_reference,route.tenant_id);let eventId:string|undefined;
+    const route=await this.database.resolveClientRoutingWebhookRoute(await sha256Hex(token));if(!route||await this.routingConnectors?.externalConnectorsEnabled(route.tenant_id)!==true)throw new NotFoundException("Webhook route was not found");const raw=rawBody(request,1_000_000);const secret=await this.resolveRoutingSecret(route.secret_reference,route.tenant_id);let eventId:string|undefined;
     if(route.kind==="NOTION"){
       const verificationToken=boundedSecret(stringValue(body.verification_token));
       if(verificationToken){if(!this.secretProvisioning)throw new ServiceUnavailableException("Notion webhook verification is temporarily unavailable");const credential=await this.secrets.resolveRoutingCredential(route.secret_reference,{kind:"routing",tenantId:route.tenant_id});await this.secretProvisioning.storeRoutingCredential(route.secret_reference,{...credential,hmacKey:verificationToken});return{accepted:true,verification:true}}
@@ -377,9 +376,15 @@ export class WebhookIngressController implements OnModuleInit{
     if(!eventId||eventId.length>512)throw new BadRequestException("Webhook event ID is required");const accepted=await this.database.enqueueClientRoutingWebhook(route,await sha256Hex(`${route.kind}:${eventId}`));recordWebhook("unknown",accepted.duplicate?"duplicate":"accepted","routing");if(!accepted.duplicate)await this.drains.wakeRouting(route.tenant_id);return{accepted:true,duplicate:accepted.duplicate,event_id:accepted.job_id}
   }
 
-  private selectMetaApp(requestedAppId?: string) {
-    if (requestedAppId === undefined && !this.metaApps) return undefined;
-    const app = this.metaApps?.get(requestedAppId ?? this.defaultMetaAppId ?? "");
+  private defaultMetaApp() {
+    return this.metaApps?.get(this.defaultMetaAppId ?? "");
+  }
+  /** An app saved in the operator console replaces its entry in the server's file. The main app stays on the server. */
+  private async selectMetaApp(requestedAppId?: string): Promise<MetaWebhookApp | undefined> {
+    if (requestedAppId === undefined) return this.defaultMetaApp();
+    if (!isMetaAppId(requestedAppId)) throw new NotFoundException("Webhook route was not found");
+    const stored = requestedAppId === this.defaultMetaAppId ? null : await this.database.resolveMetaWebhookApp(requestedAppId);
+    const app = stored ? stored.enabled ? stored : undefined : this.metaApps?.get(requestedAppId);
     if (!app) throw new NotFoundException("Webhook route was not found");
     return app;
   }

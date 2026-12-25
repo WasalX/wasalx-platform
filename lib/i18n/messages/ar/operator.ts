@@ -5,6 +5,7 @@ export const arabicOperatorMessages = {
   "operator.navigation.console": "لوحة التشغيل",
   "operator.navigation.costs": "التكاليف",
   "operator.navigation.reviews": "المراجعات",
+  "operator.navigation.settings": "الإعدادات",
   "operator.account.open": "الحساب",
   "operator.account.signOut": "تسجيل الخروج",
   "operator.summary.attention": "تحتاج إلى متابعة",

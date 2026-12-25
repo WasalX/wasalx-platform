@@ -216,6 +216,10 @@
       "types": "./dist/operator-field-rules.d.ts",
       "default": "./dist/operator-field-rules.js"
     },
+    "./product-features": {
+      "types": "./dist/product-features.d.ts",
+      "default": "./dist/product-features.js"
+    },
     "./feature-flags": {
       "types": "./dist/feature-flags.d.ts",
       "default": "./dist/feature-flags.js"

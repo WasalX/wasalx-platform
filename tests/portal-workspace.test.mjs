@@ -29,7 +29,7 @@ function controller(t, rows = [actor, actor]) {
     return rows[index++] ? [rows[index - 1]] : [];
   }, withTenant: async (tenant, block) => {
     assert.equal(tenant, tenantId);
-    return block({ query: async () => ({ rows: [{ privileged_reauth_minutes: 15 }] }) });
+    return block({ query: async () => ({ rows: [{ privileged_reauth_minutes: 15, enabled: true }] }) });
   } }, { resolveCredentials: async (reference, binding) => {
     assert.equal(reference, actor.service_secret_reference);
     assert.deepEqual(binding, { tenantId, instanceId });
@@ -542,7 +542,7 @@ function protectedSetupController(t, state = { sync: "PROTECTED", revision: 4, n
     assert.equal(tenant, tenantId);
     return block({ query: async (sql, values) => {
       if (state.busyQuery && sql.includes(state.busyQuery)) throw Object.assign(new Error("Synthetic row contention"), { code: "55P03" });
-      if (sql.startsWith("SELECT privileged_reauth_minutes")) { state.duringMfa?.(state); return { rows: [{ privileged_reauth_minutes: 15 }] }; }
+      if (sql.startsWith("SELECT privileged_reauth_minutes")) { state.duringMfa?.(state); return { rows: [{ privileged_reauth_minutes: 15, enabled: true }] }; }
       if (sql.includes("FOR UPDATE OF p")) { beforeSettlement(state); return { rows: state.revoked ? [] : [{ native_user_id: state.native, revision: state.revision, applied_revision: state.native ? state.revision : 0, sync_state: state.sync }] }; }
       if (sql.startsWith("UPDATE native_membership_projections")) { assert.equal(values[3], 4); state.sync = "READY"; state.native = "12"; settled++; return { rowCount: 1, rows: [] }; }
       if (sql.includes("app.lock_current_operator_principal(")) {

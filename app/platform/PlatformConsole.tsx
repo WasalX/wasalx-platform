@@ -13,6 +13,7 @@ import { useVisibleRefresh } from "../use-visible-refresh";
 import { rememberBoundaryTheme } from "../boundary-preferences.ts";
 import { MetaTransitionOperator } from "./MetaTransitionOperator";
 import { platformRequest } from "../../lib/platform-client";
+import { PlatformSettings } from "./PlatformSettings";
 import { PlatformMetaCosts } from "./MetaCostManagement";
 import { PlatformBilling } from "./PlatformBilling";
 import styles from "./PlatformConsole.module.css";
@@ -40,6 +41,7 @@ const PLATFORM_PLACES = [
   { id: "billing", icon: "money", label: "operatorBilling.title" },
   { id: "costs", icon: "chart", label: "operator.navigation.costs" },
   { id: "reviews", icon: "list", label: "operator.navigation.reviews" },
+  { id: "settings", icon: "sliders", label: "operator.navigation.settings" },
 ] as const satisfies readonly { id: string; icon: IconName; label: string }[];
 type PlatformPlace = typeof PLATFORM_PLACES[number]["id"];
 /** The address names the place and, for workspaces, billing and costs, one workspace: `#tenants/<id>`. */
@@ -486,6 +488,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             <MetaDeletionReview csrfToken={operator.csrfToken} active={view.place === "reviews"} />
             <MoveReview tenants={tenants.items} disabled={loadingTenants || busy} review={(tenant) => setModal({ kind: "meta-transition", tenant })} />
           </div>
+
+          {view.place === "settings" ? <PlatformSettings operator={operator} /> : null}
         </div>
       </main>
 
@@ -630,6 +634,7 @@ const PLACE_TITLES = {
   billing: "operatorBilling.title",
   costs: "operator.navigation.costs",
   reviews: "operator.navigation.reviews",
+  settings: "operator.navigation.settings",
 } as const satisfies Record<PlatformPlace, string>;
 
 function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { operator: Operator; signingOut: boolean; signOut: () => Promise<void>; theme: "dark" | "light"; toggleTheme: () => void }) {

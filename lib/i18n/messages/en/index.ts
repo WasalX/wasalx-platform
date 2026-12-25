@@ -36,6 +36,7 @@ import { englishEventRulesMessages } from "./event-rules.ts";
 import { englishConversationSetupMessages } from "./conversation-setup.ts";
 import { englishOperatorMessages } from "./operator.ts";
 import { englishOperatorToolsMessages } from "./operator-tools.ts";
+import { englishPlatformSettingsMessages } from "./platform-settings.ts";
 import { englishQuickRepliesMessages } from "./quick-replies.ts";
 import { englishAccountMessages } from "./account.ts";
 import { englishBillingMessages } from "./billing.ts";
@@ -80,6 +81,7 @@ export const englishMessages = {
   ...englishConversationSetupMessages,
   ...englishOperatorMessages,
   ...englishOperatorToolsMessages,
+  ...englishPlatformSettingsMessages,
   ...englishQuickRepliesMessages,
   ...englishAccountMessages,
   ...englishBillingMessages,

@@ -38,6 +38,7 @@ import { arabicEventRulesMessages } from "./event-rules.ts";
 import { arabicConversationSetupMessages } from "./conversation-setup.ts";
 import { arabicOperatorMessages } from "./operator.ts";
 import { arabicOperatorToolsMessages } from "./operator-tools.ts";
+import { arabicPlatformSettingsMessages } from "./platform-settings.ts";
 import { arabicQuickRepliesMessages } from "./quick-replies.ts";
 import { arabicAccountMessages } from "./account.ts";
 import { arabicBillingMessages } from "./billing.ts";
@@ -82,6 +83,7 @@ export const arabicMessages = {
   ...arabicConversationSetupMessages,
   ...arabicOperatorMessages,
   ...arabicOperatorToolsMessages,
+  ...arabicPlatformSettingsMessages,
   ...arabicQuickRepliesMessages,
   ...arabicAccountMessages,
   ...arabicBillingMessages,

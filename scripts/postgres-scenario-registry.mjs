@@ -19,7 +19,7 @@ export const postgresScenarioGroups = [
   [ // 88.2 s
     "metaCostStatements", "metaSignup", "metaDeletion", "metaCostAgedExpiry", "metaCostMoney",
     "metaTransitionSuccessors", "metaCostSelectorSemantics", "metaCostPrivacyFences",
-    "currentOperatorLocks", "billing", "nativeMembership", "wahaWorkerModeIdempotency",
+    "currentOperatorLocks", "billing", "nativeMembership", "wahaWorkerModeIdempotency", "platformSettings",
   ],
   [ // 88.2 s
     "metaCostFactAndBatchBounds", "metaNumberRelease", "metaCostSnapshotBound",
