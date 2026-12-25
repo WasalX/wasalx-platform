@@ -221,6 +221,7 @@ export const unitFiles = [
   "tests/plugin-operator-ui.test.mjs",
   "tests/bounded-catalog-and-delivery-ui.test.mjs",
   "tests/review-queue-presentation.test.mjs",
+  "tests/automation-drafts.test.ts",
   "tests/automation-ui-hardening.test.mjs",
   "tests/api-boundary-safety.test.mjs",
   "tests/operator-evidence-ui.test.mjs",
