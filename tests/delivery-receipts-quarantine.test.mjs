@@ -470,7 +470,7 @@ test("quarantine persists safe metadata only and actions are fenced, audited, an
     "tenant.deliveries.review.unavailable",
     "tenant.deliveries.review.confirmDiscard",
   ]) assert.match(portal, new RegExp(key.replaceAll(".", "\\.")));
-  assert.match(englishTenantMessages["tenant.deliveries.review.reprocessBody"], /Original rejected content is unavailable/u);
+  assert.match(englishTenantMessages["tenant.deliveries.review.reprocessBody"], /original message is not kept/u);
   assert.equal(englishTenantMessages["tenant.deliveries.review.emptyTitle"], "Nothing to check");
   assert.equal(englishTenantMessages["tenant.deliveries.review.unavailable"], "The list is not available");
   assert.equal(englishTenantMessages["tenant.deliveries.review.confirmDiscard"], "Dismiss");

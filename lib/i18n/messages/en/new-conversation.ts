@@ -47,9 +47,9 @@ export const englishNewConversationMessages = {
   "newConversation.invalid":
     "Nothing was sent. Check the number and the values, then send again.",
   "newConversation.storage":
-    "Nothing was sent. This browser cannot keep the reference that prevents a second message. Allow site storage, then try again.",
+    "Nothing was sent. This browser blocks the storage that prevents a second message. Allow it, then try again.",
   "newConversation.unreadable":
-    "The reference of an earlier message cannot be read, so sending is paused in this tab. Look for it in the inbox, then continue in a new tab.",
+    "An earlier message cannot be checked, so sending is paused in this tab. Look for it in the inbox, then continue in a new tab.",
   "newConversation.unknown":
     "We could not confirm whether the message was sent. Check before you write to this customer again.",
   "newConversation.unknownCase":

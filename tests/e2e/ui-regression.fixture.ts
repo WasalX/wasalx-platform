@@ -117,7 +117,7 @@ export async function verifyPortalForcedColors(
   await open(page, "inbox");
   const colors = await forcedColorsPalette(page);
 
-  const primary = page.getByRole("navigation", { name: "Primary navigation" });
+  const primary = page.getByRole("navigation", { name: "Main navigation" });
   const inbox = primary.getByRole("link", { name: "Inbox", exact: true });
   const home = primary.getByRole("link", { name: /^Home(?:, \d+ needs? attention)?$/u });
   const tabs = page.getByRole("navigation", { name: "Conversation workspace" });
@@ -141,7 +141,7 @@ export async function verifyPortalForcedColors(
   await open(page, "groups");
   const automation = page.locator("button.switch");
   const on = automation.and(
-    page.getByRole("button", { name: /Riyadh .* Last mile/u, pressed: true }),
+    page.getByRole("button", { name: /Riyadh .* Field team/u, pressed: true }),
   );
   const off = automation.and(
     page.getByRole("button", { name: /VIP customers/u, pressed: false }),

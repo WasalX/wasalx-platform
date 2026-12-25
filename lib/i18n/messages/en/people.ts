@@ -35,7 +35,7 @@ export const englishPeopleMessages = {
   "people.roles.everything": "Can do everything in this workspace.",
   "people.roles.summary": "Can: {list}.",
   "people.roles.can.answer": "Answer conversations",
-  "people.roles.can.botChats": "Take over bot chats",
+  "people.roles.can.botChats": "Take over bot conversations",
   "people.roles.can.resend": "Send failed messages again",
   "people.roles.can.review": "Sort messages that need a check",
   "people.roles.can.channels": "Connect numbers and groups",
@@ -55,7 +55,7 @@ export const englishPeopleMessages = {
   "people.support.person": "Asked by",
   "people.support.sees": "Can see",
   "people.support.scope.operational_metadata":
-    "Connection state, delivery times and errors, routing settings, audit log",
+    "Number status, delivery times and errors, routing settings, audit log",
   "people.support.neverSees": "Can never see",
   "people.support.neverSeesList":
     "Messages, files, participants, passwords and keys",

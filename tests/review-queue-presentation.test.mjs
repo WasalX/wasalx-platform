@@ -48,11 +48,11 @@ test("review lifecycle states have exact English and Arabic presentation", () =>
   const ar = createTranslator(arabicTenantMessages);
   assert.deepEqual(
     [en("tenant.status.open"), en("tenant.status.resolved"), en("tenant.status.discarded")],
-    ["Open", "Resolved", "Discarded"],
+    ["Open", "Closed", "Discarded"],
   );
   assert.deepEqual(
     [ar("tenant.status.open"), ar("tenant.status.resolved"), ar("tenant.status.discarded")],
-    ["مفتوح", "تم الحل", "تم التجاهل"],
+    ["مفتوح", "مغلق", "تم التجاهل"],
   );
   assert.match(source, /REVIEW_STATE_KEYS = new Set\(\["open", "resolved", "discarded", "reprocess_queued"\]\)/u);
   assert.match(source, /<Status value=\{reviewState\(item\.state\)\}/u);

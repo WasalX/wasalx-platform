@@ -56,7 +56,7 @@ export const documentTitles: Record<string, string> = {
   rules: "Case rules",
   automation: "Bots",
   plugins: "Actions",
-  routing: "Clients",
+  routing: "Customers",
   cases: "Cases",
   deliveries: "Messages",
   reports: "Reports",
@@ -217,7 +217,7 @@ export function escapeRegExp(value: string) {
 /** One place in the rail (or the bar at the bottom of a phone), with or without its count. */
 export function navigationLink(page: Page, name: string) {
   return page
-    .getByRole("navigation", { name: "Primary navigation", exact: true })
+    .getByRole("navigation", { name: "Main navigation", exact: true })
     .getByRole("link", {
       name: new RegExp(
         `^${escapeRegExp(name)}(?:, \\d+ (?:waiting|needs? (?:action|attention)))?$`,

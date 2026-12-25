@@ -14,10 +14,6 @@ export const englishInvitationMessages = {
   "invitation.accept.retry": "Try again",
   "invitation.accept.signInInstead": "Sign in instead",
   "invitation.result.metadataTitle": "Invitation status",
-  "invitation.result.accepted.title": "You have joined the workspace",
-  "invitation.result.accepted.detail":
-    "Your verified identity is now linked to this WasalX workspace. The invitation cannot be used again.",
-  "invitation.result.accepted.action": "Continue to workspace",
   "invitation.result.expired.title":
     "This invitation has expired or was already used",
   "invitation.result.expired.detail":
@@ -35,10 +31,6 @@ export const englishInvitationMessages = {
   "invitation.result.conflict.detail":
     "Your membership has not changed. Ask your workspace administrator to review your existing access.",
   "invitation.result.conflict.action": "Sign in",
-  "invitation.result.acceptedPending.title": "You joined the workspace",
-  "invitation.result.acceptedPending.detail":
-    "Your access is ready, but this browser session could not be completed. Sign in normally to continue.",
-  "invitation.result.acceptedPending.action": "Sign in",
   "invitation.result.failed.title": "We couldn’t complete the invitation",
   "invitation.result.failed.detail":
     "Reopen the original invitation link to try again. Signing in normally won’t complete this invitation.",

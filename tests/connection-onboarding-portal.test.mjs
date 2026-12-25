@@ -104,8 +104,8 @@ test("linked groups refresh automatically while Meta also permits explicit first
   assert.doesNotMatch(source, /const syncRecoveryNeeded = state === "DEGRADED"/u);
   assert.match(source, /detail\?\.provider === "META" && !detail\.disclosure_version/u);
   assertLocalizedCopy(source, english, "tenant.connection.lifecycle.action.sync", "Refresh groups");
-  assertLocalizedCopy(source, english, "tenant.connection.lifecycle.automaticGroups", "Groups update automatically in the background. Manual refresh appears only after an automatic refresh fails.");
-  assert.match(arabic, dictionaryEntry("tenant.connection.lifecycle.action.sync", "مزامنة المجموعات"));
+  assertLocalizedCopy(source, english, "tenant.connection.lifecycle.automaticGroups", "Groups refresh on their own. You can refresh them here only if that fails.");
+  assert.match(arabic, dictionaryEntry("tenant.connection.lifecycle.action.sync", "تحديث المجموعات"));
 });
 
 test("onboarding exposes no-store QR, pairing, and extension-assisted passkey recovery", async () => {
@@ -115,21 +115,21 @@ test("onboarding exposes no-store QR, pairing, and extension-assisted passkey re
     read("lib/i18n/messages/ar/tenant.ts"),
   ]);
   assert.match(source, /useState\(\(\) => crypto\.randomUUID\(\)\)/);
-  assertLocalizedCopy(source, dictionary, "tenant.actions.retrySameRequest", "Retry same request");
+  assertLocalizedCopy(source, dictionary, "tenant.actions.retrySameRequest", "Try again");
   assert.match(source, /\/auth\/qr/);
   assert.match(source, /\/auth\/pairing-code/);
   assert.match(source, /waha-passkey-sign/);
   assert.match(source, /ghpdcgnjffaaekflfpcgkgpbafmjldcp/);
   assert.match(source, /waha-passkey-extension/);
-  assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.passkey.showAdvanced", "Show advanced manual option");
-  assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.pairing.codeBody", "Enter this code in WhatsApp while it remains current. WasalX does not store it.");
+  assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.passkey.showAdvanced", "Do it by hand");
+  assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.pairing.codeBody", "Enter this code in WhatsApp before it expires.");
   assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.qr.expiredTitle", "QR code expired");
   assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.qr.expand", "Expand QR code");
   assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.qr.reduce", "Reduce QR code");
   assert.match(source, /qr && !qrExpired && qr\.imageDataUrl/);
   assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.qr.validFor", "Valid for {duration}");
   assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.qr.issued", "Issued {time}");
-  assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.qr.restart", "Restart QR authorization");
+  assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.qr.restart", "Start again with a QR code");
   assert.match(source, /runAction\("restart"\)/);
   assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.qr.lastValidPreserved", "{message} The last valid QR code remains visible until {expiresAt}.");
   assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.qr.notReady", "A fresh QR code is not ready yet. WasalX will keep checking automatically.");
@@ -148,10 +148,10 @@ test("onboarding exposes no-store QR, pairing, and extension-assisted passkey re
   assert.match(source, /setQr\(null\)/);
   assert.doesNotMatch(source, /navigator\.credentials\.get/);
   assert.doesNotMatch(source, /new PublicKeyCredential|AuthenticatorAssertionResponse/);
-  assertLocalizedCopy(source, dictionary, "tenant.connection.guidance.connecting.body", "WhatsApp is preparing this connection. WasalX will update this page automatically.");
-  assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.refreshForAction", "Waiting for WhatsApp to report the next authorization step. This page updates automatically.");
-  assert.match(arabic, dictionaryEntry("tenant.connection.guidance.connecting.body", "يجهّز واتساب هذا الاتصال. سيحدّث WasalX هذه الصفحة تلقائيًا."));
-  assert.match(arabic, dictionaryEntry("tenant.connection.authorization.refreshForAction", "في انتظار واتساب للإبلاغ عن خطوة التفويض التالية. تُحدَّث هذه الصفحة تلقائيًا."));
+  assertLocalizedCopy(source, dictionary, "tenant.connection.guidance.connecting.body", "This usually takes a moment.");
+  assertLocalizedCopy(source, dictionary, "tenant.connection.authorization.refreshForAction", "Waiting for WhatsApp.");
+  assert.match(arabic, dictionaryEntry("tenant.connection.guidance.connecting.body", "يستغرق ذلك عادةً لحظات."));
+  assert.match(arabic, dictionaryEntry("tenant.connection.authorization.refreshForAction", "بانتظار واتساب."));
 });
 
 test("connection setup owns keyboard focus, Escape dismissal, and trigger restoration", async () => {
@@ -170,7 +170,7 @@ test("connection setup owns keyboard focus, Escape dismissal, and trigger restor
   assert.match(modal, /onClose=\{\(event\) =>/);
   assert.match(modal, /const restoreFocus = \(\) => \{[\s\S]*target\.focus\(\{ preventScroll: true \}\)/);
   assert.match(modal, /aria-modal="true"/);
-  assertLocalizedCopy(source, dictionary, "tenant.setup.actions.close", "Close connection setup");
+  assertLocalizedCopy(source, dictionary, "tenant.setup.actions.close", "Close setup");
   assert.match(source, /const closeGuard = useDialogCloseGuard\(close, creating\)/u);
   assert.match(source, /data-unsaved=\{closeGuard\.dirty \|\| undefined\}/u);
   assert.match(source, /onChangeCapture=\{closeGuard\.markDirty\}/u);
@@ -254,8 +254,8 @@ test("onboarding timing records only durable QR, human, and provider milestones"
   assert.match(projection,/AS onboarding_late_acknowledgement/u);
   assertLocalizedCopy(portal, dictionary, "tenant.connection.authorization.scan.finished", "I finished scanning");
   assert.match(portal,/detail\.onboarding_authorization_method === "QR"/u);
-  assertLocalizedCopy(portal, dictionary, "tenant.connection.authorization.scan.connected", "Scan acknowledged. WhatsApp is connected.");
-  assertLocalizedCopy(portal, dictionary, "tenant.connection.health.connectionTime", "Connection time");
+  assertLocalizedCopy(portal, dictionary, "tenant.connection.authorization.scan.connected", "WhatsApp is connected.");
+  assertLocalizedCopy(portal, dictionary, "tenant.connection.health.connectionTime", "Time to connect");
   assert.doesNotMatch(migration.replaceAll(/^--.*$/gmu, ""), /phone|qr_image|payload/u);
 });
 

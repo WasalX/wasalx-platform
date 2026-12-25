@@ -15,7 +15,7 @@ export const englishBotsMessages = {
   "bots.problem.message": "Write the message.",
   "bots.problem.name": "Give the bot a name.",
   "bots.problem.show": "Fix",
-  "bots.problem.team": "Choose a support team.",
+  "bots.problem.team": "Choose a team.",
   "bots.problem.unreachable": "No step leads here.",
   "bots.publish.action": "Publish",
   "bots.publish.saveFirst": "Save the draft first",

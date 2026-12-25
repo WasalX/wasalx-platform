@@ -20,31 +20,31 @@ export const arabicTenantMessages = {
   "tenant.metaNumberRelease.releasing": "جارٍ تحرير الرقم…",
   "tenant.metaNumberRelease.retry": "إعادة محاولة الطلب نفسه",
   "tenant.metaNumberRelease.storage":
-    "لا يستطيع هذا المتصفح الاحتفاظ بطلب التحرير بأمان. أُوقفت التغييرات. تحقّق من الحالة المحفوظة، واستعد إمكانية التخزين لهذه الجلسة قبل محاولة تحرير جديدة.",
+    "لا يستطيع هذا المتصفح حفظ الطلب، لذلك لا يمكن إرسال شيء. اسمح بالتخزين لعلامة التبويب هذه، ثم تحقّق من الحالة المحفوظة.",
   "tenant.metaNumberRelease.bindingChanged":
-    "لا يطابق الطلب المحفوظ تفاصيل الرقم أو التحرير المستلمة. أُوقفت التغييرات. تحقّق من الحالة المحفوظة واطلب من مسؤول مساحة العمل مراجعة الاتصال.",
+    "الطلب المحفوظ يخص تفاصيل رقم مختلفة، لذلك لا يمكن إرسال شيء. تحقّق من الحالة المحفوظة واطلب من مسؤول مراجعة الرقم.",
   "tenant.metaNumberRelease.error.unavailable":
     "الحالة المحفوظة غير متاحة. تحقّق منها مجددًا قبل تحرير الرقم.",
   "tenant.metaNumberRelease.error.unknown":
-    "لم تتأكد نتيجة التحرير. تحقّق من الحالة المحفوظة. تستخدم إعادة المحاولة الطلب المحفوظ نفسه ولا تنشئ طلبًا جديدًا.",
+    "لا نعرف بعد إن حُرّر الرقم. تحقّق من الحالة المحفوظة. تستخدم إعادة المحاولة الطلب نفسه.",
   "tenant.metaNumberRelease.error.reauthenticate":
-    "تحقّق من هويتك مجددًا لتحرير الرقم. طلب التحرير محفوظ ولن يُنفّذ تلقائيًا عند عودتك.",
+    "سجّل الدخول مجددًا لتحرير هذا الرقم. طلبك محفوظ وينتظر تأكيدك.",
   "tenant.metaNumberRelease.error.forbidden":
-    "لا يملك حسابك الحالي صلاحية تحرير هذا الرقم. اطلب من مالك مساحة العمل أو مسؤولها مراجعة الصلاحيات.",
+    "لا يمكنك تحرير هذا الرقم. اطلب ذلك من مالك مساحة العمل أو مسؤول.",
   "tenant.metaNumberRelease.error.invalid":
-    "تعذّر قبول تفاصيل التحرير. تحقّق من الحالة المحفوظة وراجع هذا الاتصال قبل التأكيد مجددًا.",
+    "لم يُقبل التحرير. تحقّق من الحالة المحفوظة ومن الرقم قبل التأكيد مجددًا.",
   "tenant.metaNumberRelease.error.notFound":
-    "لم يعد هذا الاتصال متاحًا لحسابك. ارجع إلى الاتصالات وراجع مساحة العمل الحالية.",
+    "لم يعد بإمكانك فتح هذا الرقم. ارجع إلى الأرقام وتحقق من مساحة العمل.",
   "tenant.metaNumberRelease.error.notReady":
-    "تغيّر الرقم أو أحد أعماله المعلّقة. تحقّق من الحالة المحفوظة وانتظر انتهاء جميع الأعمال قبل مراجعة محاولة تحرير أخرى.",
+    "تغيّر شيء في هذا الرقم. تحقّق من الحالة المحفوظة وانتظر حتى يكتمل كل شيء.",
   "tenant.audit.action.metaNumberReleased": "حرّر رقمًا مفصولًا",
   "tenant.metaLegacy.title": "النقل إلى حساب Meta آخر",
   "tenant.metaLegacy.open": "مراجعة النقل",
   "tenant.metaLegacy.hide": "إغلاق",
   "tenant.metaLegacy.boundary":
-    "نقل الأرقام الفعلي غير متاح حالياً. تجهيز المراجعة أو تفويضها لا ينقل رقمك.",
+    "نقل الأرقام غير متاح الآن. تجهيزه هنا لا ينقله.",
   "tenant.metaLegacy.qualificationOnly":
-    "تتيح هذه البيئة تجربة الإجراء فقط، ولا تتيح نقل الأرقام الفعلي.",
+    "يمكنك التجربة هنا فقط. لا يُنقل الرقم.",
   "tenant.metaLegacy.readOnly": "يمكن للمالك أو المسؤول فقط تغيير ذلك.",
   "tenant.metaLegacy.loading": "جارٍ تحميل المراجعة…",
   "tenant.metaLegacy.refresh": "تحديث",
@@ -69,36 +69,31 @@ export const arabicTenantMessages = {
   "tenant.metaLegacy.confirmBody":
     "لا يمكن إلغاء النقل بعد بدئه، ولا يُرسل مجددًا إذا كانت نتيجته مجهولة.",
   "tenant.metaLegacy.impact.pause":
-    "يوقف التسجيل جميع اتصالات الحساب المصدر وعددها {count}.",
+    "يوقف النقل مؤقتًا كل أرقام الحساب الحالي وعددها {count}.",
   "tenant.metaLegacy.impact.history":
-    "يُحفظ السجل الأصلي، بما فيه {flows} من إصدارات التدفقات و{templates} من القوالب.",
+    "يبقى السجل، ومنه {flows} من إصدارات البوتات و{templates} من القوالب.",
   "tenant.metaLegacy.impact.paused":
-    "يبقى الاتصال الناتج موقوفاً. تتطلب المراسلة مراجعة تفعيل منفصلة.",
+    "يبقى الرقم متوقفًا مؤقتًا بعد النقل. تشغّله في خطوة منفصلة.",
   "tenant.metaLegacy.activation":
-    "سُجّل النقل وبقي الاتصال موقوفاً. استخدم أدوات تفعيل الاتصال الحالية بعد نجاح فحوص التوجيه والوصول والتمويل.",
+    "نُقل الرقم وهو متوقف مؤقتًا. شغّله بعد نجاح فحوص التوجيه والوصول والدفع.",
   "tenant.metaLegacy.payment.CUSTOMER":
-    "المسؤولية المحددة: يدير العميل فوترة Meta. لا تتحقق هذه المراجعة من الدفع.",
+    "أنت من يدفع إلى Meta. لا يتحقق هذا من الدفع.",
   "tenant.metaLegacy.payment.WASALX_MANAGED":
-    "المسؤولية المحددة: تدير WasalX الفوترة بموجب ترتيب معتمد بصورة منفصلة.",
+    "يتولى WasalX الفوترة بعد موافقة منفصلة.",
   "tenant.metaLegacy.authorization.open": "السماح بالوصول إلى الحساب الآخر",
   "tenant.metaLegacy.authorization.hide": "إخفاء الوصول إلى الحساب",
-  "tenant.metaLegacy.authorization.name": "تفويض نقل الرقم",
+  "tenant.metaLegacy.authorization.name": "السماح بالنقل",
   "tenant.metaLegacy.error.permission":
-    "تغيّرت صلاحيتك أو مساحة العمل. ارجع بالحساب الأصلي لمراجعة الطلب المحفوظ.",
-  "tenant.metaLegacy.error.load":
-    "تعذّر تأكيد النتيجة. حدّث المراجعة؛ يبقى الطلب الأصلي محفوظاً.",
+    "تغيّر وصولك أو مساحة العمل. سجّل الدخول بالحساب الأول لرؤية الطلب المحفوظ.",
+  "tenant.metaLegacy.error.load": "لم تتأكد النتيجة. حدّث للتحقق. طلبك محفوظ.",
   "tenant.metaLegacy.error.storage":
-    "لا يستطيع المتصفح حفظ الطلب بأمان. تبقى التغييرات غير متاحة حتى تعمل مساحة تخزين المتصفح. بعد استعادة التخزين، أغلق هذه المراجعة وافتحها مجددًا دون حذف أي طلب معلّق.",
-  "tenant.metaLegacy.error.unsupported":
-    "مراجعة نقل الرقم غير متاحة في هذه البيئة.",
-  "tenant.metaLegacy.error.expired":
-    "لم تعد مراجعة التسجيل سارية. حدّث المراجعة قبل المتابعة.",
-  "tenant.metaLegacy.notice.noEffect":
-    "لم يُقبل الطلب الأصلي؛ ولم يبدأ أي إجراء لدى المزوّد.",
-  "tenant.metaLegacy.notice.settled":
-    "أصبحت نتيجة الطلب المحلي الأصلي مؤكدة. راجع نتيجة التسجيل المنفصلة أدناه.",
+    "لا يستطيع هذا المتصفح حفظ الطلب، لذلك أُوقفت التغييرات. اسمح بالتخزين، ثم أغلق هذه الصفحة وافتحها مجددًا.",
+  "tenant.metaLegacy.error.unsupported": "نقل الأرقام غير متاح هنا.",
+  "tenant.metaLegacy.error.expired": "هذا التحقق قديم. حدّث قبل المتابعة.",
+  "tenant.metaLegacy.notice.noEffect": "لم يُقبل طلبك. لم يُنفّذ شيء لدى Meta.",
+  "tenant.metaLegacy.notice.settled": "تأكد طلبك. راجع نتيجة النقل أدناه.",
   "tenant.metaLegacy.notice.superseded":
-    "تجاوزت مراجعة أحدث طلب الإلغاء. لم يؤكد ذلك الطلب إلغاء النقل.",
+    "حلّ إجراء أحدث محل هذا الإلغاء، لذلك لم يتأكد.",
   "tenant.metaLegacy.state.REVIEW": "جاهز للتحقق",
   "tenant.metaLegacy.state.PREREQUISITE_REQUIRED": "غير جاهز",
   "tenant.metaLegacy.state.AUTHORIZATION_REQUIRED": "يلزم الوصول إلى الحساب",
@@ -110,113 +105,104 @@ export const arabicTenantMessages = {
   "tenant.metaLegacy.state.CANCELLED": "أُلغي",
   "tenant.metaLegacy.state.HELD": "معلّق",
   "tenant.metaLegacy.outcome.ATTEMPTED":
-    "جرت محاولة التسجيل الأصلي. لا يمكن تكراره.",
-  "tenant.metaLegacy.outcome.UNKNOWN":
-    "نتيجة التسجيل الأصلي مجهولة. تطابق حالة الحساب لا يحسمها ولا يتيح تكرارها.",
+    "جرت محاولة النقل مرة واحدة. لا يمكن تكرارها.",
+  "tenant.metaLegacy.outcome.UNKNOWN": "لا نعرف إن نجح النقل. لا يمكن تكراره.",
   "tenant.metaLegacy.outcome.SUCCEEDED":
-    "نجح التسجيل الأصلي. يبقى الإكمال المحلي والتفعيل خطوتين منفصلتين.",
+    "نقلت Meta الرقم. ما زال عليك إكماله هنا وتشغيله.",
   "tenant.metaLegacy.outcome.REJECTED":
-    "رُفض التسجيل الأصلي. لا يمكن استخدام محاولته مجددًا.",
+    "رفضت Meta النقل. لا يمكن استخدام هذه المحاولة مجددًا.",
   "tenant.metaLegacy.reason.LEGACY_PROVIDER_CONTRACT_UNAVAILABLE":
-    "دعم النقل الفعلي لدى المزوّد غير متاح.",
+    "نقل الأرقام غير متاح بعد.",
   "tenant.metaLegacy.reason.CUSTOMER_TRANSFER_CONTRACT_UNAVAILABLE":
-    "متطلبات النقل بتمويل العميل غير متاحة.",
+    "نقل رقم تدفع أنت رسومه غير متاح بعد.",
   "tenant.metaLegacy.reason.PHONE_MAPPING_UNAVAILABLE":
-    "لم يُتحقق من مطابقة الرقم المطلوبة.",
+    "لم نتمكن من تأكيد الرقم المقصود.",
   "tenant.metaLegacy.reason.CURRENT_PERMISSION_REQUIRED":
-    "يلزم وصول حالي للمالك أو المسؤول.",
-  "tenant.metaLegacy.reason.CURRENT_SCOPE_CHANGED":
-    "تغيّر نطاق الحساب الذي تمت مراجعته.",
+    "يجب أن ينفّذ هذا مالك أو مسؤول.",
+  "tenant.metaLegacy.reason.CURRENT_SCOPE_CHANGED": "تغيّر الحساب بعد التحقق.",
   "tenant.metaLegacy.reason.DESTINATION_AUTHORIZATION_REQUIRED":
-    "فوّض الوصول إلى الوجهة التي تمت مراجعتها.",
+    "اسمح بالوصول إلى الحساب الآخر.",
   "tenant.metaLegacy.reason.DESTINATION_ACCESS_EXPIRED":
-    "انتهت صلاحية الوصول إلى الوجهة. جدّده دون تكرار التسجيل.",
-  "tenant.metaLegacy.reason.PAYMENT_REVIEW_REQUIRED": "تلزم مراجعة دفع مستقلة.",
+    "انتهى الوصول إلى الحساب الآخر. جدّده ولا تنقل الرقم مرة أخرى.",
+  "tenant.metaLegacy.reason.PAYMENT_REVIEW_REQUIRED":
+    "ما زال الدفع يحتاج إلى تحقق.",
   "tenant.metaLegacy.reason.TEMPLATES_UNREADY": "القوالب المطلوبة غير جاهزة.",
   "tenant.metaLegacy.reason.TEMPLATE_COPY_UNRESOLVED":
-    "لم تُحسم نتيجة نسخ القوالب الأصلي.",
+    "لا نعرف بعد إن نُسخت القوالب.",
   "tenant.metaLegacy.reason.SOURCE_TWO_STEP_REVIEW_REQUIRED":
-    "يتطلب التحقق بخطوتين في المصدر مراجعة.",
+    "راجع التحقق بخطوتين في الحساب الحالي.",
   "tenant.metaLegacy.reason.ACTIVE_EFFECTS_PENDING":
-    "يجب حسم إجراءات الحساب النشطة أولاً.",
+    "يجب أن تكتمل التغييرات الأخرى على الحساب أولًا.",
   "tenant.metaLegacy.reason.PROVIDER_OUTCOME_UNRESOLVED":
-    "لم تُحسم نتيجة المزوّد الأصلية.",
+    "لم تؤكد Meta النتيجة بعد.",
   "tenant.metaLegacy.reason.PROVIDER_READ_UNAVAILABLE":
-    "تعذّرت قراءة حالة المزوّد الحالية.",
-  "tenant.metaLegacy.reason.REGISTRATION_REJECTED": "رُفض التسجيل الأصلي.",
-  "tenant.metaLegacy.reason.PRIVACY_HELD":
-    "تمنع مراجعة الخصوصية الحالية متابعة النقل.",
-  "tenant.metaSignup.legacy.title": "تفويض الوصول إلى الوجهة",
-  "tenant.metaSignup.legacy.body": "اختر الوجهة التي راجعتها بالضبط. لا تسجّل هذه الخطوة الرقم ولا تنقله.",
+    "تعذّرت قراءة الحالة لدى Meta.",
+  "tenant.metaLegacy.reason.REGISTRATION_REJECTED": "رفضت Meta النقل.",
+  "tenant.metaLegacy.reason.PRIVACY_HELD": "يجب أن يكتمل طلب خصوصية أولًا.",
+  "tenant.metaSignup.legacy.title": "السماح بالوصول إلى الحساب الآخر",
+  "tenant.metaSignup.legacy.body":
+    "اختر الحساب الذي راجعته. لا يُنقل الرقم بعد.",
   "tenant.metaSignup.legacy.billing": "منح الوصول لا يغيّر الجهة الدافعة ولا يعتمد أي تمويل.",
   "tenant.metaSignup.legacy.held": "الخطوات الجديدة معلّقة. ما زال بإمكانك التحقق من الحالة أو الإلغاء.",
-  "tenant.metaSignup.legacy.choose": "اختر الوجهة التي تمت مراجعتها",
-  "tenant.metaSignup.legacy.prepare": "تجهيز تفويض الوجهة",
-  "tenant.metaSignup.legacy.select": "التحقق من الوصول إلى الوجهة المحددة",
-  "tenant.metaSignup.legacy.back": "العودة إلى مراجعة النقل",
+  "tenant.metaSignup.legacy.choose": "اختر الحساب",
+  "tenant.metaSignup.legacy.prepare": "متابعة",
+  "tenant.metaSignup.legacy.select": "التحقق من هذا الحساب",
+  "tenant.metaSignup.legacy.back": "العودة إلى النقل",
   "tenant.metaSignup.legacy.status.SELECTION_REQUIRED":
-    "اختر الوجهة المحددة في المراجعة.",
-  "tenant.metaSignup.legacy.status.PROVISIONING":
-    "جارٍ حفظ الوصول إلى الوجهة بأمان.",
+    "اختر الحساب الذي راجعته.",
+  "tenant.metaSignup.legacy.status.PROVISIONING": "جارٍ حفظ الوصول…",
   "tenant.metaSignup.legacy.status.COMPLETED":
-    "تم التحقق من الوصول إلى الوجهة. يبقى التسجيل إجراءً منفصلاً.",
+    "الوصول يعمل. لم يُنقل الرقم بعد.",
   "tenant.metaSignup.legacy.status.UNCONFIRMED":
-    "لم تتأكد نتيجة الوصول المطلوبة. راجع حالتها.",
+    "لم يتأكد الوصول. تحقق من حالته.",
   "tenant.workspaceAccess.title": "حسابات الحالات",
   "tenant.workspaceAccess.body":
-    "اربط الأعضاء الذين قبلوا الدعوة بحسابات التذاكر في WasalX. تحدد صلاحيات فرق الدعم إمكانية الاطلاع على التذاكر، وتُضبط صلاحيات مجموعات واتساب بشكل مستقل.",
+    "يربط كل شخص بحسابه في نظام الدعم. تحدد الفرق الحالات التي يراها.",
   "tenant.workspaceAccess.onboarding":
-    "لا تنشئ الدعوة بيانات تسجيل الدخول. إذا لم يكن للعضو حساب دخول، فعلى مسؤول الهوية إنشاء حساب بالبريد المدعو، وعلى العضو إعداد المصادقة متعددة العوامل قبل القبول. استخدم الدعوة الحالية ولا ترسل دعوة جديدة.",
+    "لا تنشئ الدعوة حساب تسجيل دخول. إذا لم يكن لدى الشخص حساب، فاطلب ممن يدير تسجيل الدخول إنشاءه بالبريد المدعو. بعدها يضبط الشخص تسجيل الدخول بخطوتين ويستخدم الدعوة نفسها.",
   "tenant.workspaceAccess.error":
-    "تعذر التحقق من الوصول. أعد التحميل للاطلاع على أحدث حالة، ثم عالج متطلب الهوية أو الخدمة قبل طلب المزامنة مجددًا.",
+    "تعذر التحقق من حسابات الحالات. أعد التحميل، وعالج أي مشكلة ظاهرة قبل المحاولة مجددًا.",
   "tenant.workspaceAccess.disabled":
-    "ربط الحسابات غير مفعّل. تبقى حسابات مساحة التذاكر الحالية مُدارة بشكل مستقل.",
-  "tenant.workspaceAccess.enable": "تفعيل ربط الحسابات",
+    "الربط متوقف. تُدار حسابات نظام الدعم هناك.",
+  "tenant.workspaceAccess.enable": "ربط الحسابات",
   "tenant.workspaceAccess.enableDetail":
-    "يفعّل الربط للأعضاء أدناه الذين قبلوا الدعوة وللدعوات المقبولة مستقبلًا. يحصل المالكون والمسؤولون على دورَي المسؤول والوكيل في مساحة تذاكر WasalX، ويحصل المشرفون والوكلاء على دور الوكيل. لا يحصل المدققون على وصول موظفين إلى مساحة التذاكر. تُطبّق تغييرات الأدوار والتعليق والإزالة على الحسابات المرتبطة وتُلغي جلساتها. تُحفظ صلاحيات فرق الدعم، ويجب مراجعتها في إعدادات التذاكر. يتطلب تطابق البريد مع حساب قائم تأكيد ربطه صراحةً.",
-  "tenant.workspaceAccess.former": "عضو سابق في الفريق",
+    "يُربط كل شخص أدناه وكل من ينضم لاحقًا بحساب في نظام الدعم. يصبح المالكون والمسؤولون هناك مسؤولين وموظفي دعم، ويصبح المشرفون وموظفو الدعم موظفي دعم. لا يحصل المدققون على حساب. إذا تغيّر دور شخص أو فقد وصوله هنا، يحدث الأمر نفسه هناك ويُسجّل خروجه. يبقى الوصول إلى الفرق كما هو. وإذا وُجد حساب بالبريد نفسه، فأنت من يقرر ربطه.",
+  "tenant.workspaceAccess.former": "عضو سابق",
   "tenant.workspaceAccess.revoked":
-    "العضوية غير نشطة ويُرفض الوصول المرتبط بمساحة العمل. ما زالت تغييرات الحساب والجلسات المعلقة تحتاج إلى تأكيد. تُدار الحسابات غير المرتبطة بشكل مستقل.",
+    "ليس لهذا الشخص وصول هنا. قد تحتاج تغييرات حسابه المرتبط إلى تأكيد. تُدار الحسابات غير المرتبطة في نظام الدعم.",
   "tenant.workspaceAccess.review": "مراجعة ربط الحساب",
   "tenant.workspaceAccess.adoptDetail":
-    "أكد أن الحساب القائم يخص الشخص نفسه. يربطه الإجراء بهوية الدخول التي قبلت الدعوة ويطبّق دور العضوية، مع حفظ صلاحيات الفرق الحالية. يمنع الربط وجود هوية أخرى مرتبطة أو تطابق بريد غير واضح.",
-  "tenant.workspaceAccess.account": "الحساب القائم في مساحة التذاكر",
+    "تأكد أن هذا الحساب يخص الشخص نفسه. يحصل على دوره هنا ويحتفظ بفرقه. لا يمكن استخدام حساب مرتبط بشخص آخر.",
+  "tenant.workspaceAccess.account": "حساب نظام الدعم",
   "tenant.workspaceAccess.select": "اختر حسابًا",
-  "tenant.workspaceAccess.prerequisite":
-    "ما متطلب الهوية أو الخدمة الذي تمت معالجته؟",
-  "tenant.workspaceAccess.noSecrets":
-    "صف التغيير دون كلمات مرور أو رموز أو تفاصيل مصادقة خاصة.",
-  "tenant.workspaceAccess.confirm":
-    "راجعت الشخص والدور والوصول الحالي وأؤكد هذا الإجراء.",
-  "tenant.workspaceAccess.apply": "تطبيق الإجراء بعد المراجعة",
-  "tenant.workspaceAccess.state.PENDING": "مزامنة الحساب معلّقة",
+  "tenant.workspaceAccess.prerequisite": "ما الذي أصلحته؟",
+  "tenant.workspaceAccess.noSecrets": "لا تكتب كلمات مرور أو مفاتيح.",
+  "tenant.workspaceAccess.confirm": "راجعت الشخص والدور والوصول الذي لديه.",
+  "tenant.workspaceAccess.apply": "تطبيق",
+  "tenant.workspaceAccess.state.PENDING": "جارٍ ربط الحساب",
   "tenant.workspaceAccess.state.READY":
-    "طُبق آخر تغيير للحساب من WasalX — يجري التحقّق من الوصول الحالي للتذاكر بشكل منفصل",
+    "حُدّث الحساب. يُتحقق من الوصول بشكل منفصل",
   "tenant.workspaceAccess.state.ADOPTION_REQUIRED":
-    "يوجد حساب قائم — تلزم مراجعة المالك",
+    "يوجد حساب بالفعل. يجب أن يراجعه المالك",
   "tenant.workspaceAccess.state.CONFLICT":
-    "تعارض في الهوية — عالج الربط القائم قبل المزامنة",
-  "tenant.workspaceAccess.state.PROTECTED":
-    "حساب بصلاحيات خاصة محمي — يُدار بشكل مستقل",
+    "هذا الحساب مرتبط بشخص آخر. عالج ذلك أولًا",
+  "tenant.workspaceAccess.state.PROTECTED": "حساب محمي. يُدار في نظام الدعم",
   "tenant.workspaceAccess.state.UNAVAILABLE":
-    "المزامنة غير مؤكدة — تحقق من جاهزية الخدمة",
-  "tenant.workspaceAccess.enabled":
-    "تم تفعيل ربط الحسابات. تتم مزامنة الأعضاء المقبولين تلقائيًا، وتتحدث هذه القائمة عند التحقق من كل حساب.",
-  "tenant.workspaceAccess.requested":
-    "تم طلب تغيير الحساب. تعمل المزامنة تلقائيًا، وتتحدث الحالة أدناه عند تأكيدها.",
+    "غير مؤكد. تحقق من أن نظام الدعم يعمل",
+  "tenant.workspaceAccess.enabled": "الربط مفعّل.",
+  "tenant.workspaceAccess.requested": "طُلب التغيير. يتحدث الوضع عند اكتماله.",
   "tenant.workspaceAccess.unavailable":
-    "يتطلب ربط الحسابات خدمة مساحة التذاكر المُدارة، وهي غير متصلة في هذه البيئة.",
+    "نظام الدعم غير متصل، لذلك لا يمكن ربط الحسابات.",
   "tenant.workspaceAccess.ownerOnly":
-    "يمكن لمالك مساحة العمل فقط تفعيل ربط الحسابات.",
-  "tenant.workspaceAccess.empty":
-    "لا يوجد أعضاء مقبولون بانتظار حساب في مساحة التذاكر.",
+    "يمكن لمالك مساحة العمل فقط ربط الحسابات.",
+  "tenant.workspaceAccess.empty": "لا أحد بانتظار حساب.",
   "tenant.workspaceAccess.noCandidates":
-    "لا يوجد حساب حالي في مساحة التذاكر يمكن ربطه بهذا العضو. تحقق من الحساب في مساحة التذاكر ثم أعد التحميل.",
+    "لا يوجد حساب في نظام الدعم يمكن ربطه بهذا الشخص. تحقق من الحساب هناك، ثم أعد التحميل.",
   "tenant.workspaceAccess.loadMore": "تحميل المزيد من الحسابات",
   "tenant.workspaceAccess.loadMoreCandidates":
     "تحميل المزيد من الحسابات المرشّحة",
   "tenant.metaTemplates.notice.superseded":
-    "تجاوز تحديث أحدث طلب الإنهاء السابق. راجع التجهيز الحالي؛ لم يُنهه ذلك الطلب.",
+    "حلّ إجراء أحدث محل طلب الإغلاق، لذلك لم يُغلق شيء.",
   "tenant.metaTemplates.finishCancel": "إكمال الإغلاق",
   "tenant.metaTemplates.closeHelp":
     "إلغاء المقارنة يُبقي القوالب التي نُسخت. وإذا كانت نتيجة النسخ غير معروفة، فلا يمكن إلغاؤها أو تكرارها.",
@@ -254,19 +240,17 @@ export const arabicTenantMessages = {
   "tenant.metaTemplates.confirmBody":
     "تُنسخ القوالب أدناه فقط. قد تنتظر التغييرات الأخرى على الحسابين حتى تتأكد نتيجة النسخ.",
   "tenant.metaTemplates.error.permission":
-    "تغيّرت صلاحيتك أو مساحة العمل. سجّل الدخول بالحساب الأصلي ثم حدّث الحالة لمراجعة الطلب المحفوظ.",
+    "تغيّر وصولك أو مساحة العمل. سجّل الدخول بالحساب الأول وحدّث لرؤية الطلب المحفوظ.",
   "tenant.metaTemplates.error.load":
-    "تعذّر تأكيد النتيجة الحالية. حدّث الحالة؛ أي طلب أصلي يبقى محفوظاً.",
+    "لم تتأكد النتيجة. حدّث للتحقق. طلبك محفوظ.",
   "tenant.metaTemplates.error.storage":
-    "تعذّر على المتصفح حفظ الطلب الأصلي بأمان. التغييرات غير متاحة؛ راجع تخزين المتصفح قبل المتابعة.",
-  "tenant.metaTemplates.error.unsupported":
-    "تجهيز القوالب غير متاح في هذه البيئة.",
+    "لا يستطيع هذا المتصفح حفظ الطلب، لذلك أُوقفت التغييرات. اسمح بالتخزين للمتابعة.",
+  "tenant.metaTemplates.error.unsupported": "نسخ القوالب غير متاح هنا.",
   "tenant.metaTemplates.error.expired":
-    "انتهت صلاحية هذه المقارنة. حدّث الحالة وافحص القوالب قبل النسخ.",
+    "انتهت صلاحية هذه المقارنة. قارن مجددًا قبل النسخ.",
   "tenant.metaTemplates.notice.noEffect":
-    "لم يُقبل الطلب الأصلي للتنفيذ. لم يبدأ ذلك الطلب أي إجراء لدى المزوّد.",
-  "tenant.metaTemplates.notice.settled":
-    "أصبحت للطلب الأصلي نتيجة مؤكدة. راجع حالة القوالب الحالية أدناه.",
+    "لم يُقبل طلبك. لم يُنفّذ شيء لدى Meta.",
+  "tenant.metaTemplates.notice.settled": "تأكد طلبك. راجع القوالب أدناه.",
   "tenant.metaTemplates.state.PENDING": "جارٍ المقارنة",
   "tenant.metaTemplates.state.REVIEW": "اختر ما تريد نسخه",
   "tenant.metaTemplates.state.COPYING": "جارٍ النسخ",
@@ -281,70 +265,71 @@ export const arabicTenantMessages = {
   "tenant.metaTemplates.compatibility.UNSUPPORTED": "لا يمكن نسخه",
   "tenant.metaTemplates.compatibility.UNAVAILABLE": "التفاصيل غير متاحة",
   "tenant.metaTemplates.copyOutcome.ATTEMPTED":
-    "جرت محاولة النسخ الأصلي. قراءة القوالب لا تؤكد نتيجة تلك المحاولة.",
+    "جرت محاولة النسخ. لا نعرف بعد إن نجحت.",
   "tenant.metaTemplates.copyOutcome.UNKNOWN":
-    "نتيجة النسخ الأصلي غير معروفة. لا يمكن تكراره أو حسم نتيجته بمجرد تطابق القوالب.",
+    "لا نعرف إن نجح النسخ. لا يمكن تكراره.",
   "tenant.metaTemplates.copyOutcome.SUCCEEDED":
-    "اكتمل النسخ الأصلي. تُفحص جاهزية القوالب الحالية بشكل منفصل.",
+    "نُسخت القوالب. يُتحقق من جاهزيتها بشكل منفصل.",
   "tenant.metaTemplates.copyOutcome.REJECTED":
-    "رُفض النسخ الأصلي. راجع حالته قبل أي تجهيز منفصل.",
+    "رفضت Meta النسخ. راجع السبب قبل البدء مجددًا.",
   "tenant.metaTemplates.reason.CURRENT_PERMISSION_REQUIRED":
-    "يلزم وصول حالي لمالك مساحة العمل أو أحد مسؤوليها.",
-  "tenant.metaTemplates.reason.BINDING_CHANGED":
-    "تغيّر الاتصال. راجع صلاحية الوصول الحالية إلى الحساب.",
+    "يجب أن ينفّذ هذا مالك أو مسؤول.",
+  "tenant.metaTemplates.reason.BINDING_CHANGED": "تغيّر الرقم. راجع وصوله.",
   "tenant.metaTemplates.reason.ACCOUNT_ACCESS_UNVERIFIED":
-    "لم تُتحقق صلاحية الوصول إلى الحساب.",
+    "لم يُتحقق من الوصول إلى الحساب بعد.",
   "tenant.metaTemplates.reason.SAME_BUSINESS_UNVERIFIED":
-    "لم يُتحقق من أهلية الحسابين لهذا التجهيز.",
+    "ما زال الحسابان يحتاجان إلى تحقق.",
   "tenant.metaTemplates.reason.INVENTORY_INCOMPLETE":
-    "قائمة القوالب غير مكتملة؛ النسخ غير متاح.",
+    "لم تُقرأ كل القوالب، لذلك أُوقف النسخ.",
   "tenant.metaTemplates.reason.DEPENDENCIES_CHANGED":
-    "تغيّرت تفاصيل مطلوبة للحساب. افحص القوالب مجددًا.",
+    "تغيّر الحساب. قارن مجددًا.",
   "tenant.metaTemplates.reason.UNSUPPORTED_TEMPLATE":
-    "لا يمكن تجهيز بعض القوالب هنا.",
+    "لا يمكن نسخ بعض القوالب.",
   "tenant.metaTemplates.reason.TARGET_CONTENT_CHANGED":
-    "تغيّر محتوى قالب في الحساب المستهدف. راجع المقارنة الجديدة.",
+    "تغيّرت قوالب الرقم الآخر. راجع المقارنة الجديدة.",
   "tenant.metaTemplates.reason.TARGET_NOT_APPROVED":
-    "قوالب الحساب المستهدف غير معتمدة للاستخدام.",
+    "لم تعتمد Meta القوالب المنسوخة بعد.",
   "tenant.metaTemplates.reason.COPY_PARTIAL":
-    "اكتملت الدفعة الأصلية جزئياً فقط. لا تكررها كدفعة أصغر.",
+    "نُسخ بعض القوالب فقط. لا تنسخ الباقي مجددًا.",
   "tenant.metaTemplates.reason.COPY_OUTCOME_UNRESOLVED":
-    "لا تزال نتيجة النسخ الأصلي غير محسومة.",
+    "لا نعرف بعد إن نجح النسخ.",
   "tenant.metaTemplates.reason.SIGNED_TEMPLATE_CHANGE":
-    "أبلغت Meta عن تغيّر قالب. يلزم فحص جديد ومكتمل للقوالب.",
+    "أبلغت Meta عن تغيّر قالب. قارن مجددًا.",
   "tenant.metaTemplates.reason.RUNTIME_UNQUALIFIED":
-    "هذه البيئة غير جاهزة لتجهيز القوالب.",
+    "نسخ القوالب غير جاهز هنا.",
   "tenant.metaTemplates.reason.PROVIDER_READ_UNAVAILABLE":
-    "تعذّر التحقق من تفاصيل القوالب الحالية.",
+    "تعذّرت قراءة القوالب من Meta.",
 
   "tenant.metaSignup.addAccess.purposeLabel": "كيف تريد ربط هذا الرقم؟",
   "tenant.metaSignup.addAccess.purpose.NEW_NUMBER":
-    "إعداد رقم جديد في Cloud API أو رقم مؤهل من تطبيق واتساب للأعمال",
-  "tenant.metaSignup.addAccess.purpose.ADD_ACCESS":
-    "إضافة وصول إلى رقم مسجل في Cloud API",
-  "tenant.metaSignup.addAccess.title": "إضافة وصول إلى رقم موجود",
+    "إعداد رقم جديد أو رقم من تطبيق واتساب للأعمال",
+  "tenant.metaSignup.addAccess.purpose.ADD_ACCESS": "إضافة رقم مسجّل لدى Meta",
+  "tenant.metaSignup.addAccess.title": "إضافة رقم مسجّل",
   "tenant.metaSignup.addAccess.body": "اختر رقمًا مسجلًا لدى Meta ولديك صلاحية إدارته. يحفظ WasalX الوصول ويبقيه متوقفًا مؤقتًا. لا ينتقل الرقم ولا تبدأ أي رسائل.",
   "tenant.metaSignup.addAccess.billing": "تدير الدفع مع Meta مباشرة. ما زال مالك الحساب والجهة الدافعة فعليًا ووسيلة الدفع بحاجة إلى تحقق منفصل.",
   "tenant.metaSignup.addAccess.prepare": "تجهيز إعداد الوصول",
   "tenant.metaSignup.addAccess.choose": "اختر الرقم المسجل",
   "tenant.metaSignup.addAccess.select":
     "حفظ الوصول والإبقاء على الإيقاف المؤقت",
-  "tenant.metaSignup.addAccess.reviewExisting":
-    "مراجعة الاتصال الموجود: {name}",
-  "tenant.metaSignup.addAccess.next": "افتح الاتصال المحفوظ. يحتاج التوجيه والدفع إلى تحقق منفصل قبل التشغيل. حفظ الوصول لا يشغّل أي بوت.",
+  "tenant.metaSignup.addAccess.reviewExisting": "فتح الرقم: {name}",
+  "tenant.metaSignup.addAccess.next":
+    "افتح الرقم. تحقق من التوجيه والدفع قبل تشغيله. لم يُشغّل أي بوت.",
   "tenant.metaSignup.addAccess.status.SELECTION_REQUIRED": "تم تأكيد الوصول. اختر الرقم الذي تريد حفظه.",
-  "tenant.metaSignup.addAccess.status.PROVISIONING": "جارٍ حفظ الوصول. يبقى الاتصال متوقفًا مؤقتًا…",
-  "tenant.metaSignup.addAccess.status.COMPLETED": "تم حفظ الوصول. الاتصال متوقف مؤقتًا. لم يتم التحقق من الإرسال أو الاستقبال أو الدفع.",
+  "tenant.metaSignup.addAccess.status.PROVISIONING":
+    "جارٍ حفظ الوصول. يبقى الرقم متوقفًا مؤقتًا…",
+  "tenant.metaSignup.addAccess.status.COMPLETED":
+    "تم حفظ الوصول. الرقم متوقف مؤقتًا. لم يتم التحقق من الإرسال أو الاستقبال أو الدفع.",
   "tenant.metaSignup.addAccess.status.UNCONFIRMED": "لم يتأكد حفظ الوصول. تحقّق من الحالة المحفوظة قبل أي تغيير آخر.",
   "tenant.metaSignup.reason.META_SIGNUP_ADD_ACCESS_ACTIVATION_REQUIRED":
-    "هذا الاتصال محفوظ ومتوقف مؤقتاً. راجع إعداد التوجيه والدفع بشكل منفصل قبل التفعيل.",
+    "هذا الرقم محفوظ ومتوقف مؤقتًا. تحقق من التوجيه والدفع قبل تشغيله.",
   "tenant.metaSignup.reason.META_SIGNUP_ADD_ACCESS_STAGE_CHANGED":
-    "تغيّر هذا الإعداد المحفوظ. راجع الاتصال الحالي. لا يمكن متابعة الإعداد أو إلغاؤه في هذه الحالة.",
+    "تغيّر هذا الإعداد ولا يمكن متابعته أو إلغاؤه. راجع الرقم.",
   "tenant.connection.accountPreview.title": "تغيير الجهة الدافعة أو العملة",
   "tenant.connection.accountPreview.boundary": "لا تغيّر المعاينة شيئًا لدى Meta. التغيير نفسه خطوة منفصلة تؤكدها أنت.",
   "tenant.connection.accountPreview.loading": "جارٍ التحميل…",
   "tenant.connection.accountPreview.empty": "اختر ما تريد تغييره.",
-  "tenant.connection.accountPreview.enrollFirst": "تحقّق من هذا الاتصال وحدد الجهة الدافعة الحالية قبل طلب معاينة.",
+  "tenant.connection.accountPreview.enrollFirst":
+    "تحقّق من هذا الرقم وحدد من يدفع الآن قبل طلب معاينة.",
   "tenant.connection.accountPreview.state.PENDING": "جارٍ التحقق من الحساب…",
   "tenant.connection.accountPreview.state.PREVIEW": "راجع هذه التفاصيل قبل طلب التغيير.",
   "tenant.connection.accountPreview.state.BLOCKED": "حُفظت المعاينة. ما زالت بعض العناصر بحاجة إلى التحقق.",
@@ -358,8 +343,7 @@ export const arabicTenantMessages = {
   "tenant.connection.accountPreview.mode.WASALX_MANAGED": "يتولى WasalX الفوترة",
   "tenant.connection.accountPreview.mode.UNSELECTED": "لم تُحدد الجهة الدافعة",
   "tenant.connection.accountPreview.affected": "الأرقام المشمولة",
-  "tenant.connection.accountPreview.unavailableConnection":
-    "اتصال لم يعد متاحاً",
+  "tenant.connection.accountPreview.unavailableConnection": "رقم لم يعد متاحًا",
   "tenant.connection.accountPreview.inventory.COMPLETE": "قُرئت كل أرقام الحساب.",
   "tenant.connection.accountPreview.inventory.INCOMPLETE": "تعذّر التحقق من كل أرقام الحساب.",
   "tenant.connection.accountPreview.inventory.UNAVAILABLE": "أرقام الحساب غير متاحة.",
@@ -380,35 +364,35 @@ export const arabicTenantMessages = {
   "tenant.connection.accountPreview.reason.CURRENCY_UNKNOWN":
     "تعذرت قراءة عملة الحساب الحالية.",
   "tenant.connection.accountPreview.reason.SAME_CURRENCY_TRANSITION_UNSUPPORTED":
-    "يتطلب مسار تغيير العملة هذا عملة مختلفة. تغيير الجهة الدافعة فقط يحتاج إلى مسار مدعوم منفصل.",
+    "اختر عملة مختلفة. لا يمكن تغيير من يدفع فقط هنا.",
   "tenant.connection.accountPreview.reason.ACCOUNT_VARIANT_UNVERIFIED":
-    "لم يُتحقق من أهلية نوع الحساب لهذا التغيير.",
+    "لم نتمكن من تأكيد نوع الحساب.",
   "tenant.connection.accountPreview.reason.COEXISTENCE_UNSUPPORTED":
-    "مسار تغيير العملة هذا لا يدعم الأرقام المتصلة بتطبيق واتساب للأعمال.",
+    "هذا غير متاح للأرقام المستخدمة في تطبيق واتساب للأعمال.",
   "tenant.connection.accountPreview.reason.AUTHORIZED_AGENT_UNSUPPORTED":
-    "مسار تغيير العملة هذا لا يدعم حسابات الوكلاء المعتمدين.",
+    "هذا غير متاح لحسابات الوكيل المعتمد لدى Meta.",
   "tenant.connection.accountPreview.reason.ADMIN_AUTHORITY_UNVERIFIED":
-    "لم يُتحقق من صلاحية مسؤول حساب Meta المطلوبة.",
+    "لم نتمكن من تأكيد أنك تدير هذا الحساب لدى Meta.",
   "tenant.connection.accountPreview.reason.PROVIDER_VERSION_UNQUALIFIED":
-    "ما زال إصدار واجهة Meta المستخدم بحاجة إلى التأهيل لهذا التغيير.",
+    "لا يدعم WasalX هذا التغيير بعد.",
   "tenant.connection.accountPreview.reason.PHONE_SCOPE_INCOMPLETE":
-    "يجب التحقق من القائمة الكاملة للأرقام المتأثرة.",
+    "لم يُتحقق من كل أرقام الحساب.",
   "tenant.connection.accountPreview.reason.EXTERNAL_PHONE_IMPACT":
-    "يشمل هذا الحساب أرقاماً خارج اتصالات مساحة العمل المتحقق منها. يلزم مراجعة تأثير التغيير عليها.",
+    "في الحساب أرقام خارج مساحة العمل هذه، وسيشملها التغيير.",
   "tenant.connection.accountPreview.reason.LOCAL_SCOPE_CHANGED":
-    "تغير ارتباط اتصال واحد أو أكثر. حدّث التحقق منها ثم أعد المعاينة.",
+    "تغيّرت بعض الأرقام. تحقق منها ثم اطلب المعاينة مجددًا.",
   "tenant.connection.accountPreview.reason.TEMPLATE_INVENTORY_INCOMPLETE":
-    "لم يُتحقق من توفر القوالب وتوافق سير العمل.",
+    "ما زالت القوالب والبوتات تحتاج إلى تحقق.",
   "tenant.connection.accountPreview.reason.MANAGED_ARRANGEMENT_UNAVAILABLE":
-    "الفوترة التي تديرها WasalX غير متاحة لهذا الحساب بعد.",
+    "لا يستطيع WasalX تولي فوترة هذا الحساب بعد.",
   "tenant.connection.accountPreview.reason.MANAGED_ARRANGEMENT_STALE":
-    "يحتاج ترتيب الفوترة المعتمد لدى WasalX إلى تحقق جديد.",
+    "تحتاج الموافقة على فوترة WasalX إلى تجديد.",
   "tenant.connection.accountPreview.reason.PROVIDER_READ_UNAVAILABLE":
-    "بيانات حساب Meta غير متاحة حالياً.",
+    "تعذّرت قراءة الحساب من Meta.",
   "tenant.connection.accountPreview.reason.CURRENT_BINDING_CHANGED":
-    "لم يعد حساب هذا الاتصال أو بيانات اعتماده المتحقق منها حديثاً. تحقق من الاتصال قبل المحاولة مجددًا.",
+    "وصول هذا الرقم قديم. تحقق من الرقم أولًا.",
   "tenant.connection.paymentPolicy.storage":
-    "تعذّر حفظ طلب الدفع المعلّق بأمان في علامة التبويب هذه. أعد إتاحة تخزين المتصفح وافتح هذا الاتصال مجددًا قبل المتابعة.",
+    "لا يستطيع هذا المتصفح حفظ الطلب. اسمح بالتخزين وافتح هذا الرقم مجددًا قبل المتابعة.",
   "tenant.connection.paymentPolicy.value.marketing": "تسويق",
   "tenant.connection.paymentPolicy.value.utility": "خدمية",
   "tenant.connection.paymentPolicy.value.authentication": "مصادقة",
@@ -453,20 +437,19 @@ export const arabicTenantMessages = {
   "tenant.connection.paymentPolicy.acceptTerms":
     "راجعت شروط الدفع هذه وأوافق عليها.",
   "tenant.connection.paymentPolicy.managedHeld":
-    "اختيار هذا الخيار يسجّل طلبك. تبقى المراسلة معلّقة حتى يتم التحقق من التمويل بشكل منفصل.",
+    "يحفظ هذا طلبك. ينتظر الإرسال التحقق من الدفع.",
 
   "tenant.connection.paymentPolicy.title": "من يدفع لـ Meta",
-  "tenant.connection.paymentPolicy.customer":
-    "ستتولى مؤسستنا ترتيب الدفع مباشرةً لدى Meta.",
+  "tenant.connection.paymentPolicy.customer": "ندفع إلى Meta بأنفسنا.",
   "tenant.connection.paymentPolicy.select": "حفظ",
   "tenant.connection.paymentPolicy.managed":
-    "لا يتوفر خيار دفع مُدار معتمد لهذا الحساب. يلزم ترتيب تمويل منفصل.",
+    "لا يستطيع WasalX الدفع عن هذا الحساب بعد.",
   "tenant.connection.paymentPolicy.ready":
-    "تم تسجيل مسؤولية الدفع، ويسمح التحقق الحالي من صلاحية الوصول إلى الحساب والتمويل بالإرسال.",
+    "تم الحفظ. تم التحقق من الدفع والوصول، والإرسال مفعّل.",
   "tenant.connection.paymentPolicy.held":
-    "تم تسجيل المسؤولية. الإرسال موقوف حتى التحقق من صلاحية الوصول وإعداد الدفع الحاليين.",
+    "تم الحفظ. ينتظر الإرسال التحقق من الوصول والدفع.",
   "tenant.connection.paymentPolicy.legacy":
-    "لم تُسجل مسؤولية دفع هنا. تستمر الاتصالات الحالية غير المسجلة وفق سلوكها الحالي.",
+    "لم يُحدد بعد. يعمل هذا الرقم كما كان.",
   "tenant.connection.payment.title": "طريقة الدفع في Meta",
   "tenant.connection.payment.check": "تحقّق الآن",
   "tenant.connection.payment.checking": "جارٍ التحقق…",
@@ -474,9 +457,8 @@ export const arabicTenantMessages = {
   "tenant.connection.payment.present": "تفيد Meta بوجود طريقة دفع.",
   "tenant.connection.payment.none": "لا تفيد Meta بوجود طريقة دفع.",
   "tenant.connection.payment.unavailable":
-    "تعذّر التحقّق من إعداد الدفع. أعد المحاولة عندما يكون الاتصال متاحًا.",
-  "tenant.connection.payment.held":
-    "يجب التحقّق من صلاحية الوصول الحالية للاتصال قبل التحقّق من إعداد الدفع.",
+    "تعذّر التحقّق من الدفع. حاول مجددًا عندما يعمل الرقم.",
+  "tenant.connection.payment.held": "تحقّق من وصول هذا الرقم أولًا.",
   "tenant.connection.payment.empty": "لم يُتحقق منها بعد.",
   "tenant.connection.payment.ownerReported":
     "تعرض Meta ملف أعمال مالكًا للحساب.",
@@ -488,7 +470,8 @@ export const arabicTenantMessages = {
   "tenant.metaRouting.declarationUnknown": "لم يتأكد الطلب. حدّث الحالة قبل المحاولة مجددًا.",
   "tenant.metaRouting.readiness.OBSERVED_AWAITING_THREAD": "تمت مراجعة الإعداد. ما زال WasalX بحاجة إلى التحكم بكل محادثة قبل الرد.",
   "tenant.metaRouting.readiness.PRIMARY_DELIVERY": "يرد WasalX بعد رسالة موثقة من العميل. ولا يأخذ التحكم من التطبيقات الأخرى.",
-  "tenant.metaRouting.readiness.LEGACY_COMPATIBILITY": "يعمل الاتصال كما كان. لم يتحقق WasalX مما إذا كان تطبيق آخر يرد أيضًا.",
+  "tenant.metaRouting.readiness.LEGACY_COMPATIBILITY":
+    "يعمل الرقم كما كان. لم يتحقق WasalX مما إذا كان تطبيق آخر يرد أيضًا.",
   "tenant.metaRouting.readiness.REVIEW_REQUIRED": "يجب أن يراجع فريق WasalX الإعداد قبل نقل التحكم بين التطبيقات.",
   "tenant.metaRouting.declared": "تم الطلب",
   "tenant.metaRouting.notDeclared": "لم يُطلب",
@@ -496,7 +479,7 @@ export const arabicTenantMessages = {
   "tenant.metaRouting.review": "مراجعة الإعداد",
   "tenant.metaRouting.revoked": "تم سحب المراجعة",
   "tenant.metaRouting.current": "تطابق الإعداد الحالي",
-  "tenant.metaRouting.superseded": "تغيّر الاتصال، لذلك تلزم مراجعة جديدة",
+  "tenant.metaRouting.superseded": "تغيّر الرقم، لذلك تلزم مراجعة جديدة",
   "tenant.metaRouting.observedAt": "وقت المراجعة",
   "tenant.metaRouting.provenance": "المصدر",
   "tenant.metaRouting.mode.LIVE": "تمت ملاحظته لدى Meta",
@@ -514,7 +497,7 @@ export const arabicTenantMessages = {
   "tenant.metaRouting.noninterference": "يغيّر هذا التطبيق المتحكم لدى Meta. يبقى البوت والموظف المسند والإيقاف المؤقت في WasalX كما هي.",
   "tenant.metaRouting.storageUnavailable": "لا يستطيع هذا المتصفح حفظ سجل الإجراء، لذلك حُظر الإرسال. أبقِ هذه النافذة مفتوحة وحدّث الحالة.",
   "tenant.metaRouting.outcomeHold": "لم يتأكد طلب سابق، لذلك عُلّقت الطلبات الجديدة. يتحقق التحديث من الطلب الأول ولا يرسله مجددًا.",
-  "tenant.metaRouting.snapshot": "تُراجع صلاحيتك والتحكم والاتصال مجددًا عند التأكيد.",
+  "tenant.metaRouting.snapshot": "يُتحقق من كل شيء مجددًا عند التأكيد.",
   "tenant.metaRouting.noActions": "لا توجد طلبات بعد.",
   "tenant.metaRouting.confirm": "تأكيد: {action}",
   "tenant.metaRouting.effect": "يرسل هذا طلبًا إلى Meta لهذه المحادثة. تحقّق أولًا من الإجراء ومن يستلمه.",
@@ -536,7 +519,7 @@ export const arabicTenantMessages = {
   "tenant.metaRouting.actionState.SUCCEEDED": "نجح الطلب",
   "tenant.metaRouting.actionState.FAILED": "فشل الطلب",
   "tenant.metaRouting.actionState.OUTCOME_UNKNOWN": "النتيجة غير مؤكدة",
-  "tenant.metaRouting.role.ai_agent": "وكيل الذكاء الاصطناعي",
+  "tenant.metaRouting.role.ai_agent": "مساعد الذكاء الاصطناعي",
   "tenant.metaRouting.role.ctwa": "إعلانات النقر إلى واتساب",
   "tenant.metaRouting.role.customer_service": "خدمة العملاء",
   "tenant.metaRouting.role.escalation": "التصعيد",
@@ -571,7 +554,7 @@ export const arabicTenantMessages = {
   "cost.statement.purpose.UPSTREAM_CHARGE": "كشف مقدم الخدمة الخارجي",
   "cost.statement.purpose.CUSTOMER_CHARGE": "كشف تعرفة العميل المقبولة",
   "cost.statement.coverage.ACCOUNT_PERIOD_SOURCE_CONFIRMED":
-    "مستند فترة الحساب متحقق؛ قد لا يكون توزيع الرسائل معروفا",
+    "مستند فترة الحساب متحقق؛ قد لا يكون توزيع الرسائل معروفًا",
   "cost.statement.coverage.SOURCE_CONFIRMED_ALLOCATION_UNKNOWN":
     "المستند متحقق؛ توزيع الرسائل غير محسوم",
   "cost.statement.coverage.MESSAGE_EFFECT_SOURCE_CONFIRMED":
@@ -585,10 +568,10 @@ export const arabicTenantMessages = {
   "cost.statement.source.PURGED":
     "أزيل المستند الأصلي من خلال إجراءات الاحتفاظ.",
   "cost.statement.source.UNAVAILABLE":
-    "المستند الأصلي غير متاح. يظل السجل المنشور موثقا على نحو مستقل.",
+    "المستند الأصلي غير متاح. يظل السجل المنشور موثقًا على نحو مستقل.",
   "cost.statement.manage": "مطابقة الكشوف ونشرها",
   "cost.statement.manageHelp":
-    "احجز وصفا منظما، وأرفق مستنده الأصلي المحدد وراجعه، ثم عاين الأساس الكامل قبل النشر. هذه الإجراءات لا تحول أموالا.",
+    "احجز وصفا منظمًا، وأرفق مستنده الأصلي المحدد وراجعه، ثم عاين الأساس الكامل قبل النشر. هذه الإجراءات لا تحول أموالًا.",
   "cost.statement.failed": "تعذر تحميل أدلة الكشف. أعد تحميل النطاق الحالي.",
   "cost.statement.invalidFile":
     "استخدم ملف JSON صالحًا لا يتجاوز 512 كيلوبايت ويطابق هذا الحساب والفترة المحددة.",
@@ -610,7 +593,7 @@ export const arabicTenantMessages = {
     "الملفات الأصلية: {source} يوم · السجلات المختصرة: {record} يوم",
   "cost.statement.approveRetention": "تسجيل اعتماد الاحتفاظ المراجع",
   "cost.statement.version": "إصدار الكشف",
-  "cost.statement.choose": "اختر إصدارا محفوظا",
+  "cost.statement.choose": "اختر إصدارا محفوظًا",
   "cost.statement.review": "مراجعة المستند المحفوظ",
   "cost.statement.original":
     "الملف الأصلي المحدد كما استُلم (PDF أو CSV أو ملف JSON)",
@@ -620,7 +603,7 @@ export const arabicTenantMessages = {
   "cost.statement.reviewBound":
     "يطابق النموذج هذا الإصدار المحفوظ والأساس المنشور الحالي.",
   "cost.statement.reviewStale":
-    "النموذج لإصدار مختلف أو متغير. نزل نموذجا جديدا.",
+    "النموذج لإصدار مختلف أو متغير. نزل نموذجًا جديدًا.",
   "cost.statement.confirmReview":
     "راجعت المستند المحدد أو أساس التعرفة المقبولة، ونطاق بيانات الأشخاص، وكل تعديل سابق في النموذج المكتمل.",
   "cost.statement.recordReview": "تسجيل المراجعة المكتملة",
@@ -629,7 +612,7 @@ export const arabicTenantMessages = {
   "cost.statement.publish": "نشر هذا الكشف المراجع",
   "cost.statement.recovery": "مراجعة المستند والخصوصية",
   "cost.statement.recoveryHelp":
-    "استخدم دليلا نهائيا متحققا للتخزين أو قرار خصوصية مراجع. لا تكفي المهلة أو معاينة الكائن أو حذفه وحدها لحسم رفع غير محسوم. أكمل النموذج وسجل القرار، ثم أعد محاولة طلب الخصوصية القائم عند انطباق ذلك.",
+    "استخدم دليلًا نهائيًا متحققًا للتخزين أو قرار خصوصية مراجع. لا تكفي المهلة أو معاينة الكائن أو حذفه وحدها لحسم رفع غير محسوم. أكمل النموذج وسجل القرار، ثم أعد محاولة طلب الخصوصية القائم عند انطباق ذلك.",
   "cost.statement.recoveryFile": "نموذج القرار المكتمل (ملف JSON)",
   "cost.statement.recoveryWorksheet": "تنزيل نموذج القرار",
   "cost.statement.recordDisposition": "تسجيل نتيجة التخزين المتحققة",
@@ -659,7 +642,7 @@ export const arabicTenantMessages = {
     "احتفظ هذا الطلب بالأدلة المالية المدرجة أدناه وفق سياسة الاحتفاظ المعتمدة. ولا يؤكد حذف تلك الملفات أو السجلات.",
   "cost.manage.title": "التعرفات وإعادة التقييم",
   "cost.manage.description":
-    "راجع المصدر وأساس السعر الكامل قبل حفظ الإصدار. تفعيل تعرفة العميل يتطلب شروطاً مقبولة مطابقة. تُحدّث هذه الإجراءات أدلة التكلفة التقديرية فقط.",
+    "راجع المصدر وأساس السعر الكامل قبل حفظ الإصدار. تفعيل تعرفة العميل يتطلب شروطًا مقبولة مطابقة. تُحدّث هذه الإجراءات أدلة التكلفة التقديرية فقط.",
   "cost.manage.resolveFirst":
     "تحقّق من نتيجة الطلب السابق غير المحسوم قبل بدء إجراء آخر.",
   "cost.manage.saved": "سُجّل التغيير. تُعرض الأدلة الحالية أدناه.",
@@ -694,8 +677,6 @@ export const arabicTenantMessages = {
     "اختر حتى ١٠٠ تقييم حالي. دون ملف أدلة جديد، تُحتفظ حقائق التسعير المراجَعة الحالية. لا تُعاد إرسال الرسائل.",
   "cost.manage.selectorFile": "اختر ملف JSON لأدلة التسعير البديلة (اختياري)",
   "cost.manage.message": "الرسالة {count}",
-  "cost.manage.narrowSelection":
-    "يمكن اختيار أول ١٠٠ رسالة مؤهلة فقط. اختر فترة أقصر لمراجعة مجموعة أخرى.",
   "cost.manage.reassessSelected": "إعادة تقييم {count} محددة",
   "cost.manage.clearSelector": "سحب أدلة التسعير الحالية للرسائل المحددة",
   "cost.tariffState.DRAFT": "مسودة",
@@ -712,7 +693,7 @@ export const arabicTenantMessages = {
   "cost.manage.reviewVersion": "مراجعة أسعار هذا الإصدار ومصدره",
   "cost.title": "تكاليف واتساب",
   "cost.description":
-    "المبالغ مبدئية ومنفصلة حسب الحساب والغرض والعملة ومصدر الحركة. الرسائل التي لم تُسعّر بعد غير مشمولة في الإجماليات. تقديرات ما يدفعه العميل تكاليف خارجية وليست مبلغًا مستحقًا لـ WasalX.",
+    "تقديرات وليست فاتورة. الرسائل التي بلا سعر غير مشمولة في الإجمالي. وما تدفعه لـ Meta مباشرةً ليس مستحقًا لـ WasalX.",
   "cost.account": "الحساب",
   "cost.unattributed": "غير مرتبطة بحساب",
   "cost.accountFallback": "حساب المراسلة {count}",
@@ -720,7 +701,7 @@ export const arabicTenantMessages = {
   "cost.to": "حتى (UTC، غير مشمول)",
   "cost.export": "تصدير",
   "cost.exporting": "جارٍ تجهيز التصدير…",
-  "cost.invalidPeriod": "اختر فترة مرتبة لا تتجاوز ٣٦٦ يوماً.",
+  "cost.invalidPeriod": "اختر فترة مرتبة لا تتجاوز ٣٦٦ يومًا.",
   "cost.failed": "تعذّر تحميل التكاليف. جرّب فترة أقصر.",
   "cost.retry": "حاول مجددًا",
   "cost.loading": "جارٍ تحميل التكاليف…",
@@ -732,123 +713,88 @@ export const arabicTenantMessages = {
   "cost.basis": "النوع",
   "cost.state": "الحالة",
   "cost.amount": "التقدير",
-  "cost.pending": "غير مسعّر",
+  "cost.pending": "بلا سعر بعد",
   "cost.empty": "لا توجد تكاليف رسائل في هذه الفترة.",
-  "cost.pages": "صفحات نتائج التكلفة",
+  "cost.pages": "صفحات التكاليف",
   "cost.previous": "السابق",
   "cost.next": "التالي",
   "cost.page": "صفحة {page} من {count}",
-  "cost.purpose.UPSTREAM_REFERENCE": "التكلفة الخارجية التقديرية",
-  "cost.purpose.CUSTOMER_TARIFF": "تقدير تعرفة العميل",
+  "cost.purpose.UPSTREAM_REFERENCE": "التكلفة التقديرية لدى Meta",
+  "cost.purpose.CUSTOMER_TARIFF": "التكلفة التقديرية بأسعار WasalX",
   "cost.mode.LIVE": "رسائل فعلية",
   "cost.mode.SIMULATED": "رسائل محاكاة",
   "cost.mode.UNKNOWN": "مصدر الرسائل غير معروف",
   "cost.rounding.LINE": "تقريب لكل رسالة",
   "cost.rounding.PERIOD": "تقريب لكل فترة",
-  "cost.state.UNATTRIBUTED": "النسبة للحساب غير محسومة",
-  "cost.state.UNPRICED": "غير مسعّر",
-  "cost.state.ESTIMATED": "تقدير مبدئي",
-  "cost.state.CONFLICTED": "أدلة متعارضة",
-  "cost.payer.UNVERIFIED": "جهة الدفع غير متحققة",
-  "cost.payer.APPROVED_SOLUTION_PARTNER": "ترتيب مُدار معتمد",
+  "cost.state.UNATTRIBUTED": "الحساب غير معروف",
+  "cost.state.UNPRICED": "بلا سعر بعد",
+  "cost.state.ESTIMATED": "تقدير",
+  "cost.state.CONFLICTED": "التفاصيل غير متطابقة",
+  "cost.payer.UNVERIFIED": "جهة الدفع غير مؤكدة",
+  "cost.payer.APPROVED_SOLUTION_PARTNER": "الدفع عبر WasalX",
   "cost.payer.UNKNOWN": "جهة الدفع غير معروفة",
-  "cost.reason.NO_UNIQUE_SUCCESS": "محاولة الإرسال الناجحة المحددة غير محسومة.",
-  "cost.reason.MISSING_ADMISSION": "دليل الطلب النهائي غير متوفر.",
-  "cost.reason.REDACTED_EVIDENCE": "أُزيلت الأدلة المطلوبة.",
-  "cost.reason.CONFLICTING_EVIDENCE": "أدلة محاولات الإرسال السابقة متعارضة.",
-  "cost.reason.CONFLICTING_DELIVERY_TIME": "أوقات التسليم متعارضة.",
-  "cost.reason.CONFLICTING_PRICING": "ملاحظات تسعير المزوّد متعارضة.",
-  "cost.reason.CUSTOMER_TARIFF_RATE": "محسوب وفق تعرفة العميل المقبولة.",
-  "cost.reason.EVIDENCE_REDACTED": "أُزيلت الأدلة المطلوبة.",
-  "cost.reason.CONFLICTING_SOURCE_CONTEXT":
-    "إيصال مزود الخدمة لا يطابق سياق الإرسال المسجل.",
+  "cost.reason.NO_UNIQUE_SUCCESS": "تعذر تحديد محاولة الإرسال الناجحة.",
+  "cost.reason.MISSING_ADMISSION": "تفاصيل الإرسال ناقصة.",
+  "cost.reason.REDACTED_EVIDENCE": "أُزيلت التفاصيل.",
+  "cost.reason.CONFLICTING_EVIDENCE": "سجلات الإرسال غير متطابقة.",
+  "cost.reason.CONFLICTING_DELIVERY_TIME": "أوقات التسليم غير متطابقة.",
+  "cost.reason.CONFLICTING_PRICING": "أبلغت Meta بأسعار مختلفة.",
+  "cost.reason.CUSTOMER_TARIFF_RATE": "يستخدم الأسعار التي قبلتها.",
+  "cost.reason.EVIDENCE_REDACTED": "أُزيلت التفاصيل.",
+  "cost.reason.CONFLICTING_SOURCE_CONTEXT": "إيصال Meta لا يطابق هذه الرسالة.",
   "cost.reason.MISSING_HISTORICAL_SOURCE_CONTEXT":
-    "سياق الإرسال التاريخي غير متاح.",
-  "cost.reason.MISSING_RECEIPT_SOURCE_CONTEXT":
-    "سياق الإرسال غير متوفر في إيصال مزود الخدمة.",
+    "تفاصيل هذه الرسالة القديمة غير متاحة.",
+  "cost.reason.MISSING_RECEIPT_SOURCE_CONTEXT": "إيصال Meta تنقصه تفاصيل.",
   "cost.reason.MISSING_UPSTREAM_CURRENCY":
-    "لم تُرصد عملة فوترة مزود الخدمة بعد.",
-  "cost.reason.UPSTREAM_CURRENCY_MISMATCH":
-    "السعر المرجعي يستخدم عملة فوترة مختلفة.",
-  "cost.reason.MISSING_ACCEPTED_TERMS": "تُلزم شروط مقبولة مطابقة.",
-  "cost.reason.MISSING_DELIVERY_TIME": "يُلزم وقت تسليم موثّق.",
-  "cost.reason.MISSING_PRICING": "لا تتوفر ملاحظة تسعير.",
+    "عملة الفوترة لدى Meta غير معروفة بعد.",
+  "cost.reason.UPSTREAM_CURRENCY_MISMATCH": "السعر بعملة أخرى.",
+  "cost.reason.MISSING_ACCEPTED_TERMS": "لا توجد شروط مقبولة تشمل هذه الرسالة.",
+  "cost.reason.MISSING_DELIVERY_TIME": "وقت التسليم غير متوفر.",
+  "cost.reason.MISSING_PRICING": "لم تُبلغ Meta بسعر.",
   "cost.reason.MISSING_RATE": "لا يوجد سعر معتمد مطابق.",
-  "cost.reason.MISSING_SELECTOR_EVIDENCE":
-    "تُلزم أدلة السوق أو جدول السعر أو الشريحة.",
-  "cost.reason.MISSING_TARIFF": "تُلزم تعرفة معتمدة.",
-  "cost.reason.NO_HISTORICAL_ASSESSMENT": "لم تُثبت النسبة التاريخية للحساب.",
-  "cost.reason.NOT_DELIVERED": "لم يثبت التسليم.",
-  "cost.reason.PRICING_EVIDENCE_LIMIT":
-    "سجل التسعير يتجاوز حجم المراجعة المدعوم.",
-  "cost.reason.PROVISIONAL_RATE": "يستخدم سعراً مرجعياً تقديرياً.",
-  "cost.reason.REPORTED_FREE": "أبلغت Meta بأن هذه الرسالة المدعومة مجانية.",
-  "cost.reason.SUPPORTED_PAID": "بانتظار أدلة السعر الكاملة.",
-  "cost.reason.UNAVAILABLE_PRICING": "تعذّر فهم ملاحظة التسعير.",
-  "cost.reason.UNKNOWN_EXECUTION_MODE": "لم يُتحقق من مصدر الرسائل.",
-  "cost.reason.UNSUPPORTED_PRICING": "نموذج التسعير هذا غير مدعوم.",
+  "cost.reason.MISSING_SELECTOR_EVIDENCE": "السوق أو شريحة السعر غير معروفة.",
+  "cost.reason.MISSING_TARIFF": "لا توجد أسعار معتمدة بعد.",
+  "cost.reason.NO_HISTORICAL_ASSESSMENT": "حساب هذه الرسالة القديمة غير معروف.",
+  "cost.reason.NOT_DELIVERED": "التسليم غير مؤكد.",
+  "cost.reason.PRICING_EVIDENCE_LIMIT": "سجلات الأسعار أكثر من أن تُفحص.",
+  "cost.reason.PROVISIONAL_RATE": "يستخدم سعرًا مؤقتًا.",
+  "cost.reason.REPORTED_FREE": "تفيد Meta بأن هذه الرسالة مجانية.",
+  "cost.reason.SUPPORTED_PAID": "بانتظار السعر الكامل.",
+  "cost.reason.UNAVAILABLE_PRICING": "تعذرت قراءة السعر.",
+  "cost.reason.UNKNOWN_EXECUTION_MODE": "تعذر تأكيد مصدر هذه الرسالة.",
+  "cost.reason.UNSUPPORTED_PRICING": "هذا النوع من الأسعار غير مدعوم.",
   "tenant.team.errors.numberFormat":
     "أرقام واتساب: أدخل كل رقم بالصيغة الدولية، بدءًا بعلامة + ورمز الدولة.",
   "tenant.team.errors.numberDuplicate":
     "أرقام واتساب: احذف الأرقام المكررة، بما فيها الأرقام نفسها بتنسيقات مختلفة.",
   "tenant.deliveries.windowClosedGuidance":
-    "أُغلقت نافذة خدمة العميل. أرسل قالبًا معتمدًا من المحادثة الحالية، أو انتظر حتى يرسل العميل رسالة جديدة. لم تُرسل هذه الرسالة.",
+    "مرّت أكثر من 24 ساعة منذ آخر رسالة من العميل، لذلك لم تُرسل هذه الرسالة. أرسل قالبًا معتمدًا أو انتظر رسالة من العميل.",
   "tenant.deliveries.review.originalDelivery": "فتح الرسالة",
   "tenant.deliveries.hold.reason.waiting_for_earlier_delivery":
     "بانتظار رسالة سابقة",
   "tenant.deliveries.hold.inspectEarlier": "فتح الرسالة السابقة",
   "tenant.deliveries.stopRetry.title": "أوقف المحاولة",
   "tenant.deliveries.stopRetry.warning":
-    "هل تريد الإيقاف نهائيًا؟ تبقى الرسالة مسجلة كغير مرسلة ويُحفظ سجلها. يمكن متابعة الرسائل التالية. لا يؤكد هذا ما إذا كانت الرسالة قد أُرسلت.",
+    "إيقاف نهائي؟ تبقى الرسالة مسجلة كغير مرسلة، ويمكن للرسائل اللاحقة أن تستمر. ما زلنا لا نعرف إن وصلت.",
   "tenant.deliveries.stopRetry.pending": "جارٍ الحفظ…",
   "tenant.deliveries.stopRetry.stopped": "توقفت المحاولات",
-  "tenant.navigation.connections": "الاتصالات",
-  "tenant.navigation.connectionsNeedAction.zero":
-    "الاتصالات: {count} منها بحاجة إلى إجراء",
-  "tenant.navigation.connectionsNeedAction.one":
-    "الاتصالات: {count} منها يحتاج إلى إجراء",
-  "tenant.navigation.connectionsNeedAction.two":
-    "الاتصالات: {count} منها يحتاجان إلى إجراء",
-  "tenant.navigation.connectionsNeedAction.few":
-    "الاتصالات: {count} منها تحتاج إلى إجراء",
-  "tenant.navigation.connectionsNeedAction.many":
-    "الاتصالات: {count} منها تحتاج إلى إجراء",
-  "tenant.navigation.connectionsNeedAction.other":
-    "الاتصالات: {count} منها تحتاج إلى إجراء",
-  "tenant.navigation.groups": "المجموعات",
-  "tenant.navigation.routing": "توجيه العملاء",
-  "tenant.navigation.rules": "القواعد",
-  "tenant.navigation.automation": "مسارات العمل",
-  "tenant.navigation.plugins": "الإضافات",
-  "tenant.navigation.conversations": "المحادثات",
-  "tenant.navigation.cases": "الحالات",
-  "tenant.navigation.deliveries": "عمليات التسليم",
-  "tenant.navigation.reviews": "قائمة المراجعة",
-  "tenant.navigation.audit": "سجل التدقيق",
-  "tenant.navigation.settings": "الإعدادات",
-  "tenant.navigation.team": "الفريق والصلاحيات",
-  "tenant.navigation.support": "وصول الدعم",
-  "tenant.navigation.privacy": "الخصوصية",
-  "tenant.handoff.bot": "البوت نشط",
-  "tenant.handoff.human": "تحويل إلى موظف",
-  "tenant.empty.title": "لا يوجد ما يمكن عرضه حتى الآن",
+  "tenant.navigation.reviews": "رسائل للمراجعة",
   "tenant.navigation.primary": "التنقل الرئيسي",
-  "tenant.navigation.sections.workspace": "مساحة العمل",
   "tenant.description.overview":
-    "مؤشرات مباشرة لاتصالات واتساب وحالات الدعم وتسليم الرسائل.",
+    "مؤشرات مباشرة لاتصالات واتساب والحالات وتسليم الرسائل.",
   "tenant.description.connections":
     "إدارة الأرقام والجلسات المرتبطة وحالة الاتصال.",
   "tenant.description.groups":
-    "التحكم في المحادثات التي تنشئ حالات الدعم وتحدّثها.",
-  "tenant.description.rules": "تحويل المراجع التشغيلية إلى حالات دعم متسقة.",
+    "التحكم في المحادثات التي تنشئ الحالات وتحدّثها.",
+  "tenant.description.rules": "فتح الحالات من المراجع في الرسائل.",
   "tenant.description.automation":
-    "تهيئة مسارات واتساب المباشرة والإجراءات الخارجية والتحويل إلى موظف وحالات تعذر التسليم.",
+    "إعداد البوتات والإجراءات والتسليم إلى شخص وما يحدث عند التعذر.",
   "tenant.description.plugins":
     "تهيئة تكاملات وإجراءات قابلة لإعادة الاستخدام في جميع مسارات الأتمتة.",
   "tenant.description.routing":
-    "ربط معرّفات العملاء بفرق الدعم والمالكين ومسارات التصعيد.",
+    "ربط معرّفات العملاء بالفرق والمالكين ومسارات التصعيد.",
   "tenant.description.cases":
-    "اعرض الروابط الحالية والسابقة بين مراجع المجموعات وحالات الدعم.",
+    "اعرض الروابط الحالية والسابقة بين مراجع المجموعات والحالات.",
   "tenant.description.deliveries": "فحص كل رد عام ومعالجة تعذر الإرسال بأمان.",
   "tenant.description.team": "إدارة أدوار مساحة العمل والدعوات وحالة الوصول.",
   "tenant.description.support":
@@ -865,16 +811,16 @@ export const arabicTenantMessages = {
   "tenant.accessDenied.description":
     "اطلب الوصول من مالك مساحة العمل، أو سجّل الدخول بحساب آخر.",
   "tenant.boundary.error.description":
-    "تعذّر على WasalX تحميل مساحة العمل هذه. لم يُسجّل أي تغيير على أنه ناجح. حاول مجددًا، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
+    "لم تُحمّل مساحة العمل. حاول مجددًا، أو سجّل الدخول من جديد إذا استمرت المشكلة.",
   "tenant.session.expiredTitle": "تم تسجيل خروجك",
   "tenant.session.expiredBody": "سجّل الدخول لتتابع من حيث توقفت.",
   "tenant.session.signIn": "تسجيل الدخول مجددًا",
-  "tenant.workspace.currentIsolated": "مساحة العمل المعزولة الحالية",
+  "tenant.workspace.currentIsolated": "مساحة العمل الحالية",
   "tenant.workspace.plan": "مساحة عمل {plan}",
   "tenant.workspace.planManaged": "مُدارة",
   "tenant.workspace.planStandard": "قياسية",
   "tenant.workspace.isolated": "معزولة",
-  "tenant.workspace.loadFailed": "تبديل مساحة العمل غير متاح مؤقتًا.",
+  "tenant.workspace.loadFailed": "لا يمكنك تبديل مساحة العمل الآن.",
   "tenant.workspace.loadMore": "تحميل المزيد من مساحات العمل",
   "tenant.workspace.moreLoaded": "تم تحميل المزيد من مساحات العمل.",
   "tenant.workspace.noneAdded": "لا توجد مساحات عمل جديدة في هذه الصفحة.",
@@ -883,7 +829,7 @@ export const arabicTenantMessages = {
   "tenant.workspace.verifyingAccess":
     "جارٍ التحقق من صلاحية الوصول إلى مساحة العمل الحالية…",
   "tenant.workspace.verificationFailed":
-    "تعذر التحقق من صلاحية الوصول. تظل بيانات مساحة العمل المحملة سابقًا مخفية.",
+    "لم نتمكن من التحقق من وصولك إلى مساحة العمل هذه، لذلك يبقى محتواها مخفيًا.",
   "tenant.workspace.switch": "تبديل مساحة العمل",
   "tenant.profile.signOut": "تسجيل الخروج",
   "tenant.role.tenant_owner": "مالك",
@@ -894,50 +840,41 @@ export const arabicTenantMessages = {
   "tenant.theme.switchLight": "التبديل إلى المظهر الفاتح",
   "tenant.theme.switchDark": "التبديل إلى المظهر الداكن",
   "tenant.environment.previewReadOnly": "مساحة عمل نموذجية · للقراءة فقط",
-  "tenant.environment.live": "مساحة عمل مباشرة",
   "tenant.environment.liveAttention": "مساحة عمل مباشرة · تتطلب الانتباه",
   "tenant.environment.lastConfirmed": "آخر معلومات مؤكدة",
   "tenant.preview.title": "مساحة عمل نموذجية للقراءة فقط",
-  "tenant.preview.body":
-    "اتصالات واتساب المباشرة ومعالجة حالات الدعم والتغييرات الإدارية غير متاحة هنا. البيانات النموذجية لا تمثل العمليات المباشرة.",
+  "tenant.preview.body": "يمكنك التجول. لا شيء هنا حقيقي ولا يمكن تغيير شيء.",
   "tenant.connections.connect": "ربط رقم",
   "tenant.connections.messagingTitle": "أرقام واتساب",
-  "tenant.connections.messagingHelp":
-    "أدر الأرقام التي ترسل محادثات العملاء وتستقبلها.",
   "tenant.connections.search": "البحث في الأرقام",
   "tenant.connections.filterState": "التصفية حسب الحالة",
-  "tenant.connections.allStates": "كل الحالات",
+  "tenant.connections.allStates": "الكل",
   "tenant.connections.officialWhatsApp": "واتساب الرسمي",
-  "tenant.connections.linkedDevice": "جهاز مرتبط",
+  "tenant.connections.linkedDevice": "واتساب على هاتف",
   "tenant.connections.actionRequiredBody":
     "اطلب من المسؤول إعادة ربط هذا الرقم.",
   "tenant.connections.viewNamed": "{name}، فتح التفاصيل",
-  "tenant.actions.viewDetails": "عرض التفاصيل",
-  "tenant.actions.openTeamAccess": "فتح الفريق والصلاحيات",
-  "tenant.actions.retrySameRequest": "إعادة الطلب نفسه",
-  "tenant.data.refreshFailed": "تعذر التحديث. تظل آخر معلومات مؤكدة ظاهرة.",
+  "tenant.actions.openTeamAccess": "فتح الأشخاص",
+  "tenant.actions.retrySameRequest": "إعادة المحاولة",
+  "tenant.data.refreshFailed": "تعذر التحديث. قد ترى معلومات أقدم.",
   "tenant.notifications.dismiss": "إغلاق الإشعار",
-  "tenant.notifications.caseAttentionBody":
-    "قد تتأخر عمليات الحالات حتى تستعيد مساحة العمل سلامتها.",
-  "tenant.overview.requireAction": "تتطلب الإجراء: {count}",
-  "tenant.overview.requireAction.one": "يتطلب الإجراء: {count}",
   "tenant.status.working": "يعمل",
   "tenant.status.needsAttention": "يتطلب الانتباه",
   "tenant.status.actionRequired": "الإجراء مطلوب",
   "tenant.status.delivered": "تم التسليم",
   "tenant.status.read": "مقروء",
-  "tenant.status.connecting": "جار الاتصال",
-  "tenant.status.degraded": "متدهور",
-  "tenant.status.retrying": "جار إعادة المحاولة",
+  "tenant.status.connecting": "جارٍ الاتصال",
+  "tenant.status.degraded": "غير مستقر",
+  "tenant.status.retrying": "جارٍ إعادة المحاولة",
   "tenant.status.unknown": "الحالة غير متاحة",
-  "tenant.status.outcomeUnknown": "النتيجة غير مؤكدة",
+  "tenant.status.outcomeUnknown": "غير مؤكد",
   "tenant.status.suspended": "معلّق",
   "tenant.status.sent": "تم الإرسال",
   "tenant.status.revoked": "تم الإلغاء",
   "tenant.status.paused": "متوقف مؤقتًا",
   "tenant.status.completed": "مكتمل",
   "tenant.status.approved": "تمت الموافقة",
-  "tenant.status.resolved": "تم الحل",
+  "tenant.status.resolved": "مغلق",
   "tenant.status.accepted": "مقبول",
   "tenant.status.blocked": "محظور",
   "tenant.status.expired": "منتهي الصلاحية",
@@ -947,31 +884,31 @@ export const arabicTenantMessages = {
   "tenant.status.discarded": "تم التجاهل",
   "tenant.status.cancelled": "ملغى",
   "tenant.status.released": "تم التحرير",
-  "tenant.status.retired": "متقاعد",
+  "tenant.status.retired": "إصدار سابق",
   "tenant.status.open": "مفتوح",
   "tenant.status.added": "مضاف",
   "tenant.status.changed": "متغير",
   "tenant.status.removed": "محذوف",
   "tenant.status.unchanged": "دون تغيير",
   "tenant.time.never": "أبدًا",
-  "tenant.time.invalid": "طابع زمني غير صالح",
+  "tenant.time.invalid": "التاريخ غير متاح",
   "tenant.deliveries.retryScheduled": "جارٍ محاولة الإرسال مجددًا.",
   "tenant.deliveries.automaticRetry":
     "ستعيد WasalX المحاولة تلقائيًا عندما يصبح الإرسال آمنًا.",
-  "tenant.groups.activated": "تم تفعيل أتمتة المجموعة.",
-  "tenant.groups.paused": "تم إيقاف أتمتة المجموعة مؤقتًا.",
-  "tenant.groups.saved": "تم حفظ إعدادات المجموعة.",
-  "tenant.group.connectionUnavailable": "اتصال غير متاح",
+  "tenant.groups.activated": "تم تشغيل المجموعة.",
+  "tenant.groups.paused": "تم إيقاف المجموعة.",
+  "tenant.groups.saved": "حُفظت المجموعة.",
+  "tenant.group.connectionUnavailable": "رقم غير متاح",
   "tenant.group.destinationConfigured": "تم اختيار الفريق",
   "tenant.group.destinationNotConfigured": "غير محدد",
-  "tenant.rules.updated": "تم تحديث حوكمة القواعد.",
+  "tenant.rules.updated": "حُدّثت القواعد.",
   "tenant.errors.connectionReview":
-    "يحتاج هذا الاتصال إلى مراجعة المسؤول قبل أن يتمكن من المتابعة.",
+    "يجب أن يراجع مسؤول هذا الرقم قبل المتابعة.",
   "tenant.errors.operationUnavailable":
-    "تعذر إكمال العملية. راجع الحالة الحالية ثم حاول مرة أخرى.",
+    "لم ينجح ذلك. راجع آخر وضع وحاول مجددًا.",
   "tenant.errors.deliveryReview": "تحقق مما حدث قبل إعادة الإرسال.",
   "tenant.errors.routingCatalogUnavailable":
-    "خيارات توجيه الدعم غير متاحة مؤقتًا. لم يتغير الاختيار المحفوظ.",
+    "لا يمكن تحميل الفرق وساعات العمل الآن. لم يتغير اختيارك.",
   "tenant.errors.privacyReview":
     "يحتاج طلب الخصوصية هذا إلى المراجعة قبل أن يتمكن من المتابعة.",
   "tenant.settings.loading": "جارٍ تحميل الإعدادات",
@@ -982,8 +919,6 @@ export const arabicTenantMessages = {
   "tenant.settings.sections.security": "تسجيل الدخول",
   "tenant.settings.sections.privacy": "الخصوصية",
   "tenant.settings.sections.mailboxes": "البريد الإلكتروني",
-  "tenant.settings.groupHistory.body":
-    "حدّد الإعدادات الآمنة التي تُطبّق عند تفعيل سجل مجموعة واتساب.",
   "tenant.settings.groupHistory.enableTitle": "يمكن للمجموعات الاحتفاظ بالسجل",
   "tenant.settings.groupHistory.errors.load":
     "تعذّر تحميل سجل المجموعات.",
@@ -1001,11 +936,6 @@ export const arabicTenantMessages = {
   "tenant.settings.heading.general": "ملف مساحة العمل",
   "tenant.settings.heading.identity": "سياسة الهوية",
   "tenant.settings.heading.security": "أمان الجلسة",
-  "tenant.settings.description.general":
-    "هوية مساحة العمل المشتركة وإعدادات الإفصاح الافتراضية للمجموعات.",
-  "tenant.settings.description.identity":
-    "بيانات غير سرية تُستخدم للتحقق من سياسة تسجيل الدخول الموحّد لمساحة العمل.",
-  "tenant.settings.description.security": "ضوابط الوصول المميّز وجلسات الأعضاء.",
   "tenant.settings.readOnly.title": "المالك وحده يمكنه تغيير هذا",
   "tenant.settings.general.name": "الاسم",
   "tenant.settings.general.slug": "العنوان",
@@ -1017,11 +947,11 @@ export const arabicTenantMessages = {
   "tenant.settings.general.themeLight": "فاتح",
   "tenant.settings.general.disclosureTitle": "إشعار المجموعات",
   "tenant.settings.general.disclosureBody":
-    "يوضح أن الرسائل قد تصبح حالات دعم. يُرسل مرة واحدة لكل مجموعة مع تأكيد حالة.",
+    "يوضح أن الرسائل قد تصبح حالات. يُرسل مرة واحدة لكل مجموعة مع تأكيد حالة.",
   "tenant.settings.general.disclosureToggle": "إبلاغ أعضاء المجموعة",
   "tenant.settings.general.disclosureMessage": "الرسالة",
   "tenant.settings.general.disclosureHelp":
-    "{count} / {max} · يؤدي حفظ نص مختلف إلى إنشاء إصدار إفصاح جديد يُضاف مرة واحدة لكل مجموعة مع تأكيد حالتها الناجح التالي. تفعيل المجموعة وحده لا يرسل الرسالة.",
+    "{count} / {max} · إذا غيّرت النص، تصل الصيغة الجديدة إلى كل مجموعة مرة واحدة مع تأكيد الحالة التالية. لا يرسله تشغيل المجموعة.",
   "tenant.settings.identity.enforceTitle":
     "على الجميع استخدامه",
   "tenant.settings.identity.enforceActive": "مفعّل للجميع",
@@ -1077,7 +1007,7 @@ export const arabicTenantMessages = {
   "tenant.settings.actions.discard": "تجاهل",
   "tenant.settings.actions.saving": "جارٍ الحفظ…",
   "tenant.settings.actions.save": "حفظ",
-  "tenant.team.loading": "جارٍ تحميل وصول الفريق",
+  "tenant.team.loading": "جارٍ تحميل الأشخاص",
   "tenant.team.readOnly": "للقراءة فقط",
   "tenant.team.ownerOnly": "للمالك فقط",
   "tenant.team.you": "أنت",
@@ -1090,44 +1020,43 @@ export const arabicTenantMessages = {
   "tenant.team.columns.access": "الوصول",
   "tenant.team.columns.changed": "آخر تغيير",
   "tenant.team.columns.actions": "الإجراءات",
-  "tenant.team.invitations.title": "الدعوات",
   "tenant.team.invitations.deliveryInProgress":
     "جارٍ تسليم الدعوة. انتظر اكتمالها قبل تغيير الدعوة.",
   "tenant.team.invitations.expires": "تنتهي",
   "tenant.team.invitations.restrictedBody": "يرى المالكون والمسؤولون الدعوات ويديرونها.",
-  "tenant.team.notice.resent": "تمت جدولة دعوة جديدة للبريد {email} للتسليم.",
-  "tenant.team.notice.revoked": "تم إلغاء دعوة البريد {email}.",
+  "tenant.team.notice.resent": "دعوة جديدة إلى {email} في طريقها.",
+  "tenant.team.notice.revoked": "أُلغيت دعوة {email}.",
   "tenant.team.notice.scheduled": "حُفظت الدعوة. تظهر كمرسلة بعد تأكيد وصول البريد.",
-  "tenant.team.notice.updated": "تم تحديث وصول {name} إلى مساحة العمل.",
+  "tenant.team.notice.updated": "حُدّث وصول {name}.",
   "tenant.team.notice.removed": "تمت إزالة {name} من مساحة العمل.",
-  "tenant.team.errors.load": "تعذر تحميل وصول الفريق.",
-  "tenant.team.errors.unavailable": "وصول الفريق غير متاح",
-  "tenant.team.errors.empty": "لم يُرجع WasalX بيانات وصول الفريق.",
-  "tenant.team.errors.resend": "فشلت إعادة إرسال الدعوة.",
-  "tenant.team.errors.revoke": "فشل إلغاء الدعوة.",
-  "tenant.team.errors.delivery": "يحتاج تسليم الدعوة إلى مراجعة المسؤول.",
+  "tenant.team.errors.load": "تعذر تحميل الأشخاص.",
+  "tenant.team.errors.unavailable": "الأشخاص غير متاحين",
+  "tenant.team.errors.empty": "لم يصل أي أشخاص. حاول مجددًا.",
+  "tenant.team.errors.resend": "تعذر إرسال الدعوة مجددًا.",
+  "tenant.team.errors.revoke": "تعذر إلغاء الدعوة.",
+  "tenant.team.errors.delivery": "يجب أن يراجع مسؤول بريد هذه الدعوة.",
   "tenant.team.errors.deliveryUnknown":
-    "قد يكون التسليم نجح. تحقق من صندوق البريد المستهدف قبل طلب إرسال آخر.",
-  "tenant.team.errors.schedule": "تعذرت جدولة الدعوة.",
+    "ربما وصل البريد. تأكد من الشخص قبل إرساله مجددًا.",
+  "tenant.team.errors.schedule": "تعذر إرسال الدعوة.",
   "tenant.team.errors.email": "لم تُرسل الدعوة. تحقّق من البريد الإلكتروني ثم حاول مرة أخرى.",
   "tenant.team.errors.displayName": "لم تُرسل الدعوة. تحقّق من الاسم ثم حاول مرة أخرى.",
   "tenant.team.errors.role": "لم تُرسل الدعوة. تحقّق من الدور ثم حاول مرة أخرى.",
-  "tenant.team.errors.update": "تعذر تحديث العضوية.",
-  "tenant.team.errors.remove": "تعذرت إزالة العضوية.",
+  "tenant.team.errors.update": "تعذر تحديث الشخص.",
+  "tenant.team.errors.remove": "تعذرت إزالة الشخص.",
   "tenant.team.actions.tryAgain": "حاول مرة أخرى",
   "tenant.team.actions.reload": "إعادة التحميل",
   "tenant.team.actions.invite": "دعوة",
   "tenant.team.actions.manage": "إدارة",
-  "tenant.team.actions.scheduling": "جارٍ الجدولة…",
+  "tenant.team.actions.scheduling": "جارٍ الإرسال…",
   "tenant.team.actions.resend": "إعادة الإرسال",
-  "tenant.team.actions.reviewResend": "مراجعة إعادة الإرسال…",
+  "tenant.team.actions.reviewResend": "إعادة الإرسال…",
   "tenant.team.actions.sending": "جارٍ الإرسال…",
   "tenant.team.actions.verifiedResend": "تحققت، أعد الإرسال",
   "tenant.team.actions.revoking": "جارٍ الإلغاء…",
   "tenant.team.actions.revoke": "إلغاء الدعوة",
   "tenant.team.resendConfirmation.title": "تحقق قبل إعادة الإرسال",
   "tenant.team.resendConfirmation.body":
-    "قد يكون البريد السابق وصل بالفعل. تحقق أولاً؛ فقد تؤدي إعادة الإرسال إلى دعوة مكررة.",
+    "ربما وصل البريد الأول. اطلب من الشخص البحث عنه حتى لا تصله دعوتان.",
   "tenant.team.resendConfirmation.type": "بعد التحقق، اكتب",
   "tenant.team.resendConfirmation.token": "RESEND",
   "tenant.team.actions.cancel": "إلغاء",
@@ -1143,7 +1072,7 @@ export const arabicTenantMessages = {
   "tenant.team.invite.fieldErrors.emailFormat":
     "أدخل عنوان بريد إلكتروني كاملًا، مثل name@example.com.",
   "tenant.team.invite.fieldErrors.nameControl":
-    "احذف علامات الجدولة وأحرف التحكم الأخرى من اسم العرض.",
+    "أزل علامات الجدولة وفواصل الأسطر من الاسم.",
   "tenant.team.invite.fieldErrors.expiryRange":
     "أدخل عددًا صحيحًا من الأيام من {min} إلى {max}.",
   "tenant.team.invite.send": "إرسال الدعوة",
@@ -1155,7 +1084,7 @@ export const arabicTenantMessages = {
   "tenant.team.member.removeAccess": "إزالة الآن",
   "tenant.rules.teamPolicy": "قراءة رسائل فريقك أيضًا",
   "tenant.group.configuration.blockers.designatedBot":
-    "يوجد بوت آخر مخصص لهذه المجموعة. أوقف ربطه قبل تفعيل هذا الاتصال.",
+    "يرد بوت آخر في هذه المجموعة. أوقفه أولًا.",
   "tenant.rules.tester.sender": "المرسل",
   "tenant.rules.tester.sender.customer": "عميل",
   "tenant.rules.tester.sender.team": "شخص من فريقك",
@@ -1164,15 +1093,15 @@ export const arabicTenantMessages = {
   "tenant.rules.teamPolicy.exclude": "تجاهل رسائل الفريق",
   "tenant.team.member.whatsapp": "أرقام واتساب (اختيارية)",
   "tenant.team.member.whatsappHelp":
-    "أدخل كل رقم دولي في سطر مستقل، مثل \u2066+12025550102\u2069. تتعرف قواعد المجموعات على جميع الأرقام المدرجة كأرقام للفريق. احذف الرقم لإزالة ارتباطه؛ إيقاف الوصول لا يزيل الأرقام.",
+    "رقم في كل سطر مع رمز الدولة، مثل ⁦+12025550102⁩. تُعد الرسائل من هذه الأرقام رسائل من فريقك.",
   "tenant.team.member.stateActive": "نشط",
   "tenant.team.member.stateSuspended": "موقوف",
   "tenant.team.member.remove": "إزالة من مساحة العمل",
   "tenant.team.member.save": "حفظ",
   "tenant.setup.defaultName": "الخط الرئيسي",
-  "tenant.setup.ariaLabel": "ربط رقم WhatsApp",
+  "tenant.setup.ariaLabel": "ربط رقم واتساب",
   "tenant.setup.eyebrow": "الخطوة {step} من {total}",
-  "tenant.setup.steps.chooseTitle": "ربط رقم WhatsApp",
+  "tenant.setup.steps.chooseTitle": "ربط رقم واتساب",
   "tenant.setup.steps.reviewTitle": "تحقق قبل البدء",
   "tenant.setup.steps.startedTitle": "بدأ الإعداد",
   "tenant.setup.providers.linkedTitle": "في مجموعات واتساب",
@@ -1182,48 +1111,46 @@ export const arabicTenantMessages = {
   "tenant.setup.name.label": "الاسم",
   "tenant.setup.name.placeholder": "مثال: الخط الرئيسي",
   "tenant.setup.name.help": "حتى {max} حرف، دون علامات جدولة أو فواصل أسطر.",
-  "tenant.setup.review.linkedTitle": "اتصال جهاز مرتبط",
-  "tenant.setup.review.metaTitle": "اتصال منصة الأعمال الرسمية",
+  "tenant.setup.review.linkedTitle": "واتساب على هاتف",
+  "tenant.setup.review.metaTitle": "واتساب الرسمي",
   "tenant.setup.review.linkedBody":
-    "هذه الطريقة ليست Meta Cloud API. استخدم رقمًا تشغيليًا مخصصًا، وتجنب الرسائل الجماعية، وأبقِ الهاتف متاحًا أثناء الإعداد.",
+    "استخدم رقمًا مخصصًا للعمل، ولا ترسل رسائل جماعية، وأبقِ الهاتف متصلًا أثناء الإعداد. هذه ليست خدمة واتساب الرسمية.",
   "tenant.setup.review.metaBody":
-    "سيتحقق WasalX من الرقم وخطاف الويب قبل تفعيل المحادثات الفردية الرسمية. تظل المجموعات الرسمية غير متاحة ما لم يجتز هذا الرقم لاحقًا تحقق أهلية مباشرًا منفصلًا.",
-  "tenant.setup.review.accept": "أفهم هذه القيود وأوافق على سياسة مساحة العمل.",
+    "يتحقق WasalX من الرقم لدى Meta قبل بدء المحادثات الخاصة. تحتاج المجموعات الرسمية إلى تحقق منفصل.",
+  "tenant.setup.review.accept": "أفهم ذلك وأوافق.",
   "tenant.setup.review.metaGroupsAccept":
-    "اختياري: تفعيل المجموعات الرسمية. أوافق على متطلبات الأهلية لدى Meta، والانضمام بالدعوة فقط، والحد الأقصى البالغ 8 مشاركين.",
+    "اختياري: استخدام المجموعات الرسمية. أوافق على قواعد Meta والانضمام بدعوة فقط وحد 8 أشخاص.",
   "tenant.connection.officialGroups.consentRequired":
-    "المجموعات الرسمية غير مفعّلة. لطلب تفعيلها، وافق على قيود المجموعات الاختيارية أدناه ثم اختر مزامنة المجموعات. المحادثات الفردية لا تتطلب ذلك.",
+    "المجموعات الرسمية متوقفة. لاستخدامها، وافق على قواعد المجموعات أدناه واختر تحديث المجموعات. لا تحتاج المحادثات الخاصة إلى ذلك.",
   "tenant.setup.meta.phoneId": "معرّف رقم الهاتف",
   "tenant.setup.meta.phoneIdPlaceholder": "معرّف رقم الهاتف لدى Meta",
-  "tenant.setup.meta.wabaId": "معرّف حساب WhatsApp Business",
+  "tenant.setup.meta.wabaId": "معرّف حساب واتساب للأعمال",
   "tenant.setup.meta.wabaIdPlaceholder": "معرّف WABA",
   "tenant.setup.meta.token": "رمز وصول مستخدم النظام",
-  "tenant.setup.meta.tokenPlaceholder":
-    "يُخزّن الرمز مباشرة في مخزن الأسرار الخاص",
+  "tenant.setup.meta.tokenPlaceholder": "الصق الرمز",
   "tenant.setup.meta.tokenHelp":
-    "يمسح WasalX هذا الحقل بعد كل محاولة ولا يكتب الرمز في قاعدة بيانات التطبيق أو تخزين المتصفح.",
+    "يُحفظ في مخزن آمن، لا في هذا المتصفح ولا في قاعدة بياناتنا، ولا يُعرض مرة أخرى. يُمسح هذا الحقل بعد كل محاولة.",
   "tenant.setup.ready.metaAccepted": "يتحقق WasalX من الرقم لدى Meta.",
-  "tenant.setup.errors.request": "تعذر تأكيد طلب الاتصال.",
+  "tenant.setup.errors.request": "لم نتمكن من تأكيد إضافة الرقم.",
   "tenant.setup.errors.title": "لم يتأكد الإعداد",
   "tenant.setup.errors.retry":
     "يمكنك إعادة المحاولة بأمان. لن يُضاف الرقم مرتين.",
   "tenant.setup.errors.reenterToken": "أدخل الرمز مجددًا. مُسح بعد المحاولة.",
   "tenant.setup.fieldErrors.nameRequired": "أدخل اسمًا.",
-  "tenant.setup.fieldErrors.nameInvalid":
-    "أدخل اسمًا من {max} حرف على الأكثر دون أحرف تحكم.",
+  "tenant.setup.fieldErrors.nameInvalid": "أدخل اسمًا لا يزيد على {max} حرفًا.",
   "tenant.setup.fieldErrors.nameTooLong": "اختصر الاسم إلى {max} حرف أو أقل.",
   "tenant.setup.fieldErrors.nameControl":
-    "احذف علامات الجدولة وفواصل الأسطر وأحرف التحكم الأخرى من الاسم.",
-  "tenant.setup.fieldErrors.acceptRequired": "وافق على هذه القيود للمتابعة.",
+    "أزل علامات الجدولة وفواصل الأسطر من الاسم.",
+  "tenant.setup.fieldErrors.acceptRequired": "وافق للمتابعة.",
   "tenant.setup.fieldErrors.phoneIdRequired": "أدخل معرّف رقم الهاتف من Meta.",
   "tenant.setup.fieldErrors.wabaIdRequired":
-    "أدخل معرّف حساب WhatsApp Business من Meta.",
+    "أدخل معرّف حساب واتساب للأعمال من Meta.",
   "tenant.setup.fieldErrors.idDigits":
     "استخدم من {min} إلى {max} رقمًا، دون حروف أو مسافات.",
   "tenant.setup.fieldErrors.tokenRequired": "الصق رمز وصول مستخدم النظام.",
   "tenant.setup.fieldErrors.tokenShort":
     "هذا الرمز قصير جدًا. الصق الرمز كاملًا.",
-  "tenant.setup.actions.close": "إغلاق إعداد الاتصال",
+  "tenant.setup.actions.close": "إغلاق الإعداد",
   "tenant.setup.actions.cancel": "إلغاء",
   "tenant.setup.actions.back": "رجوع",
   "tenant.setup.actions.continue": "متابعة",
@@ -1239,7 +1166,7 @@ export const arabicTenantMessages = {
   "tenant.privacy.action.keepHold": "إبقاء الحماية",
   "tenant.privacy.action.openExport": "فتح الملف",
   "tenant.privacy.action.permanentDelete": "حذف نهائي",
-  "tenant.privacy.action.reauthenticate": "تسجيل الدخول مرة أخرى",
+  "tenant.privacy.action.reauthenticate": "تسجيل الدخول مجددًا",
   "tenant.privacy.action.release": "رفع الحماية",
   "tenant.privacy.action.releaseHold": "رفع الحماية",
   "tenant.privacy.action.releasing": "جارٍ رفع الحماية…",
@@ -1257,18 +1184,17 @@ export const arabicTenantMessages = {
   "tenant.privacy.common.tryAgain": "المحاولة مرة أخرى",
   "tenant.privacy.common.unavailable": "غير متاح",
   "tenant.privacy.demo.body":
-    "معالجة الخصوصية المباشرة غير متاحة في مساحة العمل النموذجية المخصصة للقراءة فقط.",
+    "هذه مساحة عمل للعرض، لذلك لا تعمل طلبات الخصوصية هنا.",
   "tenant.privacy.demo.content": "المحتوى",
   "tenant.privacy.demo.destructive": "الإجراءات الإتلافية",
-  "tenant.privacy.demo.destructiveBody":
-    "يلزم تسجيل دخول حديث وتأكيد صريح في بيئة الإنتاج.",
+  "tenant.privacy.demo.destructiveBody": "تسجّل الدخول مجددًا وتؤكد كل إجراء.",
   "tenant.privacy.demo.hidden": "مخفي افتراضيًا",
-  "tenant.privacy.demo.hiddenBody": "لا يظهر هنا أي نص رسالة أو مفتاح كائن.",
+  "tenant.privacy.demo.hiddenBody": "لا تُعرض هنا رسائل أو ملفات.",
   "tenant.privacy.demo.liveOnly": "مساحة العمل المباشرة فقط",
-  "tenant.privacy.demo.liveOnlyBody": "تُهيأ لكل مساحة عمل مستأجر معزولة.",
-  "tenant.privacy.demo.noOperations": "لا توجد عمليات خصوصية مباشرة",
+  "tenant.privacy.demo.liveOnlyBody": "لكل مساحة عمل إعداداتها.",
+  "tenant.privacy.demo.noOperations": "لا توجد طلبات خصوصية",
   "tenant.privacy.demo.noOperationsBody":
-    "الاحتفاظ والحجوزات القانونية والتصدير والحذف والتنزيلات الموقعة غير متصلة. لا تُحمّل سجلات خصوصية مباشرة في مساحة العمل النموذجية.",
+    "هذه مساحة تجريبية بلا سجلات فعلية. افتح مساحة عمل فعلية للاحتفاظ بالبيانات أو تصديرها أو حذفها.",
   "tenant.privacy.demo.readOnly": "مساحة عمل نموذجية · للقراءة فقط",
   "tenant.privacy.demo.title": "الخصوصية",
   "tenant.privacy.detail.attempts": "المحاولات",
@@ -1283,20 +1209,20 @@ export const arabicTenantMessages = {
   "tenant.privacy.detail.type": "النوع",
   "tenant.privacy.detail.unavailable": "تفاصيل الطلب غير متاحة",
   "tenant.privacy.download.body":
-    "مدة الرابط: {seconds} ثانية. تنتهي صلاحية الملف المخزن بصورة مستقلة وفق سياسة المستأجر.",
+    "يعمل الرابط لمدة {seconds} ثانية. يُحذف الملف نفسه لاحقًا وفق إعدادات الخصوصية.",
   "tenant.privacy.download.previewVerified": "تم التحقق من الرابط النموذجي",
-  "tenant.privacy.download.title": "التنزيل الموقع لمدة خمس دقائق جاهز",
+  "tenant.privacy.download.title": "ملفك جاهز",
   "tenant.privacy.error.holdBlocksDeletion":
-    "يمنع حجز قانوني نشط هذا الحذف. ارفع الحجز من «الحجوزات القانونية»، ثم اطلب الحذف مجددًا.",
-  "tenant.privacy.error.invalidDownload":
-    "لم تستوفِ استجابة التنزيل الموقع عقد الأمان المحدد بخمس دقائق.",
+    "هذه البيانات محمية من الحذف. حرّرها من قسم عدم الحذف، ثم حاول مجددًا.",
+  "tenant.privacy.error.invalidDownload": "تعذر فتح الملف بأمان.",
   "tenant.privacy.error.load": "تعذّر تحميل إعدادات الخصوصية.",
   "tenant.privacy.error.loadDetail": "تعذر تحميل تفاصيل الطلب.",
-  "tenant.privacy.error.missingPolicy": "لم يُرجع WasalX سياسة احتفاظ.",
+  "tenant.privacy.error.missingPolicy":
+    "وصلت إعدادات الخصوصية فارغة. حاول مجددًا.",
   "tenant.privacy.error.prepareDownload": "تعذر تجهيز رابط التصدير.",
-  "tenant.privacy.error.releaseHold": "تعذر رفع الحجز القانوني.",
+  "tenant.privacy.error.releaseHold": "تعذر تحرير البيانات.",
   "tenant.privacy.error.retryRequest": "تعذرت إعادة محاولة طلب الخصوصية.",
-  "tenant.privacy.error.savePolicy": "تعذر حفظ سياسة الاحتفاظ.",
+  "tenant.privacy.error.savePolicy": "تعذر حفظ الإعدادات.",
   "tenant.privacy.error.unavailable": "إعدادات الخصوصية غير متاحة",
   "tenant.privacy.holdDialog.closeAria": "إغلاق",
   "tenant.privacy.holdDialog.expiryHelp": "اتركه فارغًا لتبقى الحماية حتى يرفعها أحد.",
@@ -1310,8 +1236,8 @@ export const arabicTenantMessages = {
   "tenant.privacy.holds.title": "بيانات لا تُحذف",
   "tenant.privacy.loading": "جارٍ تحميل إعدادات الخصوصية",
   "tenant.rules.sample.default":
-    "يرجى التحقق من الطلب ١٢٣٤٥٦٧٨٩٠ وABC7654321. العميل ينتظر.",
-  "tenant.rules.sample.investigate": "يرجى التحقق من {example}",
+    "مرحبًا، الطلبان ١٢٣٤٥٦٧٨٩٠ وABC7654321 بحاجة إلى متابعة.",
+  "tenant.rules.sample.investigate": "هل يمكنكم التحقق من {example}؟",
   "tenant.rules.activeSet": "القواعد المستخدمة",
   "tenant.rules.noActiveSet": "لا توجد قواعد مستخدمة",
   "tenant.rules.noActiveSetBody":
@@ -1326,31 +1252,31 @@ export const arabicTenantMessages = {
   "tenant.rules.tester.groupOptionDetailed":
     "{name} · {connection} · {members} عضوًا",
   "tenant.rules.tester.groupOptionDetailedUnknown":
-    "{name} · {connection} · الأعضاء: —",
-  "tenant.rules.tester.unknownConnection": "الاتصال غير متاح",
+    "{name} · {connection} · عدد الأعضاء غير معروف",
+  "tenant.rules.tester.unknownConnection": "الرقم غير متاح",
   "tenant.rules.tester.loadMoreGroups": "تحميل المزيد من المجموعات",
   "tenant.rules.tester.loadingGroups": "جارٍ تحميل المجموعات…",
   "tenant.rules.tester.groupLoadFailed": "تعذر تحميل المزيد من المجموعات.",
   "tenant.rules.tester.groupLimit":
-    "تقبل هذه المجموعة حتى {limit} مرجعًا فريدًا في الرسالة.",
+    "تقبل هذه المجموعة حتى {limit} مرجعًا مختلفًا في الرسالة.",
   "tenant.rules.tester.limitExceeded":
-    "ستُحجز للمراجعة لأنها تتجاوز حد المجموعة البالغ {limit}.",
+    "سيراجع شخص هذه الرسالة لأن فيها أكثر من {limit} مرجعًا.",
   "tenant.rules.tester.warning.OVERLAPPING_RULES":
-    "تتداخل عدة قواعد على المرجع نفسه.",
+    "تجد أكثر من قاعدة المرجع نفسه.",
   "tenant.rules.tester.warning.BROAD_MATCH":
-    "القاعدة واسعة لهذا النموذج. اختبر مزيدًا من الأمثلة السلبية قبل التفعيل.",
+    "قد تجد هذه القاعدة أكثر من اللازم. جرّب رسائل لا ينبغي أن تطابق.",
   "tenant.rules.tester.warning.TEAM_SENDER_EXCLUDED":
-    "تستبعد سياسة القاعدة المحددة رسائل الفريق والمرسلين غير محددي الهوية.",
+    "تتجاوز هذه القاعدة رسائل فريقك ورسائل من لا تعرفهم.",
   "tenant.rules.tester.warning.MATCH_LIMIT_REACHED":
-    "توقف الاختبار المحدود مبكرًا. ضيّق القاعدة قبل التفعيل.",
+    "وجدت القاعدة نتائج كثيرة جدًا. اجعلها أدق.",
   "tenant.rules.tester.digitHelp": "تعمل الأرقام العربية والإنجليزية معًا.",
-  "tenant.rules.tester.references.zero": "لم تتطابق أي مراجع",
-  "tenant.rules.tester.references.one": "تطابق مرجع واحد",
-  "tenant.rules.tester.references.many": "تطابق {count} من المراجع",
-  "tenant.rules.tester.supportCases.zero": "لن تُنشأ أو تُحدّث أي حالة دعم",
-  "tenant.rules.tester.supportCases.one": "ستُنشأ أو تُحدّث حالة دعم واحدة",
+  "tenant.rules.tester.references.zero": "لم يُعثر على مراجع",
+  "tenant.rules.tester.references.one": "عُثر على مرجع واحد",
+  "tenant.rules.tester.references.many": "المراجع التي عُثر عليها: {count}",
+  "tenant.rules.tester.supportCases.zero": "لا تُفتح حالة ولا تُحدّث",
+  "tenant.rules.tester.supportCases.one": "تُفتح أو تُحدّث حالة واحدة",
   "tenant.rules.tester.supportCases.many":
-    "سيُنشأ أو يُحدّث {count} من حالات الدعم",
+    "الحالات التي تُفتح أو تُحدّث: {count}",
   "tenant.rules.normalizedInput": "ما قُرئ",
   "tenant.rules.matcher.exact_length": "رقم",
   "tenant.rules.matcher.prefix_length": "أحرف ثم رقم",
@@ -1359,14 +1285,14 @@ export const arabicTenantMessages = {
   "tenant.rules.matcher.advanced": "نمطك الخاص",
   "tenant.rules.state": "الحالة",
   "tenant.rules.state.draft": "مسودة",
-  "tenant.rules.state.active": "نشط",
-  "tenant.rules.state.retired": "متقاعد",
-  "tenant.rules.expression": "التعبير",
+  "tenant.rules.state.active": "قيد الاستخدام",
+  "tenant.rules.state.retired": "إصدار سابق",
+  "tenant.rules.expression": "النمط",
   "tenant.rules.condition": "الشرط",
   "tenant.rules.inspector.notConfigured": "غير محدد",
-  "tenant.rules.advancedDetails": "عرض التعبير المتقدم",
-  "tenant.rules.governance.title": "المقارنة أو التفعيل أو الاستعادة",
-  "tenant.rules.governance.close": "إغلاق حوكمة القواعد",
+  "tenant.rules.advancedDetails": "عرض النمط",
+  "tenant.rules.governance.title": "مقارنة الإصدارات أو استعادتها",
+  "tenant.rules.governance.close": "إغلاق الإصدارات",
   "tenant.rules.governance.loading": "جارٍ تحميل الإصدارات…",
   "tenant.rules.governance.history": "سجل الإصدارات",
   "tenant.rules.governance.loadOlder": "تحميل الإصدارات الأقدم",
@@ -1380,60 +1306,56 @@ export const arabicTenantMessages = {
   "tenant.rules.comparison.removed": "محذوف",
   "tenant.rules.comparison.changed": "متغير",
   "tenant.rules.comparison.unchanged": "دون تغيير",
-  "tenant.rules.comparison.changedFields": "الحقول المتغيرة في {name}",
-  "tenant.rules.comparison.noMaterialChanges":
-    "لا توجد تغييرات جوهرية في الحقول",
+  "tenant.rules.comparison.changedFields": "ما تغيّر في {name}",
+  "tenant.rules.comparison.noMaterialChanges": "لم يتغير شيء",
   "tenant.rules.comparison.selectTwo": "اختر إصدارين",
-  "tenant.rules.comparison.readOnly":
-    "المقارنة للقراءة فقط ولا تغيّر التوجيه النشط.",
+  "tenant.rules.comparison.readOnly": "المقارنة لا تغيّر شيئًا.",
   "tenant.rules.change.added": "مضاف",
   "tenant.rules.change.removed": "محذوف",
   "tenant.rules.change.changed": "متغير",
   "tenant.rules.change.unchanged": "دون تغيير",
-  "tenant.rules.operation.activateTitle": "تفعيل الإصدار {version}؟",
+  "tenant.rules.operation.activateTitle": "نشر الإصدار {version}؟",
   "tenant.rules.operation.restoreTitle": "استعادة الإصدار {version}؟",
   "tenant.rules.operation.activateBody":
-    "يُحال الإصدار النشط الحالي إلى التقاعد وتنتقل كل المجموعات المسندة معًا.",
+    "تنتقل كل مجموعة تستخدم هذه القواعد إلى هذا الإصدار.",
   "tenant.rules.operation.restoreBody":
-    "يُنسخ المحتوى التاريخي إلى إصدار نشط جديد ويبقى المصدر دون تغيير.",
+    "يُنسخ إلى إصدار جديد ويُنشر. يبقى القديم في القائمة.",
   "tenant.rules.operation.typeRollback": "اكتب",
   "tenant.rules.operation.rollbackConfirmation": "ROLLBACK",
-  "tenant.rules.operation.typeRollbackSuffix": "لاستعادة هذا الإصدار التاريخي.",
-  "tenant.rules.readiness.passed": "اجتاز فحص الجاهزية",
-  "tenant.rules.readiness.blocked": "التفعيل محظور",
-  "tenant.rules.readiness.enabledRules": "قواعد مفعلة",
-  "tenant.rules.readiness.examplesChecked": "أمثلة محفوظة تم فحصها",
-  "tenant.rules.readiness.checking": "جارٍ فحص الجاهزية…",
-  "tenant.rules.readiness.issue.noEnabledRules":
-    "فعّل قاعدة واحدة على الأقل قبل التفعيل.",
+  "tenant.rules.operation.typeRollbackSuffix": "لاستعادة هذا الإصدار.",
+  "tenant.rules.readiness.passed": "جاهز للنشر",
+  "tenant.rules.readiness.blocked": "لا يمكن النشر بعد",
+  "tenant.rules.readiness.enabledRules": "قواعد مفعّلة",
+  "tenant.rules.readiness.examplesChecked": "أمثلة تم فحصها",
+  "tenant.rules.readiness.checking": "جارٍ التحقق…",
+  "tenant.rules.readiness.issue.noEnabledRules": "فعّل قاعدة واحدة على الأقل.",
   "tenant.rules.readiness.issue.duplicateMatcher":
-    "تستخدم قاعدتان مفعّلتان المطابقة نفسها. اجعل إحداهما مختلفة أو عطّلها.",
+    "تبحث قاعدتان عن الشيء نفسه. غيّر إحداهما أو أوقفها.",
   "tenant.rules.readiness.issue.noSavedExamples":
-    "أضف أمثلة محفوظة إلى هذه القاعدة قبل التفعيل.",
+    "جرّب رسالة بهذه القاعدة أولًا.",
   "tenant.rules.readiness.issue.invalidSavedExample":
-    "تعذر فحص مثال محفوظ. راجعه واحفظه مرة أخرى.",
+    "تعذر فحص مثال محفوظ. راجعه واحفظه مجددًا.",
   "tenant.rules.readiness.issue.savedExampleMismatch":
-    "لم يعد مثال محفوظ ينتج المراجع المتوقعة. حدّث القاعدة أو المثال.",
+    "لم يعد مثال محفوظ يجد المراجع نفسها. غيّر القاعدة أو المثال.",
   "tenant.rules.readiness.issue.overlappingRules":
-    "يطابق مثال محفوظ عدة قواعد. اجعل القواعد مميزة.",
+    "تجد أكثر من قاعدة المثال نفسه. اجعل القواعد مختلفة.",
   "tenant.rules.readiness.issue.broadMatch":
-    "قد تطابق قاعدة رسائل أكثر من المقصود. راجعها قبل التفعيل.",
+    "قد تجد قاعدة أكثر من اللازم. راجعها قبل النشر.",
   "tenant.rules.readiness.issue.matchLimitReached":
-    "يتجاوز مثال محفوظ حد المطابقات. ضيّق قواعد المطابقة.",
+    "في أحد الأمثلة نتائج كثيرة جدًا. اجعل القواعد أدق.",
   "tenant.rules.readiness.issue.unknown":
-    "تحتاج الجاهزية إلى مراجعة. حدّث الحالة أو عدّل القواعد قبل التفعيل.",
-  "tenant.rules.empty.title": "لا توجد إصدارات قواعد محكومة",
-  "tenant.rules.empty.body": "أنشئ مجموعة قواعد لبدء سجل إصداراتها.",
-  "tenant.rules.notice.activated": "تم تفعيل الإصدار {version}.",
-  "tenant.rules.notice.cloned": "تم إنشاء إصدار مسودة. راجعه قبل التفعيل.",
-  "tenant.rules.actions.clone": "إصدار مسودة جديد",
-  "tenant.rules.notice.restored":
-    "تمت استعادة الإصدار {version} كإصدار نشط جديد.",
-  "tenant.rules.errors.test": "تعذر إكمال اختبار القاعدة.",
-  "tenant.rules.errors.versionsLoad": "تعذر تحميل إصدارات مجموعة القواعد.",
+    "يوجد ما يحتاج إلى مراجعة. حدّث القواعد أو عدّلها.",
+  "tenant.rules.empty.title": "لا توجد قواعد بعد",
+  "tenant.rules.empty.body": "أنشئ قاعدة لفتح حالات من رسائل المجموعات.",
+  "tenant.rules.notice.activated": "نُشر الإصدار {version}.",
+  "tenant.rules.notice.cloned": "أُنشئت المسودة.",
+  "tenant.rules.actions.clone": "مسودة جديدة",
+  "tenant.rules.notice.restored": "استُعيد ونُشر بالإصدار {version}.",
+  "tenant.rules.errors.test": "تعذرت تجربة الرسالة.",
+  "tenant.rules.errors.versionsLoad": "تعذر تحميل الإصدارات.",
   "tenant.rules.errors.compare": "تعذرت مقارنة الإصدارين.",
-  "tenant.rules.errors.readiness": "تعذر التحقق من الجاهزية.",
-  "tenant.rules.errors.operation": "تعذر تأكيد عملية مجموعة القواعد.",
+  "tenant.rules.errors.readiness": "تعذر التحقق من إمكانية النشر.",
+  "tenant.rules.errors.operation": "تعذر تأكيد هذا التغيير.",
   "tenant.rules.errors.noReference":
     "لم يُعثر على شيء في هذه الرسالة. غيّر القاعدة أو الرسالة.",
   "tenant.rules.errors.safeTest": "تعذرت تجربة الرسالة.",
@@ -1446,25 +1368,23 @@ export const arabicTenantMessages = {
   "tenant.rules.command.enableBody":
     "الرسائل التي تبدأ بهذا الأمر تفتح حالة أو تحدّثها، وتنفّذ الإجراء، ويصل الرد في المجموعة.",
   "tenant.rules.command.action": "الإجراء",
-  "tenant.rules.command.selectAction": "اختر إجراءً نشطًا",
+  "tenant.rules.command.selectAction": "اختر إجراءً",
   "tenant.rules.command.noActions":
     "لا يوجد إجراء يمكن استخدامه هنا بعد. أنشئ واحدًا أولًا.",
-  "tenant.rules.command.input": "مدخلات الإجراء",
-  "tenant.rules.command.inputKey": "مفتاح الحقل",
-  "tenant.rules.command.inputValue": "قيمة أو متغير",
+  "tenant.rules.command.input": "يُرسل إلى الإجراء",
+  "tenant.rules.command.inputKey": "الاسم",
+  "tenant.rules.command.inputValue": "القيمة",
   "tenant.rules.command.inputValueExample": "{{message.argument}}",
   "tenant.rules.command.remove": "إزالة",
-  "tenant.rules.command.addInput": "+ إضافة مدخل",
-  "tenant.rules.command.successReply": "رد النجاح",
-  "tenant.rules.command.successDefault":
-    "اكتمل بنجاح. الحالة {{ticket.number}}.",
-  "tenant.rules.command.failureReply": "رد الفشل",
-  "tenant.rules.command.failureDefault":
-    "تعذر إكمال هذا الأمر. {{action.error}}",
+  "tenant.rules.command.addInput": "+ إضافة قيمة",
+  "tenant.rules.command.successReply": "الرد عند النجاح",
+  "tenant.rules.command.successDefault": "تم. الحالة {{ticket.number}}.",
+  "tenant.rules.command.failureReply": "الرد عند الفشل",
+  "tenant.rules.command.failureDefault": "لم ينجح ذلك. {{action.error}}",
   "tenant.rules.command.variables":
-    "المتغيرات المتاحة: {{message.text}} و{{message.argument}} و{{match.value}} و{{ticket.id}} و{{ticket.number}} وحقول الاستجابة و{{action.error}} عند الفشل.",
-  "tenant.rules.modal.sampleDefault": "الطلب ١٢٣٤٥٦٧٨٩٠ يحتاج إلى متابعة",
-  "tenant.rules.modal.creationValidation": "التحقق عند الإنشاء",
+    "يمكنك استخدام {{message.text}} و{{message.argument}} و{{match.value}} و{{ticket.id}} و{{ticket.number}} والقيم التي يعيدها الإجراء و{{action.error}} عند الفشل.",
+  "tenant.rules.modal.sampleDefault": "الطلب ١٢٣٤٥٦٧٨٩٠ بحاجة إلى متابعة",
+  "tenant.rules.modal.creationValidation": "فحص القاعدة الجديدة",
   "tenant.rules.modal.name": "الاسم",
   "tenant.rules.modal.namePlaceholder": "مثال: رقم الطلب",
   "tenant.rules.modal.matcherType": "ابحث عن",
@@ -1476,23 +1396,23 @@ export const arabicTenantMessages = {
   "tenant.rules.modal.advancedPlaceholder": "[A-Z]{3}[0-9]{7}",
   "tenant.rules.modal.literalPlaceholder": "VIP-",
   "tenant.rules.modal.advancedHelp":
-    "لا تُقبل الأنماط التي تنظر إلى الخلف أو تشير إلى ما سبق أو تطابق نصًا فارغًا.",
+    "بعض أنواع الأنماط غير مقبولة. إذا رُفض نمطك فاجعله أبسط.",
   "tenant.rules.modal.representativeMessage": "جرّب رسالة",
   "tenant.rules.modal.testPassed": "عُثر عليه",
   "tenant.rules.modal.testRequired": "جرّب رسالة قبل النشر.",
-  "tenant.rules.actions.testing": "جارٍ الاختبار…",
-  "tenant.rules.actions.runTest": "تشغيل الاختبار",
+  "tenant.rules.actions.testing": "جارٍ التجربة…",
+  "tenant.rules.actions.runTest": "تجربة",
   "tenant.rules.actions.dismiss": "تجاهل",
   "tenant.rules.actions.refresh": "تحديث",
   "tenant.rules.actions.refreshing": "جارٍ التحديث…",
   "tenant.rules.actions.compare": "مقارنة",
   "tenant.rules.actions.comparing": "جارٍ المقارنة…",
-  "tenant.rules.actions.activateEllipsis": "تفعيل…",
+  "tenant.rules.actions.activateEllipsis": "نشر…",
   "tenant.rules.actions.rollbackEllipsis": "استعادة…",
   "tenant.rules.actions.cancel": "إلغاء",
-  "tenant.rules.actions.recording": "جارٍ التسجيل…",
-  "tenant.rules.actions.activateVersion": "تفعيل الإصدار",
-  "tenant.rules.actions.createRollback": "إنشاء إصدار مستعاد",
+  "tenant.rules.actions.recording": "جارٍ الحفظ…",
+  "tenant.rules.actions.activateVersion": "نشر الإصدار",
+  "tenant.rules.actions.createRollback": "استعادة الإصدار",
   "tenant.rules.actions.testingSafely": "جارٍ التجربة…",
   "tenant.rules.actions.runSafeTest": "جرّب",
   "tenant.rules.actions.saving": "جارٍ الحفظ…",
@@ -1509,13 +1429,13 @@ export const arabicTenantMessages = {
   "tenant.deliveries.resolveEarlierPart": "بانتظار الجزء السابق",
   "tenant.deliveries.hold.reasonLabel": "سبب الانتظار",
   "tenant.deliveries.hold.reason.waiting_for_inbound":
-    "بانتظار أن يرسل العميل رسالة أولا",
+    "بانتظار أن يرسل العميل رسالة أولًا",
   "tenant.deliveries.hold.reason.rate_limited":
     "بانتظار دورها حتى لا تصل إلى واتساب رسائل كثيرة دفعة واحدة",
   "tenant.deliveries.hold.reason.policy_paused":
     "الإرسال متوقف مؤقتًا في مساحة العمل هذه",
   "tenant.deliveries.hold.reason.connection_not_ready":
-    "بانتظار إعادة اتصال الرقم",
+    "بانتظار إعادة ربط الرقم",
   "tenant.deliveries.hold.reason.destination_unavailable":
     "بانتظار توفر المحادثة",
   "tenant.deliveries.hold.reason.waiting": "بانتظار أن تصبح المحاولة آمنة",
@@ -1523,8 +1443,7 @@ export const arabicTenantMessages = {
   "tenant.deliveries.hold.expires": "ينتهي الانتظار:",
   "tenant.deliveries.filterLabel": "عرض الرسائل",
   "tenant.deliveries.empty.title": "لم تُرسل أي رسالة بعد",
-  "tenant.deliveries.empty.body":
-    "ستظهر هنا الرسائل المرسلة عبر WasalX مع أحدث حالة تسليم لها.",
+  "tenant.deliveries.empty.body": "تظهر هنا الرسائل التي يرسلها فريقك.",
   "tenant.deliveries.empty.filteredTitle": "لا توجد رسائل مطابقة",
   "tenant.deliveries.operatorReview": "للتحقق",
   "tenant.deliveries.filters.all": "الكل",
@@ -1564,7 +1483,7 @@ export const arabicTenantMessages = {
   "tenant.deliveries.review.created": "الوقت",
   "tenant.deliveries.review.action": "الإجراء",
   "tenant.deliveries.review.workspace": "مساحة العمل",
-  "tenant.deliveries.review.methodUnavailable": "نوع الاتصال غير مسجل",
+  "tenant.deliveries.review.methodUnavailable": "نوع الرقم غير مسجل",
   "tenant.deliveries.review.review": "تحقق",
   "tenant.deliveries.review.emptyTitle": "لا يوجد ما يحتاج إلى التحقق",
   "tenant.deliveries.review.reason.identifier_limit_exceeded":
@@ -1647,7 +1566,7 @@ export const arabicTenantMessages = {
   "tenant.deliveries.review.deliveryOutcome.title": "هل وصلت الرسالة؟",
   "tenant.deliveries.review.noFurther.title": "أوقف المحاولة…",
   "tenant.deliveries.review.noFurther.body":
-    "ربما وصلت الرسالة بالفعل. تبقى نتيجتها غير معروفة ولن تُرسل مجددًا، ويمكن متابعة الرسائل التالية وإغلاق المحادثة. لا يؤدي هذا إلى سحب الرسالة.",
+    "ربما وصلت بالفعل. لن تُرسل مجددًا، ويمكن للرسائل اللاحقة أن تستمر. لا يسحب هذا الرسالة.",
   "tenant.deliveries.review.noFurther.confirm": "أوقف المحاولة",
   "tenant.deliveries.review.deliveryOutcome.body":
     "ربما تكون في المحادثة بالفعل. راجعها أولًا. لن ترسلها WasalX مجددًا إلا بطلب منك.",
@@ -1665,7 +1584,7 @@ export const arabicTenantMessages = {
     "تحققت، أرسلها مجددًا",
   "tenant.deliveries.review.reprocessTitle": "صحح المرجع وحاول مجددًا",
   "tenant.deliveries.review.reprocessBody":
-    "أدخل مرجعًا واحدًا يطابق قاعدة نشطة واحدة. المحتوى الأصلي المرفوض غير متاح.",
+    "أدخل مرجعًا واحدًا يطابق قاعدة واحدة. لا يُحتفظ بالرسالة الأصلية.",
   "tenant.deliveries.review.activeRule": "القاعدة",
   "tenant.deliveries.review.selectRule": "اختر قاعدة",
   "tenant.deliveries.review.correctedReference": "المرجع الصحيح",
@@ -1699,18 +1618,18 @@ export const arabicTenantMessages = {
   "tenant.support.loading": "جارٍ تحميل طلبات الدعم…",
   "tenant.support.unavailable": "طلبات الدعم غير متاحة",
   "tenant.support.errors.load": "تعذر تحميل وصول الدعم.",
-  "tenant.support.errors.decision": "تعذر تأكيد قرار الدعم.",
+  "tenant.support.errors.decision": "لم نتمكن من تأكيد اختيارك.",
   "tenant.support.actions.retry": "إعادة المحاولة",
-  "tenant.support.actions.reauthenticate": "إعادة المصادقة",
+  "tenant.support.actions.reauthenticate": "تسجيل الدخول مجددًا",
   "tenant.support.actions.denyEllipsis": "رفض…",
   "tenant.support.actions.approveEllipsis": "السماح…",
   "tenant.support.actions.revokeEllipsis": "إنهاء الوصول…",
   "tenant.support.actions.cancel": "إلغاء",
-  "tenant.support.actions.recording": "جارٍ التسجيل…",
+  "tenant.support.actions.recording": "جارٍ الحفظ…",
   "tenant.support.actions.approve": "السماح بالوصول",
   "tenant.support.actions.deny": "رفض الطلب",
   "tenant.support.actions.revoke": "إنهاء الوصول الآن",
-  "tenant.support.drawer.decisionUnconfirmed": "لم يتم تأكيد القرار",
+  "tenant.support.drawer.decisionUnconfirmed": "لم يتأكد اختيارك",
   "tenant.support.drawer.decisionReason": "السبب",
   "tenant.support.drawer.approveTitle": "السماح لدعم WasalX بالاطلاع؟",
   "tenant.support.drawer.denyTitle": "رفض هذا الطلب؟",
@@ -1727,14 +1646,14 @@ export const arabicTenantMessages = {
   "tenant.audit.actor.support": "دعم WasalX",
   "tenant.audit.action.groupTicketLinked": "ربط مجموعة بحالة",
   "tenant.audit.action.groupRead": "راجع نشاط المجموعة",
-  "tenant.audit.action.groupMessageQueued": "قدّم رسالة مجموعة للإرسال",
-  "tenant.audit.action.groupReactionQueued": "قدّم تفاعلًا في مجموعة للإرسال",
+  "tenant.audit.action.groupMessageQueued": "أرسل رسالة إلى مجموعة",
+  "tenant.audit.action.groupReactionQueued": "تفاعل مع رسالة مجموعة",
   "tenant.audit.action.groupReactionRemovalQueued": "طلب إزالة تفاعل من مجموعة",
-  "tenant.audit.action.mailRoutePinned": "ثبّت مسار بريد إلكتروني",
-  "tenant.audit.action.mailRouteApplied": "طبّق مسار بريد إلكتروني",
-  "tenant.audit.action.mailRouteOverridden": "عدّل مسار بريد إلكتروني يدويًا",
+  "tenant.audit.action.mailRoutePinned": "حدّد وجهة بريد",
+  "tenant.audit.action.mailRouteApplied": "وجّه بريدًا إلى فريقه",
+  "tenant.audit.action.mailRouteOverridden": "غيّر وجهة بريد",
   "tenant.audit.action.workspaceDeliveryRetry":
-    "طلب إعادة إرسال رسالة من مساحة عمل الدعم",
+    "طلب إعادة إرسال رسالة من نظام الدعم",
   "tenant.audit.search": "شخص أو إجراء",
   "tenant.audit.scope.label": "النشاط",
   "tenant.audit.scope.relevant": "النشاط المهم",
@@ -1751,17 +1670,17 @@ export const arabicTenantMessages = {
   "tenant.audit.action.connectionReauthentication":
     "طلب إعادة تسجيل دخول رقم واتساب",
   "tenant.audit.action.deliveryRetryScheduled": "جدول إعادة إرسال رسالة",
-  "tenant.audit.action.pluginActionTested": "اختبر إجراء إضافة",
-  "tenant.audit.action.pluginActionCreated": "أنشأ إجراء إضافة",
-  "tenant.audit.action.pluginActionUpdated": "حدّث إجراء إضافة",
-  "tenant.audit.action.pluginActionRestored": "استعاد إصدار إجراء إضافة",
-  "tenant.audit.action.pluginCredentialPrepared": "جهّز بيانات اعتماد إضافة",
-  "tenant.audit.category.plugin": "حدّث إجراء إضافة",
+  "tenant.audit.action.pluginActionTested": "اختبر إجراءً",
+  "tenant.audit.action.pluginActionCreated": "أنشأ إجراءً",
+  "tenant.audit.action.pluginActionUpdated": "حدّث إجراءً",
+  "tenant.audit.action.pluginActionRestored": "استعاد إصدارًا من إجراء",
+  "tenant.audit.action.pluginCredentialPrepared": "حفظ مفتاحًا لإجراء",
+  "tenant.audit.category.plugin": "حدّث إجراءً",
   "tenant.audit.category.connection": "غيّر رقم واتساب",
-  "tenant.audit.category.routing": "غيّر توجيه العملاء",
+  "tenant.audit.category.routing": "غيّر فرق العملاء",
   "tenant.audit.category.case": "غيّر ربط حالة",
   "tenant.audit.category.review": "حدّث مراجعة",
-  "tenant.audit.category.workspaceIntegration": "غيّر الاتصال بمساحة عمل الدعم",
+  "tenant.audit.category.workspaceIntegration": "غيّر الربط مع نظام الدعم",
   "tenant.audit.category.audit": "استخدم سجل التدقيق",
   "tenant.audit.category.delivery": "حدّث رسالة",
   "tenant.audit.category.group": "غيّر مجموعة",
@@ -1775,12 +1694,10 @@ export const arabicTenantMessages = {
   "tenant.audit.category.workspace": "أجرى تغييرًا في مساحة العمل",
   "tenant.audit.errors.export": "تعذر إنشاء تصدير سجل التدقيق.",
   "tenant.audit.export.open": "تصدير",
-  "tenant.audit.export.notice":
-    "تم تنزيل ملف تدقيق CSV للفترة من {from} إلى {to}.",
+  "tenant.audit.export.notice": "نُزّل سجل التدقيق من {from} إلى {to}.",
   "tenant.audit.export.dismissLabel": "تجاهل تأكيد التصدير",
   "tenant.audit.export.title": "تصدير سجل التدقيق",
-  "tenant.audit.export.body":
-    "تُزال الأسرار ونصوص الرسائل، وتُعطّل صيغ جداول البيانات.",
+  "tenant.audit.export.body": "لا يشمل كلمات المرور والمفاتيح ونصوص الرسائل.",
   "tenant.audit.export.close": "إغلاق تصدير التدقيق",
   "tenant.audit.export.from": "من (UTC)",
   "tenant.audit.export.through": "حتى (UTC)",
@@ -1788,36 +1705,28 @@ export const arabicTenantMessages = {
   "tenant.audit.export.audited": "يُسجَّل هذا التصدير",
   "tenant.audit.export.auditedBody":
     "يُضاف اسمك والتواريخ وعدد الصفوف إلى سجل التدقيق.",
-  "tenant.audit.export.preparing": "جارٍ تجهيز CSV…",
+  "tenant.audit.export.preparing": "جارٍ التجهيز…",
   "tenant.audit.export.download": "تنزيل CSV",
   "tenant.audit.actions.dismiss": "تجاهل",
   "tenant.audit.actions.cancel": "إلغاء",
-  "tenant.privacy.notice.deleteSubmitted":
-    "تم إرسال طلب الحذف للمعالجة المحمية.",
-  "tenant.privacy.notice.downloadReady":
-    "ملف التصدير جاهز للفتح من هذه الجلسة الآمنة.",
-  "tenant.privacy.notice.exportSubmitted":
-    "تم إرسال طلب التصدير للمعالجة المحمية.",
-  "tenant.privacy.notice.holdCreated":
-    "تم إنشاء الحجز القانوني وتسجيله في سجل التدقيق.",
-  "tenant.privacy.notice.holdReleased":
-    "تم رفع الحجز القانوني وتسجيله في سجل التدقيق.",
+  "tenant.privacy.notice.deleteSubmitted": "طُلب الحذف.",
+  "tenant.privacy.notice.downloadReady": "الملف جاهز للفتح.",
+  "tenant.privacy.notice.exportSubmitted": "طُلب التصدير.",
+  "tenant.privacy.notice.holdCreated": "تمت الحماية من الحذف.",
+  "tenant.privacy.notice.holdReleased": "تم التحرير.",
   "tenant.privacy.notice.policySaved":
     "تم الحفظ",
-  "tenant.privacy.notice.requestRetried":
-    "تمت جدولة محاولة محمية أخرى لطلب الخصوصية.",
+  "tenant.privacy.notice.requestRetried": "ستُعاد محاولة الطلب.",
   "tenant.privacy.placeholder.holdReason":
     "مثال: مراجعة قانونية ومن المسؤول عنها",
   "tenant.privacy.policy.accessMissing":
-    "الحذف متوقف حتى يصبح نظام الحالات جاهزًا له.",
-  "tenant.privacy.policy.body":
-    "تحكّم في الاحتفاظ وجاهزية الحذف وأعمار ملفات التصدير المحمية.",
+    "لا يمكن حذف البيانات حتى يصبح نظام الدعم جاهزًا.",
   "tenant.privacy.policy.diagnosticHours":
-    "تفاصيل الرسائل غير المطابقة (بالساعات)",
+    "تفاصيل الرسائل التي لم تفتح حالة (بالساعات)",
   "tenant.privacy.policy.exportHours": "الملفات المصدّرة (بالساعات)",
   "tenant.privacy.policy.exportLifetime": "الملفات المصدّرة",
   "tenant.privacy.policy.includeOpen": "الحذف من الحالات المفتوحة أيضًا",
-  "tenant.privacy.policy.label": "سياسة الاحتفاظ",
+  "tenant.privacy.policy.label": "مدة الاحتفاظ بالبيانات",
   "tenant.privacy.policy.lifecycle": "الحذف التلقائي",
   "tenant.privacy.policy.mediaDays": "الملفات (بالأيام)",
   "tenant.privacy.policy.mediaRetention": "الملفات",
@@ -1828,11 +1737,10 @@ export const arabicTenantMessages = {
   "tenant.privacy.policy.resolvedRetention": "الرسائل",
   "tenant.privacy.policy.title": "مدة حفظ البيانات",
   "tenant.privacy.policy.unmatchedDiagnostics":
-    "تفاصيل الرسائل غير المطابقة",
+    "تفاصيل الرسائل التي لم تفتح حالة",
   "tenant.privacy.release.cancelAria": "إغلاق",
-  "tenant.privacy.release.confirmOwner": "أكّد موافقة مالك الأدلة على الرفع",
-  "tenant.privacy.release.confirmOwnerBody":
-    "يُنفذ الرفع فورًا ويُسجل للتدقيق، ولا يستعيد بيانات حُذفت قبل بدء الحجز.",
+  "tenant.privacy.release.confirmOwner": "وافق المسؤول عن هذه البيانات",
+  "tenant.privacy.release.confirmOwnerBody": "يسري الآن ويُحفظ في سجل التدقيق.",
   "tenant.privacy.release.title": "رفع الحماية عن هذه البيانات؟",
   "tenant.privacy.release.value": "القيمة المحمية",
   "tenant.privacy.request.delete": "حذف",
@@ -1842,72 +1750,66 @@ export const arabicTenantMessages = {
   "tenant.privacy.requestDialog.deleteTitle": "حذف البيانات",
   "tenant.privacy.requestDialog.exportLimits": "حدود التصدير",
   "tenant.privacy.requestDialog.exportLimitsBody":
-    "الحد الأقصى 250 حالة دعم و5,000 رسالة و50 ميغابايت. يتبع ملف التصدير العمر المحدد، ولا يدوم كل رابط موقّع أكثر من خمس دقائق.",
+    "حتى 250 حالة و5,000 رسالة و50 ميغابايت. يعمل كل رابط خمس دقائق على الأكثر.",
   "tenant.privacy.requestDialog.exportTitle": "تصدير البيانات",
   "tenant.privacy.requestDialog.irreversible": "لا يمكن التراجع عن هذا الإجراء",
   "tenant.privacy.requestDialog.irreversibleBody":
-    "يلزم تسجيل دخول حديث خلال خمس دقائق. تمنع الحجوزات القانونية ونتائج التسليم غير المحسومة عملية الحذف.",
+    "يجب أن يكون تسجيل دخولك خلال آخر خمس دقائق. توقف البيانات المحمية والرسائل غير المؤكدة عملية الحذف.",
   "tenant.privacy.requestDialog.scopeHelp":
     "تبقى مخفية في سجل التدقيق.",
   "tenant.privacy.requestDialog.typeToConfirm": "اكتب",
   "tenant.privacy.requests.emptyTitle": "لا توجد طلبات بعد",
   "tenant.privacy.requests.expires": "تنتهي",
   "tenant.privacy.requests.title": "الطلبات",
-  "tenant.privacy.retry.authRequired": "تلزم مصادقة حديثة مرة أخرى",
+  "tenant.privacy.retry.authRequired": "سجّل الدخول مجددًا أولًا",
   "tenant.privacy.retry.authRequiredBody":
-    "تُفحص الحجوزات القانونية وعمر المصادقة البالغ خمس دقائق مجددًا قبل جدولة الحذف.",
+    "يجب أن يكون تسجيل دخولك خلال آخر خمس دقائق. يُتحقق من البيانات المحمية مجددًا قبل حذف أي شيء.",
   "tenant.privacy.retry.cancelAria": "إغلاق",
   "tenant.privacy.retry.deleteTitle": "إعادة محاولة الحذف؟",
   "tenant.privacy.retry.exportTitle": "إعادة محاولة التصدير؟",
-  "tenant.privacy.retry.safeExport": "إعادة محاولة التصدير المحمي",
+  "tenant.privacy.retry.safeExport": "التصدير مجددًا",
   "tenant.privacy.retry.safeExportBody":
-    "لا يُعاد استخدام ملف تصدير سابق إلا بعد تأكيد اكتماله.",
+    "إذا كان الملف السابق مكتملًا فستحصل عليه.",
   "tenant.privacy.scope.case": "حالة",
   "tenant.privacy.scope.group": "مجموعة",
   "tenant.privacy.scope.groupHistory": "سجل مجموعة",
   "tenant.privacy.scope.participant": "مشارك",
   "tenant.privacy.scope.reference": "رقم مرجعي",
   "tenant.privacy.recovery.unknown":
-    "لم يتأكد هذا الإرسال بعد. تحقّق منه قبل بدء طلب أو حجز آخر.",
+    "لا نعرف بعد إن وصل طلبك. تحقق منه قبل بدء طلب آخر.",
   "tenant.privacy.recovery.help":
-    "يستخدم التحقّق مرجع الإرسال المحفوظ فقط. لا ينجح الإلغاء إلا إذا أكد الخادم عدم قبول أي إجراء.",
-  "tenant.privacy.recovery.check": "تحقّق من الإرسال",
-  "tenant.privacy.recovery.cancel": "إلغاء الإجراء غير المرسل",
-  "tenant.privacy.recovery.cancelled":
-    "أكد الخادم عدم إرسال أي إجراء. يمكنك البدء مجددًا.",
+    "لا يعيد التحقق إرساله. يمكنك الإلغاء فقط إذا لم يصل.",
+  "tenant.privacy.recovery.check": "التحقق مرة أخرى",
+  "tenant.privacy.recovery.cancel": "إلغاء الطلب",
+  "tenant.privacy.recovery.cancelled": "لم يصل الطلب. يمكنك البدء من جديد.",
   "tenant.privacy.recovery.storage":
-    "تعذّرت قراءة مرجع الإرسال المحفوظ بأمان. احتفظ بهذه الجلسة وأعد التحميل قبل المتابعة.",
+    "تعذرت قراءة طلب سابق. أبقِ هذه الصفحة مفتوحة وأعد التحميل قبل المتابعة.",
   "tenant.privacy.recovery.confirmed":
-    "تم تأكيد إرسال سابق متعلق بالخصوصية. راجع القائمة المحدّثة لمعرفة حالته الحالية.",
+    "وصل طلبك السابق. راجع حالته في القائمة.",
   "tenant.privacy.target.caseNumber": "رقم الحالة",
   "tenant.privacy.target.customerEmail": "البريد الإلكتروني للعميل",
-  "tenant.privacy.target.caseHelp":
-    "أدخل رقم الحالة الظاهر في صندوق الوارد، ثم تحقّق منها قبل المتابعة.",
+  "tenant.privacy.target.caseHelp": "استخدم الرقم الظاهر في الوارد.",
   "tenant.privacy.target.customerHelp":
-    "أدخل البريد الإلكتروني الدقيق للعميل، ثم تحقّق منه قبل المتابعة.",
+    "استخدم البريد الإلكتروني للعميل كما هو.",
   "tenant.privacy.target.checkCase": "تحقّق من الحالة",
   "tenant.privacy.target.checkCustomer": "تحقّق من العميل",
-  "tenant.privacy.target.loading": "جارٍ التحقّق من النطاق…",
+  "tenant.privacy.target.loading": "جارٍ التحقق…",
   "tenant.privacy.target.selectedCase": "الحالة المحددة",
   "tenant.privacy.target.selectedCustomer": "العميل المحدد",
-  "tenant.privacy.target.review": "راجع هذه الهوية قبل المتابعة.",
-  "tenant.privacy.target.failed":
-    "تعذّر التحقّق من النطاق. راجع البيانات وحاول مرة أخرى.",
-  "tenant.privacy.target.notFound":
-    "لا توجد نتيجة متاحة لك تطابق هذه البيانات.",
-  "tenant.privacy.target.stale":
-    "تغيّر النطاق المحدد. تحقّق منه مجددًا قبل المتابعة.",
+  "tenant.privacy.target.review": "تأكد أن هذا هو المقصود.",
+  "tenant.privacy.target.failed": "تعذر التحقق. راجع ما كتبته وحاول مجددًا.",
+  "tenant.privacy.target.notFound": "لا شيء يطابق ما كتبته.",
+  "tenant.privacy.target.stale": "تغيّر هذا. تحقق منه مجددًا.",
   "tenant.privacy.scope.tenant": "مساحة العمل كاملة",
   "tenant.privacy.scope.user": "العميل",
   "tenant.privacy.stage.completed": "مكتمل",
-  "tenant.privacy.stage.discovery": "جارٍ اكتشاف البيانات المطابقة",
-  "tenant.privacy.stage.pending": "معلّق",
-  "tenant.privacy.stage.writeArtifact": "جارٍ إعداد ملف التصدير المحمي",
-  "tenant.list.loadedRecords": "ضمن السجلات المعروضة",
+  "tenant.privacy.stage.discovery": "جارٍ البحث عن البيانات",
+  "tenant.privacy.stage.pending": "بالانتظار",
+  "tenant.privacy.stage.writeArtifact": "جارٍ تجهيز الملف",
   "tenant.privacy.summary.byteSize": "حجم ملف التصدير",
   "tenant.privacy.summary.messageCount": "الرسائل",
-  "tenant.privacy.summary.targetsDiscovered": "الأهداف المكتشفة",
-  "tenant.privacy.summary.ticketCount": "حالات الدعم",
+  "tenant.privacy.summary.targetsDiscovered": "العناصر التي عُثر عليها",
+  "tenant.privacy.summary.ticketCount": "الحالات",
   "tenant.privacy.table.reason": "السبب",
   "tenant.privacy.table.scope": "أي بيانات",
   "tenant.privacy.table.updated": "آخر تحديث",
@@ -1916,70 +1818,66 @@ export const arabicTenantMessages = {
   "tenant.privacy.value.active": "نشطة",
   "tenant.privacy.value.paused": "معلّقة",
   "tenant.connection.actionReason": "يتطلب الانتباه",
-  "tenant.connection.authorization.completing": "جارٍ إكمال طلب التفويض الآمن…",
-  "tenant.connection.authorization.failedTitle": "تعذر إكمال التفويض",
+  "tenant.connection.authorization.completing": "جارٍ الإكمال…",
+  "tenant.connection.authorization.failedTitle": "لم يُربط واتساب",
   "tenant.connection.authorization.ownerRequired":
-    "يجب على مالك مساحة العمل إكمال خطوة التفويض هذه.",
+    "يجب أن ينفّذ مالك مساحة العمل هذه الخطوة.",
   "tenant.connection.authorization.pairing.codeBody":
-    "أدخل هذا الرمز في واتساب ما دام صالحًا. لا يحتفظ به WasalX.",
-  "tenant.connection.authorization.pairing.codeLabel": "رمز الاقتران",
+    "أدخل هذا الرمز في واتساب قبل انتهاء صلاحيته.",
+  "tenant.connection.authorization.pairing.codeLabel": "رمز واتساب",
   "tenant.connection.authorization.pairing.invalidNumber":
-    "أدخل رقمًا دوليًا صالحًا، مثل +9665XXXXXXXX.",
-  "tenant.connection.authorization.pairing.issued": "صدر رمز الاقتران.",
+    "أدخل الرقم كاملًا مع رمز الدولة، مثل ⁦+12025550100⁩.",
+  "tenant.connection.authorization.pairing.issued": "الرمز جاهز.",
   "tenant.connection.authorization.pairing.number": "رقم واتساب",
-  "tenant.connection.authorization.pairing.numberExample": "+9665XXXXXXXX",
-  "tenant.connection.authorization.pairing.request": "طلب رمز اقتران",
+  "tenant.connection.authorization.pairing.numberExample": "+12025550100",
+  "tenant.connection.authorization.pairing.request": "طلب الرمز",
   "tenant.connection.authorization.pairing.useInstead":
-    "استخدام رمز اقتران بدلًا من ذلك",
+    "استخدام رمز نصي بدلًا من ذلك",
   "tenant.connection.authorization.passkey.accepted":
-    "قُبل مفتاح المرور. في انتظار انتقال واتساب إلى الخطوة التالية.",
+    "قُبل مفتاح المرور. بانتظار واتساب.",
   "tenant.connection.authorization.passkey.advancedBody":
-    "استخدم هذا فقط إذا تعذر على امتداد المتصفح إكمال الخطوة. تحقق من أنك على واتساب ويب قبل التوقيع، ولا تلصق نصوصًا برمجية في أي موقع آخر.",
-  "tenant.connection.authorization.passkey.advancedTitle": "خطوة تفويض متقدمة",
+    "استخدم هذا فقط إذا لم يعمل امتداد المتصفح. تأكد أنك على واتساب ويب، ولا تلصق أي رمز برمجي في موقع آخر.",
+  "tenant.connection.authorization.passkey.advancedTitle":
+    "خطوة مفتاح المرور يدويًا",
   "tenant.connection.authorization.passkey.assertionLabel":
-    "الاستجابة الموقعة لمفتاح المرور",
+    "الرد من واتساب ويب",
   "tenant.connection.authorization.passkey.assertionPlaceholder":
     '{"id":"…","rawId":"…","type":"public-key","response":{…}}',
   "tenant.connection.authorization.passkey.challengeCopied":
-    "نُسخ التحدي. يظل صالحًا فقط ما دامت خطوة التفويض هذه نشطة.",
-  "tenant.connection.authorization.passkey.challengeLabel":
-    "تحدي مفتاح مرور واتساب الحالي",
-  "tenant.connection.authorization.passkey.confirmCode": "أكدت هذا الرمز",
+    "نُسخ. يعمل فقط ما دامت هذه الخطوة مفتوحة.",
+  "tenant.connection.authorization.passkey.challengeLabel": "نص لواتساب ويب",
+  "tenant.connection.authorization.passkey.confirmCode": "الرمزان متطابقان",
   "tenant.connection.authorization.passkey.confirmationAccepted":
-    "قُبل تأكيد مفتاح المرور. في انتظار اتصال واتساب.",
+    "أُكّد الرمز. بانتظار واتساب.",
   "tenant.connection.authorization.passkey.confirmationBody":
-    "تحقق من هذا الرمز في واتساب قبل التأكيد أدناه.",
+    "تأكد أن واتساب يعرض الرمز نفسه.",
   "tenant.connection.authorization.passkey.confirmationCode": "رمز التأكيد",
   "tenant.connection.authorization.passkey.continueExtension":
     "المتابعة باستخدام امتداد المتصفح",
-  "tenant.connection.authorization.passkey.copyChallenge": "نسخ التحدي الحالي",
+  "tenant.connection.authorization.passkey.copyChallenge": "نسخ النص",
   "tenant.connection.authorization.passkey.extensionBoundary":
-    "يستقبل الامتداد التحدي الحالي فقط، ويفتح واتساب ويب للتأكيد، ثم يعيد الاستجابة الموقعة.",
+    "يفتح الامتداد واتساب ويب ويتولى هذه الخطوة فقط.",
   "tenant.connection.authorization.passkey.hideAdvanced":
-    "إخفاء الخيار اليدوي المتقدم",
+    "إخفاء الخطوات اليدوية",
   "tenant.connection.authorization.passkey.installChromium":
     "التثبيت لمتصفحي Chrome أو Edge",
   "tenant.connection.authorization.passkey.installFirefox":
     "التثبيت لمتصفح Firefox",
   "tenant.connection.authorization.passkey.intro":
-    "يتطلب واتساب استجابة موقعة لمفتاح المرور. استخدم امتداد المتصفح الرسمي لإكمالها بأمان على واتساب ويب.",
+    "يطلب واتساب مفتاح المرور. يساعدك امتداد المتصفح الرسمي على إكمال ذلك في واتساب ويب.",
   "tenant.connection.authorization.passkey.openGuide": "فتح دليل الامتداد",
   "tenant.connection.authorization.passkey.refreshCode": "تحديث الرمز",
-  "tenant.connection.authorization.passkey.showAdvanced":
-    "إظهار الخيار اليدوي المتقدم",
+  "tenant.connection.authorization.passkey.showAdvanced": "التنفيذ يدويًا",
   "tenant.connection.authorization.passkey.showCode": "إظهار رمز التأكيد",
   "tenant.connection.authorization.passkey.stepFetch":
-    "تابع مرة واحدة لجلب التحدي الحالي.",
-  "tenant.connection.authorization.passkey.stepPaste":
-    "ألصق الاستجابة الموقعة الناتجة فقط أدناه.",
+    "تابع مرة واحدة للحصول على النص.",
+  "tenant.connection.authorization.passkey.stepPaste": "ألصق الرد وحده أدناه.",
   "tenant.connection.authorization.passkey.stepSign":
-    "اتبع الدليل الرسمي ووقّع التحدي على واتساب ويب.",
-  "tenant.connection.authorization.passkey.submitAssertion":
-    "إرسال الاستجابة الموقعة",
-  "tenant.connection.authorization.qr.alt": "رمز QR لتفويض اتصال واتساب هذا",
+    "اتبع الدليل الرسمي في واتساب ويب.",
+  "tenant.connection.authorization.passkey.submitAssertion": "إرسال الرد",
+  "tenant.connection.authorization.qr.alt": "رمز QR لربط هذا الرقم",
   "tenant.connection.authorization.qr.checkNew": "التحقق من رمز QR جديد",
-  "tenant.connection.authorization.qr.currentLabel":
-    "رمز QR الحالي لتفويض واتساب",
+  "tenant.connection.authorization.qr.currentLabel": "رمز QR لواتساب",
   "tenant.connection.authorization.qr.expiredAt":
     "انتهت صلاحية رمز QR في {time}. يتحقق WasalX من رمز جديد.",
   "tenant.connection.authorization.qr.expiredTitle": "انتهت صلاحية رمز QR",
@@ -1996,7 +1894,7 @@ export const arabicTenantMessages = {
     "تم تحديث رمز QR. تنتهي صلاحيته في {expiresAt}.",
   "tenant.connection.authorization.qr.refreshing": "جارٍ تحديث رمز QR…",
   "tenant.connection.authorization.qr.reduce": "تصغير رمز QR",
-  "tenant.connection.authorization.qr.restart": "إعادة بدء تفويض QR",
+  "tenant.connection.authorization.qr.restart": "البدء من جديد برمز QR",
   "tenant.connection.authorization.qr.scanBody":
     "افتح واتساب على هاتفك، وانتقل إلى الأجهزة المرتبطة، ثم امسح هذا الرمز.",
   "tenant.connection.authorization.qr.scanTitle": "المسح باستخدام واتساب",
@@ -2004,27 +1902,24 @@ export const arabicTenantMessages = {
   "tenant.connection.authorization.qr.show": "إظهار رمز QR",
   "tenant.connection.authorization.qr.until": "صالح حتى {time}",
   "tenant.connection.authorization.qr.validFor": "صالح لمدة {duration}",
-  "tenant.connection.authorization.refreshForAction":
-    "في انتظار واتساب للإبلاغ عن خطوة التفويض التالية. تُحدَّث هذه الصفحة تلقائيًا.",
-  "tenant.connection.authorization.scan.acknowledged": "تم تأكيد المسح",
-  "tenant.connection.authorization.scan.connected":
-    "تم تأكيد المسح واتصل واتساب.",
+  "tenant.connection.authorization.refreshForAction": "بانتظار واتساب.",
+  "tenant.connection.authorization.scan.acknowledged": "حُفظ المسح",
+  "tenant.connection.authorization.scan.connected": "واتساب متصل.",
   "tenant.connection.authorization.scan.connectedBody":
-    "اتصل واتساب. أكّد اكتمال المسح لإنهاء خطوة الإعداد هذه.",
+    "أكّد أنك مسحت الرمز للإكمال.",
   "tenant.connection.authorization.scan.connectedTitle": "اكتمل المسح",
   "tenant.connection.authorization.scan.finished": "أنهيت المسح",
-  "tenant.connection.authorization.scan.recorded": "تم تسجيل اكتمال المسح.",
-  "tenant.connection.authorization.scan.waiting":
-    "تم تأكيد المسح. في انتظار إكمال واتساب للاتصال.",
+  "tenant.connection.authorization.scan.recorded": "حُفظ المسح.",
+  "tenant.connection.authorization.scan.waiting": "بانتظار اتصال واتساب.",
   "tenant.connection.authorization.signInRequired":
-    "سجّل الدخول قبل طلب رمز تفويض جديد.",
-  "tenant.connection.authorization.title": "تفويض واتساب",
+    "سجّل الدخول قبل طلب رمز جديد.",
+  "tenant.connection.authorization.title": "ربط واتساب",
   "tenant.connection.authorization.unavailableForState":
-    "التفويض غير متاح عندما تكون حالة الاتصال {state}.",
+    "لا يمكنك ربط واتساب الآن. وضع الرقم: {state}.",
   "tenant.connection.authorization.waitForLifecycle":
-    "انتظر انتهاء تحديث الاتصال الحالي قبل التفويض.",
-  "tenant.connection.closeDetails": "إغلاق تفاصيل الاتصال",
-  "tenant.connection.detailsLabel": "تفاصيل الاتصال",
+    "انتظر حتى يكتمل التغيير الحالي على هذا الرقم.",
+  "tenant.connection.closeDetails": "إغلاق تفاصيل الرقم",
+  "tenant.connection.detailsLabel": "تفاصيل الرقم",
   "tenant.dialog.discard.title": "هل تريد تجاهل التغييرات غير المحفوظة؟",
   "tenant.dialog.discard.body": "لم تُحفظ تغييراتك بعد.",
   "tenant.dialog.discard.keepEditing": "متابعة التعديل",
@@ -2040,8 +1935,8 @@ export const arabicTenantMessages = {
     "تعذر على المتصفح نسخ التحدي. حدده من الحقل المتقدم بدلًا من ذلك.",
   "tenant.connection.errors.confirmationLoad": "تعذر تحميل رمز التأكيد.",
   "tenant.connection.errors.confirmationSubmit": "تعذر إرسال التأكيد.",
-  "tenant.connection.errors.lifecycle": "تعذر تأكيد طلب الاتصال.",
-  "tenant.connection.errors.load": "تعذر تحميل تفاصيل الاتصال.",
+  "tenant.connection.errors.lifecycle": "لم نتمكن من تأكيد هذا التغيير.",
+  "tenant.connection.errors.load": "تعذر تحميل الرقم.",
   "tenant.connection.errors.pairingRequest": "تعذر طلب رمز الاقتران.",
   "tenant.connection.errors.passkeyOrigin":
     "أعاد واتساب وجهة غير مدعومة لمفتاح المرور.",
@@ -2053,109 +1948,95 @@ export const arabicTenantMessages = {
   "tenant.connection.errors.passkeySubmit": "تعذر إرسال استجابة مفتاح المرور.",
   "tenant.connection.errors.qrLoad": "تعذر تحميل رمز QR.",
   "tenant.connection.errors.scanAcknowledge": "تعذر تسجيل اكتمال المسح.",
-  "tenant.connection.guidance.actionRequired.body":
-    "افتح قسم التفويض أدناه وأكمل الخطوة التي يطلبها واتساب.",
+  "tenant.connection.guidance.actionRequired.body": "أكمل خطوة واتساب أدناه.",
   "tenant.connection.guidance.actionRequired.title": "يلزم اتخاذ إجراء",
   "tenant.connection.guidance.metaActionRequired.body":
-    "افتح وصول Meta أدناه لمراجعة رمز وصول مستخدم النظام أو استبداله، ثم أعد تشغيل الاتصال.",
+    "راجع رمز وصول Meta أدناه أو استبدله، ثم أعد الاتصال.",
   "tenant.connection.guidance.awaitingInbound.body":
-    "واتساب متصل، لكن الرسائل الواردة لم تُتحقق لهذا الاتصال بعد. أرسل رسالة اختبار إلى هذا الرقم؛ وستُحدّث هذه الصفحة تلقائيًا بعد أن يعالجها WasalX بنجاح.",
-  "tenant.connection.guidance.awaitingInbound.title": "تحقق من الرسائل الواردة",
-  "tenant.connection.guidance.metaRoutingRequired.title":
-    "يلزم إعداد توجيه Meta",
+    "واتساب متصل، لكن لم تصل أي رسالة بعد. أرسل رسالة إلى هذا الرقم للتحقق منه.",
+  "tenant.connection.guidance.awaitingInbound.title": "أرسل رسالة اختبار",
+  "tenant.connection.guidance.metaRoutingRequired.title": "أكمل إعداد Meta",
   "tenant.connection.guidance.metaRoutingRequired.body":
-    "أكمل إعداد توجيه تطبيق Meta أدناه. يجب أن يتحقق مشغّل منصة WasalX من إعدادات Meta الفعلية قبل معالجة الرسائل الجديدة. استلام إشعار ويب وحده لا يُكمل الإعداد.",
-  "tenant.connection.guidance.metaRoutingHeld.title": "توجيه Meta معلّق",
+    "أكمل تحديد من يرد في واتساب أدناه. يجب أن يتحقق WasalX من الإعدادات لدى Meta قبل وصول رسائل جديدة.",
+  "tenant.connection.guidance.metaRoutingHeld.title": "إعداد Meta معلّق",
   "tenant.connection.guidance.metaRoutingHeld.body":
-    "راجع توجيه تطبيق Meta أدناه مع مشغّل منصة WasalX. عالج سبب تعليق التوجيه قبل إرسال رسالة اختبار أخرى.",
+    "راجع من يرد في واتساب أدناه بمساعدة دعم WasalX قبل إرسال رسالة اختبار أخرى.",
   "tenant.connection.guidance.awaitingAuthorization.body":
-    "فوّض هذا الرقم في واتساب لإكمال اتصاله.",
-  "tenant.connection.guidance.awaitingAuthorization.title": "التفويض مطلوب",
-  "tenant.connection.guidance.connecting.body":
-    "يجهّز واتساب هذا الاتصال. سيحدّث WasalX هذه الصفحة تلقائيًا.",
+    "امسح الرمز أو أدخل رمزًا نصيًا في واتساب.",
+  "tenant.connection.guidance.awaitingAuthorization.title":
+    "اربط واتساب للإكمال",
+  "tenant.connection.guidance.connecting.body": "يستغرق ذلك عادةً لحظات.",
   "tenant.connection.guidance.connecting.title": "جارٍ الاتصال بواتساب",
   "tenant.connection.guidance.degraded.body":
-    "قد تتأخر معالجة الرسائل. راجع أحدث عملية وأعد محاولة إجراء الاستعادة المتاح.",
-  "tenant.connection.guidance.degraded.title": "يتطلب الاتصال الانتباه",
+    "قد تتأخر الرسائل. أعد الاتصال إذا استمر ذلك.",
+  "tenant.connection.guidance.degraded.title": "يحتاج هذا الرقم إلى انتباه",
   "tenant.connection.guidance.duplicateDetected.body":
-    "يزيل WasalX الاتصال المرتبط الإضافي فقط. يظل اتصالك الحالي نشطًا.",
-  "tenant.connection.guidance.duplicateDetected.title": "اكتُشف اتصال مكرر",
+    "يزيل WasalX الربط الإضافي فقط. يستمر الأول في العمل.",
+  "tenant.connection.guidance.duplicateDetected.title": "رُبط هذا الرقم مرتين",
   "tenant.connection.guidance.duplicateRemoved.body":
-    "تمت إزالة الاتصال المرتبط الإضافي. واصل استخدام الاتصال الحالي العامل لحساب واتساب هذا.",
-  "tenant.connection.guidance.duplicateRemoved.title":
-    "تمت إزالة الاتصال المكرر",
-  "tenant.connection.guidance.failed.body":
-    "راجع أحدث عملية، ثم ابدأ الاتصال أو أعد تشغيله عندما تكون جاهزًا.",
-  "tenant.connection.guidance.failed.title": "فشل الاتصال",
+    "استخدم الربط الأول، فهو ما زال يعمل.",
+  "tenant.connection.guidance.duplicateRemoved.title": "أُزيل الرقم المكرر",
+  "tenant.connection.guidance.failed.body": "راجع آخر ما حدث، ثم أعد الاتصال.",
+  "tenant.connection.guidance.failed.title": "تعذر الاتصال",
   "tenant.connection.guidance.paused.body":
-    "معالجة الرسائل متوقفة مؤقتًا. ابدأ الاتصال عندما تكون جاهزًا للاستئناف.",
-  "tenant.connection.guidance.paused.title": "الاتصال متوقف مؤقتًا",
-  "tenant.connection.guidance.provisioning.body":
-    "يجهز WasalX اتصال واتساب الآمن. يستغرق ذلك عادةً لحظات.",
-  "tenant.connection.guidance.provisioning.title": "جارٍ تجهيز الاتصال",
-  "tenant.connection.guidance.revoked.body":
-    "تمت إزالة هذا التفويض. أنشئ اتصالًا جديدًا أو فوّضه لاستئناف الخدمة.",
-  "tenant.connection.guidance.revoked.title": "تم قطع الاتصال",
-  "tenant.connection.guidance.working.body":
-    "واتساب متصل وجاهز لمعالجة الرسائل.",
+    "لا تُرسل رسائل ولا تُستقبل حتى تشغّله مجددًا.",
+  "tenant.connection.guidance.paused.title": "الرقم متوقف مؤقتًا",
+  "tenant.connection.guidance.provisioning.body": "يستغرق ذلك عادةً لحظات.",
+  "tenant.connection.guidance.provisioning.title": "جارٍ تجهيز الرقم",
+  "tenant.connection.guidance.revoked.body": "أعد ربطه لاستقبال الرسائل.",
+  "tenant.connection.guidance.revoked.title": "الرقم غير متصل",
+  "tenant.connection.guidance.working.body": "جاهز لإرسال الرسائل واستقبالها.",
   "tenant.connection.guidance.working.title": "متصل",
   "tenant.connection.guidance.verifying.body":
-    "ينتظر WasalX دليلًا حاليًا على التفويض وسلامة الاتصال ومسار الرسائل قبل اعتباره جاهزًا.",
-  "tenant.connection.guidance.verifying.title": "جارٍ التحقق من الاتصال",
-  "tenant.connections.inboundNotVerified": "لم يتم التحقق من الرسائل الواردة",
-  "tenant.connection.health.authorization": "التفويض",
-  "tenant.connection.health.lastVerification": "آخر تحقق من المزوّد",
+    "يستغرق ذلك لحظات. يصبح جاهزًا عند نجاح التحقق.",
+  "tenant.connection.guidance.verifying.title": "جارٍ التحقق من الرقم",
+  "tenant.connections.inboundNotVerified": "لم تصل أي رسالة بعد",
+  "tenant.connection.health.authorization": "الربط بواتساب",
+  "tenant.connection.health.lastVerification": "آخر تحقق لدى Meta",
   "tenant.connection.health.lastVerificationPassed":
-    "نجح آخر تحقق؛ لم يتم التحقق من الوصول الحالي",
-  "tenant.connection.health.connectionTime": "مدة الاتصال",
+    "نجح آخر تحقق. لم يُتحقق من الوصول الآن",
+  "tenant.connection.health.connectionTime": "مدة الربط",
   "tenant.connection.health.lastConnection": "آخر تحديث من واتساب",
-  "tenant.connection.health.lastHealth": "آخر فحص للحالة",
-  "tenant.connection.health.mode": "وضع الاتصال",
-  "tenant.connection.health.secureRoute": "التسليم الآمن",
-  "tenant.connection.health.title": "حالة الاتصال",
+  "tenant.connection.health.lastHealth": "آخر تحقق",
+  "tenant.connection.health.mode": "نوع الربط",
+  "tenant.connection.health.secureRoute": "استقبال الرسائل",
+  "tenant.connection.health.title": "الحالة",
   "tenant.connection.latestOperation.attempts": "المحاولات",
-  "tenant.connection.lifecycle.accepted": "تم قبول طلب {action}.",
+  "tenant.connection.lifecycle.accepted": "طُلب إجراء {action}.",
   "tenant.connection.lifecycle.action.disconnect": "قطع الاتصال",
-  "tenant.connection.lifecycle.action.operation": "تحديث الاتصال",
+  "tenant.connection.lifecycle.action.operation": "التحديث",
   "tenant.connection.lifecycle.action.pause": "إيقاف مؤقت",
-  "tenant.connection.lifecycle.action.restart": "إعادة الاتصال",
+  "tenant.connection.lifecycle.action.restart": "إعادة الربط",
   "tenant.connection.lifecycle.action.start": "بدء",
-  "tenant.connection.lifecycle.action.sync": "مزامنة المجموعات",
-  "tenant.connection.lifecycle.alreadyAccepted": "سبق قبول طلب {action}.",
+  "tenant.connection.lifecycle.action.sync": "تحديث المجموعات",
+  "tenant.connection.lifecycle.alreadyAccepted": "سبق طلب إجراء {action}.",
   "tenant.connection.lifecycle.automaticGroups":
-    "تتحدث المجموعات تلقائيًا في الخلفية. يظهر التحديث اليدوي فقط بعد فشل التحديث التلقائي.",
+    "تتحدث المجموعات تلقائيًا. يمكنك تحديثها هنا فقط إذا فشل ذلك.",
   "tenant.connection.lifecycle.duplicateDisabled":
-    "عُطلت عناصر الاستعادة لهذا الاتصال المكرر المرفوض. استخدم الاتصال الحالي العامل.",
+    "هذا رقم مكرر. استخدم الرقم الذي يعمل.",
   "tenant.connection.lifecycle.pending": "إجراء {action} {state}.",
-  "tenant.connection.lifecycle.readOnly":
-    "يستطيع دورك في مساحة العمل عرض حالة الاتصال، لكنه لا يستطيع تغييرها.",
-  "tenant.connection.sendPolicy.title": "مراسلة المجموعات",
+  "tenant.connection.lifecycle.readOnly": "يمكنك رؤية هذا الرقم دون تغييره.",
+  "tenant.connection.sendPolicy.title": "الرسائل إلى المجموعات",
   "tenant.connection.sendPolicy.initiationTitle":
-    "السماح للوكلاء ببدء رسائل المجموعات",
+    "يمكن لموظفي الدعم بدء رسائل في المجموعات",
   "tenant.connection.sendPolicy.initiationBody":
-    "تظل الرسائل خاضعة لتوفر مساحة العمل وحدود السرعة والمعدل وقواعد الوصول وسجل التدقيق.",
+    "تظل حدود الإرسال وقواعد الوصول سارية.",
   "tenant.connection.sendPolicy.initiationToggle":
-    "السماح للوكلاء ببدء رسائل المجموعات",
+    "يمكن لموظفي الدعم بدء رسائل في المجموعات",
   "tenant.connection.sendPolicy.reason": "سبب هذا التغيير",
-  "tenant.connection.sendPolicy.reasonHelp":
-    "يُحفظ في سجل التدقيق لمساحة العمل.",
-  "tenant.connection.sendPolicy.loading":
-    "جار تحميل سياسة مراسلة المجموعات الحالية…",
-  "tenant.connection.sendPolicy.saved": "تم حفظ سياسة مراسلة المجموعات.",
-  "tenant.connection.sendPolicy.readOnly":
-    "يمكن لدورك عرض هذه السياسة، لكنه لا يتيح تغييرها.",
+  "tenant.connection.sendPolicy.reasonHelp": "يُحفظ في سجل التدقيق.",
+  "tenant.connection.sendPolicy.loading": "جارٍ التحميل…",
+  "tenant.connection.sendPolicy.saved": "تم الحفظ.",
+  "tenant.connection.sendPolicy.readOnly": "يمكنك رؤية هذا الإعداد دون تغييره.",
   "tenant.connection.sendPolicy.unavailable":
-    "سياسة مراسلة المجموعات غير متاحة لهذا الاتصال.",
-  "tenant.connection.sendPolicy.unavailableTitle":
-    "سياسة مراسلة المجموعات غير متاحة",
-  "tenant.connection.sendPolicy.errors.load":
-    "تعذر تحميل سياسة مراسلة المجموعات.",
-  "tenant.connection.sendPolicy.errors.save":
-    "تعذر حفظ سياسة مراسلة المجموعات.",
-  "tenant.connection.lifecycle.state.action_required": "بانتظار إجراء",
-  "tenant.connection.lifecycle.state.awaiting_auth": "بانتظار التفويض",
+    "لا يوجد لهذا الرقم إعداد لرسائل المجموعات.",
+  "tenant.connection.sendPolicy.unavailableTitle": "غير متاح",
+  "tenant.connection.sendPolicy.errors.load": "تعذر تحميل هذا الإعداد.",
+  "tenant.connection.sendPolicy.errors.save": "تعذر حفظ هذا الإعداد.",
+  "tenant.connection.lifecycle.state.action_required": "بانتظارك",
+  "tenant.connection.lifecycle.state.awaiting_auth": "بانتظار الربط",
   "tenant.connection.lifecycle.state.connecting": "جارٍ الاتصال",
-  "tenant.connection.lifecycle.state.degraded": "متدهور",
+  "tenant.connection.lifecycle.state.degraded": "غير مستقر",
   "tenant.connection.lifecycle.state.failed": "فاشل",
   "tenant.connection.lifecycle.state.failed_retryable":
     "بانتظار إعادة المحاولة",
@@ -2166,35 +2047,34 @@ export const arabicTenantMessages = {
   "tenant.connection.lifecycle.state.running": "قيد التنفيذ",
   "tenant.connection.lifecycle.state.working": "متصل",
   "tenant.connection.lifecycle.syncUnavailable":
-    "تتوفر إعادة المحاولة بعد فشل التحديث التلقائي للمجموعات.",
-  "tenant.connection.loadingLatestState": "جارٍ تحميل أحدث حالة…",
-  "tenant.connection.loadingState": "جارٍ تحميل حالة الاتصال",
-  "tenant.connection.loadingStateBody":
-    "جارٍ فحص التفويض والحالة والنشاط الأخير.",
-  "tenant.connection.method.linkedDevice": "جهاز مرتبط",
+    "يمكنك تحديث المجموعات هنا فقط إذا فشل التحديث التلقائي.",
+  "tenant.connection.loadingLatestState": "جارٍ التحميل…",
+  "tenant.connection.loadingState": "جارٍ تحميل الرقم",
+  "tenant.connection.loadingStateBody": "يستغرق ذلك لحظات.",
+  "tenant.connection.method.linkedDevice": "واتساب على هاتف",
   "tenant.connection.method.official": "واتساب الرسمي",
   "tenant.connection.mode.compatibility": "التوافق",
   "tenant.connection.mode.recommended": "قياسي",
   "tenant.connection.notReported": "غير مُبلغ عنه",
-  "tenant.connection.numberPending": "الرقم قيد الانتظار",
+  "tenant.connection.numberPending": "لا يوجد رقم بعد",
   "tenant.connection.metaCredential.body":
-    "استبدل رمز مستخدم النظام المنتهي من دون إعادة إنشاء هذا الاتصال. تستخدم الطلبات الجديدة الرمز البديل فورًا.",
+    "استبدل رمزًا منتهيًا. يبقى الرقم كما هو.",
   "tenant.connection.metaCredential.error": "تعذر استبدال رمز الوصول.",
   "tenant.connection.metaCredential.errorTitle": "لم يُستبدل رمز الوصول",
   "tenant.connection.metaCredential.help":
-    "الصق رمزًا صالحًا من Meta. يرسله WasalX مباشرة إلى مدير الأسرار الخاص ولا يخزنه في قاعدة بيانات التطبيق أو مساحة تخزين المتصفح.",
-  "tenant.connection.metaCredential.label": "رمز وصول مستخدم النظام",
+    "الصق رمزًا ساريًا من Meta. يُحفظ في مخزن آمن، لا في هذا المتصفح ولا في قاعدة بياناتنا، ولا يُعرض مرة أخرى.",
+  "tenant.connection.metaCredential.label": "رمز الوصول",
   "tenant.connection.metaCredential.readOnly":
     "يمكن للمالك أو المسؤول فقط استبدال هذا الرمز.",
   "tenant.connection.metaCredential.replace": "استبدال رمز الوصول",
   "tenant.connection.metaCredential.replacing": "جارٍ استبدال رمز الوصول…",
   "tenant.connection.metaCredential.success":
-    "تم استبدال رمز الوصول. تستخدمه طلبات الرسائل والوسائط الجديدة فورًا.",
+    "استُبدل رمز الوصول. تستخدمه الرسائل الجديدة الآن.",
   "tenant.connection.metaCredential.title": "الوصول إلى Meta",
   "tenant.connection.officialGroups.approvalRequired": "الموافقة على كل طلب",
   "tenant.connection.officialGroups.autoApprove": "الموافقة تلقائيًا",
   "tenant.connection.officialGroups.body":
-    "أنشئ مجموعة واتساب رسمية من هذا الاتصال بعد التحقق من الأهلية.",
+    "أنشئ مجموعة واتساب رسمية بهذا الرقم.",
   "tenant.connection.officialGroups.businessAccountRequired":
     "يتطلب حساب أعمال مؤهلًا على واتساب",
   "tenant.connection.officialGroups.checkAgain": "التحقق مرة أخرى",
@@ -2204,63 +2084,56 @@ export const arabicTenantMessages = {
   "tenant.connection.officialGroups.description": "الوصف",
   "tenant.connection.officialGroups.descriptionPlaceholder":
     "سياق اختياري للمشاركين",
-  "tenant.connection.officialGroups.errors.create":
-    "تعذر إرسال طلب المجموعة الرسمية.",
+  "tenant.connection.officialGroups.errors.create": "تعذر طلب المجموعة.",
   "tenant.connection.officialGroups.errors.eligibility":
-    "تعذر التحقق من الأهلية.",
-  "tenant.connection.officialGroups.existingAccepted":
-    "سبق قبول طلب هذه المجموعة.",
-  "tenant.connection.officialGroups.inviteOnly":
-    "ينضم المشاركون عن طريق الدعوة",
+    "تعذر التحقق من إمكانية إنشاء مجموعات بهذا الرقم.",
+  "tenant.connection.officialGroups.existingAccepted": "سبق طلب هذه المجموعة.",
+  "tenant.connection.officialGroups.inviteOnly": "ينضم الأشخاص بدعوة",
   "tenant.connection.officialGroups.joinApproval": "طلبات الانضمام",
-  "tenant.connection.officialGroups.maxParticipants": "حتى {count} مشارك",
-  "tenant.connection.officialGroups.newAccepted": "تم قبول طلب إنشاء المجموعة.",
+  "tenant.connection.officialGroups.maxParticipants": "حتى {count} أشخاص",
+  "tenant.connection.officialGroups.newAccepted": "طُلبت المجموعة.",
   "tenant.connection.officialGroups.readOnly":
-    "يستطيع دورك في مساحة العمل مراجعة أهلية المجموعات الرسمية، لكنه لا يستطيع إنشاء مجموعات.",
-  "tenant.connection.officialGroups.recheck": "إعادة التحقق من الأهلية",
-  "tenant.connection.officialGroups.requestFailedTitle":
-    "تعذر إرسال طلب المجموعة",
+    "يمكنك رؤية هذا دون إنشاء مجموعات.",
+  "tenant.connection.officialGroups.recheck": "التحقق مرة أخرى",
+  "tenant.connection.officialGroups.requestFailedTitle": "لم تُطلب المجموعة",
   "tenant.connection.officialGroups.requesting": "جارٍ إرسال الطلب…",
   "tenant.connection.officialGroups.requirements":
-    "تحقق من موضوع المجموعة وإعداد طلبات الانضمام قبل إنشائها.",
-  "tenant.connection.officialGroups.subject": "موضوع المجموعة",
-  "tenant.connection.officialGroups.subjectRequired": "أدخل موضوع المجموعة.",
+    "راجع الاسم وطريقة الانضمام قبل إنشاء المجموعة.",
+  "tenant.connection.officialGroups.subject": "اسم المجموعة",
+  "tenant.connection.officialGroups.subjectRequired": "أدخل اسم المجموعة.",
   "tenant.connection.officialGroups.subjectPlaceholder": "مجموعة دعم العملاء",
   "tenant.connection.officialGroups.title": "مجموعات واتساب الرسمية",
   "tenant.connection.officialGroups.unavailableBody":
-    "هذا الاتصال غير مؤهل حاليًا لإنشاء مجموعات رسمية.",
+    "لا يمكن لهذا الرقم إنشاء مجموعات رسمية الآن.",
   "tenant.connection.officialGroups.unavailableTitle":
     "المجموعات الرسمية غير متاحة",
   "tenant.connection.officialGroups.unsupportedNumbers":
     "قد لا تكون بعض أنواع الأرقام مدعومة",
   "tenant.connection.officialGroups.unverifiedBody":
-    "{message} لا يمكن إرسال طلب مجموعة حتى تأكيد الأهلية.",
-  "tenant.connection.officialGroups.unverifiedTitle": "لم يُتحقق من الأهلية",
-  "tenant.connection.officialGroups.verifying":
-    "جارٍ التحقق من أهلية المجموعة الرسمية…",
-  "tenant.connection.officialGroups.waitForConnection":
-    "صِل هذا الرقم قبل التحقق من أهلية المجموعة الرسمية.",
+    "{message} لا يمكنك إنشاء مجموعة حتى يتأكد ذلك.",
+  "tenant.connection.officialGroups.unverifiedTitle": "لم يُتحقق بعد",
+  "tenant.connection.officialGroups.verifying": "جارٍ التحقق…",
+  "tenant.connection.officialGroups.waitForConnection": "اربط هذا الرقم أولًا.",
   "tenant.connection.optional": "(اختياري)",
   "tenant.connection.protected": "محمي",
-  "tenant.connection.reauthenticate": "التحقق من الهوية",
+  "tenant.connection.reauthenticate": "تسجيل الدخول مجددًا",
   "tenant.connection.refreshFailedStatePreserved":
-    "{message} تظل آخر حالة اتصال مؤكدة ظاهرة.",
-  "tenant.connection.refreshState": "تحديث الحالة",
-  "tenant.connection.requestFailedTitle": "تعذر تأكيد الطلب",
-  "tenant.connection.retryRefresh": "إعادة محاولة التحديث",
+    "{message} ترى آخر وضع معروف.",
+  "tenant.connection.requestFailedTitle": "لم يتأكد هذا التغيير",
+  "tenant.connection.retryRefresh": "إعادة المحاولة",
   "tenant.connection.seconds": "{count} ثانية",
   "tenant.connection.sessionExpiredStatePreserved":
-    "انتهت جلستك. تظل آخر حالة اتصال مؤكدة ظاهرة.",
-  "tenant.connection.backToConnections": "العودة إلى الاتصالات",
-  "tenant.connection.notFoundTitle": "تعذّر العثور على هذا الاتصال",
+    "انتهت جلستك. ترى آخر وضع معروف.",
+  "tenant.connection.backToConnections": "العودة إلى الأرقام",
+  "tenant.connection.notFoundTitle": "لم يُعثر على هذا الرقم",
   "tenant.connection.notFoundBody": "ربما حُذف، أو ربما يتبع مساحة عمل أخرى.",
   "tenant.connection.signInAgain": "تسجيل الدخول مجددًا",
-  "tenant.connection.unavailable": "تفاصيل الاتصال غير متاحة",
+  "tenant.connection.unavailable": "هذا الرقم غير متاح",
   "tenant.group.allConnections": "كل الأرقام",
   "tenant.group.automationNamed": "أتمتة {name}",
   "tenant.group.bulk.actionsLabel": "إجراءات المجموعات المحددة",
   "tenant.group.bulk.activateBody":
-    "يمكن للمجموعات النشطة توجيه رسائل واتساب الجديدة إلى سير عمل الدعم.",
+    "يمكن للرسائل الجديدة في هذه المجموعات فتح حالات.",
   "tenant.group.bulk.activateSelected": "تشغيل",
   "tenant.group.bulk.activateSelectedOpen": "تشغيل",
   "tenant.group.bulk.activateTitle": "هل تريد تشغيل {count} من المجموعات؟",
@@ -2272,12 +2145,11 @@ export const arabicTenantMessages = {
   "tenant.group.bulk.dismissLabel": "تجاهل تحديث المجموعات",
   "tenant.group.bulk.error": "تعذر تحديث المجموعات المحددة.",
   "tenant.group.bulk.more": "{count} أخرى",
-  "tenant.group.bulk.notReady": "مجموعة محددة واحدة أو أكثر غير جاهزة للتفعيل.",
-  "tenant.group.bulk.limit":
-    "يمكن تحديد {count} مجموعة كحد أقصى لكل تحديث. ألغِ تحديد بعض المجموعات للمتابعة.",
+  "tenant.group.bulk.notReady": "بعض هذه المجموعات غير جاهزة للتشغيل.",
+  "tenant.group.bulk.limit": "اختر حتى {count} مجموعة في المرة.",
   "tenant.group.bulk.partial": "تم تحديث {succeeded}؛ وفشل {failed}.",
   "tenant.group.bulk.pauseBody":
-    "تتوقف المجموعات المعلّقة عن توجيه الرسائل الجديدة حتى تفعيلها مجددًا.",
+    "لن تفتح الرسائل الجديدة في هذه المجموعات حالات.",
   "tenant.group.bulk.pauseSelected": "إيقاف",
   "tenant.group.bulk.pauseSelectedOpen": "إيقاف",
   "tenant.group.bulk.pauseTitle": "هل تريد إيقاف {count} من المجموعات؟",
@@ -2294,53 +2166,53 @@ export const arabicTenantMessages = {
   "tenant.group.membersUnavailable": "عدد الأعضاء غير متاح من واتساب",
   "tenant.group.columns.rule": "تُفتح حالة عند",
   "tenant.group.configuration.blockers.acknowledgement":
-    "أضف رسالة تأكيد الاستلام.",
+    "اكتب الرسالة إلى المجموعة.",
   "tenant.group.configuration.blockers.agentPrefix":
     "أضف التسمية الظاهرة قبل ردود الموظفين.",
   "tenant.group.configuration.blockers.afterHoursDestinationUnavailable":
-    "وجهة الدعم المحددة خارج ساعات العمل غير متاحة.",
+    "الفريق المحدد لخارج ساعات العمل غير متاح.",
   "tenant.group.configuration.blockers.calendar": "اختر جدولًا.",
   "tenant.group.configuration.blockers.calendarUnavailable":
-    "تقويم ساعات العمل المحدد غير متاح.",
-  "tenant.group.configuration.blockers.caseWorkspace":
-    "مساحة عمل الدعم غير جاهزة.",
-  "tenant.group.configuration.blockers.connection": "اتصال واتساب غير متصل.",
+    "الجدول المختار غير متاح.",
+  "tenant.group.configuration.blockers.caseWorkspace": "نظام الدعم غير جاهز.",
+  "tenant.group.configuration.blockers.connection": "الرقم غير متصل.",
   "tenant.group.configuration.blockers.configuration": "أكمل الإعداد أولًا.",
   "tenant.group.configuration.blockers.destination": "اختر فريقًا.",
   "tenant.group.configuration.blockers.destinationDenied":
-    "لا تستطيع وجهة الدعم المحددة استقبال حالات دعم جديدة.",
+    "لا يمكن للفريق المختار استقبال حالات جديدة.",
   "tenant.group.configuration.blockers.destinationUnavailable":
-    "وجهة الدعم المحددة غير متاحة.",
+    "الفريق المختار غير متاح.",
   "tenant.group.configuration.blockers.fixedOwner": "اختر شخصًا.",
   "tenant.group.configuration.blockers.identifierLimit":
-    "يجب أن يكون الحد الأقصى للمعرّفات بين {min} و{max}.",
-  "tenant.group.configuration.blockers.name": "أضف اسم عرض للمجموعة.",
+    "يجب أن يكون عدد المراجع في الرسالة بين {min} و{max}.",
+  "tenant.group.configuration.blockers.name": "أدخل اسمًا للمجموعة.",
   "tenant.group.configuration.blockers.noTriggers": "لا يوجد شيء مفعّل في هذه القاعدة.",
   "tenant.group.configuration.blockers.ownerUnavailable":
-    "المالك المحدد غير متاح لهذه الوجهة.",
+    "الشخص المختار ليس في هذا الفريق.",
   "tenant.group.configuration.blockers.pendingOperation":
-    "انتظر حتى تكتمل عملية الاتصال.",
+    "انتظر حتى يكتمل التغيير على الرقم.",
   "tenant.group.configuration.blockers.readinessUnavailable":
-    "تعذر التحقق من الجاهزية المباشرة.",
+    "تعذر التحقق من جاهزية المجموعة.",
   "tenant.group.configuration.blockers.retention":
-    "يجب أن تكون مدة الاحتفاظ بين {min} و{max} يومًا.",
+    "يجب أن تكون أيام الاحتفاظ بالرسائل بين {min} و{max}.",
   "tenant.group.configuration.blockers.routingLoading":
-    "ما زالت خيارات التوجيه قيد التحميل.",
+    "ما زالت الفرق وساعات العمل قيد التحميل.",
   "tenant.group.configuration.blockers.routingUnverified":
-    "تعذر التحقق من خيارات التوجيه.",
+    "تعذر التحقق من الفرق وساعات العمل.",
   "tenant.group.configuration.blockers.ruleInactive": "هذه القاعدة غير مستخدمة بعد.",
   "tenant.group.configuration.blockers.ruleReadiness":
-    "تعذر التحقق من جاهزية مجموعة القواعد.",
+    "تعذر التحقق من القاعدة.",
   "tenant.group.configuration.blockers.ruleSet": "اختر قاعدة.",
   "tenant.group.configuration.blockers.ruleUnavailable":
-    "مجموعة القواعد المحددة غير متاحة.",
+    "القاعدة المختارة غير متاحة.",
   "tenant.group.configuration.blockers.servicePolicyUnavailable":
-    "سياسة الخدمة المحددة غير متاحة.",
-  "tenant.group.configuration.blockers.session": "لا يملك الاتصال جلسة نشطة.",
+    "هدف الرد المختار غير متاح.",
+  "tenant.group.configuration.blockers.session": "الرقم غير مرتبط بواتساب.",
   "tenant.group.configuration.blockers.syncStale":
-    "حدّث قائمة مجموعات المزوّد قبل التفعيل.",
-  "tenant.group.configuration.blockers.webhook": "مسار واتساب الوارد غير نشط.",
-  "tenant.group.configuration.blockers.worker": "عامل الجهاز المرتبط غير جاهز.",
+    "حدّث مجموعات هذا الرقم أولًا.",
+  "tenant.group.configuration.blockers.webhook":
+    "لا يستقبل هذا الرقم الرسائل الآن.",
+  "tenant.group.configuration.blockers.worker": "ما زال الرقم قيد التشغيل.",
   "tenant.group.configuration.closeLabel": "إغلاق إعدادات المجموعة",
   "tenant.group.configuration.context.name": "الاسم في WasalX",
   "tenant.group.configuration.context.ruleOption":
@@ -2348,27 +2220,28 @@ export const arabicTenantMessages = {
   "tenant.group.configuration.context.ruleSet": "القاعدة",
   "tenant.group.configuration.context.selectRuleSet": "اختر قاعدة",
   "tenant.group.configuration.context.sourceName": "اسم واتساب: {name}",
-  "tenant.group.configuration.context.state": "حالة المجموعة",
+  "tenant.group.configuration.context.state": "الوضع",
   "tenant.group.configuration.defaultAcknowledgement":
-    "شكرًا — استلمنا رسالتك، وسيرد فريقنا قريبًا.",
+    "شكرًا، استلمنا رسالتك، وسيرد فريقنا قريبًا.",
   "tenant.group.configuration.defaultAgentPrefix": "الموظف",
   "tenant.group.configuration.discard.body":
     "لم تُحفظ تغييراتك على هذه المجموعة.",
   "tenant.group.configuration.discard.confirm": "تجاهل التغييرات",
   "tenant.group.configuration.discard.keepEditing": "متابعة التعديل",
   "tenant.group.configuration.discard.title": "تجاهل التغييرات غير المحفوظة؟",
-  "tenant.group.configuration.errors.load": "تعذر تحميل إعدادات المجموعة.",
-  "tenant.group.configuration.errors.routingLoad": "تعذر تحميل خيارات التوجيه.",
-  "tenant.group.configuration.errors.save": "تعذر حفظ إعدادات المجموعة.",
+  "tenant.group.configuration.errors.load": "تعذر تحميل المجموعة.",
+  "tenant.group.configuration.errors.routingLoad":
+    "تعذر تحميل الفرق وساعات العمل.",
+  "tenant.group.configuration.errors.save": "تعذر حفظ المجموعة.",
   "tenant.group.configuration.footer.clean": "لا توجد تغييرات غير محفوظة",
   "tenant.group.configuration.footer.save": "حفظ",
   "tenant.group.configuration.footer.saveActivate": "حفظ وتشغيل",
   "tenant.group.configuration.footer.saved": "تم الحفظ",
   "tenant.group.configuration.footer.saving": "جارٍ الحفظ…",
   "tenant.group.configuration.footer.unsaved": "تغييرات غير محفوظة",
-  "tenant.group.configuration.loading": "جارٍ تحميل إعدادات المجموعة…",
+  "tenant.group.configuration.loading": "جارٍ تحميل المجموعة…",
   "tenant.group.configuration.loadingDescription":
-    "جارٍ تحميل تفاصيل مجموعة واتساب…",
+    "جارٍ تحميل تفاصيل المجموعة…",
   "tenant.group.configuration.messages.acknowledgement": "الرسالة",
   "tenant.group.configuration.messages.acknowledgementHelp": "تُرسل عند فتح حالة.",
   "tenant.group.configuration.messages.agentIdentityFooter": "أسفل الرسالة",
@@ -2386,21 +2259,20 @@ export const arabicTenantMessages = {
   "tenant.group.configuration.messages.mediaTitle": "قبول الملفات",
   "tenant.group.configuration.messages.retentionDays": "الاحتفاظ برسائل الحالات (أيام)",
   "tenant.group.configuration.noRuleSets":
-    "لا تتوفر مجموعات قواعد. أنشئ مجموعة قواعد وفعّلها قبل تفعيل هذه المجموعة.",
+    "لا توجد قواعد بعد. انشر قاعدة أولًا.",
   "tenant.group.configuration.notFoundBody":
-    "ربما أزيلت المجموعة أو لا تنتمي إلى مساحة العمل الحالية.",
+    "ربما أُزيلت أو أنها تتبع مساحة عمل أخرى.",
   "tenant.group.configuration.notFoundTitle": "المجموعة غير موجودة",
-  "tenant.group.configuration.readOnlyBody":
-    " يمكنك مراجعة هذه الإعدادات، لكن دورك في مساحة العمل لا يسمح بتغييرها.",
+  "tenant.group.configuration.readOnlyBody": " يمكنك الاطلاع دون تغيير أي شيء.",
   "tenant.group.configuration.readOnlyTitle": "للقراءة فقط.",
   "tenant.group.configuration.readiness.blockedBody": "أكمل ما يلي قبل تشغيل المجموعة:",
   "tenant.group.configuration.readiness.blockedTitle": "ليست جاهزة بعد",
   "tenant.group.configuration.readiness.activeRefreshTitle":
-    "يجب اجتياز الفحوصات المباشرة قبل الحفظ",
+    "عالج هذه قبل الحفظ",
   "tenant.group.configuration.readiness.activeRefreshBody":
-    "تبقى هذه المجموعة نشطة. عالج الفحوصات أدناه، أو حدّث قائمة مجموعات المزود إذا كان أحد الفحوصات قديمًا، قبل حفظ إعداداتها أو إعادة تفعيلها.",
+    "تبقى المجموعة تعمل.",
   "tenant.group.configuration.readiness.readyBody":
-    "الإعدادات المطلوبة والاعتماديات المباشرة جاهزة. تفعيل هذه المجموعة لا يرسل رسالة؛ ويُضاف إشعار مساحة العمل إلى رسالة تأكيد حالة الدعم الناجحة التالية.",
+    "لا يُرسل شيء عند تشغيل المجموعة.",
   "tenant.group.configuration.readiness.readyTitle": "جاهزة",
   "tenant.group.configuration.routing.alwaysActive": "مفتوح دائمًا",
   "tenant.group.configuration.routing.assignment": "المسؤول",
@@ -2408,19 +2280,19 @@ export const arabicTenantMessages = {
   "tenant.group.configuration.routing.assignmentFixed": "الشخص نفسه دائمًا",
   "tenant.group.configuration.routing.assignmentUnassigned": "لا أحد حتى الآن",
   "tenant.group.configuration.routing.availableForCases":
-    "يمكنها استقبال حالات الدعم",
+    "يمكنه استقبال الحالات",
   "tenant.group.configuration.routing.afterHoursAcknowledgement": "الرد تلقائيًا",
   "tenant.group.configuration.routing.afterHoursDestination": "إرسال الحالات الجديدة إلى",
   "tenant.group.configuration.routing.afterHoursHelp": "يُستخدم خارج ساعات العمل فقط. اترك الحقلين فارغين كي لا يتغير شيء.",
   "tenant.group.configuration.routing.businessHours": "ساعات العمل",
   "tenant.group.configuration.routing.calendar": "الجدول",
   "tenant.group.configuration.routing.cannotCreateCases":
-    "لا يمكنها استقبال حالات دعم جديدة",
+    "لا يمكنه استقبال حالات جديدة",
   "tenant.group.configuration.routing.destination": "الفريق",
   "tenant.group.configuration.routing.fixedOwner": "الشخص",
   "tenant.group.configuration.routing.followCalendar": "حسب جدول",
   "tenant.group.configuration.routing.loading": "جارٍ تحميل الفرق…",
-  "tenant.group.configuration.routing.ownerAvailable": "متاح لهذه الوجهة",
+  "tenant.group.configuration.routing.ownerAvailable": "في هذا الفريق",
   "tenant.group.configuration.routing.priority": "الأولوية",
   "tenant.group.configuration.routing.priorityHigh": "عالية",
   "tenant.group.configuration.routing.priorityLow": "منخفضة",
@@ -2430,14 +2302,14 @@ export const arabicTenantMessages = {
   "tenant.group.configuration.routing.searchPolicies": "اختر هدفًا",
   "tenant.group.configuration.routing.searchTeams": "اختر فريقًا",
   "tenant.group.configuration.routing.selectionPreserved":
-    "تظل الاختيارات المحفوظة ظاهرة أثناء التحقق من الخيارات.",
+    "تبقى اختياراتك كما هي.",
   "tenant.group.configuration.routing.servicePolicy": "الهدف",
   "tenant.group.configuration.routing.unavailable": "تعذّر تحميل الفرق",
   "tenant.group.configuration.routing.workspaceTimezone":
     "المنطقة الزمنية لمساحة العمل",
   "tenant.group.configuration.ruleOptionsUnavailable":
-    "تعذر تحميل خيارات مجموعات القواعد. تظل الاختيارات الحالية ظاهرة.",
-  "tenant.group.configuration.saveFailedTitle": "تعذر حفظ الإعدادات",
+    "تعذر تحميل القواعد. يبقى اختيارك كما هو.",
+  "tenant.group.configuration.saveFailedTitle": "لم تُحفظ المجموعة",
   "tenant.group.configuration.saved": "تم حفظ المجموعة.",
   "tenant.group.configuration.state.draft": "مسودة",
   "tenant.group.invite.title": "دعوة إلى المجموعة",
@@ -2458,32 +2330,31 @@ export const arabicTenantMessages = {
   "tenant.group.invite.copyFailed":
     "تعذّر نسخ الرابط. يمكنك إظهاره ونسخه يدويًا.",
   "tenant.group.invite.getFailed": "تعذّر الحصول على رابط الدعوة الحالي.",
-  "tenant.group.invite.unconfirmed": "تعذّر تأكيد استبدال الرابط.",
-  "tenant.group.invite.checkReset": "تكرار محاولة إعادة التعيين",
-  "tenant.group.invite.reconcileTitle":
-    "هل تريد تكرار محاولة إعادة التعيين السابقة؟",
+  "tenant.group.invite.unconfirmed": "لا نعرف إن استُبدل الرابط.",
+  "tenant.group.invite.checkReset": "التحقق من آخر استبدال",
+  "tenant.group.invite.reconcileTitle": "التحقق من آخر استبدال؟",
   "tenant.group.invite.reconcileBody":
-    "إذا لم يصل الطلب السابق إلى الخدمة، فسيُستبدل الرابط. وإذا نجح الطلب بالفعل، فستحصل على الرابط الحالي.",
+    "إذا استُبدل الرابط فستحصل على الجديد. وإذا لم يُستبدل فسيُستبدل الآن.",
   "tenant.group.invite.getting": "جارٍ الحصول على رابط الدعوة الحالي…",
-  "tenant.group.invite.replacing": "في انتظار تأكيد إعادة تعيين الرابط…",
+  "tenant.group.invite.replacing": "جارٍ استبدال الرابط…",
   "tenant.group.invite.copying": "جارٍ نسخ رابط الدعوة…",
-  "tenant.group.configuration.title": "إعداد المجموعة",
-  "tenant.group.configuration.unavailable": "إعدادات المجموعة غير متاحة",
+  "tenant.group.configuration.title": "إعدادات المجموعة",
+  "tenant.group.configuration.unavailable": "هذه المجموعة غير متاحة",
   "tenant.group.history.access.add": "إضافة وصول",
-  "tenant.group.history.access.empty": "لم يُمنح الوصول لأي فريق أو عضو بعد.",
+  "tenant.group.history.access.empty": "لم يُضف أحد بعد.",
   "tenant.group.history.access.granted": "أُضيف الوصول إلى سجل المجموعة.",
   "tenant.group.history.access.help":
-    "الوصول إلى التذكرة لا يمنح تلقائيًا الوصول إلى سجل المجموعة.",
-  "tenant.group.history.access.member": "عضو الفريق",
+    "من يرى حالات المجموعة لا يرى سجلها إلا إذا أضفته.",
+  "tenant.group.history.access.member": "شخص",
   "tenant.group.history.access.revoked": "أُزيل الوصول إلى سجل المجموعة.",
   "tenant.group.history.access.saveFirst": "احفظ تغييراتك قبل تعديل الوصول.",
-  "tenant.group.history.access.searchMembers": "ابحث عن أعضاء الفريق",
-  "tenant.group.history.access.searchTeams": "ابحث عن فرق الدعم",
-  "tenant.group.history.access.team": "فريق الدعم",
+  "tenant.group.history.access.searchMembers": "البحث عن أشخاص",
+  "tenant.group.history.access.searchTeams": "البحث عن فرق",
+  "tenant.group.history.access.team": "فريق",
   "tenant.group.history.access.title": "من يمكنه القراءة",
   "tenant.group.history.access.type": "منح الوصول إلى",
-  "tenant.group.history.access.unknownMember": "عضو فريق غير متاح",
-  "tenant.group.history.access.unknownTeam": "فريق دعم غير متاح",
+  "tenant.group.history.access.unknownMember": "شخص غير متاح",
+  "tenant.group.history.access.unknownTeam": "فريق غير متاح",
   "tenant.group.history.access.updating": "جارٍ التحديث…",
   "tenant.group.history.captureBody": "يبدأ عند الحفظ. لا تُستورد الرسائل السابقة أبدًا.",
   "tenant.group.history.captureTitle": "الاحتفاظ بالرسائل الجديدة",
@@ -2494,29 +2365,27 @@ export const arabicTenantMessages = {
   "tenant.group.history.notStarted": "لم يبدأ السجل بعد.",
   "tenant.group.history.retention": "الاحتفاظ بالرسائل (أيام)",
   "tenant.group.history.retentionHelp":
-    "تُحذف السجلات المحفوظة وفق قواعد الخصوصية والحجز القانوني.",
+    "تُحذف الرسائل الأقدم، ما عدا البيانات المحمية من الحذف.",
   "tenant.group.history.saved": "تم حفظ السجل.",
   "tenant.group.history.started": "بدأ السجل {time}",
   "tenant.group.history.title": "السجل",
   "tenant.group.history.visibility": "القراء",
-  "tenant.group.history.visibilityAll": "كل فريق الدعم",
+  "tenant.group.history.visibilityAll": "كل الفريق",
   "tenant.group.history.visibilityRestricted": "فرق وأشخاص محددون",
   "tenant.group.history.workspaceDisabled":
-    "فعّل إعدادات سجل المجموعات من الإعدادات قبل التقاط الرسائل.",
-  "tenant.group.configureNamed": "إعداد {name}",
+    "فعّل سجل المجموعات من الإعدادات أولًا.",
+  "tenant.group.configureNamed": "إعدادات {name}",
   "tenant.group.empty.noMatchBody": "جرّب بحثًا أو عامل تصفية آخر.",
   "tenant.group.empty.noMatchTitle": "لا توجد مجموعات مطابقة",
-  "tenant.group.empty.noneBody":
-    "ستظهر المجموعات هنا بعد مزامنتها من حساب واتساب متصل.",
+  "tenant.group.empty.noneBody": "أضف رقمك إلى مجموعة في واتساب وستظهر هنا.",
   "tenant.group.empty.noneTitle": "لا توجد مجموعات بعد",
-  "tenant.group.filterByConnection": "تصفية المجموعات حسب الاتصال",
+  "tenant.group.filterByConnection": "تصفية المجموعات حسب الرقم",
   "tenant.group.routing.available": "متاح",
   "tenant.group.routing.clear": "مسح {field}",
   "tenant.group.routing.noMatches": "لا توجد خيارات مطابقة",
   "tenant.group.routing.optional": "(اختياري)",
   "tenant.group.routing.options": "خيارات {field}",
-  "tenant.group.routing.unavailableSelection":
-    "وجهة الدعم المحددة سابقا غير متاحة",
+  "tenant.group.routing.unavailableSelection": "الفريق المحفوظ غير متاح",
   "tenant.group.search": "البحث في المجموعات",
   "tenant.group.loadOlder": "تحميل مجموعات إضافية",
   "tenant.group.loadingOlder": "جارٍ تحميل مجموعات إضافية…",
@@ -2527,29 +2396,34 @@ export const arabicTenantMessages = {
   "tenant.group.state.paused": "متوقفة",
   "tenant.group.viewNamed": "عرض {name}",
   "tenant.group.configuration.messages.workflowManaged":
-    "تُدار بواسطة سير عمل التذاكر في الأتمتة.",
+    "يُضبط من الأتمتة ضمن قواعد الحالات.",
   "tenant.metaSignup.scopeChanged": "لم يعد هذا الإعداد يطابق الرقم المحدد. أغلقه ثم افتح الرقم مجددًا.",
-  "tenant.metaSignup.reconnect.unavailable": "تجديد الوصول غير متاح هنا. أغلق هذه الشاشة واطلب من المسؤول مراجعة الاتصال.",
+  "tenant.metaSignup.reconnect.unavailable":
+    "لا يمكن تجديد الوصول هنا. اطلب من مسؤول مراجعة الرقم.",
   "tenant.metaSignup.reconnect.sdkUnavailable": "تعذّر تحميل Meta. تحقّق من الشبكة وإعدادات المتصفح، ثم افتح هذا الرقم مجددًا.",
   "tenant.metaSignup.reconnect.title": "تجديد الوصول إلى Meta",
-  "tenant.metaSignup.reconnect.waiting": "ما زال تغيير آخر على هذا الاتصال قيد التنفيذ. انتظر اكتماله قبل البدء. يمكنك مراجعة تجديد بدأ من قبل.",
+  "tenant.metaSignup.reconnect.waiting":
+    "ما زال تغيير آخر على هذا الرقم قيد التنفيذ. انتظر اكتماله. يمكنك مراجعة تجديد بدأ من قبل.",
   "tenant.metaSignup.reconnect.finishChanges": "أكمل تغييراتك المفتوحة أو تجاهلها قبل تجديد الوصول.",
-  "tenant.metaSignup.reconnect.target": "الاتصال:",
-  "tenant.metaSignup.reconnect.body": "يبقى حساب Meta والرقم كما هما، ويبقى الاتصال متوقفًا مؤقتًا. لا يبدأ التجديد المراسلة ولا يغيّر البوتات.",
+  "tenant.metaSignup.reconnect.target": "الرقم:",
+  "tenant.metaSignup.reconnect.body":
+    "يبقى حساب Meta كما هو ويبقى الرقم متوقفًا مؤقتًا. لا تبدأ رسائل ولا يتغير أي بوت.",
   "tenant.metaSignup.reconnect.billing": "تبقى الفوترة كما هي. لا يؤكد التجديد الجهة الدافعة أو وسيلة الدفع أو مالك الحساب.",
   "tenant.metaSignup.reconnect.open": "تجديد الوصول عبر Meta",
   "tenant.metaSignup.reconnect.prepare": "تحضير تجديد الوصول",
   "tenant.metaSignup.reconnect.choose": "تأكيد الحساب والرقم الحاليين",
   "tenant.metaSignup.reconnect.select": "تجديد الوصول مع إبقاء الاتصال متوقفًا",
-  "tenant.metaSignup.reconnect.back": "العودة إلى الاتصال",
+  "tenant.metaSignup.reconnect.back": "العودة إلى الرقم",
   "tenant.metaSignup.reconnect.status.SELECTION_REQUIRED": "تم تأكيد الوصول. اختر الحساب والرقم نفسيهما للتجديد.",
-  "tenant.metaSignup.reconnect.status.PROVISIONING": "جارٍ حفظ الوصول الجديد. يبقى الاتصال متوقفًا مؤقتًا…",
-  "tenant.metaSignup.reconnect.status.COMPLETED": "تم تجديد الوصول. ما زال الاتصال متوقفًا مؤقتًا. لم يتم التحقق من الإرسال أو الاستقبال أو الدفع.",
+  "tenant.metaSignup.reconnect.status.PROVISIONING":
+    "جارٍ حفظ الوصول الجديد. يبقى الرقم متوقفًا مؤقتًا…",
+  "tenant.metaSignup.reconnect.status.COMPLETED":
+    "تم تجديد الوصول. ما زال الرقم متوقفًا مؤقتًا. لم يتم التحقق من الإرسال أو الاستقبال أو الدفع.",
   "tenant.metaSignup.reconnect.status.UNCONFIRMED": "لم يتأكد التجديد. تحقّق من الحالة المحفوظة قبل أي تغيير آخر.",
   "tenant.metaSignup.reason.META_SIGNUP_RECONNECT_TARGET_CHANGED":
-    "تغيّر الاتصال أثناء التجديد. تحقّق من حالته الحالية وعالج التغيير قبل تحضير تفويض جديد.",
+    "تغيّر الرقم أثناء التجديد. تحقق منه ثم ابدأ من جديد.",
   "tenant.metaSignup.reason.META_SIGNUP_RECONNECT_PAUSE_REQUIRED":
-    "أوقف اتصال Meta هذا مؤقتًا وانتظر اكتمال العمليات المعلّقة قبل تجديد الوصول.",
+    "أوقف هذا الرقم مؤقتًا وانتظر اكتمال التغييرات الجارية قبل تجديد الوصول.",
   "tenant.metaSignup.title": "الربط مع Meta",
   "tenant.metaSignup.ownership": "استخدم حساب Meta ورقمًا لديك صلاحية إدارتهما.",
   "tenant.metaSignup.billing": "تدير الدفع مع Meta مباشرة. لم يتحقق WasalX من وسيلة الدفع أو الجهة التي تدفع فعليًا.",
@@ -2567,22 +2441,23 @@ export const arabicTenantMessages = {
   "tenant.metaSignup.pinHelp": "اختر رمزًا من ستة أرقام لتسجيل هذا الرقم لدى Meta. يُرسل بأمان ولا يُعرض مرة أخرى.",
   "tenant.metaSignup.pinResumeHelp": "يستخدم WasalX البيانات المحفوظة. إذا لم يكن الرمز المحفوظ متاحًا، فأدخل الرمز نفسه المكوّن من ستة أرقام الذي اخترته سابقًا. لا تختر رمزًا جديدًا.",
   "tenant.metaSignup.resumeSelect": "متابعة الإعداد",
-  "tenant.metaSignup.workflow": "افتح الاتصال للتحقق منه، ثم اختر البوت من الأتمتة. ربط الرقم لا يشغّل أي بوت.",
+  "tenant.metaSignup.workflow":
+    "افتح الرقم للتحقق منه، ثم اختر البوت من الأتمتة. لم يُشغّل أي بوت.",
   "tenant.metaSignup.prepare": "تحضير إعداد Meta",
   "tenant.metaSignup.preparing": "جارٍ التحضير…",
   "tenant.metaSignup.connect": "المتابعة مع Meta",
   "tenant.metaSignup.select": "ربط الرقم المحدد",
-  "tenant.metaSignup.view": "عرض الاتصال",
+  "tenant.metaSignup.view": "فتح الرقم",
   "tenant.metaSignup.discover": "التحقق من الأرقام المتاحة",
   "tenant.metaSignup.cancel": "إلغاء هذا الإعداد",
   "tenant.metaSignup.refresh": "التحقق من الحالة المحفوظة",
-  "tenant.metaSignup.manual": "استخدام الإعداد اليدوي المتقدم",
+  "tenant.metaSignup.manual": "الإعداد يدويًا",
   "tenant.metaSignup.readiness.authorization": "الوصول إلى Meta",
   "tenant.metaSignup.readiness.number": "تسجيل الرقم",
   "tenant.metaSignup.readiness.subscription": "استقبال الرسائل",
   "tenant.metaSignup.readiness.messaging": "إرسال الرسائل",
   "tenant.metaSignup.readiness.payment": "الدفع لدى Meta",
-  "tenant.metaSignup.value.PENDING": "قيد الانتظار",
+  "tenant.metaSignup.value.PENDING": "بالانتظار",
   "tenant.metaSignup.value.VERIFIED": "تم التحقق",
   "tenant.metaSignup.value.FAILED": "يتطلب الانتباه",
   "tenant.metaSignup.value.UNKNOWN": "لم يتم التحقق",
@@ -2606,18 +2481,18 @@ export const arabicTenantMessages = {
   "tenant.metaSignup.status.CANCELLED": "أُلغي الإعداد. لم يُحذف شيء من Meta.",
   "tenant.metaSignup.status.EXPIRED": "انتهت صلاحية هذا الإعداد. ابدأ إعدادًا جديدًا للمتابعة.",
   "tenant.metaSignup.reason.META_SIGNUP_NOT_CONFIGURED":
-    "يتطلب الإعداد الموجّه تهيئة مساحة العمل. تواصل مع المسؤول أو استخدم الإعداد اليدوي.",
-  "tenant.metaSignup.reason.META_SIGNUP_EXPIRED": "حضّر تفويضًا جديدًا للمتابعة.",
+    "الإعداد مع Meta غير جاهز هنا. اسأل المسؤول، أو أعدّه يدويًا.",
+  "tenant.metaSignup.reason.META_SIGNUP_EXPIRED": "ابدأ من جديد للمتابعة.",
   "tenant.metaSignup.reason.META_SIGNUP_CONSUMED":
-    "تم التعامل مع هذا التفويض بالفعل. تحقّق من حالته المحفوظة.",
+    "استُخدم تسجيل الدخول هذا من قبل. تحقق من حالته المحفوظة.",
   "tenant.metaSignup.reason.META_SIGNUP_STATE_INVALID":
     "تغيّر الإعداد المحفوظ. تحقّق من حالته الحالية قبل المتابعة.",
   "tenant.metaSignup.reason.META_SIGNUP_REVISION_CONFLICT":
     "غيّر تحديث آخر هذا الإعداد. تحقّق من حالته الحالية.",
   "tenant.metaSignup.reason.META_SIGNUP_EXCHANGE_REJECTED":
-    "لم تقبل Meta التفويض. ابدأ إعدادًا جديدًا بعد حل المشكلة لدى Meta.",
+    "لم تقبل Meta تسجيل الدخول. عالج المشكلة لدى Meta، ثم ابدأ من جديد.",
   "tenant.metaSignup.reason.META_SIGNUP_EXCHANGE_UNKNOWN":
-    "تعذّر تأكيد التفويض. تواصل مع المسؤول قبل البدء مجددًا.",
+    "لم نتمكن من تأكيد تسجيل الدخول. اسأل المسؤول قبل البدء من جديد.",
   "tenant.metaSignup.reason.META_SIGNUP_CREDENTIAL_UNAVAILABLE":
     "الوصول الآمن غير متاح. تواصل مع المسؤول.",
   "tenant.metaSignup.recovery.checkNumbers": "الوصول المحفوظ غير متاح. تحقّق من الأرقام المتاحة أولًا. إذا انقطع ذلك، فتحقّق من الحالة المحفوظة قبل المحاولة مجددًا. إذا ظل الوصول غير متاح، فتواصل مع المسؤول. للتوقف، ألغِ هذا الإعداد عند ظهور الزر.",
@@ -2635,11 +2510,11 @@ export const arabicTenantMessages = {
   "tenant.metaSignup.reason.META_SIGNUP_MODE_UNKNOWN":
     "يتطلب نوع إعداد هذا الرقم المراجعة قبل ربطه.",
   "tenant.metaSignup.reason.META_SIGNUP_COEXISTENCE_REQUIRED":
-    "يستخدم هذا الرقم تطبيق واتساب للأعمال ويتطلب إعدادًا منفصلًا للاستخدام المشترك.",
+    "يستخدم هذا الرقم تطبيق واتساب للأعمال. اختر هذا الخيار في البداية.",
   "tenant.metaSignup.reason.META_SIGNUP_EXISTING_NUMBER_REVIEW":
     "لهذا الرقم إعداد حالي بالفعل. راجع الوصول أو النقل قبل إجراء تغييرات.",
   "tenant.metaSignup.reason.META_SIGNUP_ASSET_CONFLICT":
-    "لا يمكن ربط هذا الرقم هنا. اطلب من المسؤول مراجعة اتصاله الحالي.",
+    "لا يمكن ربط هذا الرقم هنا. اطلب من المسؤول معرفة أين يُستخدم الآن.",
   "tenant.metaSignup.reason.META_SIGNUP_REGISTRATION_REJECTED":
     "لم تقبل Meta تسجيل الرقم. راجع متطلبات الرقم لدى Meta.",
   "tenant.metaSignup.reason.META_SIGNUP_REGISTRATION_UNKNOWN":
@@ -2654,18 +2529,16 @@ export const arabicTenantMessages = {
   "tenant.metaCoexistence.signup.STANDARD": "إنه رقم جديد",
   "tenant.metaCoexistence.signup.BUSINESS_APP": "في تطبيق واتساب للأعمال",
   "tenant.metaCoexistence.signup.eligibility":
-    "تتحقق Meta من الأهلية أثناء الإعداد. استخدم تطبيق واتساب للأعمال بالإصدار 2.24.17 أو أحدث. يربط هذا الخيار رقم التطبيق الحالي المدعوم دون رمز تسجيل.",
+    "استخدم تطبيق واتساب للأعمال بالإصدار 2.24.17 أو أحدث. تتحقق Meta من إمكانية استخدام الرقم. لا تحتاج إلى رمز PIN.",
   "tenant.metaCoexistence.signup.devices":
-    "قد تحتاج بعض الأجهزة المرتبطة إلى إلغاء الربط وإعادته، وبعضها غير مدعوم. اتبع تعليمات Meta واستخدم الهاتف الأساسي إذا تعذر الإرسال من جهاز مرتبط. يقتصر إرسال الواجهة في هذا الوضع على 20 رسالة في الثانية.",
+    "قد تحتاج إلى ربط بعض أجهزتك الأخرى من جديد، ولن يعمل بعضها. إذا لم يستطع جهاز الإرسال فاستخدم الهاتف الرئيسي. يمكنك إرسال حتى 20 رسالة في الثانية.",
   "tenant.metaCoexistence.signup.oneShot":
-    "يمكن طلب جهات الاتصال والسجل مرة واحدة لكل منهما خلال مهلة الإعداد لدى Meta. لا يثبت الإذن هنا قبول Meta للاستيراد أو اكتماله. يمكنك إيقاف الالتقاط لاحقاً، دون حذف البيانات التي وصلت مسبقاً.",
+    "يمكن طلب جهات الاتصال والسجل مرة واحدة فقط أثناء الإعداد. قد ترفض Meta الطلب. يمكنك الإيقاف لاحقًا، ويبقى ما وصل.",
   "tenant.metaCoexistence.signup.consent": "اختر ما يمكن أن يستقبله WasalX",
-  "tenant.metaCoexistence.signup.history":
-    "السماح باستيراد سجل المحادثات المباشرة المؤهل (اختياري)",
-  "tenant.metaCoexistence.signup.contacts":
-    "السماح باستيراد جهات اتصال تطبيق الأعمال (اختياري)",
+  "tenant.metaCoexistence.signup.history": "سجل المحادثات (اختياري)",
+  "tenant.metaCoexistence.signup.contacts": "جهات الاتصال من التطبيق (اختياري)",
   "tenant.metaCoexistence.signup.echoes":
-    "أوافق على ظهور الرسائل المرسلة من تطبيق الأعمال في WasalX (مطلوب)",
+    "تظهر في WasalX أيضًا الرسائل التي ترسلها من التطبيق (مطلوب)",
   "tenant.metaCoexistence.signup.allowed": "مسموح لهذا الإعداد",
   "tenant.metaCoexistence.signup.notAllowed": "غير مسموح لهذا الإعداد",
   "tenant.metaCoexistence.title": "من تطبيق واتساب للأعمال",
@@ -2674,13 +2547,13 @@ export const arabicTenantMessages = {
   "tenant.metaCoexistence.notObserved": "لم تصل بيانات بعد",
   "tenant.metaCoexistence.checkSaved": "لم يتأكد طلب الإيقاف. حدّث الحالة قبل أي تغيير آخر.",
   "tenant.metaCoexistence.contactsRequest": "طلب جهات الاتصال",
-  "tenant.metaCoexistence.historyRequest": "طلب سجل المحادثات",
+  "tenant.metaCoexistence.historyRequest": "طلب السجل",
   "tenant.metaCoexistence.observation": "سجل المحادثات",
   "tenant.metaCoexistence.captureOn": "قيد الاستقبال",
   "tenant.metaCoexistence.captureOff": "متوقف",
   "tenant.metaCoexistence.contactsCount": "جهات الاتصال",
   "tenant.metaCoexistence.messagesCount": "الرسائل",
-  "tenant.metaCoexistence.chunksCount": "الدُفعات المعالجة",
+  "tenant.metaCoexistence.chunksCount": "الأجزاء المستلمة",
   "tenant.metaCoexistence.lastActivity": "آخر استلام",
   "tenant.metaCoexistence.countsHelp": "هذه الأعداد هي ما وصل إلى WasalX، وليست إجماليًا من Meta. غياب التحديثات لا يعني اكتمال الاستيراد أو خلوّه.",
   "tenant.metaCoexistence.providerProgress": "تفيد Meta بنسبة {value}٪. حتى 100٪ لا تثبت وصول كل شيء إلى WasalX.",
@@ -2690,7 +2563,7 @@ export const arabicTenantMessages = {
   "tenant.metaCoexistence.hold.REVIEW_REQUIRED": "تحتاج بعض البيانات المستلمة إلى مراجعة. لن يُعاد استيراد أي شيء تلقائيًا.",
   "tenant.metaCoexistence.hold.MEDIA_UNAVAILABLE": "بعض الوسائط غير متاحة. تعرض الرسائل ملاحظة بدلًا منها.",
   "tenant.metaCoexistence.stopConfirm":
-    "إيقاف استقبال جميع بيانات السجل وجهات الاتصال ورسائل التطبيق المستقبلية لهذا الاتصال",
+    "إيقاف استقبال السجل وجهات الاتصال ورسائل التطبيق لهذا الرقم",
   "tenant.metaCoexistence.stopHelp": "تستمر الرسائل في العمل ولا تُحذف البيانات المحفوظة. لا يمكنك إعادة التشغيل من هذه الشاشة.",
   "tenant.metaCoexistence.stop": "إيقاف الاستقبال",
   "tenant.metaCoexistence.stopping": "جارٍ الإيقاف…",
@@ -2700,29 +2573,31 @@ export const arabicTenantMessages = {
   "tenant.metaCoexistence.conversations": "المحادثات المستلمة",
   "tenant.metaCoexistence.removed": "أُزيل من جهات اتصال التطبيق",
   "tenant.metaCoexistence.emptyContacts":
-    "لا توجد جهات اتصال أو محادثات متاحة بعد. لا يؤكد ذلك خلوّ الاستيراد أو اكتماله.",
+    "لا توجد جهات اتصال أو محادثات بعد. قد يصل المزيد.",
   "tenant.metaCoexistence.more": "تحميل المزيد",
-  "tenant.metaCoexistence.readOnly": "للقراءة فقط. لا شيء هنا يرسل ردًا أو يشغّل بوتًا أو يغلق تذكرة أو يمنح إذنًا للتواصل مع أي شخص.",
+  "tenant.metaCoexistence.readOnly":
+    "للقراءة فقط. لا شيء هنا يرسل ردًا أو يشغّل بوتًا أو يغلق حالة أو يمنح إذنًا للتواصل مع أي شخص.",
   "tenant.metaCoexistence.back": "العودة إلى المحادثات المستلمة",
   "tenant.metaCoexistence.emptyMessages": "لا توجد رسائل محفوظة في هذه المحادثة.",
   "tenant.metaCoexistence.mediaPlaceholder": "أُرسل ملف. لا يمكن فتحه هنا.",
   "tenant.metaCoexistence.noText": "رسالة دون نص",
   "tenant.metaCoexistence.direction.INBOUND": "رسالة العميل",
   "tenant.metaCoexistence.direction.OUTBOUND": "رسالة النشاط التجاري",
-  "tenant.metaCoexistence.source.LIVE": "المحادثة الحية الحالية",
+  "tenant.metaCoexistence.source.LIVE": "محادثة في WasalX",
   "tenant.metaCoexistence.source.HISTORY": "سجل مستورد",
   "tenant.metaCoexistence.source.ECHO": "مرسلة من تطبيق الأعمال",
   "tenant.metaCoexistence.request.NOT_REQUESTED": "لم يُطلب",
-  "tenant.metaCoexistence.request.QUEUED": "في الانتظار؛ لم تقبله Meta بعد",
-  "tenant.metaCoexistence.request.CLAIMED": "بدأ الطلب؛ النتيجة غير مؤكدة",
+  "tenant.metaCoexistence.request.QUEUED": "بالانتظار. لم تقبله Meta بعد",
+  "tenant.metaCoexistence.request.CLAIMED": "بدأ. لم يتأكد بعد",
   "tenant.metaCoexistence.request.ACCEPTED":
-    "قبلت Meta الطلب؛ اكتمال الاستيراد يُتابع بشكل مستقل",
-  "tenant.metaCoexistence.request.REJECTED": "رفضت Meta الطلب؛ لن يُكرر",
-  "tenant.metaCoexistence.request.UNKNOWN": "النتيجة غير معروفة؛ لن يُكرر الطلب",
-  "tenant.metaCoexistence.request.EXPIRED": "انتهت مهلة الطلب",
+    "قبلته Meta. قد يكون الاستيراد مستمرًا",
+  "tenant.metaCoexistence.request.REJECTED": "رفضته Meta. لن يُرسل مجددًا",
+  "tenant.metaCoexistence.request.UNKNOWN":
+    "النتيجة غير معروفة. لن يُرسل مجددًا",
+  "tenant.metaCoexistence.request.EXPIRED": "انتهى وقت الطلب",
   "tenant.metaCoexistence.request.STOPPED": "متوقف",
   "tenant.metaCoexistence.request.HELD_CONTACTS_UNKNOWN":
-    "معلّق لأن نتيجة طلب جهات الاتصال غير معروفة",
+    "معلّق حتى يتأكد طلب جهات الاتصال",
   "tenant.metaCoexistence.observation.WAITING": "في الانتظار",
   "tenant.metaCoexistence.observation.RECEIVING": "جارٍ استقبال السجل",
   "tenant.metaCoexistence.observation.PROVIDER_FINISHED": "أفادت Meta بالانتهاء",
@@ -2732,14 +2607,16 @@ export const arabicTenantMessages = {
     "شروط فوترة WasalX للحساب المستهدف",
   "tenant.connection.accountPreview.execution.terms.version": "إصدار الشروط",
   "tenant.connection.accountPreview.execution.terms.accept":
-    "أوافق على هذه الشروط لتغيير الحساب المستهدف الذي راجعته.",
+    "أوافق على هذه الشروط لهذا التغيير.",
   "tenant.connection.accountPreview.execution.terms.unavailable":
-    "شروط الحساب المستهدف غير متاحة. لا يمكن بدء تغيير الفوترة المُدارة حتى تتاح مراجعة الشروط المعتمدة.",
+    "لا يمكن عرض الشروط، لذلك لا يمكن بدء هذا التغيير بعد.",
   "tenant.connection.accountPreview.execution.title": "تنفيذ التغيير",
   "tenant.connection.accountPreview.execution.resolve": "التحقق من هذا الطلب",
   "tenant.connection.accountPreview.execution.resolveHelp": "يعثر هذا على النتيجة الأصلية، أو يلغي الطلب إذا لم يبدأ. لا يكرر إجراءً لدى Meta ولا يلغي إجراءً قيد التنفيذ.",
-  "tenant.connection.accountPreview.execution.boundary": "كل خطوة طلب منفصل. الجهة الدافعة المعروضة هي ما طلبته، وليست إثباتًا لمن يدفع. يُحفظ السجل، وتبقى الاتصالات متوقفة مؤقتًا بعد التغيير.",
-  "tenant.connection.accountPreview.execution.impact": "اتصالات واتساب المتأثرة: {count}.",
+  "tenant.connection.accountPreview.execution.boundary":
+    "كل خطوة طلب منفصل. الجهة الدافعة المعروضة هي ما طلبته، وليست إثباتًا لمن يدفع. يُحفظ السجل، وتبقى الأرقام متوقفة مؤقتًا بعد التغيير.",
+  "tenant.connection.accountPreview.execution.impact":
+    "الأرقام التي يشملها التغيير: {count}.",
   "tenant.connection.accountPreview.execution.providerStatus": "آخر حالة لدى Meta",
   "tenant.connection.accountPreview.execution.observedAt": "وقت التحقق",
   "tenant.connection.accountPreview.execution.history": "الطلبات السابقة",
@@ -2753,23 +2630,23 @@ export const arabicTenantMessages = {
     "التحقق من حالة Meta",
   "tenant.connection.accountPreview.execution.action.reconcile": "الإتمام في WasalX مع إبقاء الإيقاف المؤقت",
   "tenant.connection.accountPreview.execution.confirm.initiate":
-    "هل تريد بدء التغيير الذي تمت مراجعته من {from} إلى {to} ليشمل {count} من اتصالات واتساب المرتبطة؟ المسؤولية المطلوبة: {mode}. قد تنشئ Meta نسخة من الحساب وتنفذ خطوة التمويل المعتمدة بشكل منفصل. يجب إيقاف حركة الرسائل عبر المزوّد السابق مؤقتاً. سيُحفظ السجل السابق.",
+    "بدء التغيير من {from} إلى {to} لعدد {count} من الأرقام؟ من يدفع: {mode}. قد تنسخ Meta الحساب وتنفّذ خطوة الدفع التي تمت الموافقة عليها بشكل منفصل. أوقف الإرسال عبر المزوّد السابق أولًا. يبقى السجل محفوظًا.",
   "tenant.connection.accountPreview.execution.confirm.complete":
-    "هل تريد إكمال التغيير الذي تمت مراجعته إلى {to} لدى Meta ليشمل {count} من اتصالات واتساب المرتبطة؟ ستُفحص جاهزية الحساب المستهدف مجددًا. هذا إجراء لدى مزوّد الخدمة؛ ويظل إتمام التغيير محلياً خطوة منفصلة تُبقي الاتصالات موقوفة مؤقتاً.",
+    "إكمال التغيير إلى {to} لدى Meta لعدد {count} من الأرقام؟ يُتحقق من Meta مجددًا أولًا. بعدها تكمله في WasalX، وتبقى الأرقام متوقفة مؤقتًا.",
   "tenant.connection.accountPreview.execution.state.UNPREPARED": "لم يبدأ التغيير.",
   "tenant.connection.accountPreview.execution.state.RESERVED": "حُجز الحساب أثناء التحقق من الطلب.",
   "tenant.connection.accountPreview.execution.state.INITIATED": "بدأ التغيير. تحقّق من Meta لمعرفة الخطوة التالية.",
   "tenant.connection.accountPreview.execution.state.READY_TO_COMPLETE": "جاهز. يمكنك الآن أن تطلب من Meta إكمال التغيير.",
   "tenant.connection.accountPreview.execution.state.PROVIDER_COMPLETED": "تفيد Meta باكتمال التغيير. ما زال عليك إتمامه في WasalX.",
-  "tenant.connection.accountPreview.execution.state.RECONCILED_PAUSED": "اكتمل التغيير في WasalX. تبقى الاتصالات متوقفة مؤقتًا. راجعها قبل تشغيلها.",
+  "tenant.connection.accountPreview.execution.state.RECONCILED_PAUSED":
+    "اكتمل التغيير في WasalX. تبقى الأرقام متوقفة مؤقتًا. تحقق منها قبل تشغيلها.",
   "tenant.connection.accountPreview.execution.state.HELD": "الخطوات التالية معلّقة حتى تُعالج العناصر أدناه.",
   "tenant.connection.accountPreview.execution.outcome.ATTEMPTED":
-    "جرت محاولة إرسال الطلب ولم تتأكد النتيجة بعد",
-  "tenant.connection.accountPreview.execution.outcome.SUCCEEDED":
-    "قُبل الطلب بنجاح",
+    "أُرسل الطلب. لم يتأكد بعد",
+  "tenant.connection.accountPreview.execution.outcome.SUCCEEDED": "قُبل الطلب",
   "tenant.connection.accountPreview.execution.outcome.REJECTED": "رُفض الطلب",
   "tenant.connection.accountPreview.execution.outcome.UNKNOWN":
-    "النتيجة غير معروفة؛ لا تكرر الطلب",
+    "النتيجة غير معروفة. لا ترسله مجددًا",
   "tenant.connection.accountPreview.execution.provider.INITIATED": "بدأ",
   "tenant.connection.accountPreview.execution.provider.ACCEPTED": "مقبول",
   "tenant.connection.accountPreview.execution.provider.IN_PROGRESS":
@@ -2778,50 +2655,53 @@ export const arabicTenantMessages = {
     "جاهز للإكمال",
   "tenant.connection.accountPreview.execution.provider.COMPLETED": "مكتمل",
   "tenant.connection.accountPreview.execution.provider.FAILED":
-    "تعذّر التنفيذ؛ راجع النتيجة الأصلية",
+    "فشل. راجع النتيجة الأولى",
   "tenant.connection.accountPreview.execution.provider.FAILED_TO_COMPLETE":
-    "تعذّر الإكمال؛ راجع النتيجة الأصلية",
+    "تعذر الإكمال. راجع النتيجة الأولى",
   "tenant.connection.accountPreview.execution.provider.REJECTED": "مرفوض",
   "tenant.connection.accountPreview.execution.reason.PREREQUISITES_UNVERIFIED":
-    "لم يُتحقق من متطلبات الحساب بعد.",
+    "ما زال الحساب يحتاج إلى تحقق.",
   "tenant.connection.accountPreview.execution.reason.AUTHORIZATION_EXPIRED":
-    "انتهت صلاحية التفويض. جدّد التحقق المطلوب قبل المتابعة.",
+    "انتهت الموافقة. جدّدها للمتابعة.",
   "tenant.connection.accountPreview.execution.reason.SCOPE_CHANGED":
-    "تغير الحساب أو الاتصالات المشمولة. راجع النطاق الحالي.",
+    "تغيّر الحساب أو أرقامه. راجعها مجددًا.",
   "tenant.connection.accountPreview.execution.reason.IN_FLIGHT_EFFECTS":
-    "لم تُحسم إجراءات سابقة. انتظر نتائجها المحفوظة قبل تغيير الحساب.",
+    "لم تكتمل تغييرات سابقة. انتظرها أولًا.",
   "tenant.connection.accountPreview.execution.reason.PROVIDER_OUTCOME_UNRESOLVED":
-    "لا توجد نتيجة مؤكدة لطلب Meta الأصلي. تحقق من حالته ولا ترسله مجددًا.",
+    "لم تؤكد Meta الطلب الأول. تحقق من حالته ولا ترسله مجددًا.",
   "tenant.connection.accountPreview.execution.reason.TARGET_PROOF_REQUIRED":
-    "ما زالت جاهزية الحساب المستهدف بحاجة إلى التحقق.",
+    "ما زال الحساب الجديد يحتاج إلى تحقق.",
   "tenant.connection.accountPreview.execution.reason.PAYMENT_ACTION_REQUIRED":
-    "إعداد الدفع المطلوب أو موافقة التمويل غير مكتملين.",
+    "لم يُضبط الدفع أو لم تتم الموافقة عليه بعد.",
   "tenant.connection.accountPreview.execution.reason.TEMPLATE_ACTION_REQUIRED":
-    "يلزم مراجعة توفر قوالب الرسائل وتوافقها.",
+    "تحتاج قوالب الرسائل إلى مراجعة.",
   "tenant.connection.accountPreview.execution.reason.IDENTITY_ACTION_REQUIRED":
-    "تحتاج هوية الحساب أو الرقم إلى تحقق جديد.",
+    "يجب تأكيد الحساب أو الرقم مجددًا.",
   "tenant.connection.accountPreview.execution.reason.RUNTIME_UNQUALIFIED":
-    "لم تجتز الخدمة المتصلة الفحوص المطلوبة لهذا الإجراء.",
+    "هذه الخطوة غير جاهزة لدى WasalX بعد.",
   "tenant.connection.accountPreview.execution.reason.PRIVACY_HOLD":
-    "يمنع طلب خصوصية أو تعليق احتفاظ هذا التغيير.",
+    "يوقف هذا التغيير طلب خصوصية أو بيانات محمية.",
   "tenant.connection.accountPreview.execution.reason.CURRENT_PERMISSION_REQUIRED":
-    "يلزم توفر صلاحية مسؤول حالية وتحقق حديث.",
+    "يجب أن يسجّل مسؤول الدخول مجددًا لتنفيذ هذا.",
   "tenant.connection.accountPreview.execution.reason.STAGE_ALREADY_ATTEMPTED":
-    "جرت محاولة هذه الخطوة لدى مزوّد الخدمة سابقاً. راجع نتيجتها الأصلية ولا تكررها.",
+    "سبقت محاولة هذه الخطوة. راجع نتيجتها ولا تكررها.",
   "tenant.connection.accountPreview.execution.reason.UNKNOWN":
-    "هناك متطلب آخر يحتاج إلى التحقق. تحقق من الحالة المحفوظة أو تواصل مع المسؤول.",
+    "يوجد ما يحتاج إلى تحقق. راجع الحالة المحفوظة أو اسأل المسؤول.",
   "tenant.metaActivation.title": "تشغيل الاستقبال",
-  "tenant.metaActivation.scope": "يجري التحقق من Meta أولًا. لا يسجّل هذا الرقم، ولا يغيّر المزوّد أو الدفع، ولا يشترك بتطبيق. ما زالت الردود تحتاج إلى إذن في كل محادثة.",
+  "tenant.metaActivation.scope":
+    "يجري التحقق من Meta أولًا. لا يتغير الرقم أو المزوّد أو الدفع. ما زالت الردود تحتاج إلى إذن في كل محادثة.",
   "tenant.metaActivation.loading": "جارٍ التحميل…",
   "tenant.metaActivation.checking": "جارٍ التحقّق من الإعداد المحفوظ…",
   "tenant.metaActivation.completed": "اكتمل آخر تحقق. ما زالت كل محادثة تتبع إذنها الخاص.",
   "tenant.metaActivation.activate": "التحقق والتشغيل",
   "tenant.metaActivation.refresh": "التحقق من الحالة المحفوظة",
   "tenant.metaActivation.reason.NOT_APPLICABLE":
-    "يستخدم هذا الاتصال إعدادًا مختلفًا.",
-  "tenant.metaActivation.reason.PAUSE_REQUIRED": "أوقف هذا الاتصال مؤقتًا قبل التحقق مجددًا.",
+    "يستخدم هذا الرقم إعدادًا مختلفًا.",
+  "tenant.metaActivation.reason.PAUSE_REQUIRED":
+    "أوقف هذا الرقم مؤقتًا قبل التحقق مجددًا.",
   "tenant.metaActivation.reason.SETUP_INCOMPLETE": "أكمل إعداد الرقم والحساب أولًا.",
-  "tenant.metaActivation.reason.CONNECTION_BUSY": "يجب أن يكتمل تغيير آخر على هذا الاتصال أولًا.",
+  "tenant.metaActivation.reason.CONNECTION_BUSY":
+    "يجب أن يكتمل تغيير آخر على هذا الرقم أولًا.",
   "tenant.metaActivation.reason.PRIVACY_HOLD": "يجب أن يكتمل طلب خصوصية أولًا.",
   "tenant.metaActivation.reason.LIFECYCLE_HOLD": "عالج الوصول إلى حساب Meta أولًا.",
   "tenant.metaActivation.reason.ROUTING_REVIEW_REQUIRED": "اطلب من المسؤول مراجعة من يرد في واتساب.",
@@ -2830,7 +2710,8 @@ export const arabicTenantMessages = {
   "tenant.metaActivation.reason.CREDENTIAL_REQUIRED": "جدّد الوصول إلى هذا الرقم والحساب أولًا.",
   "tenant.metaActivation.reason.READY_TO_CHECK": "جاهز. يجري التحقق من Meta قبل تشغيل الاستقبال.",
   "tenant.metaSignup.readback.title": "تجديد صلاحية القراءة",
-  "tenant.metaSignup.readback.body": "جدّد الإذن للتحقق من تغيير الحساب وإكماله هنا. يبقى الاتصال متوقفًا مؤقتًا ولا يُستبدل وصوله الحالي.",
+  "tenant.metaSignup.readback.body":
+    "جدّد الإذن للتحقق من تغيير الحساب وإكماله هنا. يبقى الرقم متوقفًا مؤقتًا ولا يُستبدل وصوله.",
   "tenant.metaSignup.readback.billing": "لا يوافق هذا على إكمال التغيير، ولا يغيّر الجهة الدافعة، ولا يشغّل الرسائل. يحتاج الإكمال إلى موافقة خاصة به.",
   "tenant.metaSignup.readback.choose":
     "اختر حساب المصدر المطابق لتجديد صلاحية القراءة",
@@ -2860,15 +2741,14 @@ export const arabicTenantMessages = {
   "tenant.connection.accountPreview.execution.renewal.open":
     "مراجعة صلاحية القراءة",
   "tenant.workspaceAccess.observation.VERIFIED":
-    "تم التحقّق من وصول حساب الحالات ومطابقته لعضوية WasalX",
+    "حساب الحالات يطابق دور هذا الشخص",
   "tenant.workspaceAccess.observation.DRIFT":
-    "يختلف وصول حساب الحالات عن عضوية WasalX. راجع نشاط الحساب وأدواره المُدارة؛ لم يُجرَ أي تغيير تلقائي.",
+    "حساب الحالات لا يطابق دور هذا الشخص. تحقق من أنه نشط وله الدور الصحيح. لم يتغير شيء.",
   "tenant.workspaceAccess.observation.UNAVAILABLE":
-    "تعذّر التحقّق من وصول حساب الحالات. أعد التحميل للتحقّق؛ لم تتغير حالة العضوية في WasalX.",
+    "تعذر التحقق من حساب الحالات. أعد التحميل للمحاولة مجددًا. لم يتغير الوصول هنا.",
   "tenant.workspaceAccess.observation.UNVERIFIED":
-    "لم يُتحقّق من الوصول الحالي لحساب الحالات.",
+    "لم يُتحقق من حساب الحالات بعد.",
   "tenant.workspaceAccess.observation.checked": "آخر تحقق: {time}",
-  "tenant.quickJump.trigger": "بحث سريع",
   "tenant.quickJump.title": "بحث سريع",
   "tenant.quickJump.placeholder": "انتقل إلى صفحة أو محادثة",
   "tenant.quickJump.placeholderPages": "انتقل إلى صفحة",
@@ -2880,13 +2760,11 @@ export const arabicTenantMessages = {
   "tenant.quickJump.group.conversations": "المحادثات",
   "tenant.quickJump.group.workspaces": "مساحات العمل",
   "tenant.quickJump.current": "الحالية",
-  "tenant.quickJump.triage.attentionDeliveries":
-    "عمليات التسليم التي تحتاج إلى متابعة",
+  "tenant.quickJump.triage.attentionDeliveries": "رسائل لم تُرسل",
   "tenant.quickJump.triage.attentionDeliveriesDescription":
-    "راجع عمليات التسليم المتعثرة أو غير المؤكدة.",
-  "tenant.quickJump.triage.reviewQueue": "قائمة مراجعة المشغّل",
-  "tenant.quickJump.triage.reviewQueueDescription":
-    "اعرض عناصر التسليم المفتوحة بانتظار المراجعة.",
+    "رسائل فشلت أو لم تتأكد.",
+  "tenant.quickJump.triage.reviewQueue": "رسائل للمراجعة",
+  "tenant.quickJump.triage.reviewQueueDescription": "رسائل بانتظار قرار.",
   "tenant.quickJump.switchWorkspaceDescription": "التبديل إلى مساحة العمل هذه",
   "tenant.quickJump.emptyTitle": "لا توجد نتائج",
   "tenant.quickJump.emptyBody": "جرّب كلمة أخرى.",

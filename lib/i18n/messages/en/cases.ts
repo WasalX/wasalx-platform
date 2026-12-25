@@ -1,21 +1,20 @@
 import type { MessageDictionary } from "../../translate.ts";
 
 export const englishCaseMessages = {
-  "cases.errors.load": "Case links could not be loaded.",
-  "cases.errors.detach": "The current case link could not be ended.",
+  "cases.errors.load": "Cases could not be loaded.",
+  "cases.errors.detach": "The case could not be unlinked.",
   "cases.errors.request": "Request failed ({status})",
-  "cases.target.showing": "Showing the link for support case {ticket}.",
-  "cases.target.missing":
-    "No link was found for support case {ticket} in this workspace.",
+  "cases.target.showing": "Showing case {ticket}.",
+  "cases.target.missing": "Case {ticket} is not in this workspace.",
   "cases.list.label": "Cases",
-  "cases.search.label": "Search linked cases",
+  "cases.search.label": "Search cases",
   "cases.search.placeholder": "Reference, case or group",
-  "cases.filter.label": "Filter by state",
+  "cases.filter.label": "Filter by status",
   "cases.filter.open": "Open",
   "cases.filter.resolved": "Closed",
-  "cases.unavailable": "Case links unavailable",
+  "cases.unavailable": "Cases are not available",
   "cases.tryAgain": "Try again",
-  "cases.loading": "Loading case links",
+  "cases.loading": "Loading cases",
   "cases.loadOlder": "Load older cases",
   "cases.loadingOlder": "Loading older cases…",
   "cases.table.reference": "Reference",
@@ -24,41 +23,38 @@ export const englishCaseMessages = {
   "cases.table.state": "Status",
   "cases.table.updated": "Updated",
   "cases.table.actions": "Actions",
-  "cases.updated.detached": "Link ended {time}",
+  "cases.updated.detached": "Ended {time}",
   "cases.action.start": "Start next case",
-  "cases.action.open": "Open support case {ticket} in the agent workspace",
+  "cases.action.open": "Open case {ticket}",
   "cases.action.startFor":
-    "Start next case for {reference}, currently linked to support case {ticket}",
-  "cases.empty.filteredTitle": "No matching links",
-  "cases.empty.title": "No support cases are linked yet",
+    "Start next case for {reference}, now linked to case {ticket}",
+  "cases.empty.filteredTitle": "No matching cases",
+  "cases.empty.title": "No cases yet",
   "cases.dialog.title": "Start the next case?",
   "cases.dialog.description":
-    "End the current link between {reference} and support case {ticket}. That case stays in history. The next matching message creates a new support case.",
-  "cases.dialog.guardrail":
-    "This does not close or delete the existing support case.",
-  "cases.dialog.reauthHelp":
-    "Recent sign-in is required. If your privileged session expired, WasalX will ask you to authenticate again.",
-  "cases.dialog.reauthenticate": "Reauthenticate",
+    "{reference} is no longer linked to case {ticket}. The next message with this reference opens a new case.",
+  "cases.dialog.guardrail": "The current case is not closed or deleted.",
+  "cases.dialog.reauthHelp": "You may need to sign in again.",
+  "cases.dialog.reauthenticate": "Sign in again",
   "cases.dialog.cancel": "Cancel",
   "cases.dialog.starting": "Starting…",
-  "cases.dialog.confirm": "End current link",
+  "cases.dialog.confirm": "End link",
   "cases.state.open": "Open",
   "cases.state.resolved": "Closed",
   "cases.state.detached": "Ended",
-  "cases.state.unknown": "Status unavailable",
+  "cases.state.unknown": "Status not available",
   "cases.time.unknown": "Unknown",
   "inbox.title": "Inbox",
-  "inbox.groupConversations": "Group conversations",
   "inbox.description":
     "Read requests, reply, and keep every conversation with its team.",
   "inbox.failed":
-    "The conversation workspace could not be loaded. Check your connection and try again.",
+    "The conversations could not be loaded. Check your connection and try again.",
   "inbox.accessDenied":
-    "Conversation access is unavailable. Ask your workspace owner to check your team access.",
+    "You cannot open these conversations. Ask your workspace owner to check your team access.",
   "inbox.accessDeniedOwner":
     "Conversation access is not ready for your account yet. Review your access settings, then try again.",
   "inbox.serviceUnavailable":
-    "The case workspace is unavailable right now. Try again later.",
+    "Conversations are not available right now. Try again later.",
   "inbox.conflict":
     "This conversation changed. Reload it before saving your changes.",
   "inbox.customer": "Customer",
@@ -71,23 +67,22 @@ export const englishCaseMessages = {
   "inbox.customerMessage": "Customer message",
   "inbox.systemMessage": "System message",
   "inbox.replyUnavailable":
-    "Customer replies are unavailable for this conversation. You can still add an internal note.",
+    "You cannot reply to the customer here. You can still add an internal note.",
   "inbox.readOnly":
-    "You can read this conversation. Changes require team access.",
+    "You can read this conversation. You need team access to change it.",
   "inbox.choose": "Choose a conversation",
-  "inbox.unavailable":
-    "This conversation is unavailable or outside your current team access.",
+  "inbox.unavailable": "This conversation is not available to you.",
   "inbox.unknown":
-    "The result has not been confirmed. Check the submission before sending another message.",
-  "inbox.checkSubmission": "Check submission",
+    "We do not know yet if your last message was sent. Check it before you send another.",
+  "inbox.checkSubmission": "Check again",
   "inbox.reload": "Reload conversations",
   "inbox.savedRefreshFailed":
     "Saved. The latest conversation could not be loaded. Reload to see the update.",
-  "inbox.notApplied": "Nothing was submitted. Your draft is ready to send.",
+  "inbox.notApplied": "Nothing was sent. Your draft is still here.",
   "inbox.download": "Download {filename}",
   "inbox.downloadFailed":
     "The attachment could not be downloaded. Check your access and try again.",
-  "groups.title": "Group chat",
+  "groups.title": "Group conversation",
   "groups.loading": "Loading…",
   "groups.back": "Back to inbox",
   "groups.choose": "Choose a conversation",
@@ -100,7 +95,7 @@ export const englishCaseMessages = {
   "groups.newMessages": "{count} new messages. Go to the latest message",
   "groups.newMessages.one": "{count} new message. Go to the latest message",
   "groups.yourTeam": "Your team",
-  "groups.participant": "Participant",
+  "groups.participant": "Group member",
   "groups.revoked": "This message was removed.",
   "groups.edited": "Edited",
   "groups.emptyText": "Message content is unavailable.",
@@ -109,13 +104,14 @@ export const englishCaseMessages = {
   "groups.quoteUnavailable": "The quoted message is not available.",
   "groups.message": "Group message",
   "groups.saving": "Saving…",
-  "groups.accepted": "Message accepted. Delivery continues.",
+  "groups.accepted": "Message on its way.",
   "groups.ticketSaved": "Case #{number} opened",
   "groups.unknown":
     "We could not confirm your last change. Check it before you make another one in this group.",
   "groups.checkSubmission": "Check again",
   "groups.pending": "Still checking. Nothing was sent again.",
-  "groups.admitted": "Your change was accepted. Delivery is not confirmed yet.",
+  "groups.admitted":
+    "Your change was accepted. We do not know yet if the message arrived.",
   "groups.cancelIfUnadmitted": "Stop it if it has not started",
   "groups.cancelTicketIfUnadmitted":
     "Stop it if the case change has not started",
@@ -180,8 +176,8 @@ export const englishCaseMessages = {
   "groups.noTickets": "No cases yet",
   "groups.moreTickets": "Load more cases",
   "inbox.sourceUnavailable":
-    "The source message is unavailable. Your access may have changed. Reload and try again.",
-  "groups.sourceMessage": "Show source message",
+    "The original message is not available. Reload and try again.",
+  "groups.sourceMessage": "Show the original message",
   "groups.createTicket": "Open a case",
   "groups.linkTicket": "Add to a case",
   "groups.ticketTitle": "Title",
@@ -196,8 +192,8 @@ export const englishCaseMessages = {
   "groups.removeReaction": "Remove your reaction",
   "groups.reactionCurrent": "Your reaction: {emoji}",
   "groups.reactionState": "Reaction: {state}",
-  "groups.delivery.QUEUED": "Queued",
-  "groups.delivery.CLAIMED": "Preparing delivery",
+  "groups.delivery.QUEUED": "Waiting to send",
+  "groups.delivery.CLAIMED": "Sending",
   "groups.delivery.SENDING": "Sending",
   "groups.delivery.SENT": "Sent",
   "groups.delivery.DELIVERED": "Delivered",
@@ -205,8 +201,8 @@ export const englishCaseMessages = {
   "groups.delivery.FAILED_RETRYABLE":
     "Not sent yet. It will be sent again by itself.",
   "groups.delivery.FAILED_TERMINAL": "Not sent",
-  "groups.delivery.OUTCOME_UNKNOWN": "Delivery not confirmed",
-  "groups.delivery.BLOCKED": "Delivery paused",
+  "groups.delivery.OUTCOME_UNKNOWN": "Not confirmed",
+  "groups.delivery.BLOCKED": "Sending paused",
   "groups.deliveryHeld":
     "Waiting for the number or the sending rules. Do not send it again.",
   "teamsAdmin.title": "Teams",
@@ -236,7 +232,7 @@ export const englishCaseMessages = {
   "teamsAdmin.more": "Show more teams",
   "teamsAdmin.moreMembers": "Show more people",
   "teamsAdmin.corruptRecovery": "We cannot read the record of an earlier change, so saving is off. Keep this tab open and ask an administrator to check that change.",
-  "ticketExtras.team": "Responsible team",
+  "ticketExtras.team": "Team",
   "ticketExtras.chooseTeam": "Choose a team",
   "ticketExtras.findCustomer":
     "Find a customer by name or email (at least 2 characters)",
@@ -250,9 +246,9 @@ export const englishCaseMessages = {
   "ticketExtras.internalNote": "Internal note",
   "ticketExtras.emailCustomer": "Email to customer",
   "ticketExtras.emailRecipient":
-    "This message will be emailed to {email} using this team’s configured address.",
+    "This goes to {email} from your team’s address.",
   "ticketExtras.owner": "Assigned to",
-  "ticketExtras.unassigned": "Unassigned",
+  "ticketExtras.unassigned": "Not assigned",
   "ticketExtras.state": "Status",
   "ticketExtras.chooseState": "Choose a status",
   "ticketExtras.open": "Open",
@@ -260,43 +256,39 @@ export const englishCaseMessages = {
   "ticketExtras.message": "Message",
   "ticketExtras.loading": "Loading…",
   "ticketExtras.optionsFailed":
-    "Ticket options could not be loaded. Check your connection and try again.",
+    "The form could not be loaded. Check your connection and try again.",
   "ticketExtras.createUnavailable":
-    "Your current team access does not allow new tickets.",
+    "Your team access does not let you open cases.",
   "ticketExtras.closeDraft": "Close draft",
   "ticketExtras.keepDraft": "Keep draft open",
-  "ticketExtras.closeDraftHelp":
-    "Closing clears this unsent draft. Attached files will expire if they are not used.",
+  "ticketExtras.closeDraftHelp": "The draft and its files will be lost.",
   "ticketExtras.closeUnknownHelp":
-    "Closing clears this draft but does not stop an unconfirmed submission. Its submission reference stays available in the inbox for checking.",
-  "ticketExtras.attachmentsUnavailable":
-    "Attachments are unavailable for this action.",
+    "The draft is cleared, but the message may still be sent. You can check it later in the inbox.",
+  "ticketExtras.attachmentsUnavailable": "Files cannot be added here.",
   "ticketExtras.bytes": "bytes",
   "ticketExtras.removeFile": "Remove {filename}",
   "ticketExtras.attachmentFailed":
-    "The attachment could not be changed. Earlier attached files are preserved. Check your connection and try again.",
+    "The file could not be changed. Your other files are still here. Check your connection and try again.",
   "ticketExtras.filesRejected":
-    "These files exceed the supported file types, sizes or count. Choose supported files within this team’s limits.",
-  "ticketExtras.staging": "Updating attachments…",
+    "These files are too large, too many or not an accepted type.",
+  "ticketExtras.staging": "Adding files…",
   "ticketExtras.removeBeforeTeamChange":
-    "Remove attached files before changing the responsible team.",
+    "Remove the files before you change the team.",
   "ticketExtras.articleProgress": "Showing {shown} of {total} characters.",
   "ticketExtras.readMore": "Read more of this message",
   "ticketExtras.articleFailed":
     "The rest of this message could not be loaded. Reload the conversation if it changed, then try again.",
   "ticketExtras.storageUnavailable":
-    "Submission recovery is unavailable. Restore browser storage before making changes.",
-  "ticketExtras.cancelUnstarted": "Check and stop if it has not started",
+    "This browser blocks storage. Allow it before you make changes.",
+  "ticketExtras.cancelUnstarted": "Stop it if it has not started",
   "ticketExtras.previewFailed":
     "The reply preview could not be loaded. Check the conversation and try again.",
   "ticketExtras.channel.internal_note":
-    "Internal note — only your team can see it",
+    "Internal note. Only your team can see it",
   "ticketExtras.channel.email": "Email",
   "ticketExtras.channel.whatsapp": "WhatsApp",
   "ticketExtras.channel.other": "Conversation",
   "mailboxes.title": "Email",
-  "mailboxes.body":
-    "Connect customer mailboxes to your teams. Staff notification settings stay separate.",
   "mailboxes.create": "Add an address",
   "mailboxes.address": "Address",
   "mailboxes.name": "Sender name",
@@ -322,17 +314,17 @@ export const englishCaseMessages = {
   "mailboxes.recheck": "Check again",
   "mailboxes.signature": "Signature",
   "mailboxes.signatureHelp": "Added under every email",
-  "mailboxes.replaceFormatting": "Replace the current formatted signature and its images with this text",
+  "mailboxes.replaceFormatting":
+    "Replace the current signature and its images with this text",
   "mailboxes.saveSignature": "Save signature",
   "mailboxes.failed": "Could not load or save the email addresses. Try again.",
   "mailboxes.unknown": "We could not confirm the last change. Check it before you change anything else.",
   "mailboxes.check": "Check the change",
   "mailboxes.cancelMissing": "Cancel the change",
-  "mailboxes.cancelled": "The change was canceled. Nothing was saved.",
-  "mailboxes.storage":
-    "Recovery storage is unavailable. Enable session storage before saving.",
+  "mailboxes.cancelled": "The change was cancelled. Nothing was saved.",
+  "mailboxes.storage": "This browser blocks storage. Allow it before you save.",
   "mailboxes.corruptRecovery":
-    "Recovery identifiers could not be read. Saving is blocked; keep this session for administrator reconciliation.",
+    "An earlier change cannot be checked, so saving is off. Keep this page open and ask an administrator.",
   "mailboxes.discard": "Leave without saving your email changes?",
   "mailboxes.loading": "Loading addresses…",
   "mailboxes.empty": "No email addresses yet",
@@ -346,73 +338,71 @@ export const englishCaseMessages = {
   "mailboxes.verification.UNKNOWN": "Not confirmed",
   "mailboxes.verifiedAt": "Tested",
   "mailboxes.currentTeam": "Current team",
-  "mailboxes.templateReview": "An administrator must review the notification texts before an address can be turned on.",
-  "inbox.email.sent":
-    "Sent to the mail server. Delivery to the recipient is not confirmed.",
+  "mailboxes.templateReview":
+    "An administrator must check the notification texts before an address can be turned on.",
+  "inbox.email.sent": "Sent. We cannot confirm that it arrived.",
   "inbox.email.unconfirmed":
-    "Email delivery is unconfirmed. Check its status before sending another copy.",
+    "We do not know if this email was sent. Check before you send it again.",
   "inbox.email.attemptsEnded":
-    "Automatic delivery attempts have ended. Delivery is unconfirmed; check before sending another copy.",
+    "We stopped trying to send this email and do not know if it arrived. Check before you send it again.",
   "inbox.email.recipientUnconfirmed":
-    "The recipient’s email delivery status could not be confirmed. Check the address before replying.",
+    "We could not check this customer’s email address. Check it before you reply.",
   "inbox.email.invalidAddress":
-    "This customer’s email address was recently reported as invalid. Confirm the address before replying.",
+    "This customer’s email address may be wrong. Check it before you reply.",
   "inbox.email.recipientFailure":
-    "Email to this customer recently encountered a delivery problem. Confirm the address before replying.",
+    "The last email to this customer had a problem. Check the address before you reply.",
   "serviceAccess.title": "WasalX automation access",
-  "serviceAccess.initialize": "Initialize WasalX access",
+  "serviceAccess.initialize": "Set up WasalX access",
   "serviceAccess.initializeHelp":
-    "Staff synchronization is enabled. Review the initial connection for your owner account to finish access setup.",
+    "Case accounts are on. Link your own owner account to finish.",
   "serviceAccess.initializeDetail":
-    "Initialize dedicated WasalX automation access and connect your existing owner account. This requires the staff synchronization you already approved. No team automation permissions are granted and no earlier account is retired.",
+    "WasalX gets its own account for automation, and your owner account is linked. No team is opened to automation, and no earlier account is removed.",
   "serviceAccess.body":
-    "Review the access used by WasalX automations. Staff access is managed separately above.",
+    "What WasalX bots and rules may use. People are managed above.",
   "serviceAccess.failed":
-    "Access could not be checked or changed. Reload and review your authorization.",
+    "Access could not be checked or changed. Reload and try again.",
   "serviceAccess.unknown":
-    "This change is unconfirmed. Check the original change before making another.",
+    "We do not know yet if this change was made. Check it before you make another.",
   "serviceAccess.storage":
-    "Recovery storage is unavailable. Keep this session open and restore storage before continuing.",
+    "This browser blocks storage. Keep this page open and allow storage to continue.",
   "serviceAccess.corrupt":
-    "Recovery information could not be read. Changes are blocked; keep this session for administrator reconciliation.",
+    "An earlier change cannot be checked, so changes are off. Keep this page open and ask an administrator.",
   "serviceAccess.check": "Check change",
   "serviceAccess.cancelMissing": "Stop if the change has not started",
   "serviceAccess.ready": "WasalX access is ready",
   "serviceAccess.phase.UNCONFIGURED": "Setup has not started",
   "serviceAccess.phase.PREPARED": "Prepared for owner review",
-  "serviceAccess.phase.BOUND": "Access is connected; check the remaining setup",
+  "serviceAccess.phase.BOUND": "Access is connected. Setup is not finished",
   "serviceAccess.phase.COMPLETE": "Access setup completed",
   "serviceAccess.fresh":
-    "Enable staff synchronization above, then wait for the owner's access to be confirmed. Reload to check progress.",
+    "Turn on case accounts above, then wait until the owner’s account is confirmed. Reload to check.",
   "serviceAccess.legacy":
-    "Moving from an earlier setup requires separate owner reviews. Earlier staff access is never removed automatically.",
+    "This workspace has an earlier setup. An owner reviews each step, and nobody loses access on their own.",
   "serviceAccess.legacyMember": "Earlier service account",
   "serviceAccess.prepare": "Prepare access setup",
-  "serviceAccess.bind": "Connect reviewed access",
-  "serviceAccess.complete": "Retire earlier service access",
+  "serviceAccess.bind": "Connect access",
+  "serviceAccess.complete": "End earlier access",
   "serviceAccess.removeLegacyFirst":
-    "Remove the earlier service account from staff access above before retiring it here. Reload after removal is confirmed.",
-  "serviceAccess.granted": "Automation access enabled for this team",
-  "serviceAccess.notGranted":
-    "Automation access has not been granted to this team",
+    "Remove the earlier service account from the people above first, then reload.",
+  "serviceAccess.granted": "Automation can use this team",
+  "serviceAccess.notGranted": "Automation cannot use this team",
   "serviceAccess.reviewGrant": "Review automation access",
   "serviceAccess.teamUnavailable":
-    "This team's automation access has not been loaded. Load more access entries or reload before making changes.",
+    "This team did not load yet. Load more or reload before you change it.",
   "serviceAccess.chooseTeam":
-    "Select a support team below to review its automation access. New teams start without automation access.",
-  "serviceAccess.more": "Load more team access",
+    "Choose a team below. New teams start without automation.",
+  "serviceAccess.more": "Load more teams",
   "serviceAccess.grantDetail":
-    "This permission lets WasalX automations read, create and update tickets and view the team's overview. Enable it only for teams you approve.",
+    "WasalX bots and rules can read, open and change this team’s cases.",
   "serviceAccess.completeDetail":
-    "Retire only the earlier service access confirmed by this setup. Its staff membership must already be removed. This action does not remove staff for you.",
+    "This ends only the earlier service access named here. Remove that account from people first. No person is removed.",
   "serviceAccess.bindDetail":
-    "Connect the access prepared for this setup. Team automation permissions remain the explicit grants you reviewed.",
+    "Connects the access you prepared. Teams keep the access you already gave.",
   "serviceAccess.prepareDetail":
-    "Prepare this workspace's service access for review. This does not grant automation access to any team or remove earlier access.",
-  "serviceAccess.fullTeamAccess":
-    "Allow full team access for WasalX automations",
+    "Gets the access ready to review. No team is opened and nothing is removed.",
+  "serviceAccess.fullTeamAccess": "Let WasalX automation use this team",
   "serviceAccess.confirm":
-    "I reviewed this change and approve it as the workspace owner.",
-  "serviceAccess.apply": "Apply reviewed change",
-  "serviceAccess.applyingGrant": "Applying automation access change…",
+    "I checked this change and approve it as the workspace owner.",
+  "serviceAccess.apply": "Apply change",
+  "serviceAccess.applyingGrant": "Applying change…",
 } as const satisfies MessageDictionary;

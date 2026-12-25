@@ -13,7 +13,7 @@ export const englishShellMessages = {
   "shell.view.library": "All",
   "shell.view.automation": "Bots",
   "shell.view.rules": "Case rules",
-  "shell.view.routing": "Clients",
+  "shell.view.routing": "Customers",
   "shell.view.plugins": "Actions",
   "shell.settingsGroup.workspace": "Workspace",
   "shell.settingsGroup.conversations": "Conversations",

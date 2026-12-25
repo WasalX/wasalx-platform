@@ -50,8 +50,7 @@ export const englishPlatformMessages = {
   "platform.metaRouting.validation":
     "Complete the observation and evidence. A reviewed setup requires at least one role, accepted terms, and messages plus control-handover subscriptions.",
   "platform.metaRouting.mode.LIVE": "Provider observation",
-  "platform.metaRouting.mode.SIMULATED":
-    "Simulated observation — not live evidence",
+  "platform.metaRouting.mode.SIMULATED": "Simulated, not real evidence",
   "platform.metaRouting.role.ai_agent": "AI agent",
   "platform.metaRouting.role.ctwa": "Click-to-WhatsApp ads",
   "platform.metaRouting.role.customer_service": "Customer service",
@@ -347,7 +346,6 @@ export const englishPlatformMessages = {
   "platform.states.zammad_storage_gib_hours": "Case service storage GiB hours",
   "platform.loading": "Loading platform operations",
   "platform.loading.state": "Loading operational state…",
-  "platform.error.title": "Platform operations are unavailable",
   "platform.error.eyebrow": "Platform data unavailable",
   "platform.error.heading": "The platform console could not load.",
   "platform.error.description":
@@ -362,8 +360,6 @@ export const englishPlatformMessages = {
   "platform.auth.verificationFailed":
     "WasalX could not verify a recent MFA-authenticated platform operator session.",
   "platform.auth.authenticateAgain": "Authenticate again",
-  "platform.auth.unavailable":
-    "The platform console is unavailable on this portal target",
   "platform.metaTransition.open": "Review Meta transition",
   "platform.metaTransition.title": "Meta account transition reviews",
   "platform.metaTransition.purpose":
@@ -387,7 +383,7 @@ export const englishPlatformMessages = {
   "platform.metaTransition.held":
     "An original request is awaiting a confirmed result. Further approvals are held. Resolve checks the same request and prevents a late unaccepted request from taking effect; it does not repeat the approval.",
   "platform.metaTransition.storage":
-    "This browser cannot safely retain or read this request. Approval is unavailable. Preserve this tab and restore browser storage before continuing.",
+    "This browser cannot keep this request, so you cannot approve it. Leave this tab open and allow storage before you continue.",
   "platform.metaTransition.resolve": "Resolve pending request",
   "platform.metaTransition.mode": "Payment responsibility",
   "platform.metaTransition.currencies": "Source → target currency",

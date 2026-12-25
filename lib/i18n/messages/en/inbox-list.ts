@@ -22,7 +22,7 @@ export const englishInboxListMessages = {
   "inboxList.any": "Any",
   "inboxList.chosen": "Selected",
   "inboxList.clearFilters": "Clear filters",
-  "inboxList.loading": "Loading conversations...",
+  "inboxList.loading": "Loading conversations…",
   "inboxList.more": "Load more conversations",
   "inboxList.retry": "Reload conversations",
   "inboxList.failed":
@@ -33,7 +33,7 @@ export const englishInboxListMessages = {
     "You cannot open these conversations. Ask your workspace owner to check your team access.",
   "inboxList.deniedOwner":
     "Conversation access is not ready for your account yet. Review your access settings, then try again.",
-  "inboxList.openAccess": "Open Team & access",
+  "inboxList.openAccess": "Open People",
   "inboxList.empty": "No conversations yet",
   "inboxList.emptyWaiting": "All caught up",
   "inboxList.emptyMine": "No conversations are yours",

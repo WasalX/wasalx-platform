@@ -36,15 +36,15 @@ export const arabicNewConversationMessages = {
   "newConversation.error.message": "اكتب رسالة أو أرفق ملفًا.",
   "newConversation.error.customer": "اختر عميلًا.",
   "newConversation.error.email": "أدخل بريدًا إلكترونيًا، مثل name@example.com.",
-  "newConversation.error.state": "اختر حالة.",
+  "newConversation.error.state": "اختر وضع الحالة.",
   "newConversation.error.recipient":
     "لا يوجد بريد إلكتروني لهذا العميل. اختر ملاحظة داخلية.",
   "newConversation.invalid":
     "لم يُرسل شيء. تحقق من الرقم والقيم، ثم أرسل من جديد.",
   "newConversation.storage":
-    "لم يُرسل شيء. لا يستطيع هذا المتصفح حفظ المرجع الذي يمنع تكرار الرسالة. اسمح بتخزين الموقع، ثم حاول مرة أخرى.",
+    "لم يُرسل شيء. يمنع هذا المتصفح التخزين الذي يحمي من تكرار الرسالة. اسمح به، ثم حاول مرة أخرى.",
   "newConversation.unreadable":
-    "تعذّرت قراءة مرجع رسالة سابقة، لذلك توقف الإرسال في علامة التبويب هذه. ابحث عنها في صندوق الوارد، ثم تابع في علامة تبويب جديدة.",
+    "لا يمكن التحقق من رسالة سابقة، لذلك توقف الإرسال في علامة التبويب هذه. ابحث عنها في الوارد، ثم تابع في علامة تبويب جديدة.",
   "newConversation.unknown":
     "لم نتمكن من التأكد من إرسال الرسالة. تحقق قبل أن تراسل هذا العميل مرة أخرى.",
   "newConversation.unknownCase":
@@ -81,7 +81,7 @@ export const arabicNewConversationMessages = {
     "لم يُرسل شيء. لم تصل الرسالة إلى واتساب. يمكنك إرسالها من جديد.",
   "newConversation.refused.CANCELLED": "أُوقفت الرسالة قبل إرسالها.",
   "newConversation.caseNotCreated": "لم تُنشأ أي حالة. يمكنك المحاولة مرة أخرى.",
-  "newConversation.more": "المسؤول والحالة",
+  "newConversation.more": "المسؤول ووضع الحالة",
   "newConversation.createCase": "إنشاء الحالة",
   "newConversation.createCaseEmail": "إنشاء الحالة وإرسال البريد",
 } as const;

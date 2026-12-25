@@ -83,7 +83,7 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
     await expect(connections.locator("ul.data-connection-list")).toBeVisible();
     await expect(
       connections.getByText(
-        "Data workspace connected. You can now use it in Plugins and Customers.",
+        "Notion is connected. You can use it in Actions and Customers.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -105,7 +105,7 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
   } else {
     await expect(
       connections.getByText(
-        "No data services are connected. Ask a workspace administrator to connect one.",
+        "No data services yet. Ask an administrator to connect one.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -157,15 +157,15 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
     await expect(
       connections.getByRole("heading", { name: "Connect Zoho" }),
     ).toBeVisible();
-    await connections.getByLabel("Connection name").fill("Operations CRM");
-    const token = connections.getByLabel("Access token");
+    await connections.getByLabel("Name").fill("Operations CRM");
+    const token = connections.getByLabel("Access key");
     await expect(token).toHaveAttribute("type", "password");
     await expect(token).toHaveAttribute("autocomplete", "new-password");
     await token.fill("fixture-zoho-token-value");
-    await connections.getByRole("button", { name: "Save connection" }).click();
+    await connections.getByRole("button", { name: "Save service" }).click();
     await expect(
       connections.getByText(
-        "Data service connected. Choose it by name in a customer source.",
+        "Service connected. Choose it by name in a customer list.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -174,7 +174,7 @@ test("data-service connections remain truthful, recoverable, and draft-safe", as
     ).toBeVisible();
     await expect(
       connections.getByText(
-        "Use this connection in a customer source and publish it before testing.",
+        "Use this service in a customer list and publish it before you test.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -285,8 +285,8 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
   await page
     .getByRole("button", { name: "Operations line, open details" })
     .click();
-  const dialog = page.getByRole("dialog", { name: "Connection details" });
-  const policyRegion = dialog.getByRole("region", { name: "Group messaging" });
+  const dialog = page.getByRole("dialog", { name: "Number details" });
+  const policyRegion = dialog.getByRole("region", { name: "Messages to groups" });
 
   if (role === "agent") {
     await expect(policyRegion).toHaveCount(0);
@@ -296,12 +296,12 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
 
   await expect(policyRegion).toBeVisible();
   const toggle = policyRegion.getByRole("button", {
-    name: "Allow agents to start group messages",
+    name: "Agents can start messages in groups",
   });
   if (role !== "tenant_owner") {
     await expect(toggle).toBeDisabled();
     await expect(policyRegion).toContainText(
-      "Your workspace role can view this policy but cannot change it.",
+      "You can see this setting but not change it.",
     );
     expect(patchAttempts).toBe(0);
     return;
@@ -320,7 +320,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
   );
   await policyRegion.getByRole("button", { name: "Save changes" }).click();
   await expect(policyRegion.getByRole("status")).toContainText(
-    "Group messaging policy saved.",
+    "Saved.",
   );
   await expect(toggle).toBeFocused();
   expect(mutationKeys).toHaveLength(2);
@@ -455,7 +455,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
     ).toBeFocused();
     await expectAxeClean(page);
     await dialog
-      .getByRole("button", { name: "Close connection setup" })
+      .getByRole("button", { name: "Close setup" })
       .click();
     await expect(dialog).toBeHidden();
     await expect(opener).toBeFocused();
@@ -489,7 +489,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
       page.getByRole("link", { name: "Sign in again" }),
     ).toHaveAttribute("href", /\/auth\/login\?return_to=/u);
     await expect(
-      page.getByRole("dialog", { name: "Connection details" }),
+      page.getByRole("dialog", { name: "Number details" }),
     ).toHaveCount(0);
     await expect(page.getByText("Loading connection state…")).toHaveCount(0);
     await expectAxeClean(page);
@@ -530,13 +530,13 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
     name: "Returns desk, open details",
   });
   await opener.click();
-  const dialog = page.getByRole("dialog", { name: "Connection details" });
+  const dialog = page.getByRole("dialog", { name: "Number details" });
   await expect(
-    dialog.getByRole("heading", { name: "Duplicate connection removed" }),
+    dialog.getByRole("heading", { name: "Duplicate number removed" }),
   ).toBeVisible();
   await expect(
     dialog.getByText(
-      "Recovery controls are disabled for this rejected duplicate.",
+      "This is a duplicate. Use the number that already works.",
     ),
   ).toBeVisible();
   await page.keyboard.press("Escape");

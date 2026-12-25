@@ -16,7 +16,7 @@ export const arabicNumberMessages: DictionaryFor<typeof englishNumberMessages> =
     "number.changesFailed": "تعذّر تحميل التغييرات السابقة.",
     "number.change.created": "أُضيف الرقم",
     "number.change.start": "طُلب بدء الاتصال",
-    "number.change.reconnect": "طُلبت إعادة الاتصال",
+    "number.change.reconnect": "طُلبت إعادة الربط",
     "number.change.pause": "طُلب إيقاف الإرسال مؤقتًا",
     "number.change.disconnect": "طُلب قطع الاتصال",
     "number.change.groups": "طُلب تحديث المجموعات",

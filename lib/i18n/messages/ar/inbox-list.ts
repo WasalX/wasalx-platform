@@ -31,7 +31,7 @@ export const arabicInboxListMessages = {
     "لا يمكنك فتح هذه المحادثات. اطلب من مالك مساحة العمل التحقق من صلاحيات فريقك.",
   "inboxList.deniedOwner":
     "الوصول إلى المحادثات غير جاهز لحسابك بعد. راجع إعدادات الوصول ثم حاول مرة أخرى.",
-  "inboxList.openAccess": "فتح الفريق والصلاحيات",
+  "inboxList.openAccess": "فتح الأشخاص",
   "inboxList.empty": "لا توجد محادثات بعد",
   "inboxList.emptyWaiting": "لا شيء بالانتظار",
   "inboxList.emptyMine": "لا توجد محادثات مسندة إليك",

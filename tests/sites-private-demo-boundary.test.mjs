@@ -14,7 +14,7 @@ test("D1 preview preserves its read-only operator boundary", async () => {
   assert.match(portal, /t\("tenant\.preview\.body"\)/u);
   assert.match(portal, /const environment = isPrivateDemo\s*\? \{ label: t\("tenant\.preview\.title"\), detail: t\("tenant\.preview\.body"\)/u);
   assert.match(messages, /"tenant\.preview\.title": "Read-only sample workspace"/u);
-  assert.match(messages, /administrative changes are unavailable/u);
+  assert.match(messages, /nothing can be changed/u);
   assert.match(portal, /const isPrivateDemo = runtime === "D1"/u);
   assert.match(portal, /const canConfigure = !isPrivateDemo/u);
 });

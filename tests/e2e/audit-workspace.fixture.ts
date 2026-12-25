@@ -157,7 +157,7 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
     expect(download.suggestedFilename()).toBe("wasalx-audit-fixture.csv");
     expect(await readFile((await download.path())!, "utf8")).toBe(csv);
     await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole("status").filter({ hasText: locale === "ar" ? "CSV" : "Audit CSV downloaded" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: locale === "ar" ? "سجل التدقيق" : "Audit log from" })).toBeVisible();
   }
   expect(requests.length).toBeGreaterThan(0);
   expect(requests.every(method => method === "GET")).toBe(true);

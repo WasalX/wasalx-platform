@@ -9,7 +9,7 @@ export const arabicWorkspaceSetupMessages = {
   "workspaceSetup.problem.reauthenticate":
     "سجّل الدخول مجددًا لإجراء هذا التغيير. لم يُحفظ شيء بعد.",
   "workspaceSetup.problem.conflict":
-    "أجرى شخص آخر تغييرًا قبلك. راجع أحدث نسخة وحاول مجددًا.",
+    "أجرى شخص آخر تغييرًا قبلك. راجع أحدث إصدار وحاول مجددًا.",
   "workspaceSetup.problem.invalid": "لم تُقبل هذه القيم. راجعها واحفظ مجددًا.",
   "workspaceSetup.problem.refused": "هذا التغيير غير مسموح. لم يُحفظ شيء.",
   "workspaceSetup.problem.storage":
@@ -21,7 +21,7 @@ export const arabicWorkspaceSetupMessages = {
   "workspaceSetup.recovery.corrupt":
     "لم يعد ممكنًا التحقق من آخر تغيير. راجع القائمة قبل تغيير أي شيء.",
   "workspaceSetup.recovery.continue": "متابعة",
-  "workspaceSetup.conflict.latest": "استخدام أحدث نسخة",
+  "workspaceSetup.conflict.latest": "استخدام أحدث إصدار",
   "workspaceSetup.conflict.keep": "الاحتفاظ بتغييراتي",
   "workspaceSetup.conflict.discard": "تجاهل تغييراتي",
   "workspaceSetup.name.label": "الاسم",

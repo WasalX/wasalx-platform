@@ -54,10 +54,10 @@ test("Arabic operator copy interpolates identifiers without losing the localized
     automation("routing.detail.title", { name: "ACME", version: "٣" }),
     "ACME · الإصدار ٣",
   );
-  assert.equal(cases("cases.updated.detached", { time: "قبل ٥ دقائق" }), "انتهى الرابط قبل ٥ دقائق");
-  assert.match(automation("bot.command.handoffHelp"), /من دون إعادة إرسال/u);
+  assert.equal(cases("cases.updated.detached", { time: "قبل ٥ دقائق" }), "انتهت قبل ٥ دقائق");
+  assert.match(automation("bot.command.handoffHelp"), /ولا يُنفّذ الإجراء مرة أخرى/u);
   assert.match(automation("bot.keepOpen.title"), /[\u0600-\u06ff]/u);
-  assert.match(cases("cases.dialog.reauthenticate"), /المصادقة/u);
+  assert.match(cases("cases.dialog.reauthenticate"), /تسجيل الدخول/u);
   assert.equal(englishAutomation("routing.versions.createdAt"), "Created");
   assert.equal(automation("routing.versions.createdAt"), "تاريخ الإنشاء");
 });
@@ -131,11 +131,11 @@ test("operator failures and unknown states never expose raw internal copy", asyn
     assert.ok(dictionary["tenant.rules.readiness.issue.savedExampleMismatch"]);
     assert.ok(dictionary["tenant.rules.readiness.issue.unknown"]);
   }
-  assert.equal(englishTenantMessages["tenant.description.cases"], "See current and past links between group references and support cases.");
+  assert.equal(englishTenantMessages["tenant.description.cases"], "See current and past links between group references and cases.");
   assert.match(arabicTenantMessages["tenant.description.cases"], /[\u0600-\u06ff]/u);
   assert.equal(englishAutomationMessages["routing.clients.unknownMatcher"], "Unavailable match type");
   assert.match(arabicAutomationMessages["routing.clients.unknownMatcher"], /[\u0600-\u06ff]/u);
-  assert.equal(englishCaseMessages["cases.state.unknown"], "Status unavailable");
+  assert.equal(englishCaseMessages["cases.state.unknown"], "Status not available");
   assert.match(arabicCaseMessages["cases.state.unknown"], /[\u0600-\u06ff]/u);
 });
 
@@ -155,7 +155,7 @@ test("workflow counts use singular English and retain disabled and legacy states
     for (const minutes of [1, 2, 120]) {
       const actual = summary({ keepOpenPolicy: { ...policy, humanReplyPauseMinutes: minutes } }, locale, t);
       assert.equal(actual, t(minutes === 1 ? "bot.keepOpen.summaryOne" : "bot.keepOpen.summary", { minutes: format.formatNumber(minutes, locale), menu: t("bot.keepOpen.available"), resolution: t("bot.keepOpen.unavailable") }));
-      if (locale === "en") assert.match(actual, new RegExp(`^Return after ${minutes} ${minutes === 1 ? "minute;" : "minutes;"}`, "u"));
+      if (locale === "en") assert.match(actual, new RegExp(`^Bot returns after ${minutes} ${minutes === 1 ? "minute\\." : "minutes\\."}`, "u"));
     }
     assert.equal(summary(null, locale, t), t("bot.keepOpen.existing"));
     assert.equal(summary({ keepOpenPolicy: { ...policy, humanReplyPauseMinutes: null } }, locale, t), t("bot.keepOpen.summaryNoReturn", { menu: t("bot.keepOpen.available"), resolution: t("bot.keepOpen.unavailable") }));
@@ -216,10 +216,10 @@ test("workflow step labels disambiguate duplicate types and use each version's o
 });
 
 test("plugin credential instructions distinguish private token entry from saved references", () => {
-  assert.match(englishAutomationMessages["plugins.form.credentialHelp"], /stored securely and never displayed again/u);
-  assert.match(englishAutomationMessages["plugins.form.credentialHelp"], /token itself, not a secret reference/u);
-  assert.match(englishAutomationMessages["plugins.form.credentialRotateHelp"], /Leave blank.*new private token/u);
-  assert.match(englishAutomationMessages["plugins.form.connectAccountHelp"], /Notion workspace.*private token.*recovery/u);
-  assert.match(arabicAutomationMessages["plugins.form.credentialHelp"], /رمز الوصول الخاص نفسه، وليس مرجع سر/u);
-  assert.match(arabicAutomationMessages["plugins.form.credentialHelp"], /يُخزّن بأمان/u);
+  assert.match(englishAutomationMessages["plugins.form.credentialHelp"], /kept safe and never shown again/u);
+  assert.match(englishAutomationMessages["plugins.form.credentialHelp"], /^Paste the key itself/u);
+  assert.match(englishAutomationMessages["plugins.form.credentialRotateHelp"], /Leave empty to keep.*paste a new one/u);
+  assert.match(englishAutomationMessages["plugins.form.connectAccountHelp"], /Notion workspace.*secret key/u);
+  assert.match(arabicAutomationMessages["plugins.form.credentialHelp"], /^الصق المفتاح نفسه/u);
+  assert.match(arabicAutomationMessages["plugins.form.credentialHelp"], /يُحفظ بأمان ولا يُعرض مرة أخرى/u);
 });

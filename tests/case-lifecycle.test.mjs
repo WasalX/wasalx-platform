@@ -476,7 +476,7 @@ test("portal BFF and premium case UI expose complete loading, error, empty, and 
   assert.match(migration,/BEFORE INSERT OR UPDATE OF base_url ON zammad_instances/u);
   assert.doesNotMatch(migration,/SET agent_base_url\s*=\s*(?:instance\.)?base_url|NEW\.agent_base_url\s*:=\s*NEW\.base_url/u);
   for(const key of ["cases.loading","cases.unavailable","cases.empty.title","cases.dialog.title","cases.dialog.reauthenticate","cases.tryAgain"])assert.match(component,new RegExp(key.replaceAll(".","\\.")));
-  for(const contract of ["Loading case links","Case links unavailable","No support cases are linked yet","Start the next case","Reauthenticate","Try again"])assert.match(messages,new RegExp(contract));
+  for(const contract of ["Loading cases","Cases are not available","No cases yet","Start the next case","Sign in again","Try again"])assert.match(messages,new RegExp(contract));
   assert.match(component,/ModalDialog/);assert.match(component,/data-modal-initial-focus/);
   assert.match(component,/role="status"[\s\S]{0,120}cases\.loading/u);
   assert.match(component,/visible\.length \? <WideTable>[\s\S]*<\/table><\/WideTable>/u);

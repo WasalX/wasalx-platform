@@ -9,7 +9,7 @@ export const englishActivityMessages = {
   "activity.status.sending": "Sending",
   "activity.status.notSent": "Not sent",
   "activity.status.notConfirmed": "Not confirmed",
-  "activity.status.canceled": "Canceled",
+  "activity.status.canceled": "Cancelled",
   "activity.status.unknown": "Status not available",
   "activity.banner.notSent": "This message was not sent",
   "activity.banner.retrying": "Not sent yet",

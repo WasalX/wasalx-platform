@@ -29,7 +29,7 @@ export const arabicDetailsMessages = {
   "details.required": "هذا الحقل يحتاج إلى إجابة.",
   "details.saveFailed": "لم يتم الحفظ.",
   "details.saveUnknown": "لم يتأكد الحفظ.",
-  "details.checkAgain": "تحقق مجددًا",
+  "details.checkAgain": "التحقق مرة أخرى",
   "details.tryAgain": "أعد المحاولة",
   "details.case": "الحالة",
   "details.status": "وضع الحالة",

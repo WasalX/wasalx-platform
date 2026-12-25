@@ -79,12 +79,12 @@ installApplicationHooks();
     });
     await opener.click();
     await expect(dialog.getByRole("alert")).toContainText(
-      "Execution history could not be loaded",
+      "What happened could not be loaded",
     );
     mode = "pass";
     await dialog.getByRole("button", { name: "Reload", exact: true }).click();
     await expect(dialog).toContainText("Ask for a location");
-    await expect(dialog).not.toContainText("Unavailable workflow step");
+    await expect(dialog).not.toContainText("This step no longer exists");
     await page.keyboard.press("Escape");
     mode = "hold";
     const before = requests;
@@ -168,8 +168,8 @@ installApplicationHooks();
     await page.goto("/app?view=automation");
     const loading = page.locator('.bot-loading[aria-busy="true"]');
     await expect(
-      loading.getByRole("status", { name: "Loading workflows" }),
-    ).toHaveText("Loading workflows");
+      loading.getByRole("status", { name: "Loading bots" }),
+    ).toHaveText("Loading bots");
     await expect(loading.getByRole("status")).not.toHaveAttribute("aria-busy");
     await expect(loading.locator('[aria-hidden="true"]')).toHaveCount(3);
     releaseCatalog();
@@ -219,7 +219,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       await route.fulfill({
         json: {
           flow_version_id: "82000000-0000-4000-8000-000000000099",
-          name: "Order lookup",
+          name: "Request status",
           state: "RETIRED",
           version: 1,
           definition: {
@@ -248,7 +248,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await expect(botRow(page, "Customer care")).toContainText("On");
   const flowsTab = page.getByRole("tab", { name: "Bots", exact: true });
   const ticketWorkflowsTab = page.getByRole("tab", {
-    name: "Ticket workflows",
+    name: "Case events",
     exact: true,
   });
   const conversationsTab = page.getByRole("tab", {
@@ -276,7 +276,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await expect(humanConversation).toBeVisible();
   await expect(unknownConversation).toContainText("Action result unknown");
   await expect(unknownConversation).not.toContainText(
-    "The order system may have accepted the request, but its response was not received.",
+    "The other system may have accepted the request, but its response was not received.",
   );
   const executionHistory = humanConversation.getByRole("button", {
     name: "Open conversation",
@@ -286,11 +286,11 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     name: /Case.*#10421/u,
   });
   await expect(executionDialog).toContainText("What happened");
-  await expect(executionDialog).toContainText("Handoff requested");
-  await expect(executionDialog).toContainText("External action succeeded");
-  await expect(executionDialog).toContainText("External action failed");
+  await expect(executionDialog).toContainText("Handing to a person");
+  await expect(executionDialog).toContainText("Action worked");
+  await expect(executionDialog).toContainText("Action failed");
   await expect(executionDialog).toContainText(
-    "External action retry requested",
+    "Action tried again",
   );
   await expect(executionDialog).toContainText("Ask for a location");
   await expect(executionDialog).not.toContainText("zammad_ticket");
@@ -360,10 +360,10 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       .click();
     const unknownDialog = page.getByRole("dialog", { name: /Case.*#10422/u });
     await expect(unknownDialog).toContainText(
-      "The external action outcome is unknown",
+      "We do not know if the action worked",
     );
     await expect(unknownDialog).not.toContainText(
-      "The order system may have accepted the request, but its response was not received.",
+      "The other system may have accepted the request, but its response was not received.",
     );
     await unknownDialog
       .getByRole("button", { name: "Try again", exact: true })
@@ -466,7 +466,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
         });
       });
       await page.getByRole("button", { name: "Edit steps" }).click();
-      await expect(page.getByLabel("Show one chat")).toHaveValue(
+      await expect(page.getByLabel("Show one conversation")).toHaveValue(
         "85000000-0000-4000-8000-000000000001",
       );
       await expect(
@@ -592,7 +592,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await page.getByRole("button", { name: "New bot" }).click();
     await expect(
       page.getByText(
-        "Unsaved workflow changes were recovered on this device.",
+        "Your unsaved changes on this device were restored.",
         { exact: true },
       ),
     ).toBeVisible();
@@ -723,7 +723,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     ).toHaveValue("CLIENT_ESCALATION");
     await bot.save();
     await expect(
-      page.getByRole("heading", { level: 2, name: "Order lookup" }),
+      page.getByRole("heading", { level: 2, name: "Request status" }),
     ).toBeVisible();
     await expect(page.getByLabel("Example values")).toHaveValue(
       '{"message.text":"Hello","action.status":"done"}',
@@ -731,7 +731,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await page.getByRole("button", { name: "Start over" }).click();
     await page.getByRole("button", { name: "It fails" }).click();
     await expect(page.locator(".bot-transcript")).toContainText(
-      "We could not retrieve the order. A person will help.",
+      "We could not find your request. A person will help you.",
     );
     await closeBot(page, "en");
   }
@@ -751,7 +751,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
 
   await navigateToView(page, "routing");
   await expect(
-    page.getByRole("heading", { level: 1, name: role === "agent" ? "Clients" : "Automation" }),
+    page.getByRole("heading", { level: 1, name: role === "agent" ? "Customers" : "Automation" }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Where the list comes from" }),
@@ -768,7 +768,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await expect(
     page.getByRole("button", { name: "Copy update address" }),
   ).toHaveCount(canWrite ? 1 : 0);
-  await expect(page.getByText("Acme Logistics", { exact: true })).toBeVisible();
+  await expect(page.getByText("Acme Services", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("region", { name: "Customers and their teams" }),
   ).toBeVisible();
@@ -784,7 +784,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     .selectOption("2");
   await page.getByRole("button", { name: "Try", exact: true }).click();
   await expect(page.locator(".routing-result")).toContainText(
-    "Matched Acme Logistics",
+    "Matched Acme Services",
   );
   if (canWrite && testInfo.project.name === "desktop") {
     await page.getByRole("button", { name: "Edit list" }).click();
@@ -816,16 +816,16 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     ).toEqual(["MANUAL", "NOTION", "ZOHO", "HTTP_JSON"]);
     await connector.selectOption("NOTION");
     await expect(
-      sourceCard.getByLabel("Notion data source query URL"),
+      sourceCard.getByLabel("Notion address"),
     ).toBeVisible();
     await expect(sourceCard.getByLabel("Notion workspace")).not.toHaveValue("");
     await sourceCard.getByLabel("Updates").selectOption("HYBRID");
     await expect(sourceCard.getByLabel("Every (minutes)")).toHaveValue("60");
     await connector.selectOption("ZOHO");
-    await expect(sourceCard.getByLabel("Zoho CRM v8 module URL")).toBeVisible();
-    await expect(sourceCard.getByLabel("Connection")).toHaveValue("");
+    await expect(sourceCard.getByLabel("Zoho CRM address")).toBeVisible();
+    await expect(sourceCard.getByLabel("Service")).toHaveValue("");
     await connector.selectOption("HTTP_JSON");
-    await expect(sourceCard.getByLabel("HTTPS endpoint")).toBeVisible();
+    await expect(sourceCard.getByLabel("Web address (HTTPS)")).toBeVisible();
     await connector.selectOption("MANUAL");
     await page.getByRole("button", { name: "Remove source" }).last().click();
     await steps.getByRole("button", { name: "Customers" }).click();
@@ -835,7 +835,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       .first()
       .locator("xpath=ancestor::li[@data-customer]");
     await expect(clientCard.getByLabel("Name", { exact: true })).toHaveValue(
-      "Acme Logistics",
+      "Acme Services",
     );
     await expect(clientCard.getByLabel("Goes to")).not.toHaveValue("");
     await expect(clientCard.getByLabel("If escalated")).not.toHaveValue("");
@@ -919,7 +919,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await activatedRoutingResponse;
     await expect(
       page.getByText(
-        "Published in WasalX. Check that ticket routing is in sync below.",
+        "Published. Check below that cases go to the right team.",
       ),
     ).toBeVisible();
   }
@@ -930,37 +930,37 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       page.getByRole("button", { name: "New action" }),
     ).toBeVisible();
     if (testInfo.project.name === "desktop") {
-      await page.getByRole("button", { name: "Configure action" }).click();
+      await page.getByRole("button", { name: "Edit action" }).click();
       const actionDialog = page.getByRole("dialog", {
-        name: "Configure action",
+        name: "Edit action",
       });
       await expect(
-        actionDialog.getByRole("heading", { name: "Configure action" }),
+        actionDialog.getByRole("heading", { name: "Edit action" }),
       ).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(
-        page.getByRole("heading", { name: "Configure action" }),
+        page.getByRole("heading", { name: "Edit action" }),
       ).toHaveCount(0);
-      await page.getByRole("button", { name: "Configure action" }).click();
+      await page.getByRole("button", { name: "Edit action" }).click();
       await expect(actionDialog.getByLabel("Address")).toHaveValue(
         "https://api.notion.com/v1/pages",
       );
       await expect(
-        actionDialog.getByLabel("Request timeout (milliseconds)"),
+        actionDialog.getByLabel("Longest wait (milliseconds)"),
       ).toHaveValue("5000");
       await expect(
-        actionDialog.getByLabel("Maximum response size (bytes)"),
+        actionDialog.getByLabel("Largest answer (bytes)"),
       ).toHaveValue("262144");
       const actionForm = actionDialog.locator(".bot-action-form");
       await actionForm
         .getByLabel("Connected account")
         .selectOption({ label: "Northstar workspace" });
       await expect(
-        actionForm.getByLabel("Credential", { exact: true }),
+        actionForm.getByLabel("Secret key", { exact: true }),
       ).toHaveCount(0);
       await expect(
         actionForm.getByText(
-          "Uses the same secure connection for routing and workflow actions. No credential is copied.",
+          "Uses the account you already connected.",
           { exact: true },
         ),
       ).toBeVisible();
@@ -976,7 +976,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
         .getByRole("button", { name: "Discard changes" })
         .click();
       await expect(
-        page.getByRole("heading", { name: "Configure action" }),
+        page.getByRole("heading", { name: "Edit action" }),
       ).toHaveCount(0);
       await navigateToView(page, "automation");
       await page.getByRole("tab", { name: "Numbers", exact: true }).click();

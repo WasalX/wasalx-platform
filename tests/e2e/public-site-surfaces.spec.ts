@@ -21,8 +21,8 @@ test("example links group threads and tickets, keeps chatter separate, and filte
   const groupTab = page.locator(".inbox-views button").nth(0);
   const ticketTab = page.locator(".inbox-views button").nth(1);
   const greeting = arabic
-    ? "صباح الخير! جاهزين نستلم شحنتنا."
-    : "Morning! We’re ready to receive our delivery.";
+    ? "صباح الخير! جاهزين متى ما جهزتوا."
+    : "Morning! We’re ready when you are.";
   await expect(demo).toHaveAttribute("data-view", "groups");
   await expect(demo.locator(".inbox-sender-name")).toHaveText(
     arabic ? "أحمد" : "Ahmed",
@@ -200,7 +200,7 @@ test("example links group threads and tickets, keeps chatter separate, and filte
     arabic ? "بوت واتساب" : "WhatsApp bot",
   );
   await demo
-    .getByRole("button", { name: arabic ? "من جديد" : "Reset", exact: true })
+    .getByRole("button", { name: arabic ? "ابدأ من جديد" : "Reset", exact: true })
     .click();
   await expect(demo).toHaveAttribute("data-view", "groups");
   await expect(draft).toHaveValue("");
@@ -248,7 +248,7 @@ test.describe("page language independent of browser language", () => {
     await page.goto("/");
     const demo = page.locator("#product");
     const trigger = demo.getByRole("button", {
-      name: arabic ? "شرط التذكرة" : "Trigger",
+      name: arabic ? "شرط الحالة" : "Trigger",
       exact: true,
     });
     const save = demo.locator(".inbox-trigger-editor button[type=submit]");
@@ -369,7 +369,7 @@ test("saved trigger rules match references and keep every linked ticket navigabl
   await page.goto("/");
   const demo = page.locator("#product");
   const trigger = demo.getByRole("button", {
-    name: arabic ? "شرط التذكرة" : "Trigger",
+    name: arabic ? "شرط الحالة" : "Trigger",
     exact: true,
   });
   const save = demo.locator(".inbox-trigger-editor button[type=submit]");
@@ -579,7 +579,7 @@ test("related open and closed tickets preserve separate threads and quote target
   await viewGroup();
   await demo
     .getByRole("button", {
-      name: arabic ? "شرط التذكرة" : "Trigger",
+      name: arabic ? "شرط الحالة" : "Trigger",
       exact: true,
     })
     .click();
@@ -645,7 +645,7 @@ test("ticket status, status views and multiple email threads stay consistent wit
   await expect(status).toHaveValue("closed");
   await expect(demo.locator('[name="demo-status-filter"]')).toHaveValue("");
   await expect(demo.getByRole("status")).toContainText(
-    arabic ? "فلتر الحالة" : "Status filter cleared",
+    arabic ? "فلتر الوضع" : "Status filter cleared",
   );
   await demo.locator('[name="demo-status-filter"]').selectOption("closed");
   await expect(
@@ -985,7 +985,7 @@ test("visitors switch between customer requests and team replies without mixing 
   await demo.locator(".inbox-related-row").first().click();
   await customer.click();
   await expect(demo.locator(".inbox-conversation-header")).toContainText(
-    arabic ? "طلبات المتجر" : "Store orders",
+    arabic ? "طلبات الفروع" : "Branch requests",
   );
   await expect(demo.locator(".inbox-composer-context")).toContainText(
     "ST- + 4",
@@ -1010,7 +1010,7 @@ test("visitors switch between customer requests and team replies without mixing 
   ).toEqual([]);
   await demo
     .getByRole("button", {
-      name: arabic ? "شرط التذكرة" : "Trigger",
+      name: arabic ? "شرط الحالة" : "Trigger",
       exact: true,
     })
     .click();
@@ -1042,7 +1042,7 @@ test("visitors switch between customer requests and team replies without mixing 
   await demo.locator(".inbox-views button").nth(1).click();
   await expect(draft).toHaveValue("Email draft");
   await demo
-    .getByRole("button", { name: arabic ? "من جديد" : "Reset", exact: true })
+    .getByRole("button", { name: arabic ? "ابدأ من جديد" : "Reset", exact: true })
     .click();
   await expect(customer).toHaveAttribute("aria-pressed", "true");
   await expect(draft).toHaveValue("");

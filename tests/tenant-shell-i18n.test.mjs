@@ -135,7 +135,7 @@ test("tenant shell uses the locale provider, explicit render time, and document 
 test("tenant errors are mapped to stable localized copy instead of raw provider detail", async () => {
   const source = readTenantPortalSource();
   assert.match(source, /localizedUiError\(locale, \{ status: response\.status, code: body\.code \}\)\.message/u);
-  assert.match(source, /أعد التحقق/u);
+  assert.match(source, /سجّل الدخول مرة أخرى/u);
   assert.doesNotMatch(source, /body\.(?:message|error)/u);
   assert.doesNotMatch(source, /\{String\((?:detail\.)?(?:action_reason|latest_operation_safe_error|safe_error|error_message)\)\}/u);
   assert.doesNotMatch(source, /<p>\{(?:request|detail)\.safe_error\}<\/p>/u);
@@ -149,8 +149,8 @@ test("tenant catalogs retain exact bilingual parity and meaningful Arabic shell 
   );
   const en = createTranslator(englishTenantMessages);
   const ar = createTranslator(arabicTenantMessages);
-  assert.equal(en("tenant.navigation.connections"), "Connections");
-  assert.equal(ar("tenant.navigation.connections"), "الاتصالات");
+  assert.equal(englishShellMessages["shell.view.connections"], "Numbers");
+  assert.equal(arabicShellMessages["shell.view.connections"], "الأرقام");
   assert.equal(ar("tenant.errors.privacyReview"), "يحتاج طلب الخصوصية هذا إلى المراجعة قبل أن يتمكن من المتابعة.");
   assert.deepEqual(Object.keys(arabicShellMessages), Object.keys(englishShellMessages));
   for (const key of Object.keys(englishShellMessages)) assert.match(arabicShellMessages[key], /\p{Script=Arabic}/u, key);

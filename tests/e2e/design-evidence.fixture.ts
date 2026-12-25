@@ -270,7 +270,7 @@ export async function captureTenantDesign(
   open: (page: Page, view: string) => Promise<void>,
 ) {
   const messages = getMessages(locale);
-  const groupName = "Riyadh \u00b7 Last mile";
+  const groupName = "Riyadh \u00b7 Field team";
   const pausedGroupName = "VIP customers";
   const pausedRow = page
     .getByRole("row")
@@ -332,7 +332,7 @@ export async function captureTenantDesign(
             name: messages["tenant.settings.general.name"],
             exact: true,
           }),
-        ).toHaveValue("Northstar Logistics");
+        ).toHaveValue("Northstar Services");
         await expect(
           page.locator('section[aria-labelledby="mailboxes-heading"]'),
           "Customer email lives in its own Settings section, not detached below General",

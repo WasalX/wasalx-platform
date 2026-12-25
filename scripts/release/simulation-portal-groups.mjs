@@ -150,7 +150,7 @@ export async function revealPortalServiceTeam(owner,{team,statusVersion}){
  await panel.getByRole('status').filter({hasText:'WasalX access is ready'}).waitFor({state:'visible'});
  const label=panel.getByText(team.name,{exact:true}),seen=new Set();
  for(let index=0;await label.count()===0;index++){
-  assert(index<100,'Rendered service team pagination exceeded its bound');const more=panel.getByRole('button',{name:'Load more team access',exact:true});assert.equal(await more.count(),1,'Exact selected service team is not rendered');
+  assert(index<100,'Rendered service team pagination exceeded its bound');const more=panel.getByRole('button',{name:'Load more teams',exact:true});assert.equal(await more.count(),1,'Exact selected service team is not rendered');
   const response=await actionResponse(page,r=>groupOperation(r.request())==='IDENTITY_STATUS'&&typeof groupInput(r.request()).teams_after==='string',()=>more.click());assert(response.ok());
   const input=groupInput(response.request());assert(!seen.has(input.teams_after),'Rendered service cursor repeated');seen.add(input.teams_after);const next=await response.json();assert.equal(next.status_version,statusVersion,'Rendered service access changed during pagination');const loaded=next.groups.find(row=>row.id===team.id);if(loaded){assert.equal(loaded.version,team.version,'Rendered service team changed');await label.waitFor({state:'visible'});}
  }
@@ -161,14 +161,14 @@ export async function ensurePortalMachineGrant(s,{owner,nativeGroupId}){
  assert.equal(owner.session,s);await owner.verify();await s.ensurePrivilegedOwner();
  const before=await readPortalServiceAccess(owner,{nativeGroupId});await openPortalSupportTeam(owner,{nativeGroupId});
  const panel=await revealPortalServiceTeam(owner,{team:before.team,statusVersion:before.status.status_version});
- if(before.team.enabled===true){await panel.getByText('Automation access enabled for this team',{exact:true}).waitFor({state:'visible'});return{surface:'portal',teamId:String(nativeGroupId),enabled:true,unchanged:true,statusVersion:before.status.status_version};}
+ if(before.team.enabled===true){await panel.getByText('Automation can use this team',{exact:true}).waitFor({state:'visible'});return{surface:'portal',teamId:String(nativeGroupId),enabled:true,unchanged:true,statusVersion:before.status.status_version};}
  assert.equal(before.team.enabled,false);
  await panel.getByRole('button',{name:'Review automation access',exact:true}).click();
  const dialog=owner.page.getByRole('dialog');await dialog.waitFor({state:'visible'});
- await dialog.getByRole('checkbox',{name:'Allow full team access for WasalX automations',exact:true}).check();
- await dialog.getByRole('checkbox',{name:'I reviewed this change and approve it as the workspace owner.',exact:true}).check();
+ await dialog.getByRole('checkbox',{name:'Let WasalX automation use this team',exact:true}).check();
+ await dialog.getByRole('checkbox',{name:'I checked this change and approve it as the workspace owner.',exact:true}).check();
  const result=await observePortalAction({operator:owner,operation:'IDENTITY_GRANT',checkpoint:s.checkpoint,
-  action:()=>dialog.getByRole('button',{name:'Apply reviewed change',exact:true}).click(),beforeDispatch:async input=>{
+  action:()=>dialog.getByRole('button',{name:'Apply change',exact:true}).click(),beforeDispatch:async input=>{
    assert.deepEqual(Object.keys(input).sort(),['enabled','expected_version','request_id','team_id']);assert.equal(input.team_id,String(nativeGroupId));assert.equal(input.enabled,true);assert.equal(input.expected_version,before.team.version);assert.match(input.request_id,/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu);
   }});
  const request=createSyntheticRequest({page:owner.page,origin:s.portalOrigin,runId:s.runId,checkpoint:s.checkpoint});
@@ -177,7 +177,7 @@ export async function ensurePortalMachineGrant(s,{owner,nativeGroupId}){
  const after=await readPortalServiceAccess(owner,{nativeGroupId});assert.equal(after.team.enabled,true);assert.notEqual(after.team.version,before.team.version);
  const refreshed=await actionResponse(owner.page,r=>groupOperation(r.request())==='IDENTITY_STATUS'&&!groupInput(r.request()).teams_after,()=>panel.getByRole('button',{name:'Reload',exact:true}).click());assert(refreshed.ok());assert.equal((await refreshed.json()).status_version,after.status.status_version);
  await revealPortalServiceTeam(owner,{team:after.team,statusVersion:after.status.status_version});
- await panel.getByText('Automation access enabled for this team',{exact:true}).waitFor({state:'visible'});await owner.verify();
+ await panel.getByText('Automation can use this team',{exact:true}).waitFor({state:'visible'});await owner.verify();
  return{surface:'portal',teamId:String(nativeGroupId),enabled:true,requestId:result.intent.request_id,kind:'IDENTITY_GRANT',state:'APPLIED',terminal:true,statusVersion:after.status.status_version};
 }
 

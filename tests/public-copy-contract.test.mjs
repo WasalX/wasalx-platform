@@ -71,7 +71,7 @@ test("public metadata describes WasalX without implementation vendors", async ()
   ]);
   assert.match(source, /translate\("common\.metadata\.defaultTitle"\)/u);
   assert.match(source, /translate\("common\.metadata\.description"\)/u);
-  assert.match(messages, /"common\.metadata\.defaultTitle": "WasalX — Connected support operations"/u);
+  assert.match(messages, /"common\.metadata\.defaultTitle": "WasalX | Shared inbox for teams"/u);
   const metadataMessages = messages
     .split("\n")
     .filter((line) => line.includes('"common.metadata.'))

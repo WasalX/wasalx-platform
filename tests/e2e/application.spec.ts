@@ -40,7 +40,7 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await open(page);
 
   // Every place and section is reached by its own link, names itself in the title, and keeps its address.
-  const primary = page.getByRole("navigation", { name: "Primary navigation", exact: true });
+  const primary = page.getByRole("navigation", { name: "Main navigation", exact: true });
   const places = placesByRole[role];
   await expect(primary.getByRole("link")).toHaveCount(places.length);
   expect(Math.round((await readyBoundingBox(primary.locator("..")))!.width)).toBe(84);
@@ -153,7 +153,7 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(page.getByRole("heading", { level: 2, name: "WhatsApp numbers" })).toBeAttached();
   await expect(page.getByRole("heading", { level: 2, name: "Data services" })).toBeVisible();
   await page
-    .getByRole("combobox", { name: "Filter by state", exact: true })
+    .getByRole("combobox", { name: "Filter by status", exact: true })
     .selectOption("needsReconnect");
   await expect(page.getByRole("listitem").filter({ hasText: "Returns desk" })).toBeVisible();
   await expect(page.getByRole("listitem").filter({ hasText: "Operations line" })).toHaveCount(0);
@@ -200,7 +200,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   expect(await page.evaluate(() => window.innerWidth)).toBe(viewport);
 
   // The places are one bar along the bottom edge, in 44 px targets, and the tools stand beside the title.
-  const primary = page.getByRole("navigation", { name: "Primary navigation", exact: true });
+  const primary = page.getByRole("navigation", { name: "Main navigation", exact: true });
   const places = placesByRole[role];
   await expect(primary.getByRole("link")).toHaveCount(places.length);
   const bar = (await readyBoundingBox(primary))!;
@@ -303,7 +303,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await page.goto("/app?view=cases&ticket=10382");
   await waitForTenantView(page, "cases");
   await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
-  await expect(page.getByLabel("Search linked cases")).toHaveValue("10382");
+  await expect(page.getByLabel("Search cases")).toHaveValue("10382");
   await expect(page.getByRole("status")).toContainText(/showing the link for support case.*#10382/iu);
   await expect(page.getByRole("row", { name: /1234567890.*10382/u })).toBeVisible();
   await expect(page).toHaveURL(/[?&]view=cases(?:&|$).*ticket=10382/u);
@@ -312,11 +312,11 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
     window.history.pushState({ wasalxView: "cases" }, "", "/app?view=cases&ticket=10381");
     window.dispatchEvent(new PopStateEvent("popstate", { state: { wasalxView: "cases" } }));
   });
-  await expect(page.getByLabel("Search linked cases")).toHaveValue("10381");
+  await expect(page.getByLabel("Search cases")).toHaveValue("10381");
   await expect(page.getByRole("status")).toContainText(/showing the link for support case.*#10381/iu);
   await expect(page.getByRole("row", { name: /ABC1234567.*10381/u })).toBeVisible();
   await page.goBack();
-  await expect(page.getByLabel("Search linked cases")).toHaveValue("10382");
+  await expect(page.getByLabel("Search cases")).toHaveValue("10382");
   await expect(page.getByRole("row", { name: /1234567890.*10382/u })).toBeVisible();
 
   await open(page, "deliveries");
@@ -369,14 +369,14 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   });
 
   // The switch keeps one name; aria-pressed alone carries its state.
-  const toggle = page.getByRole("button", { name: "Automation for Riyadh · Last mile", exact: true });
+  const toggle = page.getByRole("button", { name: "Automation for Riyadh · Field team", exact: true });
   const wasActive = (await toggle.getAttribute("aria-pressed")) === "true";
   await toggle.click();
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("Check your connection and try again.");
-  await alert.getByRole("button", { name: "Retry same request" }).click();
+  await alert.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("status")).toContainText(
-    wasActive ? "Group automation paused" : "Group automation activated",
+    wasActive ? "Group turned off." : "Group turned on.",
   );
   await expect(toggle).toHaveAttribute("aria-pressed", String(!wasActive));
 });
@@ -397,7 +397,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("Support requests unavailable");
   await expect(alert).toContainText("temporarily unavailable");
-  await alert.getByRole("button", { name: "Retry" }).click();
+  await alert.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("heading", { name: "Access requests" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Review" }).first()).toBeVisible();
 });

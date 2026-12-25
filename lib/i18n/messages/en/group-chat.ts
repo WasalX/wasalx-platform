@@ -5,7 +5,7 @@ export const englishGroupChatMessages = {
   "groupChat.answering": "You are answering",
   "groupChat.placeholder": "Write a reply",
   "groupChat.details": "Details",
-  "groupChat.detailsBack": "Back to the chat",
+  "groupChat.detailsBack": "Back to the conversation",
   "groupChat.detailsClose": "Close details",
   "groupChat.team": "Team",
   "groupChat.number": "Through",

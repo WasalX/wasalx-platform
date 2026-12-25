@@ -21,31 +21,31 @@ export const englishTenantMessages = {
   "tenant.metaNumberRelease.releasing": "Releasing the number…",
   "tenant.metaNumberRelease.retry": "Try the same request again",
   "tenant.metaNumberRelease.storage":
-    "This browser cannot safely retain the release request. Writes are paused. Check saved status; restore access to this tab’s session storage before trying a new release.",
+    "This browser cannot keep the request, so nothing can be sent. Allow storage for this tab, then check the saved status.",
   "tenant.metaNumberRelease.bindingChanged":
-    "The saved request does not match the returned number or release details. Writes are paused. Check saved status and ask a workspace administrator to review the connection.",
+    "The saved request is for different number details, so nothing can be sent. Check the saved status and ask an administrator to look at the number.",
   "tenant.metaNumberRelease.error.unavailable":
     "Saved status is unavailable. Check it again before releasing the number.",
   "tenant.metaNumberRelease.error.unknown":
-    "The release outcome is not confirmed. Check saved status. Retrying uses the same saved request and does not create a new one.",
+    "We do not know yet if the number was released. Check the saved status. Trying again uses the same request.",
   "tenant.metaNumberRelease.error.reauthenticate":
-    "Verify your identity again to release this number. Your release request is saved; it will not run automatically when you return.",
+    "Sign in again to release this number. Your request is saved and waits for you to confirm it.",
   "tenant.metaNumberRelease.error.forbidden":
-    "Your current account cannot release this number. Ask a workspace owner or administrator to review access.",
+    "You cannot release this number. Ask a workspace owner or administrator.",
   "tenant.metaNumberRelease.error.invalid":
-    "The release details could not be accepted. Check saved status and review this connection before confirming again.",
+    "The release was not accepted. Check the saved status and the number before you confirm again.",
   "tenant.metaNumberRelease.error.notFound":
-    "This connection is no longer available to your account. Return to Connections and review your current workspace.",
+    "You can no longer open this number. Go back to Numbers and check the workspace.",
   "tenant.metaNumberRelease.error.notReady":
-    "The number or its pending work changed. Check saved status and wait for all work to finish before reviewing another release attempt.",
+    "Something about this number changed. Check the saved status and wait until everything finishes.",
   "tenant.audit.action.metaNumberReleased": "released a disconnected number",
   "tenant.metaLegacy.title": "Move to another Meta account",
   "tenant.metaLegacy.open": "Review move",
   "tenant.metaLegacy.hide": "Close",
   "tenant.metaLegacy.boundary":
-    "Live number transfer is currently unavailable. Preparing or authorizing a review does not move your number.",
+    "Moving a number is not available right now. Preparing it here does not move it.",
   "tenant.metaLegacy.qualificationOnly":
-    "This environment permits a rehearsal only. It does not enable live number transfers.",
+    "You can only practise here. The number does not move.",
   "tenant.metaLegacy.readOnly":
     "Only an owner or administrator can change this.",
   "tenant.metaLegacy.loading": "Loading review…",
@@ -71,36 +71,36 @@ export const englishTenantMessages = {
   "tenant.metaLegacy.confirmBody":
     "This cannot be cancelled once it starts, and it is not sent again if the result is unknown.",
   "tenant.metaLegacy.impact.pause":
-    "Registration pauses all {count} connections on the source account.",
+    "Moving pauses all {count} numbers of the current account.",
   "tenant.metaLegacy.impact.history":
-    "Original history is preserved, including {flows} flow versions and {templates} templates.",
+    "History stays, including {flows} bot versions and {templates} templates.",
   "tenant.metaLegacy.impact.paused":
-    "The resulting connection remains paused. Messaging requires a separate activation review.",
+    "The number stays paused after the move. You turn it on separately.",
   "tenant.metaLegacy.activation":
-    "The move is recorded and the connection is paused. Use the connection’s existing activation controls after routing, access and funding checks pass.",
+    "The number was moved and is paused. Turn it on after the routing, access and payment checks pass.",
   "tenant.metaLegacy.payment.CUSTOMER":
-    "Selected responsibility: customer handles Meta billing. This review does not verify payment.",
+    "You pay Meta. This does not check the payment.",
   "tenant.metaLegacy.payment.WASALX_MANAGED":
-    "Selected responsibility: WasalX manages billing under a separately approved arrangement.",
+    "WasalX handles billing, once that is approved separately.",
   "tenant.metaLegacy.authorization.open": "Allow access to the other account",
   "tenant.metaLegacy.authorization.hide": "Hide account access",
-  "tenant.metaLegacy.authorization.name": "Authorize number move",
+  "tenant.metaLegacy.authorization.name": "Allow the move",
   "tenant.metaLegacy.error.permission":
-    "Your access or workspace changed. Return with the original account to review the retained request.",
+    "Your access or workspace changed. Sign in with the first account to see the saved request.",
   "tenant.metaLegacy.error.load":
-    "The result could not be confirmed. Refresh; the original request remains retained.",
+    "The result is not confirmed. Refresh to check. Your request is saved.",
   "tenant.metaLegacy.error.storage":
-    "This browser cannot safely retain the request. Changes are unavailable until browser storage works. After restoring storage, close and reopen this review without discarding a pending request.",
+    "This browser cannot keep the request, so changes are off. Allow storage, then close and open this again.",
   "tenant.metaLegacy.error.unsupported":
-    "Number move review is unavailable in this environment.",
+    "Moving a number is not available here.",
   "tenant.metaLegacy.error.expired":
-    "The reviewed registration is no longer current. Refresh the review before continuing.",
+    "This check is out of date. Refresh before you continue.",
   "tenant.metaLegacy.notice.noEffect":
-    "The original request was not admitted; it started no provider action.",
+    "Your request was not accepted. Nothing was done at Meta.",
   "tenant.metaLegacy.notice.settled":
-    "The original local request has a confirmed result. Review the separate registration outcome below.",
+    "Your request is confirmed. See the result of the move below.",
   "tenant.metaLegacy.notice.superseded":
-    "A newer review superseded the cancellation. That request did not confirm cancellation.",
+    "Something newer replaced this cancellation, so it was not confirmed.",
   "tenant.metaLegacy.state.REVIEW": "Ready to check",
   "tenant.metaLegacy.state.PREREQUISITE_REQUIRED": "Not ready",
   "tenant.metaLegacy.state.AUTHORIZATION_REQUIRED": "Account access needed",
@@ -112,116 +112,112 @@ export const englishTenantMessages = {
   "tenant.metaLegacy.state.CANCELLED": "Cancelled",
   "tenant.metaLegacy.state.HELD": "On hold",
   "tenant.metaLegacy.outcome.ATTEMPTED":
-    "The original registration was attempted. It cannot be repeated.",
+    "The move was tried once. It cannot be repeated.",
   "tenant.metaLegacy.outcome.UNKNOWN":
-    "The original registration outcome is unknown. Matching account state cannot settle or repeat it.",
+    "We do not know if the move worked. It cannot be repeated.",
   "tenant.metaLegacy.outcome.SUCCEEDED":
-    "Original registration succeeded. Local completion and activation remain separate.",
+    "Meta moved the number. You still need to finish it here and turn it on.",
   "tenant.metaLegacy.outcome.REJECTED":
-    "Original registration was rejected. That registration slot cannot be reused.",
+    "Meta refused the move. This attempt cannot be used again.",
   "tenant.metaLegacy.reason.LEGACY_PROVIDER_CONTRACT_UNAVAILABLE":
-    "Live provider transfer support is not available.",
+    "Moving a number is not available yet.",
   "tenant.metaLegacy.reason.CUSTOMER_TRANSFER_CONTRACT_UNAVAILABLE":
-    "Customer-funded transfer requirements are not available.",
+    "Moving a number you pay for is not available yet.",
   "tenant.metaLegacy.reason.PHONE_MAPPING_UNAVAILABLE":
-    "The required exact number mapping is not verified.",
+    "We could not confirm which number this is.",
   "tenant.metaLegacy.reason.CURRENT_PERMISSION_REQUIRED":
-    "Current owner or administrator access is required.",
+    "An owner or administrator must do this.",
   "tenant.metaLegacy.reason.CURRENT_SCOPE_CHANGED":
-    "The reviewed account scope changed.",
+    "The account changed since the check.",
   "tenant.metaLegacy.reason.DESTINATION_AUTHORIZATION_REQUIRED":
-    "Authorize access to the reviewed destination.",
+    "Allow access to the other account.",
   "tenant.metaLegacy.reason.DESTINATION_ACCESS_EXPIRED":
-    "Destination access expired. Renew it without repeating registration.",
+    "Access to the other account expired. Renew it. Do not move the number again.",
   "tenant.metaLegacy.reason.PAYMENT_REVIEW_REQUIRED":
-    "Independent payment review is required.",
+    "Payment still needs a check.",
   "tenant.metaLegacy.reason.TEMPLATES_UNREADY":
     "Required templates are not ready.",
   "tenant.metaLegacy.reason.TEMPLATE_COPY_UNRESOLVED":
-    "The original template copy remains unresolved.",
+    "We do not know yet if the templates were copied.",
   "tenant.metaLegacy.reason.SOURCE_TWO_STEP_REVIEW_REQUIRED":
-    "Source two-step verification needs review.",
+    "Check two-step verification on the current account.",
   "tenant.metaLegacy.reason.ACTIVE_EFFECTS_PENDING":
-    "Active account actions must settle first.",
+    "Other changes to the account must finish first.",
   "tenant.metaLegacy.reason.PROVIDER_OUTCOME_UNRESOLVED":
-    "The original provider outcome is unresolved.",
+    "Meta has not confirmed the result yet.",
   "tenant.metaLegacy.reason.PROVIDER_READ_UNAVAILABLE":
-    "Current provider status could not be read.",
-  "tenant.metaLegacy.reason.REGISTRATION_REJECTED":
-    "The original registration was rejected.",
+    "The status at Meta could not be read.",
+  "tenant.metaLegacy.reason.REGISTRATION_REJECTED": "Meta refused the move.",
   "tenant.metaLegacy.reason.PRIVACY_HELD":
-    "Privacy review currently holds this move.",
-  "tenant.metaSignup.legacy.title": "Authorize destination access",
-  "tenant.metaSignup.legacy.body": "Choose the exact destination you reviewed. This step does not register or move the number.",
+    "A privacy request must finish first.",
+  "tenant.metaSignup.legacy.title": "Allow access to the other account",
+  "tenant.metaSignup.legacy.body":
+    "Choose the account you checked. The number does not move yet.",
   "tenant.metaSignup.legacy.billing": "Giving access does not change who pays or approve any funding.",
   "tenant.metaSignup.legacy.held": "New steps are on hold. You can still check the status or cancel.",
-  "tenant.metaSignup.legacy.choose": "Choose the reviewed destination",
-  "tenant.metaSignup.legacy.prepare": "Prepare destination authorization",
-  "tenant.metaSignup.legacy.select": "Verify selected destination access",
-  "tenant.metaSignup.legacy.back": "Return to move review",
+  "tenant.metaSignup.legacy.choose": "Choose the account",
+  "tenant.metaSignup.legacy.prepare": "Continue",
+  "tenant.metaSignup.legacy.select": "Check this account",
+  "tenant.metaSignup.legacy.back": "Back to the move",
   "tenant.metaSignup.legacy.status.SELECTION_REQUIRED":
-    "Select the exact reviewed destination.",
-  "tenant.metaSignup.legacy.status.PROVISIONING":
-    "Retaining destination access securely.",
+    "Choose the account you checked.",
+  "tenant.metaSignup.legacy.status.PROVISIONING": "Saving access…",
   "tenant.metaSignup.legacy.status.COMPLETED":
-    "Destination access verified. Registration remains a separate action.",
+    "Access works. The number has not moved yet.",
   "tenant.metaSignup.legacy.status.UNCONFIRMED":
-    "The expected access result is not confirmed. Review its status.",
+    "Access is not confirmed. Check its status.",
   "tenant.workspaceAccess.title": "Case accounts",
   "tenant.workspaceAccess.body":
-    "Link accepted members to their WasalX ticket accounts. Support team permissions control ticket visibility; WhatsApp group access is configured separately.",
+    "Links each person to their account in the help desk. Teams decide which cases they see.",
   "tenant.workspaceAccess.onboarding":
-    "Invitations do not create sign-in credentials. If a member has no sign-in account, the identity administrator must provision the invited email and the member must set up MFA before accepting. Use the existing invitation; do not invite them again.",
+    "An invitation does not create a sign-in account. If someone has none, ask whoever manages sign-in to create it with the invited email. The person then sets up two-step sign-in and uses the same invitation.",
   "tenant.workspaceAccess.error":
-    "Workspace access could not be verified. Reload to check the latest state. Resolve the identity or service prerequisite before requesting reconciliation.",
+    "Case accounts could not be checked. Reload, and fix any problem shown before you try again.",
   "tenant.workspaceAccess.disabled":
-    "Account linking is off. Existing ticket workspace accounts remain managed separately.",
-  "tenant.workspaceAccess.enable": "Enable account linking",
+    "Linking is off. Help desk accounts are managed there.",
+  "tenant.workspaceAccess.enable": "Link accounts",
   "tenant.workspaceAccess.enableDetail":
-    "This enables linking for the accepted members below and future accepted invitations. Owners and administrators receive administrator and agent roles in the WasalX ticket workspace; supervisors and agents receive the agent role. Auditors receive no staff access to the ticket workspace. Later role changes, suspensions and removals apply to linked accounts and revoke their sessions. Support team permissions are preserved and must be reviewed in ticket settings. Existing email matches require explicit account adoption.",
-  "tenant.workspaceAccess.former": "Former team member",
+    "Everyone below, and everyone who joins later, is linked to a help desk account. Owners and administrators become administrators and agents there. Supervisors and agents become agents. Auditors get no account. If someone’s role changes or they lose access here, the same happens there and they are signed out. Team access stays as it is. If an account with the same email already exists, you choose whether to link it.",
+  "tenant.workspaceAccess.former": "Former member",
   "tenant.workspaceAccess.revoked":
-    "Membership is inactive. Linked workspace access is denied; pending account and session changes still need confirmation. Unlinked accounts remain separately managed.",
+    "This person has no access here. Changes to their linked account may still need to be confirmed. Accounts that were never linked are managed in the help desk.",
   "tenant.workspaceAccess.review": "Review account link",
   "tenant.workspaceAccess.adoptDetail":
-    "Confirm this existing account belongs to the same person. Linking binds it to their accepted sign-in identity and applies their workspace role. Existing team grants are preserved. A different bound identity or an ambiguous email prevents linking.",
-  "tenant.workspaceAccess.account": "Existing ticket workspace account",
+    "Check that this account belongs to the same person. It gets their role here and keeps its teams. An account linked to someone else cannot be used.",
+  "tenant.workspaceAccess.account": "Help desk account",
   "tenant.workspaceAccess.select": "Select an account",
-  "tenant.workspaceAccess.prerequisite":
-    "What identity or service prerequisite has been corrected?",
-  "tenant.workspaceAccess.noSecrets":
-    "Describe the change without passwords, tokens or private authentication details.",
+  "tenant.workspaceAccess.prerequisite": "What did you fix?",
+  "tenant.workspaceAccess.noSecrets": "Do not write passwords or keys.",
   "tenant.workspaceAccess.confirm":
-    "I have reviewed the person, role and existing access, and confirm this action.",
-  "tenant.workspaceAccess.apply": "Apply reviewed action",
-  "tenant.workspaceAccess.state.PENDING": "Account synchronization pending",
+    "I checked the person, the role and the access they already have.",
+  "tenant.workspaceAccess.apply": "Apply",
+  "tenant.workspaceAccess.state.PENDING": "Linking account",
   "tenant.workspaceAccess.state.READY":
-    "Last WasalX account change applied — current ticket access is checked separately",
+    "Account updated. Access is checked separately",
   "tenant.workspaceAccess.state.ADOPTION_REQUIRED":
-    "Existing account found — owner review required",
+    "An account already exists. An owner must check it",
   "tenant.workspaceAccess.state.CONFLICT":
-    "Identity conflict — resolve the existing binding before reconciling",
+    "This account is linked to someone else. Fix that first",
   "tenant.workspaceAccess.state.PROTECTED":
-    "Protected privileged account — managed separately",
+    "Protected account. Managed in the help desk",
   "tenant.workspaceAccess.state.UNAVAILABLE":
-    "Workspace synchronization unconfirmed — check service readiness",
-  "tenant.workspaceAccess.enabled":
-    "Account linking is on. Accepted members are synchronized automatically; this list updates as each account is checked.",
+    "Not confirmed. Check that the help desk is working",
+  "tenant.workspaceAccess.enabled": "Linking is on.",
   "tenant.workspaceAccess.requested":
-    "Account change requested. Synchronization runs automatically and the status below updates when it is confirmed.",
+    "Change requested. The status updates when it is done.",
   "tenant.workspaceAccess.unavailable":
-    "Account linking needs the managed ticket workspace service, which is not connected in this environment.",
+    "The help desk is not connected, so accounts cannot be linked.",
   "tenant.workspaceAccess.ownerOnly":
-    "Only a workspace owner can enable account linking.",
-  "tenant.workspaceAccess.empty":
-    "No accepted members are waiting for a ticket workspace account.",
+    "Only a workspace owner can link accounts.",
+  "tenant.workspaceAccess.empty": "No one is waiting for an account.",
   "tenant.workspaceAccess.noCandidates":
-    "No existing ticket workspace account can be linked to this member. Check the account in the ticket workspace, then reload.",
+    "No help desk account can be linked to this person. Check the account there, then reload.",
   "tenant.workspaceAccess.loadMore": "Load more accounts",
-  "tenant.workspaceAccess.loadMoreCandidates": "Load more candidate accounts",
+  "tenant.workspaceAccess.loadMoreCandidates":
+    "Load more accounts to choose from",
   "tenant.metaTemplates.title": "Message templates",
   "tenant.metaTemplates.notice.superseded":
-    "The earlier close request was superseded. Review the current preparation; it was not closed by that request.",
+    "Something newer replaced this close request, so nothing was closed.",
   "tenant.metaTemplates.finishCancel": "Finish closing",
   "tenant.metaTemplates.closeHelp":
     "Discarding a comparison keeps templates that were already copied. If the result of a copy is not known, it cannot be discarded or repeated.",
@@ -260,19 +256,19 @@ export const englishTenantMessages = {
   "tenant.metaTemplates.confirmBody":
     "Only the templates below are copied. Other changes to these accounts may wait until the copy is confirmed.",
   "tenant.metaTemplates.error.permission":
-    "Your access or workspace changed. Sign in with the original account and refresh to review the retained request.",
+    "Your access or workspace changed. Sign in with the first account and refresh to see the saved request.",
   "tenant.metaTemplates.error.load":
-    "The current result could not be confirmed. Refresh status; any original request remains retained.",
+    "The result is not confirmed. Refresh to check. Your request is saved.",
   "tenant.metaTemplates.error.storage":
-    "This browser could not retain the original request safely. Changes are unavailable; review browser storage before continuing.",
+    "This browser cannot keep the request, so changes are off. Allow storage to continue.",
   "tenant.metaTemplates.error.unsupported":
-    "Template preparation is unavailable in this environment.",
+    "Copying templates is not available here.",
   "tenant.metaTemplates.error.expired":
-    "This comparison expired. Refresh and check inventories before copying.",
+    "This comparison expired. Compare again before you copy.",
   "tenant.metaTemplates.notice.noEffect":
-    "The original request was not admitted. No provider action was started by that request.",
+    "Your request was not accepted. Nothing was done at Meta.",
   "tenant.metaTemplates.notice.settled":
-    "The original request has a confirmed result. Review the current template status below.",
+    "Your request is confirmed. See the templates below.",
   "tenant.metaTemplates.state.PENDING": "Comparing",
   "tenant.metaTemplates.state.REVIEW": "Choose what to copy",
   "tenant.metaTemplates.state.COPYING": "Copying",
@@ -287,70 +283,73 @@ export const englishTenantMessages = {
   "tenant.metaTemplates.compatibility.UNSUPPORTED": "Cannot be copied",
   "tenant.metaTemplates.compatibility.UNAVAILABLE": "Details not available",
   "tenant.metaTemplates.copyOutcome.ATTEMPTED":
-    "The original copy was attempted. Inventory reads cannot confirm its outcome.",
+    "The copy was tried. We do not know yet if it worked.",
   "tenant.metaTemplates.copyOutcome.UNKNOWN":
-    "The original copy outcome is unknown. It cannot be repeated or cleared by matching inventory.",
+    "We do not know if the copy worked. It cannot be repeated.",
   "tenant.metaTemplates.copyOutcome.SUCCEEDED":
-    "The original copy completed. Current template readiness is checked separately.",
+    "The templates were copied. Readiness is checked separately.",
   "tenant.metaTemplates.copyOutcome.REJECTED":
-    "The original copy was rejected. Review its status before any separate preparation.",
+    "Meta refused the copy. Check the reason before you start again.",
   "tenant.metaTemplates.reason.CURRENT_PERMISSION_REQUIRED":
-    "Current owner or administrator access is required.",
+    "An owner or administrator must do this.",
   "tenant.metaTemplates.reason.BINDING_CHANGED":
-    "The connection changed. Review current account access.",
+    "The number changed. Check its access.",
   "tenant.metaTemplates.reason.ACCOUNT_ACCESS_UNVERIFIED":
-    "Account access has not been verified.",
+    "Access to the account is not checked yet.",
   "tenant.metaTemplates.reason.SAME_BUSINESS_UNVERIFIED":
-    "Both accounts have not been verified for this preparation.",
+    "Both accounts still need a check.",
   "tenant.metaTemplates.reason.INVENTORY_INCOMPLETE":
-    "The inventory is incomplete; copying is unavailable.",
+    "Not all templates could be read, so copying is off.",
   "tenant.metaTemplates.reason.DEPENDENCIES_CHANGED":
-    "Required account details changed. Check inventories again.",
+    "The account changed. Compare again.",
   "tenant.metaTemplates.reason.UNSUPPORTED_TEMPLATE":
-    "Some templates cannot be prepared here.",
+    "Some templates cannot be copied.",
   "tenant.metaTemplates.reason.TARGET_CONTENT_CHANGED":
-    "Target template content changed. Review the new comparison.",
+    "The other number’s templates changed. Look at the new comparison.",
   "tenant.metaTemplates.reason.TARGET_NOT_APPROVED":
-    "The target templates are not approved for use.",
+    "Meta has not approved the copied templates yet.",
   "tenant.metaTemplates.reason.COPY_PARTIAL":
-    "The original batch is only partially complete. Do not repeat it as a smaller batch.",
+    "Only some templates were copied. Do not copy the rest again.",
   "tenant.metaTemplates.reason.COPY_OUTCOME_UNRESOLVED":
-    "The original copy outcome remains unresolved.",
+    "We do not know yet if the copy worked.",
   "tenant.metaTemplates.reason.SIGNED_TEMPLATE_CHANGE":
-    "Meta reported a template change. A fresh complete inventory check is required.",
+    "Meta says a template changed. Compare again.",
   "tenant.metaTemplates.reason.RUNTIME_UNQUALIFIED":
-    "This environment is not ready to prepare templates.",
+    "Copying templates is not ready here.",
   "tenant.metaTemplates.reason.PROVIDER_READ_UNAVAILABLE":
-    "Current template details could not be verified.",
+    "The templates could not be read from Meta.",
 
   "tenant.metaSignup.addAccess.purposeLabel":
     "How would you like to connect this number?",
   "tenant.metaSignup.addAccess.purpose.NEW_NUMBER":
-    "Set up a new Cloud API number or an eligible WhatsApp Business app number",
+    "Set up a new number, or one from the WhatsApp Business app",
   "tenant.metaSignup.addAccess.purpose.ADD_ACCESS":
-    "Add access to an existing Cloud API number",
-  "tenant.metaSignup.addAccess.title": "Add access to an existing number",
+    "Add a number that is already registered with Meta",
+  "tenant.metaSignup.addAccess.title": "Add a registered number",
   "tenant.metaSignup.addAccess.body": "Choose a number that is already registered with Meta and that you are allowed to manage. WasalX saves access and keeps it paused. The number does not move and no messages start.",
   "tenant.metaSignup.addAccess.billing": "You manage payment directly with Meta. The account owner, who actually pays and the payment method still need a separate check.",
   "tenant.metaSignup.addAccess.prepare": "Prepare access setup",
   "tenant.metaSignup.addAccess.choose": "Choose the registered number",
   "tenant.metaSignup.addAccess.select": "Save access and keep paused",
-  "tenant.metaSignup.addAccess.reviewExisting":
-    "Review existing connection: {name}",
-  "tenant.metaSignup.addAccess.next": "Open the saved connection. Routing and payment need their own check before it can be turned on. Saving access does not turn on a bot.",
+  "tenant.metaSignup.addAccess.reviewExisting": "Open number: {name}",
+  "tenant.metaSignup.addAccess.next":
+    "Open the number. Check routing and payment before you turn it on. No bot was turned on.",
   "tenant.metaSignup.addAccess.status.SELECTION_REQUIRED": "Access confirmed. Choose the number to save.",
-  "tenant.metaSignup.addAccess.status.PROVISIONING": "Saving access. The connection stays paused…",
-  "tenant.metaSignup.addAccess.status.COMPLETED": "Access saved. The connection is paused. Sending, receiving and payment have not been checked.",
+  "tenant.metaSignup.addAccess.status.PROVISIONING":
+    "Saving access. The number stays paused…",
+  "tenant.metaSignup.addAccess.status.COMPLETED":
+    "Access saved. The number is paused. Sending, receiving and payment have not been checked.",
   "tenant.metaSignup.addAccess.status.UNCONFIRMED": "The saved access is not confirmed. Check the saved status before you change anything else.",
   "tenant.metaSignup.reason.META_SIGNUP_ADD_ACCESS_ACTIVATION_REQUIRED":
-    "This connection is saved and paused. Review routing and payment setup separately before activation.",
+    "This number is saved and paused. Check routing and payment before you turn it on.",
   "tenant.metaSignup.reason.META_SIGNUP_ADD_ACCESS_STAGE_CHANGED":
-    "This saved setup has changed. Review the current connection. Setup cannot continue or be cancelled in this state.",
+    "This setup changed and cannot be continued or cancelled. Check the number.",
   "tenant.connection.accountPreview.title": "Change who pays or the currency",
   "tenant.connection.accountPreview.boundary": "A preview changes nothing at Meta. The change itself is a separate step that you confirm.",
   "tenant.connection.accountPreview.loading": "Loading…",
   "tenant.connection.accountPreview.empty": "Choose what you want to change.",
-  "tenant.connection.accountPreview.enrollFirst": "Check this connection and choose who pays now before you ask for a preview.",
+  "tenant.connection.accountPreview.enrollFirst":
+    "Check this number and choose who pays now before you ask for a preview.",
   "tenant.connection.accountPreview.state.PENDING": "Checking the account…",
   "tenant.connection.accountPreview.state.PREVIEW": "Check these details before you ask for the change.",
   "tenant.connection.accountPreview.state.BLOCKED": "Preview saved. Some items still need a check.",
@@ -365,7 +364,7 @@ export const englishTenantMessages = {
   "tenant.connection.accountPreview.mode.UNSELECTED": "Payer not chosen",
   "tenant.connection.accountPreview.affected": "Numbers included",
   "tenant.connection.accountPreview.unavailableConnection":
-    "Connection no longer available",
+    "Number no longer available",
   "tenant.connection.accountPreview.inventory.COMPLETE": "All numbers of the account were read.",
   "tenant.connection.accountPreview.inventory.INCOMPLETE": "Not every number of the account could be checked.",
   "tenant.connection.accountPreview.inventory.UNAVAILABLE": "The account's numbers are not available.",
@@ -386,35 +385,35 @@ export const englishTenantMessages = {
   "tenant.connection.accountPreview.reason.CURRENCY_UNKNOWN":
     "The account's current currency could not be read.",
   "tenant.connection.accountPreview.reason.SAME_CURRENCY_TRANSITION_UNSUPPORTED":
-    "This currency-change path requires a different currency. A payer-only change needs a separate supported path.",
+    "Choose a different currency. You cannot change only who pays here.",
   "tenant.connection.accountPreview.reason.ACCOUNT_VARIANT_UNVERIFIED":
-    "The account type has not been verified for this change.",
+    "We could not confirm the account type.",
   "tenant.connection.accountPreview.reason.COEXISTENCE_UNSUPPORTED":
-    "This currency-change path does not support numbers connected to the WhatsApp Business app.",
+    "This is not available for numbers used in the WhatsApp Business app.",
   "tenant.connection.accountPreview.reason.AUTHORIZED_AGENT_UNSUPPORTED":
-    "This currency-change path does not support Authorized Agent accounts.",
+    "This is not available for Authorized Agent accounts at Meta.",
   "tenant.connection.accountPreview.reason.ADMIN_AUTHORITY_UNVERIFIED":
-    "The required Meta account administrator authority has not been verified.",
+    "We could not confirm that you manage this account at Meta.",
   "tenant.connection.accountPreview.reason.PROVIDER_VERSION_UNQUALIFIED":
-    "The configured Meta API version still needs qualification for this change.",
+    "WasalX does not support this change yet.",
   "tenant.connection.accountPreview.reason.PHONE_SCOPE_INCOMPLETE":
-    "The full list of affected numbers needs verification.",
+    "Not all numbers of the account could be checked.",
   "tenant.connection.accountPreview.reason.EXTERNAL_PHONE_IMPACT":
-    "This account includes numbers outside the verified workspace connections. Their impact needs review.",
+    "The account has numbers outside this workspace. They would change too.",
   "tenant.connection.accountPreview.reason.LOCAL_SCOPE_CHANGED":
-    "One or more connection bindings changed. Refresh their verification and prepare a fresh preview.",
+    "Some numbers changed. Check them, then preview again.",
   "tenant.connection.accountPreview.reason.TEMPLATE_INVENTORY_INCOMPLETE":
-    "Template availability and workflow compatibility have not been verified.",
+    "Templates and bots still need a check.",
   "tenant.connection.accountPreview.reason.MANAGED_ARRANGEMENT_UNAVAILABLE":
-    "WasalX-managed billing is not yet available for this account.",
+    "WasalX cannot handle billing for this account yet.",
   "tenant.connection.accountPreview.reason.MANAGED_ARRANGEMENT_STALE":
-    "The approved WasalX billing arrangement needs renewed verification.",
+    "The WasalX billing approval needs to be renewed.",
   "tenant.connection.accountPreview.reason.PROVIDER_READ_UNAVAILABLE":
-    "Meta account details are currently unavailable.",
+    "The account could not be read from Meta.",
   "tenant.connection.accountPreview.reason.CURRENT_BINDING_CHANGED":
-    "This connection's verified account or credentials are no longer current. Verify the connection before checking again.",
+    "This number’s access is out of date. Check the number first.",
   "tenant.connection.paymentPolicy.storage":
-    "Your pending payment request could not be retained safely in this tab. Restore browser storage and reopen this connection before continuing.",
+    "This browser cannot keep the request. Allow storage and open this number again before you continue.",
   "tenant.connection.paymentPolicy.value.marketing": "Marketing",
   "tenant.connection.paymentPolicy.value.utility": "Utility",
   "tenant.connection.paymentPolicy.value.authentication": "Authentication",
@@ -462,20 +461,19 @@ export const englishTenantMessages = {
   "tenant.connection.paymentPolicy.acceptTerms":
     "I have reviewed and accept these payment terms.",
   "tenant.connection.paymentPolicy.managedHeld":
-    "Selecting this option records your request. Messaging stays on hold until funding is verified separately.",
+    "This saves your request. Sending waits until payment is checked.",
 
   "tenant.connection.paymentPolicy.title": "Who pays Meta",
-  "tenant.connection.paymentPolicy.customer":
-    "Our organization will arrange payment directly with Meta.",
+  "tenant.connection.paymentPolicy.customer": "We pay Meta ourselves.",
   "tenant.connection.paymentPolicy.select": "Save",
   "tenant.connection.paymentPolicy.managed":
-    "No approved managed payment option is available for this account. It requires a separate funding arrangement.",
+    "WasalX cannot pay for this account yet.",
   "tenant.connection.paymentPolicy.ready":
-    "Payment responsibility is recorded and current account access and funding verification permit sending.",
+    "Saved. Payment and access are checked, so sending is on.",
   "tenant.connection.paymentPolicy.held":
-    "Responsibility is recorded. Sending is held until current access and payment setup are verified.",
+    "Saved. Sending waits until access and payment are checked.",
   "tenant.connection.paymentPolicy.legacy":
-    "No payment responsibility is recorded here. Existing unenrolled connections keep their current behavior.",
+    "Not chosen yet. This number works as before.",
   "tenant.connection.payment.title": "Payment method in Meta",
   "tenant.connection.payment.check": "Check now",
   "tenant.connection.payment.checking": "Checking…",
@@ -483,9 +481,8 @@ export const englishTenantMessages = {
   "tenant.connection.payment.present": "Meta reports a payment method.",
   "tenant.connection.payment.none": "Meta does not report a payment method.",
   "tenant.connection.payment.unavailable":
-    "The payment setup could not be checked. Try again when the connection is available.",
-  "tenant.connection.payment.held":
-    "The connection’s current access must be verified before payment setup can be checked.",
+    "Payment could not be checked. Try again when the number is working.",
+  "tenant.connection.payment.held": "Check this number’s access first.",
   "tenant.connection.payment.empty": "Not checked yet.",
   "tenant.connection.payment.ownerReported":
     "Meta reports an account-owning business portfolio.",
@@ -496,7 +493,8 @@ export const englishTenantMessages = {
   "tenant.metaRouting.loading": "Loading…",
   "tenant.metaRouting.declarationUnknown": "The request is not confirmed. Refresh the status before you try again.",
   "tenant.metaRouting.readiness.OBSERVED_AWAITING_THREAD": "The setup was reviewed. WasalX still needs control of each conversation before it answers.",
-  "tenant.metaRouting.readiness.LEGACY_COMPATIBILITY": "The connection works as before. WasalX has not checked if another app also answers.",
+  "tenant.metaRouting.readiness.LEGACY_COMPATIBILITY":
+    "The number works as before. WasalX has not checked if another app also answers.",
   "tenant.metaRouting.readiness.PRIMARY_DELIVERY": "WasalX answers after a verified message from the customer. It does not take control from other apps.",
   "tenant.metaRouting.readiness.REVIEW_REQUIRED": "The WasalX team must review the setup before control can move between apps.",
   "tenant.metaRouting.declared": "Requested",
@@ -505,7 +503,8 @@ export const englishTenantMessages = {
   "tenant.metaRouting.review": "Setup review",
   "tenant.metaRouting.revoked": "Review withdrawn",
   "tenant.metaRouting.current": "Matches the current setup",
-  "tenant.metaRouting.superseded": "The connection changed, so a new review is needed",
+  "tenant.metaRouting.superseded":
+    "The number changed, so a new review is needed",
   "tenant.metaRouting.observedAt": "Reviewed",
   "tenant.metaRouting.provenance": "Source",
   "tenant.metaRouting.mode.LIVE": "Seen at Meta",
@@ -523,7 +522,8 @@ export const englishTenantMessages = {
   "tenant.metaRouting.noninterference": "This changes which app is in control at Meta. The bot, the assigned person and pause in WasalX stay as they are.",
   "tenant.metaRouting.storageUnavailable": "This browser cannot save a record of the action, so sending is blocked. Keep this window open and refresh the status.",
   "tenant.metaRouting.outcomeHold": "An earlier request is not confirmed, so new ones are on hold. Refresh checks the first one and never sends it again.",
-  "tenant.metaRouting.snapshot": "Your permission, the control and the connection are checked again when you confirm.",
+  "tenant.metaRouting.snapshot":
+    "Everything is checked again when you confirm.",
   "tenant.metaRouting.noActions": "No requests yet.",
   "tenant.metaRouting.confirm": "Confirm: {action}",
   "tenant.metaRouting.effect": "This sends a request to Meta for this conversation. Check the action and who receives it first.",
@@ -712,8 +712,6 @@ export const englishTenantMessages = {
   "cost.manage.selectorFile":
     "Choose replacement evidence JSON file (optional)",
   "cost.manage.message": "Message {count}",
-  "cost.manage.narrowSelection":
-    "Only the first 100 eligible messages are selectable. Choose a shorter period to review another set.",
   "cost.manage.reassessSelected": "Reassess {count} selected",
   "cost.manage.clearSelector":
     "Withdraw existing selector evidence for the selected messages",
@@ -731,12 +729,12 @@ export const englishTenantMessages = {
   "cost.manage.reviewVersion": "Review this version’s rates and source",
   "cost.title": "WhatsApp costs",
   "cost.description":
-    "Amounts are provisional and kept separate by account, purpose, currency and traffic source. Messages that are not priced yet are not in the totals. Customer-paid estimates are external costs, not an amount due to WasalX.",
+    "Estimates only, not a bill. Messages without a price are not in the totals. What you pay Meta directly is not owed to WasalX.",
   "cost.account": "Account",
   "cost.unattributed": "Not linked to an account",
   "cost.accountFallback": "Messaging account {count}",
   "cost.from": "From (UTC)",
-  "cost.to": "Until (UTC, exclusive)",
+  "cost.to": "Until (UTC, not included)",
   "cost.export": "Export",
   "cost.exporting": "Preparing export…",
   "cost.invalidPeriod": "Choose an ordered period of no more than 366 days.",
@@ -751,126 +749,91 @@ export const englishTenantMessages = {
   "cost.basis": "Type",
   "cost.state": "Status",
   "cost.amount": "Estimate",
-  "cost.pending": "Unpriced",
+  "cost.pending": "No price yet",
   "cost.empty": "No message costs in this period.",
-  "cost.pages": "Cost results pages",
+  "cost.pages": "Cost pages",
   "cost.previous": "Previous",
   "cost.next": "Next",
   "cost.page": "Page {page} of {count}",
-  "cost.purpose.UPSTREAM_REFERENCE": "Estimated external cost",
-  "cost.purpose.CUSTOMER_TARIFF": "Customer tariff estimate",
+  "cost.purpose.UPSTREAM_REFERENCE": "Estimated cost at Meta",
+  "cost.purpose.CUSTOMER_TARIFF": "Estimated cost at your WasalX rates",
   "cost.mode.LIVE": "Live traffic",
   "cost.mode.SIMULATED": "Simulated traffic",
   "cost.mode.UNKNOWN": "Traffic source unknown",
   "cost.rounding.LINE": "Rounded per message",
   "cost.rounding.PERIOD": "Rounded per period",
-  "cost.state.UNATTRIBUTED": "Attribution unresolved",
-  "cost.state.UNPRICED": "Not priced",
-  "cost.state.ESTIMATED": "Provisional estimate",
-  "cost.state.CONFLICTED": "Conflicting evidence",
-  "cost.payer.UNVERIFIED": "Payer unverified",
-  "cost.payer.APPROVED_SOLUTION_PARTNER": "Approved managed arrangement",
+  "cost.state.UNATTRIBUTED": "Account not known",
+  "cost.state.UNPRICED": "No price yet",
+  "cost.state.ESTIMATED": "Estimate",
+  "cost.state.CONFLICTED": "Details do not match",
+  "cost.payer.UNVERIFIED": "Payer not confirmed",
+  "cost.payer.APPROVED_SOLUTION_PARTNER": "Paid through WasalX",
   "cost.payer.UNKNOWN": "Payer unknown",
-  "cost.reason.NO_UNIQUE_SUCCESS": "Exact successful attempt is unresolved.",
-  "cost.reason.MISSING_ADMISSION": "Final request evidence is missing.",
-  "cost.reason.REDACTED_EVIDENCE": "Required evidence has been removed.",
-  "cost.reason.CONFLICTING_EVIDENCE": "Historical attempt evidence conflicts.",
-  "cost.reason.CONFLICTING_DELIVERY_TIME": "Delivery timestamps conflict.",
-  "cost.reason.CONFLICTING_PRICING": "Provider pricing observations conflict.",
-  "cost.reason.CUSTOMER_TARIFF_RATE":
-    "Calculated from the accepted customer tariff.",
-  "cost.reason.EVIDENCE_REDACTED": "Required evidence has been removed.",
+  "cost.reason.NO_UNIQUE_SUCCESS":
+    "We could not tell which send attempt worked.",
+  "cost.reason.MISSING_ADMISSION": "Send details are missing.",
+  "cost.reason.REDACTED_EVIDENCE": "The details were removed.",
+  "cost.reason.CONFLICTING_EVIDENCE": "The send records do not match.",
+  "cost.reason.CONFLICTING_DELIVERY_TIME": "The delivery times do not match.",
+  "cost.reason.CONFLICTING_PRICING": "Meta reported different prices.",
+  "cost.reason.CUSTOMER_TARIFF_RATE": "Uses the rates you accepted.",
+  "cost.reason.EVIDENCE_REDACTED": "The details were removed.",
   "cost.reason.CONFLICTING_SOURCE_CONTEXT":
-    "The provider receipt does not match the recorded sending context.",
+    "Meta’s receipt does not match this message.",
   "cost.reason.MISSING_HISTORICAL_SOURCE_CONTEXT":
-    "Historical sending context is unavailable.",
+    "Details of this older message are not available.",
   "cost.reason.MISSING_RECEIPT_SOURCE_CONTEXT":
-    "The provider receipt is missing its sending context.",
+    "Meta’s receipt is missing details.",
   "cost.reason.MISSING_UPSTREAM_CURRENCY":
-    "The provider billing currency has not been observed.",
-  "cost.reason.UPSTREAM_CURRENCY_MISMATCH":
-    "The reference rate uses a different billing currency.",
-  "cost.reason.MISSING_ACCEPTED_TERMS": "Matching accepted terms are required.",
-  "cost.reason.MISSING_DELIVERY_TIME":
-    "An evidenced delivery time is required.",
-  "cost.reason.MISSING_PRICING": "No pricing observation is available.",
-  "cost.reason.MISSING_RATE": "No matching approved rate.",
+    "Meta’s billing currency is not known yet.",
+  "cost.reason.UPSTREAM_CURRENCY_MISMATCH": "The rate is in another currency.",
+  "cost.reason.MISSING_ACCEPTED_TERMS": "No accepted terms cover this message.",
+  "cost.reason.MISSING_DELIVERY_TIME": "The delivery time is missing.",
+  "cost.reason.MISSING_PRICING": "Meta has not reported a price.",
+  "cost.reason.MISSING_RATE": "No approved rate matches.",
   "cost.reason.MISSING_SELECTOR_EVIDENCE":
-    "Market, schedule or tier evidence is required.",
-  "cost.reason.MISSING_TARIFF": "An approved tariff is required.",
+    "The market or price tier is not known.",
+  "cost.reason.MISSING_TARIFF": "No approved rates yet.",
   "cost.reason.NO_HISTORICAL_ASSESSMENT":
-    "Historical attribution has not been established.",
-  "cost.reason.NOT_DELIVERED": "Delivery has not been established.",
-  "cost.reason.PRICING_EVIDENCE_LIMIT":
-    "Pricing history exceeds the supported review size.",
-  "cost.reason.PROVISIONAL_RATE": "Uses a provisional reference rate.",
-  "cost.reason.REPORTED_FREE": "Meta reports this supported message as free.",
-  "cost.reason.SUPPORTED_PAID": "Awaiting complete rate evidence.",
-  "cost.reason.UNAVAILABLE_PRICING":
-    "The pricing observation could not be understood.",
+    "The account of this older message is not known.",
+  "cost.reason.NOT_DELIVERED": "Delivery is not confirmed.",
+  "cost.reason.PRICING_EVIDENCE_LIMIT": "Too many price records to check.",
+  "cost.reason.PROVISIONAL_RATE": "Uses a temporary rate.",
+  "cost.reason.REPORTED_FREE": "Meta says this message is free.",
+  "cost.reason.SUPPORTED_PAID": "Waiting for the full rate.",
+  "cost.reason.UNAVAILABLE_PRICING": "The price could not be read.",
   "cost.reason.UNKNOWN_EXECUTION_MODE":
-    "The traffic source has not been verified.",
-  "cost.reason.UNSUPPORTED_PRICING": "This pricing model is not supported.",
+    "We could not confirm where this message came from.",
+  "cost.reason.UNSUPPORTED_PRICING": "This kind of price is not supported.",
   "tenant.team.errors.numberFormat":
     "WhatsApp numbers: enter each number in international format, starting with + and the country code.",
   "tenant.team.errors.numberDuplicate":
     "WhatsApp numbers: remove repeated numbers, including differently formatted copies.",
   "tenant.deliveries.windowClosedGuidance":
-    "The customer-service window has closed. Send an approved template from the existing conversation, or wait for the customer to message again. This message was not sent.",
+    "More than 24 hours passed since the customer wrote, so this was not sent. Send an approved template, or wait for the customer to write.",
   "tenant.deliveries.review.originalDelivery": "Open the message",
   "tenant.deliveries.stopRetry.title": "Stop trying",
   "tenant.deliveries.stopRetry.warning":
-    "Stop for good? The message stays marked as not sent and its history is kept. Later messages can go ahead. This does not confirm whether the message was sent.",
+    "Stop for good? The message stays marked as not sent, and later messages can go ahead. We still do not know if it arrived.",
   "tenant.deliveries.stopRetry.pending": "Saving…",
   "tenant.deliveries.stopRetry.stopped": "Stopped trying",
-  "tenant.navigation.connections": "Connections",
-  "tenant.navigation.connectionsNeedAction.zero":
-    "Connections, {count} need action",
-  "tenant.navigation.connectionsNeedAction.one":
-    "Connections, {count} needs action",
-  "tenant.navigation.connectionsNeedAction.two":
-    "Connections, {count} need action",
-  "tenant.navigation.connectionsNeedAction.few":
-    "Connections, {count} need action",
-  "tenant.navigation.connectionsNeedAction.many":
-    "Connections, {count} need action",
-  "tenant.navigation.connectionsNeedAction.other":
-    "Connections, {count} need action",
-  "tenant.navigation.groups": "Groups",
-  "tenant.navigation.routing": "Client routing",
-  "tenant.navigation.rules": "Rules",
-  "tenant.navigation.automation": "Workflows",
-  "tenant.navigation.plugins": "Plugins",
-  "tenant.navigation.conversations": "Conversations",
-  "tenant.navigation.cases": "Cases",
-  "tenant.navigation.deliveries": "Deliveries",
-  "tenant.navigation.reviews": "Review queue",
-  "tenant.navigation.audit": "Audit",
-  "tenant.navigation.settings": "Settings",
-  "tenant.navigation.team": "Team & access",
-  "tenant.navigation.support": "Support access",
-  "tenant.navigation.privacy": "Privacy",
-  "tenant.handoff.bot": "Bot active",
-  "tenant.handoff.human": "Human handoff",
-  "tenant.empty.title": "Nothing to show yet",
-  "tenant.navigation.primary": "Primary navigation",
-  "tenant.navigation.sections.workspace": "Workspace",
+  "tenant.navigation.reviews": "Messages to check",
+  "tenant.navigation.primary": "Main navigation",
   "tenant.description.overview":
-    "Live signals across WhatsApp connections, support cases, and message delivery.",
+    "Live signals across WhatsApp connections, cases, and message delivery.",
   "tenant.description.connections":
     "Manage numbers, linked sessions, and connection health.",
   "tenant.description.groups":
-    "Control which conversations create and update support cases.",
-  "tenant.description.rules":
-    "Turn operational references into consistent support cases.",
+    "Control which conversations create and update cases.",
+  "tenant.description.rules": "Open cases from the references in messages.",
   "tenant.description.automation":
-    "Configure direct WhatsApp journeys, external actions, human handoff, and delivery fallbacks.",
+    "Set up bots, actions, handover to a person and what happens when something fails.",
   "tenant.description.plugins":
     "Configure reusable integrations and actions for every automation surface.",
   "tenant.description.routing":
-    "Map customer identifiers to support teams, owners, and escalation paths.",
+    "Map customer identifiers to teams, owners, and escalation paths.",
   "tenant.description.cases":
-    "See current and past links between group references and support cases.",
+    "See current and past links between group references and cases.",
   "tenant.description.deliveries":
     "Inspect every public reply and recover failed sends safely.",
   "tenant.description.team":
@@ -891,24 +854,23 @@ export const englishTenantMessages = {
   "tenant.accessDenied.description":
     "Ask a workspace owner for access, or sign in with another account.",
   "tenant.boundary.error.description":
-    "WasalX could not load this workspace. No change was reported as successful. Try again, or sign in again if the issue continues.",
+    "The workspace did not load. Try again, or sign in again if this continues.",
   "tenant.session.expiredTitle": "You were signed out",
   "tenant.session.expiredBody": "Sign in to pick up where you left off.",
   "tenant.session.signIn": "Sign in again",
-  "tenant.workspace.currentIsolated": "Current isolated workspace",
+  "tenant.workspace.currentIsolated": "Current workspace",
   "tenant.workspace.plan": "{plan} workspace",
   "tenant.workspace.planManaged": "Managed",
   "tenant.workspace.planStandard": "Standard",
   "tenant.workspace.isolated": "Isolated",
-  "tenant.workspace.loadFailed":
-    "Workspace switching is temporarily unavailable.",
+  "tenant.workspace.loadFailed": "You cannot switch workspace right now.",
   "tenant.workspace.loadMore": "Load more workspaces",
   "tenant.workspace.moreLoaded": "More workspaces loaded.",
   "tenant.workspace.noneAdded": "No new workspaces on this page.",
   "tenant.workspace.moreFailed": "Couldn’t load more workspaces. Try again.",
   "tenant.workspace.verifyingAccess": "Verifying current workspace access…",
   "tenant.workspace.verificationFailed":
-    "Workspace access could not be verified. Previously loaded workspace data remains hidden.",
+    "We could not check your access to this workspace, so its content stays hidden.",
   "tenant.workspace.switch": "Switch workspace",
   "tenant.profile.signOut": "Sign out",
   "tenant.role.tenant_owner": "Owner",
@@ -919,51 +881,43 @@ export const englishTenantMessages = {
   "tenant.theme.switchLight": "Switch to light theme",
   "tenant.theme.switchDark": "Switch to dark theme",
   "tenant.environment.previewReadOnly": "Sample workspace · read only",
-  "tenant.environment.live": "Live workspace",
   "tenant.environment.liveAttention": "Live workspace · attention",
   "tenant.environment.lastConfirmed": "Last confirmed information",
   "tenant.preview.title": "Read-only sample workspace",
   "tenant.preview.body":
-    "Live WhatsApp connections, support-case processing, and administrative changes are unavailable here. Sample information does not reflect live operations.",
+    "You can look around. Nothing here is real and nothing can be changed.",
   "tenant.connections.connect": "Connect number",
   "tenant.connections.messagingTitle": "WhatsApp numbers",
-  "tenant.connections.messagingHelp":
-    "Manage the numbers that send and receive customer conversations.",
   "tenant.connections.search": "Search numbers",
-  "tenant.connections.filterState": "Filter by state",
-  "tenant.connections.allStates": "All states",
+  "tenant.connections.filterState": "Filter by status",
+  "tenant.connections.allStates": "All",
   "tenant.connections.officialWhatsApp": "Official WhatsApp",
-  "tenant.connections.linkedDevice": "Linked device",
+  "tenant.connections.linkedDevice": "WhatsApp on a phone",
   "tenant.connections.actionRequiredBody":
     "Ask an administrator to reconnect this number.",
   "tenant.connections.viewNamed": "{name}, open details",
-  "tenant.actions.viewDetails": "View details",
-  "tenant.actions.openTeamAccess": "Open Team & access",
-  "tenant.actions.retrySameRequest": "Retry same request",
+  "tenant.actions.openTeamAccess": "Open People",
+  "tenant.actions.retrySameRequest": "Try again",
   "tenant.data.refreshFailed":
-    "Refresh failed. The last confirmed information remains visible.",
+    "Could not refresh. You may see older information.",
   "tenant.notifications.dismiss": "Dismiss notification",
-  "tenant.notifications.caseAttentionBody":
-    "Case operations may be delayed until workspace health recovers.",
-  "tenant.overview.requireAction": "{count} require action",
-  "tenant.overview.requireAction.one": "{count} requires action",
   "tenant.status.working": "Working",
   "tenant.status.needsAttention": "Needs attention",
   "tenant.status.actionRequired": "Action required",
   "tenant.status.delivered": "Delivered",
   "tenant.status.read": "Read",
   "tenant.status.connecting": "Connecting",
-  "tenant.status.degraded": "Degraded",
+  "tenant.status.degraded": "Unstable",
   "tenant.status.retrying": "Retrying",
   "tenant.status.unknown": "Status unavailable",
-  "tenant.status.outcomeUnknown": "Outcome unconfirmed",
+  "tenant.status.outcomeUnknown": "Not confirmed",
   "tenant.status.suspended": "Suspended",
   "tenant.status.sent": "Sent",
   "tenant.status.revoked": "Revoked",
   "tenant.status.paused": "Paused",
   "tenant.status.completed": "Completed",
   "tenant.status.approved": "Approved",
-  "tenant.status.resolved": "Resolved",
+  "tenant.status.resolved": "Closed",
   "tenant.status.accepted": "Accepted",
   "tenant.status.blocked": "Blocked",
   "tenant.status.expired": "Expired",
@@ -973,32 +927,32 @@ export const englishTenantMessages = {
   "tenant.status.discarded": "Discarded",
   "tenant.status.cancelled": "Cancelled",
   "tenant.status.released": "Released",
-  "tenant.status.retired": "Retired",
+  "tenant.status.retired": "Earlier version",
   "tenant.status.open": "Open",
   "tenant.status.added": "Added",
   "tenant.status.changed": "Changed",
   "tenant.status.removed": "Removed",
   "tenant.status.unchanged": "Unchanged",
   "tenant.time.never": "Never",
-  "tenant.time.invalid": "Invalid timestamp",
+  "tenant.time.invalid": "Date not available",
   "tenant.deliveries.retryScheduled": "Trying to send it again.",
   "tenant.deliveries.automaticRetry":
     "WasalX will try again by itself when it is safe to send.",
-  "tenant.groups.activated": "Group automation activated.",
-  "tenant.groups.paused": "Group automation paused.",
-  "tenant.groups.saved": "Group configuration saved.",
-  "tenant.group.connectionUnavailable": "Unavailable connection",
+  "tenant.groups.activated": "Group turned on.",
+  "tenant.groups.paused": "Group turned off.",
+  "tenant.groups.saved": "Group saved.",
+  "tenant.group.connectionUnavailable": "Number not available",
   "tenant.group.destinationConfigured": "Team chosen",
   "tenant.group.destinationNotConfigured": "Not chosen",
-  "tenant.rules.updated": "Rule governance updated.",
+  "tenant.rules.updated": "Rules updated.",
   "tenant.errors.connectionReview":
-    "This connection needs administrator review before it can continue.",
+    "An administrator must check this number before it can continue.",
   "tenant.errors.operationUnavailable":
-    "The operation could not be completed. Review the current state and try again.",
+    "This did not work. Check the latest state and try again.",
   "tenant.errors.deliveryReview":
     "Check what happened before you send it again.",
   "tenant.errors.routingCatalogUnavailable":
-    "Support routing options are temporarily unavailable. The saved selection has not changed.",
+    "Teams and hours cannot be loaded right now. Your choice has not changed.",
   "tenant.errors.privacyReview":
     "This privacy request needs review before it can continue.",
   "tenant.settings.loading": "Loading settings",
@@ -1009,8 +963,6 @@ export const englishTenantMessages = {
   "tenant.settings.sections.security": "Sign-in",
   "tenant.settings.sections.privacy": "Privacy",
   "tenant.settings.sections.mailboxes": "Email",
-  "tenant.settings.groupHistory.body":
-    "Set the safe defaults applied when an operator enables history for a WhatsApp group.",
   "tenant.settings.groupHistory.enableTitle": "Groups can keep history",
   "tenant.settings.groupHistory.errors.load":
     "Group history could not be loaded.",
@@ -1030,12 +982,6 @@ export const englishTenantMessages = {
   "tenant.settings.heading.general": "Workspace profile",
   "tenant.settings.heading.identity": "Identity policy",
   "tenant.settings.heading.security": "Session security",
-  "tenant.settings.description.general":
-    "Shared workspace identity and group disclosure defaults.",
-  "tenant.settings.description.identity":
-    "Non-secret metadata used to validate the workspace SSO policy.",
-  "tenant.settings.description.security":
-    "Guardrails for privileged access and member sessions.",
   "tenant.settings.readOnly.title": "Only the owner can change this",
   "tenant.settings.general.name": "Name",
   "tenant.settings.general.slug": "Address",
@@ -1047,11 +993,11 @@ export const englishTenantMessages = {
   "tenant.settings.general.themeLight": "Light",
   "tenant.settings.general.disclosureTitle": "Group notice",
   "tenant.settings.general.disclosureBody":
-    "Says that messages may become support cases. Sent once per group, with a case confirmation.",
+    "Says that messages may become cases. Sent once per group, with a case confirmation.",
   "tenant.settings.general.disclosureToggle": "Tell group members",
   "tenant.settings.general.disclosureMessage": "Message",
   "tenant.settings.general.disclosureHelp":
-    "{count} / {max} · Saving different text creates a new disclosure version, which is appended once per group to its next successful case acknowledgement. Activating a group alone never sends it.",
+    "{count} / {max} · If you change the text, each group gets the new one once, with its next case confirmation. Turning a group on does not send it.",
   "tenant.settings.identity.enforceTitle": "Everyone must use it",
   "tenant.settings.identity.enforceActive":
     "In use for everyone",
@@ -1107,7 +1053,7 @@ export const englishTenantMessages = {
   "tenant.settings.actions.discard": "Discard",
   "tenant.settings.actions.saving": "Saving…",
   "tenant.settings.actions.save": "Save",
-  "tenant.team.loading": "Loading team access",
+  "tenant.team.loading": "Loading people",
   "tenant.team.readOnly": "Read only",
   "tenant.team.ownerOnly": "Owner only",
   "tenant.team.you": "you",
@@ -1120,46 +1066,45 @@ export const englishTenantMessages = {
   "tenant.team.columns.access": "Access",
   "tenant.team.columns.changed": "Changed",
   "tenant.team.columns.actions": "Actions",
-  "tenant.team.invitations.title": "Invitations",
   "tenant.team.invitations.deliveryInProgress":
     "Delivery is in progress. Wait for it to finish before changing this invitation.",
   "tenant.team.invitations.expires": "Expires",
   "tenant.team.invitations.restrictedBody": "Owners and administrators see and manage invitations.",
-  "tenant.team.notice.resent":
-    "A new invitation for {email} is queued for delivery.",
-  "tenant.team.notice.revoked": "Invitation for {email} was revoked.",
-  "tenant.team.notice.scheduled": "Invitation saved. It shows as sent once the email is delivered.",
-  "tenant.team.notice.updated": "{name}'s workspace access was updated.",
+  "tenant.team.notice.resent": "A new invitation to {email} is on its way.",
+  "tenant.team.notice.revoked": "The invitation for {email} was cancelled.",
+  "tenant.team.notice.scheduled":
+    "Invitation saved. It shows as sent when the email goes out.",
+  "tenant.team.notice.updated": "Access for {name} was updated.",
   "tenant.team.notice.removed": "{name} was removed from the workspace.",
-  "tenant.team.errors.load": "Team access could not be loaded.",
-  "tenant.team.errors.unavailable": "Team access unavailable",
-  "tenant.team.errors.empty": "WasalX did not return team access.",
-  "tenant.team.errors.resend": "Invitation resend failed.",
-  "tenant.team.errors.revoke": "Invitation revocation failed.",
+  "tenant.team.errors.load": "People could not be loaded.",
+  "tenant.team.errors.unavailable": "People are not available",
+  "tenant.team.errors.empty": "No people were returned. Try again.",
+  "tenant.team.errors.resend": "The invitation could not be sent again.",
+  "tenant.team.errors.revoke": "The invitation could not be cancelled.",
   "tenant.team.errors.delivery":
-    "Invitation delivery needs administrator review.",
+    "An administrator must check this invitation email.",
   "tenant.team.errors.deliveryUnknown":
-    "Delivery may have succeeded. Check the destination mailbox before requesting another send.",
-  "tenant.team.errors.schedule": "Invitation could not be scheduled.",
+    "The email may have arrived. Check with the person before you send it again.",
+  "tenant.team.errors.schedule": "The invitation could not be sent.",
   "tenant.team.errors.email": "The invitation was not sent. Check the email and try again.",
   "tenant.team.errors.displayName": "The invitation was not sent. Check the name and try again.",
   "tenant.team.errors.role": "The invitation was not sent. Check the role and try again.",
-  "tenant.team.errors.update": "Membership could not be updated.",
-  "tenant.team.errors.remove": "Membership could not be removed.",
+  "tenant.team.errors.update": "The person could not be updated.",
+  "tenant.team.errors.remove": "The person could not be removed.",
   "tenant.team.actions.tryAgain": "Try again",
   "tenant.team.actions.reload": "Reload",
   "tenant.team.actions.invite": "Invite",
   "tenant.team.actions.manage": "Manage",
-  "tenant.team.actions.scheduling": "Scheduling…",
-  "tenant.team.actions.resend": "Resend",
-  "tenant.team.actions.reviewResend": "Review resend…",
+  "tenant.team.actions.scheduling": "Sending…",
+  "tenant.team.actions.resend": "Send again",
+  "tenant.team.actions.reviewResend": "Send again…",
   "tenant.team.actions.sending": "Sending…",
   "tenant.team.actions.verifiedResend": "I checked, send again",
-  "tenant.team.actions.revoking": "Revoking…",
-  "tenant.team.actions.revoke": "Revoke",
-  "tenant.team.resendConfirmation.title": "Verify before resending",
+  "tenant.team.actions.revoking": "Cancelling…",
+  "tenant.team.actions.revoke": "Cancel invitation",
+  "tenant.team.resendConfirmation.title": "Check before you send again",
   "tenant.team.resendConfirmation.body":
-    "The previous email may already be in the destination mailbox. Check it first; a resend can create a duplicate invitation email.",
+    "The first email may have arrived. Ask the person to look for it, so they do not get two.",
   "tenant.team.resendConfirmation.type": "After checking, type",
   "tenant.team.resendConfirmation.token": "RESEND",
   "tenant.team.actions.cancel": "Cancel",
@@ -1175,7 +1120,7 @@ export const englishTenantMessages = {
   "tenant.team.invite.fieldErrors.emailFormat":
     "Enter a full email address, like name@example.com.",
   "tenant.team.invite.fieldErrors.nameControl":
-    "Remove tabs and other control characters from the display name.",
+    "Remove tabs and line breaks from the name.",
   "tenant.team.invite.fieldErrors.expiryRange":
     "Enter a whole number of days from {min} to {max}.",
   "tenant.team.invite.send": "Send invitation",
@@ -1187,7 +1132,7 @@ export const englishTenantMessages = {
   "tenant.team.member.removeAccess": "Remove now",
   "tenant.rules.teamPolicy": "Also read messages from your team",
   "tenant.group.configuration.blockers.designatedBot":
-    "Another bot is designated for this group. Pause its binding before activating this connection.",
+    "Another bot answers in this group. Turn it off there first.",
   "tenant.rules.tester.sender": "Sent by",
   "tenant.rules.tester.sender.customer": "Customer",
   "tenant.rules.tester.sender.team": "Someone in your team",
@@ -1196,7 +1141,7 @@ export const englishTenantMessages = {
   "tenant.rules.teamPolicy.exclude": "Skip team messages",
   "tenant.team.member.whatsapp": "WhatsApp numbers (optional)",
   "tenant.team.member.whatsappHelp":
-    "Enter one international number per line, for example +12025550102. Group rules recognize all listed numbers as team messages. Remove a number to end its association; suspending access keeps the numbers.",
+    "One number on each line with the country code, for example +12025550102. Messages from these numbers count as messages from your team.",
   "tenant.team.member.stateActive": "Active",
   "tenant.team.member.stateSuspended": "Suspended",
   "tenant.team.member.remove": "Remove from workspace",
@@ -1215,30 +1160,28 @@ export const englishTenantMessages = {
   "tenant.setup.name.placeholder": "e.g. Main line",
   "tenant.setup.name.help":
     "Up to {max} characters, without tabs or line breaks.",
-  "tenant.setup.review.linkedTitle": "Linked-device connection",
-  "tenant.setup.review.metaTitle": "Official Business Platform connection",
+  "tenant.setup.review.linkedTitle": "WhatsApp on a phone",
+  "tenant.setup.review.metaTitle": "Official WhatsApp",
   "tenant.setup.review.linkedBody":
-    "This method is not the Meta Cloud API. Use a dedicated operational number, avoid broadcasts, and keep the phone reachable during setup.",
+    "Use a number kept for work, do not send bulk messages, and keep the phone on and online during setup. This is not the official WhatsApp service.",
   "tenant.setup.review.metaBody":
-    "WasalX verifies the number and webhook before enabling official one-to-one messaging. Official groups remain unavailable unless this number later passes a separate live eligibility check.",
-  "tenant.setup.review.accept":
-    "I understand these constraints and accept the workspace policy.",
+    "WasalX checks the number with Meta before private chats start. Official groups need a separate check.",
+  "tenant.setup.review.accept": "I understand and agree.",
   "tenant.setup.review.metaGroupsAccept":
-    "Optional: enable official Groups. I accept Meta’s eligibility requirements, invite-only membership and limit of 8 participants.",
+    "Optional: use official groups. I accept Meta’s rules, joining by invitation only and the limit of 8 people.",
   "tenant.connection.officialGroups.consentRequired":
-    "Official Groups is not enabled. To request it, accept the optional Groups constraints below and select Refresh groups. Direct messaging does not require this.",
+    "Official groups are off. To use them, accept the group rules below and choose Refresh groups. Private chats do not need this.",
   "tenant.setup.meta.phoneId": "Phone-number ID",
   "tenant.setup.meta.phoneIdPlaceholder": "Meta phone-number ID",
   "tenant.setup.meta.wabaId": "WhatsApp Business Account ID",
   "tenant.setup.meta.wabaIdPlaceholder": "WABA ID",
   "tenant.setup.meta.token": "System-user access token",
-  "tenant.setup.meta.tokenPlaceholder":
-    "Token is stored directly in the private secret manager",
+  "tenant.setup.meta.tokenPlaceholder": "Paste the token",
   "tenant.setup.meta.tokenHelp":
-    "WasalX clears this field after each attempt and never writes the token to the application database or browser storage.",
+    "Kept in a secure store, not in this browser or our database, and never shown again. This field clears after each try.",
   "tenant.setup.ready.metaAccepted": "WasalX is checking the number with Meta.",
   "tenant.setup.errors.request":
-    "The connection request could not be confirmed.",
+    "We could not confirm that the number was added.",
   "tenant.setup.errors.title": "Setup is not confirmed",
   "tenant.setup.errors.retry":
     "You can try again safely. The number will not be added twice.",
@@ -1246,13 +1189,12 @@ export const englishTenantMessages = {
     "Enter the token again. It was cleared after the attempt.",
   "tenant.setup.fieldErrors.nameRequired": "Enter a name.",
   "tenant.setup.fieldErrors.nameInvalid":
-    "Enter a name of up to {max} characters without control characters.",
+    "Enter a name of up to {max} characters.",
   "tenant.setup.fieldErrors.nameTooLong":
     "Shorten the name to {max} characters or fewer.",
   "tenant.setup.fieldErrors.nameControl":
-    "Remove tabs, line breaks and other control characters from the name.",
-  "tenant.setup.fieldErrors.acceptRequired":
-    "Accept these constraints to continue.",
+    "Remove tabs and line breaks from the name.",
+  "tenant.setup.fieldErrors.acceptRequired": "Agree to continue.",
   "tenant.setup.fieldErrors.phoneIdRequired":
     "Enter the phone-number ID from Meta.",
   "tenant.setup.fieldErrors.wabaIdRequired":
@@ -1263,7 +1205,7 @@ export const englishTenantMessages = {
     "Paste the system-user access token.",
   "tenant.setup.fieldErrors.tokenShort":
     "This token is too short. Paste the whole token.",
-  "tenant.setup.actions.close": "Close connection setup",
+  "tenant.setup.actions.close": "Close setup",
   "tenant.setup.actions.cancel": "Cancel",
   "tenant.setup.actions.back": "Back",
   "tenant.setup.actions.continue": "Continue",
@@ -1286,7 +1228,7 @@ export const englishTenantMessages = {
   "tenant.privacy.action.reload": "Load the latest",
   "tenant.privacy.action.requestDeletion": "Delete someone’s data",
   "tenant.privacy.action.requestExport": "Export someone’s data",
-  "tenant.privacy.action.retry": "Retry",
+  "tenant.privacy.action.retry": "Try again",
   "tenant.privacy.action.retryRequest": "Try again",
   "tenant.privacy.action.savePolicy": "Save",
   "tenant.privacy.action.scheduling": "Scheduling…",
@@ -1297,20 +1239,18 @@ export const englishTenantMessages = {
   "tenant.privacy.common.tryAgain": "Try again",
   "tenant.privacy.common.unavailable": "Unavailable",
   "tenant.privacy.demo.body":
-    "Live privacy processing is unavailable in this read-only sample workspace.",
+    "This is a sample workspace, so privacy requests do not run here.",
   "tenant.privacy.demo.content": "Content",
   "tenant.privacy.demo.destructive": "Destructive actions",
   "tenant.privacy.demo.destructiveBody":
-    "Recent sign-in and explicit confirmation are required in production.",
+    "You sign in again and confirm each one.",
   "tenant.privacy.demo.hidden": "Hidden by default",
-  "tenant.privacy.demo.hiddenBody":
-    "No message body or object key is exposed here.",
+  "tenant.privacy.demo.hiddenBody": "No messages or files are shown here.",
   "tenant.privacy.demo.liveOnly": "Live workspace only",
-  "tenant.privacy.demo.liveOnlyBody":
-    "Configured per isolated tenant workspace.",
-  "tenant.privacy.demo.noOperations": "No live privacy operations",
+  "tenant.privacy.demo.liveOnlyBody": "Each workspace has its own settings.",
+  "tenant.privacy.demo.noOperations": "No privacy requests",
   "tenant.privacy.demo.noOperationsBody":
-    "Retention, legal holds, exports, deletion, and signed downloads are not connected. No live privacy records are loaded into this sample workspace.",
+    "This is a sample with no real records. Open a real workspace to keep, export or delete data.",
   "tenant.privacy.demo.readOnly": "Sample workspace · read only",
   "tenant.privacy.demo.title": "Privacy",
   "tenant.privacy.detail.attempts": "Attempts",
@@ -1326,23 +1266,23 @@ export const englishTenantMessages = {
   "tenant.privacy.detail.type": "Type",
   "tenant.privacy.detail.unavailable": "Request detail unavailable",
   "tenant.privacy.download.body":
-    "Link lifetime: {seconds} seconds. The stored artifact expires independently under the tenant policy.",
+    "The link works for {seconds} seconds. The file itself is deleted later, by your privacy settings.",
   "tenant.privacy.download.previewVerified": "Sample link verified",
-  "tenant.privacy.download.title": "Five-minute signed download ready",
+  "tenant.privacy.download.title": "Your file is ready",
   "tenant.privacy.error.holdBlocksDeletion":
-    "An active legal hold blocks this deletion. Release the hold in Legal holds, then request the deletion again.",
+    "This data is protected from deletion. Release it under Never delete, then try again.",
   "tenant.privacy.error.invalidDownload":
-    "The signed-download response did not meet the five-minute security contract.",
+    "The file could not be opened safely.",
   "tenant.privacy.error.load": "Privacy settings could not be loaded.",
   "tenant.privacy.error.loadDetail": "Request detail could not be loaded.",
   "tenant.privacy.error.missingPolicy":
-    "WasalX did not return a retention policy.",
+    "The privacy settings came back empty. Try again.",
   "tenant.privacy.error.prepareDownload":
     "The export link could not be prepared.",
-  "tenant.privacy.error.releaseHold": "The legal hold could not be released.",
+  "tenant.privacy.error.releaseHold": "The data could not be released.",
   "tenant.privacy.error.retryRequest":
     "The privacy request could not be retried.",
-  "tenant.privacy.error.savePolicy": "The retention policy could not be saved.",
+  "tenant.privacy.error.savePolicy": "The settings could not be saved.",
   "tenant.privacy.error.unavailable": "Privacy settings unavailable",
   "tenant.privacy.holdDialog.closeAria": "Close",
   "tenant.privacy.holdDialog.expiryHelp": "Leave empty to keep it until someone releases it.",
@@ -1356,8 +1296,8 @@ export const englishTenantMessages = {
   "tenant.privacy.holds.title": "Never delete",
   "tenant.privacy.loading": "Loading privacy settings",
   "tenant.rules.sample.default":
-    "Please check order ١٢٣٤٥٦٧٨٩٠ and ABC7654321. The customer is waiting.",
-  "tenant.rules.sample.investigate": "Please investigate {example}",
+    "Hello, requests ١٢٣٤٥٦٧٨٩٠ and ABC7654321 need attention.",
+  "tenant.rules.sample.investigate": "Can you check {example}?",
   "tenant.rules.activeSet": "Rules in use",
   "tenant.rules.noActiveSet": "No rules in use",
   "tenant.rules.noActiveSetBody":
@@ -1372,33 +1312,30 @@ export const englishTenantMessages = {
   "tenant.rules.tester.groupOptionDetailed":
     "{name} · {connection} · {members} members",
   "tenant.rules.tester.groupOptionDetailedUnknown":
-    "{name} · {connection} · Members: —",
-  "tenant.rules.tester.unknownConnection": "Connection unavailable",
+    "{name} · {connection} · members not known",
+  "tenant.rules.tester.unknownConnection": "Number not available",
   "tenant.rules.tester.loadMoreGroups": "Load more groups",
   "tenant.rules.tester.loadingGroups": "Loading groups…",
   "tenant.rules.tester.groupLoadFailed": "More groups could not be loaded.",
   "tenant.rules.tester.groupLimit":
-    "This group accepts up to {limit} unique references per message.",
+    "This group takes up to {limit} different references in one message.",
   "tenant.rules.tester.limitExceeded":
-    "Would be held for review because it exceeds the group limit of {limit}.",
+    "A person would check this message, because it has more than {limit} references.",
   "tenant.rules.tester.warning.OVERLAPPING_RULES":
-    "Multiple rules overlap on the same reference.",
+    "More than one rule finds the same reference.",
   "tenant.rules.tester.warning.BROAD_MATCH":
-    "A rule is broad for this sample. Test more negative examples before activation.",
+    "This rule may find too much. Try messages that should not match.",
   "tenant.rules.tester.warning.TEAM_SENDER_EXCLUDED":
-    "Team and unresolved senders are excluded by the selected rule policy.",
+    "This rule skips messages from your team and from people it does not know.",
   "tenant.rules.tester.warning.MATCH_LIMIT_REACHED":
-    "The bounded tester stopped early. Narrow the rule before activation.",
+    "The rule found too many matches. Make it more exact.",
   "tenant.rules.tester.digitHelp": "Arabic and English digits both work.",
-  "tenant.rules.tester.references.zero": "No references matched",
-  "tenant.rules.tester.references.one": "{count} reference matched",
-  "tenant.rules.tester.references.many": "{count} references matched",
-  "tenant.rules.tester.supportCases.zero":
-    "Would not create or update a support case",
-  "tenant.rules.tester.supportCases.one":
-    "Would create or update {count} support case",
-  "tenant.rules.tester.supportCases.many":
-    "Would create or update {count} support cases",
+  "tenant.rules.tester.references.zero": "No references found",
+  "tenant.rules.tester.references.one": "{count} reference found",
+  "tenant.rules.tester.references.many": "{count} references found",
+  "tenant.rules.tester.supportCases.zero": "No case is opened or updated",
+  "tenant.rules.tester.supportCases.one": "Opens or updates {count} case",
+  "tenant.rules.tester.supportCases.many": "Opens or updates {count} cases",
   "tenant.rules.normalizedInput": "What was read",
   "tenant.rules.matcher.exact_length": "A number",
   "tenant.rules.matcher.prefix_length": "Letters, then a number",
@@ -1407,14 +1344,14 @@ export const englishTenantMessages = {
   "tenant.rules.matcher.advanced": "Your own pattern",
   "tenant.rules.state": "State",
   "tenant.rules.state.draft": "Draft",
-  "tenant.rules.state.active": "Active",
-  "tenant.rules.state.retired": "Retired",
-  "tenant.rules.expression": "Expression",
+  "tenant.rules.state.active": "In use",
+  "tenant.rules.state.retired": "Earlier version",
+  "tenant.rules.expression": "Pattern",
   "tenant.rules.condition": "Condition",
-  "tenant.rules.inspector.notConfigured": "Not configured",
-  "tenant.rules.advancedDetails": "Show advanced expression",
-  "tenant.rules.governance.title": "Compare, activate, or roll back",
-  "tenant.rules.governance.close": "Close rule governance",
+  "tenant.rules.inspector.notConfigured": "Not set",
+  "tenant.rules.advancedDetails": "Show pattern",
+  "tenant.rules.governance.title": "Compare or restore versions",
+  "tenant.rules.governance.close": "Close versions",
   "tenant.rules.governance.loading": "Loading versions…",
   "tenant.rules.governance.history": "Version history",
   "tenant.rules.governance.loadOlder": "Load older versions",
@@ -1428,62 +1365,58 @@ export const englishTenantMessages = {
   "tenant.rules.comparison.removed": "Removed",
   "tenant.rules.comparison.changed": "Changed",
   "tenant.rules.comparison.unchanged": "Unchanged",
-  "tenant.rules.comparison.changedFields": "Changed fields for {name}",
-  "tenant.rules.comparison.noMaterialChanges": "No material field changes",
+  "tenant.rules.comparison.changedFields": "What changed in {name}",
+  "tenant.rules.comparison.noMaterialChanges": "Nothing changed",
   "tenant.rules.comparison.selectTwo": "Select two versions",
-  "tenant.rules.comparison.readOnly":
-    "Comparison is read-only and never changes active routing.",
+  "tenant.rules.comparison.readOnly": "Comparing changes nothing.",
   "tenant.rules.change.added": "Added",
   "tenant.rules.change.removed": "Removed",
   "tenant.rules.change.changed": "Changed",
   "tenant.rules.change.unchanged": "Unchanged",
-  "tenant.rules.operation.activateTitle": "Activate version {version}?",
+  "tenant.rules.operation.activateTitle": "Publish version {version}?",
   "tenant.rules.operation.restoreTitle": "Restore version {version}?",
   "tenant.rules.operation.activateBody":
-    "The current active version is retired and all assigned groups move together.",
+    "Every group that uses these rules changes to this version.",
   "tenant.rules.operation.restoreBody":
-    "Historical content is copied into a new active version; the source remains unchanged.",
+    "It is copied into a new version and published. The old one stays in the list.",
   "tenant.rules.operation.typeRollback": "Type",
   "tenant.rules.operation.rollbackConfirmation": "ROLLBACK",
-  "tenant.rules.operation.typeRollbackSuffix":
-    "to restore this historical version.",
-  "tenant.rules.readiness.passed": "Readiness passed",
-  "tenant.rules.readiness.blocked": "Activation is blocked",
-  "tenant.rules.readiness.enabledRules": "enabled rules",
-  "tenant.rules.readiness.examplesChecked": "saved examples checked",
-  "tenant.rules.readiness.checking": "Checking readiness…",
-  "tenant.rules.readiness.issue.noEnabledRules":
-    "Enable at least one rule before activation.",
+  "tenant.rules.operation.typeRollbackSuffix": "to restore this version.",
+  "tenant.rules.readiness.passed": "Ready to publish",
+  "tenant.rules.readiness.blocked": "Cannot be published yet",
+  "tenant.rules.readiness.enabledRules": "rules on",
+  "tenant.rules.readiness.examplesChecked": "examples checked",
+  "tenant.rules.readiness.checking": "Checking…",
+  "tenant.rules.readiness.issue.noEnabledRules": "Turn on at least one rule.",
   "tenant.rules.readiness.issue.duplicateMatcher":
-    "Two enabled rules use the same match. Make one distinct or disable it.",
+    "Two rules look for the same thing. Change one or turn it off.",
   "tenant.rules.readiness.issue.noSavedExamples":
-    "Add saved examples to this rule before activation.",
+    "Try a message with this rule first.",
   "tenant.rules.readiness.issue.invalidSavedExample":
-    "A saved example could not be checked. Review and save it again.",
+    "A saved example could not be checked. Look at it and save it again.",
   "tenant.rules.readiness.issue.savedExampleMismatch":
-    "A saved example no longer produces its expected references. Update the rule or example.",
+    "A saved example no longer finds the same references. Change the rule or the example.",
   "tenant.rules.readiness.issue.overlappingRules":
-    "A saved example matches multiple rules. Make the rules distinct.",
+    "More than one rule finds the same example. Make the rules different.",
   "tenant.rules.readiness.issue.broadMatch":
-    "A rule may match more messages than intended. Review it before activation.",
+    "A rule may find too much. Check it before you publish.",
   "tenant.rules.readiness.issue.matchLimitReached":
-    "A saved example exceeds the match limit. Narrow the matching rules.",
+    "An example has too many matches. Make the rules more exact.",
   "tenant.rules.readiness.issue.unknown":
-    "Readiness needs review. Refresh or edit the rules before activation.",
-  "tenant.rules.empty.title": "No governed rule versions",
-  "tenant.rules.empty.body": "Create a rule set to start its version history.",
-  "tenant.rules.notice.activated": "Version {version} activated.",
-  "tenant.rules.notice.cloned":
-    "Draft version created. Review it before activation.",
-  "tenant.rules.actions.clone": "New draft version",
+    "Something needs a check. Refresh or edit the rules.",
+  "tenant.rules.empty.title": "No rules yet",
+  "tenant.rules.empty.body": "Create a rule to open cases from group messages.",
+  "tenant.rules.notice.activated": "Version {version} published.",
+  "tenant.rules.notice.cloned": "Draft created.",
+  "tenant.rules.actions.clone": "New draft",
   "tenant.rules.notice.restored":
-    "Version {version} restored as a new active version.",
-  "tenant.rules.errors.test": "The rule test could not be completed.",
-  "tenant.rules.errors.versionsLoad": "Rule-set versions could not be loaded.",
+    "Restored and published as version {version}.",
+  "tenant.rules.errors.test": "The message could not be tried.",
+  "tenant.rules.errors.versionsLoad": "The versions could not be loaded.",
   "tenant.rules.errors.compare": "The versions could not be compared.",
-  "tenant.rules.errors.readiness": "Readiness could not be verified.",
-  "tenant.rules.errors.operation":
-    "The rule-set operation could not be confirmed.",
+  "tenant.rules.errors.readiness":
+    "We could not check if this can be published.",
+  "tenant.rules.errors.operation": "We could not confirm this change.",
   "tenant.rules.errors.noReference":
     "Nothing was found in this message. Change the rule or the message.",
   "tenant.rules.errors.safeTest": "The message could not be tried.",
@@ -1496,27 +1429,25 @@ export const englishTenantMessages = {
   "tenant.rules.command.enableBody":
     "Messages that start with this command open or update a case, run the action, and get a reply in the group.",
   "tenant.rules.command.action": "Action",
-  "tenant.rules.command.selectAction": "Select an active action",
+  "tenant.rules.command.selectAction": "Choose an action",
   "tenant.rules.command.noActions":
     "No action can be used here yet. Create one first.",
-  "tenant.rules.command.input": "Action input",
-  "tenant.rules.command.inputKey": "Field key",
-  "tenant.rules.command.inputValue": "Value or variable",
+  "tenant.rules.command.input": "Send to the action",
+  "tenant.rules.command.inputKey": "Name",
+  "tenant.rules.command.inputValue": "Value",
   "tenant.rules.command.inputValueExample": "{{message.argument}}",
   "tenant.rules.command.remove": "Remove",
-  "tenant.rules.command.addInput": "+ Add input",
-  "tenant.rules.command.successReply": "Success reply",
-  "tenant.rules.command.successDefault":
-    "Completed successfully. Case {{ticket.number}}.",
-  "tenant.rules.command.failureReply": "Failure reply",
-  "tenant.rules.command.failureDefault":
-    "This command could not be completed. {{action.error}}",
+  "tenant.rules.command.addInput": "+ Add value",
+  "tenant.rules.command.successReply": "Reply if it works",
+  "tenant.rules.command.successDefault": "Done. Case {{ticket.number}}.",
+  "tenant.rules.command.failureReply": "Reply if it fails",
+  "tenant.rules.command.failureDefault": "This did not work. {{action.error}}",
   "tenant.rules.command.variables":
-    "Available variables: {{message.text}}, {{message.argument}}, {{match.value}}, {{ticket.id}}, {{ticket.number}}, response fields, and {{action.error}} for failures.",
-  "tenant.rules.modal.sampleDefault": "Order ١٢٣٤٥٦٧٨٩٠ needs attention",
-  "tenant.rules.modal.creationValidation": "Creation validation",
+    "You can use {{message.text}}, {{message.argument}}, {{match.value}}, {{ticket.id}}, {{ticket.number}}, the values from the action, and {{action.error}} if it fails.",
+  "tenant.rules.modal.sampleDefault": "Request ١٢٣٤٥٦٧٨٩٠ needs attention",
+  "tenant.rules.modal.creationValidation": "Check of the new rule",
   "tenant.rules.modal.name": "Name",
-  "tenant.rules.modal.namePlaceholder": "For example, order number",
+  "tenant.rules.modal.namePlaceholder": "For example, request number",
   "tenant.rules.modal.matcherType": "Look for",
   "tenant.rules.modal.prefix": "Letters",
   "tenant.rules.modal.prefixPlaceholder": "ABC",
@@ -1526,23 +1457,23 @@ export const englishTenantMessages = {
   "tenant.rules.modal.advancedPlaceholder": "[A-Z]{3}[0-9]{7}",
   "tenant.rules.modal.literalPlaceholder": "VIP-",
   "tenant.rules.modal.advancedHelp":
-    "Patterns that look behind, refer back or match nothing are not accepted.",
+    "Some kinds of pattern are not accepted. If yours is refused, make it simpler.",
   "tenant.rules.modal.representativeMessage": "Try a message",
   "tenant.rules.modal.testPassed": "Found",
   "tenant.rules.modal.testRequired": "Try a message before you publish.",
-  "tenant.rules.actions.testing": "Testing…",
-  "tenant.rules.actions.runTest": "Run test",
+  "tenant.rules.actions.testing": "Trying…",
+  "tenant.rules.actions.runTest": "Try it",
   "tenant.rules.actions.dismiss": "Dismiss",
   "tenant.rules.actions.refresh": "Refresh",
   "tenant.rules.actions.refreshing": "Refreshing…",
   "tenant.rules.actions.compare": "Compare",
   "tenant.rules.actions.comparing": "Comparing…",
-  "tenant.rules.actions.activateEllipsis": "Activate…",
-  "tenant.rules.actions.rollbackEllipsis": "Roll back…",
+  "tenant.rules.actions.activateEllipsis": "Publish…",
+  "tenant.rules.actions.rollbackEllipsis": "Restore…",
   "tenant.rules.actions.cancel": "Cancel",
-  "tenant.rules.actions.recording": "Recording…",
-  "tenant.rules.actions.activateVersion": "Activate version",
-  "tenant.rules.actions.createRollback": "Create rollback version",
+  "tenant.rules.actions.recording": "Saving…",
+  "tenant.rules.actions.activateVersion": "Publish version",
+  "tenant.rules.actions.createRollback": "Restore version",
   "tenant.rules.actions.testingSafely": "Trying…",
   "tenant.rules.actions.runSafeTest": "Try it",
   "tenant.rules.actions.saving": "Saving…",
@@ -1578,8 +1509,7 @@ export const englishTenantMessages = {
   "tenant.deliveries.hold.expires": "Stops waiting:",
   "tenant.deliveries.filterLabel": "Show messages",
   "tenant.deliveries.empty.title": "No messages sent yet",
-  "tenant.deliveries.empty.body":
-    "Messages sent through WasalX will appear here with their latest delivery state.",
+  "tenant.deliveries.empty.body": "Messages your team sends appear here.",
   "tenant.deliveries.empty.filteredTitle": "No messages match",
   "tenant.deliveries.operatorReview": "To check",
   "tenant.deliveries.filters.all": "All",
@@ -1621,7 +1551,7 @@ export const englishTenantMessages = {
   "tenant.deliveries.review.created": "When",
   "tenant.deliveries.review.action": "Action",
   "tenant.deliveries.review.workspace": "Workspace",
-  "tenant.deliveries.review.methodUnavailable": "Connection type not recorded",
+  "tenant.deliveries.review.methodUnavailable": "Kind of number not recorded",
   "tenant.deliveries.review.review": "Check",
   "tenant.deliveries.review.emptyTitle": "Nothing to check",
   "tenant.deliveries.review.reason.identifier_limit_exceeded":
@@ -1709,7 +1639,7 @@ export const englishTenantMessages = {
   "tenant.deliveries.review.deliveryOutcome.title": "Did the message arrive?",
   "tenant.deliveries.review.noFurther.title": "Stop trying…",
   "tenant.deliveries.review.noFurther.body":
-    "The message may already have arrived. Its result stays unknown, it is never sent again, and later messages and closing the conversation can go ahead. This does not take the message back.",
+    "It may already have arrived. It is never sent again, and later messages can go ahead. This does not take the message back.",
   "tenant.deliveries.review.noFurther.confirm": "Stop trying",
   "tenant.deliveries.review.deliveryOutcome.body":
     "It may already be in the chat. Look there first. WasalX will not send it again unless you ask.",
@@ -1728,7 +1658,7 @@ export const englishTenantMessages = {
     "I checked, send again",
   "tenant.deliveries.review.reprocessTitle": "Fix the reference and try again",
   "tenant.deliveries.review.reprocessBody":
-    "Enter one reference that matches one active rule. Original rejected content is unavailable.",
+    "Enter one reference that matches one rule. The original message is not kept.",
   "tenant.deliveries.review.activeRule": "Rule",
   "tenant.deliveries.review.selectRule": "Choose a rule",
   "tenant.deliveries.review.correctedReference": "Correct reference",
@@ -1762,19 +1692,18 @@ export const englishTenantMessages = {
   "tenant.support.loading": "Loading support requests…",
   "tenant.support.unavailable": "Support requests unavailable",
   "tenant.support.errors.load": "Support access could not be loaded.",
-  "tenant.support.errors.decision":
-    "The support decision could not be confirmed.",
-  "tenant.support.actions.retry": "Retry",
-  "tenant.support.actions.reauthenticate": "Reauthenticate",
+  "tenant.support.errors.decision": "We could not confirm your choice.",
+  "tenant.support.actions.retry": "Try again",
+  "tenant.support.actions.reauthenticate": "Sign in again",
   "tenant.support.actions.denyEllipsis": "Deny…",
   "tenant.support.actions.approveEllipsis": "Allow…",
   "tenant.support.actions.revokeEllipsis": "End access…",
   "tenant.support.actions.cancel": "Cancel",
-  "tenant.support.actions.recording": "Recording…",
+  "tenant.support.actions.recording": "Saving…",
   "tenant.support.actions.approve": "Allow access",
   "tenant.support.actions.deny": "Deny request",
   "tenant.support.actions.revoke": "End access now",
-  "tenant.support.drawer.decisionUnconfirmed": "Decision not confirmed",
+  "tenant.support.drawer.decisionUnconfirmed": "Your choice is not confirmed",
   "tenant.support.drawer.decisionReason": "Reason",
   "tenant.support.drawer.approveTitle": "Allow WasalX support to look in?",
   "tenant.support.drawer.denyTitle": "Deny this request?",
@@ -1791,16 +1720,15 @@ export const englishTenantMessages = {
   "tenant.audit.actor.support": "WasalX support",
   "tenant.audit.action.groupTicketLinked": "linked a group to a case",
   "tenant.audit.action.groupRead": "read group activity",
-  "tenant.audit.action.groupMessageQueued": "sent a group message for delivery",
-  "tenant.audit.action.groupReactionQueued":
-    "sent a group reaction for delivery",
+  "tenant.audit.action.groupMessageQueued": "sent a group message",
+  "tenant.audit.action.groupReactionQueued": "reacted to a group message",
   "tenant.audit.action.groupReactionRemovalQueued":
     "asked to remove a group reaction",
-  "tenant.audit.action.mailRoutePinned": "pinned an email route",
-  "tenant.audit.action.mailRouteApplied": "applied an email route",
-  "tenant.audit.action.mailRouteOverridden": "overrode an email route",
+  "tenant.audit.action.mailRoutePinned": "set where an email goes",
+  "tenant.audit.action.mailRouteApplied": "sent an email to its team",
+  "tenant.audit.action.mailRouteOverridden": "changed where an email goes",
   "tenant.audit.action.workspaceDeliveryRetry":
-    "asked to send a message again from the support workspace",
+    "asked to send a message again from the help desk",
   "tenant.audit.search": "Person or action",
   "tenant.audit.scope.label": "Activity",
   "tenant.audit.scope.relevant": "Important activity",
@@ -1818,20 +1746,18 @@ export const englishTenantMessages = {
     "asked to sign a WhatsApp number in again",
   "tenant.audit.action.deliveryRetryScheduled":
     "scheduled a message to be sent again",
-  "tenant.audit.action.pluginActionTested": "tested a plugin action",
-  "tenant.audit.action.pluginActionCreated": "created a plugin action",
-  "tenant.audit.action.pluginActionUpdated": "updated a plugin action",
-  "tenant.audit.action.pluginActionRestored":
-    "restored a plugin action version",
-  "tenant.audit.action.pluginCredentialPrepared":
-    "prepared a plugin credential",
-  "tenant.audit.category.plugin": "updated a plugin action",
+  "tenant.audit.action.pluginActionTested": "tested an action",
+  "tenant.audit.action.pluginActionCreated": "created an action",
+  "tenant.audit.action.pluginActionUpdated": "updated an action",
+  "tenant.audit.action.pluginActionRestored": "restored a version of an action",
+  "tenant.audit.action.pluginCredentialPrepared": "saved a key for an action",
+  "tenant.audit.category.plugin": "updated an action",
   "tenant.audit.category.connection": "changed a WhatsApp number",
-  "tenant.audit.category.routing": "changed client routing",
+  "tenant.audit.category.routing": "changed which team customers go to",
   "tenant.audit.category.case": "changed a case link",
   "tenant.audit.category.review": "updated a review",
   "tenant.audit.category.workspaceIntegration":
-    "changed the support workspace connection",
+    "changed the help desk connection",
   "tenant.audit.category.audit": "used the audit log",
   "tenant.audit.category.delivery": "updated a message",
   "tenant.audit.category.group": "changed a group",
@@ -1845,11 +1771,10 @@ export const englishTenantMessages = {
   "tenant.audit.category.workspace": "made a change in the workspace",
   "tenant.audit.errors.export": "The audit export could not be created.",
   "tenant.audit.export.open": "Export",
-  "tenant.audit.export.notice": "Audit CSV downloaded for {from} through {to}.",
+  "tenant.audit.export.notice": "Audit log from {from} to {to} downloaded.",
   "tenant.audit.export.dismissLabel": "Dismiss export confirmation",
   "tenant.audit.export.title": "Export the audit log",
-  "tenant.audit.export.body":
-    "Secrets and message text are removed, and spreadsheet formulas are made safe.",
+  "tenant.audit.export.body": "Passwords, keys and message text are left out.",
   "tenant.audit.export.close": "Close audit export",
   "tenant.audit.export.from": "From (UTC)",
   "tenant.audit.export.through": "Through (UTC)",
@@ -1857,36 +1782,28 @@ export const englishTenantMessages = {
   "tenant.audit.export.audited": "This export is recorded",
   "tenant.audit.export.auditedBody":
     "Your name, the dates and the number of rows are added to the audit log.",
-  "tenant.audit.export.preparing": "Preparing CSV…",
+  "tenant.audit.export.preparing": "Preparing…",
   "tenant.audit.export.download": "Download CSV",
   "tenant.audit.actions.dismiss": "Dismiss",
   "tenant.audit.actions.cancel": "Cancel",
-  "tenant.privacy.notice.deleteSubmitted":
-    "Deletion request submitted for protected processing.",
-  "tenant.privacy.notice.downloadReady":
-    "The export is ready to open from this secure session.",
-  "tenant.privacy.notice.exportSubmitted":
-    "Export request submitted for protected processing.",
-  "tenant.privacy.notice.holdCreated":
-    "Legal hold created and recorded in the audit trail.",
-  "tenant.privacy.notice.holdReleased":
-    "Legal hold released and recorded in the audit trail.",
+  "tenant.privacy.notice.deleteSubmitted": "Deletion requested.",
+  "tenant.privacy.notice.downloadReady": "The file is ready to open.",
+  "tenant.privacy.notice.exportSubmitted": "Export requested.",
+  "tenant.privacy.notice.holdCreated": "Protected from deletion.",
+  "tenant.privacy.notice.holdReleased": "Released.",
   "tenant.privacy.notice.policySaved":
     "Saved",
-  "tenant.privacy.notice.requestRetried":
-    "The privacy request was scheduled for another protected attempt.",
+  "tenant.privacy.notice.requestRetried": "The request will be tried again.",
   "tenant.privacy.placeholder.holdReason":
     "For example, a legal review and who is responsible",
   "tenant.privacy.policy.accessMissing":
-    "Deletion is blocked until the case system is ready for it.",
-  "tenant.privacy.policy.body":
-    "Control retention, deletion readiness, and protected export lifetimes.",
+    "Data cannot be deleted until the help desk is ready.",
   "tenant.privacy.policy.diagnosticHours":
-    "Unmatched message details (hours)",
+    "Details of messages that opened no case (hours)",
   "tenant.privacy.policy.exportHours": "Exported files (hours)",
   "tenant.privacy.policy.exportLifetime": "Exported files",
   "tenant.privacy.policy.includeOpen": "Delete from open cases too",
-  "tenant.privacy.policy.label": "Retention policy",
+  "tenant.privacy.policy.label": "How long data is kept",
   "tenant.privacy.policy.lifecycle": "Automatic cleanup",
   "tenant.privacy.policy.mediaDays": "Files (days)",
   "tenant.privacy.policy.mediaRetention": "Files",
@@ -1897,12 +1814,12 @@ export const englishTenantMessages = {
   "tenant.privacy.policy.resolvedRetention": "Messages",
   "tenant.privacy.policy.title": "Keep data for",
   "tenant.privacy.policy.unmatchedDiagnostics":
-    "Unmatched message details",
+    "Details of messages that opened no case",
   "tenant.privacy.release.cancelAria": "Close",
   "tenant.privacy.release.confirmOwner":
-    "Confirm the evidence owner has approved release",
+    "The person responsible for this data agreed",
   "tenant.privacy.release.confirmOwnerBody":
-    "Release is immediate, auditable, and does not restore data already deleted before the hold began.",
+    "It takes effect now and is saved in the audit log.",
   "tenant.privacy.release.title": "Release this data?",
   "tenant.privacy.release.value": "Protected value",
   "tenant.privacy.request.delete": "Deletion",
@@ -1912,73 +1829,67 @@ export const englishTenantMessages = {
   "tenant.privacy.requestDialog.deleteTitle": "Delete data",
   "tenant.privacy.requestDialog.exportLimits": "Export limits",
   "tenant.privacy.requestDialog.exportLimitsBody":
-    "Maximum 250 support cases, 5,000 messages, and 50 MB. The export follows the configured lifetime; each signed link lasts no more than five minutes.",
+    "Up to 250 cases, 5,000 messages and 50 MB. Each link works for five minutes at most.",
   "tenant.privacy.requestDialog.exportTitle": "Export data",
   "tenant.privacy.requestDialog.irreversible": "This action cannot be undone",
   "tenant.privacy.requestDialog.irreversibleBody":
-    "A recent sign-in within five minutes is required. Legal holds and unresolved delivery outcomes block deletion.",
+    "Sign in within the last five minutes. Protected data and messages that are not confirmed stop the deletion.",
   "tenant.privacy.requestDialog.scopeHelp":
     "Hidden from the audit log.",
   "tenant.privacy.requestDialog.typeToConfirm": "Type",
   "tenant.privacy.requests.emptyTitle": "No requests yet",
   "tenant.privacy.requests.expires": "Expires",
   "tenant.privacy.requests.title": "Requests",
-  "tenant.privacy.retry.authRequired":
-    "Recent authentication is required again",
+  "tenant.privacy.retry.authRequired": "Sign in again first",
   "tenant.privacy.retry.authRequiredBody":
-    "Legal holds and the five-minute authentication age are checked again before deletion is scheduled.",
+    "Sign in within the last five minutes. Protected data is checked again before anything is deleted.",
   "tenant.privacy.retry.cancelAria": "Close",
   "tenant.privacy.retry.deleteTitle": "Try the deletion again?",
   "tenant.privacy.retry.exportTitle": "Try the export again?",
-  "tenant.privacy.retry.safeExport": "Protected export retry",
+  "tenant.privacy.retry.safeExport": "Export again",
   "tenant.privacy.retry.safeExportBody":
-    "A previous export is reused only after it is confirmed complete.",
+    "If the earlier file is complete, you get that one.",
   "tenant.privacy.scope.case": "Case",
   "tenant.privacy.scope.group": "Group",
   "tenant.privacy.scope.groupHistory": "Group history",
   "tenant.privacy.scope.participant": "Participant",
   "tenant.privacy.scope.reference": "Reference number",
   "tenant.privacy.recovery.unknown":
-    "This submission is not confirmed yet. Check it before starting another request or hold.",
+    "We do not know yet if your request was received. Check it before you start another.",
   "tenant.privacy.recovery.help":
-    "Checking uses only the saved submission reference. Cancel only succeeds if the server confirms that nothing was admitted.",
-  "tenant.privacy.recovery.check": "Check submission",
-  "tenant.privacy.recovery.cancel": "Cancel unsubmitted action",
+    "Checking does not send it again. You can cancel only if it was never received.",
+  "tenant.privacy.recovery.check": "Check again",
+  "tenant.privacy.recovery.cancel": "Cancel the request",
   "tenant.privacy.recovery.cancelled":
-    "The server confirmed that no action was submitted. You can start again.",
+    "The request was never received. You can start again.",
   "tenant.privacy.recovery.storage":
-    "The saved submission reference could not be read safely. Keep this session and reload before continuing.",
+    "An earlier request could not be read. Keep this page open and reload before you continue.",
   "tenant.privacy.recovery.confirmed":
-    "An earlier privacy submission was confirmed. Review the refreshed list for its current status.",
+    "Your earlier request was received. See the list for its status.",
   "tenant.privacy.target.caseNumber": "Case number",
   "tenant.privacy.target.customerEmail": "Customer email",
-  "tenant.privacy.target.caseHelp":
-    "Enter the case number shown in the inbox, then check the case before continuing.",
-  "tenant.privacy.target.customerHelp":
-    "Enter the customer's exact email, then check the customer before continuing.",
+  "tenant.privacy.target.caseHelp": "Use the number shown in the inbox.",
+  "tenant.privacy.target.customerHelp": "Use the customer’s exact email.",
   "tenant.privacy.target.checkCase": "Check case",
   "tenant.privacy.target.checkCustomer": "Check customer",
-  "tenant.privacy.target.loading": "Checking target…",
+  "tenant.privacy.target.loading": "Checking…",
   "tenant.privacy.target.selectedCase": "Selected case",
   "tenant.privacy.target.selectedCustomer": "Selected customer",
-  "tenant.privacy.target.review": "Check this identity before continuing.",
+  "tenant.privacy.target.review": "Check that this is the right one.",
   "tenant.privacy.target.failed":
-    "The target could not be verified. Check the details and try again.",
-  "tenant.privacy.target.notFound":
-    "No accessible target matches these details.",
-  "tenant.privacy.target.stale":
-    "The target changed. Check it again before continuing.",
+    "This could not be checked. Check what you typed and try again.",
+  "tenant.privacy.target.notFound": "Nothing matches what you typed.",
+  "tenant.privacy.target.stale": "This changed. Check it again.",
   "tenant.privacy.scope.tenant": "Whole workspace",
   "tenant.privacy.scope.user": "Customer",
   "tenant.privacy.stage.completed": "Completed",
-  "tenant.privacy.stage.discovery": "Discovering matching data",
-  "tenant.privacy.stage.pending": "Pending",
-  "tenant.privacy.stage.writeArtifact": "Preparing protected export",
-  "tenant.list.loadedRecords": "Among the records shown",
+  "tenant.privacy.stage.discovery": "Finding the data",
+  "tenant.privacy.stage.pending": "Waiting",
+  "tenant.privacy.stage.writeArtifact": "Preparing the file",
   "tenant.privacy.summary.byteSize": "Export size",
   "tenant.privacy.summary.messageCount": "Messages",
-  "tenant.privacy.summary.targetsDiscovered": "Targets discovered",
-  "tenant.privacy.summary.ticketCount": "Support cases",
+  "tenant.privacy.summary.targetsDiscovered": "Items found",
+  "tenant.privacy.summary.ticketCount": "Cases",
   "tenant.privacy.table.reason": "Reason",
   "tenant.privacy.table.scope": "Which data",
   "tenant.privacy.table.updated": "Updated",
@@ -1986,78 +1897,68 @@ export const englishTenantMessages = {
   "tenant.privacy.value.active": "Active",
   "tenant.privacy.value.paused": "Paused",
   "tenant.connection.actionReason": "Attention needed",
-  "tenant.connection.authorization.completing":
-    "Completing the secure authorization request…",
-  "tenant.connection.authorization.failedTitle":
-    "Authorization could not be completed",
+  "tenant.connection.authorization.completing": "Finishing…",
+  "tenant.connection.authorization.failedTitle": "WhatsApp was not linked",
   "tenant.connection.authorization.ownerRequired":
-    "A workspace owner must complete this authorization step.",
+    "A workspace owner must do this step.",
   "tenant.connection.authorization.pairing.codeBody":
-    "Enter this code in WhatsApp while it remains current. WasalX does not store it.",
-  "tenant.connection.authorization.pairing.codeLabel": "Pairing code",
+    "Enter this code in WhatsApp before it expires.",
+  "tenant.connection.authorization.pairing.codeLabel": "Code for WhatsApp",
   "tenant.connection.authorization.pairing.invalidNumber":
-    "Enter a valid international number, for example +9665XXXXXXXX.",
-  "tenant.connection.authorization.pairing.issued": "Pairing code issued.",
+    "Enter the full number with its country code, such as +12025550100.",
+  "tenant.connection.authorization.pairing.issued": "Code ready.",
   "tenant.connection.authorization.pairing.number": "WhatsApp number",
-  "tenant.connection.authorization.pairing.numberExample": "+9665XXXXXXXX",
-  "tenant.connection.authorization.pairing.request": "Request pairing code",
-  "tenant.connection.authorization.pairing.useInstead":
-    "Use a pairing code instead",
+  "tenant.connection.authorization.pairing.numberExample": "+12025550100",
+  "tenant.connection.authorization.pairing.request": "Get code",
+  "tenant.connection.authorization.pairing.useInstead": "Use a code instead",
   "tenant.connection.authorization.passkey.accepted":
-    "Passkey accepted. Waiting for WhatsApp to advance the connection.",
+    "Passkey accepted. Waiting for WhatsApp.",
   "tenant.connection.authorization.passkey.advancedBody":
-    "Use this only if the browser extension cannot complete the step. Verify that you are on WhatsApp Web before signing, and never paste scripts into another site.",
+    "Use this only if the browser extension does not work. Make sure you are on WhatsApp Web, and never paste code into another site.",
   "tenant.connection.authorization.passkey.advancedTitle":
-    "Advanced authorization step",
+    "Passkey step by hand",
   "tenant.connection.authorization.passkey.assertionLabel":
-    "Signed passkey response",
+    "Answer from WhatsApp Web",
   "tenant.connection.authorization.passkey.assertionPlaceholder":
     '{"id":"…","rawId":"…","type":"public-key","response":{…}}',
   "tenant.connection.authorization.passkey.challengeCopied":
-    "Challenge copied. It is valid only while this authorization step remains active.",
+    "Copied. It works only while this step is open.",
   "tenant.connection.authorization.passkey.challengeLabel":
-    "Current WhatsApp passkey challenge",
-  "tenant.connection.authorization.passkey.confirmCode":
-    "I confirmed this code",
+    "Text for WhatsApp Web",
+  "tenant.connection.authorization.passkey.confirmCode": "The codes match",
   "tenant.connection.authorization.passkey.confirmationAccepted":
-    "Passkey confirmation accepted. Waiting for WhatsApp to connect.",
+    "Code confirmed. Waiting for WhatsApp.",
   "tenant.connection.authorization.passkey.confirmationBody":
-    "Verify this code in WhatsApp before confirming below.",
+    "Check that WhatsApp shows the same code.",
   "tenant.connection.authorization.passkey.confirmationCode":
     "Confirmation code",
   "tenant.connection.authorization.passkey.continueExtension":
     "Continue with browser extension",
-  "tenant.connection.authorization.passkey.copyChallenge":
-    "Copy current challenge",
+  "tenant.connection.authorization.passkey.copyChallenge": "Copy text",
   "tenant.connection.authorization.passkey.extensionBoundary":
-    "The extension receives only the current challenge, opens WhatsApp Web for confirmation, and returns the signed response.",
-  "tenant.connection.authorization.passkey.hideAdvanced":
-    "Hide advanced manual option",
+    "The extension opens WhatsApp Web and handles only this step.",
+  "tenant.connection.authorization.passkey.hideAdvanced": "Hide manual steps",
   "tenant.connection.authorization.passkey.installChromium":
     "Install for Chrome or Edge",
   "tenant.connection.authorization.passkey.installFirefox":
     "Install for Firefox",
   "tenant.connection.authorization.passkey.intro":
-    "WhatsApp requires a signed passkey response. Use the official browser extension to complete it securely on WhatsApp Web.",
+    "WhatsApp asks for your passkey. The official browser extension takes you through it on WhatsApp Web.",
   "tenant.connection.authorization.passkey.openGuide":
     "Open the extension guide",
   "tenant.connection.authorization.passkey.refreshCode": "Refresh code",
-  "tenant.connection.authorization.passkey.showAdvanced":
-    "Show advanced manual option",
+  "tenant.connection.authorization.passkey.showAdvanced": "Do it by hand",
   "tenant.connection.authorization.passkey.showCode": "Show confirmation code",
   "tenant.connection.authorization.passkey.stepFetch":
-    "Continue once to fetch the current challenge.",
+    "Continue once to get the text.",
   "tenant.connection.authorization.passkey.stepPaste":
-    "Paste only the resulting signed assertion below.",
+    "Paste only the answer below.",
   "tenant.connection.authorization.passkey.stepSign":
-    "Follow the official guide and sign the challenge on WhatsApp Web.",
-  "tenant.connection.authorization.passkey.submitAssertion":
-    "Submit signed assertion",
-  "tenant.connection.authorization.qr.alt":
-    "QR code for authorizing this WhatsApp connection",
+    "Follow the official guide on WhatsApp Web.",
+  "tenant.connection.authorization.passkey.submitAssertion": "Send answer",
+  "tenant.connection.authorization.qr.alt": "QR code to link this number",
   "tenant.connection.authorization.qr.checkNew": "Check for a new QR code",
-  "tenant.connection.authorization.qr.currentLabel":
-    "Current WhatsApp authorization QR code",
+  "tenant.connection.authorization.qr.currentLabel": "WhatsApp QR code",
   "tenant.connection.authorization.qr.expiredAt":
     "This QR code expired at {time}. WasalX is checking for a new code.",
   "tenant.connection.authorization.qr.expiredTitle": "QR code expired",
@@ -2074,7 +1975,7 @@ export const englishTenantMessages = {
     "QR code refreshed. It expires at {expiresAt}.",
   "tenant.connection.authorization.qr.refreshing": "Refreshing QR code…",
   "tenant.connection.authorization.qr.reduce": "Reduce QR code",
-  "tenant.connection.authorization.qr.restart": "Restart QR authorization",
+  "tenant.connection.authorization.qr.restart": "Start again with a QR code",
   "tenant.connection.authorization.qr.scanBody":
     "Open WhatsApp on your phone, go to Linked devices, and scan this code.",
   "tenant.connection.authorization.qr.scanTitle": "Scan with WhatsApp",
@@ -2082,28 +1983,25 @@ export const englishTenantMessages = {
   "tenant.connection.authorization.qr.show": "Show QR code",
   "tenant.connection.authorization.qr.until": "Valid until {time}",
   "tenant.connection.authorization.qr.validFor": "Valid for {duration}",
-  "tenant.connection.authorization.refreshForAction":
-    "Waiting for WhatsApp to report the next authorization step. This page updates automatically.",
-  "tenant.connection.authorization.scan.acknowledged": "Scan acknowledged",
-  "tenant.connection.authorization.scan.connected":
-    "Scan acknowledged. WhatsApp is connected.",
+  "tenant.connection.authorization.refreshForAction": "Waiting for WhatsApp.",
+  "tenant.connection.authorization.scan.acknowledged": "Scan saved",
+  "tenant.connection.authorization.scan.connected": "WhatsApp is connected.",
   "tenant.connection.authorization.scan.connectedBody":
-    "WhatsApp is connected. Acknowledge the completed scan to finish this setup step.",
+    "Confirm that you scanned the code to finish.",
   "tenant.connection.authorization.scan.connectedTitle": "Scan completed",
   "tenant.connection.authorization.scan.finished": "I finished scanning",
-  "tenant.connection.authorization.scan.recorded":
-    "The completed scan has been recorded.",
+  "tenant.connection.authorization.scan.recorded": "Scan saved.",
   "tenant.connection.authorization.scan.waiting":
-    "Scan acknowledged. Waiting for WhatsApp to finish connecting.",
+    "Waiting for WhatsApp to connect.",
   "tenant.connection.authorization.signInRequired":
-    "Sign in before requesting a new authorization code.",
-  "tenant.connection.authorization.title": "WhatsApp authorization",
+    "Sign in before you ask for a new code.",
+  "tenant.connection.authorization.title": "Link WhatsApp",
   "tenant.connection.authorization.unavailableForState":
-    "Authorization is unavailable while the connection is {state}.",
+    "You cannot link WhatsApp now. Number status: {state}.",
   "tenant.connection.authorization.waitForLifecycle":
-    "Wait for the current connection update to finish before authorizing.",
-  "tenant.connection.closeDetails": "Close connection details",
-  "tenant.connection.detailsLabel": "Connection details",
+    "Wait until the current change to this number finishes.",
+  "tenant.connection.closeDetails": "Close number details",
+  "tenant.connection.detailsLabel": "Number details",
   "tenant.dialog.discard.title": "Discard unsaved changes?",
   "tenant.dialog.discard.body": "Your changes have not been saved.",
   "tenant.dialog.discard.keepEditing": "Keep editing",
@@ -2122,9 +2020,8 @@ export const englishTenantMessages = {
     "The confirmation code could not be loaded.",
   "tenant.connection.errors.confirmationSubmit":
     "The confirmation could not be submitted.",
-  "tenant.connection.errors.lifecycle":
-    "The connection request could not be confirmed.",
-  "tenant.connection.errors.load": "Connection details could not be loaded.",
+  "tenant.connection.errors.lifecycle": "We could not confirm this change.",
+  "tenant.connection.errors.load": "The number could not be loaded.",
   "tenant.connection.errors.pairingRequest":
     "The pairing code could not be requested.",
   "tenant.connection.errors.passkeyOrigin":
@@ -2141,112 +2038,108 @@ export const englishTenantMessages = {
   "tenant.connection.errors.scanAcknowledge":
     "The completed scan could not be recorded.",
   "tenant.connection.guidance.actionRequired.body":
-    "Open the authorization section below and complete the requested WhatsApp step.",
+    "Finish the WhatsApp step below.",
   "tenant.connection.guidance.actionRequired.title": "Action required",
   "tenant.connection.guidance.metaActionRequired.body":
-    "Open Meta access below to review or replace the System User access token, then restart the connection.",
+    "Check or replace the Meta access token below, then reconnect.",
   "tenant.connection.guidance.awaitingInbound.body":
-    "WhatsApp is connected, but incoming messages are not verified for this connection yet. Send a test message to this number; this page will update automatically after WasalX successfully processes it.",
-  "tenant.connection.guidance.awaitingInbound.title":
-    "Verify incoming messages",
+    "WhatsApp is connected, but no message has arrived yet. Send one to this number to check it.",
+  "tenant.connection.guidance.awaitingInbound.title": "Send a test message",
   "tenant.connection.guidance.metaRoutingRequired.title":
-    "Meta routing setup required",
+    "Finish the Meta setup",
   "tenant.connection.guidance.metaRoutingRequired.body":
-    "Finish Meta app routing below. A WasalX platform operator must verify the actual Meta settings before new messages can be processed. Receiving a webhook alone does not complete setup.",
-  "tenant.connection.guidance.metaRoutingHeld.title": "Meta routing is held",
+    "Finish who answers in WhatsApp below. WasalX must check the settings at Meta before new messages can arrive.",
+  "tenant.connection.guidance.metaRoutingHeld.title":
+    "The Meta setup is on hold",
   "tenant.connection.guidance.metaRoutingHeld.body":
-    "Review Meta app routing below with your WasalX platform operator. Resolve the current routing hold before sending another test message.",
+    "Check who answers in WhatsApp below, with help from WasalX support, before you send another test message.",
   "tenant.connection.guidance.awaitingAuthorization.body":
-    "Authorize this number in WhatsApp to finish connecting it.",
+    "Scan the code or use a code in WhatsApp.",
   "tenant.connection.guidance.awaitingAuthorization.title":
-    "Authorization required",
-  "tenant.connection.guidance.connecting.body":
-    "WhatsApp is preparing this connection. WasalX will update this page automatically.",
+    "Link WhatsApp to finish",
+  "tenant.connection.guidance.connecting.body": "This usually takes a moment.",
   "tenant.connection.guidance.connecting.title": "Connecting to WhatsApp",
   "tenant.connection.guidance.degraded.body":
-    "Message handling may be delayed. Review the latest operation and retry the available recovery action.",
-  "tenant.connection.guidance.degraded.title": "Connection needs attention",
+    "Messages may be late. Reconnect if this continues.",
+  "tenant.connection.guidance.degraded.title": "This number needs attention",
   "tenant.connection.guidance.duplicateDetected.body":
-    "WasalX is removing only the extra linked connection. Your existing connection remains active.",
+    "WasalX is removing only the extra one. The first one keeps working.",
   "tenant.connection.guidance.duplicateDetected.title":
-    "Duplicate connection detected",
+    "This number was linked twice",
   "tenant.connection.guidance.duplicateRemoved.body":
-    "The extra linked connection was removed. Continue using the existing working connection for this WhatsApp account.",
+    "Use the first one. It still works.",
   "tenant.connection.guidance.duplicateRemoved.title":
-    "Duplicate connection removed",
+    "Duplicate number removed",
   "tenant.connection.guidance.failed.body":
-    "Review the latest operation, then start or restart the connection when ready.",
-  "tenant.connection.guidance.failed.title": "Connection failed",
+    "Check what happened last, then reconnect.",
+  "tenant.connection.guidance.failed.title": "Could not connect",
   "tenant.connection.guidance.paused.body":
-    "Message handling is paused. Start the connection when you are ready to resume.",
-  "tenant.connection.guidance.paused.title": "Connection paused",
+    "No messages are sent or received until you start it again.",
+  "tenant.connection.guidance.paused.title": "Number paused",
   "tenant.connection.guidance.provisioning.body":
-    "WasalX is preparing the secure WhatsApp connection. This usually takes a moment.",
-  "tenant.connection.guidance.provisioning.title": "Preparing connection",
+    "This usually takes a moment.",
+  "tenant.connection.guidance.provisioning.title": "Preparing the number",
   "tenant.connection.guidance.revoked.body":
-    "This authorization has been removed. Create or authorize a new connection to resume service.",
-  "tenant.connection.guidance.revoked.title": "Connection disconnected",
+    "Connect it again to receive messages.",
+  "tenant.connection.guidance.revoked.title": "Number disconnected",
   "tenant.connection.guidance.working.body":
-    "WhatsApp is connected and ready to handle messages.",
+    "Ready to send and receive messages.",
   "tenant.connection.guidance.working.title": "Connected",
   "tenant.connection.guidance.verifying.body":
-    "WasalX is waiting for current authorization, health, and message-route evidence before marking this connection ready.",
-  "tenant.connection.guidance.verifying.title": "Verifying connection",
-  "tenant.connections.inboundNotVerified": "Incoming messages not verified",
-  "tenant.connection.health.authorization": "Authorization",
-  "tenant.connection.health.lastVerification": "Last provider verification",
+    "This takes a moment. It is ready when the check passes.",
+  "tenant.connection.guidance.verifying.title": "Checking the number",
+  "tenant.connections.inboundNotVerified": "No message has arrived yet",
+  "tenant.connection.health.authorization": "Link to WhatsApp",
+  "tenant.connection.health.lastVerification": "Last check at Meta",
   "tenant.connection.health.lastVerificationPassed":
-    "Last check passed; current access not verified",
-  "tenant.connection.health.connectionTime": "Connection time",
+    "Last check passed. Access now is not checked",
+  "tenant.connection.health.connectionTime": "Time to connect",
   "tenant.connection.health.lastConnection": "Last WhatsApp update",
-  "tenant.connection.health.lastHealth": "Last health check",
-  "tenant.connection.health.mode": "Connection mode",
-  "tenant.connection.health.secureRoute": "Secure delivery",
-  "tenant.connection.health.title": "Connection health",
-  "tenant.connection.latestOperation.attempts": "Attempts",
-  "tenant.connection.lifecycle.accepted": "{action} request accepted.",
+  "tenant.connection.health.lastHealth": "Last check",
+  "tenant.connection.health.mode": "Kind of link",
+  "tenant.connection.health.secureRoute": "Receiving messages",
+  "tenant.connection.health.title": "Status",
+  "tenant.connection.latestOperation.attempts": "Tries",
+  "tenant.connection.lifecycle.accepted": "{action} requested.",
   "tenant.connection.lifecycle.action.disconnect": "Disconnect",
-  "tenant.connection.lifecycle.action.operation": "Connection update",
+  "tenant.connection.lifecycle.action.operation": "Update",
   "tenant.connection.lifecycle.action.pause": "Pause",
   "tenant.connection.lifecycle.action.restart": "Reconnect",
   "tenant.connection.lifecycle.action.start": "Start",
   "tenant.connection.lifecycle.action.sync": "Refresh groups",
   "tenant.connection.lifecycle.alreadyAccepted":
-    "{action} request was already accepted.",
+    "{action} was already requested.",
   "tenant.connection.lifecycle.automaticGroups":
-    "Groups update automatically in the background. Manual refresh appears only after an automatic refresh fails.",
+    "Groups refresh on their own. You can refresh them here only if that fails.",
   "tenant.connection.lifecycle.duplicateDisabled":
-    "Recovery controls are disabled for this rejected duplicate. Use the existing working connection.",
+    "This is a duplicate. Use the number that already works.",
   "tenant.connection.lifecycle.pending": "{action} is {state}.",
   "tenant.connection.lifecycle.readOnly":
-    "Your workspace role can view connection state but cannot change it.",
-  "tenant.connection.sendPolicy.title": "Group messaging",
+    "You can see this number but not change it.",
+  "tenant.connection.sendPolicy.title": "Messages to groups",
   "tenant.connection.sendPolicy.initiationTitle":
-    "Allow agents to start group messages",
+    "Agents can start messages in groups",
   "tenant.connection.sendPolicy.initiationBody":
-    "Messages still follow workspace availability, pacing, rate limits, access rules, and audit logging.",
+    "Sending limits and access rules still apply.",
   "tenant.connection.sendPolicy.initiationToggle":
-    "Allow agents to start group messages",
+    "Agents can start messages in groups",
   "tenant.connection.sendPolicy.reason": "Reason for this change",
-  "tenant.connection.sendPolicy.reasonHelp":
-    "Recorded in the audit history for this workspace.",
-  "tenant.connection.sendPolicy.loading":
-    "Loading the current group messaging policy…",
-  "tenant.connection.sendPolicy.saved": "Group messaging policy saved.",
+  "tenant.connection.sendPolicy.reasonHelp": "Saved in the audit log.",
+  "tenant.connection.sendPolicy.loading": "Loading…",
+  "tenant.connection.sendPolicy.saved": "Saved.",
   "tenant.connection.sendPolicy.readOnly":
-    "Your workspace role can view this policy but cannot change it.",
+    "You can see this setting but not change it.",
   "tenant.connection.sendPolicy.unavailable":
-    "The group messaging policy is unavailable for this connection.",
-  "tenant.connection.sendPolicy.unavailableTitle":
-    "Group messaging policy unavailable",
+    "This number has no setting for group messages.",
+  "tenant.connection.sendPolicy.unavailableTitle": "Not available",
   "tenant.connection.sendPolicy.errors.load":
-    "The group messaging policy could not be loaded.",
+    "This setting could not be loaded.",
   "tenant.connection.sendPolicy.errors.save":
-    "The group messaging policy could not be saved.",
-  "tenant.connection.lifecycle.state.action_required": "awaiting action",
-  "tenant.connection.lifecycle.state.awaiting_auth": "awaiting authorization",
+    "This setting could not be saved.",
+  "tenant.connection.lifecycle.state.action_required": "waiting for you",
+  "tenant.connection.lifecycle.state.awaiting_auth": "waiting to be linked",
   "tenant.connection.lifecycle.state.connecting": "connecting",
-  "tenant.connection.lifecycle.state.degraded": "degraded",
+  "tenant.connection.lifecycle.state.degraded": "unstable",
   "tenant.connection.lifecycle.state.failed": "failed",
   "tenant.connection.lifecycle.state.failed_retryable": "waiting to retry",
   "tenant.connection.lifecycle.state.paused": "paused",
@@ -2256,37 +2149,36 @@ export const englishTenantMessages = {
   "tenant.connection.lifecycle.state.running": "in progress",
   "tenant.connection.lifecycle.state.working": "connected",
   "tenant.connection.lifecycle.syncUnavailable":
-    "Retry is available after an automatic group refresh fails.",
-  "tenant.connection.loadingLatestState": "Loading latest state…",
-  "tenant.connection.loadingState": "Loading connection state",
-  "tenant.connection.loadingStateBody":
-    "Checking authorization, health, and recent activity.",
-  "tenant.connection.method.linkedDevice": "Linked device",
+    "You can refresh groups here only if the automatic refresh fails.",
+  "tenant.connection.loadingLatestState": "Loading…",
+  "tenant.connection.loadingState": "Loading the number",
+  "tenant.connection.loadingStateBody": "This takes a moment.",
+  "tenant.connection.method.linkedDevice": "WhatsApp on a phone",
   "tenant.connection.method.official": "Official WhatsApp",
   "tenant.connection.mode.compatibility": "Compatibility",
   "tenant.connection.mode.recommended": "Standard",
   "tenant.connection.notReported": "Not reported",
-  "tenant.connection.numberPending": "Number pending",
+  "tenant.connection.numberPending": "No number yet",
   "tenant.connection.metaCredential.body":
-    "Replace an expired System User token without recreating this connection. New requests use the replacement immediately.",
+    "Replace an expired token. The number stays as it is.",
   "tenant.connection.metaCredential.error":
     "The access token could not be replaced.",
   "tenant.connection.metaCredential.errorTitle":
     "Access token was not replaced",
   "tenant.connection.metaCredential.help":
-    "Paste a current token from Meta. WasalX sends it directly to the private secret manager and never stores it in the application database or browser storage.",
-  "tenant.connection.metaCredential.label": "System User access token",
+    "Paste a current token from Meta. It is kept in a secure store, not in this browser or our database, and never shown again.",
+  "tenant.connection.metaCredential.label": "Access token",
   "tenant.connection.metaCredential.readOnly":
     "Only an owner or administrator can replace this token.",
   "tenant.connection.metaCredential.replace": "Replace access token",
   "tenant.connection.metaCredential.replacing": "Replacing access token…",
   "tenant.connection.metaCredential.success":
-    "Access token replaced. New messaging and media requests use it immediately.",
+    "Access token replaced. New messages use it now.",
   "tenant.connection.metaCredential.title": "Meta access",
   "tenant.connection.officialGroups.approvalRequired": "Approve each request",
   "tenant.connection.officialGroups.autoApprove": "Approve automatically",
   "tenant.connection.officialGroups.body":
-    "Create an official WhatsApp group from this connection after eligibility is verified.",
+    "Create an official WhatsApp group with this number.",
   "tenant.connection.officialGroups.businessAccountRequired":
     "Requires an eligible WhatsApp business account",
   "tenant.connection.officialGroups.checkAgain": "Check again",
@@ -2297,67 +2189,61 @@ export const englishTenantMessages = {
   "tenant.connection.officialGroups.descriptionPlaceholder":
     "Optional context for participants",
   "tenant.connection.officialGroups.errors.create":
-    "The official group request could not be submitted.",
+    "The group could not be requested.",
   "tenant.connection.officialGroups.errors.eligibility":
-    "Eligibility could not be verified.",
+    "We could not check if this number can create groups.",
   "tenant.connection.officialGroups.existingAccepted":
-    "This group request was already accepted.",
-  "tenant.connection.officialGroups.inviteOnly":
-    "Participants join by invitation",
+    "This group was already requested.",
+  "tenant.connection.officialGroups.inviteOnly": "People join by invitation",
   "tenant.connection.officialGroups.joinApproval": "Join requests",
-  "tenant.connection.officialGroups.maxParticipants":
-    "Up to {count} participants",
-  "tenant.connection.officialGroups.newAccepted":
-    "Group creation request accepted.",
+  "tenant.connection.officialGroups.maxParticipants": "Up to {count} people",
+  "tenant.connection.officialGroups.newAccepted": "Group requested.",
   "tenant.connection.officialGroups.readOnly":
-    "Your workspace role can review official group eligibility but cannot create groups.",
-  "tenant.connection.officialGroups.recheck": "Recheck eligibility",
+    "You can see this but not create groups.",
+  "tenant.connection.officialGroups.recheck": "Check again",
   "tenant.connection.officialGroups.requestFailedTitle":
-    "Group request could not be submitted",
+    "The group was not requested",
   "tenant.connection.officialGroups.requesting": "Requesting…",
   "tenant.connection.officialGroups.requirements":
-    "Confirm the subject and join-request setting before creating the group.",
-  "tenant.connection.officialGroups.subject": "Group subject",
-  "tenant.connection.officialGroups.subjectRequired": "Enter a group subject.",
+    "Check the name and how people join before you create the group.",
+  "tenant.connection.officialGroups.subject": "Group name",
+  "tenant.connection.officialGroups.subjectRequired": "Enter a group name.",
   "tenant.connection.officialGroups.subjectPlaceholder":
     "Customer support group",
   "tenant.connection.officialGroups.title": "Official WhatsApp groups",
   "tenant.connection.officialGroups.unavailableBody":
-    "This connection is not currently eligible to create official groups.",
+    "This number cannot create official groups now.",
   "tenant.connection.officialGroups.unavailableTitle":
     "Official groups unavailable",
   "tenant.connection.officialGroups.unsupportedNumbers":
     "Some number types may not be supported",
   "tenant.connection.officialGroups.unverifiedBody":
-    "{message} No group request can be sent until eligibility is confirmed.",
-  "tenant.connection.officialGroups.unverifiedTitle":
-    "Eligibility not verified",
-  "tenant.connection.officialGroups.verifying":
-    "Checking official group eligibility…",
+    "{message} You cannot create a group until this is confirmed.",
+  "tenant.connection.officialGroups.unverifiedTitle": "Not checked yet",
+  "tenant.connection.officialGroups.verifying": "Checking…",
   "tenant.connection.officialGroups.waitForConnection":
-    "Connect this number before checking official group eligibility.",
+    "Connect this number first.",
   "tenant.connection.optional": "(optional)",
   "tenant.connection.protected": "Protected",
-  "tenant.connection.reauthenticate": "Verify identity",
+  "tenant.connection.reauthenticate": "Sign in again",
   "tenant.connection.refreshFailedStatePreserved":
-    "{message} The last confirmed connection state remains visible.",
-  "tenant.connection.refreshState": "Refresh state",
-  "tenant.connection.requestFailedTitle": "The request could not be confirmed",
-  "tenant.connection.retryRefresh": "Retry refresh",
+    "{message} You see the last known status.",
+  "tenant.connection.requestFailedTitle": "This change is not confirmed",
+  "tenant.connection.retryRefresh": "Try again",
   "tenant.connection.seconds": "{count} seconds",
   "tenant.connection.sessionExpiredStatePreserved":
-    "Your session ended. The last confirmed connection state remains visible.",
-  "tenant.connection.backToConnections": "Back to connections",
-  "tenant.connection.notFoundTitle": "This connection can’t be found",
+    "You were signed out. You see the last known status.",
+  "tenant.connection.backToConnections": "Back to numbers",
+  "tenant.connection.notFoundTitle": "This number was not found",
   "tenant.connection.notFoundBody":
     "It may have been removed, or it may belong to another workspace.",
   "tenant.connection.signInAgain": "Sign in again",
-  "tenant.connection.unavailable": "Connection details are unavailable",
+  "tenant.connection.unavailable": "This number is not available",
   "tenant.group.allConnections": "All numbers",
   "tenant.group.automationNamed": "Automation for {name}",
   "tenant.group.bulk.actionsLabel": "Selected group actions",
   "tenant.group.bulk.activateBody":
-    "Active groups can route new WhatsApp messages into your support workflow.",
+    "New messages in these groups can open cases.",
   "tenant.group.bulk.activateSelected": "Turn on",
   "tenant.group.bulk.activateSelectedOpen": "Turn on",
   "tenant.group.bulk.activateTitle": "Turn on {count} groups?",
@@ -2370,12 +2256,11 @@ export const englishTenantMessages = {
   "tenant.group.bulk.error": "The selected groups could not be updated.",
   "tenant.group.bulk.more": "{count} more",
   "tenant.group.bulk.notReady":
-    "One or more selected groups are not ready to activate.",
-  "tenant.group.bulk.limit":
-    "Select up to {count} groups per update. Deselect some groups to continue.",
+    "Some of these groups are not ready to turn on.",
+  "tenant.group.bulk.limit": "Choose up to {count} groups at a time.",
   "tenant.group.bulk.partial": "Updated {succeeded}; {failed} failed.",
   "tenant.group.bulk.pauseBody":
-    "Paused groups stop routing new messages until they are activated again.",
+    "New messages in these groups no longer open cases.",
   "tenant.group.bulk.pauseSelected": "Turn off",
   "tenant.group.bulk.pauseSelectedOpen": "Turn off",
   "tenant.group.bulk.pauseTitle": "Turn off {count} groups?",
@@ -2392,88 +2277,84 @@ export const englishTenantMessages = {
   "tenant.group.membersUnavailable": "Count not available from WhatsApp",
   "tenant.group.columns.rule": "Opens a case for",
   "tenant.group.configuration.blockers.acknowledgement":
-    "Add an acknowledgement message.",
+    "Write the message to the group.",
   "tenant.group.configuration.blockers.agentPrefix":
     "Add the label shown before agent replies.",
   "tenant.group.configuration.blockers.afterHoursDestinationUnavailable":
-    "The selected after-hours support destination is unavailable.",
+    "The team for closed hours is not available.",
   "tenant.group.configuration.blockers.calendar": "Choose a schedule.",
   "tenant.group.configuration.blockers.calendarUnavailable":
-    "The selected business-hours calendar is unavailable.",
+    "The chosen schedule is not available.",
   "tenant.group.configuration.blockers.caseWorkspace":
-    "The support workspace is not ready.",
+    "The help desk is not ready.",
   "tenant.group.configuration.blockers.connection":
-    "The WhatsApp connection is not connected.",
+    "The number is not connected.",
   "tenant.group.configuration.blockers.configuration": "Finish the setup first.",
   "tenant.group.configuration.blockers.destination": "Choose a team.",
   "tenant.group.configuration.blockers.destinationDenied":
-    "The selected destination cannot receive new support cases.",
+    "The chosen team cannot get new cases.",
   "tenant.group.configuration.blockers.destinationUnavailable":
-    "The selected support destination is unavailable.",
+    "The chosen team is not available.",
   "tenant.group.configuration.blockers.fixedOwner": "Choose a person.",
   "tenant.group.configuration.blockers.identifierLimit":
-    "Maximum identifiers must be between {min} and {max}.",
-  "tenant.group.configuration.blockers.name": "Add a group display name.",
+    "References in one message must be between {min} and {max}.",
+  "tenant.group.configuration.blockers.name": "Give the group a name.",
   "tenant.group.configuration.blockers.noTriggers": "Nothing is turned on in this rule.",
   "tenant.group.configuration.blockers.ownerUnavailable":
-    "The selected owner is unavailable for this destination.",
+    "The chosen person is not in this team.",
   "tenant.group.configuration.blockers.pendingOperation":
-    "Wait for the connection operation to finish.",
+    "Wait until the change to the number finishes.",
   "tenant.group.configuration.blockers.readinessUnavailable":
-    "Live readiness could not be verified.",
+    "We could not check if the group is ready.",
   "tenant.group.configuration.blockers.retention":
-    "Retention must be between {min} and {max} days.",
+    "Days to keep messages must be between {min} and {max}.",
   "tenant.group.configuration.blockers.routingLoading":
-    "Routing options are still loading.",
+    "Teams and hours are still loading.",
   "tenant.group.configuration.blockers.routingUnverified":
-    "Routing options could not be verified.",
+    "Teams and hours could not be checked.",
   "tenant.group.configuration.blockers.ruleInactive": "This rule is not in use yet.",
   "tenant.group.configuration.blockers.ruleReadiness":
-    "Rule-set readiness could not be verified.",
+    "The rule could not be checked.",
   "tenant.group.configuration.blockers.ruleSet": "Choose a rule.",
   "tenant.group.configuration.blockers.ruleUnavailable":
-    "The selected rule set is unavailable.",
+    "The chosen rule is not available.",
   "tenant.group.configuration.blockers.servicePolicyUnavailable":
-    "The selected service policy is unavailable.",
+    "The chosen reply target is not available.",
   "tenant.group.configuration.blockers.session":
-    "The connection does not have an active session.",
+    "The number is not linked to WhatsApp.",
   "tenant.group.configuration.blockers.syncStale":
-    "Refresh the provider group list before activation.",
+    "Refresh the groups on this number first.",
   "tenant.group.configuration.blockers.webhook":
-    "The inbound WhatsApp route is not active.",
-  "tenant.group.configuration.blockers.worker":
-    "The linked-device worker is not ready.",
-  "tenant.group.configuration.closeLabel": "Close group configuration",
+    "This number does not receive messages now.",
+  "tenant.group.configuration.blockers.worker": "The number is still starting.",
+  "tenant.group.configuration.closeLabel": "Close group settings",
   "tenant.group.configuration.context.name": "Name in WasalX",
   "tenant.group.configuration.context.ruleOption":
     "{name} · Version {version} · {state}",
   "tenant.group.configuration.context.ruleSet": "Rule",
   "tenant.group.configuration.context.selectRuleSet": "Choose a rule",
   "tenant.group.configuration.context.sourceName": "WhatsApp name: {name}",
-  "tenant.group.configuration.context.state": "Group state",
+  "tenant.group.configuration.context.state": "Status",
   "tenant.group.configuration.defaultAcknowledgement":
-    "Thanks — your message has been received. Our team will reply soon.",
+    "Thanks, we got your message. Our team will reply soon.",
   "tenant.group.configuration.defaultAgentPrefix": "Agent",
   "tenant.group.configuration.discard.body":
     "Your changes to this group have not been saved.",
   "tenant.group.configuration.discard.confirm": "Discard changes",
   "tenant.group.configuration.discard.keepEditing": "Keep editing",
   "tenant.group.configuration.discard.title": "Discard unsaved changes?",
-  "tenant.group.configuration.errors.load":
-    "Group configuration could not be loaded.",
+  "tenant.group.configuration.errors.load": "The group could not be loaded.",
   "tenant.group.configuration.errors.routingLoad":
-    "Routing options could not be loaded.",
-  "tenant.group.configuration.errors.save":
-    "Group configuration could not be saved.",
+    "Teams and hours could not be loaded.",
+  "tenant.group.configuration.errors.save": "The group could not be saved.",
   "tenant.group.configuration.footer.clean": "No unsaved changes",
   "tenant.group.configuration.footer.save": "Save",
   "tenant.group.configuration.footer.saveActivate": "Save and turn on",
   "tenant.group.configuration.footer.saved": "Saved",
   "tenant.group.configuration.footer.saving": "Saving…",
   "tenant.group.configuration.footer.unsaved": "Unsaved changes",
-  "tenant.group.configuration.loading": "Loading group configuration…",
-  "tenant.group.configuration.loadingDescription":
-    "Loading WhatsApp group details…",
+  "tenant.group.configuration.loading": "Loading group…",
+  "tenant.group.configuration.loadingDescription": "Loading group details…",
   "tenant.group.configuration.messages.acknowledgement": "Message",
   "tenant.group.configuration.messages.acknowledgementHelp": "Sent when a case opens.",
   "tenant.group.configuration.messages.agentIdentityFooter":
@@ -2493,42 +2374,40 @@ export const englishTenantMessages = {
   "tenant.group.configuration.messages.mediaTitle": "Accept files",
   "tenant.group.configuration.messages.retentionDays": "Keep case messages for (days)",
   "tenant.group.configuration.noRuleSets":
-    "No rule sets are available. Create and activate a rule set before activating this group.",
+    "No rules yet. Publish a rule first.",
   "tenant.group.configuration.notFoundBody":
-    "The group may have been removed or may not belong to the current workspace.",
+    "It may have been removed, or it may belong to another workspace.",
   "tenant.group.configuration.notFoundTitle": "Group not found",
   "tenant.group.configuration.readOnlyBody":
-    " You can review this configuration, but your workspace role cannot change it.",
+    " You can look but not change anything.",
   "tenant.group.configuration.readOnlyTitle": "Read-only.",
   "tenant.group.configuration.readiness.blockedBody": "Finish these before turning the group on:",
   "tenant.group.configuration.readiness.blockedTitle": "Not ready yet",
   "tenant.group.configuration.readiness.activeRefreshTitle":
-    "Live checks must pass before saving",
+    "Fix these before you save",
   "tenant.group.configuration.readiness.activeRefreshBody":
-    "This group remains active. Resolve the checks below, or refresh the provider group list if a check is out of date, before saving or reactivating its configuration.",
+    "The group stays on.",
   "tenant.group.configuration.readiness.readyBody":
-    "Required settings and live dependencies are ready. Activating this group does not send a message; the workspace disclosure is appended to the next successful case acknowledgement.",
+    "Turning the group on sends nothing.",
   "tenant.group.configuration.readiness.readyTitle": "Ready",
   "tenant.group.configuration.routing.alwaysActive": "Always open",
   "tenant.group.configuration.routing.assignment": "Owner",
   "tenant.group.configuration.routing.assignmentAutomatic": "Anyone on the team",
   "tenant.group.configuration.routing.assignmentFixed": "Always the same person",
   "tenant.group.configuration.routing.assignmentUnassigned": "Nobody yet",
-  "tenant.group.configuration.routing.availableForCases":
-    "Can receive support cases",
+  "tenant.group.configuration.routing.availableForCases": "Can get cases",
   "tenant.group.configuration.routing.afterHoursAcknowledgement": "Reply automatically",
   "tenant.group.configuration.routing.afterHoursDestination": "Send new cases to",
   "tenant.group.configuration.routing.afterHoursHelp": "Used only outside working hours. Leave both empty to change nothing.",
   "tenant.group.configuration.routing.businessHours": "Working hours",
   "tenant.group.configuration.routing.calendar": "Schedule",
   "tenant.group.configuration.routing.cannotCreateCases":
-    "Cannot receive new support cases",
+    "Cannot get new cases",
   "tenant.group.configuration.routing.destination": "Team",
   "tenant.group.configuration.routing.fixedOwner": "Person",
   "tenant.group.configuration.routing.followCalendar": "Follow a schedule",
   "tenant.group.configuration.routing.loading": "Loading teams…",
-  "tenant.group.configuration.routing.ownerAvailable":
-    "Available for this destination",
+  "tenant.group.configuration.routing.ownerAvailable": "In this team",
   "tenant.group.configuration.routing.priority": "Priority",
   "tenant.group.configuration.routing.priorityHigh": "High",
   "tenant.group.configuration.routing.priorityLow": "Low",
@@ -2538,14 +2417,13 @@ export const englishTenantMessages = {
   "tenant.group.configuration.routing.searchPolicies": "Choose a target",
   "tenant.group.configuration.routing.searchTeams": "Choose a team",
   "tenant.group.configuration.routing.selectionPreserved":
-    "Saved selections remain visible while options are checked.",
+    "Your choices stay as they are.",
   "tenant.group.configuration.routing.servicePolicy": "Target",
   "tenant.group.configuration.routing.unavailable": "Teams could not be loaded",
   "tenant.group.configuration.routing.workspaceTimezone": "Workspace time zone",
   "tenant.group.configuration.ruleOptionsUnavailable":
-    "Rule-set options could not be loaded. Existing selections remain visible.",
-  "tenant.group.configuration.saveFailedTitle":
-    "Configuration could not be saved",
+    "Rules could not be loaded. Your choice stays as it is.",
+  "tenant.group.configuration.saveFailedTitle": "The group was not saved",
   "tenant.group.configuration.saved": "Group saved.",
   "tenant.group.configuration.state.draft": "Draft",
   "tenant.group.invite.title": "Group invite",
@@ -2566,32 +2444,31 @@ export const englishTenantMessages = {
   "tenant.group.invite.copyFailed":
     "Copy failed. You can show the link and copy it manually.",
   "tenant.group.invite.getFailed": "Couldn’t get the current invite link.",
-  "tenant.group.invite.unconfirmed": "Replacement could not be confirmed.",
-  "tenant.group.invite.checkReset": "Retry previous reset",
-  "tenant.group.invite.reconcileTitle": "Retry the previous reset?",
+  "tenant.group.invite.unconfirmed": "We do not know if the link was replaced.",
+  "tenant.group.invite.checkReset": "Check the last reset",
+  "tenant.group.invite.reconcileTitle": "Check the last reset?",
   "tenant.group.invite.reconcileBody":
-    "If the earlier request didn’t reach the service, this will replace the link. If it already succeeded, this will retrieve the current link.",
+    "If the link was replaced, you get the new one. If not, it is replaced now.",
   "tenant.group.invite.getting": "Getting the current invite link…",
-  "tenant.group.invite.replacing": "Waiting for reset confirmation…",
+  "tenant.group.invite.replacing": "Replacing the link…",
   "tenant.group.invite.copying": "Copying invite link…",
-  "tenant.group.configuration.title": "Configure group",
-  "tenant.group.configuration.unavailable":
-    "Group configuration is unavailable",
+  "tenant.group.configuration.title": "Group settings",
+  "tenant.group.configuration.unavailable": "This group is not available",
   "tenant.group.history.access.add": "Add access",
-  "tenant.group.history.access.empty": "No team or member has access yet.",
+  "tenant.group.history.access.empty": "No one has been added yet.",
   "tenant.group.history.access.granted": "Group history access added.",
   "tenant.group.history.access.help":
-    "Ticket access does not automatically grant group history access.",
-  "tenant.group.history.access.member": "Team member",
+    "People who see the group’s cases do not see its history unless you add them.",
+  "tenant.group.history.access.member": "Person",
   "tenant.group.history.access.revoked": "Group history access removed.",
   "tenant.group.history.access.saveFirst": "Save your changes before changing access.",
-  "tenant.group.history.access.searchMembers": "Search team members",
-  "tenant.group.history.access.searchTeams": "Search support teams",
-  "tenant.group.history.access.team": "Support team",
+  "tenant.group.history.access.searchMembers": "Search people",
+  "tenant.group.history.access.searchTeams": "Search teams",
+  "tenant.group.history.access.team": "Team",
   "tenant.group.history.access.title": "Who can read",
   "tenant.group.history.access.type": "Give access to",
-  "tenant.group.history.access.unknownMember": "Unavailable team member",
-  "tenant.group.history.access.unknownTeam": "Unavailable support team",
+  "tenant.group.history.access.unknownMember": "Person not available",
+  "tenant.group.history.access.unknownTeam": "Team not available",
   "tenant.group.history.access.updating": "Updating…",
   "tenant.group.history.captureBody": "Starts when you save. Earlier messages are never imported.",
   "tenant.group.history.captureTitle": "Keep new messages",
@@ -2605,7 +2482,7 @@ export const englishTenantMessages = {
   "tenant.group.history.notStarted": "History has not started.",
   "tenant.group.history.retention": "Keep messages for (days)",
   "tenant.group.history.retentionHelp":
-    "Captured history is removed according to privacy and legal-hold rules.",
+    "Older messages are deleted, except data protected from deletion.",
   "tenant.group.history.saved": "History saved.",
   "tenant.group.history.started": "History started {time}",
   "tenant.group.history.title": "History",
@@ -2613,21 +2490,21 @@ export const englishTenantMessages = {
   "tenant.group.history.visibilityAll": "Everyone in support",
   "tenant.group.history.visibilityRestricted": "Chosen teams and people",
   "tenant.group.history.workspaceDisabled":
-    "Enable group history defaults in Settings before capturing messages.",
-  "tenant.group.configureNamed": "Configure {name}",
+    "Turn on group history in Settings first.",
+  "tenant.group.configureNamed": "Settings for {name}",
   "tenant.group.empty.noMatchBody": "Try another search or filter.",
   "tenant.group.empty.noMatchTitle": "No matching groups",
   "tenant.group.empty.noneBody":
-    "Groups will appear here after a connected WhatsApp account syncs them.",
+    "Add your number to a group in WhatsApp and it appears here.",
   "tenant.group.empty.noneTitle": "No groups yet",
-  "tenant.group.filterByConnection": "Filter groups by connection",
+  "tenant.group.filterByConnection": "Filter groups by number",
   "tenant.group.routing.available": "Available",
   "tenant.group.routing.clear": "Clear {field}",
   "tenant.group.routing.noMatches": "No matching options",
   "tenant.group.routing.optional": "(optional)",
   "tenant.group.routing.options": "{field} options",
   "tenant.group.routing.unavailableSelection":
-    "Previously selected support destination is unavailable",
+    "The saved team is not available",
   "tenant.group.search": "Search groups",
   "tenant.group.loadOlder": "Load more groups",
   "tenant.group.loadingOlder": "Loading more groups…",
@@ -2638,36 +2515,43 @@ export const englishTenantMessages = {
   "tenant.group.state.paused": "Off",
   "tenant.group.viewNamed": "View {name}",
   "tenant.group.configuration.messages.workflowManaged":
-    "Managed by ticket workflows in Automation.",
+    "Set under Automation, in Case rules.",
   "tenant.metaSignup.scopeChanged": "This setup no longer matches the selected number. Close it and open the number again.",
-  "tenant.metaSignup.reconnect.unavailable": "Renewing access is not available here. Close this and ask your administrator to check the connection.",
+  "tenant.metaSignup.reconnect.unavailable":
+    "Access cannot be renewed here. Ask an administrator to check the number.",
   "tenant.metaSignup.reconnect.sdkUnavailable": "Meta could not load. Check your network and browser settings, then open this number again.",
   "tenant.metaSignup.reconnect.title": "Renew Meta access",
-  "tenant.metaSignup.reconnect.waiting": "Another change to this connection is still running. Wait for it to finish before you start. A renewal already started can still be reviewed.",
+  "tenant.metaSignup.reconnect.waiting":
+    "Another change to this number is still running. Wait for it to finish. You can still check a renewal that already started.",
   "tenant.metaSignup.reconnect.finishChanges": "Finish or discard your open changes before you renew access.",
-  "tenant.metaSignup.reconnect.target": "Connection:",
-  "tenant.metaSignup.reconnect.body": "The Meta account and number stay the same, and the connection stays paused. Renewing does not start messages or change your bots.",
+  "tenant.metaSignup.reconnect.target": "Number:",
+  "tenant.metaSignup.reconnect.body":
+    "The Meta account stays the same and the number stays paused. No messages start and no bot changes.",
   "tenant.metaSignup.reconnect.billing": "Billing stays as it is. Renewing does not confirm who pays, the payment method or who owns the account.",
   "tenant.metaSignup.reconnect.open": "Renew access with Meta",
   "tenant.metaSignup.reconnect.prepare": "Prepare access renewal",
   "tenant.metaSignup.reconnect.choose":
     "Confirm the existing account and number",
   "tenant.metaSignup.reconnect.select": "Renew access and keep paused",
-  "tenant.metaSignup.reconnect.back": "Back to connection",
+  "tenant.metaSignup.reconnect.back": "Back to the number",
   "tenant.metaSignup.reconnect.status.SELECTION_REQUIRED": "Access confirmed. Choose the same account and number to renew.",
-  "tenant.metaSignup.reconnect.status.PROVISIONING": "Saving the new access. The connection stays paused…",
-  "tenant.metaSignup.reconnect.status.COMPLETED": "Access renewed. The connection is still paused. Sending, receiving and payment have not been checked.",
+  "tenant.metaSignup.reconnect.status.PROVISIONING":
+    "Saving the new access. The number stays paused…",
+  "tenant.metaSignup.reconnect.status.COMPLETED":
+    "Access renewed. The number is still paused. Sending, receiving and payment have not been checked.",
   "tenant.metaSignup.reconnect.status.UNCONFIRMED": "The renewal is not confirmed. Check the saved status before you change anything else.",
   "tenant.metaSignup.reason.META_SIGNUP_RECONNECT_TARGET_CHANGED":
-    "The connection changed during renewal. Check its current status and resolve the change before preparing a new authorization.",
+    "The number changed during the renewal. Check it, then start again.",
   "tenant.metaSignup.reason.META_SIGNUP_RECONNECT_PAUSE_REQUIRED":
-    "Pause this Meta connection and wait for pending operations to finish before renewing access.",
+    "Pause this number and wait for running changes to finish before you renew access.",
   "tenant.metaSignup.title": "Connect with Meta",
   "tenant.metaSignup.ownership": "Use a Meta account and number you are allowed to manage.",
   "tenant.metaSignup.billing": "You manage payment directly with Meta. WasalX has not checked the payment method or who actually pays.",
   "tenant.metaSignup.loading": "Checking setup…",
-  "tenant.metaSignup.sdkUnavailable": "Meta could not load. Check your network and browser settings, then reload this page. Advanced manual setup is also available.",
-  "tenant.metaSignup.unavailable": "Setup with Meta is not available here yet. You can use advanced manual setup.",
+  "tenant.metaSignup.sdkUnavailable":
+    "Meta could not load. Check your network and browser settings, then reload this page. You can also set up by hand.",
+  "tenant.metaSignup.unavailable":
+    "Setup with Meta is not available here yet. You can set up by hand.",
   "tenant.metaSignup.configurationChanged": "The setup changed. Cancel it, reload the page, then start again.",
   "tenant.metaSignup.expired": "This sign-in expired. Cancel it and start again.",
   "tenant.metaSignup.checking": "Checking what was saved. Do not repeat the sign-in or the number registration.",
@@ -2679,22 +2563,23 @@ export const englishTenantMessages = {
   "tenant.metaSignup.pinHelp": "Choose a six-digit PIN to register this number with Meta. It is sent securely and never shown again.",
   "tenant.metaSignup.pinResumeHelp": "WasalX uses the details already saved. If the saved PIN is unavailable, enter the same six-digit PIN you chose earlier. Do not choose a new one.",
   "tenant.metaSignup.resumeSelect": "Resume setup",
-  "tenant.metaSignup.workflow": "Open the connection to check it, then choose its bot in Automation. Connecting a number does not turn on a bot.",
+  "tenant.metaSignup.workflow":
+    "Open the number to check it, then choose its bot in Automation. No bot was turned on.",
   "tenant.metaSignup.prepare": "Prepare Meta setup",
   "tenant.metaSignup.preparing": "Preparing…",
   "tenant.metaSignup.connect": "Continue with Meta",
   "tenant.metaSignup.select": "Connect selected number",
-  "tenant.metaSignup.view": "View connection",
+  "tenant.metaSignup.view": "Open number",
   "tenant.metaSignup.discover": "Check available numbers",
   "tenant.metaSignup.cancel": "Cancel this setup",
   "tenant.metaSignup.refresh": "Check saved status",
-  "tenant.metaSignup.manual": "Use advanced manual setup",
+  "tenant.metaSignup.manual": "Set up by hand",
   "tenant.metaSignup.readiness.authorization": "Meta access",
   "tenant.metaSignup.readiness.number": "Number registration",
   "tenant.metaSignup.readiness.subscription": "Receiving messages",
   "tenant.metaSignup.readiness.messaging": "Sending messages",
   "tenant.metaSignup.readiness.payment": "Meta payment",
-  "tenant.metaSignup.value.PENDING": "Pending",
+  "tenant.metaSignup.value.PENDING": "Waiting",
   "tenant.metaSignup.value.VERIFIED": "Verified",
   "tenant.metaSignup.value.FAILED": "Needs attention",
   "tenant.metaSignup.value.UNKNOWN": "Not verified",
@@ -2718,19 +2603,18 @@ export const englishTenantMessages = {
   "tenant.metaSignup.status.CANCELLED": "Setup cancelled. Nothing was removed from Meta.",
   "tenant.metaSignup.status.EXPIRED": "This setup expired. Start a new one to continue.",
   "tenant.metaSignup.reason.META_SIGNUP_NOT_CONFIGURED":
-    "Guided setup needs workspace configuration. Contact your administrator or use manual setup.",
-  "tenant.metaSignup.reason.META_SIGNUP_EXPIRED":
-    "Prepare a new authorization to continue.",
+    "Setup with Meta is not ready here. Ask your administrator, or set up by hand.",
+  "tenant.metaSignup.reason.META_SIGNUP_EXPIRED": "Start again to continue.",
   "tenant.metaSignup.reason.META_SIGNUP_CONSUMED":
-    "This authorization was already handled. Check its saved status.",
+    "This sign-in was already used. Check its saved status.",
   "tenant.metaSignup.reason.META_SIGNUP_STATE_INVALID":
     "The saved setup changed. Check its current status before continuing.",
   "tenant.metaSignup.reason.META_SIGNUP_REVISION_CONFLICT":
     "Another update changed this setup. Check its current status.",
   "tenant.metaSignup.reason.META_SIGNUP_EXCHANGE_REJECTED":
-    "Meta did not accept the authorization. Start a new setup when the Meta issue is resolved.",
+    "Meta did not accept the sign-in. Fix the problem at Meta, then start again.",
   "tenant.metaSignup.reason.META_SIGNUP_EXCHANGE_UNKNOWN":
-    "Authorization could not be confirmed. Contact your administrator before starting again.",
+    "We could not confirm the sign-in. Ask your administrator before you start again.",
   "tenant.metaSignup.reason.META_SIGNUP_CREDENTIAL_UNAVAILABLE":
     "Secure access is unavailable. Contact your administrator.",
   "tenant.metaSignup.recovery.checkNumbers": "Saved access is not available. Check available numbers first. If that is interrupted, check the saved status before you try again. If access is still missing, contact your administrator. To stop, cancel this setup when that button appears.",
@@ -2748,11 +2632,11 @@ export const englishTenantMessages = {
   "tenant.metaSignup.reason.META_SIGNUP_MODE_UNKNOWN":
     "This number’s setup type needs review before it can be connected.",
   "tenant.metaSignup.reason.META_SIGNUP_COEXISTENCE_REQUIRED":
-    "This number uses the WhatsApp Business app and needs a separate coexistence setup.",
+    "This number uses the WhatsApp Business app. Choose that option at the start.",
   "tenant.metaSignup.reason.META_SIGNUP_EXISTING_NUMBER_REVIEW":
     "This number already has an existing setup. Review access or migration before making changes.",
   "tenant.metaSignup.reason.META_SIGNUP_ASSET_CONFLICT":
-    "This number cannot be connected here. Ask your administrator to review its current connection.",
+    "This number cannot be connected here. Ask your administrator to check where it is used now.",
   "tenant.metaSignup.reason.META_SIGNUP_REGISTRATION_REJECTED":
     "Meta did not accept number registration. Review the number’s requirements in Meta.",
   "tenant.metaSignup.reason.META_SIGNUP_REGISTRATION_UNKNOWN":
@@ -2767,18 +2651,16 @@ export const englishTenantMessages = {
   "tenant.metaCoexistence.signup.STANDARD": "It is a new number",
   "tenant.metaCoexistence.signup.BUSINESS_APP": "In the WhatsApp Business app",
   "tenant.metaCoexistence.signup.eligibility":
-    "Meta checks eligibility in its setup flow. Use WhatsApp Business app version 2.24.17 or later. This connects a supported existing app number without a registration PIN.",
+    "Use WhatsApp Business app version 2.24.17 or later. Meta checks that the number can be used. You do not need a PIN.",
   "tenant.metaCoexistence.signup.devices":
-    "Some companion devices may need to be unlinked and linked again, and some are unsupported. Follow Meta’s instructions and use the primary phone if a companion device cannot send. API messaging is limited to 20 messages per second for this mode.",
+    "You may need to link some of your other devices again, and some will not work. If a device cannot send, use the main phone. You can send up to 20 messages a second.",
   "tenant.metaCoexistence.signup.oneShot":
-    "Contact and history requests can each be made only once during Meta’s onboarding window. Permission here does not prove that Meta accepted or finished an import. You can stop future capture later; stopping does not delete data already received.",
+    "Contacts and history can be asked for only once, during setup. Meta may still refuse. You can stop later, and what already arrived stays.",
   "tenant.metaCoexistence.signup.consent": "Choose what WasalX may receive",
-  "tenant.metaCoexistence.signup.history":
-    "Allow importing eligible direct chat history (optional)",
-  "tenant.metaCoexistence.signup.contacts":
-    "Allow importing Business app contacts (optional)",
+  "tenant.metaCoexistence.signup.history": "Conversation history (optional)",
+  "tenant.metaCoexistence.signup.contacts": "Contacts from the app (optional)",
   "tenant.metaCoexistence.signup.echoes":
-    "I agree that messages sent from the Business app may appear in WasalX (required)",
+    "Messages you send from the app also appear in WasalX (required)",
   "tenant.metaCoexistence.signup.allowed": "Allowed for this setup",
   "tenant.metaCoexistence.signup.notAllowed": "Not allowed for this setup",
   "tenant.metaCoexistence.title": "From the WhatsApp Business app",
@@ -2787,13 +2669,13 @@ export const englishTenantMessages = {
   "tenant.metaCoexistence.notObserved": "Nothing received yet",
   "tenant.metaCoexistence.checkSaved": "The stop request is not confirmed. Refresh the status before you change anything else.",
   "tenant.metaCoexistence.contactsRequest": "Contacts request",
-  "tenant.metaCoexistence.historyRequest": "Chat history request",
-  "tenant.metaCoexistence.observation": "Chat history",
+  "tenant.metaCoexistence.historyRequest": "History request",
+  "tenant.metaCoexistence.observation": "Conversation history",
   "tenant.metaCoexistence.captureOn": "Receiving",
   "tenant.metaCoexistence.captureOff": "Stopped",
   "tenant.metaCoexistence.contactsCount": "Contacts",
   "tenant.metaCoexistence.messagesCount": "Messages",
-  "tenant.metaCoexistence.chunksCount": "Batches processed",
+  "tenant.metaCoexistence.chunksCount": "Parts received",
   "tenant.metaCoexistence.lastActivity": "Last received",
   "tenant.metaCoexistence.countsHelp": "These counts are what reached WasalX, not a total from Meta. Missing updates do not mean the import is finished or empty.",
   "tenant.metaCoexistence.providerProgress": "Meta reports {value}%. Even 100% does not prove that everything reached WasalX.",
@@ -2803,7 +2685,7 @@ export const englishTenantMessages = {
   "tenant.metaCoexistence.hold.REVIEW_REQUIRED": "Some received data needs a check. Nothing is imported again automatically.",
   "tenant.metaCoexistence.hold.MEDIA_UNAVAILABLE": "Some media is not available. Messages show a note instead.",
   "tenant.metaCoexistence.stopConfirm":
-    "Stop receiving all future history, contact and app-message observations for this connection",
+    "Stop receiving history, contacts and app messages for this number",
   "tenant.metaCoexistence.stopHelp": "Messages keep working and saved data is not deleted. You cannot turn this back on from this screen.",
   "tenant.metaCoexistence.stop": "Stop receiving",
   "tenant.metaCoexistence.stopping": "Stopping…",
@@ -2813,49 +2695,52 @@ export const englishTenantMessages = {
   "tenant.metaCoexistence.conversations": "Received conversations",
   "tenant.metaCoexistence.removed": "Removed from the app's contacts",
   "tenant.metaCoexistence.emptyContacts":
-    "No contacts or conversation observations are available yet. This does not confirm an empty or completed import.",
+    "No contacts or conversations yet. More may still arrive.",
   "tenant.metaCoexistence.more": "Load more",
-  "tenant.metaCoexistence.readOnly": "Read only. Nothing here sends a reply, starts a bot, closes a ticket or gives permission to contact someone.",
+  "tenant.metaCoexistence.readOnly":
+    "Read only. Nothing here sends a reply, starts a bot, closes a case or gives permission to contact someone.",
   "tenant.metaCoexistence.back": "Back to received conversations",
   "tenant.metaCoexistence.emptyMessages": "No saved messages in this conversation.",
   "tenant.metaCoexistence.mediaPlaceholder": "A file was sent. It cannot be opened here.",
   "tenant.metaCoexistence.noText": "Message without text",
   "tenant.metaCoexistence.direction.INBOUND": "Customer message",
   "tenant.metaCoexistence.direction.OUTBOUND": "Business message",
-  "tenant.metaCoexistence.source.LIVE": "Existing live conversation",
+  "tenant.metaCoexistence.source.LIVE": "Conversation in WasalX",
   "tenant.metaCoexistence.source.HISTORY": "Imported history",
   "tenant.metaCoexistence.source.ECHO": "Sent from Business app",
   "tenant.metaCoexistence.request.NOT_REQUESTED": "Not requested",
-  "tenant.metaCoexistence.request.QUEUED": "Queued; not yet accepted by Meta",
-  "tenant.metaCoexistence.request.CLAIMED":
-    "Request started; result unconfirmed",
+  "tenant.metaCoexistence.request.QUEUED":
+    "Waiting. Meta has not accepted it yet",
+  "tenant.metaCoexistence.request.CLAIMED": "Started. Not confirmed yet",
   "tenant.metaCoexistence.request.ACCEPTED":
-    "Meta accepted the request; import completion is separate",
+    "Meta accepted it. The import may still be running",
   "tenant.metaCoexistence.request.REJECTED":
-    "Meta rejected the request; it will not be repeated",
+    "Meta refused it. It is not sent again",
   "tenant.metaCoexistence.request.UNKNOWN":
-    "Result unknown; request will not be repeated",
-  "tenant.metaCoexistence.request.EXPIRED": "Request window expired",
+    "Result not known. It is not sent again",
+  "tenant.metaCoexistence.request.EXPIRED": "The time to ask has passed",
   "tenant.metaCoexistence.request.STOPPED": "Stopped",
   "tenant.metaCoexistence.request.HELD_CONTACTS_UNKNOWN":
-    "On hold because the contact request result is unknown",
+    "On hold until the contacts request is confirmed",
   "tenant.metaCoexistence.observation.WAITING": "Waiting",
   "tenant.metaCoexistence.observation.RECEIVING": "Receiving history",
   "tenant.metaCoexistence.observation.PROVIDER_FINISHED": "Meta says it is finished",
   "tenant.metaCoexistence.observation.DECLINED": "Sharing was declined",
   "tenant.metaCoexistence.observation.PARTIAL": "Incomplete, needs a check",
   "tenant.connection.accountPreview.execution.terms.title":
-    "WasalX billing terms for the target account",
+    "WasalX billing terms",
   "tenant.connection.accountPreview.execution.terms.version": "Terms version",
   "tenant.connection.accountPreview.execution.terms.accept":
-    "I accept these terms for the reviewed target account change.",
+    "I accept these terms for this change.",
   "tenant.connection.accountPreview.execution.terms.unavailable":
-    "The target account terms are unavailable. This managed billing change cannot be started until the approved terms can be reviewed.",
+    "The terms cannot be shown, so this change cannot start yet.",
   "tenant.connection.accountPreview.execution.title": "Make the change",
   "tenant.connection.accountPreview.execution.resolve": "Check this request",
   "tenant.connection.accountPreview.execution.resolveHelp": "This finds the original result, or cancels the request if it never started. It does not repeat a Meta action or cancel one already running.",
-  "tenant.connection.accountPreview.execution.boundary": "Each step is a separate request. The payer shown is what you asked for, not proof of who pays. History is kept, and connections stay paused after the change.",
-  "tenant.connection.accountPreview.execution.impact": "WhatsApp connections affected: {count}.",
+  "tenant.connection.accountPreview.execution.boundary":
+    "Each step is a separate request. The payer shown is what you asked for, not proof of who pays. History is kept, and numbers stay paused after the change.",
+  "tenant.connection.accountPreview.execution.impact":
+    "Numbers that change: {count}.",
   "tenant.connection.accountPreview.execution.providerStatus": "Last status at Meta",
   "tenant.connection.accountPreview.execution.observedAt": "Checked",
   "tenant.connection.accountPreview.execution.history": "Earlier requests",
@@ -2869,76 +2754,80 @@ export const englishTenantMessages = {
     "Check Meta status",
   "tenant.connection.accountPreview.execution.action.reconcile": "Finish in WasalX and keep paused",
   "tenant.connection.accountPreview.execution.confirm.initiate":
-    "Start the reviewed change from {from} to {to} for {count} linked WhatsApp connections? Requested responsibility: {mode}. Meta may clone the account and perform the separately approved funding step. Traffic through the previous provider must be paused. Existing history will be retained.",
+    "Start the change from {from} to {to} for {count} numbers? Who should pay: {mode}. Meta may copy the account and take the payment step that was approved separately. Stop sending through the earlier provider first. History stays.",
   "tenant.connection.accountPreview.execution.confirm.complete":
-    "Complete the reviewed change to {to} in Meta for {count} linked WhatsApp connections? Target readiness will be checked again. This is a provider action; local reconciliation remains a separate step and will keep the connections paused.",
+    "Finish the change to {to} at Meta for {count} numbers? Meta is checked again first. You then finish it in WasalX, and the numbers stay paused.",
   "tenant.connection.accountPreview.execution.state.UNPREPARED": "The change has not started.",
   "tenant.connection.accountPreview.execution.state.RESERVED": "The account is reserved while the request is checked.",
   "tenant.connection.accountPreview.execution.state.INITIATED": "The change started. Check Meta for the next step.",
   "tenant.connection.accountPreview.execution.state.READY_TO_COMPLETE": "Ready. You can now ask Meta to complete the change.",
   "tenant.connection.accountPreview.execution.state.PROVIDER_COMPLETED": "Meta says the change is complete. You still need to finish it in WasalX.",
-  "tenant.connection.accountPreview.execution.state.RECONCILED_PAUSED": "The change is finished in WasalX. Connections stay paused. Check them before you turn them on.",
+  "tenant.connection.accountPreview.execution.state.RECONCILED_PAUSED":
+    "The change is finished in WasalX. The numbers stay paused. Check them before you turn them on.",
   "tenant.connection.accountPreview.execution.state.HELD": "The next steps are on hold until the items below are fixed.",
   "tenant.connection.accountPreview.execution.outcome.ATTEMPTED":
-    "Request attempted; outcome not yet confirmed",
+    "Request sent. Not confirmed yet",
   "tenant.connection.accountPreview.execution.outcome.SUCCEEDED":
-    "Request accepted successfully",
+    "Request accepted",
   "tenant.connection.accountPreview.execution.outcome.REJECTED":
     "Request rejected",
   "tenant.connection.accountPreview.execution.outcome.UNKNOWN":
-    "Outcome unknown; do not repeat the request",
-  "tenant.connection.accountPreview.execution.provider.INITIATED": "Initiated",
+    "Result not known. Do not send it again",
+  "tenant.connection.accountPreview.execution.provider.INITIATED": "Started",
   "tenant.connection.accountPreview.execution.provider.ACCEPTED": "Accepted",
   "tenant.connection.accountPreview.execution.provider.IN_PROGRESS":
     "In progress",
   "tenant.connection.accountPreview.execution.provider.READY_TO_COMPLETE":
-    "Ready for completion",
+    "Ready to finish",
   "tenant.connection.accountPreview.execution.provider.COMPLETED": "Completed",
   "tenant.connection.accountPreview.execution.provider.FAILED":
-    "Failed; review the original outcome",
+    "Failed. Check the first result",
   "tenant.connection.accountPreview.execution.provider.FAILED_TO_COMPLETE":
-    "Completion failed; review the original outcome",
+    "Could not finish. Check the first result",
   "tenant.connection.accountPreview.execution.provider.REJECTED": "Rejected",
   "tenant.connection.accountPreview.execution.reason.PREREQUISITES_UNVERIFIED":
-    "Required account checks are not yet verified.",
+    "The account still needs a check.",
   "tenant.connection.accountPreview.execution.reason.AUTHORIZATION_EXPIRED":
-    "The authorization has expired. Renew the required verification before continuing.",
+    "The approval expired. Renew it to continue.",
   "tenant.connection.accountPreview.execution.reason.SCOPE_CHANGED":
-    "The affected account or connections changed. Review the current scope.",
+    "The account or its numbers changed. Check them again.",
   "tenant.connection.accountPreview.execution.reason.IN_FLIGHT_EFFECTS":
-    "Earlier actions are still unresolved. Wait for their saved outcomes before changing the account.",
+    "Earlier changes are not finished. Wait for them first.",
   "tenant.connection.accountPreview.execution.reason.PROVIDER_OUTCOME_UNRESOLVED":
-    "The original Meta request has no confirmed outcome. Check its status; do not send it again.",
+    "Meta has not confirmed the first request. Check its status. Do not send it again.",
   "tenant.connection.accountPreview.execution.reason.TARGET_PROOF_REQUIRED":
-    "The destination account still needs verified readiness.",
+    "The new account still needs a check.",
   "tenant.connection.accountPreview.execution.reason.PAYMENT_ACTION_REQUIRED":
-    "The required payment setup or funding approval is incomplete.",
+    "Payment is not set up or approved yet.",
   "tenant.connection.accountPreview.execution.reason.TEMPLATE_ACTION_REQUIRED":
-    "Message template availability and compatibility need review.",
+    "The message templates need a check.",
   "tenant.connection.accountPreview.execution.reason.IDENTITY_ACTION_REQUIRED":
-    "The account or number identity needs renewed verification.",
+    "The account or number must be confirmed again.",
   "tenant.connection.accountPreview.execution.reason.RUNTIME_UNQUALIFIED":
-    "The connected service has not passed the required checks for this action.",
+    "This step is not ready at WasalX yet.",
   "tenant.connection.accountPreview.execution.reason.PRIVACY_HOLD":
-    "A privacy request or retention hold prevents this change.",
+    "A privacy request or protected data stops this change.",
   "tenant.connection.accountPreview.execution.reason.CURRENT_PERMISSION_REQUIRED":
-    "Current administrator permission and recent verification are required.",
+    "An administrator must sign in again to do this.",
   "tenant.connection.accountPreview.execution.reason.STAGE_ALREADY_ATTEMPTED":
-    "This provider step was already attempted. Review its original result; do not repeat it.",
+    "This step was already tried. Check its result. Do not repeat it.",
   "tenant.connection.accountPreview.execution.reason.UNKNOWN":
-    "Another requirement needs verification. Check the saved status or contact your administrator.",
+    "Something else needs a check. Look at the saved status or ask your administrator.",
   "tenant.metaActivation.title": "Turn on receiving",
-  "tenant.metaActivation.scope": "Meta is checked first. This does not register the number, change its provider, change payment or subscribe an app. Replies still need permission in each conversation.",
+  "tenant.metaActivation.scope":
+    "Meta is checked first. The number, provider and payment do not change. Replies still need permission in each conversation.",
   "tenant.metaActivation.loading": "Loading…",
   "tenant.metaActivation.checking": "Checking the saved setup…",
   "tenant.metaActivation.completed": "The last check finished. Each conversation still follows its own permission.",
   "tenant.metaActivation.activate": "Check and turn on",
   "tenant.metaActivation.refresh": "Check saved status",
   "tenant.metaActivation.reason.NOT_APPLICABLE":
-    "This connection uses a different setup.",
-  "tenant.metaActivation.reason.PAUSE_REQUIRED": "Pause this connection before you check again.",
+    "This number uses a different setup.",
+  "tenant.metaActivation.reason.PAUSE_REQUIRED":
+    "Pause this number before you check again.",
   "tenant.metaActivation.reason.SETUP_INCOMPLETE": "Finish the number and account setup first.",
-  "tenant.metaActivation.reason.CONNECTION_BUSY": "Another change to this connection must finish first.",
+  "tenant.metaActivation.reason.CONNECTION_BUSY":
+    "Another change to this number must finish first.",
   "tenant.metaActivation.reason.PRIVACY_HOLD": "A privacy request must finish first.",
   "tenant.metaActivation.reason.LIFECYCLE_HOLD": "Fix the Meta account access first.",
   "tenant.metaActivation.reason.ROUTING_REVIEW_REQUIRED": "Ask your administrator to review who answers in WhatsApp.",
@@ -2947,7 +2836,8 @@ export const englishTenantMessages = {
   "tenant.metaActivation.reason.CREDENTIAL_REQUIRED": "Renew access to this number and account first.",
   "tenant.metaActivation.reason.READY_TO_CHECK": "Ready. Meta is checked before receiving turns on.",
   "tenant.metaSignup.readback.title": "Renew read access",
-  "tenant.metaSignup.readback.body": "Renew permission to check this account change and finish it here. The connection stays paused and its current access is not replaced.",
+  "tenant.metaSignup.readback.body":
+    "Renew permission to check this account change and finish it here. The number stays paused and its access is not replaced.",
   "tenant.metaSignup.readback.billing": "This does not approve completing the change, change who pays or turn on messages. Completing it needs its own approval.",
   "tenant.metaSignup.readback.choose":
     "Choose the exact source account to renew read access",
@@ -2977,15 +2867,14 @@ export const englishTenantMessages = {
   "tenant.connection.accountPreview.execution.renewal.open":
     "Review read access",
   "tenant.workspaceAccess.observation.VERIFIED":
-    "Case account access matches WasalX membership",
+    "Case account matches this person’s role",
   "tenant.workspaceAccess.observation.DRIFT":
-    "Case account access differs from WasalX membership. Review whether the account is active and its managed roles; no automatic change was made.",
+    "Case account does not match this person’s role. Check that it is active and has the right role. Nothing was changed.",
   "tenant.workspaceAccess.observation.UNAVAILABLE":
-    "Case account access could not be checked. Reload to verify; the WasalX membership state is unchanged.",
+    "Case account could not be checked. Reload to try again. Access here has not changed.",
   "tenant.workspaceAccess.observation.UNVERIFIED":
-    "Current case account access has not been verified.",
+    "Case account not checked yet.",
   "tenant.workspaceAccess.observation.checked": "Last checked: {time}",
-  "tenant.quickJump.trigger": "Quick search",
   "tenant.quickJump.title": "Quick search",
   "tenant.quickJump.placeholder": "Go to a page or conversation",
   "tenant.quickJump.placeholderPages": "Go to a page",
@@ -2997,12 +2886,12 @@ export const englishTenantMessages = {
   "tenant.quickJump.group.conversations": "Conversations",
   "tenant.quickJump.group.workspaces": "Workspaces",
   "tenant.quickJump.current": "Current",
-  "tenant.quickJump.triage.attentionDeliveries": "Deliveries needing attention",
+  "tenant.quickJump.triage.attentionDeliveries": "Messages not sent",
   "tenant.quickJump.triage.attentionDeliveriesDescription":
-    "Review failed or unconfirmed deliveries.",
-  "tenant.quickJump.triage.reviewQueue": "Operator review queue",
+    "Messages that failed or are not confirmed.",
+  "tenant.quickJump.triage.reviewQueue": "Messages to check",
   "tenant.quickJump.triage.reviewQueueDescription":
-    "Inspect open delivery items waiting for review.",
+    "Messages that wait for a decision.",
   "tenant.quickJump.switchWorkspaceDescription": "Switch to this workspace",
   "tenant.quickJump.emptyTitle": "Nothing found",
   "tenant.quickJump.emptyBody": "Try another word.",

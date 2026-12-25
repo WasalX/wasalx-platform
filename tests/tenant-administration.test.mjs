@@ -457,7 +457,7 @@ test("member mutations prevent self-lockout and removal of the last active owner
 
 test("portal tenant administration has full states, recovery, accessibility, and no-store BFFs", async () => {
   for (const key of [
-    "tenant.navigation.team", "tenant.settings.errors.unavailable", "tenant.settings.actions.reload",
+    "shell.settings.people", "tenant.settings.errors.unavailable", "tenant.settings.actions.reload",
     "tenant.settings.actions.discard", "tenant.settings.identity.enforceTitle", "tenant.settings.security.pendingTitle",
     "tenant.team.invite.title", "tenant.team.member.removeTitle", "tenant.team.protected", "tenant.settings.readOnly.title",
     "tenant.settings.general.disclosureHelp",
@@ -465,16 +465,16 @@ test("portal tenant administration has full states, recovery, accessibility, and
   for (const evidence of ["workspace-disclosure", "sso-provider", "session-timeout", "beforeunload"])
     assert.match(app, new RegExp(evidence));
   for (const copy of [
-    "Team & access", "Settings unavailable", "Everyone must use it",
-    "Invite a team member", "Saving different text creates a new disclosure version",
-    "Activating a group alone never sends it",
+    "Settings unavailable", "Everyone must use it",
+    "Invite someone", "If you change the text, each group gets the new one once",
+    "Turning a group on does not send it",
   ]) assert.match(tenantMessages, new RegExp(copy));
   assert.match(app, /tenant\.team\.invitations\.body/);
   assert.match(app, /resendText!=="RESEND"/);
   assert.match(app, /confirmUnknownDelivery/);
   assert.match(app, /delivery_state === "SENDING"/);
   assert.doesNotMatch(app, /EMAIL_PROVIDER_(?:SMTP_OUTCOME|RECEIPT_PERSISTENCE)_UNKNOWN/);
-  assert.match(tenantMessages, /previous email may already be in the destination mailbox/);
+  assert.match(tenantMessages, /first email may have arrived/);
   assert.match(tenantMessages, /Invitation links are single-use/);
   assert.match(styles, /\.team-summary/);
   assert.match(styles, /\.settings-feedback\.error/);

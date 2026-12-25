@@ -387,7 +387,7 @@ export function registerConnectionListJourneys(
         ),
       ).toBeGreaterThan(0);
       const instruction =
-        locale === "ar" ? "ما دام صالحًا" : "while it remains current";
+        locale === "ar" ? "قبل انتهاء صلاحيته" : "before it expires";
       expect(
         (await authorization.innerText()).split(instruction).length - 1,
       ).toBe(1);

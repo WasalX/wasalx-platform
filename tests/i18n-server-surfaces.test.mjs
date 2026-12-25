@@ -46,8 +46,8 @@ test("server document and metadata resolve one request locale without hydration 
 
   const english = createTranslator(getMessages("en"));
   const arabic = createTranslator(getMessages("ar"));
-  assert.equal(english("common.metadata.defaultTitle"), "WasalX — Connected support operations");
-  assert.equal(arabic("common.metadata.defaultTitle"), "WasalX — عمليات دعم مترابطة");
+  assert.equal(english("common.metadata.defaultTitle"), "WasalX | Shared inbox for teams");
+  assert.equal(arabic("common.metadata.defaultTitle"), "WasalX | الوارد المشترك للفرق");
   assert.equal(english("shell.view.overview"), "Overview");
   assert.equal(arabic("shell.view.overview"), "نظرة عامة");
 });
@@ -181,8 +181,8 @@ test("public landing metadata and content use the bilingual catalog", async () =
   assert.doesNotMatch(marketing, /I18nProvider/u);
   assert.match(getMessages("en")["marketing.hero.title"], /All your conversations/u);
   assert.match(getMessages("ar")["marketing.hero.title"], /كل محادثاتك/u);
-  assert.match(getMessages("en")["marketing.inbox.groupMessage"], /Shipment #4821/u);
-  assert.match(getMessages("ar")["marketing.inbox.groupMessage"], /الشحنة رقم 4821/u);
+  assert.match(getMessages("en")["marketing.inbox.groupMessage"], /Request #4821/u);
+  assert.match(getMessages("ar")["marketing.inbox.groupMessage"], /الطلب رقم 4821/u);
   assert.equal(getMessages("en")["marketing.contact.email"], "contact@example.invalid");
   assert.equal(getMessages("ar")["marketing.contact.email"], "contact@example.invalid");
   assert.equal(getMessages("en")["marketing.channels.soon"], "Coming soon");
@@ -207,8 +207,8 @@ test("public marketing and case copy uses customer language in English and Arabi
   );
   assert.equal(english["cases.dialog.title"], "Start the next case?");
   assert.equal(arabic["cases.dialog.title"], "بدء الحالة التالية؟");
-  assert.equal(english["cases.dialog.confirm"], "End current link");
-  assert.equal(arabic["cases.dialog.confirm"], "إنهاء الرابط الحالي");
+  assert.equal(english["cases.dialog.confirm"], "End link");
+  assert.equal(arabic["cases.dialog.confirm"], "إنهاء الربط");
 });
 
 test("authentication error initial HTML is sourced entirely from bilingual messages", async () => {
@@ -285,7 +285,7 @@ test("invitation accept and terminal failure states have complete English and Ar
   const english = getMessages("en");
   const arabic = getMessages("ar");
   const resultKeys = Object.keys(english).filter((key) => key.startsWith("invitation.result."));
-  assert.ok(resultKeys.length >= 20);
+  assert.ok(resultKeys.length === 16);
   for (const key of resultKeys) {
     assert.ok(english[key].trim(), `${key} must have English copy`);
     assert.ok(arabic[key].trim(), `${key} must have Arabic copy`);

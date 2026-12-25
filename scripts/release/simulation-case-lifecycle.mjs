@@ -64,9 +64,9 @@ export async function runCaseLifecycle({page,db,origin,tenantId,connectionId,bin
     AND provider_event_id_sha256=app.webhook_event_id_sha256($1,$2,'WAHA',$3)`,[tenantId,connectionId,nextInput.eventId]);
   assert.equal(preInbox.rows.length,0,'Retained event requires readback, never new dispatch');
   await page.goto(`${origin}/app?view=cases`);
-  const search=page.getByRole('searchbox',{name:'Search linked cases'});
+  const search=page.getByRole('searchbox',{name:'Search cases'});
   await search.fill(reference);
-  const show=name=>page.getByRole('group',{name:'Filter by state'}).getByRole('button',{name,exact:true}).click();
+  const show=name=>page.getByRole('group',{name:'Filter by status'}).getByRole('button',{name,exact:true}).click();
   const rowFor=ticket=>page.getByRole('row').filter({has:page.getByRole('button',{name:`Open support case #${ticket} in the agent workspace`,exact:true})});
   const prepare=rowFor(target.zammad_ticket_number).getByRole('button',{name:/^Start next case/u});
   await prepare.click();
@@ -90,7 +90,7 @@ export async function runCaseLifecycle({page,db,origin,tenantId,connectionId,bin
   await page.route(route,intercept);
   try{
     const responsePromise=page.waitForResponse(r=>r.url().endsWith(`/api/cases/${target.id}/detach`)&&r.request().method()==='POST');
-    await dialog.getByRole('button',{name:'End current link',exact:true}).click();
+    await dialog.getByRole('button',{name:'End link',exact:true}).click();
     const response=await responsePromise;
     assert(response.ok(),`Detach HTTP ${response.status()}; preserve intent; do not retry`);
     const receipt=await response.json(); assert.equal(receipt.id,target.id);

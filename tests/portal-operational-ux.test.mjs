@@ -288,8 +288,8 @@ test("stale tenant data is labeled without claiming an empty workspace", async (
     read("lib/i18n/messages/en/tenant.ts"),
     read("lib/i18n/messages/ar/tenant.ts"),
   ]);
-  assertLocalizedCopy(source, english, "tenant.data.refreshFailed", "Refresh failed. The last confirmed information remains visible.");
-  assertDictionaryCopy(arabic, "tenant.data.refreshFailed", "تعذر التحديث. تظل آخر معلومات مؤكدة ظاهرة.");
+  assertLocalizedCopy(source, english, "tenant.data.refreshFailed", "Could not refresh. You may see older information.");
+  assertDictionaryCopy(arabic, "tenant.data.refreshFailed", "تعذر التحديث. قد ترى معلومات أقدم.");
   assert.match(source, /items\.length\s*\?\s*\(?\s*<WideTable>[\s\S]{0,2000}:\s*error\s*\?\s*null\s*:\s*\(?\s*<Empty\s+title=\{\s*t\(\s*"tenant\.deliveries\.review\.emptyTitle"\s*,?\s*\)\s*\}/u);
   assert.match(source, /error && rows === null \? \([\s\S]{0,2600}\{!open\.length && !pages\.cursor \? \([\s\S]{0,160}title=\{t\("people\.support\.none"\)\}/u);
   assert.match(source, /error && versions === null \? null : items\.length/u);
@@ -403,7 +403,7 @@ test("audit history loads every retained page and keeps system identifiers out o
   assert.match(source, /"WORKSPACE_USER", "WORKSPACE_AGENT", "PLATFORM_OPERATOR"/u);
   assert.match(source, /t\("tenant\.audit\.actor\.automation"\)/u);
   assert.match(source, /action === "bot_action\.qualification_queued"[\s\S]{0,120}tenant\.audit\.action\.pluginActionTested/u);
-  assertDictionaryCopy(english, "tenant.audit.action.pluginActionTested", "tested a plugin action");
+  assertDictionaryCopy(english, "tenant.audit.action.pluginActionTested", "tested an action");
   for (const alias of ['client: "routing"', 'review: "review"', 'waha: "connection"', 'zammad: "workspaceIntegration"']) {
     assert.ok(source.includes(alias), `${alias} must render as a public audit category`);
   }
@@ -541,7 +541,7 @@ test("fixture support, delivery, and rule governance transitions fail closed", a
       priority: 10,
       enabled: true,
       savedExamples: [{
-        name: "Creation validation",
+        name: "Check of the new rule",
         message: "Return RET1234567",
         expectedMatches: ["RET1234567"],
       }],
@@ -637,7 +637,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /describeRuleChange\(change\)/u);
   assert.match(app, /fields\s*\.map\(\s*\(\s*field\s*\)\s*=>\s*\(?\s*<li\s+key=\{\s*field\.key\s*\}\s*>\s*<bdi>\s*\{\s*field\.summary\s*\}\s*<\/bdi>\s*<\/li>\s*\)?\s*,?\s*\)/u);
   assert.match(app, /t\(\s*kind === "UNCHANGED" &&\s*change\.kind === "CHANGED"\s*\? "tenant\.rules\.comparison\.noMaterialChanges"/u);
-  assertDictionaryCopy(messages, "tenant.rules.comparison.noMaterialChanges", "No material field changes");
+  assertDictionaryCopy(messages, "tenant.rules.comparison.noMaterialChanges", "Nothing changed");
   assert.match(css, /\.rule-change-evidence li\{[^}]*overflow-wrap:anywhere/u);
   assert.match(app, /expectedActiveRuleSetId/u);
   assert.match(app, /onClick=\{\(\) => openEditor\(rule\)\}\s*>\s*<bdi>\{rule\.name\}<\/bdi>/u, "every rule opens by its own name");
@@ -689,9 +689,9 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /bodyKey: "tenant\.connection\.guidance\.duplicateRemoved\.body"/u);
   assert.match(app, /\{t\(guidance\.titleKey\)\}/u);
   assert.match(app, /\{t\(guidance\.bodyKey\)\}/u);
-  assertDictionaryCopy(messages, "tenant.connection.guidance.duplicateRemoved.title", "Duplicate connection removed");
-  assertDictionaryCopy(messages, "tenant.connection.guidance.duplicateRemoved.body", "The extra linked connection was removed. Continue using the existing working connection for this WhatsApp account.");
-  assertLocalizedCopy(app, messages, "tenant.connection.lifecycle.duplicateDisabled", "Recovery controls are disabled for this rejected duplicate. Use the existing working connection.");
+  assertDictionaryCopy(messages, "tenant.connection.guidance.duplicateRemoved.title", "Duplicate number removed");
+  assertDictionaryCopy(messages, "tenant.connection.guidance.duplicateRemoved.body", "Use the first one. It still works.");
+  assertLocalizedCopy(app, messages, "tenant.connection.lifecycle.duplicateDisabled", "This is a duplicate. Use the number that already works.");
   assert.match(app, /updated=\{reconcileConnection\}/u);
   assert.match(app, /setDetail\(nextDetail\);\s*updated\(nextDetail\);/u);
   assert.match(app, /!isDuplicateIdentityRejection\((?:connection|row)\.action_reason\)/u);
@@ -881,7 +881,7 @@ test("shared shell stays truthful, bounded, and operable on mobile", async () =>
     ["WORKING", true, false, null, true, "WORKING"],
     ["FAILED", false, true, "CONFIGURATION_REQUIRED", false, "FAILED"],
   ]) assert.equal(evaluate(state, transport, held, { meta_routing_reason: reason }, inbound), expected);
-  assertDictionaryCopy(messages, "tenant.connection.guidance.verifying.title", "Verifying connection");
+  assertDictionaryCopy(messages, "tenant.connection.guidance.verifying.title", "Checking the number");
   assertDictionaryCopy(messages, "tenant.setup.providers.metaTitle", "One-to-one with customers");
   assertDictionaryCopy(messages, "tenant.setup.providers.metaBody", "Official WhatsApp");
   assert.doesNotMatch(messages, /groups when eligible/u);
@@ -1025,7 +1025,7 @@ test("Connections manages shared OAuth data-service bindings",async()=>{
   assert.match(bots,/plugins\.form\.opensInNewTab/u);
   assert.match(callback, /destination\s*\.searchParams\s*\.set\(\s*"view"\s*,\s*"connections"\s*,?\s*\)/u);
   assert.match(callback, /destination\s*\.searchParams\s*\.set\(\s*"routingIntegration"\s*,\s*"refresh"\s*,?\s*\)/u);
-  for(const key of ["tenant.connections.messagingTitle","tenant.connections.messagingHelp"]){
+  for(const key of ["tenant.connections.messagingTitle","tenant.connections.connect"]){
     assert.match(enTenant,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"));
     assert.match(arTenant,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"));
   }

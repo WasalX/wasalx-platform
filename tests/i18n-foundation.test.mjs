@@ -236,7 +236,7 @@ test("localized UI errors never expose raw provider messages", () => {
   });
   assert.deepEqual(reauthentication, {
     code: "REAUTHENTICATION_REQUIRED",
-    message: "Reauthenticate to continue.",
+    message: "Sign in again to continue.",
   });
 
   const unknown = localizedUiError("en", new Error("database host leaked"));
