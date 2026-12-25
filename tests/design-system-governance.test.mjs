@@ -720,7 +720,7 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   const fieldset = globals.match(/\.settings-form>fieldset\{([^}]*)\}/u)?.[1] ?? "";
   assert.match(fieldset, /border:0(?:;|$)/u, "settings fieldsets draw no browser border for the legend to cut into");
   // Card groups (bot editor cards, .provider-options, .rule-command-config, .settings-role-grid) keep their border and are not listed.
-  for (const [file, selector] of [["app/globals.css", ".meta-template-preparation fieldset"], ["app/MetaCostUsage.module.css", ".fieldset"], ["app/platform/PlatformConsole.module.css", ".routingFields"], ["app/platform/PlatformConsole.module.css", ".routingFields fieldset"], ["app/NativeRoutingSync.module.css", ".policy"], ["app/GroupInbox.css", ".wx-group fieldset"]]) {
+  for (const [file, selector] of [["app/globals.css", ".meta-template-preparation fieldset"], ["app/MetaCostUsage.module.css", ".fieldset"], ["app/platform/PlatformConsole.module.css", ".routingFields"], ["app/platform/PlatformConsole.module.css", ".routingFields fieldset"], ["app/NativeRoutingSync.module.css", ".policy"]]) {
     const bodies = cssRules(await read(file)).filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body);
     assert.ok(bodies.length, `${file} styles ${selector}`);
     for (const body of bodies) assert.doesNotMatch(body, /border:\s*1px/u, `${selector} in ${file} draws no border; its legend is a title above the fields`);
@@ -1041,9 +1041,9 @@ test("active tabs, navigation items and selected controls remain distinguishable
   assert.match(forcedPlatform, /\.navigation a\[aria-current="page"\]:focus-visible\s*\{outline:\s*2px solid Highlight;\s*outline-offset:\s*2px\}/u);
 
   const forcedGroupInbox = forcedBlock(groupInbox, "app/GroupInbox.css");
-  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\] span\s*\{\s*color:\s*HighlightText;\s*\}/u);
-  assert.match(forcedGroupInbox, /\.wx-group-choice\[aria-current="true"\]:focus-visible\s*\{\s*outline:\s*2px solid HighlightText;\s*outline-offset:\s*-4px;\s*\}/u);
+  assert.match(forcedGroupInbox, /\.wx-group-mentions li\[aria-selected="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGroupInbox, /\.wx-group-mentions li\[aria-selected="true"\] small\s*\{\s*color:\s*HighlightText;\s*\}/u);
+  assert.match(forcedGroupInbox, /\.wx-group-messages > li\[data-source-target="true"\]\s*\{\s*outline:\s*2px solid Highlight;\s*outline-offset:\s*2px;\s*\}/u);
 
   const forcedSupportTeams = forcedBlock(supportTeams, "app/SupportTeams.module.css");
   assert.match(forcedSupportTeams, /\.list button\[aria-current="true"\]\s*\{\s*forced-color-adjust:\s*none;\s*border-color:\s*Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText;\s*\}/u);

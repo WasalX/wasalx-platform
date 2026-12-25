@@ -419,7 +419,7 @@ test("Inbox and GroupInbox guard deep-link loading before unavailable (#1347)", 
   );
   assert.match(
     groupInbox,
-    /\{groupLoading \? <p>\{t\("groups\.loading"\)\}<\/p> : !group \? <p>\{t\(selectedGroup \? "groups\.unavailable" : "groups\.choose"\)\}<\/p> : <>/u,
+    /\{groupLoading \|\| !group \? <>[\s\S]*?\{groupLoading \? <p className="wx-group-state" role="status">\{t\("groups\.loading"\)\}<\/p>\s*: <EmptyNote icon="chat" title=\{t\(selectedGroup \? "groups\.unavailable" : "groups\.choose"\)\} \/>\}\s*<\/> : <>/u,
   );
 });
 
@@ -549,10 +549,15 @@ test("Inbox and GroupInbox keep loaded detail mounted during list refresh (#1383
 });
 
 test("Inbox and GroupInbox isolate mixed-script card text with inline bdi (#1347)", async () => {
-  const [inbox, groupInbox] = await Promise.all([
-    read("app/Inbox.tsx"),
-    read("app/GroupInbox.tsx"),
-  ]);
+  const [inbox, groupInbox, header, thread, composerParts, details] =
+    await Promise.all([
+      read("app/Inbox.tsx"),
+      read("app/GroupInbox.tsx"),
+      read("app/conversation/ConversationHeader.tsx"),
+      read("app/conversation/GroupThread.tsx"),
+      read("app/conversation/GroupComposerParts.tsx"),
+      read("app/conversation/GroupDetails.tsx"),
+    ]);
 
   assert.match(
     inbox,
@@ -572,16 +577,21 @@ test("Inbox and GroupInbox isolate mixed-script card text with inline bdi (#1347
     "Inbox block titles and metadata inherit document direction and wrap dynamic text in bdi",
   );
 
-  assert.match(groupInbox, /<b><bdi dir="auto">\{item\.name\}<\/bdi><\/b>/u);
+  // The group name goes to the shared header; people, quotes and files isolate theirs.
   assert.match(
     groupInbox,
-    /<h2 ref=\{heading\} tabIndex=\{-1\}><bdi dir="auto">\{group\.name\}<\/bdi><\/h2>/u,
+    /<ConversationHeader name=\{group\.name\} group headingRef=\{heading\}/u,
   );
-  assert.doesNotMatch(
-    groupInbox,
-    /<(?:b|h2)\b[^>]*\bdir="auto"/u,
-    "GroupInbox card and header titles inherit document direction and wrap dynamic text in bdi",
-  );
+  assert.match(header, /<h2[^>]*>\s*<bdi>\{name\}<\/bdi>\s*<\/h2>/u);
+  assert.match(composerParts, /<bdi>\{person\.name\}<\/bdi>/u);
+  assert.match(composerParts, /<bdi>\{file\.filename\}<\/bdi>/u);
+  assert.match(details, /<bdi dir="auto">\{name\}<\/bdi>/u);
+  for (const source of [groupInbox, header, thread, composerParts, details])
+    assert.doesNotMatch(
+      source,
+      /<(?:b|h2)\b[^>]*\bdir="auto"/u,
+      "Group titles inherit document direction and wrap dynamic text in bdi",
+    );
 });
 
 test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)", async () => {
@@ -603,7 +613,7 @@ test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)
   );
   assert.equal(
     arCases("groups.ticketSaved", { number: "32003" }),
-    "تم حفظ التذكرة \u2066#32003\u2069.",
+    "فُتحت الحالة \u2066#32003\u2069",
   );
   assert.equal(
     arTenant("tenant.notifications.deliveryReview", {

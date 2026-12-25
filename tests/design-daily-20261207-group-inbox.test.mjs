@@ -4,31 +4,33 @@ import test from "node:test";
 import { sourceText } from "./helpers/css-source.mjs";
 
 const root = new URL("../", import.meta.url);
-const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
+const read = async (path) =>
+  sourceText(path, await readFile(new URL(path, root), "utf8"));
 
-test("GroupInbox empty states, selects, and modal use DESIGN.md tokens (#1310)", async () => {
+test("GroupInbox states, selects, and modal use DESIGN.md tokens (#1310)", async () => {
   const css = await read("app/GroupInbox.css");
+  const rule = (selector) =>
+    [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].find(
+      ([, selectors]) => selectors.trim() === selector,
+    )?.[2] ?? "";
 
   assert.match(
-    css,
-    /\.wx-group-list > label \{\s*padding: var\(--wx-space-4\);\s*border-block-end: 1px solid var\(--wx-color-border\);\s*\}/u,
+    rule(".wx-group-state"),
+    /color: var\(--wx-color-text-muted\);/u,
   );
   assert.match(
     css,
-    /\.wx-group-list > p,\s*\.wx-group-conversation > p \{\s*margin: 0;\s*padding: var\(--wx-space-4\);\s*color: var\(--wx-color-text-muted\);\s*\}/u,
+    /\.wx-group-modal select \{\s*block-size: var\(--wx-control-height\);\s*padding-inline: var\(--wx-space-3\);\s*padding-block: 0;\s*\}/u,
   );
-  assert.match(
-    css,
-    /\.wx-group select,\s*\.wx-group-modal select \{\s*block-size: var\(--wx-control-height\);\s*padding-inline: var\(--wx-space-3\);\s*padding-block: 0;\s*\}/u,
-  );
-  assert.match(
-    css,
-    /\.wx-group-inline-feedback \{\s*flex-direction: column;\s*align-items: flex-start;\s*gap: var\(--wx-space-3\);\s*margin: var\(--wx-space-4\);\s*\}/u,
-  );
+  const feedback = rule(".wx-group-feedback");
+  assert.match(feedback, /display: flex;/u);
+  assert.match(feedback, /flex-wrap: wrap;/u);
+  assert.match(feedback, /gap: var\(--wx-space-\d\) var\(--wx-space-\d\);/u);
   assert.match(
     css,
     /\.wx-group-modal \{[^}]*inline-size: min\(32rem, calc\(100% - 2rem\)\);[^}]*border-radius: var\(--wx-radius-dialog\);[^}]*box-shadow: var\(--wx-shadow-dialog\);/u,
   );
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(/iu);
 
   const forcedBlock =
     css.match(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/u)?.[1] ?? "";
@@ -38,7 +40,7 @@ test("GroupInbox empty states, selects, and modal use DESIGN.md tokens (#1310)",
   );
 });
 
-test("GroupInbox renders list-load errors inline with owner-aware copy (#1310)", async () => {
+test("GroupInbox renders load errors in the conversation with owner-aware copy (#1310)", async () => {
   const [groupInbox, workspace, enCases, arCases] = await Promise.all([
     read("app/GroupInbox.tsx"),
     read("app/InboxWorkspace.tsx"),
@@ -59,26 +61,17 @@ test("GroupInbox renders list-load errors inline with owner-aware copy (#1310)",
     groupInbox,
     /return status === 503 \? "groups\.serviceUnavailable" : "groups\.failed";/u,
   );
+  // One alert, shown in the open conversation or its empty state; the dialog shows its own.
   assert.match(
     groupInbox,
-    /const inlineListError = Boolean\(error && !activeRecovery\.length && !groups\.length && !selectedGroup\);/u,
+    /const feedback = error && !action \? <div className="wx-group-feedback" role="alert"><p>\{error\}<\/p>\s*\{activeRecovery\.length \? null : <button type="button" className=\{button\} disabled=\{busy\} onClick=\{reload\}>\{t\("groups\.reload"\)\}<\/button>\}<\/div> : null;/u,
   );
-  assert.match(
-    groupInbox,
-    /\{error && !inlineListError \? <div className="wx-group-feedback" role="alert">/u,
-  );
-
-  const listStart = groupInbox.indexOf('<aside className="wx-group-list"');
-  const listEnd = groupInbox.indexOf("</aside>", listStart);
-  assert.ok(listStart > 0 && listEnd > listStart);
-  const listPane = groupInbox.slice(listStart, listEnd);
-  assert.match(
-    listPane,
-    /\{inlineListError \? <div className="wx-group-feedback wx-group-inline-feedback" role="alert"><p>\{error\}<\/p><button type="button" className=\{button\} disabled=\{busy\} onClick=\{reloadGroups\}>\{t\("groups\.reload"\)\}<\/button><\/div> :\s*!groups\.length \? <p>\{t\(isOwner \? "groups\.emptyOwner" : "groups\.empty"\)\}<\/p>/u,
-  );
+  assert.equal(groupInbox.match(/\{feedback\}/gu)?.length, 2);
+  // The conversation list owns the group list, its search and its empty state.
+  assert.doesNotMatch(groupInbox, /GROUP_LIST|wx-group-list|wx-group-scope/u);
 
   for (const key of [
-    "groups.emptyOwner",
+    "groups.denied",
     "groups.deniedOwner",
     "groups.serviceUnavailable",
   ]) {
@@ -87,11 +80,11 @@ test("GroupInbox renders list-load errors inline with owner-aware copy (#1310)",
   }
   assert.doesNotMatch(
     enCases,
-    /"groups\.(?:emptyOwner|deniedOwner)": "[^"]*ask your workspace owner/iu,
+    /"groups\.deniedOwner":\s*"[^"]*ask your workspace owner/iu,
   );
   assert.doesNotMatch(
     arCases,
-    /"groups\.(?:emptyOwner|deniedOwner)": "[^"]*اطلب من مالك مساحة العمل/u,
+    /"groups\.deniedOwner":\s*"[^"]*اطلب من مالك مساحة العمل/u,
   );
 });
 
@@ -140,8 +133,9 @@ test("Managed Groups checkboxes keep >= 24 px fine and >= 44 px coarse targets w
   );
 
   const forcedGlobals =
-    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
-    "";
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(
+      -1,
+    )?.[1] ?? "";
   assert.match(
     forcedGlobals,
     /\.select-column input\{forced-color-adjust:none\}/u,
@@ -169,8 +163,9 @@ test("Deliveries tab strip applies logical scroll padding and mobile breathing r
   );
 
   const mobileTabsBlock =
-    globals.match(/@media\(max-width:760px\)\{\.operational-drawer[^\n]*\}/u)?.[0] ??
-    "";
+    globals.match(
+      /@media\(max-width:760px\)\{\.operational-drawer[^\n]*\}/u,
+    )?.[0] ?? "";
   assert.match(
     mobileTabsBlock,
     /\.tabs\{gap:var\(--wx-space-3\);padding-inline:var\(--wx-space-3\) var\(--wx-space-6\);scroll-padding-inline:var\(--wx-space-3\)\}/u,
@@ -213,8 +208,9 @@ test("Groups filter select stacks full-width on mobile and keeps logical RTL che
   );
 
   const forcedGlobals =
-    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
-    "";
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(
+      -1,
+    )?.[1] ?? "";
   assert.match(forcedGlobals, /\.filter-select::after\{display:none\}/u);
   assert.match(forcedGlobals, /\.filter-select select\{appearance:auto\}/u);
 });
@@ -253,8 +249,9 @@ test("Settings Security MFA checkboxes meet fine/coarse targets and forced-color
   );
 
   const forcedGlobals =
-    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
-    "";
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(
+      -1,
+    )?.[1] ?? "";
   assert.match(
     forcedGlobals,
     /\.settings-role-grid input\{forced-color-adjust:none\}/u,
@@ -294,8 +291,9 @@ test("Form selects use logical RTL chevron inset with forced-colors fallback (#1
   );
 
   const forcedGlobals =
-    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
-    "";
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(
+      -1,
+    )?.[1] ?? "";
   assert.match(
     forcedGlobals,
     /\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select,\.settings-form>fieldset>label>select:not\(\[multiple\]\):not\(\[size\]\)\{appearance:auto;background-image:none;padding-inline:var\(--wx-space-3\)\}/u,

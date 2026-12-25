@@ -1,40 +1,30 @@
 "use client";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { AttachmentFilePicker } from "./AttachmentFilePicker";
-import { ModalDialog } from "./ModalDialog";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import type { Conversation, ConversationPage } from "../lib/conversations-contract";
 import { isAbortError } from "../lib/bot-conversations";
-import { formatDateTime, formatNumber } from "../lib/i18n/format";
+import { formatNumber } from "../lib/i18n/format";
+import { Composer } from "./conversation/Composer";
+import { ConversationHeader } from "./conversation/ConversationHeader";
+import type { MenuAction } from "./conversation/contracts";
+import { notifyConversationsChanged } from "./conversation/conversations-changed";
+import { EmojiPicker } from "./conversation/EmojiPicker";
+import { GroupCaseDialog } from "./conversation/GroupCaseDialog";
+import { GroupDetails } from "./conversation/GroupDetails";
+import { firstUnread, groupMentionAppears, mentionAtCaret, mentionUsable } from "./conversation/group-logic";
+import { GroupThread } from "./conversation/GroupThread";
+import { GroupComposerContext, GroupComposerTools, GroupMentionList, GroupRecording } from "./conversation/GroupComposerParts";
+import type { Group, GroupMessage as Message, GroupParticipant as Participant, GroupTicket as Ticket, GroupUpload as Upload, Page } from "./conversation/group-types";
+import { SavedReplyPicker } from "./conversation/SavedReplyPicker";
+import { EmptyNote, IconButton } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
+import { MarketingIcon } from "./MarketingIcon";
+import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { ScrollRegion } from "./tenant-ui";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import "./GroupInbox.css";
 
-type Scope = "MY" | "TEAM" | "UNASSIGNED" | "ALL";
-type Page<T> = { items: T[]; next_cursor: string | null };
-type Upload = { id: string; filename: string; mime_type: string; size: number };
-type Participant = { id: string; name: string; phone: string | null; mention_token: string };
-type DeliveryState = "QUEUED" | "CLAIMED" | "SENDING" | "SENT" | "DELIVERED" | "READ" | "FAILED_RETRYABLE" | "FAILED_TERMINAL" | "OUTCOME_UNKNOWN" | "BLOCKED";
-type Group = {
-  id: string; name: string; access_scope: Scope; unread_count: number;
-  send_available: boolean; reactions_available: boolean;
-  media_capabilities: { accepted: { mime_type: string; maximum_bytes: number }[];
-    voice_recording: boolean; maximum_files: number; maximum_total_bytes: number };
-};
-type Message = {
-  id: string; participant_name: string | null; sender_phone: string | null;
-  message_text: string | null; provider_timestamp: string; from_me: boolean;
-  latest_mutation: "EDITED" | "REVOKED" | null; quote_allowed: boolean; ticket_creatable: boolean;
-  quoted_message: { id: string; author: string; text: string | null } | null;
-  quote_unavailable?: boolean;
-  delivery_state: DeliveryState | null; delivery_hold_reason: string | null;
-  reaction_active_emoji: string | null; reaction_delivery_state: DeliveryState | null;
-  media_kind: "image" | "video" | "audio" | "document" | null;
-  media_filename: string | null; media_mime_type: string | null; media_available: boolean;
-};
-type Ticket = { ticket_number: string; title: string; owner: string | null; team: string;
-  state_category: "OPEN" | "CLOSED"; links: { message_id: string }[] };
 type SendInput = { group_id: string; request_token: string; message: string;
   reply_to_message_id?: string; mentions: string[]; upload_cache_id: string; upload_store_ids: string[] };
 type ActionInput = { group_id: string; message_id: string; request_token: string };
@@ -46,7 +36,6 @@ type Writes = {
 };
 type Contract = {
   GROUP_CHECK: { input: { group_id?: string }; output: { allowed: true } };
-  GROUP_LIST: { input: { scope: Scope; after?: string; selected?: string }; output: Page<Group> };
   GROUP_SHOW: { input: { group_id: string }; output: Group };
   GROUP_MESSAGES: { input: { group_id: string; before?: string }; output: Page<Message> };
   GROUP_CONTEXT: { input: { group_id: string; message_id: string }; output: Page<Message> };
@@ -66,14 +55,10 @@ type NetworkRecovery = { group_id: string; operation_id: string; kind: "SEND" | 
 type SagaRecovery = { group_id: string; message_id: string; operation_id: string; kind: "CREATE" | "LINK"; target_ticket_number?: string };
 type Recovery = NetworkRecovery | SagaRecovery;
 type Draft = { text: string; quote: Message | null; mentions: Participant[]; attachments: Upload[]; cache: string };
-type Recording = { instance: MediaRecorder; stream: MediaStream; discard: boolean; group: string; scope: string; timer?: ReturnType<typeof setTimeout> };
+type Recording = { instance: MediaRecorder; stream: MediaStream; discard: boolean; send: boolean; group: string; scope: string; timer?: ReturnType<typeof setTimeout> };
 const emptyDraft = (): Draft => ({ text: "", quote: null, mentions: [], attachments: [], cache: crypto.randomUUID() });
 const mergeById = <T extends { id: string }>(a: T[], b: T[]) => [...a, ...b.filter(item => !a.some(old => old.id === item.id))];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
-// Gateway derives this numeric token from normalized phone or participant JID localpart.
-export function groupMentionAppears(text: string, token: string) {
-  return /^[0-9]{1,24}$/u.test(token) && new RegExp(`(^|[^0-9])@${token}(?![0-9])`, "u").test(text);
-}
 export function groupDraftMatchesSend(value: Draft, input: SendInput) {
   return value.text === input.message && value.cache === input.upload_cache_id && value.quote?.id === input.reply_to_message_id
     && JSON.stringify(value.mentions.map(item => item.id)) === JSON.stringify(input.mentions)
@@ -96,56 +81,9 @@ export function parseGroupRecovery(raw: string | null): Recovery[] {
   });
 }
 
-// Authorized binary response only; no native URLs, arbitrary URLs or autoplay.
-function GroupMedia({ groupId, message, headers, accessDenied, visible }: { groupId: string; message: Message; headers: Record<string, string>; accessDenied: (groupId?: string) => void; visible: boolean }) {
-  const { t } = useI18n();
-  const [url, setUrl] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const active = useRef(true);
-  const objectUrl = useRef<string | null>(null);
-  const controller = useRef<AbortController | null>(null);
-  useEffect(() => { active.current = visible; return () => { active.current = false; controller.current?.abort();
-    if (objectUrl.current) { URL.revokeObjectURL(objectUrl.current); objectUrl.current = null; } }; }, [visible]);
-  const load = async () => {
-    if (busy || !visible) return;
-    const executionController = new AbortController();
-    controller.current = executionController;
-    const currentLoad = () => active.current && controller.current === executionController && !executionController.signal.aborted;
-    setBusy(true); setFailed(false);
-    try {
-      const response = await fetch("/api/inbox/group-media", { method: "POST", headers: { ...headers, "content-type": "application/json" },
-        body: JSON.stringify({ group_id: groupId, message_id: message.id }), signal: executionController.signal });
-      if (!currentLoad()) return;
-      if (response.status === 401 || response.status === 403) {
-        const failure = await response.json().catch(() => null) as { code?: string; group_id?: string } | null;
-        if (!currentLoad()) return;
-        accessDenied(response.status === 403 && failure?.code === "GROUP_ACCESS_DENIED" && failure.group_id === groupId ? groupId : undefined);
-      }
-      if (!response.ok) throw new Error();
-      const blob = await response.blob();
-      if (!currentLoad()) return;
-      // Server must enforce safe response MIME and nosniff; documents always download.
-      objectUrl.current = URL.createObjectURL(blob); setUrl(objectUrl.current);
-    } catch { if (currentLoad()) setFailed(true); }
-    finally { if (currentLoad()) setBusy(false); }
-  };
-  return <div className="wx-group-media">
-    {!url ? <button type="button" className="wx-button wx-button-secondary" disabled={busy} onClick={() => void load()}>
-      {t(busy ? "groups.loading" : "groups.loadMedia", { filename: message.media_filename || t("groups.attachment") })}</button> : <>
-      {/* eslint-disable-next-line @next/next/no-img-element -- Authorized in-memory blob URLs cannot use the remote image optimizer. */}
-      {message.media_kind === "image" && /^image\/(png|jpeg|gif|webp)$/u.test(message.media_mime_type ?? "") ? <img src={url} alt={t("groups.imageAttachment")} /> : null}
-      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- Customer-provided audio has no supplied transcript; the limitation is disclosed below. */}
-      {message.media_kind === "audio" ? <audio controls preload="none" src={url} aria-label={t("groups.audioAttachment")} /> : null}
-      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- Customer-provided video has no supplied caption track; the limitation is disclosed below. */}
-      {message.media_kind === "video" ? <video controls preload="none" src={url} aria-label={t("groups.videoAttachment")} /> : null}
-      {message.media_kind === "video" || message.media_kind === "audio" ? <p>{t("groups.noTranscript")}</p> : null}
-      <a className="wx-button wx-button-secondary" href={url} download={message.media_filename || "attachment"}>
-        {t("groups.download", { filename: message.media_filename || t("groups.attachment") })}</a>
-    </>}
-    {failed ? <p role="alert">{t("groups.mediaFailed")}</p> : null}
-  </div>;
-}
+const useMedia = (query: string) => useSyncExternalStore(
+  notify => { const media = matchMedia(query); media.addEventListener("change", notify); return () => media.removeEventListener("change", notify); },
+  () => matchMedia(query).matches, () => false);
 
 // Owners are never told to ask the owner; a held workspace (503) is unavailable, not missing access.
 function groupFailureKey(status: number | undefined, owner: boolean) {
@@ -157,40 +95,46 @@ type GroupInboxProps = {
   selectedGroup: string | null; selectedMessage?: string | null; selectGroup: (groupId: string | null) => void;
   selectTicket: (ticketNumber: string) => void; mutationHeaders: Record<string, string>;
   canWrite: boolean; scope: string; recoveryScope: string; active?: boolean; isOwner?: boolean;
+  /** Opens the setup of a group; pass it only to people who may change groups. */
+  onSetUpGroup?: (groupId: string) => void;
 };
 
 export function GroupInbox(props: GroupInboxProps) {
   return <GroupInboxSession key={JSON.stringify([props.scope, props.recoveryScope])} {...props} />;
 }
 
-function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup, selectTicket, mutationHeaders, canWrite, scope, recoveryScope, active = true, isOwner = false }: GroupInboxProps) {
+function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup, selectTicket, mutationHeaders, canWrite, scope, recoveryScope, active = true, isOwner = false, onSetUpGroup }: GroupInboxProps) {
   const { t, locale, direction } = useI18n();
+  const wide = useMedia("(min-width: 1200px)"), phone = useMedia("(max-width: 760px)");
   const deniedKey = groupFailureKey(403, isOwner);
-  const [groups, setGroups] = useState<Group[]>([]), [groupCursor, setGroupCursor] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Scope>("MY"), [group, setGroup] = useState<Group | null>(null);
+  const [group, setGroup] = useState<Group | null>(null);
   const [messages, setMessages] = useState<Message[]>([]), [older, setOlder] = useState<string | null>(null);
   const [tickets, setTickets] = useState<Ticket[]>([]), [ticketCursor, setTicketCursor] = useState<string | null>(null);
-  const [ticketFilter, setTicketFilter] = useState<"OPEN" | "CLOSED" | "ALL">("OPEN");
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [recovery, setRecovery] = useState<Recovery[]>([]), [recoveryReady, setRecoveryReady] = useState(false);
   const [recoveryStates, setRecoveryStates] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(() => Boolean(selectedGroup)), [settledGroupId, setSettledGroupId] = useState<string | null>(null), [busy, setBusy] = useState(false), [denied, setDenied] = useState(false);
   const [error, setError] = useState<string | null>(null), [notice, setNotice] = useState<string | null>(null);
   const [following, setFollowing] = useState(true), [incoming, setIncoming] = useState(0), [contextMode, setContextMode] = useState(false);
-  const [participants, setParticipants] = useState<Participant[]>([]), [participantQuery, setParticipantQuery] = useState("");
-  const [participantOpen, setParticipantOpen] = useState(false);
+  const [participants, setParticipants] = useState<Participant[]>([]), [participantsFor, setParticipantsFor] = useState<string | null>(null), [mention, setMention] = useState<{ start: number; query: string; index: number } | null>(null);
+  const participantOpen = mention !== null, participantQuery = mention?.query ?? "";
   const [action, setAction] = useState<{ message: Message; mode: "create" | "link" } | null>(null);
-  const [title, setTitle] = useState(""), [team, setTeam] = useState(""), [number, setNumber] = useState("");
   const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
   const [recording, setRecording] = useState(false);
-  const timeline = useRef<HTMLDivElement>(null), composer = useRef<HTMLTextAreaElement>(null), chooser = useRef<HTMLSelectElement>(null);
+  // The operation that is on its way now; its recovery record exists, but nothing is uncertain yet.
+  const [pendingOperation, setPendingOperation] = useState<string | null>(null);
+  const [newFrom, setNewFrom] = useState<string | null>(null);
+  const [conversation, setConversation] = useState<Conversation | null>(null);
+  const [people, setPeople] = useState<Participant[] | "failed" | null>(null);
+  const [detailsColumn, setDetailsColumn] = useState(true), [detailsOverlay, setDetailsOverlay] = useState(false);
+  const timeline = useRef<HTMLDivElement>(null), composer = useRef<HTMLTextAreaElement>(null);
   const heading = useRef<HTMLHeadingElement>(null), latest = useRef<HTMLLIElement>(null), loadFocus = useRef<Element | null>(null);
-  const current = useRef({ group: selectedGroup, scope, filter, ticketFilter, active, canWrite, context: selectedMessage });
+  const current = useRef({ group: selectedGroup, scope, active, canWrite, context: selectedMessage });
   const submittedSends = useRef(new Map<string, SendInput>());
-  const mounted = useRef(true), inFlight = useRef(false), authorization = useRef(0);
+  const mounted = useRef(true), inFlight = useRef<Promise<unknown> | null>(null), authorization = useRef(0);
   const deniedGroups = useRef(new Set<string>());
   const groupEpoch = useRef(new Map<string, number>());
-  const messageSequence = useRef(0), listSequence = useRef(0), ticketSequence = useRef(0), participantSequence = useRef(0);
+  const messageSequence = useRef(0), ticketSequence = useRef(0), participantSequence = useRef(0);
   useLayoutEffect(() => { messageSequence.current++; current.current.context = selectedMessage; }, [active, selectedGroup, selectedMessage, scope]);
   const messagesRef = useRef(messages);
   const [contextTarget, setContextTarget] = useState<{ id: string; sequence: number } | null>(null);
@@ -199,50 +143,54 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   const recorder = useRef<Recording | null>(null);
   const recordingGeneration = useRef(0);
   const recordStarting = useRef(false);
+  // The ref is written first, so work that follows an upload reads the draft with its files.
   const draftsRef = useRef(drafts);
+  const changeDrafts = useCallback((change: (values: Record<string, Draft>) => Record<string, Draft>) => { draftsRef.current = change(draftsRef.current); setDrafts(draftsRef.current); }, []);
+  // How the history keeps its place once the changed messages are on the page.
+  const pendingScroll = useRef<{ height: number; top: number } | "latest" | null>(null);
   const recoveryRef = useRef(recovery);
   const followingRef = useRef(following);
   useLayoutEffect(() => {
-    current.current = { ...current.current, group: selectedGroup, scope, filter, ticketFilter, active, canWrite };
-    messagesRef.current = messages; draftsRef.current = drafts;
+    current.current = { ...current.current, group: selectedGroup, scope, active, canWrite };
+    messagesRef.current = messages;
     recoveryRef.current = recovery; followingRef.current = following;
-  }, [selectedGroup, scope, filter, ticketFilter, active, canWrite, messages, drafts, recovery, following]);
+  }, [selectedGroup, scope, active, canWrite, messages, recovery, following]);
   // Stable tenant + portal-user namespace survives session/grant revisions; scope fences live access.
   const storageKey = `wasalx:group-receipts:${recoveryScope}`;
   const initializedStorage = useRef<string | null>(null);
   const draft = selectedGroup ? drafts[selectedGroup] : undefined;
   const unresolved = recovery.some(item => item.group_id === selectedGroup);
-  const writable = Boolean(canWrite && group?.send_available && !busy && !unresolved && recoveryReady && !denied);
+  const typeable = Boolean(canWrite && group?.send_available && !unresolved && recoveryReady && !denied);
+  const writable = typeable && !busy, ready = canWrite && !busy && !unresolved && recoveryReady && !denied;
   const relevant = (groupId: string, boundary: string, generation: number, groupGeneration?: number) => mounted.current && current.current.group === groupId
     && current.current.active && current.current.scope === boundary && authorization.current === generation
     && (groupGeneration === undefined || (groupEpoch.current.get(groupId) ?? 0) === groupGeneration) && !deniedGroups.current.has(groupId);
-  const stopRecording = (discard: boolean) => {
+  const stopRecording = (discard: boolean, send = false) => {
     const active = recorder.current;
-    if (active) { active.discard = discard; clearTimeout(active.timer); if (active.instance.state !== "inactive") active.instance.stop(); active.stream.getTracks().forEach(track => track.stop()); }
+    if (active) { active.discard = discard; active.send = send; clearTimeout(active.timer); if (active.instance.state !== "inactive") active.instance.stop(); active.stream.getTracks().forEach(track => track.stop()); }
     setRecording(false);
   };
   const clearAccess = useCallback(() => {
-    authorization.current++; messageSequence.current++; listSequence.current++; ticketSequence.current++; participantSequence.current++;
-    setDenied(true); setGroup(null); setGroups([]); setMessages([]); setTickets([]); setDrafts({}); draftsRef.current = {};
-    submittedSends.current.clear(); setParticipants([]); setParticipantQuery(""); setAction(null); setTitle(""); setNumber(""); setTeam("");
+    authorization.current++; messageSequence.current++; ticketSequence.current++; participantSequence.current++;
+    setDenied(true); setGroup(null); setMessages([]); setTickets([]); changeDrafts(() => ({})); setConversation(null); setPeople(null); setDetailsOverlay(false);
+    submittedSends.current.clear(); setParticipants([]); setMention(null); setAction(null); setNotice(null);
     const active = recorder.current;
     if (active) { active.discard = true; clearTimeout(active.timer); if (active.instance.state !== "inactive") active.instance.stop(); active.stream.getTracks().forEach(track => track.stop()); }
     setRecording(false); setError(t(deniedKey));
-  }, [t, deniedKey]);
+  }, [t, deniedKey, changeDrafts]);
   const clearGroupAccess = useCallback((groupId: string) => {
     groupEpoch.current.set(groupId, (groupEpoch.current.get(groupId) ?? 0) + 1);
     deniedGroups.current.add(groupId);
-    setGroups(values => values.filter(value => value.id !== groupId));
-    setDrafts(values => { const next = { ...values }; delete next[groupId]; draftsRef.current = next; return next; });
+    changeDrafts(values => { const next = { ...values }; delete next[groupId]; return next; });
     for (const [token, value] of submittedSends.current) if (value.group_id === groupId) submittedSends.current.delete(token);
     if (current.current.group !== groupId) return;
     messageSequence.current++; ticketSequence.current++; participantSequence.current++;
     setDenied(true); setGroup(null); setMessages([]); setTickets([]); setParticipants([]); setAction(null);
-    setTitle(""); setNumber(""); setParticipantQuery("");
+    setMention(null); setConversation(null); setPeople(null); setDetailsOverlay(false); setNotice(null);
     const active = recorder.current;
     if (active?.group === groupId) { active.discard = true; clearTimeout(active.timer); active.stream.getTracks().forEach(track => track.stop()); if (active.instance.state !== "inactive") active.instance.stop(); }
     setRecording(false); setError(t(deniedKey));
-  }, [t, deniedKey]);
+  }, [t, deniedKey, changeDrafts]);
   const request = useCallback(async <K extends keyof Contract>(operation: K, input: Contract[K]["input"], signal?: AbortSignal): Promise<Contract[K]["output"]> => {
     const boundary = scope, generation = authorization.current;
     const groupId = "group_id" in input && typeof input.group_id === "string" ? input.group_id : null;
@@ -268,7 +216,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     if (!currentAccess()) throw stale();
     return value as Contract[K]["output"];
   }, [clearAccess, clearGroupAccess, isOwner, mutationHeaders, scope, t]);
-  const updateDraft = (groupId: string, change: (value: Draft) => Draft) => setDrafts(values => ({ ...values, [groupId]: change(values[groupId] ?? emptyDraft()) }));
+  const updateDraft = (groupId: string, change: (value: Draft) => Draft) => changeDrafts(values => ({ ...values, [groupId]: change(values[groupId] ?? emptyDraft()) }));
   const persistRecovery = (items: Recovery[]) => {
     // No customer text, filenames, uploads, phone numbers or authentication material.
     if (items.length > 100) throw operatorLocalFailure(t("groups.recoveryLimit"));
@@ -297,22 +245,14 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     };
     window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn);
   }, []);
-  const loadGroups = useCallback(async (after?: string, signal?: AbortSignal) => {
-    const sequence = ++listSequence.current, generation = authorization.current;
-    const page = await request("GROUP_LIST", { scope: filter, ...(after ? { after } : {}), ...(selectedGroup ? { selected: selectedGroup } : {}) }, signal);
-    if (signal?.aborted || sequence !== listSequence.current || authorization.current !== generation
-      || !current.current.active || current.current.filter !== filter || current.current.group !== selectedGroup || current.current.scope !== scope) return;
-    const visibleItems = page.items.filter(item => !deniedGroups.current.has(item.id));
-    setGroups(values => after ? mergeById(values, visibleItems) : visibleItems); setGroupCursor(page.next_cursor);
-  }, [filter, request, selectedGroup, scope]);
   const loadTickets = useCallback(async (before?: string, signal?: AbortSignal) => {
     if (!selectedGroup) return;
     const boundary = scope, groupId = selectedGroup, generation = authorization.current, groupGeneration = groupEpoch.current.get(groupId) ?? 0, sequence = ++ticketSequence.current;
-    const page = await request("GROUP_TICKETS", { group_id: groupId, state: ticketFilter, ...(before ? { before } : {}) }, signal);
-    if (signal?.aborted || !relevant(groupId, boundary, generation, groupGeneration) || sequence !== ticketSequence.current || current.current.ticketFilter !== ticketFilter) return;
+    const page = await request("GROUP_TICKETS", { group_id: groupId, state: "ALL", ...(before ? { before } : {}) }, signal);
+    if (signal?.aborted || !relevant(groupId, boundary, generation, groupGeneration) || sequence !== ticketSequence.current) return;
     setTickets(values => before ? [...values, ...page.items.filter(item => !values.some(old => old.ticket_number === item.ticket_number))] : page.items);
     setTicketCursor(page.next_cursor);
-  }, [request, scope, selectedGroup, ticketFilter]);
+  }, [request, scope, selectedGroup]);
   const markVisibleRead = async () => {
     const region = timeline.current, item = latest.current;
     if (!active || !canWrite || !current.current.canWrite || denied || loading || !group || contextMode || current.current.context
@@ -328,7 +268,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     readPending.current = true;
     try { await request("GROUP_READ", { group_id: groupId, message_id: messageId });
       if (relevant(groupId, boundary, generation, groupGeneration) && current.current.canWrite && !current.current.context && sequence === messageSequence.current) {
-        lastRead.current = `${groupId}:${messageId}`; setGroups(values => values.map(value => value.id === groupId ? { ...value, unread_count: 0 } : value));
+        lastRead.current = `${groupId}:${messageId}`; notifyConversationsChanged();
       }
     } catch { /* A read-marker failure never claims the messages were read. */ }
     finally { readPending.current = false; }
@@ -340,12 +280,13 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     const previousSequence = messageSequence.current, sequence = ++messageSequence.current;
     // Historical intent fences read markers and refreshes before its response arrives.
     if (!before) { current.current.context = contextId ?? null; if (contextId) setContextMode(true); }
-    const region = timeline.current, previousHeight = region?.scrollHeight ?? 0, previousTop = region?.scrollTop ?? 0;
     const page = contextId ? await request("GROUP_CONTEXT", { group_id: groupId, message_id: contextId }, signal)
       : await request("GROUP_MESSAGES", { group_id: groupId, ...(before ? { before } : {}) }, signal);
     if (signal?.aborted || !relevant(groupId, boundary, generation, groupGeneration) || sequence !== messageSequence.current) return;
     if (contextId && !page.items.some(item => item.id === contextId)) throw operatorLocalFailure(t("inbox.sourceUnavailable"));
-    const values = messagesRef.current;
+    const values = messagesRef.current, region = timeline.current;
+    pendingScroll.current = before ? region && { height: region.scrollHeight, top: region.scrollTop }
+      : !contextId && followingRef.current ? "latest" : null;
     if (before) setMessages(mergeById(values, page.items));
     else if (!followingRef.current && !contextId) {
       page.items.filter(item => !values.some(old => old.id === item.id)).forEach(item => unreadSnapshot.current.add(item.id));
@@ -358,32 +299,35 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
       ? { groupId, sequence } : null);
     // Revoke actions only on authoritative updated rows, never on an absent history row.
     const invalid = page.items.filter(item => item.latest_mutation === "REVOKED" || !item.quote_allowed).map(item => item.id);
-    setDrafts(values => { const value = values[groupId]; return value?.quote && invalid.includes(value.quote.id)
+    changeDrafts(values => { const value = values[groupId]; return value?.quote && invalid.includes(value.quote.id)
       ? { ...values, [groupId]: { ...value, quote: null } } : values; });
     setAction(value => value && page.items.some(item => item.id === value.message.id && (item.latest_mutation === "REVOKED" || !item.ticket_creatable)) ? null : value);
-    requestAnimationFrame(() => {
-      if (!relevant(groupId, boundary, generation, groupGeneration) || sequence !== messageSequence.current || !timeline.current) return;
-      if (contextId) return;
-      if (before) timeline.current.scrollTop = previousTop + timeline.current.scrollHeight - previousHeight;
-      else if (followingRef.current) timeline.current.scrollTop = timeline.current.scrollHeight;
-    });
-  }, [request, scope, selectedGroup, t]);
+    return page;
+  }, [request, scope, selectedGroup, t, changeDrafts]);
   const run = async (work: () => Promise<unknown>) => {
     if (inFlight.current) return;
     const boundary = scope, generation = authorization.current;
-    inFlight.current = true; setBusy(true); setError(null);
-    try { await work(); } catch (failure) { if (mounted.current && current.current.scope === boundary && authorization.current === generation
+    setBusy(true); setError(null);
+    const task = work(); inFlight.current = task;
+    try { await task; } catch (failure) { if (mounted.current && current.current.scope === boundary && authorization.current === generation
       && !(failure instanceof DOMException && failure.name === "AbortError")) setError(operatorFailureMessage(failure, t("groups.failed"))); }
-    finally { inFlight.current = false; if (mounted.current) setBusy(false); }
+    finally { inFlight.current = null; if (mounted.current) setBusy(false); }
   };
+  useLayoutEffect(() => {
+    const region = timeline.current, place = pendingScroll.current;
+    if (!region || !place) return;
+    pendingScroll.current = null;
+    region.scrollTop = place === "latest" ? region.scrollHeight : place.top + region.scrollHeight - place.height;
+  }, [messages, group?.id, loading]);
+  const shownGroup = group?.id;
   useEffect(() => {
-    if (!active) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void loadGroups(undefined, controller.signal).catch(failure => { if (!controller.signal.aborted && !isAbortError(failure)) setError(operatorFailureMessage(failure, t("groups.failed"))); });
-    }, 0);
-    return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [active, loadGroups, t]);
+    // Loaded photos, a taller composer or a rotated phone must not hide the latest message.
+    const region = timeline.current, list = region?.firstElementChild;
+    if (!region || !list) return;
+    const observer = new ResizeObserver(() => { if (followingRef.current && !current.current.context) region.scrollTop = region.scrollHeight; });
+    observer.observe(region); observer.observe(list);
+    return () => observer.disconnect();
+  }, [shownGroup, loading]);
   useEffect(() => {
     recordingGeneration.current++;
     const capture = recorder.current;
@@ -395,12 +339,12 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     const groupId = selectedGroup, boundary = scope, generation = authorization.current, groupGeneration = groupId ? groupEpoch.current.get(groupId) ?? 0 : 0;
     const sequenceFence = messageSequence;
     const timer = window.setTimeout(() => {
-      setGroup(null); setMessages([]); setAction(null); setParticipants([]); setParticipantOpen(false); setIncoming(0); setFollowing(true); followingRef.current = true; setContextMode(false); setContextTarget(null); unreadSnapshot.current.clear(); lastRead.current = "";
+      setGroup(null); setMessages([]); setAction(null); setParticipants([]); setMention(null); setNotice(null); setNewFrom(null); setConversation(null); setPeople(null); setDetailsOverlay(false); setIncoming(0); setFollowing(true); followingRef.current = true; setContextMode(false); setContextTarget(null); unreadSnapshot.current.clear(); lastRead.current = "";
       if (!groupId) { setSettledGroupId(null); setLoading(false); return; }
       setLoading(true);
-      void Promise.all([request("GROUP_SHOW", { group_id: groupId }, controller.signal), loadMessages(controller.signal, undefined, current.current.context ?? undefined)]).then(([value]) => {
+      void Promise.all([request("GROUP_SHOW", { group_id: groupId }, controller.signal), loadMessages(controller.signal, undefined, current.current.context ?? undefined)]).then(([value, page]) => {
         if (!controller.signal.aborted && relevant(groupId, boundary, generation, groupGeneration)) {
-          setGroup(value); setDenied(false);
+          setGroup(value); setDenied(false); setNewFrom(current.current.context ? null : firstUnread(page?.items ?? [], value.unread_count));
         }
       }).catch(failure => { if (!controller.signal.aborted && !isAbortError(failure)) setError(operatorFailureMessage(failure, t("groups.failed"))); })
         .finally(() => { if (!controller.signal.aborted) { setSettledGroupId(groupId); setLoading(false); } });
@@ -440,8 +384,8 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     const controller = new AbortController(), sequence = ++participantSequence.current;
     const boundary = scope, groupId = selectedGroup, generation = authorization.current, groupGeneration = groupEpoch.current.get(groupId) ?? 0;
     const timer = window.setTimeout(() => { void request("GROUP_PARTICIPANTS", { group_id: groupId, query: participantQuery }, controller.signal)
-      .then(values => { if (!controller.signal.aborted && relevant(groupId, boundary, generation, groupGeneration) && sequence === participantSequence.current) setParticipants(values); })
-      .catch(failure => { if (!controller.signal.aborted && !isAbortError(failure)) setError(t("groups.participantsFailed")); }); }, 250);
+      .then(values => { if (!controller.signal.aborted && relevant(groupId, boundary, generation, groupGeneration) && sequence === participantSequence.current) { setParticipants(values); setParticipantsFor(participantQuery); } })
+      .catch(failure => { if (!controller.signal.aborted && !isAbortError(failure)) { setParticipantsFor(participantQuery); setError(t("groups.participantsFailed")); } }); }, 250);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [active, participantOpen, participantQuery, request, scope, selectedGroup, t]);
   useVisibleRefresh(async signal => {
@@ -450,7 +394,6 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   }, active);
   useVisibleRefresh(async signal => {
     try {
-      await loadGroups(undefined, signal);
       if (selectedGroup) {
         const groupId = selectedGroup, boundary = scope, generation = authorization.current, groupGeneration = groupEpoch.current.get(groupId) ?? 0;
         const value = await request("GROUP_SHOW", { group_id: groupId }, signal);
@@ -460,7 +403,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
       await loadTickets(undefined, signal);
     }
     catch (failure) { if (!signal?.aborted && !isAbortError(failure)) setError(t("groups.stale")); }
-  }, active && !busy && !denied);
+  }, active && Boolean(selectedGroup) && !busy && !denied);
   useEffect(() => {
     const frame = requestAnimationFrame(() => void markVisibleRead());
     return () => cancelAnimationFrame(frame);
@@ -475,7 +418,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
       : intent.operation === "GROUP_CREATE_TICKET" ? { ...base, kind: "CREATE", message_id: intent.input.message_id }
       : { ...base, kind: "LINK", message_id: intent.input.message_id, target_ticket_number: intent.input.ticket_number };
     // Persist before dispatch; storage failure blocks the write rather than losing the retry fence.
-    persistRecovery([...recoveryRef.current, receipt]);
+    persistRecovery([...recoveryRef.current, receipt]); setPendingOperation(receipt.operation_id);
     if (intent.operation === "GROUP_SEND") submittedSends.current.set(receipt.operation_id, intent.input);
     let result: { accepted: true; ticket_number?: string };
     try {
@@ -491,23 +434,28 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
       // Only authoritative operation recovery may release this fence.
       if (failure instanceof DOMException && failure.name === "AbortError") throw failure;
       if ((failure as { noEffect?: boolean }).noEffect === true) { removeRecovery(receipt.operation_id); submittedSends.current.delete(receipt.operation_id); throw operatorLocalFailure(t("groups.failed")); }
-      throw operatorLocalFailure(t("groups.unknown"));
-    }
+      // The check beside the composer takes over from the dialog.
+      setAction(null); throw operatorLocalFailure(t("groups.unknown"));
+    } finally { setPendingOperation(value => value === receipt.operation_id ? null : value); }
     if (current.current.scope !== boundary || !mounted.current || authorization.current !== generation || (groupEpoch.current.get(groupId) ?? 0) !== groupGeneration) return;
     if (receipt.kind === "CREATE" || receipt.kind === "LINK") {
       const confirmation = await request("GROUP_TICKET_RECEIPT", { ...receipt, action: "LOOKUP" });
       setRecoveryStates(values => ({ ...values, [receipt.operation_id]: confirmation.state }));
-      if (confirmation.state !== "COMPLETE") { setNotice(t(confirmation.state === "PARTIAL" ? "groups.partialLink" : "groups.pending")); return; }
+      if (confirmation.state !== "COMPLETE") { setAction(null); setNotice(t(confirmation.state === "PARTIAL" ? "groups.partialLink" : "groups.pending")); return; }
     }
     removeRecovery(receipt.operation_id);
-    if (intent.operation === "GROUP_SEND") setDrafts(values => {
+    if (intent.operation === "GROUP_SEND") changeDrafts(values => {
       const value = values[groupId];
       return value && groupDraftMatchesSend(value, intent.input) ? { ...values, [groupId]: emptyDraft() } : values;
     });
     submittedSends.current.delete(receipt.operation_id);
+    notifyConversationsChanged();
     if (!relevant(groupId, boundary, generation, groupGeneration)) return;
-    setNotice(t("groups.accepted")); setAction(null);
-    if (result.ticket_number) setNotice(t("groups.ticketSaved", { number: result.ticket_number }));
+    // Ticks on the message say the rest, so this line is for screen readers only.
+    setNotice(receipt.kind === "SEND" || receipt.kind === "REACTION" ? t("groups.accepted")
+      : result.ticket_number ? t(receipt.kind === "LINK" ? "groupChat.caseLinked" : "groups.ticketSaved", { number: result.ticket_number }) : t("groups.ticketLinkComplete"));
+    setAction(null);
+    if (receipt.kind === "SEND" && current.current.context === null) { setFollowing(true); followingRef.current = true; setIncoming(0); unreadSnapshot.current.clear(); }
     await loadMessages(undefined, undefined, current.current.context ?? undefined); await loadTickets();
   };
   const reconcile = async (receipt: Recovery, mode: "lookup" | "cancel" | "repair" = "lookup") => {
@@ -523,7 +471,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     if ((result.state === "NOT_APPLIED" || result.state === "CANCELLED") && (!("terminal" in result) || result.terminal !== true)) { setNotice(t("groups.pending")); return; }
     removeRecovery(receipt.operation_id);
     const submitted = submittedSends.current.get(receipt.operation_id);
-    if (result.state === "ADMITTED" && receipt.kind === "SEND" && submitted) setDrafts(values => {
+    if (result.state === "ADMITTED" && receipt.kind === "SEND" && submitted) changeDrafts(values => {
       const value = values[receipt.group_id]; return value && groupDraftMatchesSend(value, submitted) ? { ...values, [receipt.group_id]: emptyDraft() } : values;
     });
     submittedSends.current.delete(receipt.operation_id);
@@ -532,7 +480,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
   };
   const upload = async (files: File[], target: string) => {
     const activeGroup = group;
-    if (!activeGroup || activeGroup.id !== target || !writable) return;
+    if (!activeGroup || activeGroup.id !== target || !typeable) return;
     const boundary = scope, generation = authorization.current, value = draftsRef.current[target] ?? emptyDraft();
     const groupGeneration = groupEpoch.current.get(target) ?? 0;
     const currentUpload = () => mounted.current && current.current.scope === boundary && authorization.current === generation
@@ -577,7 +525,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (!relevant(groupId, boundary, generation, groupGeneration) || captureGeneration !== recordingGeneration.current) { stream.getTracks().forEach(track => track.stop()); return; }
       const instance = new MediaRecorder(stream, { mimeType: mime });
-      const active: Recording = { instance, stream, discard: false, group: groupId, scope: boundary };
+      const active: Recording = { instance, stream, discard: false, send: false, group: groupId, scope: boundary };
       recorder.current = active;
       const chunks: BlobPart[] = [];
       let bytes = 0;
@@ -588,7 +536,16 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
       };
       instance.onstop = () => {
         clearTimeout(active.timer); stream.getTracks().forEach(track => track.stop()); recorder.current = null; setRecording(false);
-        if (!active.discard && relevant(groupId, boundary, generation, groupGeneration)) void run(() => upload([new File(chunks, "voice-message.webm", { type: "audio/webm" })], groupId));
+        if (!active.discard && relevant(groupId, boundary, generation, groupGeneration)) {
+          const file = new File(chunks, "voice-message.webm", { type: "audio/webm" });
+          // An action that is still running must not swallow the recording.
+          void Promise.resolve(inFlight.current).catch(() => undefined).then(() => run(async () => {
+            const before = draftsRef.current[groupId]?.attachments.length ?? 0;
+            await upload([file], groupId);
+            const value = draftsRef.current[groupId];
+            if (active.send && value && value.attachments.length > before && relevant(groupId, boundary, generation, groupGeneration)) await mutate({ operation: "GROUP_SEND", input: sendInput(groupId, value) });
+          }));
+        }
         else chunks.length = 0;
       };
       instance.onerror = () => { active.discard = true; clearTimeout(active.timer); stream.getTracks().forEach(track => track.stop()); recorder.current = null; setRecording(false); setError(t("groups.voiceFailed")); };
@@ -598,29 +555,149 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
     } catch { setError(t("groups.voiceFailed")); }
     finally { recordStarting.current = false; }
   };
-  const openTicketAction = (message: Message, mode: "create" | "link") => {
-    setAction({ message, mode }); setTitle((message.message_text || group?.name || "").slice(0, 200)); setNumber(""); setTeam(""); setTeams([]);
-    if (mode === "create") void run(async () => {
-      const groupId = selectedGroup, boundary = scope, generation = authorization.current, groupGeneration = groupId ? groupEpoch.current.get(groupId) ?? 0 : 0;
-      const values = await request("GROUP_TEAMS", {});
-      if (groupId && relevant(groupId, boundary, generation, groupGeneration)) { setTeams(values); setTeam(values[0]?.id ?? ""); }
-    });
+  const caseTitle = (message: Message) => (message.message_text?.trim().split("\n")[0] || group?.name || "").slice(0, 200);
+  const createCase = (message: Message, title: string, team: string) => mutate({ operation: "GROUP_CREATE_TICKET", input: {
+    group_id: group!.id, message_id: message.id, request_token: crypto.randomUUID(), title, target_group_id: team } });
+  const openCase = (message: Message) => void run(async () => {
+    const groupId = selectedGroup, boundary = scope, generation = authorization.current, groupGeneration = groupId ? groupEpoch.current.get(groupId) ?? 0 : 0;
+    const values = await request("GROUP_TEAMS", {});
+    if (!groupId || !relevant(groupId, boundary, generation, groupGeneration)) return;
+    // One step when the team is certain; otherwise the dialog asks and nobody guesses.
+    const team = values.length === 1 ? values[0] : values.find(item => item.id === conversation?.team_id);
+    if (team) { await createCase(message, caseTitle(message), team.id); return; }
+    setTeams(values); setAction({ message, mode: "create" });
+  });
+  const sendInput = (groupId: string, value: Draft): SendInput => ({ group_id: groupId, request_token: crypto.randomUUID(), message: value.text,
+    mentions: value.mentions.map(item => item.id), upload_cache_id: value.cache, upload_store_ids: value.attachments.map(item => item.id),
+    ...(value.quote ? { reply_to_message_id: value.quote.id } : {}) });
+  const submit = () => {
+    if (!group || !writable || !draft || recording || (!draft.text.trim() && !draft.attachments.length)) return;
+    setMention(null);
+    void run(() => mutate({ operation: "GROUP_SEND", input: sendInput(group.id, draft) }));
   };
-  const submit = (event: FormEvent) => {
-    event.preventDefault(); if (!group || !writable || !draft || recording || (!draft.text.trim() && !draft.attachments.length)) return;
-    const input: SendInput = { group_id: group.id, request_token: crypto.randomUUID(), message: draft.text,
-      mentions: draft.mentions.map(item => item.id), upload_cache_id: draft.cache, upload_store_ids: draft.attachments.map(item => item.id),
-      ...(draft.quote ? { reply_to_message_id: draft.quote.id } : {}) };
+  // Only a delivery that ended without reaching WhatsApp is offered again, as a new message.
+  const retryFailed = (message: Message) => {
+    if (!group || !writable || message.delivery_state !== "FAILED_TERMINAL" || !message.message_text) return;
+    const input: SendInput = { group_id: group.id, request_token: crypto.randomUUID(), message: message.message_text, mentions: [], upload_cache_id: crypto.randomUUID(), upload_store_ids: [],
+      ...(message.quoted_message ? { reply_to_message_id: message.quoted_message.id } : {}) };
     void run(() => mutate({ operation: "GROUP_SEND", input }));
   };
-  const jumpLatest = () => { setFollowing(true); followingRef.current = true; setIncoming(0); unreadSnapshot.current.clear(); void run(() => loadMessages()); };
-  const formatTime = (value: string) => formatDateTime(value, locale);
-  const actionable = (message: Message) => message.latest_mutation !== "REVOKED";
+  const jumpLatest = () => {
+    const unseen = new Set(unreadSnapshot.current);
+    setFollowing(true); followingRef.current = true; setIncoming(0); unreadSnapshot.current.clear();
+    void run(async () => {
+      const page = await loadMessages();
+      if (page && unseen.size) setNewFrom([...page.items].reverse().find(item => !item.from_me && unseen.has(item.id))?.id ?? null);
+    });
+  };
+  const showMessage = (id: string) => { setDetailsOverlay(false); void run(() => loadMessages(undefined, undefined, id)); };
+  // Optional helpers of the shared pieces. Their failures never clear the chat; the group checks above do that.
+  const execute: WorkspaceExecutor = useCallback(async <T,>(operation: string, input: Record<string, unknown>, signal?: AbortSignal) => {
+    const response = await fetch("/api/inbox", { method: "POST", cache: "no-store", signal,
+      headers: { ...mutationHeaders, "content-type": "application/json" }, body: JSON.stringify({ operation, input }) });
+    const value = await response.json().catch(() => null);
+    if (!response.ok) throw Object.assign(new Error("Workspace request failed"), { status: response.status, code: (value as { code?: string } | null)?.code });
+    return value as T;
+  }, [mutationHeaders]);
+  const groupName = group?.name ?? "";
+  useEffect(() => {
+    if (!active || !shownGroup) return;
+    const controller = new AbortController();
+    // The list row knows the number and team; the chat works without them.
+    void execute<ConversationPage>("CONVERSATION_LIST", { view: "all", kind: "group", query: groupName.slice(0, 160) }, controller.signal)
+      .then(page => { if (!controller.signal.aborted && current.current.group === shownGroup) setConversation(page.items?.find(item => item.kind === "group" && item.id === shownGroup) ?? null); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [active, shownGroup, groupName, execute]);
+  const detailsShown = Boolean(group) && (wide ? detailsColumn : detailsOverlay);
+  const peopleWanted = Boolean(active && shownGroup && people === null && (detailsShown || messages.some(item => item.message_text && /@[0-9]/u.test(item.message_text))));
+  useEffect(() => {
+    if (!peopleWanted || !shownGroup) return;
+    const controller = new AbortController();
+    const boundary = scope, generation = authorization.current, groupGeneration = groupEpoch.current.get(shownGroup) ?? 0;
+    void request("GROUP_PARTICIPANTS", { group_id: shownGroup, query: "" }, controller.signal)
+      .then(values => { if (!controller.signal.aborted && relevant(shownGroup, boundary, generation, groupGeneration)) setPeople(values); })
+      .catch(failure => { if (!controller.signal.aborted && !isAbortError(failure)) setPeople("failed"); });
+    return () => controller.abort();
+  }, [peopleWanted, shownGroup, request, scope]);
+
+  const editText = (text: string) => { if (!group) return;
+    updateDraft(group.id, value => ({ ...value, text, mentions: value.mentions.filter(person => groupMentionAppears(text, person.mention_token)) })); };
+  const typed = (text: string) => {
+    editText(text);
+    const at = mentionAtCaret(text, composer.current?.selectionStart ?? text.length);
+    setMention(value => at ? { ...at, index: value?.query === at.query ? value.index : 0 } : null);
+  };
+  const insert = (text: string, from?: number) => {
+    const value = draftsRef.current[group!.id]?.text ?? "", field = composer.current;
+    const start = from ?? field?.selectionStart ?? value.length, end = field?.selectionEnd ?? value.length;
+    const next = value.slice(0, start) + text + value.slice(Math.max(start, end));
+    if (next.length > 4096) return null;
+    editText(next);
+    requestAnimationFrame(() => { composer.current?.focus(); composer.current?.setSelectionRange(start + text.length, start + text.length); });
+    return next;
+  };
+  const startMention = () => {
+    const value = draft?.text ?? "", start = composer.current?.selectionStart ?? value.length;
+    const mark = start > 0 && !/\s/u.test(value[start - 1]!) ? " @" : "@";
+    if (insert(mark) !== null) setMention({ start: start + mark.length - 1, query: "", index: 0 });
+  };
+  // While the server searches, the people who are already here are narrowed down, so Enter never picks an old result.
+  const wanted = participantQuery.toLocaleLowerCase();
+  const candidates = !mention ? [] : participantsFor === participantQuery ? participants
+    : participants.filter(person => person.name.toLocaleLowerCase().includes(wanted) || (person.phone ?? "").includes(wanted));
+  const candidateCount = candidates.length, candidateIndex = Math.min(mention?.index ?? 0, Math.max(0, candidateCount - 1));
+  const usablePerson = (person: Participant) => mentionUsable(person, draft?.mentions ?? [], draft?.text.length ?? 0);
+  const pickMention = (person: Participant) => {
+    if (!group || !mention || !usablePerson(person)) return;
+    if (insert(`@${person.mention_token} `, mention.start) === null) return;
+    updateDraft(group.id, value => ({ ...value, mentions: [...value.mentions, person] }));
+    setMention(null);
+  };
+  const mentionListId = "wx-group-mention-list";
+  const mentionKeys = (event: KeyboardEvent) => {
+    if (!mention || event.target !== composer.current || event.nativeEvent.isComposing) return;
+    const step = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    const person = candidates[candidateIndex];
+    if (step && person) setMention({ ...mention, index: (candidateIndex + step + candidateCount) % candidateCount });
+    else if (event.key === "Escape") setMention(null);
+    else if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey && person) { if (usablePerson(person)) pickMention(person); else setMention(null); }
+    else return;
+    event.preventDefault(); event.stopPropagation();
+  };
+  useEffect(() => {
+    const field = composer.current;
+    if (!field) return;
+    if (candidateCount) { field.setAttribute("aria-controls", mentionListId); field.setAttribute("aria-activedescendant", `${mentionListId}-${candidateIndex}`); }
+    else { field.removeAttribute("aria-controls"); field.removeAttribute("aria-activedescendant"); }
+  }, [candidateCount, candidateIndex]);
+  const removeFile = (file: Upload) => { if (!group || !draft) return;
+    const groupId = group.id, boundary = scope, generation = authorization.current, groupGeneration = groupEpoch.current.get(groupId) ?? 0, cache = draft.cache;
+    void run(async () => {
+      await request("GROUP_REMOVE_UPLOAD", { group_id: groupId, upload_cache_id: cache, upload_store_id: file.id });
+      if (mounted.current && current.current.scope === boundary && authorization.current === generation && (groupEpoch.current.get(groupId) ?? 0) === groupGeneration)
+        updateDraft(groupId, value => ({ ...value, attachments: value.attachments.filter(item => item.id !== file.id) }));
+    });
+  };
+  const toggleDetails = () => { if (wide) setDetailsColumn(value => !value); else setDetailsOverlay(value => !value); };
+
+  const root = useRef<HTMLElement>(null), immersive = Boolean(selectedGroup) && active;
+  useEffect(() => {
+    // iOS keeps the page height when its keyboard opens; the visible part is the viewport's.
+    const element = root.current, viewport = window.visualViewport;
+    if (!phone || !immersive || !element || !viewport) return;
+    const fit = () => { element.style.setProperty("--wx-visual-block-size", `${viewport.height}px`); element.style.setProperty("--wx-visual-offset", `${viewport.offsetTop}px`); };
+    fit(); viewport.addEventListener("resize", fit); viewport.addEventListener("scroll", fit);
+    return () => { viewport.removeEventListener("resize", fit); viewport.removeEventListener("scroll", fit);
+      element.style.removeProperty("--wx-visual-block-size"); element.style.removeProperty("--wx-visual-offset"); };
+  }, [phone, immersive]);
   const button = "wx-button wx-button-secondary";
-  const activeRecovery = recovery.filter(item => item.group_id === selectedGroup);
-  const inlineListError = Boolean(error && !activeRecovery.length && !groups.length && !selectedGroup);
+  // A change that is still on its way is not uncertain yet, so it asks for nothing.
+  const activeRecovery = recovery.filter(item => item.group_id === selectedGroup && item.operation_id !== pendingOperation);
+  const sending = pendingOperation !== null;
+  const fieldDisabled = !group?.send_available || !recoveryReady || denied || activeRecovery.length > 0;
   const groupLoading = (loading && Boolean(selectedGroup) && group?.id !== selectedGroup) || Boolean(active && selectedGroup && group?.id !== selectedGroup && settledGroupId !== selectedGroup && !denied);
-  const reloadGroups = () => void run(async () => {
+  const reload = () => void run(async () => {
     const groupId = selectedGroup, boundary = scope, generation = authorization.current;
     const groupGeneration = groupId ? groupEpoch.current.get(groupId) ?? 0 : 0;
     await request("GROUP_CHECK", groupId ? { group_id: groupId } : {});
@@ -629,139 +706,85 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
       || (groupId && (groupEpoch.current.get(groupId) ?? 0) !== groupGeneration)) return;
     if (groupId) deniedGroups.current.delete(groupId);
     setDenied(false); setError(null); if (value) setGroup(value);
-    await loadGroups();
     if (groupId) { await loadMessages(undefined, undefined, current.current.context ?? undefined); await loadTickets(); }
   });
-  return <section className="wx-group" dir={direction} aria-label={t("groups.title")}>
-    {error && !inlineListError ? <div className="wx-group-feedback" role="alert"><p>{error}</p><button type="button" className={button} disabled={busy} onClick={reloadGroups}>{t("groups.reload")}</button></div> : null}
-    <p role="status" className="wx-group-notice">{notice}</p>
-    {activeRecovery.map(item => <div className="wx-group-feedback" key={item.operation_id}>
-      <p>{t("groups.unknown")}</p><button type="button" className={button} disabled={busy} onClick={() => void run(() => reconcile(item))}>{t("groups.checkSubmission")}</button>
-      {recoveryStates[item.operation_id] === "PARTIAL" ? <button type="button" className={button} disabled={busy || !canWrite || denied}
-        onClick={() => void run(() => reconcile(item, "repair"))}>{t("groups.finishTicketLink")}</button>
-        : <button type="button" className={button} disabled={busy || !canWrite || denied}
-          onClick={() => void run(() => reconcile(item, "cancel"))}>{t(item.kind === "SEND" || item.kind === "REACTION" ? "groups.cancelIfUnadmitted" : "groups.cancelTicketIfUnadmitted")}</button>}
-    </div>)}
-    <div className="wx-group-layout" data-selected={Boolean(selectedGroup)}>
-      <aside className="wx-group-list" aria-label={t("groups.title")}>
-        <label htmlFor="wx-group-scope">{t("groups.scope")}<select id="wx-group-scope" ref={chooser} value={filter} onChange={event => setFilter(event.target.value as Scope)}>
-          {(["MY", "TEAM", "UNASSIGNED", "ALL"] as const).map(value => <option key={value} value={value}>{t(`groups.scope.${value}`)}</option>)}
-        </select></label>
-        {inlineListError ? <div className="wx-group-feedback wx-group-inline-feedback" role="alert"><p>{error}</p><button type="button" className={button} disabled={busy} onClick={reloadGroups}>{t("groups.reload")}</button></div> :
-          !groups.length ? <p>{t(isOwner ? "groups.emptyOwner" : "groups.empty")}</p> : <ul>{groups.map(item => <li key={item.id}><button type="button" className="wx-group-choice"
-          aria-current={selectedGroup === item.id ? "true" : undefined} onClick={() => selectGroup(item.id)}>
-          <b><bdi dir="auto">{item.name}</bdi></b><span>{t(`groups.scope.${item.access_scope}`)}</span>
-          {item.unread_count ? <span>{t("groups.unread", { count: formatNumber(item.unread_count, locale) })}</span> : null}
-        </button></li>)}</ul>}
-        {groupCursor ? <button type="button" className={button} disabled={busy} onClick={() => void run(() => loadGroups(groupCursor))}>{t("groups.moreGroups")}</button> : null}
-      </aside>
-      <div className="wx-group-conversation" aria-busy={groupLoading}>
-        <button type="button" className={`${button} wx-group-back`} onClick={() => { selectGroup(null); requestAnimationFrame(() => chooser.current?.focus()); }}>{t("groups.back")}</button>
-        {groupLoading ? <p>{t("groups.loading")}</p> : !group ? <p>{t(selectedGroup ? "groups.unavailable" : "groups.choose")}</p> : <>
-          <header className="wx-group-header"><h2 ref={heading} tabIndex={-1}><bdi dir="auto">{group.name}</bdi></h2><span>{t("groups.whatsapp")}</span></header>
+  const headerMenu: MenuAction[] = group && onSetUpGroup ? [{ id: "setup", icon: "settings", label: t("groupChat.setUp"), onSelect: () => onSetUpGroup(group.id) }] : [];
+  const feedback = error && !action ? <div className="wx-group-feedback" role="alert"><p>{error}</p>
+    {activeRecovery.length ? null : <button type="button" className={button} disabled={busy} onClick={reload}>{t("groups.reload")}</button>}</div> : null;
+  const quoteCase = draft?.quote ? tickets.find(item => item.links.some(link => link.message_id === draft.quote!.id))?.ticket_number ?? null : null;
+  return <section ref={root} className="wx-group" dir={direction} aria-label={t("groups.title")} data-phone-immersive={immersive ? "" : undefined}
+    data-details={wide && detailsShown ? "" : undefined}>
+    <div className="wx-group-conversation" aria-busy={groupLoading}>
+      {groupLoading || !group ? <>
+        {selectedGroup ? <div className="wx-group-bar"><button type="button" className={button} onClick={() => selectGroup(null)}>{t("groups.back")}</button></div> : null}
+        {feedback}
+        {groupLoading ? <p className="wx-group-state" role="status">{t("groups.loading")}</p>
+          : <EmptyNote icon="chat" title={t(selectedGroup ? "groups.unavailable" : "groups.choose")} />}
+      </> : <>
+        <ConversationHeader name={group.name} group headingRef={heading} onBack={() => selectGroup(null)}
+          status={conversation?.mine ? t("groupChat.answering") : conversation?.team ?? conversation?.connection_name ?? t("groups.whatsapp")}
+          menu={headerMenu.length ? headerMenu : undefined} onDetails={toggleDetails} detailsOpen={detailsShown} />
+        <div className="wx-group-stage">
           <ScrollRegion ref={timeline} className="wx-group-history" aria-label={t("groups.history")} onScroll={() => {
             const region = timeline.current; if (!region) return;
             const near = region.scrollHeight - region.scrollTop - region.clientHeight < 64;
             setFollowing(near); followingRef.current = near; if (near) void markVisibleRead();
           }}>
-            {older ? <button type="button" className={button} disabled={busy} onClick={() => void run(() => loadMessages(undefined, older))}>{t("groups.older")}</button> : null}
-            <ol className="wx-group-messages">{[...messages].reverse().map(message => <li key={message.id} id={`wx-group-message-${message.id}`}
-              tabIndex={-1} ref={message.id === messages.find(value => !value.from_me)?.id ? latest : undefined} data-message-id={message.id} data-team={message.from_me} data-source-target={contextTarget?.id === message.id || undefined}>
-              <header><b><bdi>{message.participant_name || t(message.from_me ? "groups.yourTeam" : "groups.participant")}</bdi></b>
-                {message.sender_phone ? <bdi dir="ltr">{message.sender_phone}</bdi> : null}
-                <time dateTime={message.provider_timestamp}>{formatTime(message.provider_timestamp)}</time></header>
-              {message.quoted_message ? <button type="button" className="wx-group-quote" onClick={() => void run(() => loadMessages(undefined, undefined, message.quoted_message!.id))}>
-                <bdi>{message.quoted_message.author}</bdi><span dir="auto">{message.quoted_message.text || t("groups.attachment")}</span></button> : null}
-              {message.quote_unavailable && !message.quoted_message ? <p className="wx-group-quote">{t("groups.quoteUnavailable")}</p> : null}
-              <p dir="auto">{actionable(message) ? message.message_text || (message.media_kind ? "" : t("groups.emptyText")) : t("groups.revoked")}</p>
-              {message.latest_mutation === "EDITED" ? <small>{t("groups.edited")}</small> : null}
-              {active && actionable(message) && message.media_available ? <GroupMedia key={`${group.id}:${message.id}`} groupId={group.id} message={message} headers={mutationHeaders}
-                accessDenied={groupId => groupId ? clearGroupAccess(groupId) : clearAccess()} visible={active} /> : null}
-              {message.delivery_state ? <p className="wx-group-meta">{t(`groups.delivery.${message.delivery_state}`)}</p> : null}
-              {message.delivery_hold_reason ? <p className="wx-group-meta">{t("groups.deliveryHeld")}</p> : null}
-              {message.reaction_active_emoji ? <span>{t("groups.reactionCurrent", { emoji: message.reaction_active_emoji })}</span> : null}
-              {message.reaction_delivery_state ? <span>{t("groups.reactionState", { state: t(`groups.delivery.${message.reaction_delivery_state}`) })}</span> : null}
-              {canWrite && actionable(message) ? <div className="wx-card-actions">
-                {message.quote_allowed ? <button type="button" className={button} disabled={!writable} onClick={() => {
-                  updateDraft(group.id, value => ({ ...value, quote: message })); composer.current?.focus();
-                }}>{t("groups.quoteReply")}</button> : null}
-                {message.ticket_creatable ? <><button type="button" className={button} disabled={busy || unresolved || !recoveryReady || denied} onClick={() => openTicketAction(message, "create")}>{t("groups.createTicket")}</button>
-                  <button type="button" className={button} disabled={busy || unresolved || !recoveryReady || denied} onClick={() => openTicketAction(message, "link")}>{t("groups.linkTicket")}</button></> : null}
-                {group.reactions_available ? <label htmlFor={`wx-group-reaction-${message.id}`}>{t("groups.react")}<select id={`wx-group-reaction-${message.id}`} value="" disabled={busy || unresolved || !recoveryReady || denied}
-                  onChange={event => { const emoji = event.target.value; if (!emoji) return; void run(() => mutate({ operation: "GROUP_REACTION", input: {
-                    group_id: group.id, message_id: message.id, request_token: crypto.randomUUID(), ...(emoji === "remove" ? { removed: true } : { emoji }) } })); }}>
-                  <option value="">{t("groups.chooseReaction")}</option><option value="👍">{t("groups.reactionLike")}</option><option value="❤️">{t("groups.reactionThanks")}</option>
-                  {message.reaction_active_emoji ? <option value="remove">{t("groups.removeReaction")}</option> : null}
-                </select></label> : null}
-              </div> : null}
-            </li>)}</ol>
-            {!messages.length ? <p>{t("groups.noMessages")}</p> : null}
-          </ScrollRegion>
-          {incoming || contextMode || !following ? <button type="button" className={button} disabled={busy} onClick={jumpLatest}>{t(incoming ? "groups.newMessages" : "groups.latest", { count: incoming })}</button> : null}
-          <details className="wx-group-related"><summary>{t("groups.relatedTickets")}</summary>
-            <label htmlFor="wx-group-ticket-filter">{t("groups.ticketStatus")}<select id="wx-group-ticket-filter" value={ticketFilter} onChange={event => setTicketFilter(event.target.value as typeof ticketFilter)}>
-              {(["OPEN", "CLOSED", "ALL"] as const).map(value => <option key={value} value={value}>{t(`groups.ticketStatus.${value}`)}</option>)}</select></label>
-            {!tickets.length ? <p>{t("groups.noTickets")}</p> : <ul>{tickets.map(ticket => <li key={ticket.ticket_number}>
-              <button type="button" className={button} onClick={() => selectTicket(ticket.ticket_number)}><bdi>#{ticket.ticket_number}</bdi> <bdi>{ticket.title}</bdi></button>
-              <p><bdi>{ticket.team}</bdi> · <bdi>{ticket.owner || t("groups.unassigned")}</bdi> · {t(`groups.ticketStatus.${ticket.state_category}`)}</p>
-              {ticket.links.map(link => <button type="button" key={link.message_id} className={button} disabled={busy} onClick={() => void run(() => loadMessages(undefined, undefined, link.message_id))}>{t("groups.sourceMessage")}</button>)}
-            </li>)}</ul>}
-            {ticketCursor ? <button type="button" className={button} disabled={busy} onClick={() => void run(() => loadTickets(ticketCursor))}>{t("groups.moreTickets")}</button> : null}
-          </details>
-          {canWrite ? <form className="wx-group-composer" onSubmit={submit}>
-            <p>{t("groups.senderTeam")}</p>
-            {draft?.quote ? <div className="wx-group-quote"><bdi>{draft.quote.participant_name || t("groups.participant")}</bdi><p dir="auto">{draft.quote.message_text || t("groups.attachment")}</p>
-              <button type="button" className={button} disabled={busy || unresolved} onClick={() => { updateDraft(group.id, value => ({ ...value, quote: null })); composer.current?.focus(); }}>{t("groups.cancelQuote")}</button></div> : null}
-            <label htmlFor="wx-group-message">{t("groups.message")}<textarea id="wx-group-message" ref={composer} dir="auto" rows={4} maxLength={4096} disabled={!writable || recording}
-              value={draft?.text ?? ""} onChange={event => updateDraft(group.id, value => ({ ...value, text: event.target.value,
-                mentions: value.mentions.filter(person => groupMentionAppears(event.target.value, person.mention_token)) }))} /></label>
-            <div className="wx-group-actions"><button type="button" className={button} disabled={!writable || recording} aria-expanded={participantOpen} onClick={() => setParticipantOpen(value => !value)}>{t("groups.mention")}</button>
-              {group.media_capabilities.accepted.length ? <AttachmentFilePicker id="wx-group-files" disabled={!writable || recording} empty={!draft?.attachments.length && !busy}
-                accept={group.media_capabilities.accepted.map(rule => rule.mime_type).join(",")}
-                onSelect={files => void run(() => upload(files, group.id))} /> : null}
-              {group.media_capabilities.voice_recording ? recording ? <><button type="button" className={button} onClick={() => stopRecording(false)}>{t("groups.stopVoice")}</button>
-                <button type="button" className={button} onClick={() => stopRecording(true)}>{t("groups.discardVoice")}</button></> : <button type="button" className={button} disabled={!writable} onClick={() => void startVoice()}>{t("groups.recordVoice")}</button> : null}
+            <div className="wx-group-scroll">
+              {older ? <button type="button" className={`${button} wx-group-older`} disabled={busy} onClick={() => void run(() => loadMessages(undefined, older))}>{t("groups.older")}</button> : null}
+              {messages.length ? <GroupThread groupId={group.id} messages={messages} tickets={tickets} people={Array.isArray(people) ? people : []} newFrom={newFrom}
+                highlighted={contextTarget?.id ?? null} latestRef={latest} canWrite={canWrite} ready={ready} writable={writable} reactions={group.reactions_available}
+                active={active} headers={mutationHeaders} accessDenied={groupId => groupId ? clearGroupAccess(groupId) : clearAccess()}
+                onQuote={message => { updateDraft(group.id, value => ({ ...value, quote: message })); requestAnimationFrame(() => composer.current?.focus()); }}
+                onReact={(message, emoji) => void run(() => mutate({ operation: "GROUP_REACTION", input: { group_id: group.id, message_id: message.id,
+                  request_token: crypto.randomUUID(), ...(emoji ? { emoji } : { removed: true as const }) } }))}
+                onOpenCase={openCase} onAddToCase={message => { setError(null); setAction({ message, mode: "link" }); }} onRetry={retryFailed}
+                onCopy={message => { void navigator.clipboard?.writeText(message.message_text ?? "").then(() => setNotice(t("groupChat.copied"))).catch(() => undefined); }}
+                onShowMessage={showMessage} onShowCase={selectTicket} /> : <EmptyNote icon="chat" title={t("groups.noMessages")} />}
             </div>
-            {recording ? <p role="status">{t("groups.recording")}</p> : null}
-            {participantOpen ? <fieldset><legend>{t("groups.participants")}</legend><label htmlFor="wx-group-participant">{t("groups.findParticipant")}<input id="wx-group-participant" type="search" maxLength={160} value={participantQuery} disabled={!writable} onChange={event => setParticipantQuery(event.target.value)} /></label>
-              <ul>{participants.map(person => <li key={person.id}><button type="button" className={button} disabled={!writable || !/^[0-9]{1,24}$/u.test(person.mention_token)
-                || (draft?.mentions.length ?? 0) >= 20 || (draft?.text.length ?? 0) + person.mention_token.length + 3 > 4096 || draft?.mentions.some(value => value.id === person.id)} onClick={() => {
-                updateDraft(group.id, value => ({ ...value, text: `${value.text}${value.text && !value.text.endsWith(" ") ? " " : ""}@${person.mention_token} `, mentions: [...value.mentions, person] }));
-                setParticipantOpen(false); composer.current?.focus();
-              }}><bdi>{person.name}</bdi> {person.phone ? <bdi dir="ltr">{person.phone}</bdi> : null}</button></li>)}</ul>
-              {!participants.length ? <p>{t("groups.noParticipants")}</p> : null}
-            </fieldset> : null}
-            {draft?.mentions.length ? <ul className="wx-group-actions">{draft.mentions.map(person => <li key={person.id}><bdi>{person.name}</bdi>
-              <button type="button" className={button} disabled={!writable} onClick={() => updateDraft(group.id, value => ({ ...value, mentions: value.mentions.filter(item => item.id !== person.id) }))}>{t("groups.removeMention", { name: person.name })}</button></li>)}</ul> : null}
-            {draft?.attachments.length ? <ul>{draft.attachments.map(file => <li key={file.id}><bdi>{file.filename}</bdi>
-              <button type="button" className={button} disabled={!writable} onClick={() => void run(async () => {
-                const groupId = group.id, boundary = scope, generation = authorization.current, groupGeneration = groupEpoch.current.get(groupId) ?? 0, cache = draft.cache;
-                await request("GROUP_REMOVE_UPLOAD", { group_id: groupId, upload_cache_id: cache, upload_store_id: file.id });
-                if (mounted.current && current.current.scope === boundary && authorization.current === generation && (groupEpoch.current.get(groupId) ?? 0) === groupGeneration)
-                  updateDraft(groupId, value => ({ ...value, attachments: value.attachments.filter(item => item.id !== file.id) }));
-              })}>{t("groups.removeAttachment", { filename: file.filename })}</button></li>)}</ul> : null}
-            <p className="wx-group-meta">{t("groups.draftHelp")}</p>
-            {!group.send_available ? <p>{t("groups.sendUnavailable")}</p> : null}
-            <button className="wx-button wx-button-primary" disabled={!writable || recording || (!draft?.text.trim() && !draft?.attachments.length)}>{t(busy ? "groups.saving" : "groups.send")}</button>
-          </form> : <p>{t("groups.readOnly")}</p>}
-        </>}
-      </div>
+          </ScrollRegion>
+          {incoming || contextMode || !following ? <button type="button" className="wx-group-latest" disabled={busy} onClick={jumpLatest}
+            aria-label={incoming ? t(incoming === 1 ? "groups.newMessages.one" : "groups.newMessages", { count: formatNumber(incoming, locale) }) : t("groups.latest")} title={t("groups.latest")}>
+            <MarketingIcon name="chevrondown" />{incoming ? <b aria-hidden="true">{formatNumber(incoming, locale)}</b> : null}</button> : null}
+        </div>
+        <div className="wx-group-foot" onKeyDownCapture={mentionKeys}>
+          {feedback}
+          {activeRecovery.map(item => <div className="wx-group-feedback" data-tone="warning" key={item.operation_id}>
+            <p>{t(recoveryStates[item.operation_id] === "PARTIAL" ? "groups.partialLink" : "groups.unknown")}</p>
+            <div className="wx-group-actions"><button type="button" className={button} disabled={busy} onClick={() => void run(() => reconcile(item))}>{t("groups.checkSubmission")}</button>
+            {recoveryStates[item.operation_id] === "PARTIAL" ? <button type="button" className={button} disabled={busy || !canWrite || denied}
+              onClick={() => void run(() => reconcile(item, "repair"))}>{t("groups.finishTicketLink")}</button>
+              : <button type="button" className={button} disabled={busy || !canWrite || denied}
+                onClick={() => void run(() => reconcile(item, "cancel"))}>{t(item.kind === "SEND" || item.kind === "REACTION" ? "groups.cancelIfUnadmitted" : "groups.cancelTicketIfUnadmitted")}</button>}</div>
+          </div>)}
+          <p role="status" className={notice === t("groups.accepted") ? "wx-visually-hidden" : "wx-group-notice"}>{notice}</p>
+          {canWrite ? <Composer id="wx-group-message" mode="reply" inputRef={composer} label={t("groups.message")} placeholder={t("groupChat.placeholder")}
+            value={draft?.text ?? ""} onChange={typed} onSubmit={submit} maxLength={4096} busy={sending} disabled={fieldDisabled}
+            canSend={writable && !recording && Boolean(draft?.text.trim() || draft?.attachments.length)}
+            blockedReason={group.send_available ? undefined : t("groups.sendUnavailable")}
+            above={<>
+              {mention ? <GroupMentionList id={mentionListId} people={candidates} loading={participantsFor !== participantQuery} index={candidateIndex} usable={usablePerson} onPick={pickMention} /> : null}
+              <GroupComposerContext quote={draft?.quote ?? null} quoteCase={quoteCase} mentions={draft?.mentions ?? []} files={draft?.attachments ?? []} disabled={!writable}
+                onDropQuote={() => { updateDraft(group.id, value => ({ ...value, quote: null })); composer.current?.focus(); }}
+                onDropMention={person => updateDraft(group.id, value => ({ ...value, mentions: value.mentions.filter(item => item.id !== person.id) }))}
+                onDropFile={removeFile} /></>}
+            tools={<GroupComposerTools accept={group.media_capabilities.accepted.map(rule => rule.mime_type)} disabled={!writable || recording}
+              onFiles={files => void run(() => upload(files, group.id))} onMention={startMention}><EmojiPicker disabled={fieldDisabled} onPick={emoji => insert(emoji)} /></GroupComposerTools>}
+            quickTool={<SavedReplyPicker execute={execute} teamId={conversation?.team_id ?? undefined} disabled={fieldDisabled}
+              values={{ customer: draft?.quote?.participant_name ?? "", agent: "", case: quoteCase ?? "" }} onPick={text => insert(text)} />}
+            voiceTool={group.media_capabilities.voice_recording ? <IconButton icon="mic" label={t("groups.recordVoice")} disabled={!writable || recording} onClick={() => void startVoice()} /> : undefined}
+            replacement={recording ? <GroupRecording onDiscard={() => stopRecording(true)} onSend={() => stopRecording(false, true)} /> : undefined} />
+            : <p className="wx-group-meta">{t("groups.readOnly")}</p>}
+        </div>
+      </>}
     </div>
-    {action && group ? <ModalDialog className="wx-group-modal" aria-labelledby="wx-group-ticket-title" close={() => { if (!busy) setAction(null); }}>
-      <h2 id="wx-group-ticket-title">{t(action.mode === "create" ? "groups.createTicket" : "groups.linkTicket")}</h2>
-      <form onSubmit={event => { event.preventDefault(); if (busy || !actionable(action.message)) return;
-        const base = { group_id: group.id, message_id: action.message.id, request_token: crypto.randomUUID() };
-        void run(() => mutate(action.mode === "create" ? { operation: "GROUP_CREATE_TICKET", input: { ...base, title, target_group_id: team } }
-          : { operation: "GROUP_LINK_TICKET", input: { ...base, ticket_number: number } }));
-      }}>
-        {action.mode === "create" ? <><label htmlFor="wx-group-ticket-subject">{t("groups.ticketTitle")}<input id="wx-group-ticket-subject" data-modal-initial-focus required maxLength={200} value={title} disabled={busy || unresolved} onChange={event => setTitle(event.target.value)} /></label>
-          <label htmlFor="wx-group-ticket-team">{t("groups.ticketTeam")}<select id="wx-group-ticket-team" required value={team} disabled={busy || unresolved} onChange={event => setTeam(event.target.value)}>
-            <option value="">{t("groups.chooseTeam")}</option>{teams.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></>
-          : <label htmlFor="wx-group-ticket-number">{t("groups.ticketNumber")}<input id="wx-group-ticket-number" data-modal-initial-focus required inputMode="numeric" pattern="[1-9][0-9]{0,15}" maxLength={16} value={number} disabled={busy || unresolved} onChange={event => setNumber(event.target.value)} /></label>}
-        {error ? <p role="alert">{error}</p> : null}
-        <div className="wx-group-actions"><button type="button" className={button} disabled={busy} onClick={() => setAction(null)}>{t("groups.cancel")}</button>
-          <button className="wx-button wx-button-primary" disabled={busy || unresolved || !canWrite || denied || (action.mode === "create" && !team)}>{t(busy ? "groups.saving" : "groups.save")}</button></div>
-      </form>
-    </ModalDialog> : null}
+    {group && detailsShown ? <GroupDetails name={group.name} number={conversation?.connection_name ?? null} team={conversation?.team ?? null} people={people}
+      peopleCount={group.participant_count ?? null} cases={tickets} moreCases={Boolean(ticketCursor)} busy={busy} overlay={!wide}
+      onLoadCases={() => void run(() => loadTickets(ticketCursor ?? undefined))} onOpenCase={selectTicket} onOpenMessage={showMessage}
+      onSetUp={onSetUpGroup ? () => onSetUpGroup(group.id) : undefined} onClose={() => setDetailsOverlay(false)} /> : null}
+    {action && group ? <GroupCaseDialog key={`${action.message.id}:${action.mode}`} mode={action.mode} cases={tickets} moreCases={Boolean(ticketCursor)} teams={teams} initialTitle={caseTitle(action.message)}
+      busy={busy} disabled={!ready || action.message.latest_mutation === "REVOKED"} error={error} onLoadCases={() => void run(() => loadTickets(ticketCursor ?? undefined))}
+      onLink={number => void run(() => mutate({ operation: "GROUP_LINK_TICKET", input: { group_id: group.id, message_id: action.message.id, request_token: crypto.randomUUID(), ticket_number: number } }))}
+      onNew={() => openCase(action.message)} onCreate={(title, team) => void run(() => createCase(action.message, title, team))} onClose={() => { setAction(null); setError(null); }} /> : null}
   </section>;
 }
