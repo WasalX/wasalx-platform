@@ -7,8 +7,8 @@
       "apiVersion": "platform.wasalx.io/v1alpha1",
       "listKind": "TenantWorkspaceList",
       "source": "infra/helm/wasalx/crds/platform.wasalx.io_tenantworkspaces.yaml",
-      "sourceSha256": "ce93a07fd9f587a5cabbdc34fc692457e11f41fec04eacee87f63c6eb8761370",
-      "projectionSha256": "2b4cd830d8fb0f391477bc8e9e16fbf5fdc0b5678776d050f76fa3c0e50f0afb"
+      "sourceSha256": "56e6a8787424bed5566b5f929f0a4866a10ae9f645e5ff1445935e3e4316072e",
+      "projectionSha256": "e505f1198b319f5bc66050210444b7b14204d2849d54c7040b3462b95397b45d"
     },
     {
       "name": "workspaceproviderresources.providers.wasalx.io",
@@ -16,8 +16,8 @@
       "apiVersion": "providers.wasalx.io/v1alpha1",
       "listKind": "WorkspaceProviderResourceList",
       "source": "infra/helm/wasalx/crds/providers.wasalx.io_workspaceproviderresources.yaml",
-      "sourceSha256": "01136e49795d7ed02fafa4867aa66477505a10f73d9fea9e8378611dcbbb00dd",
-      "projectionSha256": "ca17554d261d214fcc5647baa593eff71a4f507f84174a46213cf2b7b8c53c94"
+      "sourceSha256": "48859b537d28b8e3cb7b6617a59b742ca229487a564e35ede52ad2d43193545f",
+      "projectionSha256": "d78b847282fab3aa53d0cf2c482f83e84a96d73c32a76870c9709103a1ef11de"
     }
   ]
 }

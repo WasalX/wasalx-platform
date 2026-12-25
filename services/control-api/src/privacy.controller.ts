@@ -386,9 +386,13 @@ export class PrivacyController {
       `SELECT r.id,r.request_type,r.scope_type,r.scope_sha256,
               CASE WHEN $2 THEN CASE WHEN r.scope_type IN ('ZAMMAD_TICKET','ZAMMAD_USER') THEN r.scope_display ELSE r.scope_value END ELSE NULL END AS scope_value,
               r.disposition,r.state,r.error_code,r.safe_error,r.completed_at,r.created_at,r.updated_at,
+              CASE WHEN EXISTS (SELECT 1 FROM privacy_export_parts other
+                WHERE other.tenant_id=part.tenant_id AND other.export_id=part.export_id AND other.part_number>1)
+                THEN part.part_number END AS export_part,
               a.id AS artifact_id,a.byte_size AS artifact_byte_size,a.expires_at AS artifact_expires_at
          FROM privacy_requests r
          LEFT JOIN privacy_export_artifacts a ON a.tenant_id=r.tenant_id AND a.request_id=r.id
+         LEFT JOIN privacy_export_parts part ON part.tenant_id=r.tenant_id AND part.request_id=r.id
         WHERE r.tenant_id=$1
           AND ($3::uuid IS NULL OR (r.created_at,r.id) < (
             SELECT created_at,id FROM privacy_requests WHERE tenant_id=$1 AND id=$3

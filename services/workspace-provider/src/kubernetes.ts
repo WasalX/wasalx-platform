@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { request as httpsRequest } from "node:https";
 import type { WorkspaceProviderConfig } from "./config.js";
-import { ProviderError, type ProviderRequest } from "./types.js";
+import { isRemoval, ProviderError, type ProviderRequest } from "./types.js";
 
 export type ProviderResource = {
   apiVersion: "providers.wasalx.io/v1alpha1";
@@ -115,7 +115,9 @@ export function buildProviderResource(input: ProviderRequest, namespace: string)
   // cannot remain persistently revoked behind a separate "resume" object.
   const resourceType = input.action === "resume"
     ? "suspend"
-    : input.action === "verify" ? verificationResourceType(desiredStep) : input.action;
+    : input.action === "verify"
+      ? verificationResourceType(desiredStep)
+      : input.action.replace("remove_", "");
   const compact = input.tenant_id.replaceAll("-", "");
   const serviceSecretReference = input.desired.service_secret_reference;
   const privacySecretReference = input.desired.privacy_secret_reference;
@@ -136,7 +138,7 @@ export function buildProviderResource(input: ProviderRequest, namespace: string)
       idempotencyKey: input.idempotency_key,
       refreshSequence,
       requestContextSha256,
-      lifecycle: input.action === "suspend" ? "Suspended" : "Present",
+      lifecycle: isRemoval(input.action) ? "Absent" : input.action === "suspend" ? "Suspended" : "Present",
       desired: input.desired,
       secretBindings: {
         service: {
@@ -242,10 +244,11 @@ const EVIDENCE_KEYS: Record<string, readonly string[]> = {
   health: ["healthy", "isolation_verified", "zammad_base_url", "checked_at"],
   suspend: ["suspended", "credentials_disabled", "workloads_scaled_to_zero", "ingress_disabled", "suspended_at"],
   resume: ["resumed", "credentials_enabled", "provider_resumed_at"],
+  remove: ["removed", "removed_at"],
 };
 
 function validateEvidenceContract(input: ProviderRequest, evidence: Record<string, string | number | boolean>) {
-  const kind = input.action === "suspend" ? "suspend" : input.action === "resume" ? "resume" : input.action === "verify" ? verificationResourceType(String(input.desired.desired_step)) : input.action;
+  const kind = isRemoval(input.action) ? "remove" : input.action === "suspend" ? "suspend" : input.action === "resume" ? "resume" : input.action === "verify" ? verificationResourceType(String(input.desired.desired_step)) : input.action;
   const keys = EVIDENCE_KEYS[kind];
   if (!keys || Object.keys(evidence).length !== keys.length || Object.keys(evidence).some((key) => !keys.includes(key))) invalidEvidence();
   const desired = input.desired;
@@ -275,6 +278,7 @@ function validateEvidenceContract(input: ProviderRequest, evidence: Record<strin
     case "health": exact(evidence.healthy, true); exact(evidence.isolation_verified, true); exact(evidence.zammad_base_url, baseUrl); isoDate(evidence.checked_at); break;
     case "suspend": exact(evidence.suspended, true); exact(evidence.credentials_disabled, true); exact(evidence.workloads_scaled_to_zero, true); exact(evidence.ingress_disabled, true); isoDate(evidence.suspended_at); break;
     case "resume": exact(evidence.resumed, true); exact(evidence.credentials_enabled, true); isoDate(evidence.provider_resumed_at); break;
+    case "remove": exact(evidence.removed, true); isoDate(evidence.removed_at); break;
     default: invalidEvidence();
   }
 }

@@ -4,7 +4,17 @@ import { traceCarrierHeaders } from "@wasalx/observability";
 import type { ControllerConfig } from "./config.js";
 import type { ProvisioningStep, TenantWorkspace } from "../types.js";
 
-export type ProviderAction = Extract<ProvisioningStep, "identity" | "database" | "search" | "storage"> | "verify" | "suspend" | "resume";
+export type ProviderAction = Extract<ProvisioningStep, "identity" | "database" | "search" | "storage"> | "verify" | "suspend" | "resume" | ProviderRemoval;
+
+// Search, files and database go before the sign-in client and the secrets they need.
+export const providerRemovals = [
+  "remove_search",
+  "remove_storage",
+  "remove_database",
+  "remove_identity",
+  "remove_secrets",
+] as const;
+export type ProviderRemoval = (typeof providerRemovals)[number];
 
 export class ProviderDependencyError extends Error {
   constructor(readonly retryable: boolean, readonly code: string) {

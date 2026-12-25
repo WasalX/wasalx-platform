@@ -20,7 +20,13 @@ import type { TenantOperation, WorkspaceClosure } from "./platform-types";
 
 type Operator = { csrfToken: string };
 type Closing = ReturnType<typeof useWorkspaceClosing>;
-const STEPS = ["EXPORTING", "GRACE", "DELETING", "STOPPING"] as const;
+const STEPS = [
+  "EXPORTING",
+  "GRACE",
+  "DELETING",
+  "STOPPING",
+  "REMOVING",
+] as const;
 
 /** The closing of one open workspace. Each read is audited, so it is read on opening and after a change. */
 export function useWorkspaceClosing(
@@ -168,18 +174,21 @@ export function ClosingProgress({
   if (!closure) return message;
   const date = (value: string) =>
     formatDateTime(value, locale, { dateStyle: "medium", timeStyle: "short" });
+  const steps = STEPS.filter(
+    (step) => step !== "REMOVING" || closure.storage_removal,
+  );
   const reached =
     closure.state === "CLOSED"
-      ? STEPS.length
-      : STEPS.findIndex((step) => step === closure.state);
+      ? steps.length
+      : steps.findIndex((step) => step === closure.state);
   const detail = (index: number) => {
-    if (STEPS[index] === "EXPORTING" && index < reached)
+    if (steps[index] === "EXPORTING" && index < reached)
       return closure.export_downloaded_at
         ? t("operator.closing.downloaded", {
             time: date(closure.export_downloaded_at),
           })
         : t("operator.closing.notDownloaded");
-    if (STEPS[index] === "GRACE" && closure.delete_after && index >= reached)
+    if (steps[index] === "GRACE" && closure.delete_after && index >= reached)
       return t("operator.closing.until", { time: date(closure.delete_after) });
     return t(
       `operator.step.${index < reached ? "done" : index > reached ? "waiting" : closure.attention ? "failed" : "current"}`,
@@ -206,7 +215,11 @@ export function ClosingProgress({
                 ? t("operator.closing.closedAt", {
                     time: date(closure.closed_at),
                   })
-                : t(`operator.closing.explain.${closure.state}`)}
+                : closure.state === "GRACE" && Number(closure.export_parts) > 1
+                  ? t("operator.closing.explain.graceParts", {
+                      count: Number(closure.export_parts),
+                    })
+                  : t(`operator.closing.explain.${closure.state}`)}
             </p>
           </div>
           {mayClose && (closure.can_retry || closure.can_cancel) ? (
@@ -248,7 +261,7 @@ export function ClosingProgress({
           </p>
         ) : null}
         <ol className={styles.steps}>
-          {STEPS.map((step, index) => (
+          {steps.map((step, index) => (
             <li
               key={step}
               data-progress={

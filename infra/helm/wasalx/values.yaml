@@ -207,6 +207,8 @@ workspaceProvider:
 # successful tenant workspace.
 provisioner:
   enabled: false
+  # Deletes a closed workspace's help desk storage for good. Keep it off until it is proven on a test cluster.
+  removeClosedWorkspaceStorage: false
   image: wasalx/tenant-provisioner:dev
   secretName: wasalx-tenant-provisioner-secrets
   replicas: 2

@@ -73,11 +73,19 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
       });
       let empty = true;
       for (const path of [requestsPath, holdsPath]) {
-        await page.route(`**${path}`, (route) =>
-          empty && route.request().method() === "GET"
-            ? route.fulfill({ json: [] })
-            : route.fallback(),
-        );
+        await page.route(`**${path}`, async (route) => {
+          if (route.request().method() !== "GET") return route.fallback();
+          if (empty) return route.fulfill({ json: [] });
+          if (path !== requestsPath) return route.fallback();
+          const response = await route.fetch();
+          const rows = (await response.json()) as { id: string }[];
+          return route.fulfill({
+            response,
+            json: rows.map((row) =>
+              readyExport.endsWith(row.id) ? { ...row, export_part: 2 } : row,
+            ),
+          });
+        });
       }
 
       await page.goto("/app?view=settings&tab=privacy");
@@ -129,6 +137,11 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         panel.getByRole("heading", { name: t("tenant.privacy.holds.title") }),
       ).toBeVisible();
       await expect(panel.getByRole("list")).toHaveCount(2);
+      await expect(
+        panel
+          .getByRole("listitem")
+          .filter({ hasText: t("tenant.privacy.requests.part", { number: 2 }) }),
+      ).toHaveCount(1);
       await expect(
         panel.getByRole("button", {
           name: t("tenant.privacy.action.requestExport"),

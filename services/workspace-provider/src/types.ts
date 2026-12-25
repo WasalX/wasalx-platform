@@ -1,7 +1,7 @@
-export const providerActions = ["identity", "database", "search", "storage", "verify", "suspend", "resume"] as const;
+export const providerActions = ["identity", "database", "search", "storage", "verify", "suspend", "resume", "remove_identity", "remove_database", "remove_search", "remove_storage", "remove_secrets"] as const;
 export type ProviderAction = (typeof providerActions)[number];
 export const providerResourceTypes = ["identity", "database", "search", "storage", "secrets", "zammad", "package", "oidc", "defaults", "health", "suspend"] as const;
-const providerDesiredSteps = [...providerResourceTypes, "resume_prepare", "resume_publish"] as const;
+const providerDesiredSteps = [...providerResourceTypes, "resume_prepare", "resume_publish", "remove"] as const;
 
 export type ProviderRequest = {
   version: 1;
@@ -86,7 +86,9 @@ export function parseProviderRequest(value: unknown, routeTenant: string, routeA
   token(desired.desired_step, 1, 32);
   if (!providerDesiredSteps.includes(desired.desired_step as typeof providerDesiredSteps[number])) invalid();
   token(desired.desired_state, 1, 32);
-  if (body.action !== "verify" && body.action !== "suspend" && body.action !== "resume" && desired.desired_step !== body.action) invalid();
+  const removes = isRemoval(body.action as ProviderAction);
+  if (removes !== (desired.desired_state === "Removed") || removes !== (desired.desired_step === "remove")) invalid();
+  if (!removes && body.action !== "verify" && body.action !== "suspend" && body.action !== "resume" && desired.desired_step !== body.action) invalid();
   if (body.action === "suspend" && desired.desired_state !== "Suspended") invalid();
   if (body.action === "resume" && (desired.desired_state !== "Active" || desired.desired_step !== "resume_prepare")) invalid();
   token(owner.oidcSubject, 1, 255); token(owner.email, 3, 320); token(owner.displayName, 1, 120);
@@ -125,6 +127,11 @@ export function parseProviderRequest(value: unknown, routeTenant: string, routeA
       desired_step: String(desired.desired_step),
     },
   };
+}
+
+/** Deletes one of the workspace's resources for good: remove_database deletes the database. */
+export function isRemoval(action: ProviderAction) {
+  return action.startsWith("remove_");
 }
 
 function record(value: unknown, code: string): Record<string, unknown> {

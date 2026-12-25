@@ -946,6 +946,64 @@ test("suspension drains owned one-shot jobs before credentials are revoked", asy
   assert.equal(jobs.some((job) => job.metadata.name.includes("init-durablemarker")), true);
 });
 
+test("removal deletes everything the workspace owns, volumes before external services, and only once", async () => {
+  const ws = withPrior(workspace("remove", ["identity", "database", "search", "storage", "secrets", "zammad", "package", "oidc", "defaults", "health"]));
+  ws.spec.request.action = "REMOVE";
+  ws.spec.request.idempotencyKey = `remove:${tenantId}:${operationId}`;
+  ws.spec.desiredState = "Removed";
+  const built = buildActiveResources(ws, controllerConfig());
+  const live = new Map([
+    ...built.deployments, ...built.services, built.pvc, built.redisPvc, built.nginxConfig, built.initJob,
+    built.ingress, built.pdb, built.networkPolicy, built.backup, buildExternalSecret(ws, controllerConfig()),
+  ].map((resource) => [`${resource.kind}:${resource.metadata.name}`, resource]));
+  const calls = [];
+  // A volume still in use is deleted by Kubernetes only after its last pod.
+  let volumeInUse = true;
+  const kubernetes = fakeKubernetes({ workspace: ws });
+  kubernetes.applyOwned = async () => assert.fail("A removal creates nothing");
+  kubernetes.getResource = async (_apiVersion, kind, name) => live.get(`${kind}:${name}`) ?? null;
+  kubernetes.listOwned = async (_apiVersion, kind) => [...live.values()].filter((resource) => resource.kind === kind);
+  kubernetes.deleteOwned = async (_apiVersion, kind, name) => {
+    calls.push(`delete:${kind}`);
+    if (kind === "PersistentVolumeClaim" && volumeInUse) return;
+    live.delete(`${kind}:${name}`);
+  };
+  let confirms = true;
+  const provider = {
+    ready: async () => true,
+    execute: async (action) => {
+      calls.push(action);
+      return { removed: confirms, removed_at: new Date().toISOString() };
+    },
+  };
+  const run = (value) => new WorkspaceControllerReconciler(controllerConfig(), kubernetes, provider).reconcile(value);
+  const removed = (value) => value.status.conditions.find((entry) => entry.type === "Removed");
+
+  const waiting = await run(ws);
+  assert.equal(removed(waiting).status, "Unknown");
+  assert.equal(removed(waiting).reason, "VolumeRemovalPending");
+  assert.equal(calls.some((call) => call.startsWith("remove_")), false);
+
+  volumeInUse = false;
+  confirms = false;
+  const refused = await run(waiting);
+  assert.equal(removed(refused).status, "False");
+  assert.equal(calls.at(-1), "remove_search", "An unconfirmed deletion stops the rest");
+
+  confirms = true;
+  calls.length = 0;
+  const done = await run(refused);
+  assert.equal(removed(done).status, "True");
+  assert.equal(done.status.outputs.remove.volumes_removed, true);
+  assert.equal(live.size, 0, `Left behind: ${[...live.keys()]}`);
+  assert.deepEqual(calls.filter((call) => call.startsWith("remove_")), [
+    "remove_search", "remove_storage", "remove_database", "remove_identity", "remove_secrets",
+  ]);
+  calls.length = 0;
+  assert.equal(await run(done), done);
+  assert.deepEqual(calls, []);
+});
+
 test("resumption prepares privately, then publishes ingress only in the authorized phase", async () => {
   const ws = withPrior(workspace("health", ["identity", "database", "search", "storage", "secrets", "zammad", "package", "oidc", "defaults", "health"]));
   ws.spec.request.action = "RESUME";
@@ -1252,6 +1310,11 @@ test("HTTP provider contract uses a rotated token, exact fencing, and fake serve
     resumeWorkspace.spec.request.idempotencyKey = `resume:${tenantId}:${resumeWorkspace.spec.request.operationId}:prepare`;
     const resumeEvidence = await verifyingProvider.execute("resume", resumeWorkspace);
     assert.equal(resumeEvidence.credentials_enabled, true);
+    const removeWorkspace = workspace("remove");
+    removeWorkspace.spec.request.action = "REMOVE";
+    assert.equal((await verifyingProvider.execute("remove_database", removeWorkspace)).removed, true);
+    assert.match(new Headers(observed.at(-1).init.headers).get("idempotency-key"), /:r0$/u);
+    await verifyingProvider.execute("resume", resumeWorkspace);
     assert.match(observed.at(-1).input, /\/actions\/resume$/u);
   } finally {
     await rm(directory, { recursive: true, force: true });

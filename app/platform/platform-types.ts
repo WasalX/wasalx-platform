@@ -174,15 +174,19 @@ export type PlatformOperatorsPage = { items: PlatformOperatorAccount[]; next_cur
 
 export type WorkspaceClosure = {
   id: string;
-  state: "EXPORTING" | "GRACE" | "DELETING" | "STOPPING" | "CLOSED" | "CANCELLED";
+  state: "EXPORTING" | "GRACE" | "DELETING" | "STOPPING" | "REMOVING" | "CLOSED" | "CANCELLED";
   grace_days: number;
   reason: string;
   delete_after?: string | null;
   version: number | string;
   created_at: string;
   closed_at?: string | null;
+  /** How many files the export has so far. */
+  export_parts?: number;
   export_downloaded_at?: string | null;
-  attention?: "EXPORT_TOO_LARGE" | "EXPORT_FAILED" | "LEGAL_HOLD" | "DELETION_FAILED" | "STOP_FAILED" | "WORKSPACE_PAUSED" | null;
+  attention?: "EXPORT_TOO_LARGE" | "EXPORT_FAILED" | "LEGAL_HOLD" | "DELETION_FAILED" | "STOP_FAILED" | "REMOVE_FAILED" | "WORKSPACE_PAUSED" | null;
+  /** Whether this closing also deletes the storage; it is a step only then. */
+  storage_removal?: boolean;
   can_cancel: boolean;
   can_retry: boolean;
 };

@@ -760,7 +760,7 @@ function WorkspaceView({ tenant, operator, can, disabled, loadingUsage, inspectU
           </dl>
         </section>
         <OwnerInvitation key={tenant.tenant_id} operator={operator} tenantId={tenant.tenant_id} revision={tenant.updated_at} canResend={can("workspaces:manage")} />
-        {tenant.action !== "SUSPEND" && tenant.completed_steps ? <section className={styles.panel} aria-labelledby="platform-setup-title">
+        {tenant.action !== "SUSPEND" && tenant.action !== "REMOVE" && tenant.completed_steps ? <section className={styles.panel} aria-labelledby="platform-setup-title">
           <div className={styles.panelHeader}><h2 id="platform-setup-title">{t("operator.workspace.setup")}</h2></div>
           <ol className={styles.steps}>{SETUP_STEPS.map((step) => {
             const progress = completed.has(step) ? "done" : tenant.current_step === step ? failed ? "failed" : "current" : "waiting";
@@ -786,7 +786,7 @@ function WorkspaceView({ tenant, operator, can, disabled, loadingUsage, inspectU
 function WorkspaceStatus({ tenant }: { tenant: TenantOperation }) {
   const { t } = useI18n();
   // A workspace ends in this state only after it was closed.
-  if (tenant.tenant_state === "DELETING") return <Status value="DISABLED" label={t("operator.closing.closed")} />;
+  if (tenant.tenant_state === "DELETING" && !tenant.status?.includes("FAILED")) return <Status value="DISABLED" label={t("operator.closing.closed")} />;
   const state = (tenant.status ?? tenant.tenant_state).toUpperCase();
   if (state.includes("FAILED") || (state === "COMPLETE" && tenant.zammad_state && tenant.zammad_state !== "WORKING"))
     return <Status value="NEEDS_ATTENTION" label={t("operator.workspace.attention")} />;

@@ -1893,6 +1893,7 @@ export const englishTenantMessages = {
   "tenant.privacy.requestDialog.typeToConfirm": "Type",
   "tenant.privacy.requests.emptyTitle": "No requests yet",
   "tenant.privacy.requests.expires": "Expires",
+  "tenant.privacy.requests.part": "File {number}",
   "tenant.privacy.requests.title": "Requests",
   "tenant.privacy.retry.authRequired": "Sign in again first",
   "tenant.privacy.retry.authRequiredBody":

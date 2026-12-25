@@ -291,7 +291,7 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
         if (request.method() === "POST") {
           closure = {
             id: "50000000-0000-4000-8000-000000000001", state: "GRACE", grace_days: 14, reason: body!.reason, version: 2,
-            created_at: "2026-12-25T09:00:00Z", delete_after: "2027-01-08T09:00:00Z", attention: null, can_cancel: true, can_retry: false,
+            created_at: "2026-12-25T09:00:00Z", delete_after: "2027-01-08T09:00:00Z", attention: null, can_cancel: true, can_retry: false, export_parts: 3,
           };
           if (loseFirstClose) { loseFirstClose = false; return route.abort("failed"); }
         }
@@ -357,5 +357,12 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     await button(dialog, "operator.closing.cancel").click();
     await expect(button(root, "operator.closing.open")).toBeVisible();
     expect(writes.at(-1)).toMatchObject({ path: `tenants/${tenantId}/closure/cancel`, body: { expectedVersion: 2 } });
+
+    closure = { id: "50000000-0000-4000-8000-000000000002", state: "REMOVING", storage_removal: true, grace_days: 14, version: 6, created_at: "2026-12-25T09:00:00Z", delete_after: "2027-01-08T09:00:00Z", attention: "REMOVE_FAILED", can_cancel: false, can_retry: false };
+    await places.getByRole("link", { name: t("platform.navigation.tenants"), exact: true }).click();
+    await root.getByRole("button", { name: "Northstar Group", exact: true }).click();
+    await expect(root.getByText(t("operator.closing.attention.REMOVE_FAILED"), { exact: true })).toBeVisible();
+    await expect(button(root, "operator.closing.cancel")).toHaveCount(0);
+    await evidence("closing-storage-failed");
   });
 }

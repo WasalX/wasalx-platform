@@ -67,8 +67,13 @@ export async function verifyWorkspaceClosure({
     }
   };
   // Each pass handles every closing, so one call is one minute of the service.
-  const advance = async () => {
-    const result = await call(platform, "advance_workspace_closures");
+  const advance = async (removeStorage = true) => {
+    const result = await call(
+      platform,
+      "advance_workspace_closures",
+      20,
+      removeStorage,
+    );
     assert.equal(
       result.failed,
       0,
@@ -285,6 +290,86 @@ export async function verifyWorkspaceClosure({
         "resume",
       );
     await refused(resume(), "55000");
+    // By default nothing is removed. Undone here to go on with the removal.
+    await platform.query("BEGIN");
+    assert.equal(
+      (await call(platform, "advance_workspace_closures")).advanced,
+      1,
+    );
+    const kept = await closureOf(tenantId);
+    assert.deepEqual([kept.state, kept.storage_removal], ["CLOSED", false]);
+    await platform.query("ROLLBACK");
+
+    assert.equal(await advance(), 1);
+    assert.equal((await closureOf(tenantId)).state, "REMOVING");
+    await refused(resume(), "55000");
+    assert.equal(await advance(), 0, "Closed only once the storage is gone");
+
+    const claimRemoval = async () => {
+      const removalLease = randomUUID();
+      const { rows } = await provisioning.query(
+        "SELECT app.claim_tenant_provisioning_tasks($1,25) AS task",
+        [removalLease],
+      );
+      return {
+        lease: removalLease,
+        ...rows.map((row) => row.task).find((row) => row.tenantId === tenantId),
+      };
+    };
+    const failed = await claimRemoval();
+    assert.equal(failed.action, "REMOVE");
+    assert.notEqual(failed.operationId, task.operationId);
+    assert.equal(
+      await call(
+        provisioning,
+        "fail_tenant_provisioning_task",
+        tenantId,
+        failed.lease,
+        failed.fencingToken,
+        false,
+        "SYNTHETIC",
+        "Synthetic failure",
+        null,
+      ),
+      true,
+    );
+    assert.equal((await closureOf(tenantId)).attention, "REMOVE_FAILED");
+    assert.equal(
+      (
+        await call(
+          provisioning,
+          "operator_retry_tenant_provisioning",
+          tenantId,
+          randomUUID(),
+          "c".repeat(64),
+          owner,
+          "retry",
+        )
+      ).status,
+      "REMOVE_PENDING",
+    );
+    const removal = await claimRemoval();
+    const removed = (evidence, fence = removal.fencingToken) =>
+      call(
+        provisioning,
+        "complete_tenant_removal",
+        tenantId,
+        removal.lease,
+        fence,
+        JSON.stringify(evidence),
+      );
+    const evidence = {
+      removed: true,
+      volumes_removed: true,
+      removed_at: new Date().toISOString(),
+    };
+    await refused(removed({ ...evidence, volumes_removed: false }), "22023");
+    await refused(
+      removed({ ...evidence, removed_at: "2020-01-01T00:00:00Z" }),
+      "22023",
+    );
+    assert.equal(await removed(evidence, failed.fencingToken), false);
+    assert.equal(await removed(evidence), true);
     assert.equal(await advance(), 1);
     const closed = await closureOf(tenantId);
     assert.equal(closed.state, "CLOSED");
@@ -314,6 +399,7 @@ export async function verifyWorkspaceClosure({
       "workspace.data_deleted",
       "workspace.deletion_started",
       "workspace.grace_period_started",
+      "workspace.turned_off",
     ]);
 
     assert.equal(
@@ -327,6 +413,16 @@ export async function verifyWorkspaceClosure({
       null,
       "The other workspace is untouched",
     );
+    await verifyExportParts({
+      admin,
+      platform,
+      call,
+      asTenant,
+      drain,
+      advance,
+      closureOf,
+      objects,
+    });
     return { actions: actions.length };
   } finally {
     await Promise.all([
@@ -359,6 +455,133 @@ async function verifySendingStop({ admin, repository, call }) {
     );
     assert.equal(await sendingEnabled(), enabled);
   }
+}
+
+/** A workspace over the single-file limits is exported in parts that miss and repeat nothing. */
+async function verifyExportParts({
+  admin,
+  platform,
+  call,
+  asTenant,
+  drain,
+  advance,
+  closureOf,
+  objects,
+}) {
+  const tenantId = await seedWorkspace(asTenant);
+  const expected = { messages: 4_100, tickets: 230 };
+  await admin.query("BEGIN");
+  // Synthetic rows without their provider events, connection and group.
+  await admin.query("SET LOCAL session_replication_role=replica");
+  await admin.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
+  await admin.query(
+    `INSERT INTO normalized_messages (tenant_id,event_inbox_id,connection_id,external_message_id,external_group_id,
+       external_participant_id,message_text,provider_timestamp,provider_metadata,processing_status)
+     SELECT $1,gen_random_uuid(),$1,'part-message-'||n,'part-group','part-person','Synthetic '||n,
+       now()-make_interval(secs=>n%7),'{}','COMPLETE' FROM generate_series(1,$2::integer) n`,
+    [tenantId, expected.messages],
+  );
+  await admin.query(
+    `INSERT INTO case_correlations (tenant_id,group_binding_id,normalized_reference,zammad_ticket_id,zammad_ticket_number,state)
+     SELECT $1,$1,'PART'||n,(n+900)::text,(n+900)::text,'OPEN' FROM generate_series(1,$2::integer) n`,
+    [tenantId, expected.tickets],
+  );
+  await admin.query("COMMIT");
+
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (_url, init) => {
+    const { operation, native_id: id } = JSON.parse(init.body);
+    return Response.json(operation === "READ_TICKET" ? { id: Number(id) } : []);
+  };
+  objects.clear();
+  try {
+    await call(
+      platform,
+      "operator_close_workspace",
+      tenantId,
+      `closure-${tenantId.slice(0, 8)}`,
+      7,
+      "Contract ended",
+      randomUUID(),
+      owner,
+      "close",
+    );
+    await drain(tenantId);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  const parts = [...objects.values()].map((bytes) =>
+    JSON.parse(new TextDecoder().decode(bytes)),
+  );
+  assert.deepEqual(
+    parts.map(({ part }) => part),
+    [
+      { number: 1, last: false },
+      { number: 2, last: false },
+      { number: 3, last: true },
+    ],
+  );
+  const messages = parts.flatMap(({ local }) =>
+    local.messages.map(({ id }) => id),
+  );
+  const tickets = parts.flatMap(({ zammad }) =>
+    zammad.tickets.map(({ ticket }) => ticket.id),
+  );
+  assert.equal(messages.length, expected.messages);
+  assert.equal(new Set(messages).size, expected.messages);
+  assert.equal(tickets.length, expected.tickets);
+  assert.equal(new Set(tickets).size, expected.tickets);
+
+  assert.equal(await advance(), 1);
+  const grace = await closureOf(tenantId);
+  assert.equal(grace.state, "GRACE");
+  assert.equal(grace.export_parts, 3);
+  const files = () =>
+    asTenant(
+      tenantId,
+      "SELECT expires_at,downloaded_at FROM privacy_export_artifacts WHERE tenant_id=$1",
+      [tenantId],
+    );
+  for (const file of await files())
+    assert.equal(
+      new Date(file.expires_at).getTime(),
+      Date.parse(grace.delete_after),
+      "Every part stays for the whole grace period",
+    );
+
+  await asTenant(
+    tenantId,
+    `UPDATE privacy_export_artifacts SET downloaded_at=now() WHERE id IN
+    (SELECT id FROM privacy_export_artifacts WHERE tenant_id=$1 LIMIT 2)`,
+    [tenantId],
+  );
+  assert.equal(
+    (await closureOf(tenantId)).export_downloaded_at,
+    null,
+    "Downloaded means every part",
+  );
+  await asTenant(
+    tenantId,
+    "UPDATE privacy_export_artifacts SET downloaded_at=now() WHERE tenant_id=$1",
+    [tenantId],
+  );
+  assert.ok((await closureOf(tenantId)).export_downloaded_at);
+
+  await call(
+    platform,
+    "operator_change_workspace_closure",
+    tenantId,
+    "CANCEL",
+    grace.version,
+    owner,
+    "change",
+  );
+  for (const file of await files())
+    assert.ok(
+      new Date(file.expires_at).getTime() <
+        Date.parse(grace.delete_after) - 86_400_000,
+      "Cancelling shortens every part",
+    );
 }
 
 async function verifyRoles({ admin, platform, call, refused }) {

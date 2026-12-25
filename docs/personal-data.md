@@ -48,14 +48,17 @@ Tenant retention settings keep resolved cases and media for 1 to 3,650 days, wit
 
 A platform owner closes a workspace from the console. The steps run on their own:
 
-1. **Export.** A tenant-wide privacy export is made. Only the workspace can download it, under Settings, Privacy. An export over the size limits stops the closing, and nothing is deleted.
+1. **Export.** A tenant-wide privacy export is made. Only the workspace can download it, under Settings, Privacy. A large workspace gets several files, each its own row in that list; every row or case is in one of them. The closing stops, and nothing is deleted, only if a single case is too large for a file.
 2. **Grace period.** It starts when the export is ready. Staff keep working, and the closing can be cancelled. Messages that arrive in this time are deleted later but are not in that export; the workspace can make another one.
 3. **Deletion.** The tenant-wide privacy deletion runs, and no new messages are admitted. An active legal hold stops the closing before this step.
-4. **Turned off.** The workspace is suspended and cannot be reactivated.
+4. **Turned off.** The workspace is suspended and cannot be reactivated. An active legal hold stops the closing before this step too.
+5. **Storage deleted.** Off by default, because it has never run on a real cluster. When it is on, the help desk's volumes, database, files, search data, sign-in client and secrets are deleted. If this fails, the console shows it and an operator can retry.
 
-Each step is written to the workspace's audit history and the platform's. What stays: the audit history, issued invoices, credit notes and payments (see below), the closing record, staff accounts, and the help desk's stopped server with anything the privacy deletion does not cover, such as tickets that came only by email. Removing that server's storage is still a manual step.
+Each step is written to the workspace's audit history and the platform's. What stays: the audit history, issued invoices, credit notes and payments (see below), the closing record, staff accounts, and the help desk's stopped server with anything the privacy deletion does not cover, such as tickets that came only by email, unless step 5 is on. The encrypted backups stay until the backup bucket's own expiry rule removes them.
 
 Issued invoices, credit notes and payments are kept as tax records after a workspace is closed, for the number of years set in the console (10 by default, at least 6), and then deleted. The billing details and billing email are deleted soon after closing; a document keeps the legal name, tax and registration numbers and address it was issued with. A privacy deletion does not remove these records. See [Billing](billing.md).
+
+Before turning step 5 on with `WORKSPACE_STORAGE_REMOVAL_ENABLED` (`provisioner.removeClosedWorkspaceStorage` in Helm), close a workspace on a test cluster with it on. Check there that only that workspace's volumes, database, files, search data, sign-in client and secrets are gone, and that the services which own them delete on lifecycle `Absent` and report it. Volumes are really deleted only when their storage class has the `Delete` reclaim policy. Workspaces closed while it was off keep their storage, and turning it off again does not stop a deletion that has started.
 
 ## Deletion and export
 

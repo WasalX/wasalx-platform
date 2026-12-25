@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
+import { compareTicketIds, exportPartTickets, exportRows, type ExportCursors, type ExportPart } from "./privacy-export-parts.js";
 import { discoverCoexistencePrivacy, finalizeCoexistencePrivacy, exportCoexistencePrivacy } from "./meta-coexistence-privacy.js";
 import { discoverMetaRoutingPrivacy,finalizeMetaRoutingPrivacy,exportMetaRoutingPrivacy } from "./meta-routing-privacy.js";
 
@@ -21,6 +22,8 @@ export type PrivacyJob = {
   zammadPrivacySecretReference: string;
   unmatchedDiagnosticHours: number;
   exportTtlHours: number;
+  /** Set when a large export is written as several files; this job writes one. */
+  exportPart?: ExportPart;
 };
 
 export type PrivacyTarget = {
@@ -82,6 +85,8 @@ type JobRow = {
   zammad_privacy_secret_reference: string;
   unmatched_diagnostic_hours: number;
   export_ttl_hours: number;
+  export_part_number?: number | null;
+  export_part_cursors?: ExportCursors | null;
 };
 
 const APPLICABLE_MESSAGE_HOLD_SQL = `EXISTS (
@@ -191,6 +196,9 @@ const NON_TARGET_DELIVERY_REFERENCE_SQL = `(
   )
 )`;
 
+// Earlier parts wait for the last one; the closing then sets the real date.
+const EXPORT_PART_TTL_HOURS = 90 * 24;
+
 export class PrivacyLegalHoldError extends Error {
   constructor() {
     super("An active legal hold blocks this privacy deletion");
@@ -275,10 +283,12 @@ export class PrivacyRepository {
                    to_char(j.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
                   z.base_url AS zammad_base_url,
                   z.privacy_secret_reference AS zammad_privacy_secret_reference,
-                  COALESCE(j.unmatched_diagnostic_hours_snapshot,p.unmatched_diagnostic_hours) AS unmatched_diagnostic_hours,p.export_ttl_hours
+                  COALESCE(j.unmatched_diagnostic_hours_snapshot,p.unmatched_diagnostic_hours) AS unmatched_diagnostic_hours,p.export_ttl_hours,
+                  part.part_number AS export_part_number,part.cursors AS export_part_cursors
              FROM claimed j
              JOIN zammad_instances z ON z.tenant_id=j.tenant_id
-             JOIN retention_policies p ON p.tenant_id=j.tenant_id`,
+             JOIN retention_policies p ON p.tenant_id=j.tenant_id
+             LEFT JOIN privacy_export_parts part ON part.tenant_id=j.tenant_id AND part.request_id=j.request_id`,
           [leaseId, limit],
         )
       ).rows;
@@ -314,7 +324,8 @@ export class PrivacyRepository {
         await this.insertTarget(client, job, "ZAMMAD_USER", job.scopeValue);
       }
       if (job.jobType === "EXPORT") {
-        const ticketIds = await this.ticketIdsForScope(client, job);
+        const scopeTicketIds = await this.ticketIdsForScope(client, job);
+        const ticketIds = job.exportPart ? exportPartTickets(scopeTicketIds, job.exportPart) : scopeTicketIds;
         if (ticketIds.length > 250) throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many tickets; choose a narrower scope", false);
         for (const ticketId of ticketIds) await this.insertTarget(client, job, "ZAMMAD_TICKET", ticketId);
       }
@@ -473,21 +484,22 @@ export class PrivacyRepository {
         "SELECT target_id FROM privacy_job_targets WHERE tenant_id=$1 AND job_id=$2 AND target_type='ZAMMAD_TICKET' ORDER BY target_id LIMIT 251",
         [job.tenantId,job.id],
       )).rows.map(row=>row.target_id);
+      if (job.exportPart) ticketIds.sort(compareTicketIds);
+      const nextCursors: ExportCursors = {};
+      const rows = exportRows(client, job.exportPart, nextCursors);
+      const tooLarge = (what: string) => () => new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", `Export contains too ${what}; choose a narrower scope`, false);
+      // One part holds few cases, so what belongs to them is bounded by its size.
+      const conversationLimit = job.exportPart ? 5_000 : 250;
+      const historyLimit = job.exportPart ? 100_000 : 25_000;
       if (ticketIds.length > 250) throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many tickets; choose a narrower scope", false);
-      const messages = (
-        await client.query<Record<string, unknown>>(
-          `${messageScopeCte(job)}
+      const messages = await rows("messages", ["id"], `${messageScopeCte(job)}
            SELECT message.id,message.external_message_id,message.external_group_id,
                   message.external_participant_id,message.participant_name,message.message_text,
                   message.quoted_external_message_id,message.from_api,message.from_me,
                   message.provider_timestamp,message.provider_metadata,message.created_at
              FROM normalized_messages message
             WHERE message.tenant_id=$1 AND ${messageScopePredicate(job)}
-            ORDER BY message.provider_timestamp,message.id LIMIT 5001`,
-          scopeParameters(job),
-        )
-      ).rows;
-      if (messages.length > 5_000) throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many messages; choose a narrower scope", false);
+            ORDER BY message.provider_timestamp,message.id`, scopeParameters(job), tooLarge("many messages"));
       const correlations = (
         await client.query<Record<string, unknown>>(
           `SELECT id,group_binding_id,normalized_reference,zammad_ticket_id,zammad_ticket_number,
@@ -505,33 +517,33 @@ export class PrivacyRepository {
                   last_activity_at,resolved_at,created_at,updated_at
              FROM bot_conversations
             WHERE tenant_id=$1 AND zammad_ticket_id=ANY($2::text[])
-            ORDER BY created_at,id LIMIT 251`,
+            ORDER BY created_at,id LIMIT ${conversationLimit + 1}`,
           [job.tenantId, ticketIds],
         )
       ).rows;
-      if (botConversations.length > 250) throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many direct conversations; choose a narrower scope", false);
+      if (botConversations.length > conversationLimit) throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many direct conversations; choose a narrower scope", false);
       const conversationIds = botConversations.map((row) => String(row.id));
       const botEvents = conversationIds.length ? (
         await client.query<Record<string, unknown>>(
           `SELECT id,conversation_id,event_kind,from_node_id,to_node_id,safe_metadata,created_at
              FROM bot_conversation_events
             WHERE tenant_id=$1 AND conversation_id::text=ANY($2::text[])
-            ORDER BY created_at,id LIMIT 25001`,
+            ORDER BY created_at,id LIMIT ${historyLimit + 1}`,
           [job.tenantId, conversationIds],
         )
       ).rows : [];
-      if (botEvents.length > 25_000) throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many bot events; choose a narrower scope", false);
+      if (botEvents.length > historyLimit) throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many bot events; choose a narrower scope", false);
       const botActions = conversationIds.length ? (
         await client.query<Record<string, unknown>>(
           `SELECT id,conversation_id,action_node_id,request_input,state,response_variables,safe_error,
                   created_at,updated_at,completed_at
              FROM bot_action_jobs
             WHERE tenant_id=$1 AND conversation_id::text=ANY($2::text[])
-            ORDER BY created_at,id LIMIT 25001`,
+            ORDER BY created_at,id LIMIT ${historyLimit + 1}`,
           [job.tenantId, conversationIds],
         )
       ).rows : [];
-      if (botActions.length > 25_000) throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many bot actions; choose a narrower scope", false);
+      if (botActions.length > historyLimit) throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many bot actions; choose a narrower scope", false);
       const participantIds = job.scopeType === "PARTICIPANT"
         ? [job.scopeValue]
         : [...new Set([
@@ -541,41 +553,28 @@ export class PrivacyRepository {
       const identityParameters = job.scopeType === "TENANT" ? [job.tenantId] : [job.tenantId, participantIds];
       const identityPredicate = job.scopeType === "TENANT" ? "true" : "EXISTS(SELECT 1 FROM unnest($2::text[]) requested(value) WHERE app.meta_direct_participant_matches(participant_identities.connection_id,participant_identities.external_participant_id,requested.value))";
       const participantIdentities = job.scopeType === "TENANT" || participantIds.length > 0
-        ? (
-          await client.query<Record<string, unknown>>(
+        ? await rows("participantIdentities", ["id"],
             `SELECT id,connection_id,external_participant_id,display_name,normalized_phone,created_at
                FROM participant_identities
               WHERE tenant_id=$1 AND ${identityPredicate}
-              ORDER BY created_at,id LIMIT 5001`,
-            identityParameters,
-          )
-        ).rows
+              ORDER BY created_at,id`,
+            identityParameters, tooLarge("many participant identities"))
         : [];
-      if (participantIdentities.length > 5_000) {
-        throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many participant identities; choose a narrower scope", false);
-      }
-      const whatsappMarketingPreferences = (await client.query<Record<string, unknown>>(
+      const whatsappMarketingPreferences = await rows("whatsappMarketingPreferences", ["id"],
         `SELECT id,subject_kind,subject,opted_out,observed_at
          FROM whatsapp_marketing_preferences WHERE tenant_id=$1 AND ($2::boolean
            OR app.whatsapp_marketing_subject_matches(subject_kind,subject,$3))
-         ORDER BY id LIMIT 5001`, [job.tenantId,job.scopeType==="TENANT",participantIds],
-      )).rows;
-      if(whatsappMarketingPreferences.length>5000)throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE","Export contains too many WhatsApp marketing preferences; choose a narrower scope",false);
+         ORDER BY id`, [job.tenantId,job.scopeType==="TENANT",participantIds],
+        tooLarge("many WhatsApp marketing preferences"));
       const groupWorkspaceParticipants = job.scopeType === "TENANT" || participantIds.length > 0
-        ? (
-          await client.query<Record<string, unknown>>(
+        ? await rows("groupWorkspaceParticipants", ["whatsapp_group_id", "external_participant_id"],
             `SELECT whatsapp_group_id,external_participant_id,normalized_phone,display_name,synchronized_at
                FROM group_workspace_participants
               WHERE tenant_id=$1 AND ${job.scopeType === "TENANT" ? "true" : "external_participant_id=ANY($2::text[])"}
-              ORDER BY synchronized_at,whatsapp_group_id,external_participant_id LIMIT 5001`,
-            identityParameters,
-          )
-        ).rows
+              ORDER BY synchronized_at,whatsapp_group_id,external_participant_id`,
+            identityParameters, tooLarge("many group participants"))
         : [];
-      if (groupWorkspaceParticipants.length > 5_000) {
-        throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export contains too many group participants; choose a narrower scope", false);
-      }
-      const metaDirectAliases=(await client.query<Record<string,unknown>>(`
+      const metaDirectAliases=await rows("metaDirectAliases",["id"],`
         SELECT alias.id,alias.connection_id,alias.participant_identity_id,alias.provider_session_id,alias.phone_number_id,
           alias.waba_id,alias.kind,alias.value,alias.state,alias.revision,alias.source_event_id,alias.source_payload_sha256,alias.created_at,alias.account_transition_id,alias.predecessor_alias_id,
           app.meta_account_alias_export_receipt(alias.id) AS account_identity_receipt
@@ -583,14 +582,13 @@ export class PrivacyRepository {
           ON participant.tenant_id=alias.tenant_id AND participant.connection_id=alias.connection_id AND participant.id=alias.participant_identity_id
         WHERE alias.tenant_id=$1 AND ($2::boolean OR EXISTS(SELECT 1 FROM unnest($3::text[]) requested(value)
           WHERE app.meta_direct_participant_matches(alias.connection_id,participant.external_participant_id,requested.value)))
-        ORDER BY alias.created_at,alias.id LIMIT 5001`,[job.tenantId,job.scopeType==="TENANT",participantIds])).rows;
-      const metaDirectIdentityEvents=(await client.query<Record<string,unknown>>(`
+        ORDER BY alias.created_at,alias.id`,[job.tenantId,job.scopeType==="TENANT",participantIds],tooLarge("many direct identities"));
+      const metaDirectIdentityEvents=await rows("metaDirectIdentityEvents",["id"],`
         SELECT source.id,source.connection_id,source.meta_direct_asset,source.meta_direct_identity_change,source.meta_direct_identity_transition,source.meta_direct_identity_resolution,source.meta_direct_native_anchor,source.received_at
         FROM event_inbox source WHERE source.tenant_id=$1 AND (source.meta_direct_identity_change IS NOT NULL OR source.meta_direct_native_anchor IS NOT NULL)
           AND ($2::boolean OR EXISTS(SELECT 1 FROM unnest($3::text[]) requested(value) WHERE app.meta_direct_event_matches_scope(source.id,requested.value)))
-        ORDER BY source.received_at,source.id LIMIT 5001`,[job.tenantId,job.scopeType==="TENANT",participantIds])).rows;
-      if(metaDirectAliases.length>5000||metaDirectIdentityEvents.length>5000)throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE","Export contains too many direct identities; choose a narrower scope",false);
-      const metaDirectRecipients=(await client.query<Record<string,unknown>>(`
+        ORDER BY source.received_at,source.id`,[job.tenantId,job.scopeType==="TENANT",participantIds],tooLarge("many direct identities"));
+      const metaDirectRecipients=await rows("metaDirectRecipients",["delivery_id", "receipt_id"],`
         SELECT delivery.id AS delivery_id,delivery.connection_id,delivery.zammad_ticket_id,delivery.zammad_article_id,
           delivery.direct_origin,delivery.state,delivery.created_at,delivery.updated_at,delivery.meta_direct_recipient,
           receipt.id AS receipt_id,receipt.receipt_status,receipt.applied_state,receipt.provider_timestamp,receipt.receipt_key_sha256
@@ -601,11 +599,10 @@ export class PrivacyRepository {
           AND ($2='TENANT' OR ($2='PARTICIPANT' AND app.meta_direct_participant_matches(delivery.connection_id,delivery.external_chat_id,$3))
             OR delivery.zammad_ticket_id=ANY($4::text[]) OR EXISTS(SELECT 1 FROM delivery_ticket_links link
               WHERE link.tenant_id=delivery.tenant_id AND link.delivery_id=delivery.id AND link.zammad_ticket_id=ANY($4::text[])))
-        ORDER BY delivery.created_at,delivery.id,receipt.provider_timestamp,receipt.id LIMIT 5001`,
-        [job.tenantId,job.scopeType,job.scopeValue,ticketIds])).rows;
-      if(metaDirectRecipients.length>5000)throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE","Export contains too many direct delivery records; choose a narrower scope",false);
-      const metaCoexistence = await exportCoexistencePrivacy(client, job);
-      const metaBillingEvidence=(await client.query<Record<string,unknown>>(`SELECT delivery.id AS delivery_id,delivery.connection_id,delivery.state,delivery.created_at,
+        ORDER BY delivery.created_at,delivery.id,receipt.provider_timestamp,receipt.id`,
+        [job.tenantId,job.scopeType,job.scopeValue,ticketIds],tooLarge("many direct delivery records"));
+      const metaCoexistence = await exportCoexistencePrivacy(client, job, rows);
+      const metaBillingEvidence=await rows("metaBillingEvidence",["delivery_id", "attempt_id"],`SELECT delivery.id AS delivery_id,delivery.connection_id,delivery.state,delivery.created_at,
         delivery.meta_billing_snapshot,attempt.id AS attempt_id,attempt.attempt_number,attempt.state AS attempt_state,
         attempt.meta_billing_admission,attempt.meta_template_admission,attempt.external_message_id,attempt.started_at,attempt.finished_at
         FROM delivery_outbox delivery LEFT JOIN delivery_attempts attempt ON attempt.tenant_id=delivery.tenant_id AND attempt.delivery_id=delivery.id
@@ -616,9 +613,9 @@ export class PrivacyRepository {
           AND NOT(COALESCE(attempt.meta_template_admission ? 'redacted',false))
           AND ($2='TENANT' OR ($2='PARTICIPANT' AND app.meta_direct_participant_matches(delivery.connection_id,delivery.external_chat_id,$3))
             OR delivery.zammad_ticket_id=ANY($4::text[]) OR EXISTS(SELECT 1 FROM delivery_ticket_links link WHERE link.tenant_id=delivery.tenant_id AND link.delivery_id=delivery.id AND link.zammad_ticket_id=ANY($4::text[])))
-        ORDER BY delivery.created_at,delivery.id,attempt.attempt_number LIMIT 5001`,[job.tenantId,job.scopeType,job.scopeValue,ticketIds])).rows;
+        ORDER BY delivery.created_at,delivery.id,attempt.attempt_number`,[job.tenantId,job.scopeType,job.scopeValue,ticketIds],tooLarge("many payment-policy records"));
       // Shared business-account settings belong to tenant export, never broaden a participant export.
-      const metaAccountPolicies=job.scopeType==='TENANT' ? (await client.query<Record<string,unknown>>(`SELECT account.id,account.provider_account_id,account.observed_owner_business_id,
+      const metaAccountPolicies=job.scopeType==='TENANT' ? await rows("metaAccountPolicies",["id", "policy_id", "connection_id", "provider_session_id", "phone_number_id", "binding_revision", "funding_observation_operation_id"],`SELECT account.id,account.provider_account_id,account.observed_owner_business_id,
         account.independent_customer_ownership,account.state,account.authority_revision,account.funding_status,account.primary_funding_id,account.funding_response_sha256,account.funding_observed_at,account.funding_expires_at,account.actual_payer,
         observation.id AS funding_observation_operation_id,observation.payload->'metaAccountPolicy' AS funding_observation_binding,
         observation.result->'metaAccountFundingProof' AS private_funding_proof,
@@ -630,45 +627,43 @@ export class PrivacyRepository {
         LEFT JOIN connection_operations observation ON observation.tenant_id=account.tenant_id
           AND observation.operation_type='VERIFY_META_BILLING' AND observation.payload#>>'{metaAccountPolicy,accountId}'=account.id::text
           AND observation.result ? 'metaAccountFundingProof' AND NOT(observation.result->'metaAccountFundingProof' ? 'redacted')
-        WHERE account.tenant_id=$1 ORDER BY account.id,policy.version,binding.id,observation.created_at,observation.id LIMIT 5001`,[job.tenantId])).rows : [];
-      if(metaBillingEvidence.length>5000||metaAccountPolicies.length>5000)throw new PrivacyRepositoryError('EXPORT_SCOPE_TOO_LARGE','Export contains too many payment-policy records; choose a narrower scope',false);
-      const metaAccountTransitions=job.scopeType==='TENANT'?(await client.query<Record<string,unknown>>(`SELECT id,source_account_id,initiating_connection_id,
+        WHERE account.tenant_id=$1 ORDER BY account.id,policy.version,binding.id,observation.created_at,observation.id`,[job.tenantId],tooLarge("many payment-policy records")) : [];
+      const metaAccountTransitions=job.scopeType==='TENANT'?await rows("metaAccountTransitions",["id"],`SELECT id,source_account_id,initiating_connection_id,
         requested_mode,target_currency,state,revision,created_at,updated_at,cancelled_at,observed_at,expires_at,
         execution_state,provider_status,provider_migration_id,target_account_id,reconciled_at,
         transition_kind,template_target_connection_id,template_state,template_observation_sha256,
         legacy_state,legacy_template_operation_id,legacy_review_operation_id,legacy_readback_operation_id,legacy_target_binding_id
-        FROM meta_account_transitions WHERE tenant_id=$1 ORDER BY created_at,id LIMIT 5001`,[job.tenantId])).rows:[];
-      if(metaAccountTransitions.length>5000)throw new PrivacyRepositoryError('EXPORT_SCOPE_TOO_LARGE','Export contains too many account previews; choose a narrower scope',false);
-      const metaRouting=await exportMetaRoutingPrivacy(client,job.tenantId,job.scopeType==="TENANT",participantIds);
-      const metaManagedAuthority=job.scopeType==='TENANT' ? (await client.query<Record<string,unknown>>(`SELECT id,account_id,family_id,version,kind,evidence_mode,state,payer_authority_version_id,effective_scope_sha256,
+        FROM meta_account_transitions WHERE tenant_id=$1 ORDER BY created_at,id`,[job.tenantId],tooLarge("many account previews")):[];
+      const metaRouting=await exportMetaRoutingPrivacy(client,job.tenantId,job.scopeType==="TENANT",participantIds,rows);
+      const metaManagedAuthority=job.scopeType==='TENANT' ? await rows("metaManagedAuthority",["id"],`SELECT id,account_id,family_id,version,kind,evidence_mode,state,payer_authority_version_id,effective_scope_sha256,
         commercial_terms_version_id,allocation_line_version_id,expires_at,created_at,redacted_at,private_evidence_sha256
-        FROM public.meta_funding_arrangement_versions WHERE tenant_id=$1 ORDER BY created_at,id LIMIT 5001`,[job.tenantId])).rows : [];
-      const metaFinancialEffects=job.scopeType==='TENANT' ? (await client.query<Record<string,unknown>>(`SELECT id,account_id,owner_kind,owner_id,stage,original_operation_id,
+        FROM public.meta_funding_arrangement_versions WHERE tenant_id=$1 ORDER BY created_at,id`,[job.tenantId],tooLarge("many managed account records")) : [];
+      const metaFinancialEffects=job.scopeType==='TENANT' ? await rows("metaFinancialEffects",["id"],`SELECT id,account_id,owner_kind,owner_id,stage,original_operation_id,
         original_fencing_token,authority_revision,policy_version_id,arrangement_version_id,runtime_execution,request_sha256,
         outcome,result,result_sha256,attempted_at,settled_at FROM public.meta_provider_effect_checkpoints
-        WHERE tenant_id=$1 ORDER BY attempted_at,id LIMIT 5001`,[job.tenantId])).rows : [];
-      if(metaManagedAuthority.length>5000||metaFinancialEffects.length>5000)throw new PrivacyRepositoryError('EXPORT_SCOPE_TOO_LARGE','Export contains too many managed account records; choose a narrower scope',false);
-      const metaCostAssessments=(await client.query<Record<string,unknown>>(`
+        WHERE tenant_id=$1 ORDER BY attempted_at,id`,[job.tenantId],tooLarge("many managed account records")) : [];
+      const metaCostAssessments=await rows("metaCostAssessments",["id"],`
         SELECT assessment.* FROM meta_cost_assessments assessment JOIN delivery_outbox delivery
           ON delivery.tenant_id=assessment.tenant_id AND delivery.id=assessment.delivery_id
         WHERE assessment.tenant_id=$1 AND assessment.evidence_redacted_at IS NULL AND delivery.content_redacted_at IS NULL
           AND ($2='TENANT' OR ($2='PARTICIPANT' AND app.meta_cost_subject_delivery_matches(delivery,$3))
             OR delivery.zammad_ticket_id=ANY($4::text[]) OR EXISTS(SELECT 1 FROM delivery_ticket_links link
               WHERE link.tenant_id=delivery.tenant_id AND link.delivery_id=delivery.id AND link.zammad_ticket_id=ANY($4::text[])))
-        ORDER BY assessment.created_at,assessment.id LIMIT 5001`,[job.tenantId,job.scopeType,job.scopeValue,ticketIds])).rows;
-      const metaCostTariffs=job.scopeType==='TENANT'?(await client.query<Record<string,unknown>>(
-        'SELECT * FROM meta_cost_tariff_versions WHERE tenant_id=$1 ORDER BY created_at,id LIMIT 5001',[job.tenantId])).rows:[];
-      if(metaCostAssessments.length>5000||metaCostTariffs.length>5000)throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE","Export contains too much cost history; choose a narrower scope",false);
-      const finance=(await client.query<{value:{metaCostStatements:Array<Record<string,unknown>>;metaCostSourceReviewStatus:Array<Record<string,unknown>>}}>(
+        ORDER BY assessment.created_at,assessment.id`,[job.tenantId,job.scopeType,job.scopeValue,ticketIds],tooLarge("much cost history"));
+      const metaCostTariffs=job.scopeType==='TENANT'?await rows("metaCostTariffs",["id"],
+        'SELECT * FROM meta_cost_tariff_versions WHERE tenant_id=$1 ORDER BY created_at,id',[job.tenantId],tooLarge("much cost history")):[];
+      // These two are small and returned whole, so only the first part has them.
+      const firstPart = !job.exportPart || job.exportPart.number === 1;
+      const finance=!firstPart?{metaCostStatements:[],metaCostSourceReviewStatus:[]}:(await client.query<{value:{metaCostStatements:Array<Record<string,unknown>>;metaCostSourceReviewStatus:Array<Record<string,unknown>>}}>(
         'SELECT app.export_meta_cost_statements($1,$2,$3,$4) value',[job.id,leaseId,job.fencingToken,ticketIds])).rows[0]?.value;
       if(!finance)throw new PrivacyRepositoryError("FINANCE_EXPORT_UNAVAILABLE","Financial privacy export is unavailable",false);
       const {metaCostStatements,metaCostSourceReviewStatus}=finance;
-      const metaSignupAttempts = (await this.signupPrivacy(client,job,leaseId,"export")) as Array<Record<string,unknown>>;
-      return { ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
+      const metaSignupAttempts = (firstPart ? await this.signupPrivacy(client,job,leaseId,"export") : []) as Array<Record<string,unknown>>;
+      return { ...(job.exportPart?{nextCursors}:{}), ...(whatsappMarketingPreferences.length?{whatsappMarketingPreferences}:{}), metaSignupAttempts, metaCostStatements, metaCostSourceReviewStatus, metaCostAssessments, metaCostTariffs, ticketIds, messages, participantIdentities, metaDirectAliases, metaDirectIdentityEvents, metaDirectRecipients, metaCoexistence, metaRouting, metaBillingEvidence, metaAccountPolicies, metaAccountTransitions, metaManagedAuthority, metaFinancialEffects, groupWorkspaceParticipants, correlations, botConversations, botEvents, botActions };
     });
   }
 
-  async persistArtifact(job: PrivacyJob, leaseId: string, input: { objectKey: string; sha256: string; byteSize: number }) {
+  async persistArtifact(job: PrivacyJob, leaseId: string, input: { objectKey: string; sha256: string; byteSize: number; nextCursors?: ExportCursors }) {
     if (!job.requestId) throw new Error("Export job has no request");
     return this.tenant(job.tenantId, async (client) => {
       await this.assertLease(client, job, leaseId);
@@ -691,9 +686,16 @@ export class PrivacyRepository {
              SET object_key=EXCLUDED.object_key,sha256=EXCLUDED.sha256,
                  byte_size=EXCLUDED.byte_size,expires_at=EXCLUDED.expires_at,downloaded_at=NULL
            RETURNING id,expires_at`,
-          [job.tenantId, job.requestId, input.objectKey, input.sha256, input.byteSize, job.exportTtlHours],
+          [job.tenantId, job.requestId, input.objectKey, input.sha256, input.byteSize, job.exportPart ? EXPORT_PART_TTL_HOURS : job.exportTtlHours],
         )
       ).rows[0]!;
+      if (input.nextCursors) {
+        // Saved with the file they belong to, so a repeated run cannot leave a gap.
+        await client.query(
+          "UPDATE privacy_export_parts SET next_cursors=$3 WHERE tenant_id=$1 AND request_id=$2",
+          [job.tenantId, job.requestId, JSON.stringify(input.nextCursors)],
+        );
+      }
       await client.query(
         "UPDATE privacy_jobs SET stage='LOCAL',updated_at=now() WHERE tenant_id=$1 AND id=$2 AND lease_id=$3 AND fencing_token=$4",
         [job.tenantId, job.id, leaseId, job.fencingToken],
@@ -1207,6 +1209,7 @@ export class PrivacyRepository {
           [job.id, leaseId, job.fencingToken, JSON.stringify(summary)],
         )
       ).rows[0]?.completed === true;
+      if (completed && job.exportPart) await client.query("SELECT app.continue_export_parts($1)", [job.requestId]);
       if (completed && shouldAuditPrivacySuccess(job, summary)) await this.audit(client, job, "privacy.job_succeeded", summary);
       return completed;
     });
@@ -2094,6 +2097,7 @@ function jobFromRow(row: JobRow): PrivacyJob {
     zammadPrivacySecretReference: row.zammad_privacy_secret_reference,
     unmatchedDiagnosticHours: Number(row.unmatched_diagnostic_hours),
     exportTtlHours: Number(row.export_ttl_hours),
+    ...(row.export_part_number ? { exportPart: { number: row.export_part_number, cursors: row.export_part_cursors ?? {} } } : {}),
   };
 }
 
