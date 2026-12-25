@@ -1,17 +1,12 @@
 .library {
   display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--wx-space-4);
-}
-.tools {
-  display: flex;
-  align-items: center;
-  gap: var(--wx-space-3);
 }
 .search {
   position: relative;
   display: flex;
-  min-inline-size: 12rem;
-  flex: 1;
   align-items: center;
 }
 .search svg {
@@ -38,10 +33,9 @@
 .head,
 .item {
   display: grid;
-  grid-template-columns: minmax(0, 2.2fr) minmax(8rem, 1fr) minmax(
-      7rem,
-      0.8fr
-    ) minmax(9rem, 1fr);
+  grid-template-columns:
+    minmax(0, 2.2fr) minmax(8rem, 1fr) minmax(7rem, 0.8fr)
+    minmax(9rem, 1fr);
   align-items: center;
   gap: var(--wx-space-3);
   padding: var(--wx-space-3);
@@ -167,12 +161,6 @@
   background: var(--wx-hue-violet-soft);
 }
 
-@media (max-width: 1100px) {
-  .tools {
-    align-items: stretch;
-    flex-direction: column;
-  }
-}
 @media (max-width: 760px) {
   .head {
     display: none;

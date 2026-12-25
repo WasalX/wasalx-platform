@@ -383,7 +383,12 @@ export function RuleEditor({
         {canWrite ? (
           <button
             className="button primary"
-            disabled={!form.name.trim() || !safeTestCurrent || saving}
+            disabled={
+              !form.name.trim() ||
+              !safeTestCurrent ||
+              saving ||
+              (rule !== null && !dirty)
+            }
           >
             {t(saving ? "tenant.rules.actions.saving" : "library.rule.publish")}
           </button>

@@ -469,7 +469,10 @@ export function RuleGovernanceDialog({
                   <span className="rule-version-actions">
                     {canManage
                       ? (item.rules ?? []).map((rule, index) => (
-                          <label className={styles.policy} key={`${item.id}:${index}`}>
+                          <label
+                            className={styles.policy}
+                            key={`${item.id}:${index}`}
+                          >
                             <bdi>{String(rule.name)}</bdi>
                             <select
                               disabled={operating || cloneSourceId !== null}

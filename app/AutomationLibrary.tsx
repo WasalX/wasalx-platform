@@ -16,21 +16,13 @@ import type { TriggerRule } from "../lib/domain";
 import { formatList, formatNumber } from "../lib/i18n/format.ts";
 import type { Locale } from "../lib/i18n/locales.ts";
 import { pluralCategory } from "../lib/i18n/translate.ts";
-import {
-  Card,
-  EmptyNote,
-  IconTile,
-  Segmented,
-  Tag,
-  type Hue,
-} from "./design-system/kit";
+import { Card, EmptyNote, IconTile, Tag, type Hue } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon, type IconName } from "./MarketingIcon";
 import { PageActions } from "./PageActions";
 import type { RecordRow, TenantTranslator } from "./tenant-ui";
 import {
   isCurrentUrlView,
-  readUrlEnumParam,
   readUrlQueryParam,
   readWindowSearch,
   syncUrlViewParams,
@@ -62,8 +54,6 @@ const KINDS: Record<
   },
   action: { icon: "file", hue: "lime", create: { view: "plugins" } },
 };
-const FILTERS = ["all", ...LIBRARY_KINDS] as const;
-type Filter = (typeof FILTERS)[number];
 
 type Source = "flows" | "events" | "routing" | "actions";
 /** null: still loading. A failed refresh keeps the rows that were read before. */
@@ -144,7 +134,6 @@ export function AutomationLibrary({
     actions: nothing,
     clients: null,
   });
-  const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -192,7 +181,6 @@ export function AutomationLibrary({
     const restore = () => {
       const search = readWindowSearch();
       if (!isCurrentUrlView(search, "library")) return;
-      setFilter(readUrlEnumParam(search, "filter", FILTERS, "all"));
       setQuery(readUrlQueryParam(search));
     };
     queueMicrotask(restore);
@@ -215,18 +203,21 @@ export function AutomationLibrary({
     }));
   }, [groups, locale, rules, sources, t]);
   const words = query.trim().toLocaleLowerCase(locale);
-  const shown = items.filter(
-    (item) =>
-      (filter === "all" || item.kind === filter) &&
-      `${item.title}\n${item.line}\n${t(`library.kind.${item.kind}`)}`
-        .toLocaleLowerCase(locale)
-        .includes(words),
+  const shown = items.filter((item) =>
+    `${item.title}\n${item.line}\n${t(`library.kind.${item.kind}`)}`
+      .toLocaleLowerCase(locale)
+      .includes(words),
   );
   const names = Object.keys(readers) as Source[];
   const loading = names.some(
     (source) => sources[source].rows === null && !sources[source].failed,
   );
-  const failed = names.filter((source) => sources[source].failed);
+  // Group settings only matter once there is a message to switch on or off.
+  const failed = names.filter(
+    (source) =>
+      sources[source].failed &&
+      (source !== "events" || items.some((item) => item.kind === "message")),
+  );
 
   return (
     <div className={styles.library}>
@@ -235,37 +226,19 @@ export function AutomationLibrary({
           <NewMenu open={open} />
         </PageActions>
       ) : null}
-      <div className={styles.tools}>
-        <label className={styles.search}>
-          <MarketingIcon name="search" />
-          <input
-            aria-label={t("library.search")}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              syncUrlViewParams({ q: event.target.value.trim() }, "library");
-            }}
-            placeholder={t("library.search")}
-            type="search"
-            value={query}
-          />
-        </label>
-        <Segmented
-          label={t("library.filter")}
-          onChange={(next) => {
-            setFilter(next);
-            syncUrlViewParams(
-              { filter: next === "all" ? null : next },
-              "library",
-              "push",
-            );
+      <label className={styles.search}>
+        <MarketingIcon name="search" />
+        <input
+          aria-label={t("library.search")}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            syncUrlViewParams({ q: event.target.value.trim() }, "library");
           }}
-          options={FILTERS.map((value) => ({
-            label: t(`library.filter.${value}`),
-            value,
-          }))}
-          value={filter}
+          placeholder={t("library.search")}
+          type="search"
+          value={query}
         />
-      </div>
+      </label>
       {failed.length ? (
         <div className="settings-feedback error" role="alert">
           <span>!</span>

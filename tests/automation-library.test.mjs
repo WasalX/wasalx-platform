@@ -203,7 +203,7 @@ test("every kind, sentence and count has plain words in both languages", () => {
       );
     }
     for (const kind of LIBRARY_KINDS)
-      for (const group of ["filter", "kind", "create"])
+      for (const group of ["kind", "create"])
         assert.ok(dictionary[`library.${group}.${kind}`]);
     for (const [key, text] of Object.entries(dictionary))
       if (key.startsWith("library.") || key.startsWith("tenant.rules."))

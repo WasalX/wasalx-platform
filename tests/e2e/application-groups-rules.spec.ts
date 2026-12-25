@@ -104,13 +104,13 @@ if (role === "tenant_owner") {
 
     await open(page, "rules");
     await page
-      .getByLabel("Sample WhatsApp message")
-      .fill("Shipment ١٢٣٤٥٦٧٨٩٠ and case ABC1234567");
+      .getByLabel("Message", { exact: true })
+      .fill("Order ١٢٣٤٥٦٧٨٩٠ and case ABC1234567");
     await page.getByRole("button", { name: "Run test" }).click();
     await expect(page.locator(".test-result")).toContainText("1234567890");
     await expect(page.locator(".test-result")).toContainText("ABC1234567");
     await page
-      .getByLabel("Sample WhatsApp message")
+      .getByLabel("Message", { exact: true })
       .fill(
         Array.from({ length: 21 }, (_, index) =>
           String(1_000_000_000 + index),
@@ -121,9 +121,100 @@ if (role === "tenant_owner") {
       "Would be held for review because it exceeds the group limit of 20.",
     );
     await page
-      .getByRole("button", { name: "Inspect Ten-digit shipment ID" })
+      .getByRole("button", { name: "Ten-digit shipment ID", exact: true })
       .click();
-    await page.keyboard.press("Escape");
+    const editor = page.getByRole("region", {
+      name: "Ten-digit shipment ID",
+      exact: true,
+    });
+    await expect(editor.getByLabel("Digits", { exact: true })).toHaveValue(
+      "10",
+    );
+    await editor.getByRole("button", { name: "Case rules" }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Ten-digit shipment ID", exact: true }),
+    ).toBeFocused();
+  },
+);
+
+(role === "tenant_owner" ? test : test.skip)(
+  "owner edits a rule only after trying it, and publishing still asks first",
+  async ({ page }, testInfo) => {
+    test.skip(!["desktop", "mobile-390"].includes(testInfo.project.name));
+    const drafts: Array<{ key: string; body: string }> = [];
+    const activations: string[] = [];
+    await page.route("**/api/rule-sets/*/clone", async (route) => {
+      drafts.push({
+        key: route.request().headers()["idempotency-key"]!,
+        body: route.request().postData()!,
+      });
+      if (drafts.length === 1) return route.abort("failed");
+      const sets = await page.request.get("/api/rule-sets?limit=200");
+      const draft = (
+        (await sets.json()) as Array<{ id: string; state: string }>
+      ).find((row) => row.state === "DRAFT")!;
+      return route.fulfill({ json: { resultId: draft.id } });
+    });
+    await page.route("**/api/rule-sets/*/activate", (route) => {
+      activations.push(route.request().url());
+      return route.abort("blockedbyclient");
+    });
+    expectNetworkFailure(page, /\/api\/rule-sets\/[^/]+\/clone$/u);
+    await open(page, "rules");
+    await page
+      .getByRole("button", { name: "ABC reference", exact: true })
+      .click();
+    const editor = page.getByRole("region", {
+      name: "ABC reference",
+      exact: true,
+    });
+    const publish = editor.getByRole("button", {
+      name: "Publish",
+      exact: true,
+    });
+    const tryIt = editor.getByRole("button", { name: "Try it", exact: true });
+    const digits = editor.getByLabel("Digits", { exact: true });
+    const sample = editor.getByRole("textbox", { name: "Try a message" });
+    await digits.fill("5");
+    await expect(publish).toBeDisabled();
+    await tryIt.click();
+    await expect(editor.getByRole("alert")).toContainText("Nothing was found");
+    await expect(publish).toBeDisabled();
+    await sample.fill("Please check ABC12345");
+    await tryIt.click();
+    await expect(publish).toBeEnabled();
+    await digits.fill("6");
+    await expect(publish).toBeDisabled();
+    await digits.fill("5");
+    await tryIt.click();
+    await editor.getByRole("button", { name: "Case rules" }).click();
+    await expect(page.getByRole("alertdialog")).toBeVisible();
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    await expect(digits).toHaveValue("5");
+
+    await publish.click();
+    await expect(editor.getByRole("alert")).toBeVisible();
+    await publish.click();
+    const versions = page.getByRole("dialog", {
+      name: "Compare, activate, or roll back",
+    });
+    await expect(
+      versions.getByRole("button", { name: "Activate version", exact: true }),
+    ).toBeVisible();
+    expect(drafts).toHaveLength(2);
+    expect(drafts[1]).toEqual(drafts[0]);
+    const { rules } = JSON.parse(drafts[0]!.body) as {
+      rules: Array<Record<string, unknown>>;
+    };
+    expect(rules.map((rule) => rule.priority)).toEqual([1, 2, 3]);
+    expect(rules.some((rule) => "id" in rule)).toBe(false);
+    expect(rules[1]).toMatchObject({
+      pattern: "\\bABC\\d{5}\\b",
+      matcherOptions: { prefix: "ABC", digitLength: 5 },
+      savedExamples: [{ expectedMatches: ["ABC12345"] }],
+    });
+    expect(activations).toEqual([]);
   },
 );
 

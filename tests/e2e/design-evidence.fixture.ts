@@ -742,8 +742,8 @@ export async function verifyRuleModalLabels(
     .getByRole("button", { name: t("new") })
     .first()
     .click();
-  const dialog = page.getByRole("dialog", {
-    name: t("modal.title"),
+  const dialog = page.getByRole("region", {
+    name: messages["library.rule.newTitle"]!,
     exact: true,
   });
   await expect(dialog).toHaveCSS("direction", locale === "ar" ? "rtl" : "ltr");
