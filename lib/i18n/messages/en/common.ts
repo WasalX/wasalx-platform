@@ -22,7 +22,7 @@ export const englishCommonMessages = {
   "common.shortcut.search": "Ctrl K",
   "common.shortcut.filter": "/",
   "common.actions.signIn": "Sign in",
-  "common.actions.goHome": "Go to home page",
+  "common.actions.goHome": "Go to Home",
   "common.actions.save": "Save",
   "common.forms.required": "(required)",
   "common.forms.controlCharacters":
@@ -55,6 +55,4 @@ export const englishCommonMessages = {
   "common.boundary.error.description":
     "Nothing was recorded as complete. Try again, or sign in if the problem continues.",
   "common.notFound.title": "Page not found",
-  "common.notFound.body":
-    "The page may have moved, or you may not have access to it.",
 } as const satisfies MessageDictionary;

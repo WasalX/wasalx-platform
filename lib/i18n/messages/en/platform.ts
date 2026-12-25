@@ -58,9 +58,9 @@ export const englishPlatformMessages = {
   "platform.metaRouting.role.escalation": "Escalation",
   "platform.metaRouting.role.marketing": "Marketing",
   "platform.metaRouting.role.utility": "Utility",
-  "platform.deletion.title": "Data deletion request",
+  "platform.deletion.title": "Your data request",
   "platform.deletion.description":
-    "Check the status of the request sent through Facebook. A received request does not mean your data has been deleted.",
+    "A received request does not mean your data has been deleted.",
   "platform.deletion.code": "Confirmation code",
   "platform.deletion.policy": "Read the retention policy",
   "platform.deletion.contact": "Contact support",
@@ -70,9 +70,9 @@ export const englishPlatformMessages = {
   "platform.deletion.error":
     "Status is temporarily unavailable. Try again; your request has not been resubmitted.",
   "platform.deletion.support":
-    "For help or additional scope information, contact WasalX through your usual support channel and quote your confirmation code. Never send passwords or access tokens.",
+    "Need help? Contact WasalX and quote your confirmation code. Never send passwords.",
   "platform.deletion.state.SCOPE_REVIEW_REQUIRED":
-    "Received — scope review needed",
+    "We are checking your request",
   "platform.deletion.detail.SCOPE_REVIEW_REQUIRED":
     "We received your request. We must verify which records it lawfully covers before taking action. This is not a deletion confirmation.",
   "platform.deletion.state.NEEDS_INFORMATION": "More information needed",

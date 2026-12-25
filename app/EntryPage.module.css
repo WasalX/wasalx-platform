@@ -1,0 +1,171 @@
+/* Pages outside the app shells: the logo, one card, one action. */
+.page {
+  display: grid;
+  min-block-size: 100dvh;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: center;
+  gap: var(--wx-space-6);
+  padding: var(--wx-space-12) var(--wx-space-6);
+  background: var(--wx-color-page);
+  color: var(--wx-color-text);
+}
+
+.main {
+  display: contents;
+}
+
+.mark {
+  display: grid;
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  place-items: center;
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-accent-solid);
+  color: var(--wx-color-on-solid);
+  font: var(--wx-weight-semibold) var(--wx-font-size-6) / 1 var(--wx-font-sans);
+  text-decoration: none;
+}
+
+.panel {
+  display: grid;
+  box-sizing: border-box;
+  inline-size: min(100%, 25rem);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--wx-space-4);
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--wx-color-surface);
+  padding: var(--wx-space-8);
+}
+
+.icon {
+  display: grid;
+  inline-size: 3rem;
+  block-size: 3rem;
+  place-items: center;
+  margin-inline: auto;
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-hue-gray-soft);
+  color: var(--wx-hue-gray-text);
+}
+
+.panel h1,
+.panel > p {
+  margin: 0;
+  text-align: center;
+}
+
+.panel h1 {
+  font-size: var(--wx-font-size-6);
+  font-weight: var(--wx-weight-semibold);
+  line-height: var(--wx-line-height-compact);
+  text-wrap: balance;
+}
+
+[lang="ar"] .panel h1 {
+  line-height: var(--wx-line-height-relaxed);
+}
+
+.panel > p {
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-3);
+  line-height: var(--wx-line-height-relaxed);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.panel h1 + p {
+  margin-block-start: calc(-1 * var(--wx-space-2));
+}
+
+/* The buttons carry their own look: the global recovery page may render without the shared stylesheets. */
+.primary,
+.quiet,
+.panel :global(.wx-button) {
+  display: flex;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 3rem;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  box-shadow: none;
+  padding: 0 var(--wx-space-4);
+  font: var(--wx-weight-medium) var(--wx-font-size-3) /
+    var(--wx-line-height-default) var(--wx-font-sans);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.primary {
+  background: var(--wx-color-accent-solid);
+  color: var(--wx-color-on-solid);
+}
+
+.primary:hover {
+  background: var(--wx-color-accent-solid-hover);
+}
+
+.quiet {
+  margin-block-start: calc(-1 * var(--wx-space-2));
+  background: transparent;
+  color: var(--wx-color-text-muted);
+}
+
+.quiet:hover {
+  background: var(--wx-color-surface-selected);
+  color: var(--wx-color-text);
+}
+
+:is(.mark, .primary, .quiet):focus-visible {
+  outline: 2px solid var(--wx-color-accent);
+  outline-offset: 2px;
+}
+
+.spinner {
+  display: grid;
+  min-block-size: 3rem;
+  place-items: center;
+  color: var(--wx-color-text-muted);
+}
+
+/* The switcher offers the other language only; the current one stays for assistive state. */
+.language fieldset {
+  min-inline-size: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  text-align: center;
+}
+
+.language button {
+  min-block-size: 2.75rem;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--wx-color-accent-strong);
+}
+
+.language button[aria-pressed="true"] {
+  display: none;
+}
+
+.language [role="alert"] {
+  margin: 0;
+  color: var(--wx-color-danger);
+  font-size: var(--wx-font-size-2);
+  text-align: center;
+}
+
+/* On a phone the card is the page itself. */
+@media (max-width: 40rem) {
+  .panel {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
+  }
+}

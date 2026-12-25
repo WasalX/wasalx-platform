@@ -8,7 +8,7 @@ import {
 } from "../lib/i18n/messages/boundary.ts";
 import { createTranslator } from "../lib/i18n/translate.ts";
 import { useBoundaryPreferences } from "./boundary-preferences.ts";
-import styles from "./platform/PlatformBoundary.module.css";
+import styles from "./EntryPage.module.css";
 
 const neutralEnglish = createTranslator(getBoundaryMessages("en"));
 const neutralArabic = createTranslator(getBoundaryMessages("ar"));
@@ -54,11 +54,11 @@ export default function GlobalError() {
         data-boundary-recovery
         data-global-recovery="true"
       >
-        <main className={styles.recoveryPage}>
-          <section role="alert">
-            <span aria-hidden="true" className={styles.operatorMark}>
-              WX
-            </span>
+        <main className={styles.page}>
+          <span aria-hidden="true" className={styles.mark}>
+            W
+          </span>
+          <section className={styles.panel} role="alert">
             {locale ? (
               <>
                 <h1>{t(recovery.heading)}</h1>
@@ -86,32 +86,30 @@ export default function GlobalError() {
                 </p>
               </>
             )}
-            <div className={styles.recoveryActions}>
-              <button
-                className={styles.primaryButton}
-                type="button"
-                onClick={() => window.location.reload()}
-              >
-                {locale ? (
-                  t("common.actions.retry")
-                ) : (
-                  <>
-                    <span lang="en" dir="ltr">
-                      {neutralEnglish("common.actions.retry")}
-                    </span>{" "}
-                    /{" "}
-                    <span lang="ar" dir="rtl">
-                      {neutralArabic("common.actions.retry")}
-                    </span>
-                  </>
-                )}
-              </button>
+            <button
+              className={styles.primary}
+              type="button"
+              onClick={() => window.location.reload()}
+            >
               {locale ? (
-                <a className={styles.secondaryButton} href={recovery.href}>
-                  {t(recovery.action)}
-                </a>
-              ) : null}
-            </div>
+                t("common.actions.retry")
+              ) : (
+                <>
+                  <span lang="en" dir="ltr">
+                    {neutralEnglish("common.actions.retry")}
+                  </span>{" "}
+                  /{" "}
+                  <span lang="ar" dir="rtl">
+                    {neutralArabic("common.actions.retry")}
+                  </span>
+                </>
+              )}
+            </button>
+            {locale ? (
+              <a className={styles.quiet} href={recovery.href}>
+                {t(recovery.action)}
+              </a>
+            ) : null}
           </section>
         </main>
       </body>

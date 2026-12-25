@@ -483,7 +483,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
       .getByRole("button", { name: "View details: Returns desk connection" })
       .click();
     await expect(
-      page.getByRole("heading", { name: "Your session has ended" }),
+      page.getByRole("heading", { name: "You were signed out" }),
     ).toBeVisible();
     await expect(
       page.getByRole("link", { name: "Sign in again" }),
