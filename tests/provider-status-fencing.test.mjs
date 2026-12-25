@@ -61,7 +61,7 @@ test("connection catalog projects the same durable readiness evidence as connect
   assert.match(source, /ps\.state AS provider_session_state,ps\.provider_state/);
   assert.match(source, /ps\.onboarding_working_at,wr\.state AS webhook_state,wr\.admission_opened_at AS webhook_admission_opened_at/);
   assert.match(source, /ps\.ownership_state='ACTIVE'/);
-  assert.match(source, /count\(DISTINCT g\.id\)::int AS group_count/);
+  assert.match(source, /SELECT count\(\*\)::int FROM whatsapp_groups g WHERE g\.tenant_id=\$1 AND g\.connection_id=c\.id\) AS group_count/);
   assert.match(source, /ps\.last_provider_status_at>=runtime\.last_started_at/);
 });
 

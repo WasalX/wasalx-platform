@@ -783,6 +783,7 @@ export const arabicTenantMessages = {
     "اعرض الروابط الحالية والسابقة بين مراجع المجموعات والحالات.",
   "tenant.description.deliveries": "فحص كل رد عام ومعالجة تعذر الإرسال بأمان.",
   "tenant.description.team": "إدارة أدوار مساحة العمل والدعوات وحالة الوصول.",
+  "tenant.description.billing": "الباقة والاستخدام وبيانات الفوترة والفواتير.",
   "tenant.description.support":
     "السماح بجلسات دعم قصيرة ومدققة دون كشف محتوى الرسائل.",
   "tenant.description.audit": "سجل دائم لإجراءات المستخدم والنظام المهمة.",
@@ -1440,6 +1441,8 @@ export const arabicTenantMessages = {
   "tenant.deliveries.preview.body":
     "افتح مساحة عمل فعلية لعرض تفاصيل الرسائل وإعادة المحاولة.",
   "tenant.deliveries.errors.reveal": "تعذر عرض الرسالة.",
+  "tenant.deliveries.errors.revealAccess":
+    "يمكنك قراءة هذه الرسالة فقط إذا كان بإمكانك فتح محادثتها. اطلب الوصول من مسؤول مساحة العمل.",
   "tenant.deliveries.errors.reviewQueue": "تعذر تحميل القائمة.",
   "tenant.deliveries.errors.details": "تعذر تحميل تفاصيل الرسالة.",
   "tenant.deliveries.errors.reviewDetails": "تعذر تحميل هذا العنصر.",

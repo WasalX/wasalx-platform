@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { formatCurrency, formatDateTime, formatDuration, formatInitials, formatNumber, formatRelativeTime } from "../../lib/i18n/format.ts";
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import { NativeDateField, ScrollRegion } from "../tenant-ui";
@@ -14,14 +14,21 @@ import { useVisibleRefresh } from "../use-visible-refresh";
 import { rememberBoundaryTheme } from "../boundary-preferences.ts";
 import { MetaTransitionOperator } from "./MetaTransitionOperator";
 import { platformRequest } from "../../lib/platform-client";
+import { PlatformSettings } from "./PlatformSettings";
 import { PlatformMetaCosts } from "./MetaCostManagement";
+import { OperatorRoles } from "./OperatorRoles";
+import { Dialog, DialogActions, type DialogProps } from "./PlatformDialog";
+import { SendingStop } from "./SendingStop";
+import { CloseWorkspace, ClosingProgress, useWorkspaceClosing } from "./WorkspaceClosing";
+import type { PlatformPermission } from "../../packages/core/src/platform-permissions.ts";
+import { PlatformBilling } from "./PlatformBilling";
 import styles from "./PlatformConsole.module.css";
-import type { PlatformOverview, PlatformSupportAccessRequest, PlatformSupportOverview, TenantOperation, TenantOperationsPage, TenantUsage } from "./platform-types";
+import type { PlatformOverview, PlatformSupportAccessRequest, PlatformSupportOverview, TenantDeploymentOptions, TenantOperation, TenantOperationsPage, TenantUsage } from "./platform-types";
 
 import { META_ROUTING_ROLES, type MetaRoutingOperatorDto, type MetaRoutingReviewBody, type MetaRoutingReviewResult, type MetaRoutingRole } from "../../lib/meta-routing-contract";
 import { validMetaRoutingAssetId, validMetaRoutingReviewEvidence } from "../../lib/meta-routing-input";
 
-type Operator = { displayName: string; email: string; authenticatedAt: number; expiresAt: number; csrfToken: string; recoveryScope: string };
+type Operator = { subject: string; permissions: readonly PlatformPermission[]; displayName: string; email: string; authenticatedAt: number; expiresAt: number; csrfToken: string; recoveryScope: string };
 type Modal =
   | { kind: "workspace" }
   | { kind: "meta-routing"; tenant: TenantOperation }
@@ -36,13 +43,16 @@ const PLATFORM_THEME_KEY = "wasalx-platform-theme";
 const PLATFORM_PLACES = [
   { id: "tenants", icon: "box", label: "platform.navigation.tenants" },
   { id: "capacity", icon: "chart", label: "platform.navigation.capacity" },
-  { id: "support", icon: "support", label: "platform.navigation.support" },
-  { id: "costs", icon: "money", label: "operator.navigation.costs" },
-  { id: "reviews", icon: "list", label: "operator.navigation.reviews" },
+  { id: "support", icon: "support", label: "platform.navigation.support", needs: "support:request" },
+  { id: "billing", icon: "money", label: "operatorBilling.title" },
+  { id: "costs", icon: "chart", label: "operator.navigation.costs" },
+  { id: "reviews", icon: "list", label: "operator.navigation.reviews", needs: "reviews:manage" },
   { id: "audit", icon: "clock", label: "operator.navigation.auditShort" },
-] as const satisfies readonly { id: string; icon: IconName; label: string }[];
+  { id: "operators", icon: "people", label: "operator.navigation.operators", needs: "operators:manage" },
+  { id: "settings", icon: "sliders", label: "operator.navigation.settings", needs: "settings:manage" },
+] as const satisfies readonly { id: string; icon: IconName; label: string; needs?: PlatformPermission }[];
 type PlatformPlace = typeof PLATFORM_PLACES[number]["id"];
-/** The address names the place and, for workspaces and costs, one workspace: `#tenants/<id>`. */
+/** The address names the place and, for workspaces, billing and costs, one workspace: `#tenants/<id>`. */
 type PlatformView = { place: PlatformPlace; tenantId?: string };
 const TENANT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const SETUP_STEPS = ["identity", "database", "search", "storage", "secrets", "zammad", "package", "oidc", "defaults", "health"] as const;
@@ -53,7 +63,7 @@ function viewFromHash(hash: string): PlatformView {
   // The deletion list keeps the address it had before it moved under Reviews.
   if (place === "meta-deletion") return { place: "reviews" };
   const known = PLATFORM_PLACES.find(({ id }) => id === place)?.id ?? "tenants";
-  return (known === "tenants" || known === "costs") && tenantId && TENANT_ID.test(tenantId) ? { place: known, tenantId } : { place: known };
+  return (known === "tenants" || known === "billing" || known === "costs") && tenantId && TENANT_ID.test(tenantId) ? { place: known, tenantId } : { place: known };
 }
 
 export function PlatformConsole({ initialOverview, initialTenants, operator, initialTheme }: {
@@ -79,10 +89,13 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const [loadingTenants, setLoadingTenants] = useState(false);
   const [tenantFailure, setTenantFailure] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">(initialTheme ?? "dark");
-  const [view, setView] = useState<PlatformView>({ place: "tenants" });
+  const [requestedView, setView] = useState<PlatformView>({ place: "tenants" });
   // Keeps an open workspace when the list filter no longer includes it.
   const [openedTenant, setOpenedTenant] = useState<TenantOperation>();
   const [costTenantId, setCostTenantId] = useState<string>();
+  const can = (permission: PlatformPermission) => operator.permissions.includes(permission);
+  const places = PLATFORM_PLACES.filter((place) => !("needs" in place) || can(place.needs));
+  const view: PlatformView = places.some(({ id }) => id === requestedView.place) ? requestedView : { place: "tenants" };
   const heading = useRef<HTMLHeadingElement>(null);
   const moved = useRef(false);
   const operationKeys = useRef(new Map<string, string>());
@@ -95,6 +108,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const workspace = view.place === "tenants" && view.tenantId
     ? tenants.items.find((item) => item.tenant_id === view.tenantId) ?? (openedTenant?.tenant_id === view.tenantId ? openedTenant : undefined)
     : undefined;
+  const closing = useWorkspaceClosing(operator, workspace?.tenant_id, refresh);
   const supportGroups = [
     { id: "open", items: overview.support_requests.filter(({ state }) => state === "APPROVED") },
     { id: "waiting", items: overview.support_requests.filter(({ state }) => state === "PENDING") },
@@ -136,9 +150,9 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     // Opening or leaving one workspace removes the control that had focus.
     if (moved.current && document.activeElement === document.body) heading.current?.focus({ preventScroll: true });
     moved.current = false;
-    // The places scroll sideways on a phone; keep the open one in sight.
-    document.querySelector("#platform-navigation [aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [view]);
+    // On a phone the places scroll sideways, and the current one may be out of sight.
+    document.querySelector('#platform-navigation a[aria-current]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [requestedView]);
 
   useLayoutEffect(() => {
     // On a phone the places sit under the title, which may take several lines.
@@ -335,7 +349,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
       <aside className={styles.sidebar}>
         <div className={styles.brand}><span className={styles.operatorMark} aria-hidden="true">W</span><b>{t("operator.navigation.console")}</b></div>
         <nav id="platform-navigation" aria-label={t("platform.navigation.label")} className={styles.navigation}>
-          {PLATFORM_PLACES.map(({ id, icon, label }) => (
+          {places.map(({ id, icon, label }) => (
             <a key={id} aria-current={view.place === id ? "page" : undefined} href={`#${id}`}>
               <MarketingIcon name={icon} />
               {id === "support" ? <><span className={styles.wideLabel}>{t("operator.support.title")}</span><span className={styles.phoneLabel}>{t(label)}</span></> : t(label)}
@@ -362,7 +376,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
               <a className={styles.back} href="#tenants" aria-label={t("operator.workspace.back")} title={t("operator.workspace.back")}><span className="mirror-rtl"><MarketingIcon name="chevronstart" /></span></a>
             ) : null}
             <h1 ref={heading} tabIndex={-1} dir="auto">{title}</h1>
-            {view.place === "tenants" && !view.tenantId ? (
+            {view.place === "tenants" && !view.tenantId && can("workspaces:manage") ? (
               <button type="button" className={styles.primaryButton} onClick={() => setModal({ kind: "workspace" })}><MarketingIcon name="plus" />{t("platform.actions.newWorkspace")}</button>
             ) : null}
             {view.place === "support" ? (
@@ -381,7 +395,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
               <div className={styles.toolbar}>
                 <label><MarketingIcon name="search" /><span className="wx-visually-hidden">{t("platform.tenants.searchLabel")}</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("platform.tenants.searchPlaceholder")} /></label>
                 <select aria-label={t("platform.tenants.filterLabel")} value={stateFilter} onChange={(event) => setStateFilter(event.target.value)}>
-                  <option value="">{t("platform.states.all")}</option><option value="ACTIVE">{t("platform.states.active")}</option><option value="PROVISIONING">{t("platform.states.provisioning")}</option><option value="PENDING">{t("platform.states.pending")}</option><option value="RUNNING">{t("platform.states.running")}</option><option value="FAILED_RETRYABLE">{t("platform.states.failed_retryable")}</option><option value="FAILED">{t("platform.states.failed")}</option><option value="SUSPEND_PENDING">{t("platform.states.suspend_pending")}</option><option value="SUSPENDING">{t("platform.states.suspending")}</option><option value="SUSPENDED">{t("platform.states.suspended")}</option><option value="RESUME_PENDING">{t("platform.states.resume_pending")}</option><option value="RESUMING">{t("platform.states.resuming")}</option><option value="DELETING">{t("platform.states.deleting")}</option>
+                  <option value="">{t("platform.states.all")}</option><option value="ACTIVE">{t("platform.states.active")}</option><option value="PROVISIONING">{t("platform.states.provisioning")}</option><option value="PENDING">{t("platform.states.pending")}</option><option value="RUNNING">{t("platform.states.running")}</option><option value="FAILED_RETRYABLE">{t("platform.states.failed_retryable")}</option><option value="FAILED">{t("platform.states.failed")}</option><option value="SUSPEND_PENDING">{t("platform.states.suspend_pending")}</option><option value="SUSPENDING">{t("platform.states.suspending")}</option><option value="SUSPENDED">{t("platform.states.suspended")}</option><option value="RESUME_PENDING">{t("platform.states.resume_pending")}</option><option value="RESUMING">{t("platform.states.resuming")}</option><option value="DELETING">{t("operator.closing.closed")}</option>
                 </select>
               </div>
               {query.trim() || stateFilter ? <p className={styles.count} role="status">{t(visibleTenants.length === 1 ? "platform.tenants.count.one" : "platform.tenants.count", { count: formatNumber(visibleTenants.length, locale) })}</p> : null}
@@ -409,19 +423,23 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             </section>
           </> : null}
 
-          {view.place === "tenants" && view.tenantId ? workspace ? (
+          {view.place === "tenants" && view.tenantId ? workspace ? <>
+            <ClosingProgress closing={closing} mayClose={can("workspaces:close")} />
             <WorkspaceView
               tenant={workspace}
               disabled={loadingTenants || busy}
+              can={can}
               loadingUsage={loadingUsage === workspace.tenant_id}
               inspectUsage={() => void inspectUsage(workspace)}
               open={(kind) => setModal(kind === "support" ? { kind, tenantId: workspace.tenant_id } : { kind, tenant: workspace })}
               retry={() => void mutate(`tenants/${workspace.tenant_id}/provisioning/retry`, {})}
             />
-          ) : <div className={styles.panel}><EmptyNote icon="box" title={t("operator.workspace.missing")} action={<a className={styles.secondaryButton} href="#tenants">{t("operator.workspace.back")}</a>} /></div> : null}
+            {can("workspaces:close") && workspace.allowed_actions?.includes("SUSPEND") ? <CloseWorkspace key={workspace.tenant_id} tenant={workspace} closing={closing} /> : null}
+          </> : <div className={styles.panel}><EmptyNote icon="box" title={t("operator.workspace.missing")} action={<a className={styles.secondaryButton} href="#tenants">{t("operator.workspace.back")}</a>} /></div> : null}
 
           {view.place === "capacity" ? (
             <section className={styles.stack} id="capacity" aria-label={t("platform.workers.title")}>
+              <SendingStop operator={operator} mayChange={can("sending:control")} />
               <div className={`${styles.panel} ${styles.workerList}`}>
                 {overview.workers.length ? <div className={styles.workerColumns} aria-hidden="true"><span>{t("platform.workers.keyLabel")}</span><span>{t("operator.columns.numbers")}</span><span>{t("operator.columns.status")}</span></div> : null}
                 {overview.workers.map((worker) => {
@@ -438,7 +456,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
                       {!healthy ? <Status value={worker.health_state} /> : null}
                       {!reactivate && healthy ? workerUtilization >= 1 ? <Status value="FULL" label={t("operator.workers.full")} /> : <Status value="WORKING" /> : null}
                     </span>
-                    <button type="button" aria-label={t(reactivate ? "platform.workers.reactivateLabel" : "platform.workers.drainLabel", { worker: worker.worker_key })} className={styles.secondaryButton} onClick={() => setModal({ kind: "worker", worker })}>{t(reactivate ? "operator.workers.useAgain" : "platform.actions.drain")}</button>
+                    {can("capacity:manage") ? <button type="button" aria-label={t(reactivate ? "platform.workers.reactivateLabel" : "platform.workers.drainLabel", { worker: worker.worker_key })} className={styles.secondaryButton} onClick={() => setModal({ kind: "worker", worker })}>{t(reactivate ? "operator.workers.useAgain" : "platform.actions.drain")}</button> : null}
                   </article>;
                 })}
                 {!overview.workers.length ? <EmptyNote icon="chart" title={t("platform.workers.empty")} /> : null}
@@ -466,6 +484,11 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
           ) : null}
 
           {view.place === "audit" ? <PlatformAudit csrfToken={operator.csrfToken} tenants={tenants.items} /> : null}
+          {view.place === "billing" ? (
+            <section className={styles.stack} id="billing" aria-label={t("operatorBilling.title")}>
+              <PlatformBilling canManage={can("costs:manage")} operator={operator} tenantId={view.tenantId} picker={<TenantSelect tenants={tenants.items} opened={openedTenant} value={view.tenantId ?? ""} change={(tenantId) => { window.location.hash = `billing/${tenantId}`; }} />} />
+            </section>
+          ) : null}
 
           {/* Costs and reviews stay mounted once opened: they hold requests whose result is not confirmed yet. */}
           <section className={styles.stack} id="costs" hidden={view.place !== "costs"} aria-label={t("operator.navigation.costs")}>
@@ -477,13 +500,17 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             <div className={styles.toolbar}>
               <TenantSelect tenants={tenants.items} opened={openedTenant} value={costTenantId ?? ""} change={(tenantId) => { window.location.hash = `costs/${tenantId}`; }} />
             </div>
-            {costTenantId ? <div className={styles.stack}><PlatformMetaCosts key={costTenantId} tenantId={costTenantId} csrfToken={operator.csrfToken} /></div> : null}
+            {costTenantId ? <div className={styles.stack}><PlatformMetaCosts key={costTenantId} tenantId={costTenantId} csrfToken={operator.csrfToken} canManage={can("costs:manage")} /></div> : null}
           </section>
 
-          <div className={styles.stack} id="reviews" hidden={view.place !== "reviews"}>
+          {can("reviews:manage") ? <div className={styles.stack} id="reviews" hidden={view.place !== "reviews"}>
             <MetaDeletionReview csrfToken={operator.csrfToken} active={view.place === "reviews"} />
             <MoveReview tenants={tenants.items} disabled={loadingTenants || busy} review={(tenant) => setModal({ kind: "meta-transition", tenant })} />
-          </div>
+          </div> : null}
+
+          {view.place === "operators" ? <OperatorRoles operator={operator} /> : null}
+
+          {view.place === "settings" && can("settings:manage") ? <PlatformSettings operator={operator} /> : null}
         </div>
       </main>
 
@@ -491,7 +518,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
       {supportInspection ? <SupportInspectionDrawer inspection={supportInspection} busy={busy} feedback={feedback} close={() => setSupportInspection(null)} cancel={() => cancelSupport(supportInspection.request)} /> : null}
       {modal?.kind === "meta-routing" ? <MetaRoutingReviewDialog key={`${modal.tenant.tenant_id}:${operator.csrfToken}`} tenant={modal.tenant} operator={operator} close={() => setModal(null)} /> : null}
       {modal?.kind === "meta-transition" ? <MetaTransitionOperator key={`${operator.recoveryScope}:${operator.csrfToken}:${modal.tenant.tenant_id}`} tenantId={modal.tenant.tenant_id} tenantName={modal.tenant.name} recoveryScope={operator.recoveryScope} request={(path, options) => platformRequest(operator, path, options)} close={() => setModal(null)} /> : null}
-      {modal?.kind === "workspace" ? <WorkspaceDialog busy={busy} feedback={feedback} close={() => setModal(null)} submit={(body) => mutate("tenants", body)} /> : null}
+      {modal?.kind === "workspace" ? <WorkspaceDialog operator={operator} busy={busy} feedback={feedback} close={() => setModal(null)} submit={(body) => mutate("tenants", body)} /> : null}
       {modal?.kind === "support" ? <SupportDialog busy={busy} feedback={feedback} tenants={tenants.items} tenantId={modal.tenantId} close={() => setModal(null)} submit={(body) => mutate("support-access", body)} /> : null}
       {modal?.kind === "suspend" ? <SuspendDialog busy={busy} feedback={feedback} tenant={modal.tenant} close={() => setModal(null)} submit={(body) => mutate(`tenants/${modal.tenant.tenant_id}/suspend`, body)} /> : null}
       {modal?.kind === "resume" ? <ResumeDialog busy={busy} feedback={feedback} tenant={modal.tenant} close={() => setModal(null)} submit={(body) => mutate(`tenants/${modal.tenant.tenant_id}/resume`, body)} /> : null}
@@ -625,9 +652,12 @@ const PLACE_TITLES = {
   tenants: "platform.navigation.tenants",
   capacity: "platform.navigation.capacity",
   support: "operator.support.title",
+  billing: "operatorBilling.title",
   costs: "operator.navigation.costs",
   reviews: "operator.navigation.reviews",
   audit: "operator.navigation.audit",
+  operators: "operator.navigation.operators",
+  settings: "operator.navigation.settings",
 } as const satisfies Record<PlatformPlace, string>;
 
 function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { operator: Operator; signingOut: boolean; signOut: () => Promise<void>; theme: "dark" | "light"; toggleTheme: () => void }) {
@@ -688,7 +718,7 @@ function MoveReview({ tenants, disabled, review }: { tenants: TenantOperation[];
   </section>;
 }
 
-function WorkspaceView({ tenant, disabled, loadingUsage, inspectUsage, open, retry }: { tenant: TenantOperation; disabled: boolean; loadingUsage: boolean; inspectUsage: () => void; open: (kind: "meta-routing" | "meta-transition" | "support" | "suspend" | "resume") => void; retry: () => void }) {
+function WorkspaceView({ tenant, can, disabled, loadingUsage, inspectUsage, open, retry }: { tenant: TenantOperation; can: (permission: PlatformPermission) => boolean; disabled: boolean; loadingUsage: boolean; inspectUsage: () => void; open: (kind: "meta-routing" | "meta-transition" | "support" | "suspend" | "resume") => void; retry: () => void }) {
   const { locale, t } = useI18n();
   const renderedAt = useRelativeClock();
   const allowedActions = new Set(tenant.allowed_actions ?? []);
@@ -699,14 +729,14 @@ function WorkspaceView({ tenant, disabled, loadingUsage, inspectUsage, open, ret
     {failed || tenant.safe_error ? <section className={styles.alert} aria-label={t("operator.workspace.attention")}>
       <MarketingIcon name="alert" />
       <span><b>{stateLabel(state, t)}</b><small>{t("platform.tenants.operationFailed")}</small>{tenant.attempts !== undefined && tenant.max_attempts !== undefined ? <small>{t("platform.tenants.attempts", { attempts: formatNumber(tenant.attempts, locale), maximum: formatNumber(tenant.max_attempts, locale) })}</small> : null}</span>
-      {allowedActions.has("RETRY") ? <button type="button" className={styles.primaryButton} disabled={disabled} onClick={retry}>{t("platform.actions.retryLifecycle")}</button> : null}
+      {can("workspaces:manage") && allowedActions.has("RETRY") ? <button type="button" className={styles.primaryButton} disabled={disabled} onClick={retry}>{t("platform.actions.retryLifecycle")}</button> : null}
     </section> : null}
     <div className={styles.twoColumn}>
       <div className={styles.stack}>
         <section className={styles.panel} aria-labelledby="platform-health-title">
           <div className={styles.panelHeader}><h2 id="platform-health-title">{t("operator.workspace.health")}</h2><WorkspaceStatus tenant={tenant} /></div>
           <dl className={styles.facts}>
-            <div><dt>{t("platform.tenants.columns.lifecycle")}</dt><dd>{stateLabel(state, t)}</dd></div>
+            <div><dt>{t("platform.tenants.columns.lifecycle")}</dt><dd>{tenant.tenant_state === "DELETING" ? t("operator.closing.closed") : stateLabel(state, t)}</dd></div>
             <div><dt>{t("platform.states.zammad")}</dt><dd>{tenant.zammad_state ? stateLabel(tenant.zammad_state, t) : t("platform.zammad.notReady")}{tenant.zammad_version ? <> <bdi dir="ltr">{tenant.zammad_version}</bdi></> : null}</dd></div>
             <div><dt>{t("operator.workspace.created")}</dt><dd>{formatDateTime(tenant.created_at, locale, { dateStyle: "medium" })}</dd></div>
             <div><dt>{t("platform.tenants.columns.updated")}</dt><dd><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></dd></div>
@@ -721,13 +751,14 @@ function WorkspaceView({ tenant, disabled, loadingUsage, inspectUsage, open, ret
         </section> : null}
       </div>
       <section className={`${styles.panel} ${styles.workspaceActions}`} aria-label={t("platform.tenants.columns.actions")}>
-        <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("support")}>{t("operator.workspace.askSupport")}</button>
+        {can("support:request") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("support")}>{t("operator.workspace.askSupport")}</button> : null}
         <button type="button" className={styles.secondaryButton} disabled={disabled || loadingUsage} onClick={inspectUsage}>{loadingUsage ? t("platform.actions.loadingUsage") : t("platform.navigation.usage")}</button>
+        <a className={styles.secondaryButton} href={`#billing/${tenant.tenant_id}`}>{t("operatorBilling.title")}</a>
         <a className={styles.secondaryButton} href={`#costs/${tenant.tenant_id}`}>{t("operator.navigation.costs")}</a>
-        <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("meta-routing")}>{t("platform.metaRouting.open")}</button>
-        <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("meta-transition")}>{t("platform.metaTransition.open")}</button>
-        {allowedActions.has("SUSPEND") ? <button type="button" className={`${styles.secondaryButton} ${styles.dangerAction}`} disabled={disabled} onClick={() => open("suspend")}>{t("platform.actions.suspendShort")}</button> : null}
-        {allowedActions.has("RESUME") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("resume")}>{t("platform.actions.reactivate")}</button> : null}
+        {can("reviews:manage") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("meta-routing")}>{t("platform.metaRouting.open")}</button> : null}
+        {can("reviews:manage") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("meta-transition")}>{t("platform.metaTransition.open")}</button> : null}
+        {can("workspaces:manage") && allowedActions.has("SUSPEND") ? <button type="button" className={`${styles.secondaryButton} ${styles.dangerAction}`} disabled={disabled} onClick={() => open("suspend")}>{t("platform.actions.suspendShort")}</button> : null}
+        {can("workspaces:manage") && allowedActions.has("RESUME") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("resume")}>{t("platform.actions.reactivate")}</button> : null}
       </section>
     </div>
   </>;
@@ -736,6 +767,8 @@ function WorkspaceView({ tenant, disabled, loadingUsage, inspectUsage, open, ret
 /** One plain answer for lists; the workspace page shows the exact state beside it. */
 function WorkspaceStatus({ tenant }: { tenant: TenantOperation }) {
   const { t } = useI18n();
+  // A workspace ends in this state only after it was closed.
+  if (tenant.tenant_state === "DELETING") return <Status value="DISABLED" label={t("operator.closing.closed")} />;
   const state = (tenant.status ?? tenant.tenant_state).toUpperCase();
   if (state.includes("FAILED") || (state === "COMPLETE" && tenant.zammad_state && tenant.zammad_state !== "WORKING"))
     return <Status value="NEEDS_ATTENTION" label={t("operator.workspace.attention")} />;
@@ -765,8 +798,11 @@ function Status({ value, label }: { value: string; label?: string }) {
   return <Tag filled hue={state === "danger" ? "coral" : "amber"} icon={state === "danger" ? "alert" : "clock"}>{text}</Tag>;
 }
 
-function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
+function WorkspaceDialog({ busy, close, submit, feedback, operator }: DialogProps & { operator: Operator }) {
   const { locale, t } = useI18n();
+  const [options, setOptions] = useState<TenantDeploymentOptions | "loading" | "failed">("loading");
+  const [optionsAttempt, setOptionsAttempt] = useState(0);
+  const deployment = typeof options === "object" ? options : undefined;
   const [step, setStep] = useState<1 | 2>(1);
   const firstField = useRef<HTMLInputElement>(null);
   const secondField = useRef<HTMLInputElement>(null);
@@ -784,6 +820,13 @@ function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
   useEffect(() => {
     if (moved.current) (step === 1 ? firstField : secondField).current?.focus();
   }, [step]);
+  useEffect(() => {
+    const controller = new AbortController();
+    platformRequest<TenantDeploymentOptions>(operator, "tenants/deployment-options", { signal: controller.signal })
+      .then((next) => { if (!controller.signal.aborted) setOptions(next); })
+      .catch(() => { if (!controller.signal.aborted) setOptions("failed"); });
+    return () => controller.abort();
+  }, [operator, optionsAttempt]);
   // The second step stays disabled until the first is valid, so the browser never blocks on a hidden field.
   return <Dialog title={t("platform.dialog.workspace.title")} feedback={feedback} busy={busy} close={close}>{() => <form onSubmit={onSubmit}>
     <p className={styles.dialogStep} role="status">{t("operator.new.step", { step: formatNumber(step, locale), total: formatNumber(2, locale) })}</p>
@@ -797,12 +840,13 @@ function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
       <legend className="wx-visually-hidden">{t("operator.workspace.setup")}</legend>
       <label className={styles.wide}>{t("platform.form.slug")}<input ref={secondField} dir="ltr" name="slug" required pattern={"[a-z0-9](?:[a-z0-9\\-]{0,61}[a-z0-9])?"} placeholder={t("platform.form.slugPlaceholder")} /></label>
       <label className={styles.wide}>{t("platform.form.ownerOidc")}<input dir="ltr" name="oidcSubject" required maxLength={255} /></label>
-      <label>{t("platform.form.resourceProfile")}<select name="resourceProfile" defaultValue="small"><option value="small">{t("platform.resource.small")}</option><option value="medium">{t("platform.resource.medium")}</option><option value="large">{t("platform.resource.large")}</option></select></label>
-      <label>{t("platform.form.region")}<input dir="ltr" name="region" required maxLength={63} pattern={"[a-z0-9](?:[a-z0-9\\-]{0,61}[a-z0-9])?"} defaultValue="sa-riyadh-1" /></label>
-      <label>{t("platform.form.zammadVersion")}<select dir="ltr" name="zammadVersion" defaultValue="7.2.3"><option value="7.2.3">7.2.3</option></select></label>
+      <label>{t("platform.form.resourceProfile")}<select name="resourceProfile" required disabled={!deployment}>{deployment?.resourceProfiles.map((size) => <option key={size} value={size}>{t(`platform.resource.${size}`)}</option>)}</select></label>
+      <label>{t("platform.form.region")}<select dir="ltr" name="region" required disabled={!deployment}>{deployment?.regions.map((region) => <option key={region} value={region}>{region}</option>)}</select></label>
+      <label>{t("platform.form.zammadVersion")}<select dir="ltr" name="zammadVersion" required disabled={!deployment}>{deployment?.zammadVersions.map((version) => <option key={version} value={version}>{version}</option>)}</select></label>
       <label>{t("platform.form.retentionDays")}<input name="retentionDays" required type="number" min={1} max={3650} defaultValue={90} /></label>
     </fieldset>
-    <footer className={`${styles.dialogActions} ${styles.wideActions}`}>{step === 2 ? <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => goTo(1)}>{t("operator.new.back")}</button> : null}<button type="submit" className={styles.primaryButton} disabled={busy}>{t(busy ? "platform.actions.submitting" : step === 1 ? "operator.new.next" : "platform.actions.startProvisioning")}</button></footer>
+    {step === 2 && options === "failed" ? <div className={styles.warningBox} role="alert"><span aria-hidden="true">!</span><p><b>{t("operator.new.optionsFailed")}</b><small>{t("operator.new.optionsFailedHelp")}</small><button type="button" className={styles.secondaryButton} onClick={() => { setOptions("loading"); setOptionsAttempt((attempt) => attempt + 1); }}>{t("platform.error.retry")}</button></p></div> : null}
+    <footer className={`${styles.dialogActions} ${styles.wideActions}`}>{step === 2 ? <button type="button" className={styles.secondaryButton} disabled={busy} onClick={() => goTo(1)}>{t("operator.new.back")}</button> : null}<button type="submit" className={styles.primaryButton} disabled={busy || (step === 2 && !deployment)}>{t(busy ? "platform.actions.submitting" : step === 1 ? "operator.new.next" : "platform.actions.startProvisioning")}</button></footer>
   </form>}</Dialog>;
 }
 
@@ -832,25 +876,6 @@ function WorkerModeDialog({ busy, close, submit, worker, feedback }: DialogProps
   const { t } = useI18n(); const targetState = worker.lifecycle_state === "ACTIVE" ? "DRAINING" : "ACTIVE"; const draining = targetState === "DRAINING";
   function onSubmit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); submit({ version: Number(worker.version), lifecycleState: targetState, rolloutMode: worker.rollout_mode, ...(worker.rollout_mode === "CANARY" ? { canarySessionLimit: worker.canary_session_limit } : {}), reason: String(new FormData(event.currentTarget).get("reason")) }); }
   return <Dialog title={<>{t(draining ? "platform.dialog.worker.drainPrefix" : "platform.dialog.worker.reactivatePrefix")} <bdi className={styles.identifier} dir="ltr">{worker.worker_key}</bdi></>} feedback={feedback} busy={busy} close={close}>{(requestClose) => <form onSubmit={onSubmit}><div className={styles.warningBox}><span aria-hidden="true">i</span><p><b>{t(draining ? "platform.dialog.worker.drainTitle" : "platform.dialog.worker.reactivateTitle")}</b><small>{t("platform.dialog.worker.description")}</small></p></div><div className={styles.formGrid}><label className={styles.wide}>{t("platform.form.operationalReason")}<textarea name="reason" required minLength={3} maxLength={500} placeholder={t(draining ? "platform.form.drainPlaceholder" : "platform.form.workerReactivatePlaceholder")} /></label></div><DialogActions busy={busy} close={requestClose} action={t(draining ? "platform.actions.beginDrain" : "platform.actions.reactivateWorker")} danger={draining} /></form>}</Dialog>;
-}
-
-function Dialog({ title, context, close, feedback, busy, children }: { title: ReactNode; context?: string; close: () => void; feedback?: string; busy: boolean; children: (requestClose: () => void) => ReactNode }) {
-  const { t } = useI18n();
-  const [dirty, setDirty] = useState(false);
-  const [confirmClose, setConfirmClose] = useState(false);
-  const requestClose = () => {
-    if (busy) return;
-    if (dirty) setConfirmClose(true);
-    else close();
-  };
-  return <ModalDialog close={requestClose} className={styles.backdrop} aria-labelledby="platform-dialog-title"><section className={styles.dialog} data-unsaved={dirty || undefined} onChangeCapture={(event) => {
-    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement) setDirty(true);
-  }}><header><div>{context ? <p className={styles.eyebrow} dir="auto">{context}</p> : null}<h2 id="platform-dialog-title">{title}</h2></div><button type="button" disabled={busy} aria-label={t("platform.actions.closeDialog")} onClick={requestClose}><span aria-hidden="true">×</span></button></header>{feedback ? <div className={styles.dialogFeedback} role="alert">{feedback}</div> : null}{children(requestClose)}{confirmClose ? <InlineConfirmation className={styles.discardConfirmation} aria-labelledby="platform-discard-title" cancel={() => setConfirmClose(false)}><div><b id="platform-discard-title">{t("platform.dialog.discard.title")}</b><p>{t("platform.dialog.discard.body")}</p></div><div><button type="button" className={styles.secondaryButton} data-inline-confirm-initial-focus onClick={() => setConfirmClose(false)}>{t("platform.dialog.discard.keepEditing")}</button><button type="button" className={styles.dangerButton} onClick={close}>{t("platform.dialog.discard.discard")}</button></div></InlineConfirmation> : null}</section></ModalDialog>;
-}
-type DialogProps = { busy: boolean; feedback?: string; close: () => void; submit: (body: Record<string, unknown>) => void };
-function DialogActions({ busy, close, action, danger = false }: { busy: boolean; close: () => void; action: string; danger?: boolean }) {
-  const { t } = useI18n();
-  return <footer className={styles.dialogActions}><button type="button" className={styles.secondaryButton} disabled={busy} onClick={close}>{t("platform.actions.cancel")}</button><button type="submit" disabled={busy} className={danger ? styles.dangerButton : styles.primaryButton}>{busy ? t("platform.actions.submitting") : action}</button></footer>;
 }
 
 function UsageDrawer({ usage, close }: { usage: TenantUsage; close: () => void }) {

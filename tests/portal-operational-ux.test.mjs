@@ -75,9 +75,9 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(routing, /connected: "common\.status\.connected"/u);
   assert.match(dashboard, /authenticatePortalRequest\(request\)/u);
   assert.match(dashboard, /"cache-control": "private, no-store"/u);
-  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 16);
+  assert.equal(shell.match(/\buseVisibleRefresh\s*\(/gu)?.length, 17);
   assert.match(shell, /useVisibleRefresh\(refresh, phase !== "connected" && !signedOut, 2_000\)/u, "linking a phone polls only until it is connected");
-  assert.match(shell, /const loadDashboard = useCallback\(async \(signal\?: AbortSignal\)[\s\S]{0,300}fetch\("\/api\/dashboard", \{ cache: "no-store", signal \}\)/u);
+  assert.match(shell, /const loadDashboard = useCallback\(async \(signal\?: AbortSignal\)[\s\S]{0,300}fetch\("\/api\/dashboard", \{ cache: "no-store", signal, headers: \{ \[DASHBOARD_VIEW_HEADER\]: dashboardView\.current \} \}\)/u);
   assert.match(shell, /shouldPauseAutomaticRefresh\(\)[\s\S]{0,200}loadDashboard\(signal\)/u);
   for (const fence of ["workspaceLoadFence", "openReviewsLoadFence", "dashboardLoadFence"]) {
     assert.match(shell, new RegExp(String.raw`\bconst\s+${fence}\s*=\s*useRef\(\s*createLatestRequestFence\(\s*\)\s*,?\s*\)`, "u"));
@@ -718,7 +718,7 @@ test("tenant dialogs share one keyboard-focus contract without weakening confirm
   ]);
   assert.equal((app.match(/<dialog\b/gu) ?? []).length, 0, "tenant surfaces must delegate native dialog behavior");
   assert.equal((modal.match(/<dialog\b/gu) ?? []).length, 1, "only ModalDialog may render a native dialog");
-  assert.equal((app.match(/<ModalDialog\b/gu) ?? []).length, 24, "every tenant dialog surface must use ModalDialog");
+  assert.equal((app.match(/<ModalDialog\b/gu) ?? []).length, 28, "every tenant dialog surface must use ModalDialog");
   for (const accessibleName of [
     'aria-labelledby="invite-member-title"',
     'aria-labelledby="rule-order-title"',
@@ -1065,6 +1065,7 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
     "CaseLifecycle",
     "Deliveries",
     "TeamAccess",
+    "Billing",
     "SupportAccess",
     "Audit",
     "SetupScreen",

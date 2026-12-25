@@ -118,8 +118,33 @@ export async function verifyAuditFilters(f, database) {
     "the end is exclusive",
   );
 
+  // Someone who left keeps their name in the log and in the people filter.
+  const former = randomUUID();
+  await f.admin.query(
+    "INSERT INTO users (id,oidc_subject,email,display_name) VALUES ($1::uuid,$1::text,'former@example.test','Former person')",
+    [former],
+  );
+  await withFixtureTenant(f.admin, f.tenantId, () =>
+    f.admin.query(
+      "INSERT INTO tenant_memberships (tenant_id,user_id,role) VALUES ($1,$2,'agent')",
+      [f.tenantId, former],
+    ),
+  );
+  await add(f.tenantId, "USER", former, "case.linked", at("08"));
+  await withFixtureTenant(f.admin, f.tenantId, () =>
+    f.admin.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
+      [f.tenantId, former],
+    ),
+  );
   const people = await audit.people(f.request);
   assert.ok(people.some(({ id }) => id === f.actorId));
+  assert.ok(
+    people.some(
+      ({ id, display_name }) =>
+        id === former && display_name === "Former person",
+    ),
+  );
   assert.ok(
     !people.some(({ id }) => id === otherPerson),
     "people come only from this organization's log",
@@ -212,6 +237,16 @@ export async function verifyPlatformAuditLog(f) {
   );
   await own("platform.overview_inspected", "2025-05-01T00:00:04Z", {});
 
+  await f.admin.query(
+    "INSERT INTO platform_operators (subject,display_name) VALUES ($1,'Fixture operator')",
+    [operator],
+  );
+  await f.admin.query(
+    `INSERT INTO platform_operations_audit_events (operator_subject,action,target_type,target_id,request_id,created_at)
+     VALUES ('system:workspace-closure','workspace.closed','workspace',$1,'closure','2025-05-02T00:00:00Z')`,
+    [otherTenantId],
+  );
+
   const worker = (
     await f.admin.query(
       `INSERT INTO waha_workers (worker_key,engine,base_url,secret_reference,capacity,version)
@@ -231,10 +266,11 @@ export async function verifyPlatformAuditLog(f) {
     cursor = {},
     limit = 50,
     exporting = false,
+    by = operator,
   } = {}) =>
     (
       await f.platform.query(
-        "SELECT app.operator_platform_audit($1,$2,$3,$1,$4,NULL,'2025-06-01',$5,$6,$7,$8) AS result",
+        "SELECT app.operator_platform_audit($1,$2,$3,$9,$4,NULL,'2025-06-01',$5,$6,$7,$8) AS result",
         [
           operator,
           randomUUID(),
@@ -244,6 +280,7 @@ export async function verifyPlatformAuditLog(f) {
           cursor.id ?? null,
           limit,
           exporting,
+          by,
         ],
       )
     ).rows[0].result;
@@ -272,6 +309,16 @@ export async function verifyPlatformAuditLog(f) {
     ["platform.quota_changed"],
   );
 
+  assert.equal(page.items[0].operator_name, "Fixture operator");
+  const closed = (await read({ by: "system:workspace-closure" })).items.find(
+    ({ action }) => action === "workspace.closed",
+  );
+  assert.equal(
+    closed.tenant_id,
+    otherTenantId,
+    "a closed workspace is named from its target",
+  );
+
   const paged = [];
   for (let cursor; ;) {
     const next = await read({ limit: 1, cursor });
@@ -289,7 +336,7 @@ export async function verifyPlatformAuditLog(f) {
     rows,
     [
       { action: "platform.audit_exported", count: 1 },
-      { action: "platform.audit_inspected", count: 4 },
+      { action: "platform.audit_inspected", count: 5 },
     ],
     "opening and exporting the log is recorded, further pages are not",
   );

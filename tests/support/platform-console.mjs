@@ -1,4 +1,4 @@
-/** Opens a place of the operators' console: tenants, capacity, support, costs, reviews or audit. */
+/** Opens a place of the operators' console: tenants, capacity, support, costs, reviews, audit or settings. */
 export async function openPlatformPlace(page, place) {
   await page
     .getByRole("complementary")

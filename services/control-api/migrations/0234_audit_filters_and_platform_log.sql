@@ -73,15 +73,15 @@ BEGIN
     SELECT event.id,event.created_at,event.operator_subject,event.action,event.target_type,event.target_id,
            event.safe_metadata AS details,event.request_id,
            COALESCE(event.safe_metadata->>'tenantId',event.safe_metadata->>'tenant_id',
-             CASE WHEN event.target_type='tenant' THEN event.target_id END) AS tenant_text
+             CASE WHEN event.target_type IN ('tenant','workspace') THEN event.target_id END) AS tenant_text
       FROM public.platform_operations_audit_events event
      WHERE (cursor_id IS NULL OR (event.created_at,event.id)<(cursor_time,cursor_id))
        AND (from_value IS NULL OR event.created_at>=from_value)
        AND (to_value IS NULL OR event.created_at<to_value)
        AND (operator_filter IS NULL OR event.operator_subject=operator_filter)
        AND (tenant_filter IS NULL OR tenant_filter::text=COALESCE(event.safe_metadata->>'tenantId',
-         event.safe_metadata->>'tenant_id',CASE WHEN event.target_type='tenant' THEN event.target_id END))
-       AND (include_reads OR event.action!~'(_inspected|[.](viewed|read|list|receipts|inspected))$')
+         event.safe_metadata->>'tenant_id',CASE WHEN event.target_type IN ('tenant','workspace') THEN event.target_id END))
+       AND (include_reads OR event.action!~'(_inspected|[.](viewed|read|list|listed|receipts|inspected))$')
      ORDER BY event.created_at DESC,event.id DESC LIMIT result_limit+1
   ), organization AS (
     SELECT event.id,event.created_at,event.actor_id,event.action,event.target_type,event.target_id,
@@ -93,7 +93,7 @@ BEGIN
        AND (to_value IS NULL OR event.created_at<to_value)
        AND (operator_filter IS NULL OR event.actor_id=operator_filter)
        AND (tenant_filter IS NULL OR event.tenant_id=tenant_filter)
-       AND (include_reads OR event.action!~'(_inspected|[.](viewed|read|list|receipts|inspected))$')
+       AND (include_reads OR event.action!~'(_inspected|[.](viewed|read|list|listed|receipts|inspected))$')
        -- One change may be recorded in both logs under the same request; list it once.
        AND NOT EXISTS (SELECT 1 FROM public.platform_operations_audit_events recorded
          WHERE recorded.request_id=event.request_id AND recorded.operator_subject=event.actor_id)
@@ -107,8 +107,10 @@ BEGIN
   SELECT jsonb_build_object(
     'items',COALESCE(jsonb_agg(jsonb_build_object(
       'id',visible.id,'created_at',visible.created_at,'operator_subject',visible.operator_subject,
-      'operator_name',(SELECT support.operator_display_name FROM public.platform_support_access_requests support
-        WHERE support.operator_subject=visible.operator_subject ORDER BY support.created_at DESC LIMIT 1),
+      'operator_name',COALESCE(
+        (SELECT operator.display_name FROM public.platform_operators operator WHERE operator.subject=visible.operator_subject),
+        (SELECT support.operator_display_name FROM public.platform_support_access_requests support
+          WHERE support.operator_subject=visible.operator_subject ORDER BY support.created_at DESC LIMIT 1)),
       'is_self',visible.operator_subject=actor_subject,
       'action',visible.action,'target_type',visible.target_type,'target_id',visible.target_id,
       'tenant_id',tenant.id,'tenant_name',tenant.name,'details',visible.details,'request_id',visible.request_id

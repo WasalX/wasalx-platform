@@ -101,7 +101,7 @@ export async function verifyListPaging(options) {
         () => assertTemplateTargets(f, members.targets),
       ],
       ["workspace discovery bound", () => assertWorkspaceDiscoveryBound(f)],
-      ["review summary across pages", () => verifyReviewSummary(f, review)],
+      ["review summary across pages", () => verifyReviewSummary(f, review, database)],
     ];
     const failures = [];
     for (const [name, verify] of suites) {

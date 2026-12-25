@@ -34,9 +34,9 @@ type AuditRow = {
 };
 
 const AUDIT_SELECT = `SELECT a.id,a.actor_type,a.actor_id,
-  u.display_name AS actor_display_name,a.action,a.target_type,a.target_id,
+  app.audit_actor_display_name(a.actor_id) AS actor_display_name,a.action,a.target_type,a.target_id,
   a.previous_value,a.new_value,a.request_id,a.created_at
-  FROM audit_events a LEFT JOIN users u ON u.id::text=a.actor_id`;
+  FROM audit_events a`;
 
 const AUDIT_TARGET_FILTER = `AND app.audit_target_hash(a.target_id) = app.audit_target_hash($5)
   AND app.audit_target_key(a.target_id) COLLATE "C" = app.audit_target_key($5)`;
@@ -64,9 +64,10 @@ const AUDIT_PEOPLE = `WITH RECURSIVE actors AS (
       ORDER BY a.actor_id LIMIT 1)
     FROM actors WHERE actors.actor_id IS NOT NULL
   )
-  SELECT u.id,u.display_name FROM (SELECT actor_id FROM actors WHERE actor_id IS NOT NULL LIMIT 1000) found
-    JOIN users u ON u.id::text=found.actor_id
-   ORDER BY lower(u.display_name),u.id`;
+  SELECT id,display_name FROM (
+    SELECT found.actor_id AS id,app.audit_actor_display_name(found.actor_id) AS display_name
+      FROM (SELECT actor_id FROM actors WHERE actor_id IS NOT NULL LIMIT 1000) found
+  ) people WHERE display_name IS NOT NULL ORDER BY lower(display_name),id`;
 
 @Controller("v1/audit-events")
 export class AuditController {
@@ -462,6 +463,8 @@ function isSensitiveAuditKey(key: string) {
     "messagetext",
     "rawbody",
     "objectkey",
+    // Retried privacy requests once recorded the data subject here; the rows are append-only.
+    "scopevalue",
   ].some((sensitive) => normalized.includes(sensitive));
 }
 

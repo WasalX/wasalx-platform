@@ -81,6 +81,14 @@ export class MeteringRepository implements OnModuleDestroy {
     return value as Record<string, unknown>;
   }
 
+  /** Renews due subscriptions, issues their invoices and marks overdue ones. */
+  async advanceBilling() {
+    const result = await this.requiredPool().query<{ changed: number }>(
+      "SELECT app.advance_billing_periods() AS changed",
+    );
+    return Number(result.rows[0]?.changed ?? 0);
+  }
+
   async onModuleDestroy() {
     await this.pool?.end();
   }

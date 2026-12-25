@@ -820,6 +820,7 @@ export const englishTenantMessages = {
     "Inspect every public reply and recover failed sends safely.",
   "tenant.description.team":
     "Manage workspace roles, invitations, and access state.",
+  "tenant.description.billing": "The plan, usage, billing details and invoices.",
   "tenant.description.support":
     "Authorize short, audited platform-support sessions without exposing message content.",
   "tenant.description.audit":
@@ -1502,6 +1503,8 @@ export const englishTenantMessages = {
   "tenant.deliveries.preview.body":
     "Open a live workspace to see message details and try again.",
   "tenant.deliveries.errors.reveal": "The message could not be shown.",
+  "tenant.deliveries.errors.revealAccess":
+    "You can read this message only if you can open its conversation. Ask a workspace admin for access.",
   "tenant.deliveries.errors.reviewQueue": "The list could not be loaded.",
   "tenant.deliveries.errors.details":
     "The message details could not be loaded.",

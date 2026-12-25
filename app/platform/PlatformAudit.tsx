@@ -57,6 +57,37 @@ const NAMED_ACTIONS = new Set([
   "waha.outbound.platform_control_changed",
   "meta.deletion.review",
   "meta.deletion.list",
+  "platform.operators_inspected",
+  "platform.operator_registered",
+  "platform.first_owner_assigned",
+  "platform.operator_roles_changed",
+  "platform.feature_rollout_changed",
+  "platform.feature_access_changed",
+  "platform.feature_workspaces_inspected",
+  "platform.meta_app_added",
+  "platform.meta_app_changed",
+  "platform.meta_transitions.listed",
+  "platform.meta_transition.inspected",
+  "workspace.closing_inspected",
+  "workspace.closing_requested",
+  "workspace.closing_cancelled",
+  "workspace.closing_retried",
+  "workspace.grace_period_started",
+  "workspace.deletion_started",
+  "workspace.data_deleted",
+  "workspace.closed",
+  "billing.settings_updated",
+  "billing.plan_created",
+  "billing.plan_updated",
+  "billing.plan_changed",
+  "billing.subscription_cancelled",
+  "billing.payment_recorded",
+  "billing.invoice_voided",
+  "billing.invoice_downloaded",
+  "billing.organization_inspected",
+  "billing.invoices_inspected",
+  "billing.closed_workspace_cleared",
+  "billing.records_expired",
 ]);
 
 function filterQuery(
@@ -109,8 +140,12 @@ export function PlatformAudit({
   ) =>
     event.is_self
       ? t("operatorAudit.you")
-      : (event.operator_name ??
-        t("operatorAudit.unnamed", { code: event.operator_subject.slice(-6) }));
+      : event.operator_subject.startsWith("system:")
+        ? "WasalX"
+        : (event.operator_name ??
+          t("operatorAudit.unnamed", {
+            code: event.operator_subject.slice(-6),
+          }));
 
   async function load(next: Filters, cursor?: string) {
     const request = ++latest.current;

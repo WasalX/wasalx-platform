@@ -1,5 +1,6 @@
 import { matchesAuditFilter, type AuditFilter, type AuditPerson } from "./audit-filter.ts";
 import type { TriggerRule } from "./domain";
+import { scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
 import type { BotConversationPageQuery } from "./bot-conversations";
 import { portalDataBackend, sitesPrivateDemoError } from "./backend";
 import { fixtureListPage, type ListQuery } from "./list-page.ts";
@@ -182,9 +183,9 @@ async function all<T>(sql: string, ...values: unknown[]): Promise<T[]> {
   return result.results ?? [];
 }
 
-export async function getDashboardData() {
-  if (fixtureMode) return (await fixture()).getDashboardData();
-  if (controlPlaneMode) return (await controlPlane()).getDashboardData();
+export async function getDashboardData(scope: DashboardScope = "full") {
+  if (fixtureMode) return scopeDashboard(await (await fixture()).getDashboardData(), scope);
+  if (controlPlaneMode) return (await controlPlane()).getDashboardData(scope);
   const [tenant, connections, groups, ruleRows, deliveries, audit] = await Promise.all([
     all<Record<string, unknown>>("SELECT * FROM tenants WHERE id = ?", TENANT_ID),
     all<Record<string, unknown>>("SELECT * FROM connections WHERE tenant_id = ? ORDER BY created_at", TENANT_ID),
@@ -201,7 +202,7 @@ export async function getDashboardData() {
     enabled: Boolean(row.enabled), matchCount: Number(row.match_count), version: Number(row.version),
   }));
 
-  return {
+  return scopeDashboard({
     tenant: { ...tenant[0], role: "tenant_owner", runtime: "D1", default_theme: "SYSTEM" },
     connections,
     groups,
@@ -212,7 +213,7 @@ export async function getDashboardData() {
       body_available: true,
     })),
     audit,
-  };
+  }, scope);
 }
 
 export async function toggleGroup(id: string, enabled: boolean, actor: string, expectedRevision=0,idempotencyKey="") {
@@ -476,6 +477,10 @@ export async function commandBotConversation(id:string,input:Record<string,unkno
 export async function getClientRouting(){if(fixtureMode)return(await fixture()).getClientRouting();if(controlPlaneMode)return(await controlPlane()).getClientRouting();throw sitesPrivateDemoError("Client routing")}
 export async function getClientRoutingCatalog(query=""){if(controlPlaneMode)return(await controlPlane()).getClientRoutingCatalog(query);if(fixtureMode){const rows=await(await fixture()).getClientRouting();return{items:rows.map(item=>{const row={...item};delete row.definition;return row}),next_cursor:null}}throw sitesPrivateDemoError("Client routing")}
 export async function getClientRoutingVersion(id:string){if(controlPlaneMode)return(await controlPlane()).getClientRoutingVersion(id);if(fixtureMode){const row=(await(await fixture()).getClientRouting()).find(item=>String(item.id)===id);if(row)return row;throw new Error("Client routing version was not found")}throw sitesPrivateDemoError("Client routing")}
+/** Only the live control API switches features; elsewhere every feature is there. */
+export async function getWorkspaceFeatures(): Promise<{ features: Record<string, boolean> }> {
+  return controlPlaneMode && !fixtureMode ? (await controlPlane()).getWorkspaceFeatures() : { features: {} };
+}
 export async function getClientRoutingCapabilities(){if(fixtureMode)return(await fixture()).getClientRoutingCapabilities();if(controlPlaneMode)return(await controlPlane()).getClientRoutingCapabilities();throw sitesPrivateDemoError("Client routing capabilities")}
 export async function getClientRoutingSources(){if(fixtureMode)return(await fixture()).getClientRoutingSources();if(controlPlaneMode)return(await controlPlane()).getClientRoutingSources();throw sitesPrivateDemoError("Client routing source status")}
 export async function getClientRoutingIntegrations(){if(fixtureMode)return(await fixture()).getClientRoutingIntegrations();if(controlPlaneMode)return(await controlPlane()).getClientRoutingIntegrations();throw sitesPrivateDemoError("Client routing integrations")}
@@ -537,6 +542,33 @@ export async function updateWorkspaceSettings(input:Record<string,unknown>,actor
   if(fixtureMode)return(await fixture()).updateWorkspaceSettings(input,actor);
   if(controlPlaneMode)return(await controlPlane()).updateWorkspaceSettings(input);
   throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
+export async function getBillingOverview(){
+  if(fixtureMode)return(await import("./fixture-billing.ts")).fixtureBillingOverview();
+  if(controlPlaneMode)return(await controlPlane()).getBillingOverview();
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function getBillingInvoices(query: ListQuery){
+  if(fixtureMode)return fixtureListPage((await import("./fixture-billing.ts")).fixtureBillingInvoices(), query);
+  if(controlPlaneMode)return(await controlPlane()).getBillingInvoices(query);
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function exportBillingInvoices(){
+  if(controlPlaneMode)return(await controlPlane()).exportBillingInvoices();
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function getBillingInvoicePdf(id:string,document:string){
+  if(controlPlaneMode)return(await controlPlane()).getBillingInvoicePdf(id,document);
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function changeBilling(action:"plan"|"cancellation"|"profile",input:unknown){
+  if(controlPlaneMode)return(await controlPlane()).changeBilling(action,input);
+  throw sitesPrivateDemoError("Billing");
 }
 
 export async function getTeamAccess(){
