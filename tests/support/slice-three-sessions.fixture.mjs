@@ -210,9 +210,20 @@ export async function assertSignedSessionJourneys(
                     exact: true,
                   })
                   .click();
+                const callback = page.waitForResponse(
+                  (response) =>
+                    new URL(response.url()).pathname === "/auth/callback",
+                );
                 await workspace
                   .getByRole("button", { name: "Tenant Beta", exact: true })
                   .click();
+                assert.equal((await callback).status(), 307);
+                await page.waitForURL((url) => url.pathname === "/app");
+                // On a phone the account page opens from Home, so return to Channels.
+                if (width === 390)
+                  await waitForApplication(page, () =>
+                    page.goto(origin + "/app?view=connections"),
+                  );
                 await expect(
                   page.getByRole("button", {
                     name: copy("tenant.connections.viewNamed", {
@@ -327,7 +338,9 @@ export async function assertSignedSessionJourneys(
                   page.on("request", observe);
                   try {
                     await openView("/app?view=" + view);
-                    await expect(page).toHaveURL(origin + "/app");
+                    await expect(page).toHaveURL(
+                      origin + (role === "agent" ? "/app?view=inbox" : "/app"),
+                    );
                     await expect(
                       page.getByRole("heading", {
                         name: copy(role === "agent" ? "shell.place.inbox" : "shell.place.home"),

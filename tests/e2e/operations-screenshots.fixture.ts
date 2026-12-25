@@ -431,15 +431,15 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           const fieldsPicture = () => page.screenshot({ fullPage: true, scale: "css", style: "nav { visibility: hidden !important; }" });
           const actual = await routingFieldInk(page, await fieldsPicture());
           expect(actual.length).toBeGreaterThan(0);
-          // DESIGN.md: 34 to 38 px fields on a fine pointer; a 44 px touch minimum on a coarse pointer.
-          const coarse = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
+          // DESIGN.md: 34 to 38 px fields on a fine pointer; a 44 px touch minimum on phones and on a coarse pointer.
+          const touch = await page.evaluate(() => matchMedia("(any-pointer: coarse), (max-width: 760px)").matches);
           // Give the same fields ample room, keeping the font, value, width and theme.
           const roomy = await page.addStyleTag({ content: `${routingSingleLineFields.replaceAll(":visible", "")} { block-size: 5em; }` });
           try {
             const reference = await routingFieldInk(page, await fieldsPicture());
             expect(actual.map(field => field.value)).toEqual(reference.map(field => field.value));
             for (const [index, field] of actual.entries()) {
-              if (coarse) expect(field.height, field.value).toBeGreaterThanOrEqual(44);
+              if (touch) expect(field.height, field.value).toBeGreaterThanOrEqual(44);
               else {
                 expect(field.height, field.value).toBeGreaterThanOrEqual(34);
                 expect(field.height, field.value).toBeLessThanOrEqual(38);
