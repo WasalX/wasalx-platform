@@ -16,6 +16,7 @@ import { englishChannelsMessages } from "./channels.ts";
 import { englishGroupSetupMessages } from "./group-setup.ts";
 import { englishOfficialNumberMessages } from "./official-number.ts";
 import { englishBotsMessages } from "./bots.ts";
+import { englishBotListMessages } from "./bot-list.ts";
 import { englishLibraryMessages } from "./library.ts";
 import { englishPeopleMessages } from "./people.ts";
 import { englishWorkspaceSetupMessages } from "./workspace-setup.ts";
@@ -41,6 +42,7 @@ export const englishMessages = {
   ...englishGroupSetupMessages,
   ...englishOfficialNumberMessages,
   ...englishBotsMessages,
+  ...englishBotListMessages,
   ...englishLibraryMessages,
   ...englishPeopleMessages,
   ...englishWorkspaceSetupMessages,

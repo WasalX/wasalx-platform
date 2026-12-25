@@ -1278,6 +1278,7 @@ export async function getBotConversations(
       );
       return {
         ...conversation,
+        flow_family_id: flow?.family_id ?? null,
         flow_name: String(
           (flow?.definition as Record<string, unknown> | undefined)?.name ??
             flow?.name ??
