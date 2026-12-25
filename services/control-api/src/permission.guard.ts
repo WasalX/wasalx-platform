@@ -3,6 +3,7 @@ import { Reflector } from "@nestjs/core";
 import { PUBLIC_ROUTE } from "./auth.guard.js";
 import { can, type Permission } from "./rbac.js";
 import type { AuthenticatedRequest } from "./types.js";
+import { API_KEY_ROUTE, type ApiKeyRequest } from "./api-key.js";
 import { recordAuthorizationAnomaly } from "@wasalx/observability";
 
 const PERMISSION="wasalx:permission";
@@ -14,6 +15,12 @@ export class PermissionGuard implements CanActivate {
 
   canActivate(context: ExecutionContext) {
     const targets = [context.getHandler(), context.getClass()];
+    const scope = this.reflector.getAllAndOverride<string>(API_KEY_ROUTE, targets);
+    if (scope !== undefined) {
+      if (context.switchToHttp().getRequest<ApiKeyRequest>().apiKey?.scopes.includes(scope)) return true;
+      recordAuthorizationAnomaly("tenant_api", "api_key_scope_denied");
+      throw new ForbiddenException(`The API key lacks the ${scope} permission`);
+    }
     const permission = this.reflector.getAllAndOverride<Permission>(PERMISSION, targets);
     if (permission === undefined && this.reflector.getAllAndOverride<boolean>(PUBLIC_ROUTE, targets) === true) {
       return true;

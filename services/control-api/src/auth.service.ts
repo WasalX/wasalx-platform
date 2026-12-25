@@ -5,6 +5,8 @@ import { DatabaseService } from "./database.service.js";
 import { listCursor } from "./list-pagination.js";
 import { hasAuthoritativeMfa, hasRecentAuthentication } from "./privileged-auth.js";
 import type { Principal } from "./types.js";
+import { API_KEY_PATTERN } from "@wasalx/core/developer-api";
+import { apiKeyDigest, type ApiKeyIdentity } from "./api-key.js";
 
 const discoveryPageSize = 100;
 const discoveryMaximumBytes = 256 * 1024;
@@ -24,6 +26,15 @@ export class AuthService {
   private readonly issuer:string;private readonly audience:string;private readonly jwks:ReturnType<typeof createRemoteJWKSet>;
   constructor(private readonly database:DatabaseService){this.issuer=required("OIDC_ISSUER");this.audience=required("OIDC_AUDIENCE");this.jwks=createRemoteJWKSet(new URL(process.env.OIDC_JWKS_URI??`${this.issuer.replace(/\/$/,"")}/protocol/openid-connect/certs`))}
   async authenticate(token:string,tenantId:string):Promise<Principal>{const identity=await this.verify(token);const memberships=await this.database.rows<{user_id:string;email:string;display_name:string;role:Principal["role"];active_mfa_required_roles:string[];active_session_timeout_minutes:number|string}>(tenantId,"SELECT u.id AS user_id,u.email,u.display_name,m.role,settings.active_mfa_required_roles,settings.active_session_timeout_minutes FROM tenant_memberships m JOIN users u ON u.id=m.user_id JOIN tenants t ON t.id=m.tenant_id JOIN tenant_settings settings ON settings.tenant_id=m.tenant_id WHERE u.oidc_subject=$1 AND m.tenant_id=$2 AND m.state='ACTIVE' AND t.state IN ('ACTIVE','PROVISIONING')",[identity.subject,tenantId]);const membership=memberships[0];if(!membership)throw new ForbiddenException("An active tenant membership is required");const sessionMinutes=Number(membership.active_session_timeout_minutes);if(!Number.isSafeInteger(sessionMinutes)||sessionMinutes<15||sessionMinutes>1440||!hasRecentAuthentication(identity,sessionMinutes))throw new UnauthorizedException("Session has expired");if(membership.active_mfa_required_roles.includes(membership.role)&&!hasAuthoritativeMfa(identity))throw new ForbiddenException("Multi-factor authentication is required");return{subject:identity.subject,userId:membership.user_id,tenantId,email:membership.email,displayName:membership.display_name,role:membership.role,authenticatedAt:identity.authenticatedAt,authenticationMethods:identity.authenticationMethods,authenticationContext:identity.authenticationContext}}
+  async authenticateApiKey(key: string): Promise<ApiKeyIdentity | null> {
+    if (!API_KEY_PATTERN.test(key)) return null;
+    const found = await this.database.resolveApiKey(apiKeyDigest(key));
+    if (!found) return null;
+    // Last use is shown to staff, so a few minutes of precision is enough.
+    if (found.touch_due)
+      await this.database.rows(found.tenant_id, "UPDATE api_keys SET last_used_at=now() WHERE tenant_id=$1 AND id=$2", [found.tenant_id, found.api_key_id]);
+    return { id: found.api_key_id, tenantId: found.tenant_id, scopes: found.scopes };
+  }
   async discover(
     token: string,
     query: { cursor?: string; tenantId?: string; currentTenantId?: string } = {},

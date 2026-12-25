@@ -30,6 +30,7 @@ import { RoutingSyncRepository } from "./routing-sync-repository.js";
 import { OperationalMetricsSampler } from "./operational-metrics.js";
 import { MetaCostSourceError, MetaCostSourceRepository, MetaCostSourceService } from "./meta-cost-source.js";
 import { META_COST_SOURCE_MAX_BYTES, META_COST_SOURCE_MIMES } from "../../../packages/core/src/meta-cost.js";
+import { WebhookDeliveryRepository, WebhookSender } from "./webhook-sender.js";
 import { SidecarSecretResolver } from "./secrets.js";
 import {
   parseWahaWorkerConfigs,
@@ -129,18 +130,21 @@ const privacyProcessor = new PrivacyProcessor(
   Number(process.env.PRIVACY_WORKER_BATCH_SIZE ?? 5),
 );
 const routingProcessor = new RoutingSyncProcessor(routingRepository, resolver);
+const webhookSender = new WebhookSender(new WebhookDeliveryRepository(connectionPool), resolver);
 
 const deliveryQueue = new Queue<DrainJob>("wasalx-tenant-drain", { connection: redis });
 const inboundQueue = new Queue<DrainJob>("wasalx-inbound-drain", { connection: redis });
 const connectionQueue = new Queue<DrainJob>("wasalx-connection-drain", { connection: redis });
 const privacyQueue = new Queue<DrainJob>("wasalx-privacy-drain", { connection: redis });
 const routingQueue = new Queue<DrainJob>("wasalx-routing-drain", { connection: redis });
+const webhookQueue = new Queue<DrainJob>("wasalx-webhook-drain", { connection: redis });
 
 let deliveryReady = false;
 let inboundReady = false;
 let connectionReady = false;
 let privacyReady = false;
 let routingReady = false;
+let webhookReady = false;
 
 const deliveryWorker = new Worker<DrainJob>(
   "wasalx-tenant-drain",
@@ -187,16 +191,22 @@ const routingWorker = new Worker<DrainJob>(
   (job) => runDrainJob(job, "routing", "routing:drain", (tenantId) => routingProcessor.drainTenant(tenantId)),
   { connection: redis, concurrency: Number(process.env.ROUTING_WORKER_CONCURRENCY ?? 2), lockDuration: 180_000 },
 );
+const webhookWorker = new Worker<DrainJob>(
+  "wasalx-webhook-drain",
+  (job) => runDrainJob(job, "webhook", "webhook:drain", (tenantId) => webhookSender.drainTenant(tenantId)),
+  { connection: redis, concurrency: Number(process.env.WEBHOOK_WORKER_CONCURRENCY ?? 5), lockDuration: 300_000 },
+);
 
 bindWorkerEvents(deliveryWorker, "delivery", (ready) => { deliveryReady = ready; });
 bindWorkerEvents(inboundWorker, "inbound", (ready) => { inboundReady = ready; });
 bindWorkerEvents(connectionWorker, "connection", (ready) => { connectionReady = ready; });
 bindWorkerEvents(privacyWorker, "privacy", (ready) => { privacyReady = ready; });
 bindWorkerEvents(routingWorker, "routing", (ready) => { routingReady = ready; });
+bindWorkerEvents(webhookWorker, "webhook", (ready) => { webhookReady = ready; });
 
 const durableScheduler = new DurableWorkScheduler(
   schedulerRepository,
-  { delivery: deliveryQueue, inbound: inboundQueue, connection: connectionQueue, privacy: privacyQueue, routing: routingQueue },
+  { delivery: deliveryQueue, inbound: inboundQueue, connection: connectionQueue, privacy: privacyQueue, routing: routingQueue, webhook: webhookQueue },
   jobSecret,
   {
     intervalMs: Number(process.env.WORK_SCHEDULER_INTERVAL_MS ?? 15_000),
@@ -282,7 +292,7 @@ const server = createServer(async (request, response) => {
       const redisReady = redis.status === "ready";
       const schedulerReady = durableScheduler.ready();
       const wahaRegistryReady = registryDatabaseReady && wahaWorkerMonitor.ready();
-      const ready = deliveryReady && inboundReady && connectionReady && privacyReady && routingReady &&
+      const ready = deliveryReady && inboundReady && connectionReady && privacyReady && routingReady && webhookReady &&
         databaseReady && lifecycleDatabaseReady && privacyDatabaseReady && routingDatabaseReady && wahaRegistryReady &&
         redisReady && schedulerReady;
       recordMetric("wasalx_dependency_ready", databaseReady && lifecycleDatabaseReady && privacyDatabaseReady && routingDatabaseReady ? 1 : 0, { dependency: "postgresql", component: "connector_worker" });
@@ -297,6 +307,7 @@ const server = createServer(async (request, response) => {
           connectionWorker: connectionReady,
           privacyWorker: privacyReady,
           routingWorker: routingReady,
+          webhookWorker: webhookReady,
           scheduler: schedulerReady,
           wahaWorkerRegistry: wahaRegistryReady,
           database: databaseReady && lifecycleDatabaseReady && privacyDatabaseReady && routingDatabaseReady,
@@ -367,8 +378,8 @@ function logError(event: string, error: Error) {
 
 async function runDrainJob<T>(
   job: { data: DrainJob },
-  workType: "delivery" | "inbound" | "connection" | "privacy" | "routing",
-  scope: "inbox:drain" | "connection:drain" | "privacy:drain" | "routing:drain" | undefined,
+  workType: "delivery" | "inbound" | "connection" | "privacy" | "routing" | "webhook",
+  scope: "inbox:drain" | "connection:drain" | "privacy:drain" | "routing:drain" | "webhook:drain" | undefined,
   operation: (tenantId: string,sourceEventIds?:string[]) => Promise<T>,
 ) {
   return withSpan(`worker.${workType}.drain`, {
@@ -400,6 +411,7 @@ async function shutdown() {
   connectionReady = false;
   privacyReady = false;
   routingReady = false;
+  webhookReady = false;
   durableScheduler.stop();
   operationalMetrics.stop();
   wahaWorkerMonitor.stop();
@@ -410,11 +422,13 @@ async function shutdown() {
     connectionWorker.close(),
     privacyWorker.close(),
     routingWorker.close(),
+    webhookWorker.close(),
     deliveryQueue.close(),
     inboundQueue.close(),
     connectionQueue.close(),
     privacyQueue.close(),
     routingQueue.close(),
+    webhookQueue.close(),
   ]);
   redis.disconnect();
   await Promise.all([

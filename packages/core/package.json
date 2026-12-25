@@ -104,6 +104,10 @@
       "types": "./dist/redis-security.d.ts",
       "default": "./dist/redis-security.js"
     },
+    "./developer-api": {
+      "types": "./dist/developer-api.d.ts",
+      "default": "./dist/developer-api.js"
+    },
     "./secret-reference": {
       "types": "./dist/secret-reference.d.ts",
       "default": "./dist/secret-reference.js"
