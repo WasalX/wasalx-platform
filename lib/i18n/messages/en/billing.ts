@@ -35,6 +35,8 @@ export const englishBillingMessages = {
   "billing.plan.ended": "The paid period ended or ends on {date}",
   "billing.plan.changes": "Changes to {plan} on {date}",
   "billing.plan.limit": "{name}: {value}",
+  "billing.plan.featureIncluded": "Includes {name}",
+  "billing.plan.featureExcluded": "Without {name}",
   "billing.plan.unlimited": "No limits",
   "billing.plan.trial": "Free trial: {days}",
   "billing.plans.current": "Your plan",

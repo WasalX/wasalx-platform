@@ -131,6 +131,7 @@ export async function verifyBilling({
         { key: "NUMBERS", value: 1, enforcement: "BLOCK" },
         { key: "OUTBOUND_MESSAGES", value: 10, enforcement: "NOTIFY" },
       ],
+      features: [{ key: "reports", included: false }],
       ...more,
     });
     const catalogPlan = async (id) =>
@@ -247,6 +248,26 @@ export async function verifyBilling({
       [],
       "another organization sees no invoices",
     );
+
+    // The plan decides a feature for its own organization; a workspace setting and "off for everyone" win over it.
+    const reports = (tenantId) =>
+      asTenant(
+        tenantId,
+        "SELECT app.feature_enabled('reports',true) AS result",
+      );
+    assert.deepEqual(
+      [await reports(tenant), await reports(foreign)],
+      [false, true],
+    );
+    const setting = (value) =>
+      platform.query(
+        "SELECT app.operator_set_tenant_feature('reports',$1,$2,$3,'billing-test')",
+        [tenant, value, actor],
+      );
+    await setting(true);
+    assert.equal(await reports(tenant), true);
+    await setting(null);
+    assert.equal(await reports(tenant), false);
 
     // A blocking limit stops the second number, including two at once.
     const {

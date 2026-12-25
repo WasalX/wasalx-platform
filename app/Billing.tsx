@@ -585,7 +585,7 @@ function PlansDialog({
                       {planDescription(item, locale)}
                     </span>
                   ) : null}
-                  <PlanLimits limits={item.limits} />
+                  <PlanLimits features={item.features} limits={item.limits} />
                   {current ? (
                     <span className={styles.muted}>
                       {t("billing.plans.current")}

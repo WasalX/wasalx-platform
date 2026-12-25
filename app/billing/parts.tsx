@@ -401,12 +401,14 @@ export function InvoiceBody({ invoice }: { invoice: BillingInvoice }) {
 }
 
 export function PlanLimits({
+  features,
   limits,
 }: {
+  features: { key: string; included: boolean }[];
   limits: { key: string; value: number }[];
 }) {
   const { locale, t } = useI18n();
-  return limits.length ? (
+  return limits.length || features.length ? (
     <ul className={styles.limits}>
       {limits.map((limit) => (
         <li key={limit.key}>
@@ -414,6 +416,16 @@ export function PlanLimits({
             name: limitLabel(limit.key, t),
             value: limitValue(limit.key, limit.value, locale),
           })}
+        </li>
+      ))}
+      {features.map(({ included, key }) => (
+        <li key={key}>
+          {t(
+            included
+              ? "billing.plan.featureIncluded"
+              : "billing.plan.featureExcluded",
+            { name: t(`platformSettings.feature.${key}`) },
+          )}
         </li>
       ))}
     </ul>

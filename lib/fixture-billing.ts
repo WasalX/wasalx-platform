@@ -27,6 +27,7 @@ const plan = (
     { key: "TEAM_MEMBERS", value: limits[1], enforcement: "BLOCK" },
     { key: "OUTBOUND_MESSAGES", value: limits[2], enforcement: "NOTIFY" },
   ],
+  features: [],
 });
 const starter = plan(
   1,

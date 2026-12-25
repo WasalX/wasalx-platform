@@ -43,6 +43,8 @@ export type BillingPlan = {
   interval: BillingInterval;
   trialDays: number;
   limits: BillingLimit[];
+  /** Features the plan gives or withholds; any other follows the platform settings. */
+  features: { key: string; included: boolean }[];
 };
 /** The parts of a Saudi national address, which other countries fit too. */
 export type BillingAddress = {
@@ -440,7 +442,10 @@ export function parseBillingSettings(value: unknown) {
   return settings;
 }
 
-export function parseBillingPlan(value: unknown) {
+export function parseBillingPlan(
+  value: unknown,
+  isFeature: (key: unknown) => key is string,
+) {
   const input = fields(value, [
     "planId",
     "expectedRevision",
@@ -457,6 +462,7 @@ export function parseBillingPlan(value: unknown) {
     "interval",
     "trialDays",
     "limits",
+    "features",
   ]);
   const key = text(input.key, 40, { minimum: 2 });
   if (!/^[a-z][a-z0-9-]+$/u.test(key)) throw new Error("Plan key is invalid");
@@ -475,6 +481,15 @@ export function parseBillingPlan(value: unknown) {
   });
   if (new Set(limits.map((limit) => limit.key)).size !== limits.length)
     throw new Error("Plan limits repeat");
+  if (!Array.isArray(input.features) || input.features.length > 100)
+    throw new Error("Plan features are invalid");
+  const features = input.features.map((item) => {
+    const feature = fields(item, ["key", "included"]);
+    if (!isFeature(feature.key)) throw new Error("Plan feature is unknown");
+    return { key: feature.key, included: flag(feature.included) };
+  });
+  if (new Set(features.map(({ key }) => key)).size !== features.length)
+    throw new Error("Plan features repeat");
   const planId = input.planId === null ? null : billingId(input.planId);
   return {
     planId,
@@ -492,6 +507,7 @@ export function parseBillingPlan(value: unknown) {
     interval: choice(input.interval, BILLING_INTERVALS),
     trialDays: whole(input.trialDays, 0, 365),
     limits,
+    features,
   };
 }
 

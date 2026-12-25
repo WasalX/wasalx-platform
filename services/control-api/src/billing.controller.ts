@@ -37,6 +37,7 @@ import {
   type BillingInvoicePage,
   type BillingOverview,
 } from "@wasalx/core/billing";
+import { isProductFeature } from "@wasalx/core/product-features";
 import { csvCell } from "./audit.controller.js";
 import { appendAudit } from "./audit.js";
 import {
@@ -335,7 +336,7 @@ export class PlatformBillingController {
     @Body() body: unknown,
   ) {
     return this.command(request, key, "SAVE_PLAN", null, () =>
-      parseBillingPlan(body),
+      parseBillingPlan(body, isProductFeature),
     );
   }
 

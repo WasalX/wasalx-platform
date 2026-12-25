@@ -81,6 +81,15 @@ CREATE TABLE public.billing_plan_limits (
   PRIMARY KEY (plan_version_id,limit_key)
 );
 
+-- Product features a plan gives or withholds. A feature that is not listed follows
+-- the platform settings. The keys are defined in packages/core/src/product-features.ts.
+CREATE TABLE public.billing_plan_features (
+  plan_version_id uuid NOT NULL REFERENCES public.billing_plan_versions(id),
+  feature_key text NOT NULL CHECK (length(feature_key)<=128 AND feature_key ~ '^[a-z][a-z0-9]*([._-][a-z0-9]+)*$'),
+  included boolean NOT NULL,
+  PRIMARY KEY (plan_version_id,feature_key)
+);
+
 CREATE TABLE public.tenant_subscriptions (
   tenant_id uuid PRIMARY KEY REFERENCES public.tenants(id) ON DELETE CASCADE,
   plan_version_id uuid NOT NULL REFERENCES public.billing_plan_versions(id),
@@ -202,6 +211,28 @@ CREATE TRIGGER billing_plan_versions_immutable BEFORE UPDATE OR DELETE ON public
 CREATE TRIGGER billing_plan_limits_immutable BEFORE UPDATE OR DELETE ON public.billing_plan_limits
   FOR EACH ROW EXECUTE FUNCTION app.reject_billing_plan_mutation();
 
+CREATE TRIGGER billing_plan_features_immutable BEFORE UPDATE OR DELETE ON public.billing_plan_features
+  FOR EACH ROW EXECUTE FUNCTION app.reject_billing_plan_mutation();
+
+-- Adds the plan to the one check for product features. Off for everyone still wins,
+-- then the workspace's own setting, then its plan, then the platform setting.
+CREATE OR REPLACE FUNCTION app.feature_enabled(feature_value text,default_value boolean) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_temp SET row_security=off AS $$
+  SELECT CASE
+    WHEN rollout.mode='NOBODY' THEN false
+    ELSE COALESCE(override.enabled,plan.included,
+      CASE rollout.mode WHEN 'EVERYONE' THEN true WHEN 'SELECTED' THEN false END,
+      default_value,false)
+  END
+  FROM (SELECT 1) present
+  LEFT JOIN public.platform_feature_rollouts rollout ON rollout.feature_key=feature_value
+  LEFT JOIN public.tenant_feature_overrides override
+    ON override.tenant_id=app.current_tenant_id() AND override.feature_key=feature_value
+  LEFT JOIN public.tenant_subscriptions subscription ON subscription.tenant_id=app.current_tenant_id()
+  LEFT JOIN public.billing_plan_features plan
+    ON plan.plan_version_id=subscription.plan_version_id AND plan.feature_key=feature_value
+$$;
+
 CREATE FUNCTION app.billing_period_length(interval_value text) RETURNS interval
 LANGUAGE sql IMMUTABLE AS $$ SELECT CASE interval_value WHEN 'YEAR' THEN interval '1 year' ELSE interval '1 month' END $$;
 
@@ -258,7 +289,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,public,app,pg_te
     'nameEn',v.name_en,'nameAr',v.name_ar,'descriptionEn',v.description_en,'descriptionAr',v.description_ar,
     'currency',v.currency,'priceMinor',v.price_minor,'interval',v.billing_interval,'trialDays',v.trial_days,
     'limits',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',l.limit_key,'value',l.limit_value,'enforcement',l.enforcement) ORDER BY d.position)
-      FROM public.billing_plan_limits l JOIN public.billing_limit_definitions d USING (limit_key) WHERE l.plan_version_id=v.id),'[]'::jsonb))
+      FROM public.billing_plan_limits l JOIN public.billing_limit_definitions d USING (limit_key) WHERE l.plan_version_id=v.id),'[]'::jsonb),
+    'features',COALESCE((SELECT jsonb_agg(jsonb_build_object('key',f.feature_key,'included',f.included) ORDER BY f.feature_key)
+      FROM public.billing_plan_features f WHERE f.plan_version_id=v.id),'[]'::jsonb))
   FROM public.billing_plan_versions v WHERE v.id=version_value
 $$;
 
@@ -614,6 +647,7 @@ BEGIN
       'currency',input->'currency','priceMinor',input->'priceMinor','interval',input->'interval','trialDays',input->'trialDays');
     -- Only a change to what customers agreed to makes a new version.
     IF latest IS NULL OR NOT latest @> content
+       OR NOT (latest->'features' @> (input->'features') AND input->'features' @> (latest->'features'))
        OR EXISTS ((SELECT l->>'key',(l->>'value')::bigint,l->>'enforcement' FROM jsonb_array_elements(input->'limits') l
            EXCEPT SELECT l->>'key',(l->>'value')::bigint,l->>'enforcement' FROM jsonb_array_elements(latest->'limits') l)
          UNION ALL (SELECT l->>'key',(l->>'value')::bigint,l->>'enforcement' FROM jsonb_array_elements(latest->'limits') l
@@ -623,6 +657,8 @@ BEGIN
         input->>'currency',(input->>'priceMinor')::bigint,input->>'interval',(input->>'trialDays')::integer,actor_subject) RETURNING id INTO version_value;
       INSERT INTO public.billing_plan_limits (plan_version_id,limit_key,limit_value,enforcement)
       SELECT version_value,l->>'key',(l->>'value')::bigint,l->>'enforcement' FROM jsonb_array_elements(input->'limits') l;
+      INSERT INTO public.billing_plan_features (plan_version_id,feature_key,included)
+      SELECT version_value,f->>'key',(f->>'included')::boolean FROM jsonb_array_elements(input->'features') f;
     END IF;
     event_action:=CASE WHEN latest IS NULL THEN 'billing.plan_created' ELSE 'billing.plan_updated' END;
     target_type_value:='billing_plan';target_value:=plan.id::text;
@@ -685,7 +721,7 @@ BEGIN
   RETURN response_value;
 END $$;
 
-REVOKE ALL ON public.billing_limit_definitions,public.billing_settings,public.billing_plans,public.billing_plan_versions,public.billing_plan_limits,
+REVOKE ALL ON public.billing_limit_definitions,public.billing_settings,public.billing_plans,public.billing_plan_versions,public.billing_plan_limits,public.billing_plan_features,
   public.tenant_subscriptions,public.tenant_billing_profiles,public.billing_invoices,public.billing_payments,public.billing_credit_notes,public.billing_operator_requests
   FROM PUBLIC,wasalx_app,wasalx_provisioner,wasalx_connector_worker;
 REVOKE ALL ON FUNCTION app.take_billing_number(),app.tenant_billing_invoice(uuid),app.operator_billing_invoice(uuid,uuid,text,text),app.reject_billing_plan_mutation(),app.billing_period_length(text),app.billing_usage(uuid,text,timestamptz),

@@ -13,6 +13,7 @@ import {
   parseBillingProfile,
   parseBillingSettings,
 } from "../packages/core/src/billing.ts";
+import { isProductFeature } from "../packages/core/dist/product-features.js";
 import {
   issuedDocument,
   taxQrContent,
@@ -46,6 +47,7 @@ const planInput = {
   interval: "MONTH",
   trialDays: 14,
   limits: [{ key: "NUMBERS", value: 1, enforcement: "BLOCK" }],
+  features: [{ key: "reports", included: false }],
 };
 const payment = {
   amountMinor: 100,
@@ -132,7 +134,10 @@ test("only an owner changes billing, and support roles never read it", () => {
 });
 
 test("billing input takes exactly the known fields and safe amounts", () => {
-  assert.equal(parseBillingPlan(planInput).priceMinor, 19_900);
+  assert.equal(
+    parseBillingPlan(planInput, isProductFeature).priceMinor,
+    19_900,
+  );
   for (const change of [
     { priceMinor: 1.5 },
     { priceMinor: -1 },
@@ -142,9 +147,11 @@ test("billing input takes exactly the known fields and safe amounts", () => {
     { nameAr: " " },
     { limits: [planInput.limits[0], planInput.limits[0]] },
     { limits: [{ key: "NUMBERS", value: "1", enforcement: "BLOCK" }] },
+    { features: [{ key: "unknown", included: true }] },
+    { features: [planInput.features[0], planInput.features[0]] },
   ])
     assert.throws(
-      () => parseBillingPlan({ ...planInput, ...change }),
+      () => parseBillingPlan({ ...planInput, ...change }, isProductFeature),
       JSON.stringify(change),
     );
   assert.equal(parseBillingPayment(payment).amountMinor, 100);

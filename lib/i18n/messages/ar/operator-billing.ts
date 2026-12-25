@@ -66,6 +66,12 @@ export const arabicOperatorBillingMessages = {
   "operatorBilling.plan.enforcement": "عند بلوغ حد {name}",
   "operatorBilling.plan.NOTIFY": "إظهاره فقط",
   "operatorBilling.plan.BLOCK": "منع الإضافة",
+  "operatorBilling.plan.features": "الميزات",
+  "operatorBilling.plan.featuresHelp":
+    "يمكن للباقة تشغيل ميزة لمؤسساتها أو إيقافها. ويبقى إعداد مساحة العمل نفسها في الإعدادات هو الغالب.",
+  "operatorBilling.plan.feature.DEFAULT": "حسب إعدادات المنصة",
+  "operatorBilling.plan.feature.INCLUDED": "مشمولة",
+  "operatorBilling.plan.feature.EXCLUDED": "غير مشمولة",
   "operatorBilling.plan.note":
     "تحتفظ المؤسسات المشتركة في هذه الباقة بسعرها وحدودها حتى تحدد الباقة لها من جديد.",
   "operatorBilling.settings.seller": "اسم البائع",

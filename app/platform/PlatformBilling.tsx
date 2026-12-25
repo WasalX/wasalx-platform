@@ -21,6 +21,7 @@ import {
   type BillingInvoicePage,
   type BillingSettings,
 } from "../../packages/core/src/billing.ts";
+import { PRODUCT_FEATURES } from "../../packages/core/src/product-features.ts";
 import { isAbortError } from "../../lib/bot-conversations";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { platformRequest } from "../../lib/platform-client";
@@ -63,6 +64,7 @@ type Dialog =
   | { kind: "invoice"; invoice: BillingInvoice }
   | null;
 const SECTIONS = ["organization", "plans", "settings"] as const;
+const FEATURES = PRODUCT_FEATURES.keys();
 const GIGABYTE = 1_024 ** 3;
 const isBytes = (key: string) => key.endsWith("_BYTES");
 const text = (form: FormData, name: string) => String(form.get(name) ?? "");
@@ -282,7 +284,10 @@ export function PlatformBilling({
                     </p>
                     <TrialNote days={plan.current.trialDays} />
                   </div>
-                  <PlanLimits limits={plan.current.limits} />
+                  <PlanLimits
+                    features={plan.current.features}
+                    limits={plan.current.limits}
+                  />
                   <button
                     aria-label={t("operatorBilling.plan.edit", {
                       plan: planName(plan.current, locale),
@@ -636,6 +641,10 @@ function PlanDialog({
                   },
                 ];
           }),
+          features: FEATURES.flatMap((key) => {
+            const choice = text(form, `feature:${key}`);
+            return choice ? [{ key, included: choice === "INCLUDED" }] : [];
+          }),
         })
       }
       title={
@@ -826,6 +835,34 @@ function PlanDialog({
                 </label>
               ) : null}
             </div>
+          );
+        })}
+      </fieldset>
+      <fieldset className={styles.formGrid}>
+        <legend className={billingStyles.legend}>
+          {t("operatorBilling.plan.features")}
+        </legend>
+        <p className={`${styles.wide} ${billingStyles.muted}`}>
+          {t("operatorBilling.plan.featuresHelp")}
+        </p>
+        {FEATURES.map((key) => {
+          const chosen = current?.features.find((item) => item.key === key);
+          return (
+            <label key={key}>
+              {t(`platformSettings.feature.${key}`)}
+              <select
+                defaultValue={
+                  chosen ? (chosen.included ? "INCLUDED" : "EXCLUDED") : ""
+                }
+                name={`feature:${key}`}
+              >
+                {(["", "INCLUDED", "EXCLUDED"] as const).map((value) => (
+                  <option key={value} value={value}>
+                    {t(`operatorBilling.plan.feature.${value || "DEFAULT"}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
           );
         })}
       </fieldset>

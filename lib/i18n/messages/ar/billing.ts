@@ -35,6 +35,8 @@ export const arabicBillingMessages = {
   "billing.plan.ended": "انتهت الفترة أو تنتهي في {date}",
   "billing.plan.changes": "تتغير إلى {plan} في {date}",
   "billing.plan.limit": "{name}: {value}",
+  "billing.plan.featureIncluded": "تشمل {name}",
+  "billing.plan.featureExcluded": "بدون {name}",
   "billing.plan.unlimited": "بلا حدود",
   "billing.plan.trial": "تجربة مجانية: {days}",
   "billing.plans.current": "باقتك",

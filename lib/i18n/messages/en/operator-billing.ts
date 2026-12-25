@@ -68,6 +68,12 @@ export const englishOperatorBillingMessages = {
   "operatorBilling.plan.enforcement": "When {name} is reached",
   "operatorBilling.plan.NOTIFY": "Show it only",
   "operatorBilling.plan.BLOCK": "Stop adding more",
+  "operatorBilling.plan.features": "Features",
+  "operatorBilling.plan.featuresHelp":
+    "A plan can turn a feature on or off for its organizations. A workspace's own setting under Settings still wins.",
+  "operatorBilling.plan.feature.DEFAULT": "Same as platform settings",
+  "operatorBilling.plan.feature.INCLUDED": "Included",
+  "operatorBilling.plan.feature.EXCLUDED": "Not included",
   "operatorBilling.plan.note":
     "Organizations already on this plan keep their price and limits until you set the plan for them again.",
   "operatorBilling.settings.seller": "Seller name",
