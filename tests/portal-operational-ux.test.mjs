@@ -347,8 +347,9 @@ test("operator attention stays deduplicated and diagnostics remain role restrict
   assert.match(source, /showDiagnostics=\{role === "auditor"\}/u);
   assert.match(source, /visibleReviewMetadata\(\s*detail\?\.safe_metadata\s*,\s*showDiagnostics\s*,\s*detail\?\.state\s*,?\s*\)/u);
   assert.match(operatorUi, /PUBLIC_REVIEW_METADATA_KEYS\.has\(key\)/u);
-  assert.match(source, /groupDestination\(row\.zammad_group, t\)/u);
-  assert.match(source, /String\(row\.rule_name\) === "Not configured" \? t\("tenant\.group\.destinationNotConfigured"\)/u);
+  assert.match(source, /groupDestination\(row\.zammad_group, t, teamNames\)/u);
+  assert.match(source, /groupHasRule\(row\) \? [^:]*: <Tag>\{t\("tenant\.group\.destinationNotConfigured"\)\}/u);
+  assert.match(source, /function groupHasRule[\s\S]*?"Not configured"/u);
 });
 
 test("operational BFF routes are authorized, bounded, and recover partial work", async () => {
@@ -803,7 +804,7 @@ test("large tenant workspaces load only when their route is selected", async () 
     "MetaCoexistence", "MetaBillingDiagnostics", "MetaCustomerPaymentPolicy", "MetaRouting", "MetaSavedAccessActivation",
     "Connections", "ConnectionDetail", "Groups", "TenantSettings", "Rules", "Deliveries", "Audit", "TeamAccess"];
   for (const moduleName of viewModules) {
-    assert.match(portal, new RegExp(`lazy\\(async \\(\\) => \\([\\s\\S]*import\\(\\"\\./${moduleName}\\"\\)`));
+    assert.match(portal, new RegExp(`lazy\\(async \\(\\) => \\([\\s\\S]*import\\(\\"\\.\\.?/${moduleName}\\"\\)`));
     // The shell and its shared helpers are first-load; a static import there pulls the view back in.
     for (const firstLoad of [source, sharedUi]) {
       assert.doesNotMatch(firstLoad, new RegExp(`^import [^;]* from "\\./${moduleName}";`, "mu"), `${moduleName} must stay out of the first-load bundle`);

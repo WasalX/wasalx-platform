@@ -1165,7 +1165,7 @@ function TenantWasalXApp({
             {view === "overview" && (
               <WorkspaceView view={view}>
                 <HomeOverview
-                  execute={runtime === "CONTROL_PLANE" ? executeWorkspace : undefined}
+                  execute={isPrivateDemo ? undefined : executeWorkspace}
                   data={dashboardData}
                   navigate={navigate}
                   onConnect={canConfigure ? () => setConnectionModal(true) : undefined}

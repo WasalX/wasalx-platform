@@ -98,7 +98,7 @@ export async function runGroupRuleQuality({page,origin,groupId,namespace,checkpo
      keyboardMark('wait-dialog-hidden');await d().waitFor({state:'hidden'});
      keyboardMark('verify-trigger-focus-return');assert(await trigger().evaluate(e=>e===document.activeElement));
      let pointer={};
-     if(kind==='groups'&&viewport.width===820){keyboardMark('tablet-member-picker-pointer');await open();await ready();pointer=await checkGroupMemberPickerPointer(page,d());await close();}
+     if(kind==='groups'&&viewport.width===820){keyboardMark('tablet-member-picker-pointer');await open();await ready();await d().getByRole('tab',{name:'Access and history',exact:true}).click();pointer=await checkGroupMemberPickerPointer(page,d());await close();}
      return{keyboardReach:true,forwardReverseOrder:true,visibleFocus:true,escapeReturn:true,...pointer};
      },()=>diagnostic(keyboardStep,keyboardStepAt));await close();
      if(!selected){for(const mode of ['delay','error']){

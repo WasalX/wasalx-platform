@@ -49,7 +49,7 @@ export async function openPortalGroupConfiguration(s,groupId){
  const groups=await read('/api/groups');const group=groups.find(row=>String(row.id)===String(groupId));assert(group?.name);
  await page.goto(`${s.portalOrigin}/app?view=groups`);
  await page.getByRole('button',{name:`Configure ${group.name}`,exact:true}).click();
- await page.locator('#group-history-capture').waitFor();return{owner,page,read,group};
+ await page.getByRole('tab',{name:'Access and history',exact:true}).click();await page.locator('#group-history-capture').waitFor();return{owner,page,read,group};
 }
 
 export async function setPortalHistoryGrant(s,{groupId,nativeUserId,enabled,grantId}){

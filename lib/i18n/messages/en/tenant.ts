@@ -1003,8 +1003,8 @@ export const englishTenantMessages = {
   "tenant.groups.paused": "Group automation paused.",
   "tenant.groups.saved": "Group configuration saved.",
   "tenant.group.connectionUnavailable": "Unavailable connection",
-  "tenant.group.destinationConfigured": "Support team configured",
-  "tenant.group.destinationNotConfigured": "Not configured",
+  "tenant.group.destinationConfigured": "Team chosen",
+  "tenant.group.destinationNotConfigured": "Not chosen",
   "tenant.rules.updated": "Rule governance updated.",
   "tenant.errors.connectionReview":
     "This connection needs administrator review before it can continue.",
@@ -2659,22 +2659,21 @@ export const englishTenantMessages = {
     "It may have been removed, or it may belong to another workspace.",
   "tenant.connection.signInAgain": "Sign in again",
   "tenant.connection.unavailable": "Connection details are unavailable",
-  "tenant.group.allConnections": "All connections",
+  "tenant.group.allConnections": "All numbers",
   "tenant.group.automationNamed": "Automation for {name}",
   "tenant.group.bulk.actionsLabel": "Selected group actions",
   "tenant.group.bulk.activateBody":
     "Active groups can route new WhatsApp messages into your support workflow.",
-  "tenant.group.bulk.activateSelected": "Activate selected",
-  "tenant.group.bulk.activateSelectedOpen": "Activate",
-  "tenant.group.bulk.activateTitle": "Activate {count} groups?",
-  "tenant.group.bulk.activateTitle.one": "Activate {count} group?",
-  "tenant.group.bulk.activated": "Activated {count} groups.",
-  "tenant.group.bulk.activated.one": "Activated {count} group.",
+  "tenant.group.bulk.activateSelected": "Turn on",
+  "tenant.group.bulk.activateSelectedOpen": "Turn on",
+  "tenant.group.bulk.activateTitle": "Turn on {count} groups?",
+  "tenant.group.bulk.activateTitle.one": "Turn on {count} group?",
+  "tenant.group.bulk.activated": "Turned on {count} groups.",
+  "tenant.group.bulk.activated.one": "Turned on {count} group.",
   "tenant.group.bulk.cancelLabel": "Close group confirmation",
   "tenant.group.bulk.clear": "Clear selection",
   "tenant.group.bulk.dismissLabel": "Dismiss group update",
   "tenant.group.bulk.error": "The selected groups could not be updated.",
-  "tenant.group.bulk.eyebrow": "Bulk group update",
   "tenant.group.bulk.more": "{count} more",
   "tenant.group.bulk.notReady":
     "One or more selected groups are not ready to activate.",
@@ -2683,51 +2682,45 @@ export const englishTenantMessages = {
   "tenant.group.bulk.partial": "Updated {succeeded}; {failed} failed.",
   "tenant.group.bulk.pauseBody":
     "Paused groups stop routing new messages until they are activated again.",
-  "tenant.group.bulk.pauseSelected": "Pause selected",
-  "tenant.group.bulk.pauseSelectedOpen": "Pause",
-  "tenant.group.bulk.pauseTitle": "Pause {count} groups?",
-  "tenant.group.bulk.pauseTitle.one": "Pause {count} group?",
-  "tenant.group.bulk.paused": "Paused {count} groups.",
-  "tenant.group.bulk.paused.one": "Paused {count} group.",
+  "tenant.group.bulk.pauseSelected": "Turn off",
+  "tenant.group.bulk.pauseSelectedOpen": "Turn off",
+  "tenant.group.bulk.pauseTitle": "Turn off {count} groups?",
+  "tenant.group.bulk.pauseTitle.one": "Turn off {count} group?",
+  "tenant.group.bulk.paused": "Turned off {count} groups.",
+  "tenant.group.bulk.paused.one": "Turned off {count} group.",
   "tenant.group.bulk.selected": "{count} selected",
-  "tenant.group.bulk.selectionSummary": "{active} active · {paused} paused",
+  "tenant.group.bulk.selectionSummary": "{active} on · {paused} off",
   "tenant.group.bulk.updating": "Updating…",
   "tenant.group.columns.actions": "Actions",
-  "tenant.group.columns.active": "Active",
-  "tenant.group.columns.destination": "Support destination",
-  "tenant.group.columns.group": "WhatsApp group",
-  "tenant.group.columns.lastMessage": "Last sync",
-  "tenant.group.columns.members": "Members",
+  "tenant.group.columns.active": "Status",
+  "tenant.group.columns.destination": "Team",
+  "tenant.group.columns.group": "Group",
   "tenant.group.membersUnavailable": "Count not available from WhatsApp",
-  "tenant.group.columns.rule": "Rule set",
+  "tenant.group.columns.rule": "Opens a case for",
   "tenant.group.configuration.blockers.acknowledgement":
     "Add an acknowledgement message.",
   "tenant.group.configuration.blockers.agentPrefix":
     "Add the label shown before agent replies.",
   "tenant.group.configuration.blockers.afterHoursDestinationUnavailable":
     "The selected after-hours support destination is unavailable.",
-  "tenant.group.configuration.blockers.calendar":
-    "Select a business-hours calendar.",
+  "tenant.group.configuration.blockers.calendar": "Choose a schedule.",
   "tenant.group.configuration.blockers.calendarUnavailable":
     "The selected business-hours calendar is unavailable.",
   "tenant.group.configuration.blockers.caseWorkspace":
     "The support workspace is not ready.",
   "tenant.group.configuration.blockers.connection":
     "The WhatsApp connection is not connected.",
-  "tenant.group.configuration.blockers.configuration":
-    "Complete the group configuration.",
-  "tenant.group.configuration.blockers.destination":
-    "Select a support destination.",
+  "tenant.group.configuration.blockers.configuration": "Finish the setup first.",
+  "tenant.group.configuration.blockers.destination": "Choose a team.",
   "tenant.group.configuration.blockers.destinationDenied":
     "The selected destination cannot receive new support cases.",
   "tenant.group.configuration.blockers.destinationUnavailable":
     "The selected support destination is unavailable.",
-  "tenant.group.configuration.blockers.fixedOwner": "Select a fixed owner.",
+  "tenant.group.configuration.blockers.fixedOwner": "Choose a person.",
   "tenant.group.configuration.blockers.identifierLimit":
     "Maximum identifiers must be between {min} and {max}.",
   "tenant.group.configuration.blockers.name": "Add a group display name.",
-  "tenant.group.configuration.blockers.noTriggers":
-    "The selected rule set has no active triggers.",
+  "tenant.group.configuration.blockers.noTriggers": "Nothing is turned on in this rule.",
   "tenant.group.configuration.blockers.ownerUnavailable":
     "The selected owner is unavailable for this destination.",
   "tenant.group.configuration.blockers.pendingOperation":
@@ -2740,11 +2733,10 @@ export const englishTenantMessages = {
     "Routing options are still loading.",
   "tenant.group.configuration.blockers.routingUnverified":
     "Routing options could not be verified.",
-  "tenant.group.configuration.blockers.ruleInactive":
-    "The selected rule set is inactive.",
+  "tenant.group.configuration.blockers.ruleInactive": "This rule is not in use yet.",
   "tenant.group.configuration.blockers.ruleReadiness":
     "Rule-set readiness could not be verified.",
-  "tenant.group.configuration.blockers.ruleSet": "Select a rule set.",
+  "tenant.group.configuration.blockers.ruleSet": "Choose a rule.",
   "tenant.group.configuration.blockers.ruleUnavailable":
     "The selected rule set is unavailable.",
   "tenant.group.configuration.blockers.servicePolicyUnavailable":
@@ -2758,16 +2750,13 @@ export const englishTenantMessages = {
   "tenant.group.configuration.blockers.worker":
     "The linked-device worker is not ready.",
   "tenant.group.configuration.closeLabel": "Close group configuration",
-  "tenant.group.configuration.context.body":
-    "Name this group in WasalX and choose the rules that govern its messages.",
-  "tenant.group.configuration.context.name": "WasalX group name",
+  "tenant.group.configuration.context.name": "Name in WasalX",
   "tenant.group.configuration.context.ruleOption":
     "{name} · Version {version} · {state}",
-  "tenant.group.configuration.context.ruleSet": "Rule set",
-  "tenant.group.configuration.context.selectRuleSet": "Select a rule set",
+  "tenant.group.configuration.context.ruleSet": "Rule",
+  "tenant.group.configuration.context.selectRuleSet": "Choose a rule",
   "tenant.group.configuration.context.sourceName": "WhatsApp name: {name}",
   "tenant.group.configuration.context.state": "Group state",
-  "tenant.group.configuration.context.title": "Group context",
   "tenant.group.configuration.defaultAcknowledgement":
     "Thanks — your message has been received. Our team will reply soon.",
   "tenant.group.configuration.defaultAgentPrefix": "Agent",
@@ -2782,46 +2771,33 @@ export const englishTenantMessages = {
     "Routing options could not be loaded.",
   "tenant.group.configuration.errors.save":
     "Group configuration could not be saved.",
-  "tenant.group.configuration.eyebrow": "Group configuration",
   "tenant.group.configuration.footer.clean": "No unsaved changes",
-  "tenant.group.configuration.footer.save": "Save draft",
-  "tenant.group.configuration.footer.saveActivate": "Save and activate",
+  "tenant.group.configuration.footer.save": "Save",
+  "tenant.group.configuration.footer.saveActivate": "Save and turn on",
   "tenant.group.configuration.footer.saved": "Saved",
   "tenant.group.configuration.footer.saving": "Saving…",
   "tenant.group.configuration.footer.unsaved": "Unsaved changes",
   "tenant.group.configuration.loading": "Loading group configuration…",
   "tenant.group.configuration.loadingDescription":
     "Loading WhatsApp group details…",
-  "tenant.group.configuration.messages.acknowledgement":
-    "Acknowledgement message",
-  "tenant.group.configuration.messages.acknowledgementHelp":
-    "Sent after WasalX accepts a new conversation from this group.",
+  "tenant.group.configuration.messages.acknowledgement": "Message",
+  "tenant.group.configuration.messages.acknowledgementHelp": "Sent when a case opens.",
   "tenant.group.configuration.messages.agentIdentityFooter":
     "Below the message",
   "tenant.group.configuration.messages.agentIdentityHeader":
     "Above the message",
-  "tenant.group.configuration.messages.agentIdentityHelp":
-    "Choose where the agent name appears in WhatsApp, or hide it.",
   "tenant.group.configuration.messages.agentIdentityOff":
     "Do not add an agent label",
-  "tenant.group.configuration.messages.agentIdentityPlacement":
-    "Agent name placement",
-  "tenant.group.configuration.messages.agentPrefix": "Agent reply label",
+  "tenant.group.configuration.messages.agentIdentityPlacement": "Where the name appears",
+  "tenant.group.configuration.messages.agentPrefix": "Word before the name",
   "tenant.group.configuration.messages.preview": "WhatsApp preview",
   "tenant.group.configuration.messages.previewAgent": "Layla",
-  "tenant.group.configuration.messages.previewMessage":
-    "Your shipment is ready for delivery.",
-  "tenant.group.configuration.messages.body":
-    "Set the acknowledgement, reply label, and privacy limits for group messages.",
-  "tenant.group.configuration.messages.maxIdentifiers":
-    "Maximum stored identifiers",
-  "tenant.group.configuration.messages.mediaBody":
-    "Allow supported attachments from this group to enter the support workflow.",
-  "tenant.group.configuration.messages.mediaLabel": "Allow media attachments",
-  "tenant.group.configuration.messages.mediaTitle": "Media attachments",
-  "tenant.group.configuration.messages.retentionDays":
-    "Message retention in days",
-  "tenant.group.configuration.messages.title": "Messages and privacy",
+  "tenant.group.configuration.messages.previewMessage": "Your request is ready.",
+  "tenant.group.configuration.messages.maxIdentifiers": "Most references in one message",
+  "tenant.group.configuration.messages.mediaBody": "Files from this group are added to its cases.",
+  "tenant.group.configuration.messages.mediaLabel": "Accept files",
+  "tenant.group.configuration.messages.mediaTitle": "Accept files",
+  "tenant.group.configuration.messages.retentionDays": "Keep case messages for (days)",
   "tenant.group.configuration.noRuleSets":
     "No rule sets are available. Create and activate a rule set before activating this group.",
   "tenant.group.configuration.notFoundBody":
@@ -2830,69 +2806,53 @@ export const englishTenantMessages = {
   "tenant.group.configuration.readOnlyBody":
     " You can review this configuration, but your workspace role cannot change it.",
   "tenant.group.configuration.readOnlyTitle": "Read-only.",
-  "tenant.group.configuration.readiness.blockedBody":
-    "Resolve the items below before this group can be activated.",
-  "tenant.group.configuration.readiness.blockedTitle": "Not ready to activate",
+  "tenant.group.configuration.readiness.blockedBody": "Finish these before turning the group on:",
+  "tenant.group.configuration.readiness.blockedTitle": "Not ready yet",
   "tenant.group.configuration.readiness.activeRefreshTitle":
     "Live checks must pass before saving",
   "tenant.group.configuration.readiness.activeRefreshBody":
     "This group remains active. Resolve the checks below, or refresh the provider group list if a check is out of date, before saving or reactivating its configuration.",
   "tenant.group.configuration.readiness.readyBody":
     "Required settings and live dependencies are ready. Activating this group does not send a message; the workspace disclosure is appended to the next successful case acknowledgement.",
-  "tenant.group.configuration.readiness.readyTitle": "Ready to activate",
-  "tenant.group.configuration.routing.alwaysActive": "Always active",
-  "tenant.group.configuration.routing.assignment": "Assignment",
-  "tenant.group.configuration.routing.assignmentAutomatic":
-    "Assign automatically",
-  "tenant.group.configuration.routing.assignmentFixed":
-    "Assign to a fixed owner",
-  "tenant.group.configuration.routing.assignmentUnassigned": "Leave unassigned",
+  "tenant.group.configuration.readiness.readyTitle": "Ready",
+  "tenant.group.configuration.routing.alwaysActive": "Always open",
+  "tenant.group.configuration.routing.assignment": "Owner",
+  "tenant.group.configuration.routing.assignmentAutomatic": "Anyone on the team",
+  "tenant.group.configuration.routing.assignmentFixed": "Always the same person",
+  "tenant.group.configuration.routing.assignmentUnassigned": "Nobody yet",
   "tenant.group.configuration.routing.availableForCases":
     "Can receive support cases",
-  "tenant.group.configuration.routing.body":
-    "Choose where new conversations go and how support ownership is assigned.",
-  "tenant.group.configuration.routing.afterHoursAcknowledgement":
-    "After-hours acknowledgement",
-  "tenant.group.configuration.routing.afterHoursDestination":
-    "After-hours support destination",
-  "tenant.group.configuration.routing.afterHoursHelp":
-    "Both are optional and apply only outside the calendar's working hours: a new conversation goes to the after-hours destination and receives the after-hours acknowledgement. If both are empty, routing does not change.",
-  "tenant.group.configuration.routing.businessHours": "Business hours",
-  "tenant.group.configuration.routing.calendar": "Business-hours calendar",
+  "tenant.group.configuration.routing.afterHoursAcknowledgement": "Reply automatically",
+  "tenant.group.configuration.routing.afterHoursDestination": "Send new cases to",
+  "tenant.group.configuration.routing.afterHoursHelp": "Used only outside working hours. Leave both empty to change nothing.",
+  "tenant.group.configuration.routing.businessHours": "Working hours",
+  "tenant.group.configuration.routing.calendar": "Schedule",
   "tenant.group.configuration.routing.cannotCreateCases":
     "Cannot receive new support cases",
-  "tenant.group.configuration.routing.destination": "Support destination",
-  "tenant.group.configuration.routing.fixedOwner": "Fixed owner",
-  "tenant.group.configuration.routing.followCalendar": "Follow a calendar",
-  "tenant.group.configuration.routing.loading": "Loading routing options",
+  "tenant.group.configuration.routing.destination": "Team",
+  "tenant.group.configuration.routing.fixedOwner": "Person",
+  "tenant.group.configuration.routing.followCalendar": "Follow a schedule",
+  "tenant.group.configuration.routing.loading": "Loading teams…",
   "tenant.group.configuration.routing.ownerAvailable":
     "Available for this destination",
-  "tenant.group.configuration.routing.priority": "Default priority",
+  "tenant.group.configuration.routing.priority": "Priority",
   "tenant.group.configuration.routing.priorityHigh": "High",
   "tenant.group.configuration.routing.priorityLow": "Low",
   "tenant.group.configuration.routing.priorityNormal": "Normal",
-  "tenant.group.configuration.routing.refreshed": "Options checked {time}",
-  "tenant.group.configuration.routing.searchCalendars": "Search calendars",
-  "tenant.group.configuration.routing.searchMembers": "Search team members",
-  "tenant.group.configuration.routing.searchPolicies":
-    "Search service policies",
-  "tenant.group.configuration.routing.searchTeams":
-    "Search support destinations",
+  "tenant.group.configuration.routing.searchCalendars": "Choose a schedule",
+  "tenant.group.configuration.routing.searchMembers": "Choose a person",
+  "tenant.group.configuration.routing.searchPolicies": "Choose a target",
+  "tenant.group.configuration.routing.searchTeams": "Choose a team",
   "tenant.group.configuration.routing.selectionPreserved":
     "Saved selections remain visible while options are checked.",
-  "tenant.group.configuration.routing.servicePolicy": "Service policy",
-  "tenant.group.configuration.routing.servicePolicyDescription":
-    "Response and resolution targets",
-  "tenant.group.configuration.routing.title": "Routing and ownership",
-  "tenant.group.configuration.routing.unavailable":
-    "Routing options unavailable",
-  "tenant.group.configuration.routing.verified": "Routing options verified",
+  "tenant.group.configuration.routing.servicePolicy": "Target",
+  "tenant.group.configuration.routing.unavailable": "Teams could not be loaded",
   "tenant.group.configuration.routing.workspaceTimezone": "Workspace time zone",
   "tenant.group.configuration.ruleOptionsUnavailable":
     "Rule-set options could not be loaded. Existing selections remain visible.",
   "tenant.group.configuration.saveFailedTitle":
     "Configuration could not be saved",
-  "tenant.group.configuration.saved": "Group configuration saved.",
+  "tenant.group.configuration.saved": "Group saved.",
   "tenant.group.configuration.state.draft": "Draft",
   "tenant.group.invite.title": "Group invite",
   "tenant.group.invite.get": "Get invite link",
@@ -2923,32 +2883,24 @@ export const englishTenantMessages = {
   "tenant.group.configuration.title": "Configure group",
   "tenant.group.configuration.unavailable":
     "Group configuration is unavailable",
-  "tenant.group.configuration.whatsAppGroup": "WhatsApp group",
   "tenant.group.history.access.add": "Add access",
-  "tenant.group.history.access.body":
-    "Choose the support teams or members who may read this group in the agent workspace.",
   "tenant.group.history.access.empty": "No team or member has access yet.",
   "tenant.group.history.access.granted": "Group history access added.",
   "tenant.group.history.access.help":
     "Ticket access does not automatically grant group history access.",
   "tenant.group.history.access.member": "Team member",
-  "tenant.group.history.access.remove": "Remove",
   "tenant.group.history.access.revoked": "Group history access removed.",
-  "tenant.group.history.access.saveFirst":
-    "Save history settings before changing access.",
+  "tenant.group.history.access.saveFirst": "Save your changes before changing access.",
   "tenant.group.history.access.searchMembers": "Search team members",
   "tenant.group.history.access.searchTeams": "Search support teams",
   "tenant.group.history.access.team": "Support team",
-  "tenant.group.history.access.title": "Agent access",
-  "tenant.group.history.access.type": "Grant access to",
+  "tenant.group.history.access.title": "Who can read",
+  "tenant.group.history.access.type": "Give access to",
   "tenant.group.history.access.unknownMember": "Unavailable team member",
   "tenant.group.history.access.unknownTeam": "Unavailable support team",
   "tenant.group.history.access.updating": "Updating…",
-  "tenant.group.history.body":
-    "Choose whether this group appears in the agent workspace and who may read its captured messages.",
-  "tenant.group.history.captureBody":
-    "Capture begins only after this setting is saved. Earlier messages are never imported.",
-  "tenant.group.history.captureTitle": "Capture new group messages",
+  "tenant.group.history.captureBody": "Starts when you save. Earlier messages are never imported.",
+  "tenant.group.history.captureTitle": "Keep new messages",
   "tenant.group.history.errors.access":
     "Group history access could not be updated.",
   "tenant.group.history.errors.load":
@@ -2957,27 +2909,19 @@ export const englishTenantMessages = {
     "Group history settings could not be saved.",
   "tenant.group.history.loading": "Loading group history settings…",
   "tenant.group.history.notStarted": "History has not started.",
-  "tenant.group.history.retention": "History retention in days",
+  "tenant.group.history.retention": "Keep messages for (days)",
   "tenant.group.history.retentionHelp":
     "Captured history is removed according to privacy and legal-hold rules.",
-  "tenant.group.history.save": "Save history settings",
-  "tenant.group.history.saved": "Group history settings saved.",
-  "tenant.group.history.saving": "Saving…",
+  "tenant.group.history.saved": "History saved.",
   "tenant.group.history.started": "History started {time}",
-  "tenant.group.history.title": "Agent group history",
-  "tenant.group.history.visibility": "Who can view this group",
-  "tenant.group.history.visibilityAll": "All support agents",
-  "tenant.group.history.visibilityAllHelp":
-    "Every agent in this support workspace may read the captured history.",
-  "tenant.group.history.visibilityRestricted": "Selected teams and members",
-  "tenant.group.history.visibilityRestrictedHelp":
-    "Only explicit grants can read the captured history.",
+  "tenant.group.history.title": "History",
+  "tenant.group.history.visibility": "Readers",
+  "tenant.group.history.visibilityAll": "Everyone in support",
+  "tenant.group.history.visibilityRestricted": "Chosen teams and people",
   "tenant.group.history.workspaceDisabled":
     "Enable group history defaults in Settings before capturing messages.",
-  "tenant.group.configure": "Configure",
   "tenant.group.configureNamed": "Configure {name}",
-  "tenant.group.empty.noMatchBody":
-    "Try a different search or connection filter.",
+  "tenant.group.empty.noMatchBody": "Try another search or filter.",
   "tenant.group.empty.noMatchTitle": "No matching groups",
   "tenant.group.empty.noneBody":
     "Groups will appear here after a connected WhatsApp account syncs them.",
@@ -2996,9 +2940,8 @@ export const englishTenantMessages = {
   "tenant.group.selection.clearVisible": "Clear all visible groups",
   "tenant.group.selection.selectNamed": "Select {name}",
   "tenant.group.selection.selectVisible": "Select all visible groups",
-  "tenant.group.state.active": "Active",
-  "tenant.group.state.paused": "Paused",
-  "tenant.group.view": "View",
+  "tenant.group.state.active": "On",
+  "tenant.group.state.paused": "Off",
   "tenant.group.viewNamed": "View {name}",
   "tenant.group.configuration.messages.workflowManaged":
     "Managed by ticket workflows in Automation.",
