@@ -48,6 +48,8 @@ test("OIDC transactions use PKCE and constrain post-login redirects",async()=>{
   assert.match(challenge,/^[A-Za-z0-9_-]{43}$/);
   assert.equal(safeReturnPath("//attacker.example/path"),"/app");
   assert.equal(safeReturnPath("https://attacker.example/path"),"/app");
+  for(const path of ["/.//attacker.example/","/app/..//attacker.example","/%2e//attacker.example"])
+    assert.equal(safeReturnPath(path),"/app",path);
   assert.equal(safeReturnPath("/auth/callback"),"/app");
   assert.equal(safeReturnPath(`/${"x".repeat(511)}`),`/${"x".repeat(511)}`);
   assert.equal(safeReturnPath(`/${"x".repeat(512)}`),"/app");

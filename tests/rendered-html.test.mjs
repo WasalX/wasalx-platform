@@ -138,11 +138,11 @@ test("legacy tenant deep links redirect to the route-backed console", async () =
   assert.equal(response.headers.get("location"), "/app?view=connections&connection=connection-1");
 });
 
-function assertAppFirstLoadJsBudget({ gzip, brotli }) {
+function assertAppFirstLoadJsBudget({ gzip, brotli }, limits = appFirstLoadJsBudget, what = "/app first-load JS") {
   for (const [encoding, size] of Object.entries({ gzip, brotli })) {
-    const budget = appFirstLoadJsBudget[encoding];
+    const budget = limits[encoding];
     assert.ok(Number.isSafeInteger(budget) && budget > 0, `Invalid ${encoding} byte limit in app-first-load-js-budget.json`);
-    assert.ok(size <= budget, `/app first-load JS ${encoding} is ${size} B, over the ${budget} B budget`);
+    assert.ok(size <= budget, `${what} ${encoding} is ${size} B, over the ${budget} B budget`);
   }
 }
 
@@ -217,6 +217,19 @@ test("measures /app first-load JS the same for any build id and still counts cod
   assert.throws(() => build("a".repeat(40), { sameIndexes: true }), { code: "ERR_ASSERTION", message: /map to the same stand-in/u });
 });
 
+test("serves first-load scripts and styles compressed", async () => {
+  const html = await (await render()).text();
+  const assets = [...new Set(html.match(/\/_next\/static\/[^"\\ ]+\.(?:js|css)/gu))];
+  assert.ok(assets.some((path) => path.endsWith(".css")) && assets.some((path) => path.endsWith(".js")));
+  for (const path of assets) {
+    const response = await fetch(`${origin()}${path}`, { headers: { "accept-encoding": "br" } });
+    const size = (await response.arrayBuffer()).byteLength;
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get("cache-control") ?? "", /immutable/u, path);
+    if (size >= 4_096) assert.equal(response.headers.get("content-encoding"), "br", path);
+  }
+});
+
 test("keeps the built /app first-load JavaScript within budget (#183)", async (t) => {
   const html = await (await render()).text();
   const dist = new URL("../dist/", import.meta.url);
@@ -231,10 +244,25 @@ test("keeps the built /app first-load JavaScript within budget (#183)", async (t
   const buildId = (await readFile(new URL("server/BUILD_ID", dist), "utf8")).trim();
   const neutral = withoutBuildId(clientFiles, buildId);
   const measured = (bodies) => [...files].map((file) => { assert.ok(bodies.has(file), `${file} is in the client build`); return bodies.get(file); });
+  // The page loads one language's text as its own script. It has its own limit, so text cannot hide code growth or grow unseen.
+  const isText = (file) => /\/(?:English|Arabic)Provider-[^/]*\.js$/u.test(file);
+  const text = [...files].filter(isText);
+  assert.equal(text.length, 1, "the page loads the text of one language only");
+  assertAppFirstLoadJsBudget(measureFirstLoadJs(text.map((file) => neutral.get(file))), appFirstLoadJsBudget.messages, "/app first-load messages");
+  assert.doesNotMatch(html, /tenant\.boundary\.error\.heading/u, "the page response does not repeat the text");
+  text.forEach((file) => files.delete(file));
   const { raw, gzip, brotli } = measureFirstLoadJs(measured(neutral));
   const asBuilt = measureFirstLoadJs(measured(clientFiles));
   t.diagnostic(`/app first-load JS: ${JSON.stringify({
     references: refs.length, files: files.size, raw, gzip, brotli, asBuilt: { gzip: asBuilt.gzip, brotli: asBuilt.brotli }, budgetBytes: appFirstLoadJsBudget,
   })}`);
   assertAppFirstLoadJsBudget({ gzip, brotli });
+});
+
+test("leaves route handlers out of the page graph every page downloads", async () => {
+  const client = new URL("../dist/client/", import.meta.url);
+  const paths = (await readdir(client, { recursive: true })).filter((path) => path.endsWith(".js"));
+  const bodies = await Promise.all(paths.map((path) => readFile(new URL(path, client), "utf8")));
+  assert.ok(bodies.some((body) => body.includes("page:/app")), "the page graph is in the client build");
+  assert.deepEqual(paths.filter((_, index) => bodies[index].includes("route-handler:/")), []);
 });

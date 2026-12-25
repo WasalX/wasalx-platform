@@ -24,7 +24,7 @@ import { PageActions } from "./PageActions";
 import { GroupHistoryDefaults, PrivacySettings } from "./settings/Privacy";
 import { Fact, SwitchRow, formatMinutes } from "./settings/parts";
 import styles from "./settings/Settings.module.css";
-import { apiError, RelativeTime } from "./tenant-ui";
+import { apiError, ReauthenticateLink, RelativeTime } from "./tenant-ui";
 import {
   isCurrentUrlView,
   readUrlEnumParam,
@@ -391,6 +391,7 @@ export function Settings({
         >
           <span aria-hidden="true">!</span>
           <p>{error}</p>
+          <ReauthenticateLink error={error} returnTo={`/app?view=settings&tab=${activeSection}`} />
           <Button
             onClick={() => {
               if (confirmUnsavedNavigation(t("tenant.settings.confirmLeave")))
