@@ -1,0 +1,201 @@
+.anchor {
+  display: inline-flex;
+}
+
+.popover {
+  position: fixed;
+  inset: auto;
+  inset-inline-start: var(--picker-start, var(--wx-space-2));
+  inset-block-end: var(--picker-bottom, var(--wx-space-2));
+  inline-size: min(
+    var(--picker-width, 22.5rem),
+    calc(100dvi - 2 * var(--wx-space-2))
+  );
+  max-block-size: min(25rem, var(--picker-height, 25rem));
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--wx-color-surface);
+  box-shadow: var(--wx-shadow-dialog);
+  color: var(--wx-color-text);
+  overflow: hidden;
+}
+
+.popover:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+.panel {
+  display: flex;
+  min-block-size: 0;
+  flex-direction: column;
+  outline: none;
+}
+
+.search {
+  flex: none;
+  block-size: var(--wx-control-height);
+  margin: var(--wx-space-2) var(--wx-space-2) 0;
+  padding: 0 var(--wx-space-3);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+  font-size: var(--wx-font-size-3);
+}
+
+.list {
+  min-block-size: 0;
+  margin: 0;
+  padding: var(--wx-space-2);
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.option {
+  padding: var(--wx-space-2) var(--wx-space-3);
+  border-radius: var(--wx-radius-control);
+  cursor: pointer;
+}
+
+.option[aria-selected="true"] {
+  background: var(--wx-color-surface-selected);
+}
+
+.name {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--wx-space-3);
+  font-size: var(--wx-font-size-3);
+  line-height: var(--wx-line-height-default);
+}
+
+.name b {
+  min-inline-size: 0;
+  font-weight: var(--wx-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.shortcut {
+  flex: none;
+  max-inline-size: 45%;
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview {
+  display: -webkit-box;
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
+  line-height: var(--wx-line-height-default);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  /* Lines up with the list; only the reading direction follows the text. */
+  text-align: match-parent;
+}
+
+.none {
+  margin: 0;
+  padding: var(--wx-space-3) var(--wx-space-4);
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.none:empty {
+  padding: 0;
+}
+
+/* Covers the messages above the composer, as wide as its positioned parent. */
+.suggestions {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: calc(100% + var(--wx-space-2));
+  z-index: 5;
+  display: flex;
+  max-block-size: min(20rem, 45dvh);
+  flex-direction: column;
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--wx-color-surface);
+  box-shadow: var(--wx-shadow-dialog);
+  overflow: hidden;
+}
+
+.chips {
+  display: flex;
+  gap: var(--wx-space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chip {
+  flex: none;
+  max-inline-size: 14rem;
+  min-block-size: 2rem;
+  padding: 0 var(--wx-space-3);
+  border: 1px solid var(--wx-color-border-strong);
+  border-radius: var(--wx-radius-dialog);
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip:hover:not(:disabled) {
+  background: var(--wx-color-surface-selected);
+}
+
+.chip:focus-visible {
+  outline-offset: -2px;
+}
+
+.chip:disabled {
+  cursor: not-allowed;
+}
+
+@media (max-width: 760px) {
+  .popover {
+    inset-inline: 0;
+    inset-block-end: 0;
+    inline-size: 100%;
+    max-inline-size: none;
+    max-block-size: 70dvh;
+    border-inline: 0;
+    border-block-end: 0;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+    padding-block-end: env(safe-area-inset-bottom);
+  }
+
+  .popover::backdrop {
+    background: var(--wx-color-overlay);
+  }
+
+  .search {
+    block-size: var(--wx-control-height-touch);
+    font-size: var(--wx-font-size-4);
+  }
+
+  .chip {
+    min-block-size: var(--wx-control-height-touch);
+  }
+}
+
+@media (forced-colors: active) {
+  .option[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

@@ -485,6 +485,7 @@ export const unitFiles = [
   "tests/label-in-name.test.mjs",
   "tests/slow-test-reporters.test.mjs",
   "tests/feature-flags.test.mjs",
+  "tests/quick-replies.test.mjs",
 ];
 export const { unitAllowlist } = JSON.parse(
   readFileSync(new URL("./hosted-ci-config.json", import.meta.url)),
