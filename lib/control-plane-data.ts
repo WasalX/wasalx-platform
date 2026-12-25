@@ -1290,6 +1290,17 @@ export async function metaTemplatePreparationPortalRequest(
   });
 }
 
+export async function messageTemplatesPortalRequest(
+  expected: { userId: string; tenantId: string }, suffix: string, method: string, body?: unknown, cursor?: string,
+) {
+  const session = await currentPortalSession();
+  if (session.userId !== expected.userId || session.tenantId !== expected.tenantId)
+    throw new ControlPlaneError("Session context changed", 403);
+  return call<unknown>(session, listPagePath(`/v1/message-templates${suffix ? `/${suffix}` : ""}`, { cursor }), {
+    method, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
 export async function metaLegacyMigrationPortalRequest(
   expected: { userId: string; tenantId: string }, id: string, suffix: string, method: "GET" | "POST", body?: unknown, key?: string,
 ) {

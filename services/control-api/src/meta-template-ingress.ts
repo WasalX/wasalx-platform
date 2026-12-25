@@ -1,6 +1,7 @@
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { metaTemplateSafetyMarker } from '@wasalx/core/meta-template-continuity';
 import type { DatabaseService } from './database.service.js';
+import { applyTemplateStatusEvent } from './message-templates.service.js';
 import { matchesMetaWebhookApp } from './meta-webhook-apps.js';
 import { sha256Hex } from './webhook-security.js';
 
@@ -43,6 +44,7 @@ export async function admitMetaTemplateSafety(database: DatabaseService, body: u
                   [route.tenant_id, route.connection_id, appReference, route.route_state]);
                 if (current.rowCount !== 1) return;
               }
+              await applyTemplateStatusEvent(client, entry.id as string, change.field as string, change.value, entry.time);
               return (await client.query<{ value: { accepted: boolean; duplicate: boolean } }>(
                 'SELECT app.invalidate_meta_template_account($1,$2,$3,$4,$5,$6,$7) AS value',
                 [route.connection_id, route.provider_session_id, entry.id, appId, payloadSha256, field, marker.templateId])).rows[0]?.value;

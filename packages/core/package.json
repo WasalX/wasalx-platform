@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./message-template-contract": {
+      "types": "./dist/message-template-contract.d.ts",
+      "default": "./dist/message-template-contract.js"
+    },
     "./notifications": {
       "types": "./dist/notifications.d.ts",
       "default": "./dist/notifications.js"

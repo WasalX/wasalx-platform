@@ -54,6 +54,8 @@ export const unitFiles = [
   "tests/channel-state.test.mjs",
   "tests/conversation-setup.test.ts",
   "tests/customers.test.ts",
+  "tests/message-template-contract.test.mjs",
+  "tests/message-templates-portal.test.ts",
   "tests/event-rules.test.mjs",
   "tests/people-roles.test.ts",
   "tests/platform-settings.test.mjs",
