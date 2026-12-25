@@ -1,3 +1,4 @@
+import { openBot } from "./bot-navigation.fixture";
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 import type { Locale } from "../../lib/i18n/locales";
@@ -191,12 +192,9 @@ export function registerWorkflowOutputJourneys(
     await expectFlowAudit(page, "bot_flow.created", id);
 
     await open(page, "automation");
+    await openBot(page, locale, name);
     await page
-      .locator(".bot-version-list button")
-      .filter({ hasText: name })
-      .click();
-    await page
-      .locator(".bot-flow-detail")
+      .locator(".bot-heading-actions")
       .getByRole("button", { name: t("bot.flow.clone"), exact: true })
       .click();
     await expect(picker).toHaveValue(asset.id);

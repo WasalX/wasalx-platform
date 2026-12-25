@@ -69,8 +69,8 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
       state: "edit",
       listReady: (page: Page) =>
         page
-          .locator("#bot-panel-flows .bot-version-list")
-          .getByRole("button", { name: /Customer care/u, pressed: true }),
+          .locator("#bot-panel-flows .bot-list")
+          .getByRole("button", { name: /Customer care/u }),
       open: (page: Page) =>
         page.getByRole("button", {
           name: messages["bot.flows.new"],

@@ -1,4 +1,10 @@
 import {
+  botRow,
+  chooseBotVersion,
+  closeBot,
+  openBot,
+} from "./bot-navigation.fixture";
+import {
   pressWhenReady,
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
@@ -31,8 +37,8 @@ installApplicationHooks();
     await page.getByRole("tab", { name: "Conversations", exact: true }).click();
     const opener = page
       .getByRole("article")
-      .filter({ hasText: /Support case.*#10421/u })
-      .getByRole("button", { name: "View execution history" });
+      .filter({ hasText: /Case.*#10421/u })
+      .getByRole("button", { name: "Open conversation" });
     // Existing fixture: conversation850...001 is pinned to flow820...001;
     // definition nodes welcome/location/handoff are real fixture schema nodes.
     const endpoint = "**/api/bot-flows/82000000-0000-4000-8000-000000000001";
@@ -68,7 +74,7 @@ installApplicationHooks();
       }
     });
     const dialog = page.getByRole("dialog", {
-      name: /Execution history.*#10421/u,
+      name: /Case.*#10421/u,
     });
     await opener.click();
     await expect(dialog.getByRole("alert")).toContainText(
@@ -104,7 +110,7 @@ installApplicationHooks();
     expect(
       await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches),
     ).toBe(true);
-    await page.getByRole("tab", { name: "Flows", exact: true }).click();
+    await page.getByRole("tab", { name: "Bots", exact: true }).click();
     const assertTargets = async (
       selector: string,
       minimumHeight: number,
@@ -123,9 +129,9 @@ installApplicationHooks();
       }
     };
     await assertTargets(".top-locale-switcher .wx-button", 44);
-    await assertTargets(".bot-starter select", 48);
+    await assertTargets(".bot-starter-select", 48);
     await assertTargets(".bot-automation .button.small", 48);
-    await page.getByRole("button", { name: "New flow", exact: true }).click();
+    await page.getByRole("button", { name: "New bot", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Flow draft" }),
     ).toBeVisible();
@@ -134,10 +140,8 @@ installApplicationHooks();
     await page
       .getByRole("button", { name: "Close editor", exact: true })
       .click();
-    await page
-      .getByRole("tab", { name: "Numbers & handoff", exact: true })
-      .click();
-    await assertTargets(".bot-assignment-list .button.small", 48);
+    await page.getByRole("tab", { name: "Numbers", exact: true }).click();
+    await assertTargets(".bot-number-list .button.small", 48);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(390);
@@ -200,13 +204,42 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     expect(route.request().method()).toBe("GET");
     await route.fulfill({ json: { bindings: [], groups: [], members: [] } });
   });
+  // The conversation of case #10422 runs a bot version outside the catalog.
+  await page.route(
+    "**/api/bot-flows/82000000-0000-4000-8000-000000000099",
+    async (route) => {
+      expect(route.request().method()).toBe("GET");
+      await route.fulfill({
+        json: {
+          flow_version_id: "82000000-0000-4000-8000-000000000099",
+          name: "Order lookup",
+          state: "RETIRED",
+          version: 1,
+          definition: {
+            schemaVersion: 1,
+            startNodeId: "lookup",
+            nodes: [
+              {
+                id: "lookup",
+                type: "action",
+                actionId: "order_lookup",
+                input: {},
+                onSuccess: "handoff",
+                onFailure: "handoff",
+              },
+              { id: "handoff", type: "handoff", priority: "2 normal" },
+            ],
+          },
+        },
+      });
+    },
+  );
   await open(page, "automation");
   const canWrite = ["tenant_owner", "tenant_admin"].includes(role);
 
-  await expect(
-    page.getByRole("region", { name: "Workflow summary" }),
-  ).toContainText("active flows");
-  const flowsTab = page.getByRole("tab", { name: "Flows", exact: true });
+  await expect(botRow(page, "Customer care")).toContainText("1 number");
+  await expect(botRow(page, "Customer care")).toContainText("On");
+  const flowsTab = page.getByRole("tab", { name: "Bots", exact: true });
   const ticketWorkflowsTab = page.getByRole("tab", {
     name: "Ticket workflows",
     exact: true,
@@ -226,32 +259,26 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await ticketWorkflowsTab.press("ArrowRight");
   await expect(conversationsTab).toBeFocused();
   await expect(conversationsTab).toHaveAttribute("aria-selected", "true");
-  await expect(
-    page.getByRole("heading", { name: "Direct conversations" }),
-  ).toBeVisible();
+  await expect(page.locator(".bot-conversation-list")).toBeVisible();
   const humanConversation = page
     .getByRole("article")
-    .filter({ hasText: /Support case.*#10421/u });
+    .filter({ hasText: /Case.*#10421/u });
   const unknownConversation = page
     .getByRole("article")
-    .filter({ hasText: /Support case.*#10422/u });
+    .filter({ hasText: /Case.*#10422/u });
   await expect(humanConversation).toBeVisible();
-  await expect(unknownConversation).toContainText(
-    "The external action outcome is unknown",
-  );
+  await expect(unknownConversation).toContainText("Action result unknown");
   await expect(unknownConversation).not.toContainText(
     "The order system may have accepted the request, but its response was not received.",
   );
   const executionHistory = humanConversation.getByRole("button", {
-    name: "View execution history",
+    name: "Open conversation",
   });
   await executionHistory.click();
   const executionDialog = page.getByRole("dialog", {
-    name: /Execution history.*#10421/u,
+    name: /Case.*#10421/u,
   });
-  await expect(executionDialog).toContainText(
-    "Retained, read-only workflow evidence",
-  );
+  await expect(executionDialog).toContainText("What happened");
   await expect(executionDialog).toContainText("Handoff requested");
   await expect(executionDialog).toContainText("External action succeeded");
   await expect(executionDialog).toContainText("External action failed");
@@ -264,28 +291,45 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await expect(executionDialog).toBeHidden();
   await expect(executionHistory).toBeFocused();
   if (role === "auditor") {
-    await expect(page.getByRole("button", { name: "Resume bot" })).toHaveCount(
-      0,
-    );
-    await expect(
-      page.getByRole("button", { name: "Retry external action" }),
-    ).toHaveCount(0);
+    for (const conversation of [humanConversation, unknownConversation]) {
+      await conversation
+        .getByRole("button", { name: "Open conversation" })
+        .click();
+      const chat = page.getByRole("dialog", { name: /Case.*#1042[12]/u });
+      await expect(chat).toBeVisible();
+      for (const action of [
+        "Give back to bot",
+        "Close conversation",
+        "Try again",
+        "Hand to a person",
+      ])
+        await expect(
+          chat.getByRole("button", { name: action, exact: true }),
+        ).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(chat).toBeHidden();
+    }
   } else {
-    await humanConversation.getByRole("button", { name: "Resume bot" }).click();
+    await executionHistory.click();
+    await executionDialog
+      .getByRole("button", { name: "Give back to bot" })
+      .click();
     const resumeBotDialog = page.getByRole("dialog", {
-      name: "Resume bot automation?",
+      name: "Give this conversation back to the bot?",
     });
     await expect(
-      resumeBotDialog.getByRole("heading", { name: "Resume bot automation?" }),
+      resumeBotDialog.getByRole("heading", {
+        name: "Give this conversation back to the bot?",
+      }),
     ).toBeVisible();
     await expect(
       resumeBotDialog.getByRole("button", { name: "Cancel" }),
     ).toBeFocused();
     await resumeBotDialog.getByRole("button", { name: "Cancel" }).click();
     await expect(
-      humanConversation.getByRole("button", { name: "Resume bot" }),
+      executionDialog.getByRole("button", { name: "Give back to bot" }),
     ).toBeFocused();
-    await humanConversation
+    await executionDialog
       .getByRole("button", { name: "Close conversation" })
       .click();
     const closeConversationDialog = page.getByRole("dialog", {
@@ -300,17 +344,29 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
       .getByRole("button", { name: "Cancel" })
       .click();
     await expect(
-      humanConversation.getByRole("button", { name: "Close conversation" }),
+      executionDialog.getByRole("button", { name: "Close conversation" }),
     ).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(executionDialog).toBeHidden();
     await unknownConversation
-      .getByRole("button", { name: "Retry external action" })
+      .getByRole("button", { name: "Open conversation" })
+      .click();
+    const unknownDialog = page.getByRole("dialog", { name: /Case.*#10422/u });
+    await expect(unknownDialog).toContainText(
+      "The external action outcome is unknown",
+    );
+    await expect(unknownDialog).not.toContainText(
+      "The order system may have accepted the request, but its response was not received.",
+    );
+    await unknownDialog
+      .getByRole("button", { name: "Try again", exact: true })
       .click();
     const retryActionDialog = page.getByRole("dialog", {
-      name: "Retry this uncertain external action?",
+      name: "Try this action again?",
     });
     await expect(
       retryActionDialog.getByRole("heading", {
-        name: "Retry this uncertain external action?",
+        name: "Try this action again?",
       }),
     ).toBeVisible();
     await expect(
@@ -318,12 +374,10 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     ).toBeFocused();
     await retryActionDialog.getByRole("button", { name: "Cancel" }).click();
     await expect(
-      unknownConversation.getByRole("button", {
-        name: "Retry external action",
-      }),
+      unknownDialog.getByRole("button", { name: "Try again", exact: true }),
     ).toBeFocused();
-    await unknownConversation
-      .getByRole("button", { name: "Hand off to person" })
+    await unknownDialog
+      .getByRole("button", { name: "Hand to a person" })
       .click();
     const handoffDialog = page.getByRole("dialog", {
       name: "Hand this conversation to a person?",
@@ -338,8 +392,10 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     ).toBeFocused();
     await handoffDialog.getByRole("button", { name: "Cancel" }).click();
     await expect(
-      unknownConversation.getByRole("button", { name: "Hand off to person" }),
+      unknownDialog.getByRole("button", { name: "Hand to a person" }),
     ).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(unknownDialog).toBeHidden();
   }
   await conversationsTab.press("ArrowLeft");
   await expect(ticketWorkflowsTab).toBeFocused();
@@ -349,10 +405,12 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   await expect(flowsTab).toBeFocused();
   await expect(flowsTab).toHaveAttribute("aria-selected", "true");
   await expect(page.locator("#bot-panel-ticket-events")).toBeHidden();
+  await openBot(page, "en", "Customer care");
   await expect(
-    page.getByRole("heading", { name: /Customer care · version 1/u }),
+    page
+      .locator(".bot-flow-detail")
+      .getByRole("heading", { name: "Version 1" }),
   ).toBeVisible();
-  await expect(page.getByText("Linked-device connection")).toBeVisible();
   if (canWrite) {
     if (testInfo.project.name === "desktop") {
       const mediaAssetId = "64700000-0000-4000-8000-000000000099";
@@ -400,7 +458,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
           body: JSON.stringify({ id: mediaAssetId, state: "READY" }),
         });
       });
-      await page.getByRole("button", { name: "Clone as draft" }).click();
+      await page.getByRole("button", { name: "Edit steps" }).click();
       await expect(
         page.getByLabel("Show one execution on the canvas"),
       ).toHaveValue("85000000-0000-4000-8000-000000000001");
@@ -448,41 +506,42 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
         .getByLabel("Caption (optional)")
         .fill("Shipment {{message.text}}");
       await saveClonedVersion(2);
-      await page
-        .getByRole("button", { name: /Customer care.*Version 2/u })
-        .click();
+      await chooseBotVersion(page, "en", 2);
       await expect(
-        page.getByRole("heading", { name: "Version comparison" }),
+        page.getByRole("heading", { name: "Changed since version 1" }),
       ).toBeVisible();
       await expect(page.getByLabel("Compare with")).toHaveValue(
         "82000000-0000-4000-8000-000000000001",
       );
+      for (const [kind, count] of [
+        ["added", 1],
+        ["removed", 0],
+        ["changed", 1],
+      ] as const)
+        await expect(
+          page.locator(`.bot-changes li[data-change="${kind}"]`),
+        ).toHaveCount(count);
+      await page.getByRole("button", { name: "Publish", exact: true }).click();
       await expect(
-        page.getByText("1 added · 0 removed · 1 changed", { exact: true }),
+        page.getByRole("heading", { name: "Publish version 2?" }),
       ).toBeVisible();
-      await page.getByRole("button", { name: "Review activation" }).click();
-      await expect(
-        page.getByRole("heading", { name: "Activate version 2?" }),
-      ).toBeVisible();
-      await page.getByRole("button", { name: "Activate version" }).click();
+      await page.getByRole("button", { name: "Publish version" }).click();
       await expect(page.locator('.bot-feedback[role="status"]')).toContainText(
-        "version is active",
+        "The version is published.",
       );
       await page
-        .getByRole("button", { name: /Customer care.*Version 1/u })
+        .getByRole("button", { name: "Restore version 1", exact: true })
         .click();
-      await page.getByRole("button", { name: "Restore as draft" }).click();
       await saveClonedVersion(3);
-      await page
-        .getByRole("button", { name: /Customer care.*Version 3/u })
-        .click();
-      await page.getByRole("button", { name: "Review activation" }).click();
-      await page.getByRole("button", { name: "Activate version" }).click();
+      await chooseBotVersion(page, "en", 3);
+      await page.getByRole("button", { name: "Publish", exact: true }).click();
+      await page.getByRole("button", { name: "Publish version" }).click();
       await expect(page.locator('.bot-feedback[role="status"]')).toContainText(
-        "version is active",
+        "The version is published.",
       );
     }
-    const newFlowButton = page.getByRole("button", { name: "New flow" });
+    await closeBot(page, "en");
+    const newFlowButton = page.getByRole("button", { name: "New bot" });
     await newFlowButton.click();
     await expect(
       page.getByRole("heading", { name: "Flow draft" }),
@@ -525,7 +584,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     ).toBeVisible();
     await page.reload();
     await waitForTenantView(page, "automation");
-    await page.getByRole("button", { name: "New flow" }).click();
+    await page.getByRole("button", { name: "New bot" }).click();
     await expect(
       page.getByText(
         "Unsaved workflow changes were recovered on this device.",
@@ -603,6 +662,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await page.getByRole("button", { name: "Discard changes" }).click();
     await expect(newFlowButton).toBeFocused();
   }
+  if (canWrite) await openBot(page, "en", "Customer care");
   await page.getByLabel("Example values").fill("{");
   await page.getByRole("button", { name: "Start simulation" }).click();
   await expect(page.getByLabel("Example values")).toHaveAttribute(
@@ -625,19 +685,19 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     "A person will join shortly.",
   );
 
+  await closeBot(page, "en");
   if (canWrite) {
     await page
       .getByRole("combobox", { name: "Starter", exact: true })
       .selectOption("lookup");
-    await page.getByRole("button", { name: "New flow" }).click();
+    await page.getByRole("button", { name: "New bot" }).click();
     await expect(
       page.getByRole("combobox", { name: /^Handoff destination(?: |$)/u }),
     ).toHaveValue("CLIENT_ESCALATION");
     await page.getByRole("button", { name: "Save as new draft" }).click();
-    await page
-      .getByRole("button", { name: /Order lookup/u })
-      .last()
-      .click();
+    await expect(
+      page.getByRole("heading", { level: 2, name: "Order lookup" }),
+    ).toBeVisible();
     await expect(page.getByLabel("Example values")).toHaveValue(
       '{"message.text":"ORD-42","action.status":"shipped"}',
     );
@@ -646,21 +706,19 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     await expect(page.locator(".bot-transcript")).toContainText(
       "We could not retrieve the order. A person will help.",
     );
+    await closeBot(page, "en");
   }
 
-  await page.getByRole("tab", { name: "Numbers & handoff" }).click();
-  await expect(
-    page.getByRole("heading", { name: "Assigned numbers" }),
-  ).toBeVisible();
-  await expect(page.getByText("Support team: Riyadh Operations")).toBeVisible();
+  await page.getByRole("tab", { name: "Numbers", exact: true }).click();
+  await expect(page.locator(".bot-number-list li").first()).toContainText(
+    "Cases go to Riyadh Operations",
+  );
 
   await navigateFromSidebar(page, "Plugins", testInfo.project.name);
   await expect(
     page.getByRole("heading", { level: 1, name: "Plugins" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("heading", { name: "Plugin catalog" }),
-  ).toBeVisible();
+  await expect(page.locator(".plugin-list")).toBeVisible();
   await expect(page.getByText("Create Notion case")).toBeVisible();
 
   await navigateFromSidebar(page, "Client routing", testInfo.project.name);
@@ -839,7 +897,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
 
   if (canWrite) {
     await expect(
-      page.getByRole("button", { name: "New plugin action" }),
+      page.getByRole("button", { name: "New action" }),
     ).toBeVisible();
     if (testInfo.project.name === "desktop") {
       await page.getByRole("button", { name: "Configure action" }).click();
@@ -854,7 +912,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
         page.getByRole("heading", { name: "Configure action" }),
       ).toHaveCount(0);
       await page.getByRole("button", { name: "Configure action" }).click();
-      await expect(actionDialog.getByLabel("Fixed HTTPS endpoint")).toHaveValue(
+      await expect(actionDialog.getByLabel("Address")).toHaveValue(
         "https://api.notion.com/v1/pages",
       );
       await expect(
@@ -891,38 +949,48 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
         page.getByRole("heading", { name: "Configure action" }),
       ).toHaveCount(0);
       await navigateFromSidebar(page, "Workflows", testInfo.project.name);
-      await page.getByRole("tab", { name: "Numbers & handoff" }).click();
+      await page.getByRole("tab", { name: "Numbers", exact: true }).click();
       await expect(page.locator("#bot-assignment-zammad")).toHaveValue("2");
       await expect(
         page.locator("#bot-assignment-zammad option:checked"),
       ).toHaveText("Riyadh Operations");
-      await page.getByRole("button", { name: "Pause" }).click();
-      const pauseDialog = page.getByRole("dialog", { name: /^Pause ·/u });
+      const answers = page
+        .locator(".bot-number-list")
+        .getByRole("switch", { name: /^Bot answers /u });
+      await expect(answers).toHaveAttribute("aria-checked", "true");
+      await answers.click();
+      const pauseDialog = page.getByRole("dialog", { name: /^Turn off ·/u });
       await expect(
-        pauseDialog.getByRole("heading", { name: /^Pause ·/u }),
+        pauseDialog.getByRole("heading", { name: /^Turn off ·/u }),
       ).toBeVisible();
       await expect(
         pauseDialog.getByRole("button", { name: "Cancel" }),
       ).toBeFocused();
-      await pauseDialog.getByRole("button", { name: "Pause" }).click();
+      await pauseDialog.getByRole("button", { name: "Turn off" }).click();
       await expect(
         page
           .getByRole("status")
-          .filter({ hasText: "Direct bot intake is paused for this number." }),
+          .filter({
+            hasText:
+              "The bot no longer answers new conversations on this number.",
+          }),
       ).toBeVisible();
-      await page.getByRole("button", { name: "Resume" }).click();
-      const resumeDialog = page.getByRole("dialog", { name: /^Resume ·/u });
+      await expect(answers).toHaveAttribute("aria-checked", "false");
+      await answers.click();
+      const resumeDialog = page.getByRole("dialog", { name: /^Turn on ·/u });
       await expect(
-        resumeDialog.getByRole("heading", { name: /^Resume ·/u }),
+        resumeDialog.getByRole("heading", { name: /^Turn on ·/u }),
       ).toBeVisible();
       await expect(
         resumeDialog.getByRole("button", { name: "Cancel" }),
       ).toBeFocused();
-      await resumeDialog.getByRole("button", { name: "Resume" }).click();
+      await resumeDialog.getByRole("button", { name: "Turn on" }).click();
       await expect(
         page
           .getByRole("status")
-          .filter({ hasText: "Direct bot intake is active for this number." }),
+          .filter({
+            hasText: "The bot answers new conversations on this number.",
+          }),
       ).toBeVisible();
       await page.reload();
       await open(page, "audit");
@@ -973,9 +1041,9 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
     }
   } else {
     await expect(page.getByText("Read only", { exact: true })).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "New plugin action" }),
-    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "New action" })).toHaveCount(
+      0,
+    );
   }
 
   const geometry = await page.evaluate(() => ({

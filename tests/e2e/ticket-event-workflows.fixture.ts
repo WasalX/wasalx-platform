@@ -147,7 +147,7 @@ export async function ticketEventWorkflowJourney(page: Page, testInfo: TestInfo,
   expect(bindings.find(row => row.whatsapp_group_id === null)?.flow_version_id).toBe(versions[1]!.flow_version_id);
   expect(writes.map(write => write.path.endsWith("/activate") ? "publish" : write.path.endsWith("/clone") ? "clone" : write.path.endsWith("/ticket-events") ? "bind" : "create")).toEqual(["create", "publish", "bind", "bind", "bind", "clone", "publish"]);
   await page.locator("#bot-tab-flows").click();
-  await expect(page.locator("#bot-panel-flows .bot-version-list")).not.toContainText("Ticket reference workflow");
+  await expect(page.locator("#bot-panel-flows .bot-list")).not.toContainText("Ticket reference workflow");
   await page.getByRole("tab", { name: t("workspace.tab"), exact: true }).click();
   // This remains a local UI fixture: one configured reaction expands only against real case history at runtime.
   const beforeClosureWrites = writes.length;

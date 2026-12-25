@@ -94,7 +94,7 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
     await open(page, "plugins");
     await page.getByRole("button", { name: "Configure action" }).click();
     const actionForm = page.locator(".bot-action-form");
-    const operatorName = actionForm.getByLabel("Operator name");
+    const operatorName = actionForm.getByLabel("Name", { exact: true });
     await operatorName.fill("Unsaved customer update");
     const manageConnections = actionForm.getByRole("link", {
       name: /Manage data connections/u,
@@ -180,7 +180,7 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
     await open(page, "plugins");
     await page.getByRole("button", { name: "Configure action" }).click();
     const form = page.locator(".bot-action-form");
-    const name = form.getByLabel("Operator name");
+    const name = form.getByLabel("Name", { exact: true });
     const credential = form.locator("#bot-action-credential");
     const secret = "live-test-credential-12345";
     await name.fill("Unsaved shipment lookup");
@@ -296,7 +296,7 @@ test("fixed handoff agent selection preserves explicit and omitted immutable dra
     await open(page, "plugins");
     await page.getByRole("button", { name: "Configure action" }).click();
     const form = page.locator(".bot-action-form");
-    await form.getByRole("button", { name: "Run check" }).click();
+    await form.getByRole("button", { name: "Run test" }).click();
     await expect(form.getByRole("button", { name: "Running…" })).toBeDisabled();
     for (let second = 0; second < 32 && statusChecks <= 30; second += 1) {
       const previousChecks = statusChecks;

@@ -1,3 +1,4 @@
+import { closeBot, openBot } from "./bot-navigation.fixture";
 import { expect, test } from "@playwright/test";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
@@ -26,15 +27,12 @@ installArabicHooks();
       "desktop and phone own this pass",
     );
     await open(page, "automation");
-    await expect(
-      page
-        .locator(".bot-version-list")
-        .getByRole("button", { name: /Customer care/u, pressed: true }),
-    ).toBeVisible();
+    await openBot(page, "ar", "Customer care");
     // Tenant-written English keeps its punctuation inside the Arabic step summary.
     await expect(
-      page.locator(".bot-flow-detail .bot-node-list p").first(),
+      page.locator(".bot-flow-detail .bot-steps small").first(),
     ).toContainText("⁨How can we help?⁩");
+    await closeBot(page, "ar");
     await page
       .getByRole("button", {
         name: arabicMessages["bot.flows.new"],
@@ -125,9 +123,10 @@ test("Arabic modal focus, cancellation, and bidi values stay isolated", async ({
     })
     .click();
   await expect(historyButton).toBeFocused();
-  const resume = page
-    .getByRole("button", { name: arabicMessages["bot.command.resume"] })
-    .first();
+  await historyButton.click();
+  const resume = history.getByRole("button", {
+    name: arabicMessages["bot.command.resume"],
+  });
   await resume.click();
   const resumeDialog = page.getByRole("dialog", {
     name: arabicMessages["bot.command.resumeTitle"],
@@ -138,6 +137,7 @@ test("Arabic modal focus, cancellation, and bidi values stay isolated", async ({
     }),
   ).toBeFocused();
   await page.keyboard.press("Escape");
+  await expect(resumeDialog).toBeHidden();
   await expect(resume).toBeFocused();
   await expect(page.locator("bdi").first()).toBeVisible();
 });
