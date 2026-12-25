@@ -304,7 +304,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await waitForTenantView(page, "cases");
   await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   await expect(page.getByLabel("Search linked cases")).toHaveValue("10382");
-  await expect(page.getByRole("status")).toContainText(/showing the link for support case.*#10382/iu);
+  await expect(page.getByRole("status").filter({ hasText: /showing the link for support case.*#10382/iu })).toBeVisible();
   await expect(page.getByRole("row", { name: /1234567890.*10382/u })).toBeVisible();
   await expect(page).toHaveURL(/[?&]view=cases(?:&|$).*ticket=10382/u);
 
@@ -313,7 +313,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
     window.dispatchEvent(new PopStateEvent("popstate", { state: { wasalxView: "cases" } }));
   });
   await expect(page.getByLabel("Search linked cases")).toHaveValue("10381");
-  await expect(page.getByRole("status")).toContainText(/showing the link for support case.*#10381/iu);
+  await expect(page.getByRole("status").filter({ hasText: /showing the link for support case.*#10381/iu })).toBeVisible();
   await expect(page.getByRole("row", { name: /ABC1234567.*10381/u })).toBeVisible();
   await page.goBack();
   await expect(page.getByLabel("Search linked cases")).toHaveValue("10382");
