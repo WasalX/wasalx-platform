@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type Ref,
 } from "react";
 import {
   parseMetaCostSelectorEvidence,
@@ -605,9 +604,12 @@ function Management({
                         </li>
                       ))}
                     </ul>
-                    <p className={costStyles.digest}>
-                      <bdi dir="ltr">{item.definition.sourceSha256}</bdi>
-                    </p>
+                    <details>
+                      <summary>{t("cost.manage.source")}</summary>
+                      <p className={costStyles.digest}>
+                        <bdi dir="ltr">{item.definition.sourceSha256}</bdi>
+                      </p>
+                    </details>
                     {item.state === "DRAFT" ? (
                       <>
                         {item.definition.purpose === "CUSTOMER_TARIFF" ? (

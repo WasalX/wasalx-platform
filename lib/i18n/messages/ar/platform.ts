@@ -89,7 +89,6 @@ export const arabicPlatformMessages = {
   "platform.deletion.reviewNotice":
     "يسجّل هذا قرارًا ولا يحذف أي بيانات. تحقّق من الأدلة بنفسك: عدم العثور على الهوية لا يثبت عدم وجود بيانات. لا ترفض إلا بعد مراجعة قانونية موثقة.",
   "platform.deletion.refresh": "تحديث",
-  "platform.deletion.review": "مراجعة الطلب",
   "platform.deletion.empty": "لا توجد طلبات حذف للمراجعة.",
   "platform.deletion.more": "عرض المزيد",
   "platform.deletion.disposition": "القرار",

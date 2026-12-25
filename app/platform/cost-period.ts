@@ -1,22 +1,11 @@
-import { formatDateTime } from "../../lib/i18n/format.ts";
+import { formatDateTime, wallClock } from "../../lib/i18n/format.ts";
 import type { Locale } from "../../lib/i18n/locales.ts";
 
-function wallTime(value: string, timeZone: string) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "numeric",
-    day: "numeric",
-    hour: "numeric",
-    minute: "numeric",
-    hourCycle: "h23",
-  }).formatToParts(new Date(value));
-  const read = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find((part) => part.type === type)?.value);
-  return {
-    month: read("year") * 12 + read("month"),
-    monthStart: read("day") === 1 && read("hour") === 0 && read("minute") === 0,
-  };
+// The month, counted from year 0, that starts at this instant; null at any other instant.
+function monthStart(value: string, timeZone: string) {
+  const [, year, month] =
+    /^(\d+)-(\d+)-01T00:00$/u.exec(wallClock(value, timeZone)) ?? [];
+  return year && month ? Number(year) * 12 + Number(month) : null;
 }
 
 /** A whole calendar month reads as its name; any other period reads as both of its exact ends. */
@@ -26,9 +15,8 @@ export function costPeriod(
   timeZone: string,
   locale: Locale,
 ) {
-  const start = wallTime(from, timeZone);
-  const end = wallTime(to, timeZone);
-  if (start.monthStart && end.monthStart && end.month === start.month + 1)
+  const start = monthStart(from, timeZone);
+  if (start !== null && monthStart(to, timeZone) === start + 1)
     return formatDateTime(from, locale, {
       month: "long",
       year: "numeric",

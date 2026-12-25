@@ -91,7 +91,6 @@ export const englishPlatformMessages = {
   "platform.deletion.reviewNotice":
     "This records a decision. It never deletes data. Check the evidence yourself: an identity we cannot match does not prove there is no data. Decline only after a documented legal review.",
   "platform.deletion.refresh": "Refresh",
-  "platform.deletion.review": "Review request",
   "platform.deletion.empty": "No deletion requests to review.",
   "platform.deletion.more": "Load more",
   "platform.deletion.disposition": "Decision",

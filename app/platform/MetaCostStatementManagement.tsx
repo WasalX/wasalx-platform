@@ -2,7 +2,7 @@
 import {Fragment,useCallback,useEffect,useRef,useState} from "react";
 import {META_COST_SOURCE_MAX_BYTES,parseMetaCostStatement,parseMetaCostFinanceRetention,type MetaCostStatementInput} from "../../packages/core/src/meta-cost";
 import {platformRequest,platformBinaryRequest} from "../../lib/platform-client";
-import {formatDateTime,formatNumber} from "../../lib/i18n/format";
+import {formatNumber} from "../../lib/i18n/format";
 import {useI18n} from "../I18nProvider";
 import {Card,EmptyNote,IconTile,SectionHead,Tag} from "../design-system/kit";
 import costStyles from "../MetaCostUsage.module.css";
