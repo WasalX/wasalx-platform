@@ -366,6 +366,7 @@ export const unitFiles = [
   "tests/health-readiness.test.mjs",
   "tests/fixture-role.test.mjs",
   "tests/tenant-administration.test.mjs",
+  "tests/workspace-logo-and-help-desk-time-zone.test.mjs",
   "tests/tenant-permissions-ssot.test.ts",
   "tests/control-api.test.mjs",
   "tests/meta-webhook-http.test.mjs",
