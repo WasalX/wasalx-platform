@@ -22,6 +22,7 @@ export const arabicShellMessages = {
   "shell.settings.general": "عام",
   "shell.settings.people": "الأشخاص",
   "shell.settings.teams": "الفرق",
+  "shell.settings.billing": "الفوترة",
   "shell.settings.email": "البريد",
   "shell.settings.hours": "ساعات العمل",
   "shell.settings.targets": "أهداف الرد",

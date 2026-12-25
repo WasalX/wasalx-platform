@@ -196,7 +196,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
       "SELECT DISTINCT action FROM platform_operations_audit_events WHERE operator_subject=$1 ORDER BY action",
       ["platform-operator-subject"],
     );
-    assert.deepEqual(platformAudit.rows.map(({ action }) => action), ["platform.overview_inspected", "platform.tenants_inspected"]);
+    assert.deepEqual(platformAudit.rows.map(({ action }) => action), ["platform.first_owner_assigned", "platform.operator_registered", "platform.overview_inspected", "platform.tenants_inspected", "workspace.closing_inspected"]);
     // This fixture has no help desk, so the Inbox an agent starts in is refused. Nothing else may fail.
     assert.deepEqual(browserErrors.filter((error) => error !== "response: 403 POST /api/inbox" && error !== forbiddenConsoleError), []);
     await context.close();

@@ -17,7 +17,7 @@ export const tenantPermissions = [
   "delivery:read", "delivery:content:read", "delivery:retry",
   "review:read", "review:write",
   "audit:read", "audit:export",
-  "billing:read", "billing:export",
+  "billing:read", "billing:export", "billing:write",
   "settings:read", "settings:write",
   "team:read", "team:invite", "team:write",
   "privacy:read", "privacy:policy:write", "privacy:hold:write", "privacy:export", "privacy:delete",

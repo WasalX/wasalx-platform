@@ -44,6 +44,7 @@ export const titles: Record<string, string> = {
   deliveries: "Home",
   reports: "Home",
   team: "People",
+  billing: "Billing",
   support: "Support access",
   audit: "Audit log",
   settings: "General",
@@ -100,6 +101,7 @@ export const placesByRole: Record<
     General: "settings",
     People: "team",
     Teams: "team",
+    Billing: "billing",
     ...setup,
     ...security,
     "Support access": "support",
@@ -128,6 +130,7 @@ export const placesByRole: Record<
         {
           General: "settings",
           People: "team",
+          Billing: "billing",
           ...security,
           "Support access": "support",
           "Audit log": "audit",

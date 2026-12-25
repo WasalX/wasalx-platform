@@ -543,6 +543,33 @@ export async function updateWorkspaceSettings(input:Record<string,unknown>,actor
   throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
 }
 
+export async function getBillingOverview(){
+  if(fixtureMode)return(await import("./fixture-billing.ts")).fixtureBillingOverview();
+  if(controlPlaneMode)return(await controlPlane()).getBillingOverview();
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function getBillingInvoices(query: ListQuery){
+  if(fixtureMode)return fixtureListPage((await import("./fixture-billing.ts")).fixtureBillingInvoices(), query);
+  if(controlPlaneMode)return(await controlPlane()).getBillingInvoices(query);
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function exportBillingInvoices(){
+  if(controlPlaneMode)return(await controlPlane()).exportBillingInvoices();
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function getBillingInvoicePdf(id:string,document:string){
+  if(controlPlaneMode)return(await controlPlane()).getBillingInvoicePdf(id,document);
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function changeBilling(action:"plan"|"cancellation"|"profile",input:unknown){
+  if(controlPlaneMode)return(await controlPlane()).changeBilling(action,input);
+  throw sitesPrivateDemoError("Billing");
+}
+
 export async function getTeamAccess(){
   if(fixtureMode)return(await fixture()).getTeamAccess();
   if(controlPlaneMode)return(await controlPlane()).getTeamAccess();

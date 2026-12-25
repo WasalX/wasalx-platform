@@ -126,7 +126,7 @@ for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
     });
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`/iframe.html?id=product-platform-operations--${locale === "ar" ? "arabic" : "dark"}&viewMode=story&globals=a11y.manual:!true#settings`);
-    const root = page.locator("#settings"), name = say("platformSettings.feature.reports");
+    const root = page.locator("#settings"), name = say("billing.feature.reports");
     await root.getByRole("button", { name: say("platformSettings.actionFor", { action: say("platformSettings.change"), name }), exact: true }).click();
     const detail = root.getByRole("group", { name, exact: true });
     const mode = detail.getByRole("combobox", { name: say("platformSettings.mode.label"), exact: true });

@@ -317,7 +317,7 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     ]);
   }
 
-  private async jsonFunction(sql: string, values: unknown[]) {
+  async jsonFunction(sql: string, values: unknown[]) {
     const result = await this.requiredPool().query<{ result: unknown }>(
       sql,
       values,

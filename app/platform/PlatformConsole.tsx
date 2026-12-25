@@ -20,6 +20,7 @@ import { Dialog, DialogActions, type DialogProps } from "./PlatformDialog";
 import { SendingStop } from "./SendingStop";
 import { CloseWorkspace, ClosingProgress, useWorkspaceClosing } from "./WorkspaceClosing";
 import type { PlatformPermission } from "../../packages/core/src/platform-permissions.ts";
+import { PlatformBilling } from "./PlatformBilling";
 import styles from "./PlatformConsole.module.css";
 import type { PlatformOverview, PlatformSupportAccessRequest, PlatformSupportOverview, TenantOperation, TenantOperationsPage, TenantUsage } from "./platform-types";
 
@@ -42,13 +43,14 @@ const PLATFORM_PLACES = [
   { id: "tenants", icon: "box", label: "platform.navigation.tenants" },
   { id: "capacity", icon: "chart", label: "platform.navigation.capacity" },
   { id: "support", icon: "support", label: "platform.navigation.support", needs: "support:request" },
-  { id: "costs", icon: "money", label: "operator.navigation.costs" },
+  { id: "billing", icon: "money", label: "operatorBilling.title" },
+  { id: "costs", icon: "chart", label: "operator.navigation.costs" },
   { id: "reviews", icon: "list", label: "operator.navigation.reviews", needs: "reviews:manage" },
   { id: "operators", icon: "people", label: "operator.navigation.operators", needs: "operators:manage" },
   { id: "settings", icon: "sliders", label: "operator.navigation.settings", needs: "settings:manage" },
 ] as const satisfies readonly { id: string; icon: IconName; label: string; needs?: PlatformPermission }[];
 type PlatformPlace = typeof PLATFORM_PLACES[number]["id"];
-/** The address names the place and, for workspaces and costs, one workspace: `#tenants/<id>`. */
+/** The address names the place and, for workspaces, billing and costs, one workspace: `#tenants/<id>`. */
 type PlatformView = { place: PlatformPlace; tenantId?: string };
 const TENANT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu;
 const SETUP_STEPS = ["identity", "database", "search", "storage", "secrets", "zammad", "package", "oidc", "defaults", "health"] as const;
@@ -59,7 +61,7 @@ function viewFromHash(hash: string): PlatformView {
   // The deletion list keeps the address it had before it moved under Reviews.
   if (place === "meta-deletion") return { place: "reviews" };
   const known = PLATFORM_PLACES.find(({ id }) => id === place)?.id ?? "tenants";
-  return (known === "tenants" || known === "costs") && tenantId && TENANT_ID.test(tenantId) ? { place: known, tenantId } : { place: known };
+  return (known === "tenants" || known === "billing" || known === "costs") && tenantId && TENANT_ID.test(tenantId) ? { place: known, tenantId } : { place: known };
 }
 
 export function PlatformConsole({ initialOverview, initialTenants, operator, initialTheme }: {
@@ -479,6 +481,12 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             </section>
           ) : null}
 
+          {view.place === "billing" ? (
+            <section className={styles.stack} id="billing" aria-label={t("operatorBilling.title")}>
+              <PlatformBilling canManage={can("costs:manage")} operator={operator} tenantId={view.tenantId} picker={<TenantSelect tenants={tenants.items} opened={openedTenant} value={view.tenantId ?? ""} change={(tenantId) => { window.location.hash = `billing/${tenantId}`; }} />} />
+            </section>
+          ) : null}
+
           {/* Costs and reviews stay mounted once opened: they hold requests whose result is not confirmed yet. */}
           <section className={styles.stack} id="costs" hidden={view.place !== "costs"} aria-label={t("operator.navigation.costs")}>
             <div className={`${styles.metrics} ${styles.longMetrics}`}>
@@ -641,6 +649,7 @@ const PLACE_TITLES = {
   tenants: "platform.navigation.tenants",
   capacity: "platform.navigation.capacity",
   support: "operator.support.title",
+  billing: "operatorBilling.title",
   costs: "operator.navigation.costs",
   reviews: "operator.navigation.reviews",
   operators: "operator.navigation.operators",
@@ -740,6 +749,7 @@ function WorkspaceView({ tenant, can, disabled, loadingUsage, inspectUsage, open
       <section className={`${styles.panel} ${styles.workspaceActions}`} aria-label={t("platform.tenants.columns.actions")}>
         {can("support:request") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("support")}>{t("operator.workspace.askSupport")}</button> : null}
         <button type="button" className={styles.secondaryButton} disabled={disabled || loadingUsage} onClick={inspectUsage}>{loadingUsage ? t("platform.actions.loadingUsage") : t("platform.navigation.usage")}</button>
+        <a className={styles.secondaryButton} href={`#billing/${tenant.tenant_id}`}>{t("operatorBilling.title")}</a>
         <a className={styles.secondaryButton} href={`#costs/${tenant.tenant_id}`}>{t("operator.navigation.costs")}</a>
         {can("reviews:manage") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("meta-routing")}>{t("platform.metaRouting.open")}</button> : null}
         {can("reviews:manage") ? <button type="button" className={styles.secondaryButton} disabled={disabled} onClick={() => open("meta-transition")}>{t("platform.metaTransition.open")}</button> : null}

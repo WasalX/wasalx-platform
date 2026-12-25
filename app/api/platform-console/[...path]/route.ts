@@ -96,8 +96,10 @@ async function proxy(request: Request, context: RouteContext) {
       /^meta-costs\/tenants\/[0-9a-f-]{36}\/statements(?:\/|$)/iu.test(
         normalizedPath,
       );
-    let responseBody: string;
-    if (isCsv || isStatementResponse) {
+    let responseBody: string | ArrayBuffer;
+    if (contentType === "application/pdf") {
+      responseBody = await response.arrayBuffer();
+    } else if (isCsv || isStatementResponse) {
       const bytes = isStatementResponse
         ? await readBoundedBody(response, 10_485_760, 15_000)
         : await response.arrayBuffer();

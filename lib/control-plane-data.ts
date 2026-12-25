@@ -10,6 +10,7 @@ export async function getNativeRoutingSync(){return call<NativeRoutingSyncStatus
 export async function requestNativeRoutingSync(command:NativeRoutingSyncCommand,key:string){return call<NativeRoutingSyncStatus>(await currentPortalSession(),"/v1/zammad/routing-sync",{method:"POST",headers:{"idempotency-key":key},body:JSON.stringify(command)});}
 import { traceCarrierHeaders, withSpan } from "@wasalx/observability";
 import { readBoundedBody, readBoundedJson } from "./bounded-json.ts";
+import type { BillingAccount, BillingInvoice, BillingInvoicePage, BillingOverview } from "../packages/core/src/billing.ts";
 import { decodeCsv } from "./csv.ts";
 import {
   BOT_CONVERSATION_PAGE_SIZE,
@@ -939,17 +940,47 @@ export async function getMetaCostUsage(query: string) {
   return call<import("../packages/core/src/meta-cost").MetaCostUsageSnapshot>(await currentPortalSession(), `/v1/meta/costs/usage?${query}`);
 }
 
-export async function exportMetaCostCsv(query: string, statements=false) {
+async function exportCsv(path: string, failure: string) {
   const session=await currentPortalSession(),base=process.env.CONTROL_API_URL?.replace(/\/$/u, "");
   if(!base)throw new Error("CONTROL_API_URL is required");
-  const response=await fetch(`${base}/v1/meta/costs/${statements?"statements/":""}export?${query}`,{
+  const response=await fetch(`${base}${path}`,{
     headers:{authorization:`Bearer ${session.accessToken}`,"x-wasalx-tenant-id":session.tenantId,accept:"text/csv",...traceCarrierHeaders()},
     cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15_000),
   });
-  if(!response.ok)throw new ControlPlaneError("Cost export could not be completed; try a shorter period",response.status);
-  if(!(response.headers.get("content-type")??"").startsWith("text/csv"))throw new Error("Cost export is unavailable");
+  if(!response.ok)throw new ControlPlaneError(failure,response.status);
+  if(!(response.headers.get("content-type")??"").startsWith("text/csv"))throw new Error("The export is unavailable");
   // The API rejects incomplete or over-10 MiB exports before returning bytes.
   return decodeCsv(await readBoundedBody(response,10*1024*1024,15_000), true);
+}
+export function exportMetaCostCsv(query: string, statements=false) {
+  return exportCsv(`/v1/meta/costs/${statements?"statements/":""}export?${query}`, "Cost export could not be completed; try a shorter period");
+}
+
+export async function getBillingOverview() {
+  return call<BillingOverview>(await currentPortalSession(), "/v1/billing");
+}
+export async function getBillingInvoices(query: ListQuery): Promise<ListPage<BillingInvoice>> {
+  const page = await call<BillingInvoicePage>(await currentPortalSession(), listPagePath("/v1/billing/invoices", query));
+  return { items: page.invoices, next_cursor: page.nextCursor };
+}
+export function exportBillingInvoices() {
+  return exportCsv("/v1/billing/invoices/export", "The invoices could not be exported");
+}
+export async function getBillingInvoicePdf(id: string, document: string) {
+  const session=await currentPortalSession(),base=process.env.CONTROL_API_URL?.replace(/\/$/u, "");
+  if(!base)throw new Error("CONTROL_API_URL is required");
+  const response=await fetch(`${base}/v1/billing/invoices/${encodeURIComponent(id)}/pdf?${new URLSearchParams({document})}`,{
+    headers:{authorization:`Bearer ${session.accessToken}`,"x-wasalx-tenant-id":session.tenantId,accept:"application/pdf",...traceCarrierHeaders()},
+    cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15_000),
+  });
+  if(!response.ok)throw new ControlPlaneError("The invoice could not be downloaded",response.status);
+  return Uint8Array.from(await readBoundedBody(response,5*1024*1024,15_000));
+}
+export async function changeBilling(action: "plan" | "cancellation" | "profile", input: unknown) {
+  return call<BillingAccount>(await currentPortalSession(), `/v1/billing/${action}`, {
+    method: action === "profile" ? "PUT" : "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 export async function inviteTeamMember(input: Record<string, unknown>, idempotencyKey: string) {

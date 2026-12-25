@@ -16,23 +16,16 @@ export const arabicPlatformSettingsMessages = {
   "platformSettings.saveFailed": "لم يُحفظ التغيير. حاول مرة أخرى.",
   "platformSettings.changed": "غيّر شخص آخر هذا الإعداد. يظهر الآن أحدث إعداد.",
   "platformSettings.more": "عرض المزيد",
-  "platformSettings.feature.meta.guided-signup": "الربط الموجّه مع واتساب",
   "platformSettings.feature.meta.guided-signup.help":
     "ربط رقم عن طريق تسجيل الدخول إلى Meta.",
-  "platformSettings.feature.meta.coexistence": "تطبيق واتساب للأعمال مع WasalX",
   "platformSettings.feature.meta.coexistence.help":
     "الاستمرار في استخدام التطبيق على رقم مربوط. يتطلب الربط الموجّه.",
-  "platformSettings.feature.routing.external-connectors": "خدمات البيانات",
   "platformSettings.feature.routing.external-connectors.help":
     "قراءة بيانات توجيه العملاء من Notion أو Zoho أو عنوان ويب.",
-  "platformSettings.feature.routing.customer": "تغييرات توجيه العملاء",
   "platformSettings.feature.routing.customer.help":
     "تعديل توجيه العملاء ونشره. يستمر التوجيه الحالي في العمل عند إيقافها.",
-  "platformSettings.feature.automation.plugin-actions":
-    "تغييرات إجراءات الإضافات",
   "platformSettings.feature.automation.plugin-actions.help":
     "إضافة إجراءات الإضافات وتعديلها. تستمر الإجراءات الحالية في العمل عند إيقافها.",
-  "platformSettings.feature.reports": "التقارير",
   "platformSettings.feature.reports.help": "فتح شاشة التقارير.",
   "platformSettings.state.defaultOn": "مفعّلة افتراضيًا",
   "platformSettings.state.defaultOff": "متوقفة افتراضيًا",

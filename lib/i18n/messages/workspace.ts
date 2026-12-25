@@ -10,6 +10,7 @@ export const OUTSIDE_WORKSPACE = [
   "invitation",
   "marketing",
   "operator",
+  "operatorBilling",
   "platform",
   "platformSettings",
 ] as const;
