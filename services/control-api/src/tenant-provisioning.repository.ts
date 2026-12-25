@@ -1,5 +1,6 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import { Pool } from "pg";
+import type { InvitationTokenEnvelope } from "./invitation-token.service.js";
 import type {
   PlatformOperatorPrincipal,
   TenantProvisioningSpec,
@@ -15,10 +16,35 @@ type OperatorCall = {
   requestId: string;
 };
 
+type OwnerInvitationCall = {
+  ownerInvitation: InvitationTokenEnvelope;
+  invitationDays: number;
+};
+
+export type OwnerInvitation = {
+  email: string;
+  display_name: string | null;
+  state: "PENDING" | "ACCEPTED" | "REVOKED" | "EXPIRED";
+  expires_at: string;
+  delivery_state: string | null;
+  workspace_active: boolean;
+};
+
 export interface TenantProvisioningStore {
   isConfigured(): boolean;
   replayCreate(input: OperatorCall): Promise<Record<string, unknown> | null>;
-  create(input: OperatorCall & { spec: TenantProvisioningSpec }): Promise<Record<string, unknown>>;
+  create(
+    input: OperatorCall & { spec: TenantProvisioningSpec } & Partial<OwnerInvitationCall>,
+  ): Promise<Record<string, unknown>>;
+  ownerInvitation(
+    tenantId: string,
+    operator: PlatformOperatorPrincipal,
+    requestId: string,
+  ): Promise<OwnerInvitation | null>;
+  resendOwnerInvitation(
+    tenantId: string,
+    input: OperatorCall & OwnerInvitationCall,
+  ): Promise<void>;
   status(
     tenantId: string,
     operator: PlatformOperatorPrincipal,
@@ -111,7 +137,31 @@ export class TenantProvisioningRepository
     return result.rows[0]?.result ?? null;
   }
 
-  async create(input: OperatorCall & { spec: TenantProvisioningSpec }) {
+  async create(
+    input: OperatorCall & { spec: TenantProvisioningSpec } & Partial<OwnerInvitationCall>,
+  ) {
+    if (input.ownerInvitation) {
+      const invited = await this.requiredPool().query<{ result: Record<string, unknown> }>(
+        "SELECT app.operator_create_tenant_inviting_owner($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14) AS result",
+        [
+          input.idempotencyKey,
+          input.requestSha256,
+          input.spec.tenant.name,
+          input.spec.tenant.slug,
+          input.spec.tenant.retentionDays,
+          JSON.stringify(input.spec),
+          input.spec.owner.email,
+          input.spec.owner.displayName,
+          input.operator.subject,
+          input.requestId,
+          input.ownerInvitation.tokenHash,
+          input.ownerInvitation.ciphertext,
+          input.ownerInvitation.keyVersion,
+          input.invitationDays,
+        ],
+      );
+      return requiredResult(invited.rows[0]?.result);
+    }
     const result = await this.requiredPool().query<{ result: Record<string, unknown> }>(
       "SELECT app.operator_create_tenant($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11) AS result",
       [
@@ -129,6 +179,38 @@ export class TenantProvisioningRepository
       ],
     );
     return requiredResult(result.rows[0]?.result);
+  }
+
+  async ownerInvitation(
+    tenantId: string,
+    operator: PlatformOperatorPrincipal,
+    requestId: string,
+  ) {
+    const result = await this.requiredPool().query<{ result: OwnerInvitation | null }>(
+      "SELECT app.operator_owner_invitation($1,$2,$3) AS result",
+      [tenantId, operator.subject, requestId],
+    );
+    return result.rows[0]?.result ?? null;
+  }
+
+  async resendOwnerInvitation(
+    tenantId: string,
+    input: OperatorCall & OwnerInvitationCall,
+  ) {
+    await this.requiredPool().query(
+      "SELECT app.operator_resend_owner_invitation($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+      [
+        tenantId,
+        input.idempotencyKey,
+        input.requestSha256,
+        input.operator.subject,
+        input.requestId,
+        input.ownerInvitation.tokenHash,
+        input.ownerInvitation.ciphertext,
+        input.ownerInvitation.keyVersion,
+        input.invitationDays,
+      ],
+    );
   }
 
   async status(

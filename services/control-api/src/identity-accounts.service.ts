@@ -13,6 +13,12 @@ export type NewIdentityAccount = {
   password: string;
 };
 
+type IdentityUser = {
+  id: string;
+  emailVerified?: boolean;
+  requiredActions?: string[];
+};
+
 /**
  * Creates staff sign-in accounts in the identity provider. Without
  * IDENTITY_PROVISIONER_CLIENT_SECRET the installation keeps its accounts
@@ -26,33 +32,45 @@ export class IdentityAccountsService {
     return Boolean(process.env.IDENTITY_PROVISIONER_CLIENT_SECRET);
   }
 
-  async exists(email: string) {
-    for (const field of ["email", "username"]) {
-      const query = new URLSearchParams({
-        [field]: email,
-        exact: "true",
-        max: "1",
-      });
-      const response = await this.admin(`/users?${query}`);
-      const users =
-        response.status === 200 ? await boundedJson(response) : undefined;
-      if (!Array.isArray(users)) throw unavailable(`lookup_${response.status}`);
-      if (users.length > 0) return true;
-    }
-    return false;
+  /** "reserved" is an account made for a workspace owner who has not set it up yet. */
+  async state(email: string): Promise<"none" | "reserved" | "ready"> {
+    const user = await this.find(email);
+    if (!user) return "none";
+    return reserved(user) ? "reserved" : "ready";
+  }
+
+  /** The identity ID for an address, creating an account that nobody can sign in to yet if there is none. */
+  async reserve(email: string, displayName: string) {
+    const existing = await this.find(email);
+    if (existing) return existing.id;
+    const [firstName = "", ...rest] = displayName.trim().split(/\s+/u);
+    const response = await this.admin("POST", "/users", {
+      username: email,
+      email,
+      emailVerified: false,
+      enabled: true,
+      firstName,
+      lastName: rest.join(" "),
+      requiredActions: ["UPDATE_PASSWORD", "CONFIGURE_TOTP"],
+    });
+    await response.body?.cancel();
+    // 409 means a concurrent request created it first.
+    if (response.status !== 201 && response.status !== 409)
+      throw unavailable(`reserve_${response.status}`);
+    const created = await this.find(email);
+    if (!created) throw unavailable("reserve_missing");
+    return created.id;
   }
 
   /**
    * The caller must have proved control of the address, because the account
-   * starts with a verified email. The person enrolls two-step sign-in the first
+   * ends up with a verified email. The person enrolls two-step sign-in the first
    * time they sign in.
    */
   async create(
     account: NewIdentityAccount,
   ): Promise<"created" | "exists" | "password_rejected"> {
-    const response = await this.admin("/users", {
-      username: account.email,
-      email: account.email,
+    const details = {
       emailVerified: true,
       enabled: true,
       firstName: account.firstName,
@@ -61,8 +79,20 @@ export class IdentityAccountsService {
       credentials: [
         { type: "password", value: account.password, temporary: false },
       ],
-    });
-    if (response.status === 201) {
+    };
+    const existing = await this.find(account.email);
+    if (existing && !reserved(existing)) return "exists";
+    const response = existing
+      ? await this.admin("PUT", `/users/${encodeURIComponent(existing.id)}`, {
+          ...existing,
+          ...details,
+        })
+      : await this.admin("POST", "/users", {
+          username: account.email,
+          email: account.email,
+          ...details,
+        });
+    if (response.status === (existing ? 204 : 201)) {
       await response.body?.cancel();
       return "created";
     }
@@ -81,11 +111,35 @@ export class IdentityAccountsService {
     throw unavailable(`create_${response.status}`);
   }
 
-  private async admin(path: string, body?: unknown) {
+  private async find(email: string): Promise<IdentityUser | undefined> {
+    for (const field of ["email", "username"]) {
+      const query = new URLSearchParams({
+        [field]: email,
+        exact: "true",
+        max: "1",
+        briefRepresentation: "false",
+      });
+      const response = await this.admin("GET", `/users?${query}`);
+      const users =
+        response.status === 200 ? await boundedJson(response) : undefined;
+      if (!Array.isArray(users)) throw unavailable(`lookup_${response.status}`);
+      const user = users[0] as IdentityUser | undefined;
+      if (user && typeof user.id !== "string")
+        throw unavailable("lookup_invalid");
+      if (user) return user;
+    }
+    return undefined;
+  }
+
+  private async admin(
+    method: "GET" | "POST" | "PUT",
+    path: string,
+    body?: unknown,
+  ) {
     const { base, realm } = identityRealm();
     const send = async () =>
       request(`${base}/admin/realms/${realm}${path}`, {
-        method: body === undefined ? "GET" : "POST",
+        method,
         headers: {
           authorization: `Bearer ${await this.accessToken()}`,
           accept: "application/json",
@@ -134,6 +188,13 @@ export class IdentityAccountsService {
     };
     return issued.access_token;
   }
+}
+
+function reserved(user: IdentityUser) {
+  return (
+    user.emailVerified !== true &&
+    (user.requiredActions ?? []).includes("UPDATE_PASSWORD")
+  );
 }
 
 /** The realm that signs staff tokens is the realm that holds staff accounts. */

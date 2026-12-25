@@ -1,4 +1,5 @@
 import { verifyQualificationFixtures } from "../tests/qualification-fixtures-postgres.mjs";
+import {verifyOwnerInvitation} from "../tests/owner-invitation-postgres.mjs";
 import {verifyCurrentOperatorLocks} from "../tests/current-operator-locks-postgres.mjs";
 import {verifyMetaNumberRelease} from "../tests/meta-number-release-postgres.mjs";
 import {verifyMetaPublicTariffAcceptance} from '../tests/meta-public-tariff-acceptance-postgres.mjs';
@@ -1845,6 +1846,7 @@ try{
     ),
     error=>error.code==="42501",
   );
+  await verifyOwnerInvitation(adminUrl,{deployment:{zammadVersion:"7.1.3",release:provisioningRelease}});
   const freshTenantId=freshProvisioning.tenant_id;
   const tenantPath=`tenants/${freshTenantId}/`;
   const provisioningSteps=[

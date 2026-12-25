@@ -38,7 +38,7 @@ export class InvitationAccountController {
     if (!invitation) throw invitationGone();
     const needsAccount =
       this.accounts.enabled &&
-      !(await this.accounts.exists(invitation.invited_email));
+      (await this.accounts.state(invitation.invited_email)) !== "ready";
     return {
       email: invitation.invited_email,
       display_name: invitation.invited_name,

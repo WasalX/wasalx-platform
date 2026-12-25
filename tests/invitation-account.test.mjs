@@ -39,24 +39,46 @@ test("an account is created verified, with two-step sign-in still to enroll", as
   const identity = await identityProvider(t);
   const accounts = new IdentityAccountsService();
   assert.equal(accounts.enabled, true);
-  assert.equal(await accounts.exists(email), false);
+  assert.equal(await accounts.state(email), "none");
   assert.equal(await accounts.create({ email, firstName: "Synthetic", lastName: "Invitee", password: person.password }), "created");
-  assert.deepEqual(identity.created, [{
+  const [{ id, ...created }] = identity.created;
+  assert.ok(id);
+  assert.deepEqual([created], [{
     username: email, email, emailVerified: true, enabled: true, firstName: "Synthetic", lastName: "Invitee",
     requiredActions: ["CONFIGURE_TOTP"],
     credentials: [{ type: "password", value: person.password, temporary: false }],
   }]);
-  assert.equal(await accounts.exists(email), true);
+  assert.equal(await accounts.state(email), "ready");
   assert.equal(identity.tokens, 1, "the access token is reused");
   assert.equal(await accounts.create({ email, password: person.password }), "exists");
+});
+
+test("a workspace owner's reserved account keeps its ID and is set up only once", async (t) => {
+  const identity = await identityProvider(t);
+  const accounts = new IdentityAccountsService();
+  const id = await accounts.reserve(email, "Synthetic Workspace Owner");
+  assert.equal(await accounts.reserve(email, "Someone Else"), id);
+  assert.equal(identity.created.length, 1);
+  assert.equal(await accounts.state(email), "reserved");
+  const { emailVerified, credentials, firstName, lastName } = identity.created[0];
+  assert.deepEqual({ emailVerified, credentials, firstName, lastName },
+    { emailVerified: false, credentials: undefined, firstName: "Synthetic", lastName: "Workspace Owner" });
+  const setUp = { email, firstName: "Synthetic", lastName: "Owner", password: person.password };
+  assert.equal(await accounts.create(setUp), "created");
+  assert.equal(identity.created.length, 1);
+  assert.equal(identity.created[0].id, id);
+  assert.equal(identity.created[0].emailVerified, true);
+  assert.deepEqual(identity.created[0].requiredActions, ["CONFIGURE_TOTP"]);
+  assert.equal(await accounts.state(email), "ready");
+  assert.equal(await accounts.create(setUp), "exists");
 });
 
 test("a revoked access token is replaced once, and other failures are reported as unavailable", async (t) => {
   const identity = await identityProvider(t);
   const accounts = new IdentityAccountsService();
-  await accounts.exists(email);
+  await accounts.state(email);
   identity.revoke();
-  assert.equal(await accounts.exists(email), false);
+  assert.equal(await accounts.state(email), "none");
   assert.equal(identity.tokens, 2);
   identity.reject = { status: 400, body: { error: "invalidPasswordMinLengthMessage" } };
   assert.equal(await accounts.create({ email, password: "x" }), "password_rejected");
@@ -73,9 +95,10 @@ test("preview asks for an account only when the invited address has none", async
     previewTenantInvitation: async (hash) => { assert.equal(hash, tokenHash); return row; },
   }, accounts).preview({ token });
   const next = async (accounts) => (await open(accounts)).next;
-  assert.equal(await next({ enabled: true, exists: async () => false }), "create_account");
-  assert.equal(await next({ enabled: true, exists: async () => true }), "sign_in");
-  assert.equal(await next({ enabled: false, exists: () => assert.fail("must not look accounts up") }), "sign_in");
+  assert.equal(await next({ enabled: true, state: async () => "none" }), "create_account");
+  assert.equal(await next({ enabled: true, state: async () => "reserved" }), "create_account");
+  assert.equal(await next({ enabled: true, state: async () => "ready" }), "sign_in");
+  assert.equal(await next({ enabled: false, state: () => assert.fail("must not look accounts up") }), "sign_in");
   await assert.rejects(open({ enabled: true }, null), (error) => error.getStatus() === 410);
 });
 
@@ -120,7 +143,7 @@ async function identityProvider(t) {
       state.tokens += 1;
       return reply(200, { access_token: `token-${state.valid}`, expires_in: 300 });
     }
-    assert.equal(url.pathname, "/admin/realms/staff/users");
+    assert.match(url.pathname, /^\/admin\/realms\/staff\/users(?:\/user-\d+)?$/u);
     if (request.headers.authorization !== `Bearer token-${state.valid}`) return reply(401, {});
     if (request.method === "GET") {
       assert.equal(url.searchParams.get("exact"), "true");
@@ -129,8 +152,14 @@ async function identityProvider(t) {
     }
     if (state.reject) return reply(state.reject.status, state.reject.body);
     const account = JSON.parse(body);
+    if (request.method === "PUT") {
+      const user = state.created.find(({ id }) => url.pathname.endsWith(`/users/${id}`));
+      assert.ok(user);
+      Object.assign(user, account);
+      return reply(204);
+    }
     if (state.created.some((user) => user.email === account.email)) return reply(409, {});
-    state.created.push(account);
+    state.created.push({ id: `user-${state.created.length + 1}`, ...account });
     return reply(201);
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

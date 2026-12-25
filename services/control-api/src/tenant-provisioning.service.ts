@@ -8,6 +8,9 @@ import {
 } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { HttpTenantProvisioningDriver } from "./tenant-provisioning.driver.js";
+import { INVITATION_EXPIRY_DAYS } from "@wasalx/core/operator-field-rules";
+import { IdentityAccountsService } from "./identity-accounts.service.js";
+import { InvitationTokenService } from "./invitation-token.service.js";
 import { TenantProvisioningRepository } from "./tenant-provisioning.repository.js";
 import type {
   PlatformOperatorPrincipal,
@@ -29,6 +32,8 @@ export class TenantProvisioningService {
     private readonly repository: TenantProvisioningRepository,
     private readonly driver: HttpTenantProvisioningDriver,
     private readonly worker: TenantProvisioningWorker,
+    private readonly accounts: IdentityAccountsService,
+    private readonly tokens: InvitationTokenService,
   ) {}
 
   async create(spec: TenantProvisioningCreateSpec, input: OperatorCall) {
@@ -38,17 +43,32 @@ export class TenantProvisioningService {
       const replay = await this.repository.replayCreate({ ...input, requestSha256 });
       if (replay) return replay;
       this.assertOperational();
+      const release = configuredRelease(spec.deployment.zammadVersion);
+      const invited = spec.owner.oidcSubject === undefined;
+      if (invited && !this.accounts.enabled) {
+        throw new UnprocessableEntityException({
+          code: "OWNER_ID_REQUIRED",
+          message: "Account creation is not configured, so the owner's sign-in ID is required",
+        });
+      }
+      const ownerInvitation = invited ? this.tokens.issue() : undefined;
+      const oidcSubject = spec.owner.oidcSubject
+        ?? await this.accounts.reserve(spec.owner.email, spec.owner.displayName);
       const persistedSpec: TenantProvisioningSpec = {
         ...spec,
+        owner: { ...spec.owner, oidcSubject },
         deployment: {
           ...spec.deployment,
-          release: configuredRelease(spec.deployment.zammadVersion),
+          release,
         },
       };
       const result = await this.repository.create({
         ...input,
         requestSha256,
         spec: persistedSpec,
+        ...(ownerInvitation
+          ? { ownerInvitation, invitationDays: INVITATION_EXPIRY_DAYS.max }
+          : {}),
       });
       this.worker.kick();
       return result;
@@ -84,6 +104,39 @@ export class TenantProvisioningService {
       });
       this.worker.kick();
       return result;
+    } catch (error) {
+      throw mapProvisioningError(error);
+    }
+  }
+
+  /** The first owner's invitation, or null when the operator named an existing account. */
+  async ownerInvitation(
+    tenantId: string,
+    operator: PlatformOperatorPrincipal,
+    requestId: string,
+  ) {
+    // Without the provisioning role this installation creates no workspaces, so no owner was invited.
+    if (!this.repository.isConfigured()) return { invitation: null };
+    try {
+      return {
+        invitation: await this.repository.ownerInvitation(tenantId, operator, requestId),
+      };
+    } catch (error) {
+      throw mapProvisioningError(error);
+    }
+  }
+
+  async resendOwnerInvitation(tenantId: string, input: OperatorCall) {
+    this.assertDatabase();
+    const id = tenantId.toLowerCase();
+    try {
+      await this.repository.resendOwnerInvitation(id, {
+        ...input,
+        requestSha256: requestHash({ action: "RESEND_OWNER_INVITATION", tenantId: id }),
+        ownerInvitation: this.tokens.issue(),
+        invitationDays: INVITATION_EXPIRY_DAYS.default,
+      });
+      return { accepted: true };
     } catch (error) {
       throw mapProvisioningError(error);
     }

@@ -12,7 +12,8 @@ import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import { useVisibleRefresh } from "../use-visible-refresh";
 import { rememberBoundaryTheme } from "../boundary-preferences.ts";
 import { MetaTransitionOperator } from "./MetaTransitionOperator";
-import { platformRequest } from "../../lib/platform-client";
+import { OwnerInvitation } from "./OwnerInvitation";
+import { platformFailureCode, platformRequest } from "../../lib/platform-client";
 import { PlatformMetaCosts } from "./MetaCostManagement";
 import styles from "./PlatformConsole.module.css";
 import type { PlatformOverview, PlatformSupportAccessRequest, PlatformSupportOverview, TenantOperation, TenantOperationsPage, TenantUsage } from "./platform-types";
@@ -72,6 +73,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
   const [busy, setBusy] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [feedback, setFeedback] = useState<string>();
+  const [ownerIdRequired, setOwnerIdRequired] = useState(false);
   const [query, setQuery] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [loadingTenants, setLoadingTenants] = useState(false);
@@ -235,6 +237,12 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
     try {
       await platformRequest(operator, path, { method, body, idempotencyKey });
     } catch (failure) {
+      if (platformFailureCode(failure) === "OWNER_ID_REQUIRED") {
+        setOwnerIdRequired(true);
+        setFeedback(t("operator.owner.idRequired"));
+        setBusy(false);
+        return false;
+      }
       if (failureStatus(failure) !== 409 || path === "tenants") {
         setFeedback(t("platform.feedback.failed"));
         setBusy(false);
@@ -410,6 +418,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
               tenant={workspace}
               disabled={loadingTenants || busy}
               loadingUsage={loadingUsage === workspace.tenant_id}
+              operator={operator}
               inspectUsage={() => void inspectUsage(workspace)}
               open={(kind) => setModal(kind === "support" ? { kind, tenantId: workspace.tenant_id } : { kind, tenant: workspace })}
               retry={() => void mutate(`tenants/${workspace.tenant_id}/provisioning/retry`, {})}
@@ -485,7 +494,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
       {supportInspection ? <SupportInspectionDrawer inspection={supportInspection} busy={busy} feedback={feedback} close={() => setSupportInspection(null)} cancel={() => cancelSupport(supportInspection.request)} /> : null}
       {modal?.kind === "meta-routing" ? <MetaRoutingReviewDialog key={`${modal.tenant.tenant_id}:${operator.csrfToken}`} tenant={modal.tenant} operator={operator} close={() => setModal(null)} /> : null}
       {modal?.kind === "meta-transition" ? <MetaTransitionOperator key={`${operator.recoveryScope}:${operator.csrfToken}:${modal.tenant.tenant_id}`} tenantId={modal.tenant.tenant_id} tenantName={modal.tenant.name} recoveryScope={operator.recoveryScope} request={(path, options) => platformRequest(operator, path, options)} close={() => setModal(null)} /> : null}
-      {modal?.kind === "workspace" ? <WorkspaceDialog busy={busy} feedback={feedback} close={() => setModal(null)} submit={(body) => mutate("tenants", body)} /> : null}
+      {modal?.kind === "workspace" ? <WorkspaceDialog ownerIdRequired={ownerIdRequired} busy={busy} feedback={feedback} close={() => setModal(null)} submit={(body) => mutate("tenants", body)} /> : null}
       {modal?.kind === "support" ? <SupportDialog busy={busy} feedback={feedback} tenants={tenants.items} tenantId={modal.tenantId} close={() => setModal(null)} submit={(body) => mutate("support-access", body)} /> : null}
       {modal?.kind === "suspend" ? <SuspendDialog busy={busy} feedback={feedback} tenant={modal.tenant} close={() => setModal(null)} submit={(body) => mutate(`tenants/${modal.tenant.tenant_id}/suspend`, body)} /> : null}
       {modal?.kind === "resume" ? <ResumeDialog busy={busy} feedback={feedback} tenant={modal.tenant} close={() => setModal(null)} submit={(body) => mutate(`tenants/${modal.tenant.tenant_id}/resume`, body)} /> : null}
@@ -681,7 +690,7 @@ function MoveReview({ tenants, disabled, review }: { tenants: TenantOperation[];
   </section>;
 }
 
-function WorkspaceView({ tenant, disabled, loadingUsage, inspectUsage, open, retry }: { tenant: TenantOperation; disabled: boolean; loadingUsage: boolean; inspectUsage: () => void; open: (kind: "meta-routing" | "meta-transition" | "support" | "suspend" | "resume") => void; retry: () => void }) {
+function WorkspaceView({ tenant, operator, disabled, loadingUsage, inspectUsage, open, retry }: { tenant: TenantOperation; operator: { csrfToken: string }; disabled: boolean; loadingUsage: boolean; inspectUsage: () => void; open: (kind: "meta-routing" | "meta-transition" | "support" | "suspend" | "resume") => void; retry: () => void }) {
   const { locale, t } = useI18n();
   const renderedAt = useRelativeClock();
   const allowedActions = new Set(tenant.allowed_actions ?? []);
@@ -705,6 +714,7 @@ function WorkspaceView({ tenant, disabled, loadingUsage, inspectUsage, open, ret
             <div><dt>{t("platform.tenants.columns.updated")}</dt><dd><time dateTime={tenant.updated_at}>{formatRelativeTime(tenant.updated_at, locale, renderedAt)}</time></dd></div>
           </dl>
         </section>
+        <OwnerInvitation key={tenant.tenant_id} operator={operator} tenantId={tenant.tenant_id} revision={tenant.updated_at} />
         {tenant.action !== "SUSPEND" && tenant.completed_steps ? <section className={styles.panel} aria-labelledby="platform-setup-title">
           <div className={styles.panelHeader}><h2 id="platform-setup-title">{t("operator.workspace.setup")}</h2></div>
           <ol className={styles.steps}>{SETUP_STEPS.map((step) => {
@@ -758,7 +768,7 @@ function Status({ value, label }: { value: string; label?: string }) {
   return <Tag filled hue={state === "danger" ? "coral" : "amber"} icon={state === "danger" ? "alert" : "clock"}>{text}</Tag>;
 }
 
-function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
+function WorkspaceDialog({ busy, close, submit, feedback, ownerIdRequired }: DialogProps & { ownerIdRequired: boolean }) {
   const { locale, t } = useI18n();
   const [step, setStep] = useState<1 | 2>(1);
   const firstField = useRef<HTMLInputElement>(null);
@@ -768,7 +778,7 @@ function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
     event.preventDefault();
     if (step === 1) { goTo(2); return; }
     const data = new FormData(event.currentTarget);
-    submit({ name: String(data.get("name")), slug: String(data.get("slug")), retentionDays: Number(data.get("retentionDays")), owner: { oidcSubject: String(data.get("oidcSubject")), email: String(data.get("email")), displayName: String(data.get("displayName")) }, deployment: { region: String(data.get("region")), resourceProfile: String(data.get("resourceProfile")), zammadVersion: String(data.get("zammadVersion")) } });
+    submit({ name: String(data.get("name")), slug: String(data.get("slug")), retentionDays: Number(data.get("retentionDays")), owner: { ...(ownerIdRequired ? { oidcSubject: String(data.get("oidcSubject")) } : {}), email: String(data.get("email")), displayName: String(data.get("displayName")) }, deployment: { region: String(data.get("region")), resourceProfile: String(data.get("resourceProfile")), zammadVersion: String(data.get("zammadVersion")) } });
   }
   function goTo(next: 1 | 2) {
     moved.current = true;
@@ -785,11 +795,12 @@ function WorkspaceDialog({ busy, close, submit, feedback }: DialogProps) {
       <label className={styles.wide}>{t("platform.form.workspaceName")}<input ref={firstField} data-modal-initial-focus name="name" required minLength={2} maxLength={120} placeholder={t("platform.form.workspaceNamePlaceholder")} /></label>
       <label className={styles.wide}>{t("platform.form.ownerName")}<input name="displayName" required maxLength={120} /></label>
       <label className={styles.wide}>{t("platform.form.ownerEmail")}<input dir="ltr" name="email" required type="email" maxLength={320} placeholder={t("operator.new.emailPlaceholder")} /></label>
+      {ownerIdRequired ? null : <p className={styles.wide}>{t("operator.owner.help")}</p>}
     </fieldset>
     <fieldset className={`${styles.formGrid} ${styles.paired}`} hidden={step !== 2} disabled={step !== 2}>
       <legend className="wx-visually-hidden">{t("operator.workspace.setup")}</legend>
       <label className={styles.wide}>{t("platform.form.slug")}<input ref={secondField} dir="ltr" name="slug" required pattern={"[a-z0-9](?:[a-z0-9\\-]{0,61}[a-z0-9])?"} placeholder={t("platform.form.slugPlaceholder")} /></label>
-      <label className={styles.wide}>{t("platform.form.ownerOidc")}<input dir="ltr" name="oidcSubject" required maxLength={255} /></label>
+      {ownerIdRequired ? <label className={styles.wide}>{t("platform.form.ownerOidc")}<input dir="ltr" name="oidcSubject" required maxLength={255} /></label> : null}
       <label>{t("platform.form.resourceProfile")}<select name="resourceProfile" defaultValue="small"><option value="small">{t("platform.resource.small")}</option><option value="medium">{t("platform.resource.medium")}</option><option value="large">{t("platform.resource.large")}</option></select></label>
       <label>{t("platform.form.region")}<input dir="ltr" name="region" required maxLength={63} pattern={"[a-z0-9](?:[a-z0-9\\-]{0,61}[a-z0-9])?"} defaultValue="sa-riyadh-1" /></label>
       <label>{t("platform.form.zammadVersion")}<select dir="ltr" name="zammadVersion" defaultValue="7.2.3"><option value="7.2.3">7.2.3</option></select></label>

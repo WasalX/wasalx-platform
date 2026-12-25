@@ -19,6 +19,23 @@ export const englishOperatorMessages = {
   "operator.workspace.setup": "Setup",
   "operator.workspace.created": "Created",
   "operator.workspace.askSupport": "Ask for support access",
+  "operator.owner.title": "First owner",
+  "operator.owner.invitation": "Invitation",
+  "operator.owner.resend": "Send again",
+  "operator.owner.help":
+    "The owner gets an email invitation when setup is complete.",
+  "operator.owner.idRequired":
+    "Account creation is not turned on for this installation. Enter the owner’s sign-in ID to continue.",
+  "operator.owner.afterSetup": "Sent when setup is complete",
+  "operator.owner.sending": "Waiting to be sent",
+  "operator.owner.sent": "Sent. Expires {date}",
+  "operator.owner.notDelivered": "The email could not be delivered",
+  "operator.owner.expired": "Expired",
+  "operator.owner.accepted": "Accepted",
+  "operator.owner.revoked": "Canceled",
+  "operator.owner.loadFailed": "The owner’s invitation could not load.",
+  "operator.owner.sendFailed":
+    "The invitation could not be sent again. Try again in a moment.",
   "operator.step.done": "Done",
   "operator.step.current": "In progress",
   "operator.step.failed": "Stopped",

@@ -47,7 +47,8 @@ export type TenantProvisioningCreateSpec = {
     retentionDays: number;
   };
   owner: {
-    oidcSubject: string;
+    /** Omitted when the owner joins through an emailed invitation. */
+    oidcSubject?: string;
     email: string;
     displayName: string;
   };
@@ -58,7 +59,8 @@ export type TenantProvisioningCreateSpec = {
   };
 };
 
-export type TenantProvisioningSpec = Omit<TenantProvisioningCreateSpec, "deployment"> & {
+export type TenantProvisioningSpec = Omit<TenantProvisioningCreateSpec, "deployment" | "owner"> & {
+  owner: TenantProvisioningCreateSpec["owner"] & { oidcSubject: string };
   deployment: TenantProvisioningCreateSpec["deployment"] & {
     release: TenantProvisioningRelease;
   };
