@@ -400,7 +400,7 @@ export function registerSliceOneInboxJourneys(
     page.getByRole("button").filter({ hasText: title });
   const message = (page: Page) => page.locator("#inbox-message");
   const send = (page: Page) =>
-    page.getByRole("button", { name: t("inbox.send"), exact: true });
+    page.getByRole("button", { name: t("conversationPieces.composer.send"), exact: true });
   const start = async (page: Page) => {
     await open(page, "inbox");
     await ticket(page).click();

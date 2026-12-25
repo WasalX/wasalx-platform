@@ -543,7 +543,7 @@ export function registerSliceFourJourneys(
         await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
         await expect(page.getByRole("alert")).toContainText(t("inbox.failed"));
         await expect(
-          page.getByRole("heading", { name: ticket.title, exact: true }),
+          page.getByRole("heading", { name: ticket.customer, exact: true }),
         ).toHaveCount(0);
         await page.goBack();
         await expect(openCase).toBeVisible();
@@ -552,7 +552,7 @@ export function registerSliceFourJourneys(
         await expect(
           page.getByRole("heading", {
             level: 2,
-            name: ticket.title,
+            name: ticket.customer,
             exact: true,
           }),
         ).toBeVisible();

@@ -204,9 +204,8 @@ export async function updatePortalTicketState(operator,{ticketId,ticketNumber,st
  for(const value of[ticketId,ticketNumber,stateId])assert.match(String(value),/^[1-9][0-9]{0,15}$/u);
  const opened=await openPortalTicket(operator,{ticketNumber,reload:true});assert.equal(opened.renderedTicketId,String(ticketId),'Opened ticket differs from the owned update target');
  const checkIntent=input=>{assert.equal(input.ticket_id,String(ticketId),'Update intent targets another ticket');assert.equal(String(input.state_id),String(stateId));assert.match(input.operation_id??'',/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu);};
- await operator.page.locator('#inbox-state').selectOption(String(stateId));
- const result=await observePortalAction({operator,operation:'UPDATE',action:()=>operator.page.locator('form').filter({has:operator.page.locator('#inbox-state')}).getByRole('button',{name:'Save changes',exact:true}).click(),checkpoint,beforeDispatch:async input=>{checkIntent(input);await beforeDispatch(input);}});
- try{checkIntent(result.intent);assert.equal(result.value?.state,'APPLIED','Update receipt is not applied');assert.equal(result.value.operation_id,result.intent.operation_id,'Update receipt operation differs');assert.equal(result.value.ticket_id,result.intent.ticket_id,'Update receipt ticket differs');await operator.page.getByRole('status').filter({hasText:'Saved. Delivery continues in the background.'}).waitFor({state:'visible'});return result;}
+ const result=await observePortalAction({operator,operation:'UPDATE',action:()=>operator.page.getByRole('combobox',{name:'Status',exact:true}).selectOption(String(stateId)),checkpoint,beforeDispatch:async input=>{checkIntent(input);await beforeDispatch(input);}});
+ try{checkIntent(result.intent);assert.equal(result.value?.state,'APPLIED','Update receipt is not applied');assert.equal(result.value.operation_id,result.intent.operation_id,'Update receipt operation differs');assert.equal(result.value.ticket_id,result.intent.ticket_id,'Update receipt ticket differs');await operator.page.getByRole('status').filter({hasText:/^Saved$/u}).first().waitFor({state:'visible'});return result;}
  catch(error){throw Object.assign(error,{intent:result.intent,status:result.status});}
 }
 

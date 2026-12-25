@@ -158,13 +158,13 @@ export function registerSliceFourRegressionJourneys(
         // The conversation pane, not the list's own loading line.
         const loading = workspace
           .locator('div[aria-busy="true"]')
-          .filter({ hasText: t("inbox.loading") });
+          .filter({ hasText: t("conversation.loading") });
         const unavailable = workspace.getByText(t("inbox.unavailable"), {
           exact: true,
         });
         const heading = workspace.getByRole("heading", {
           level: 2,
-          name: ticket.title,
+          name: ticket.customer!,
           exact: true,
         });
         try {

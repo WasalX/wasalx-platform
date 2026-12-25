@@ -72,12 +72,12 @@ export async function openPortalTicket(operator,{ticketNumber,articleId,marker,r
  await page.goto(`${s.portalOrigin}/app?view=inbox&ticket=${encodeURIComponent(ticketNumber)}`);await page.locator('[aria-controls="inbox-search-field"]').waitFor({state:listState});
  const current=page.locator('button[aria-current="true"]').filter({hasText:'#'+ticketNumber});await current.waitFor({state:listState});assert.equal(await current.count(),1);
  const list=await readPortalOperation(operator,'LIST',{ticket_number:String(ticketNumber),limit:1});assert.equal(list.items?.length,1);assert.equal(list.items[0].number,String(ticketNumber));
- const ticket=list.items[0];await page.getByRole('heading',{level:2,name:ticket.title,exact:true}).waitFor({state:'visible'});
+ const ticket=list.items[0];await page.getByRole('heading',{level:2,name:ticket.customer,exact:true}).waitFor({state:'visible'});
  const observe=async()=>{if(articleId!==undefined){const article=page.locator(`[data-article-id="${articleId}"]`);for(let index=0;await article.count()===0&&index<50;index++){
-   const older=page.locator('[role="region"] > button');if(await older.count()!==1)break;const before=await page.locator('[data-article-id]').count();const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/inbox'&&r.request().method()==='POST'&&r.request().postDataJSON()?.operation==='ARTICLES');await older.click();assert((await response).ok());await page.waitForFunction(count=>document.querySelectorAll('[data-article-id]').length>count,before);
+   const older=page.getByRole('button',{name:'Load earlier messages',exact:true});if(await older.count()!==1)break;const before=await page.locator('[data-article-id]').count();const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/inbox'&&r.request().method()==='POST'&&r.request().postDataJSON()?.operation==='ARTICLES');await older.click();assert((await response).ok());await page.waitForFunction(count=>document.querySelectorAll('[data-article-id]').length>count,before);
   }await article.waitFor({state:'visible'});if(marker!==undefined)assert((await article.innerText()).includes(marker),'Exact portal article content differs');}
   else if(marker!==undefined)await page.locator('[data-article-id]').filter({hasText:marker}).first().waitFor({state:'visible'});};
- await observe();if(reload){await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{level:2,name:ticket.title,exact:true}).waitFor({state:'visible'});await observe();}
+ await observe();if(reload){await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{level:2,name:ticket.customer,exact:true}).waitFor({state:'visible'});await observe();}
  const binding=await operator.verify();return{renderedTicketId:String(ticket.id),renderedTicketNumber:String(ticketNumber),...(articleId===undefined?{}:{articleId:String(articleId)}),reload,actualViewport:binding.viewport,surface:'portal'};
 }
 export async function openPortalGroup(operator,{groupId,messageId}){
