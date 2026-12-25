@@ -590,6 +590,22 @@
   }
 }
 
+/* Beside the settings menu there is little room: the title and its buttons share one line, the tag takes what is left. */
+@media (760px < width <= 1100px) {
+  .shell[data-settings] .heading {
+    flex-wrap: nowrap;
+  }
+
+  .shell[data-settings] .environment {
+    flex: 1 1 0;
+  }
+
+  .shell[data-settings] .actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
+}
+
 @media (width <= 760px) {
   .tools {
     inset-block-start: var(--wx-space-4);
@@ -658,8 +674,13 @@
   }
 
   .shell[data-settings="section"] .environment {
-    flex: 0 100 auto;
+    flex: 1 1 0;
     order: 0;
+  }
+
+  .shell[data-settings="section"] .actions {
+    flex: none;
+    flex-wrap: nowrap;
   }
 
   .shell[data-settings="section"] .back,
