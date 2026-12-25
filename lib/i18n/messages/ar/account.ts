@@ -1,6 +1,7 @@
 export const arabicAccountMessages = {
   "account.language": "اللغة",
   "account.appearance": "المظهر",
+  "account.system": "النظام",
   "account.light": "فاتح",
   "account.dark": "داكن",
   "account.available": "متاح لحالات جديدة",

@@ -873,7 +873,7 @@ export const arabicTenantMessages = {
   "tenant.workspace.plan": "مساحة عمل {plan}",
   "tenant.workspace.planManaged": "مُدارة",
   "tenant.workspace.planStandard": "قياسية",
-  "tenant.workspace.isolated": "معزولة",
+  "tenant.workspace.current": "الحالية",
   "tenant.workspace.loadFailed": "تبديل مساحة العمل غير متاح مؤقتًا.",
   "tenant.workspace.loadMore": "تحميل المزيد من مساحات العمل",
   "tenant.workspace.moreLoaded": "تم تحميل المزيد من مساحات العمل.",

@@ -1,64 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import styles from "./AccountPanel.module.css";
-import {
-  createAvailability,
-  HIDDEN_AVAILABILITY,
-  type AvailabilityView,
-} from "./availability";
+import { AvailabilityRow } from "./AvailabilityRow";
 import { Avatar, Card, SectionHead } from "./design-system/kit";
 import { Button } from "./design-system/primitives";
 import { useI18n } from "./I18nProvider";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 
-function AvailabilityRow({ execute }: { execute: WorkspaceExecutor }) {
-  const { t } = useI18n();
-  const [view, setView] = useState<AvailabilityView>(HIDDEN_AVAILABILITY);
-  const control = useRef<ReturnType<typeof createAvailability> | null>(null);
-  useEffect(() => {
-    const next = createAvailability(execute, setView);
-    control.current = next;
-    void next.load();
-    return next.stop;
-  }, [execute]);
-  if (view.available === null) return null;
-  const unknown = view.problem === "unknown";
-  return (
-    <div className={styles.setting}>
-      <span id="account-available">{t("account.available")}</span>
-      <button
-        aria-busy={view.saving || undefined}
-        aria-checked={view.available}
-        aria-describedby={view.problem ? "account-availability" : undefined}
-        aria-disabled={view.saving || unknown || undefined}
-        aria-labelledby="account-available"
-        className={styles.switch}
-        onClick={() => void control.current?.toggle()}
-        role="switch"
-        type="button"
-      >
-        <span aria-hidden="true" />
-      </button>
-      {view.problem ? (
-        <div className={styles.problem}>
-          <p id="account-availability" role="alert">
-            {t(
-              unknown
-                ? "account.availabilityUnknown"
-                : "account.availabilityFailed",
-            )}
-          </p>
-          {unknown ? (
-            <Button onClick={() => void control.current?.checkAgain()}>
-              {t("account.checkAgain")}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
-}
+export type ThemeChoice = "system" | "light" | "dark";
 
 /** What the avatar opens: person, workspace, availability, language, appearance, sign out. */
 export function AccountPanel(props: {
@@ -66,8 +16,8 @@ export function AccountPanel(props: {
   /** The shell's own workspace switcher, kept as it is. */
   workspace: ReactNode;
   language: ReactNode;
-  theme: "light" | "dark";
-  onThemeChange: () => void;
+  theme: ThemeChoice;
+  onThemeChange: (choice: ThemeChoice) => void;
   /** Absent for people who cannot answer conversations. Must keep its identity between renders. */
   availability?: WorkspaceExecutor;
   signingOut: boolean;
@@ -90,9 +40,6 @@ export function AccountPanel(props: {
         <span className={styles.role}>{person.role}</span>
       </Card>
       <Card as="div" className={styles.settings}>
-        {props.availability ? (
-          <AvailabilityRow execute={props.availability} />
-        ) : null}
         <div className={styles.setting}>
           <span>{t("account.language")}</span>
           <div className={styles.language}>{props.language}</div>
@@ -104,22 +51,23 @@ export function AccountPanel(props: {
             className={styles.choice}
             role="group"
           >
-            {(["light", "dark"] as const).map((option) => (
+            {(["system", "light", "dark"] as const).map((option) => (
               <button
                 aria-pressed={option === theme}
                 key={option}
-                onClick={() => {
-                  if (option !== theme) props.onThemeChange();
-                }}
+                onClick={() => props.onThemeChange(option)}
                 type="button"
               >
-                {t(option === "light" ? "account.light" : "account.dark")}
+                {t(`account.${option}`)}
               </button>
             ))}
           </div>
         </div>
+        {props.availability ? (
+          <AvailabilityRow execute={props.availability} />
+        ) : null}
       </Card>
-      <Card aria-labelledby="account-workspaces">
+      <Card aria-labelledby="account-workspaces" className={styles.workspaces}>
         <SectionHead id="account-workspaces" title={t("account.workspaces")} />
         {props.workspace}
       </Card>

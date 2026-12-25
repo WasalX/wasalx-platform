@@ -18,7 +18,7 @@
   inline-size: var(--wx-sidebar-width);
   flex-direction: column;
   align-items: center;
-  gap: var(--wx-space-6);
+  gap: var(--wx-space-8);
   padding-block: var(--wx-space-4);
   overflow-y: auto;
   scrollbar-width: none;
@@ -41,7 +41,7 @@
   display: flex;
   inline-size: 100%;
   flex-direction: column;
-  gap: var(--wx-space-3);
+  gap: var(--wx-space-4);
 }
 
 .places a {
@@ -151,12 +151,6 @@
 .tools :global(.notification) i {
   inset-block-start: var(--wx-space-3);
   inset-inline-end: var(--wx-space-3);
-}
-
-.tools :global(.notification-panel) {
-  position: fixed;
-  inset-block: auto var(--wx-space-4);
-  inset-inline: calc(var(--wx-sidebar-width) + var(--wx-space-1)) auto;
 }
 
 .tools > .account {
@@ -302,13 +296,13 @@
   max-inline-size: 100%;
 }
 
-/* Settings: the sections stand between the rail and the open section. */
+/* Settings: the sections stand between the rail and the open section, and keep their share of the width when the text is enlarged. */
 .shell[data-settings] .page {
   display: grid;
   max-inline-size: calc(var(--wx-content-max) + 13.5rem);
   grid-template:
     "nav heading" auto
-    "nav content" 1fr / 13.5rem minmax(0, 1fr);
+    "nav content" 1fr / min(13.5rem, 28%) minmax(0, 1fr);
   align-items: start;
   column-gap: var(--wx-space-8);
   padding-inline-start: var(--wx-space-2);
@@ -432,6 +426,22 @@
   flex: 1;
 }
 
+/* A new workspace shows only its first steps, in the middle of the window. */
+.shell:has(:global([data-first-steps])) .heading {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  min-block-size: 0;
+  overflow: hidden;
+  padding: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.shell:has(:global([data-first-steps])) .tabs {
+  display: none;
+}
+
 .language fieldset {
   display: inline-flex;
   gap: var(--wx-space-1);
@@ -506,6 +516,7 @@
   }
 
   .placeIcon {
+    max-inline-size: 100%;
     block-size: 1.875rem;
   }
 
@@ -526,22 +537,33 @@
     display: none;
   }
 
-  .tools :global(.notification-panel) {
-    inset-block: calc(var(--wx-space-16) + var(--wx-space-4)) auto;
-    inset-inline: auto var(--wx-space-4);
-  }
-
   .page,
   .accountPage {
     padding: var(--wx-space-6);
   }
 
+  /* The tools take their place in the row; a title without room beside them moves below. */
   .heading {
-    padding-inline-end: calc(3 * var(--wx-space-12) + var(--wx-space-3));
+    flex-wrap: wrap-reverse;
   }
 
-  .accountPage .heading {
-    padding-inline-end: 0;
+  .heading::after {
+    inline-size: calc(3 * var(--wx-space-12));
+    block-size: 2.75rem;
+    flex: none;
+    content: "";
+  }
+
+  .accountPage .heading::after {
+    display: none;
+  }
+
+  .heading h1 {
+    font-size: calc(var(--wx-font-size-6) + var(--wx-space-1));
+  }
+
+  .shell[data-settings] .page {
+    column-gap: var(--wx-space-6);
   }
 
   .shell[data-place="inbox"] .tools,
@@ -580,10 +602,6 @@
     padding-inline-start: var(--wx-space-2);
   }
 
-  .heading h1 {
-    font-size: var(--wx-font-size-6);
-  }
-
   /* A screen with its own button gives it the place of the tools, which stay one tap away on Home and Settings. */
   .shell:not([data-settings="list"]):has(:global(#page-actions):not(:empty))
     .tools {
@@ -591,16 +609,30 @@
   }
 
   .shell:has(:global(#page-actions):not(:empty)) .heading {
-    padding-inline-end: 0;
+    flex-wrap: wrap;
+  }
+
+  .shell:has(:global(#page-actions):not(:empty)) .heading::after,
+  .shell[data-settings] .heading::after {
+    display: none;
   }
 
   .environment {
     flex-basis: 100%;
+    order: -1;
+  }
+
+  .shell:has(:global(#page-actions):not(:empty)) .environment {
     order: 1;
   }
 
   .shell[data-place="inbox"] .page {
     padding: 0;
+  }
+
+  /* Five labels share the width of the screen, so enlarged text stops where they would touch. */
+  .places a {
+    font-size: min(var(--wx-font-size-1), 3.4vw);
   }
 
   /* An open conversation, a settings section and the account page have their own way back. */
@@ -696,6 +728,12 @@
     text-align: start;
   }
 
+  .person > [data-hue] {
+    inline-size: var(--wx-space-12);
+    block-size: var(--wx-space-12);
+    font-size: var(--wx-font-size-4);
+  }
+
   .person b {
     min-inline-size: 0;
     flex: 1;
@@ -726,6 +764,8 @@
     border-radius: 0;
     background: none;
     color: var(--wx-color-text);
+    font-size: var(--wx-font-size-message);
+    font-weight: var(--wx-weight-semibold);
     padding-inline: 0;
   }
 
@@ -745,12 +785,6 @@
   .settingsChevron svg {
     inline-size: 1.125rem;
     block-size: 1.125rem;
-  }
-
-  .tools :global(.notification-panel) {
-    inset-block-start: calc(var(--wx-space-16) + var(--wx-space-2));
-    inset-inline: var(--wx-space-3);
-    inline-size: auto;
   }
 }
 

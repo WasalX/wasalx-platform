@@ -28,6 +28,7 @@ import {
   type DashboardData,
   type NavigationTarget,
 } from "./dashboard-data";
+import { AvailabilityRow } from "./AvailabilityRow";
 import { useHomeNumbers, type HomeNumbers } from "./home-numbers";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { isOpaqueIdentifier, RelativeTime, type RecordRow } from "./tenant-ui";
@@ -46,6 +47,8 @@ type HomeProps = {
   canReadCases: boolean;
   canReadReview: boolean;
   canManageTeam: boolean;
+  /** Absent for people who cannot answer conversations. */
+  availability?: WorkspaceExecutor;
 };
 
 export function HomeOverview({
@@ -63,6 +66,7 @@ export function HomeOverview({
 }
 
 export function HomeScreen({
+  availability,
   canConfigure,
   canManageTeam,
   canReadCases,
@@ -82,16 +86,31 @@ export function HomeScreen({
     t,
   });
   const noNumbers = data.connections.length === 0;
-  const setup = noNumbers && canConfigure && onConnect ? onConnect : null;
   // People who answer but do not oversee others see their next conversations instead of the teams.
   const agent = canReadCases && !canReadReview;
   const supervisor = canReadCases && canReadReview && !canManageTeam;
   const { waiting } = numbers;
+  const idle =
+    waiting?.totals.open === 0 && waiting.totals.answered_today === 0;
+  // A group number does nothing until its first group is on. Official numbers need no group.
+  const noGroups =
+    idle &&
+    data.deliveries.length === 0 &&
+    !data.groups.some((group) => Boolean(group.enabled)) &&
+    data.connections.every((row) => row.provider === "WAHA");
+  const setup =
+    canConfigure && onConnect && (noNumbers || noGroups) ? onConnect : null;
   // A new workspace shows its steps, not a row of zeros.
-  const quiet =
-    setup !== null &&
-    (!waiting ||
-      (waiting.totals.open === 0 && waiting.totals.answered_today === 0));
+  const quiet = setup !== null && (!waiting || idle);
+  const unassigned =
+    supervisor && waiting?.longest.some((row) => row.owner === null) ? (
+      <Conversations
+        assign
+        navigate={navigate}
+        rows={waiting.longest.filter((row) => row.owner === null)}
+        title={t("home.unassigned")}
+      />
+    ) : null;
 
   return (
     <div className={canReadCases && !agent ? styles.home : styles.narrow}>
@@ -106,8 +125,9 @@ export function HomeScreen({
       )}
       {setup ? (
         <Setup
-          canManageTeam={canManageTeam}
+          first={quiet && items.length === 0}
           navigate={navigate}
+          number={data.connections[0]}
           onConnect={setup}
         />
       ) : null}
@@ -169,23 +189,21 @@ export function HomeScreen({
           title={t("home.next")}
         />
       ) : null}
+      {agent && availability ? (
+        <Card as="div" className={styles.availability}>
+          <AvailabilityRow execute={availability} />
+        </Card>
+      ) : null}
+      {unassigned}
       {items.length > 0 ? (
         <Needs items={items} navigate={navigate} />
-      ) : agent || noNumbers ? null : (
+      ) : agent || setup || noNumbers ? null : (
         <p className={styles.clear}>
           <Tag filled hue="teal" icon="check">
             {t("home.needsNothing")}
           </Tag>
         </p>
       )}
-      {supervisor && waiting?.longest.some((row) => row.owner === null) ? (
-        <Conversations
-          assign
-          navigate={navigate}
-          rows={waiting.longest.filter((row) => row.owner === null)}
-          title={t("home.unassigned")}
-        />
-      ) : null}
       {!agent && !quiet && waiting && waiting.teams.length > 0 ? (
         <Teams waiting={waiting} />
       ) : null}
@@ -374,7 +392,12 @@ function Needs({
                 onClick={() => navigate(item.action!.view, item.action!.target)}
                 variant={index === 0 ? "primary" : "secondary"}
               >
-                {item.action.label}
+                <span className={styles.wideAction}>{item.action.label}</span>
+                <span className={styles.phoneAction}>
+                  {item.action.label === t("home.need.reconnect")
+                    ? item.action.label
+                    : t("home.need.open")}
+                </span>
               </Button>
             ) : null}
           </li>
@@ -545,27 +568,35 @@ function Conversations({
 }
 
 function Setup({
-  canManageTeam,
+  first,
   navigate,
+  number,
   onConnect,
 }: {
-  canManageTeam: boolean;
+  /** Nothing else is on the screen yet, so the steps stand alone. */
+  first: boolean;
   navigate: Navigate;
+  number?: RecordRow;
   onConnect: () => void;
 }) {
   const { t } = useI18n();
   const id = useId();
+  const current = number ? 1 : 0;
   const steps: {
     icon: IconName;
     title: string;
-    detail: string;
+    detail: ReactNode;
     action?: ReactNode;
   }[] = [
     {
       icon: "phone",
       title: t("home.setup.connect"),
-      detail: t("home.setup.connectDetail"),
-      action: (
+      detail: number ? (
+        <bdi>{String(number.name)}</bdi>
+      ) : (
+        t("home.setup.connectDetail")
+      ),
+      action: number ? null : (
         <Button onClick={onConnect} variant="primary">
           {t("home.setup.connectAction")}
         </Button>
@@ -573,38 +604,56 @@ function Setup({
     },
     {
       icon: "people",
-      title: t("home.setup.invite"),
-      detail: t("home.setup.inviteDetail"),
-      action: canManageTeam ? (
-        <Button onClick={() => navigate("team")}>
-          {t("home.setup.inviteAction")}
+      title: t("home.setup.choose"),
+      detail: t("home.setup.chooseDetail"),
+      action: number ? (
+        <Button onClick={() => navigate("groups")} variant="primary">
+          {t("home.setup.chooseAction")}
         </Button>
       ) : null,
     },
     {
       icon: "send",
-      title: t("home.setup.reply"),
-      detail: t("home.setup.replyDetail"),
+      title: t("home.setup.test"),
+      detail: t("home.setup.testDetail"),
     },
   ];
   return (
-    <section aria-labelledby={id} className={styles.setup}>
-      <h2 id={id}>{t("home.setup.title")}</h2>
+    <section
+      aria-labelledby={id}
+      className={styles.setup}
+      data-first-steps={first || undefined}
+    >
+      <header>
+        <span aria-hidden="true">W</span>
+        <h2 id={id}>{t("home.setup.title")}</h2>
+        {number ? <p>{t("home.setup.left")}</p> : null}
+      </header>
       <ol>
-        {steps.map((step, index) => (
-          <li data-current={index === 0 || undefined} key={step.icon}>
-            <IconTile
-              filled={index === 0}
-              hue={index === 0 ? "violet" : "gray"}
-              icon={step.icon}
-            />
-            <span>
-              <b>{step.title}</b>
-              <small>{step.detail}</small>
-            </span>
-            {step.action}
-          </li>
-        ))}
+        {steps.map((step, index) => {
+          const done = index < current;
+          return (
+            <li data-current={index === current || undefined} key={step.icon}>
+              <IconTile
+                filled={index <= current}
+                hue={done ? "teal" : index === current ? "violet" : "gray"}
+                icon={done ? "check" : step.icon}
+              />
+              <span>
+                <b>{step.title}</b>
+                <small>{step.detail}</small>
+              </span>
+              {done ? (
+                <span className={styles.answered}>
+                  <MarketingIcon name="check" />
+                  {t("home.setup.done")}
+                </span>
+              ) : (
+                step.action
+              )}
+            </li>
+          );
+        })}
       </ol>
     </section>
   );
