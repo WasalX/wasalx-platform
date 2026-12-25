@@ -16,9 +16,10 @@ import {
   personas,
   placesByRole,
   role,
+  setExpectedNetworkErrors,
   titles,
 } from "./application-spec.fixture";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Route } from "@playwright/test";
 import { emptyConversationExtras } from "./conversation-page";
 
 installApplicationHooks();
@@ -72,6 +73,13 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
 
   // The account page names the person and role, holds the workspace, and returns to the open screen.
   const persona = personas[role];
+  // From here on the workspace has no live conversation numbers, as before its help desk is linked.
+  expectNetworkFailure(page, /\/api\/inbox$/u);
+  const withoutNumbers = async (route: Route) => {
+    if (route.request().postDataJSON()?.operation !== "WAITING_SUMMARY") return route.fallback();
+    await route.fulfill({ status: 404, json: { code: "OPERATION_NOT_FOUND" } });
+  };
+  await page.route("**/api/inbox", withoutNumbers);
   await openAccount(page);
   await expect(primary.locator('[aria-current="page"]')).toHaveCount(places.some(([place]) => place === "Home") ? 1 : 0);
   await expect(page.locator("#main-content")).toContainText(persona.name);
@@ -113,6 +121,8 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await recoveredDashboardRefresh;
   await expect(workingConnections).toContainText("2 of 2");
+  await page.unroute("**/api/inbox", withoutNumbers);
+  setExpectedNetworkErrors(page, []);
   await expect(page).toHaveURL(role === "agent" ? /[?&]view=overview(?:&|$)/u : /^http:\/\/localhost:\d+\/app\/?$/u);
   await expect(page).toHaveTitle("Home · WasalX");
   await navigateToView(page, "connections");
@@ -304,7 +314,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await waitForTenantView(page, "cases");
   await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   await expect(page.getByLabel("Search linked cases")).toHaveValue("10382");
-  await expect(page.getByRole("status")).toContainText(/showing the link for support case.*#10382/iu);
+  await expect(page.getByRole("status").filter({ hasText: /showing the link for support case.*#10382/iu })).toBeVisible();
   await expect(page.getByRole("row", { name: /1234567890.*10382/u })).toBeVisible();
   await expect(page).toHaveURL(/[?&]view=cases(?:&|$).*ticket=10382/u);
 
@@ -313,7 +323,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
     window.dispatchEvent(new PopStateEvent("popstate", { state: { wasalxView: "cases" } }));
   });
   await expect(page.getByLabel("Search linked cases")).toHaveValue("10381");
-  await expect(page.getByRole("status")).toContainText(/showing the link for support case.*#10381/iu);
+  await expect(page.getByRole("status").filter({ hasText: /showing the link for support case.*#10381/iu })).toBeVisible();
   await expect(page.getByRole("row", { name: /ABC1234567.*10381/u })).toBeVisible();
   await page.goBack();
   await expect(page.getByLabel("Search linked cases")).toHaveValue("10382");
@@ -398,6 +408,6 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await expect(alert).toContainText("Support requests unavailable");
   await expect(alert).toContainText("temporarily unavailable");
   await alert.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByRole("heading", { name: "Access requests" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Review" }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: /asks to look in for 15 minutes/u })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Allow/u })).toBeVisible();
 });

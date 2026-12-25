@@ -251,7 +251,7 @@ export function registerUrlStateJourneys(
         identity: "security",
         groupHistory: "privacy",
       };
-      const expectSection = async (key: string, tab: string | null = key) => {
+      const expectSection = async (key: string, tab = key) => {
         await expect(panel).toHaveAccessibleName(
           t(`tenant.settings.sections.${merged[key] ?? key}`),
         );
@@ -259,7 +259,7 @@ export function registerUrlStateJourneys(
       };
 
       await open(page, "settings");
-      await expectSection("general", null);
+      await expectSection("general");
       await expect(workspace.getByRole("tablist")).toHaveCount(0);
 
       await openSettingsSection(page, "security");

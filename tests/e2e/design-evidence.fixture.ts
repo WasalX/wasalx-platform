@@ -523,7 +523,7 @@ export async function captureTenantDesign(
         // Durations, states and counts use the interface font; mono is only for values an operator copies.
         const counts =
           view === "overview"
-            ? [page.locator(".health-row > strong")]
+            ? [page.locator("#main-content dl dd > b")]
             : [
                 ready.cases.locator("time"),
                 page
