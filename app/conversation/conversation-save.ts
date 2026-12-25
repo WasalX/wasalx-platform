@@ -162,6 +162,3 @@ export function createConversationSaver<Input, Result>({
     },
   };
 }
-export type ConversationSaver<Input, Result> = ReturnType<
-  typeof createConversationSaver<Input, Result>
->;

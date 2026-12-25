@@ -216,7 +216,6 @@ html:has(.theme-light),
 .theme-dark,
 .theme-light {
   --bg: var(--wx-color-page);
-  --sidebar: var(--wx-color-sidebar);
   --surface: var(--wx-color-surface);
   --surface-2: var(--wx-color-surface-raised);
   --surface-3: var(--wx-color-surface-selected);

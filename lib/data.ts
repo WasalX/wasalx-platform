@@ -214,12 +214,6 @@ export async function getDashboardData() {
   };
 }
 
-export async function restartConnection(id: string, actor: string, idempotencyKey?:string) {
-  if (fixtureMode) return (await fixture()).restartConnection(id,actor);
-  if (controlPlaneMode) return (await controlPlane()).restartConnection(id,actor,idempotencyKey);
-  throw sitesPrivateDemoError("Connection recovery");
-}
-
 export async function toggleGroup(id: string, enabled: boolean, actor: string, expectedRevision=0,idempotencyKey="") {
   if (fixtureMode) return (await fixture()).toggleGroup(id,enabled,actor);
   if (controlPlaneMode) return (await controlPlane()).toggleGroup(id,enabled,actor,expectedRevision,idempotencyKey);

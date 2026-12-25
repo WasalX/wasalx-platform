@@ -328,11 +328,6 @@ function normalizeAuditRows(rows: Row[]) {
   }));
 }
 
-export async function restartConnection(id: string, actor: string, idempotencyKey?:string) {
-  void actor;
-  return connectionLifecycle(id, "restart", idempotencyKey);
-}
-
 export async function getConnectionDetail(id: string) {
   const row = await call<Row>(
     await currentPortalSession(),

@@ -107,7 +107,7 @@ test("provider and Zammad ingress exist only for the isolated fixture", async ()
 
   const data = await read("lib/data.ts");
   assert.match(data, /throw sitesPrivateDemoError\("Live connection creation"\)/u);
-  assert.match(data, /throw sitesPrivateDemoError\("Connection recovery"\)/u);
+  assert.match(data, /throw sitesPrivateDemoError\("WhatsApp send policy"\)/u);
 });
 
 test.after(() => {

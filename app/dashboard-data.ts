@@ -3,7 +3,7 @@ import {
   connectionDisplayState,
   connectionIsReady,
 } from "../lib/connection-readiness.ts";
-import { formatNumber } from "../lib/i18n/format.ts";
+import { formatNumber, isolate } from "../lib/i18n/format.ts";
 import type { Locale } from "../lib/i18n/locales.ts";
 import {
   unmatchedReviewItems,
@@ -82,7 +82,6 @@ const LISTED = 5;
 /** A message queue is late when its oldest message waited longer than this. */
 const LATE_SECONDS = 60;
 /** Keeps a customer or number name in its own direction inside a sentence. */
-const isolate = (value: string) => `\u2068${value}\u2069`;
 
 /** A waiting time in its largest unit, such as "22 min". */
 export function shortWait(seconds: number, locale: Locale) {

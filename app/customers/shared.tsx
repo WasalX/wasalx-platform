@@ -226,9 +226,7 @@ export function statusLabel(
   )[normalized];
   return key ? t(key) : t("tenant.status.unknown");
 }
-export function isolate(value: string) {
-  return `\u2068${value}\u2069`;
-}
+export { isolate } from "../../lib/i18n/format";
 export async function routingData(
   requestError: (status: number) => string,
   cursor?: string,

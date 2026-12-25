@@ -1294,7 +1294,6 @@ function TenantWasalXApp({
                 <InboxWorkspace key={inboxScope} mutationHeaders={mutationHeaders} selectedTicket={targetTicketNumber}
                   mode={inboxMode} selectedGroup={targetGroupId} selectedMessage={targetGroupMessageId}
                   selectGroup={(group, message) => navigate("inbox", { workspace: "groups", ...(group ? { group, message } : {}) })}
-                  selectMode={mode => navigate("inbox", mode === "groups" ? { workspace: "groups", ...(targetGroupId ? { group: targetGroupId, message: targetGroupMessageId ?? undefined } : {}) } : targetTicketNumber ? { ticket: targetTicketNumber } : {})}
                   selectTicket={ticket => navigate("inbox", ticket ? { ticket } : {})}
                   onOpenTeamAccess={canReadTeam && canManageTeam ? () => navigate("team") : undefined}
                   canWrite={can(role, "ticket:write")} scope={inboxScope} recoveryScope={inboxRecoveryScope} owner={role === "tenant_owner"} signingOut={signingOut} />

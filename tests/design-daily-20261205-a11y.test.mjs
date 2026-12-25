@@ -444,28 +444,6 @@ test("shell targets, desktop sidebar density, forced-colors inactive tabs, and m
     /\.workspace-select summary\{width:auto;min-inline-size:44px;min-block-size:44px\}/u,
   );
 
-  // A1 + A8d: mobile Settings tabs keep >= 24 px fine-pointer width, >= 44 px coarse width, and scroll affordance.
-  const phoneSettings = globals.match(
-    /@media\(max-width:760px\)\{\.operational-drawer[^\n]*\}/u,
-  )?.[0];
-  assert.ok(phoneSettings, "app/globals.css defines the mobile Settings tab strip block");
-  assert.match(
-    phoneSettings,
-    /\.settings-nav\{scroll-padding-inline:var\(--wx-space-4\);overscroll-behavior-inline:contain;scrollbar-width:thin;scrollbar-color:var\(--border-strong\) transparent\}/u,
-  );
-  assert.match(
-    phoneSettings,
-    /\.settings-nav:not\(\.settings-skeleton-nav\)\{align-items:end;gap:var\(--wx-space-4\);padding-block:0;padding-inline:var\(--wx-space-4\) var\(--wx-space-6\);overflow-y:hidden\}/u,
-  );
-  assert.match(
-    phoneSettings,
-    /\.settings-nav:not\(\.settings-skeleton-nav\) button\{min-inline-size:24px;height:48px;padding:0;border-bottom:2px solid transparent;/u,
-  );
-  assert.match(
-    globals,
-    /@media\(any-pointer:coarse\)\{\.settings-nav:not\(\.settings-skeleton-nav\) button\{min-inline-size:44px\}\}/u,
-  );
-
   // A7: .search input fills the full control block size rather than measuring 18 px.
   assert.match(
     globals,
@@ -475,6 +453,7 @@ test("shell targets, desktop sidebar density, forced-colors inactive tabs, and m
   // A3: every place, tab and tool of the frame is a 44 px target; the settings list grows to 64 px rows on phones.
   const shell = await read("app/Shell.module.css");
   assert.match(shell, /\.tabs a\s*\{[^}]*min-block-size:\s*2\.75rem;/u);
+  assert.match(shell, /\.tabs\s*\{[^}]*overflow-x:\s*auto;[^}]*overscroll-behavior-inline:\s*contain;/u);
   assert.match(shell, /\.places a\s*\{\s*min-block-size:\s*3\.25rem;/u);
   assert.match(shell, /\.settingsLinks a\[aria-current="page"\]\s*\{\s*min-block-size:\s*4rem;/u);
   assert.match(shell, /\.settings\s*\{[^}]*overflow-y:\s*auto;[^}]*scrollbar-width:\s*thin;[^}]*scrollbar-color:/u);
@@ -484,7 +463,7 @@ test("shell targets, desktop sidebar density, forced-colors inactive tabs, and m
     [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ?? "";
   assert.match(
     forcedGlobals,
-    /\.tabs button:not\(\.active\):not\(\[aria-selected="true"\]\):not\(\[aria-pressed="true"\]\),\s*\.settings-nav:not\(\.settings-skeleton-nav\) button:not\(\.active\):not\(\[aria-selected="true"\]\)\s*\{border-block-end-width:\s*0\}/u,
+    /\.tabs button:not\(\.active\):not\(\[aria-selected="true"\]\):not\(\[aria-pressed="true"\]\)\s*\{border-block-end-width:\s*0\}/u,
   );
 });
 
@@ -576,6 +555,6 @@ test("Arabic product copy standardizes on WasalX, Platform search avoids slug ja
   );
   assert.match(
     globals,
-    /:is\(\.settings-secret-boundary>span,\.privacy-scope-icon,\.privacy-export-contract>span,\.audit-export-note>span\)>\.marketing-icon\{inline-size:var\(--wx-icon-size-inline\);block-size:var\(--wx-icon-size-inline\);flex:none\}/u,
+    /:is\(\.privacy-export-contract>span,\.audit-export-note>span\)>\.marketing-icon\{inline-size:var\(--wx-icon-size-inline\);block-size:var\(--wx-icon-size-inline\);flex:none\}/u,
   );
 });

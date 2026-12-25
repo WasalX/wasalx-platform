@@ -21,11 +21,8 @@ import {
   readWindowSearch,
   syncUrlViewParams,
 } from "./url-view-state";
+import { idempotentHeaders } from "./rule-sets-client";
 import styles from "./Rules.module.css";
-
-function idempotentHeaders(headers: Record<string, string>) {
-  return { ...headers, "idempotency-key": crypto.randomUUID() };
-}
 
 export function Rules({
   rows,

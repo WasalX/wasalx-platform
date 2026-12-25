@@ -30,7 +30,11 @@ import {
   type ConversationView,
 } from "../../lib/conversations-contract";
 import { formatNumber } from "../../lib/i18n/format";
-import type { InboxPage, InboxTicket } from "../../lib/inbox-contract";
+import {
+  statusOf,
+  type InboxPage,
+  type InboxTicket,
+} from "../../lib/inbox-contract";
 import { createLatestRequestFence } from "../../lib/operator-ui";
 import {
   EmptyNote,
@@ -67,8 +71,6 @@ type Loaded = {
   counts: ConversationPage["counts"] | null;
   now: number;
 };
-const statusOf = (failure: unknown) =>
-  (failure as { status?: number } | null)?.status;
 const problemOf = (failure: unknown): Problem =>
   [401, 403].includes(Number(statusOf(failure)))
     ? "denied"

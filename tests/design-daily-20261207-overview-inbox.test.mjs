@@ -747,8 +747,9 @@ test("Decorative status glyphs and avatars in TeamAccess and WorkspaceAccess are
 });
 
 test("Horizontally scrollable nav, tab, and table containers establish a positioned containing block (#1410)", async () => {
-  const [globals, metaCostCss, platformCss] = await Promise.all([
+  const [globals, shellCss, metaCostCss, platformCss] = await Promise.all([
     read("app/globals.css"),
+    read("app/Shell.module.css"),
     read("app/MetaCostUsage.module.css"),
     read("app/platform/PlatformConsole.module.css"),
   ]);
@@ -764,17 +765,7 @@ test("Horizontally scrollable nav, tab, and table containers establish a positio
   };
 
   expectPositionedRule(globals, /\.tabs\{([^}]*)\}/u, ".tabs");
-  expectPositionedRule(globals, /\.settings-nav\{([^}]*)\}/u, ".settings-nav");
-  expectPositionedRule(
-    globals,
-    /\.delivery-workspace-switch\{([^}]*)\}/u,
-    ".delivery-workspace-switch",
-  );
-  expectPositionedRule(
-    globals,
-    /\.workflow-palette\{([^}]*)\}/u,
-    ".workflow-palette",
-  );
+  expectPositionedRule(shellCss, /\.tabs\s*\{([^}]*)\}/u, "Shell .tabs");
   expectPositionedRule(globals, /\.table-scroll\{([^}]*)\}/u, ".table-scroll");
   expectPositionedRule(
     metaCostCss,

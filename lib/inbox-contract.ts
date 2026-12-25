@@ -254,3 +254,10 @@ export function parseInboxDrafts(raw: string | null): Record<string, string> {
     throw new Error("Invalid draft recovery");
   return Object.fromEntries(entries) as Record<string, string>;
 }
+
+/** The help desk account that stands for "no owner". */
+export const NOBODY = "1";
+
+/** The HTTP status of a failed workspace request, when there was an answer. */
+export const statusOf = (failure: unknown) =>
+  (failure as { status?: number } | null)?.status;

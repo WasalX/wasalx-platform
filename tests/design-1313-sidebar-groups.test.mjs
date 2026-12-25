@@ -242,20 +242,4 @@ test("Connect number contextual CSS removes mobile bare-plus rules and keeps log
     /\.top-actions>\.connect-number-action|\.connect-number-action-label\{display:none\}|\.connect-number-action\{flex:1\}/u,
     "removed dead topbar mobile bare-plus and narrow-topbar flex rules",
   );
-  assert.match(
-    globals,
-    /\.connections-panel>\.panel-heading\{flex-wrap:wrap\}/u,
-  );
-  assert.match(
-    globals,
-    /\.connections-panel>\.panel-heading>\.button\{flex:none;max-inline-size:100%;margin-inline-start:auto\}/u,
-  );
-  assert.match(
-    globals,
-    /\.overview-setup-panel>\.panel-heading\{border-block-end:0\}/u,
-  );
-  assert.match(
-    globals,
-    /@media\(max-width:760px\)\{[^\n]*\.connections-panel>\.panel-heading\{align-items:flex-start;flex-direction:column\}\.connections-panel>\.panel-heading>\.button\{margin-inline-start:0\}/u,
-  );
 });

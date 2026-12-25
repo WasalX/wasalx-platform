@@ -1,4 +1,8 @@
-import { parseInboxPending, type InboxDetail } from "./inbox-contract.ts";
+import {
+  parseInboxPending,
+  statusOf,
+  type InboxDetail,
+} from "./inbox-contract.ts";
 
 /** An assignment that was sent but is not confirmed yet. Only ids are kept, never content. */
 export type PendingAssignment = { ticket_id: string; operation_id: string };
@@ -37,8 +41,6 @@ export function readPendingAssignment(
     : null;
 }
 
-const statusOf = (cause: unknown) =>
-  (cause as { status?: number } | null)?.status;
 
 function forget({ storage, key }: Context) {
   try {

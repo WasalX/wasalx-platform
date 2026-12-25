@@ -36,8 +36,6 @@ export function InboxWorkspace({
   selectedMessage?: string | null;
   selectGroup: (id: string | null, messageId?: string) => void;
   selectTicket: (number: string | null) => void;
-  /** Not used: one list holds cases and group chats. */
-  selectMode?: (mode: "tickets" | "groups") => void;
   mutationHeaders: Record<string, string>;
   canWrite: boolean;
   scope: string;

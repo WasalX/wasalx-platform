@@ -24,6 +24,7 @@ import type {
   StartConversationOptions,
   TemplateReceiptAction,
 } from "../../lib/start-conversation-contract";
+import { isolate } from "../../lib/i18n/format";
 import { useI18n } from "../I18nProvider";
 import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import { IconButton, Segmented } from "../design-system/kit";
@@ -44,7 +45,6 @@ const PHONE_EXAMPLE = "+966 55 010 0142";
 /** Longer lists get a search field. */
 const SEARCH_FROM = 12;
 const store = () => sessionStorage;
-const isolate = (text: string) => `\u2068${text}\u2069`;
 
 function whyUnavailable(options: StartConversationOptions): Unavailable | null {
   if (!options.connections.length) return "noNumber";
