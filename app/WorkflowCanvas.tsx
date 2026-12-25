@@ -2,191 +2,506 @@
 
 import "@xyflow/react/dist/style.css";
 
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  type KeyboardEvent,
+} from "react";
 import {
   Background,
+  BaseEdge,
   Controls,
+  EdgeLabelRenderer,
   Handle,
   MarkerType,
   MiniMap,
   Position,
   ReactFlow,
+  getSmoothStepPath,
   useNodesState,
   type AriaLabelConfig,
   type Connection,
   type Edge,
+  type EdgeProps,
   type Node,
   type NodeChange,
   type NodeProps,
+  type ReactFlowInstance,
 } from "@xyflow/react";
 import {
+  WORKFLOW_CARD,
   reconnectWorkflowNode,
   workflowCanvasPosition,
-  workflowDefaultPosition,
+  workflowLayout,
   workflowTransitions,
   type WorkflowExecutionState,
   type WorkflowNodePosition,
 } from "../lib/workflow-graph.ts";
-import type { BotFlowDefinition, BotFlowNode } from "../packages/core/src/bot-flow.ts";
+import type {
+  BotFlowDefinition,
+  BotFlowNode,
+} from "../packages/core/src/bot-flow.ts";
 import { formatNumber } from "../lib/i18n/format.ts";
+import { STEP_LOOK, overlayLabel, overlayTone } from "./bots/editor/flow-model";
+import { IconTile, type Hue } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
+import { MarketingIcon, type IconName } from "./MarketingIcon";
+import styles from "./bots/editor/editor.module.css";
 
 type CanvasNodeData = {
   description: string;
-  outputs: Array<{ handle: string; label: string }>;
-  rtl: boolean;
-  start: boolean;
-  startLabel: string;
   entryLabel?: string;
-  title: string;
+  hue: Hue;
+  icon: IconName;
+  open: boolean;
+  outputs: Array<{ handle: string; label: string }>;
   overlay?: { label: string; state: WorkflowExecutionState };
+  problem?: string;
+  rtl: boolean;
+  title: string;
 };
-type CanvasNode = Node<CanvasNodeData, "workflow">;
-type PaletteItem = { label: string; type: BotFlowNode["type"] };
+type StepNode = Node<CanvasNodeData, "workflow">;
+type TriggerNode = Node<
+  { description: string; open: boolean; title: string },
+  "trigger"
+>;
+type CanvasNode = StepNode | TriggerNode;
+type StepEdge = Edge<
+  {
+    addLabel: string;
+    handle: string;
+    label?: string;
+    row: number;
+    source: string | null;
+  },
+  "step"
+>;
 
-const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<CanvasNode>) {
-  return <div className="workflow-graph-node">
-    <Handle type="target" position={data.rtl ? Position.Right : Position.Left} />
-    <span className="workflow-node-type">{data.title}</span>
-    <b><bdi>{data.description}</bdi></b>
-    {data.start ? <small className="workflow-start-badge">{data.startLabel}</small> : null}
-    {data.entryLabel ? <small className="workflow-start-badge">{data.entryLabel}</small> : null}
-    {data.overlay ? <small className={`workflow-node-overlay status status-${overlayTone(data.overlay.state)}`}>
-      <i aria-hidden="true" />{data.overlay.label}
-    </small> : null}
-    {data.outputs.map((output, index) => <span className="workflow-output" key={output.handle}>
-      <small dir="auto">{output.label}</small>
-      <Handle
-        aria-label={output.label}
-        id={output.handle}
-        position={data.rtl ? Position.Left : Position.Right}
-        style={{ top: `${((index + 1) / (data.outputs.length + 1)) * 100}%` }}
-        type="source"
-      />
-    </span>)}
-  </div>;
+/** Room between the first step and the "Customer writes" card above it. */
+const TRIGGER_GAP = 72;
+/** Not a step id: those have no colon. */
+const TRIGGER_ID = "trigger:start";
+
+const AddBetweenContext = createContext<
+  (source: string | null, handle: string) => void
+>(() => {});
+
+const WorkflowNode = memo(function WorkflowNode({ data }: NodeProps<StepNode>) {
+  return (
+    <div
+      className={`workflow-graph-node ${styles.card}`}
+      data-open={data.open || undefined}
+      data-problem={data.problem ? "true" : undefined}
+    >
+      <Handle position={Position.Top} type="target" />
+      <IconTile hue={data.hue} icon={data.icon} />
+      <span className={styles.cardText}>
+        <b>{data.title}</b>
+        <small>
+          <bdi>{data.problem ?? data.description}</bdi>
+        </small>
+      </span>
+      {data.entryLabel ? (
+        <small className={styles.cardMark}>{data.entryLabel}</small>
+      ) : null}
+      {data.overlay ? (
+        <small
+          className={`workflow-node-overlay status status-${overlayTone(data.overlay.state)} ${styles.cardOverlay}`}
+        >
+          <i aria-hidden="true" />
+          {data.overlay.label}
+        </small>
+      ) : null}
+      {data.outputs.map((output, index) => {
+        const share = ((index + 1) / (data.outputs.length + 1)) * 100;
+        return (
+          <Handle
+            aria-label={output.label}
+            id={output.handle}
+            key={output.handle}
+            position={Position.Bottom}
+            // The first branch leaves on the reading side.
+            style={{ left: `${data.rtl ? 100 - share : share}%` }}
+            title={output.label}
+            type="source"
+          />
+        );
+      })}
+    </div>
+  );
 });
 
-const nodeTypes = { workflow: WorkflowNode };
+const TriggerCard = memo(function TriggerCard({
+  data,
+}: NodeProps<TriggerNode>) {
+  return (
+    <div className={styles.card} data-open={data.open || undefined}>
+      <IconTile hue="coral" icon="chat" />
+      <span className={styles.cardText}>
+        <b>{data.title}</b>
+        <small>{data.description}</small>
+      </span>
+      <Handle
+        id="start"
+        isConnectable={false}
+        position={Position.Bottom}
+        type="source"
+      />
+    </div>
+  );
+});
+
+function StepEdgeLine({
+  data,
+  markerEnd,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+}: EdgeProps<StepEdge>) {
+  const addBetween = useContext(AddBetweenContext);
+  const [path] = getSmoothStepPath({
+    sourceX,
+    sourceY,
+    sourcePosition: Position.Bottom,
+    targetX,
+    targetY,
+    targetPosition: Position.Top,
+    borderRadius: 8,
+    // Branches part right under their step, so each label stands over its own step.
+    ...(targetY > sourceY + 40 ? { centerY: sourceY + 20 } : {}),
+  });
+  if (!data) return null;
+  return (
+    <>
+      <BaseEdge markerEnd={markerEnd} path={path} />
+      <EdgeLabelRenderer>
+        <span
+          className={`nodrag nopan ${styles.path}`}
+          style={{
+            // A branch is named over the step it leads to; a plain path keeps its button under its own step.
+            transform: `translate(-50%, -50%) translate(${
+              data.label
+                ? `${targetX}px, ${targetY - 26 - data.row * 26}px`
+                : `${sourceX}px, ${sourceY + 24}px`
+            })`,
+          }}
+        >
+          {data.label ? <bdi title={data.label}>{data.label}</bdi> : null}
+          <button
+            aria-label={data.addLabel}
+            onClick={() => addBetween(data.source, data.handle)}
+            title={data.addLabel}
+            type="button"
+          >
+            <MarketingIcon name="plus" />
+          </button>
+        </span>
+      </EdgeLabelRenderer>
+    </>
+  );
+}
+
+const nodeTypes = { workflow: WorkflowNode, trigger: TriggerCard };
+const edgeTypes = { step: StepEdgeLine };
 
 export function WorkflowCanvas({
+  addBetween,
   definition,
-  palette,
-  addNode,
   describeNode,
-  nodeTitle,
-  stepLabel,
-  setDefinition,
-  focusNode,
-  positions,
-  setNodePosition,
   executionOverlays,
+  focusNode,
+  openNodeId,
+  openTrigger,
+  positions,
+  problems,
+  selectNode,
+  setDefinition,
+  setNodePosition,
+  stepLabel,
+  triggerOpen,
 }: {
+  /** Asks for a step to put on this path; a null source is the path into the first step. */
+  addBetween: (source: string | null, handle: string) => void;
   definition: BotFlowDefinition;
-  palette: PaletteItem[];
-  addNode: (type: BotFlowNode["type"]) => void;
   describeNode: (node: BotFlowNode) => string;
-  nodeTitle: (type: BotFlowNode["type"]) => string;
-  stepLabel: (nodeId: string) => string;
-  setDefinition: (definition: BotFlowDefinition) => void;
-  focusNode: (nodeId: string) => void;
-  positions: Record<string, WorkflowNodePosition>;
-  setNodePosition: (nodeId: string, position: WorkflowNodePosition) => void;
   executionOverlays: Record<string, WorkflowExecutionState>;
+  /** Opens the step and moves focus into its fields. */
+  focusNode: (nodeId: string) => void;
+  openNodeId: string | null;
+  openTrigger: () => void;
+  positions: Record<string, WorkflowNodePosition>;
+  problems: Record<string, string>;
+  /** Shows the step beside the canvas and leaves focus on the canvas. */
+  selectNode: (nodeId: string) => void;
+  setDefinition: (definition: BotFlowDefinition) => void;
+  setNodePosition: (nodeId: string, position: WorkflowNodePosition) => void;
+  stepLabel: (nodeId: string) => string;
+  triggerOpen: boolean;
 }) {
   const { direction, locale, t } = useI18n();
-  // Phones fit the first step at a readable zoom; the rest of the flow is a pan away.
-  const [phone] = useState(() => typeof window !== "undefined" && window.matchMedia("(max-width: 760px)").matches);
-  const overlayLabels = useMemo<Record<WorkflowExecutionState, string>>(() => ({
-    success: t("automation.status.succeeded"),
-    retry: t("automation.status.failedRetryable"),
-    failure: t("automation.status.failedTerminal"),
-    outcome_unknown: t("automation.status.outcomeUnknown"),
-    handoff: nodeTitle("handoff"),
-  }), [nodeTitle, t]);
-  const projectedNodes = useMemo<CanvasNode[]>(() => definition.nodes.map((node, index) => {
-    const transitions = workflowTransitions(node);
-    const entryLabel = definition.entryCommands?.some(entry => entry.target === node.id) ? t("bot.entry.point") : undefined;
-    const overlayState = executionOverlays[node.id];
-    const overlay = overlayState ? { state: overlayState, label: overlayLabels[overlayState] } : undefined;
-    return {
-      id: node.id,
-      type: "workflow",
-      position: workflowCanvasPosition(positions[node.id] ?? workflowDefaultPosition(index), direction),
-      data: {
-        rtl: direction === "rtl",
-        title: stepLabel(node.id),
-        description: describeNode(node),
-        start: node.id === definition.start,
-        startLabel: t("bot.node.first"),
-        entryLabel,
-        overlay,
-        outputs: transitions.map((transition) => ({
-          handle: transition.handle,
-          label: transition.label ?? t(`bot.canvas.${transition.kind}`),
-        })),
+  const layout = useMemo(() => workflowLayout(definition), [definition]);
+  const projectedNodes = useMemo<CanvasNode[]>(() => {
+    const place = (nodeId: string) =>
+      workflowCanvasPosition(positions[nodeId] ?? layout[nodeId]!, direction);
+    const steps = definition.nodes.map((node): StepNode => {
+      const entryLabel = definition.entryCommands?.some(
+        (entry) => entry.target === node.id,
+      )
+        ? t("bot.entry.point")
+        : undefined;
+      const overlayState = executionOverlays[node.id];
+      const overlay = overlayState
+        ? { state: overlayState, label: overlayLabel(overlayState, t) }
+        : undefined;
+      return {
+        id: node.id,
+        type: "workflow",
+        position: place(node.id),
+        ...WORKFLOW_CARD,
+        data: {
+          ...STEP_LOOK[node.type],
+          description: describeNode(node),
+          entryLabel,
+          open: node.id === openNodeId,
+          outputs: workflowTransitions(node).map((transition) => ({
+            handle: transition.handle,
+            label: transition.label ?? t(`bot.canvas.${transition.kind}`),
+          })),
+          overlay,
+          problem: problems[node.id],
+          rtl: direction === "rtl",
+          title: stepLabel(node.id),
+        },
+        ariaLabel: [
+          t("bot.canvas.edit", { name: stepLabel(node.id) }),
+          entryLabel,
+          overlay?.label,
+          problems[node.id],
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        ariaRole: "button",
+        domAttributes: { "aria-roledescription": t("bot.canvas.nodeRole") },
+      };
+    });
+    const first = steps.find((node) => node.id === definition.start);
+    if (!first) return steps;
+    return [
+      ...steps,
+      {
+        id: TRIGGER_ID,
+        type: "trigger",
+        position: {
+          x: first.position.x,
+          y: first.position.y - WORKFLOW_CARD.height - TRIGGER_GAP,
+        },
+        ...WORKFLOW_CARD,
+        data: {
+          title: t("bots.trigger.title"),
+          description: t("bots.trigger.detail"),
+          open: triggerOpen,
+        },
+        ariaLabel: `${t("bots.trigger.title")} · ${t("bot.editor.settings")}`,
+        ariaRole: "button",
+        draggable: false,
+        connectable: false,
       },
-      ariaLabel: [t("bot.canvas.edit", { name: stepLabel(node.id) }), entryLabel, overlay?.label].filter(Boolean).join(" · "),
-      ariaRole: "button",
-      domAttributes: { "aria-roledescription": t("bot.canvas.nodeRole") },
-    };
-  }), [definition.nodes, definition.start, definition.entryCommands, describeNode, direction, executionOverlays, overlayLabels, positions, stepLabel, t]);
-  const [nodes, setNodes, onNodesChange] = useNodesState<CanvasNode>(projectedNodes);
+    ];
+  }, [
+    definition.entryCommands,
+    definition.nodes,
+    definition.start,
+    describeNode,
+    direction,
+    executionOverlays,
+    layout,
+    openNodeId,
+    positions,
+    problems,
+    stepLabel,
+    t,
+    triggerOpen,
+  ]);
+  const [nodes, setNodes, onNodesChange] =
+    useNodesState<CanvasNode>(projectedNodes);
 
   useEffect(() => {
-    setNodes((current) => projectedNodes.map((node) => {
-      const previous = current.find((candidate) => candidate.id === node.id);
-      return {
-        ...node,
-        selected: previous?.selected ?? node.selected,
-        position: positions[node.id] ? node.position : previous?.position ?? node.position,
-      };
-    }));
-  }, [positions, projectedNodes, setNodes]);
+    setNodes((current) =>
+      projectedNodes.map((node) => {
+        const previous = current.find((candidate) => candidate.id === node.id);
+        return {
+          ...node,
+          measured: previous?.measured,
+          selected: previous?.selected ?? node.selected,
+        };
+      }),
+    );
+  }, [projectedNodes, setNodes]);
 
-  const changeNodes = useCallback((changes: NodeChange<CanvasNode>[]) => {
-    onNodesChange(changes);
-    for (const change of changes) {
-      if (change.type === "position" && change.position && change.dragging !== true) {
-        setNodePosition(change.id, workflowCanvasPosition(change.position, direction));
+  // A step added below the visible part comes into view.
+  const instance = useRef<ReactFlowInstance<CanvasNode, StepEdge> | null>(null);
+  const stepCount = definition.nodes.length;
+  const shownSteps = useRef(stepCount);
+  useEffect(() => {
+    if (shownSteps.current === stepCount) return;
+    shownSteps.current = stepCount;
+    const frame = window.requestAnimationFrame(
+      () => void instance.current?.fitView({ maxZoom: 1, padding: 0.12 }),
+    );
+    return () => window.cancelAnimationFrame(frame);
+  }, [stepCount]);
+
+  const changeNodes = useCallback(
+    (changes: NodeChange<CanvasNode>[]) => {
+      onNodesChange(changes);
+      for (const change of changes) {
+        if (!("id" in change) || change.id === TRIGGER_ID) {
+          if (change.type === "select" && change.selected) openTrigger();
+          continue;
+        }
+        if (change.type === "select" && change.selected) selectNode(change.id);
+        if (
+          change.type === "position" &&
+          change.position &&
+          change.dragging !== true
+        ) {
+          setNodePosition(
+            change.id,
+            workflowCanvasPosition(change.position, direction),
+          );
+        }
       }
-    }
-  }, [direction, onNodesChange, setNodePosition]);
+    },
+    [direction, onNodesChange, openTrigger, selectNode, setNodePosition],
+  );
 
-  const finishNodeDrag = useCallback((_: MouseEvent | TouchEvent, node: CanvasNode) => {
-    setNodePosition(node.id, workflowCanvasPosition(node.position, direction));
-  }, [direction, setNodePosition]);
+  const finishNodeDrag = useCallback(
+    (_: MouseEvent | TouchEvent, node: CanvasNode) => {
+      setNodePosition(
+        node.id,
+        workflowCanvasPosition(node.position, direction),
+      );
+    },
+    [direction, setNodePosition],
+  );
 
-  const edges = useMemo<Edge[]>(() => definition.nodes.flatMap((node) =>
-    workflowTransitions(node).map((transition) => ({
-      id: `${node.id}:${transition.handle}`,
-      source: node.id,
-      sourceHandle: transition.handle,
-      target: transition.target,
-      // Option labels are tenant text; the isolate keeps their punctuation in place on RTL pages.
-      label: transition.label ? `\u2068${transition.label}\u2069` : t(`bot.canvas.${transition.kind}`),
-      ariaLabel: t("bot.canvas.edge", { from: stepLabel(node.id), to: stepLabel(transition.target), transition: transition.label ?? t(`bot.canvas.${transition.kind}`) }),
-      type: "smoothstep",
-      markerEnd: { type: MarkerType.ArrowClosed },
-      deletable: false,
-      focusable: true,
-      domAttributes: { "aria-roledescription": t("bot.canvas.edgeRole") },
-    }))), [definition.nodes, stepLabel, t]);
+  const edges = useMemo<StepEdge[]>(() => {
+    const rows = new Map<string, number>();
+    const rowInto = (target: string) => {
+      const row = rows.get(target) ?? 0;
+      rows.set(target, row + 1);
+      return row;
+    };
+    const paths = definition.nodes.flatMap((node) =>
+      workflowTransitions(node).map((transition): StepEdge => {
+        const label = transition.label ?? t(`bot.canvas.${transition.kind}`);
+        return {
+          id: `${node.id}:${transition.handle}`,
+          source: node.id,
+          sourceHandle: transition.handle,
+          target: transition.target,
+          type: "step",
+          data: {
+            addLabel: t("bots.add.between", {
+              from: stepLabel(node.id),
+              to: stepLabel(transition.target),
+            }),
+            handle: transition.handle,
+            label: transition.kind === "next" ? undefined : label,
+            row: transition.kind === "next" ? 0 : rowInto(transition.target),
+            source: node.id,
+          },
+          ariaLabel: t("bot.canvas.edge", {
+            from: stepLabel(node.id),
+            to: stepLabel(transition.target),
+            transition: label,
+          }),
+          markerEnd: { type: MarkerType.ArrowClosed },
+          deletable: false,
+          focusable: true,
+          domAttributes: {
+            "aria-roledescription": t("bot.canvas.edgeRole"),
+          },
+        };
+      }),
+    );
+    if (!definition.nodes.some((node) => node.id === definition.start))
+      return paths;
+    return [
+      ...paths,
+      {
+        id: TRIGGER_ID,
+        source: TRIGGER_ID,
+        sourceHandle: "start",
+        target: definition.start,
+        type: "step",
+        data: {
+          addLabel: t("bots.add.first"),
+          handle: "start",
+          row: 0,
+          source: null,
+        },
+        markerEnd: { type: MarkerType.ArrowClosed },
+        deletable: false,
+        focusable: false,
+      },
+    ];
+  }, [definition.nodes, definition.start, stepLabel, t]);
 
-  const connect = useCallback((connection: Connection) => {
-    if (!connection.source || !connection.sourceHandle || !connection.target) return;
-    setDefinition({
-      ...definition,
-      nodes: definition.nodes.map((node) => node.id === connection.source
-        ? reconnectWorkflowNode(node, connection.sourceHandle!, connection.target!)
-        : node),
-    });
-  }, [definition, setDefinition]);
+  const connect = useCallback(
+    (connection: Connection) => {
+      if (
+        !connection.source ||
+        !connection.sourceHandle ||
+        !connection.target ||
+        connection.source === TRIGGER_ID ||
+        connection.target === TRIGGER_ID
+      )
+        return;
+      setDefinition({
+        ...definition,
+        nodes: definition.nodes.map((node) =>
+          node.id === connection.source
+            ? reconnectWorkflowNode(
+                node,
+                connection.sourceHandle!,
+                connection.target,
+              )
+            : node,
+        ),
+      });
+    },
+    [definition, setDefinition],
+  );
+
+  // Enter chooses a step; Enter on a chosen step goes on into its fields.
+  const enterChosenNode = (event: KeyboardEvent) => {
+    if (event.key !== "Enter" || event.ctrlKey || event.metaKey) return;
+    const node = (event.target as Element).closest(
+      ".react-flow__node.selected",
+    );
+    if (node !== event.target) return;
+    const nodeId = node.getAttribute("data-id");
+    if (!nodeId || nodeId === TRIGGER_ID) return;
+    event.preventDefault();
+    event.stopPropagation();
+    focusNode(nodeId);
+  };
 
   const ariaLabels: Partial<AriaLabelConfig> = {
     "node.a11yDescription.default": t("bot.canvas.nodeKeyboardHelp"),
     "node.a11yDescription.keyboardDisabled": t("bot.canvas.nodeKeyboardHelp"),
-    "node.a11yDescription.ariaLiveMessage": ({ x, y }) => t("bot.canvas.nodeMoved", { x: formatNumber(x, locale), y: formatNumber(y, locale) }),
+    "node.a11yDescription.ariaLiveMessage": ({ x, y }) =>
+      t("bot.canvas.nodeMoved", {
+        x: formatNumber(x, locale),
+        y: formatNumber(y, locale),
+      }),
     "edge.a11yDescription.default": t("bot.canvas.edgeKeyboardHelp"),
     "controls.ariaLabel": t("bot.canvas.controls"),
     "controls.zoomIn.ariaLabel": t("bot.canvas.zoomIn"),
@@ -197,45 +512,48 @@ export function WorkflowCanvas({
     "handle.ariaLabel": t("bot.canvas.handle"),
   };
 
-  return <section className="workflow-canvas" aria-labelledby="workflow-canvas-title">
-    <div className="bot-section-head"><div><h3 id="workflow-canvas-title">{t("bot.canvas.title")}</h3><p>{t("bot.canvas.help")}</p></div></div>
-    <div className="workflow-palette" role="group" aria-label={t("bot.canvas.palette")}>
-      {palette.map((item) => <button type="button" className="button secondary small" key={item.type} onClick={() => addNode(item.type)}>+ {item.label}</button>)}
+  return (
+    <div
+      aria-label={t("bot.canvas.region")}
+      className={`workflow-graph ${styles.canvas}`}
+      onKeyDownCapture={enterChosenNode}
+      role="region"
+    >
+      <AddBetweenContext.Provider value={addBetween}>
+        <ReactFlow
+          ariaLabelConfig={ariaLabels}
+          deleteKeyCode={null}
+          edges={edges}
+          edgesFocusable
+          edgesReconnectable={false}
+          edgeTypes={edgeTypes}
+          elementsSelectable
+          fitView
+          fitViewOptions={{ maxZoom: 1, padding: 0.12 }}
+          maxZoom={1.5}
+          minZoom={0.35}
+          nodeTypes={nodeTypes}
+          nodes={nodes}
+          nodesConnectable
+          nodesDraggable
+          nodesFocusable
+          onConnect={connect}
+          onInit={(flow) => {
+            instance.current = flow;
+          }}
+          onNodeClick={(_, node) =>
+            node.id === TRIGGER_ID ? openTrigger() : focusNode(node.id)
+          }
+          onNodeDragStop={finishNodeDrag}
+          onNodesChange={changeNodes}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background gap={24} size={1} />
+          {/* A map only helps once the flow no longer fits. */}
+          {stepCount > 12 ? <MiniMap pannable zoomable /> : null}
+          <Controls showInteractive={false} />
+        </ReactFlow>
+      </AddBetweenContext.Provider>
     </div>
-    <div className="workflow-graph" role="region" aria-label={t("bot.canvas.region")}>
-      <ReactFlow
-        ariaLabelConfig={ariaLabels}
-        defaultEdgeOptions={{ type: "smoothstep" }}
-        deleteKeyCode={null}
-        edges={edges}
-        edgesFocusable
-        edgesReconnectable={false}
-        elementsSelectable
-        fitView
-        fitViewOptions={phone ? { nodes: [{ id: definition.start }], minZoom: 0.75, maxZoom: 1 } : undefined}
-        maxZoom={1.5}
-        minZoom={0.35}
-        nodeTypes={nodeTypes}
-        nodes={nodes}
-        nodesConnectable
-        nodesDraggable
-        nodesFocusable
-        onConnect={connect}
-        onNodeClick={(_, node) => focusNode(node.id)}
-        onNodeDragStop={finishNodeDrag}
-        onNodesChange={changeNodes}
-        proOptions={{ hideAttribution: true }}
-      >
-        <Background gap={24} size={1} />
-        <MiniMap pannable zoomable />
-        <Controls showInteractive={false} />
-      </ReactFlow>
-    </div>
-  </section>;
-}
-
-function overlayTone(state: WorkflowExecutionState) {
-  if (state === "success") return "success";
-  if (state === "failure") return "danger";
-  return "warning";
+  );
 }

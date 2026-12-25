@@ -352,6 +352,7 @@ export function BotAutomation({
     }
   }, [flowCursor, loadingMoreFlows, requestError, t]);
   const editorSourceId = editor?.sourceId;
+  const editorSource = editorSourceId ? directFlows.find((flow) => String(flow.flow_version_id) === editorSourceId) : undefined;
   const editorStorageKey = editor?.storageKey;
   const editorMediaIds=editor?[...new Set(editor.definition.nodes.flatMap(node=>node.type==="send_media"&&node.assetId?[node.assetId]:[]))]:[];
   const editorMediaQuery=editorMediaIds.join(",");
@@ -824,6 +825,7 @@ export function BotAutomation({
           supportOwners={supportOwners}
           cancel={closeEditor}
           save={() => void saveFlow()}
+          publish={editorSource?.state === "DRAFT" ? () => { setError(null); setActivationTarget(editorSource); } : undefined}
           saving={saving}
           storageKey={editor.storageKey}
           initialSnapshot={editor.initialSnapshot}
