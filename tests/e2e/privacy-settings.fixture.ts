@@ -87,7 +87,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
       if (!canRead) {
         // The address alone must not open a section the role cannot read.
         if (role === "agent") {
-          // Agents have no settings at all, so the address leads to their inbox.
+          // An agent has no Settings at all and lands in the Inbox.
           await waitForTenantView(page, "inbox");
           await expect(page).toHaveURL(/\/app\?view=inbox$/u);
           await expect(page.locator("#settings-panel")).toHaveCount(0);

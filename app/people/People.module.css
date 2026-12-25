@@ -114,8 +114,9 @@
   align-items: flex-start;
   gap: var(--wx-space-1);
 }
+/* The note takes the tone of the badge above it; the shared text class is !important. */
 .status small:global(.warning-text) {
-  color: var(--warning);
+  color: var(--wx-hue-amber-text) !important;
 }
 .status small:global(.danger-text) {
   color: var(--danger);
