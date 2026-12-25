@@ -80,7 +80,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         );
       }
 
-      await page.goto("/app?view=settings");
+      await page.goto("/app?view=settings&tab=general");
       await expect(
         page.locator('[data-application-ready="true"]'),
       ).toBeVisible();
@@ -214,7 +214,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         "inspects and recovers exports from the requests table",
         { tag: owner ? "@desktop-only" : [] },
         async ({ page }) => {
-          await page.goto("/app?view=settings");
+          await page.goto("/app?view=settings&tab=general");
           await expect(
             page.locator('[data-application-ready="true"]'),
           ).toBeVisible();
@@ -385,7 +385,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
           return route.fulfill({ json: policy });
         });
 
-        await page.goto("/app?view=settings");
+        await page.goto("/app?view=settings&tab=general");
         await expect(
           page.locator('[data-application-ready="true"]'),
         ).toBeVisible();
@@ -508,7 +508,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
           }
         });
 
-        await page.goto("/app?view=settings");
+        await page.goto("/app?view=settings&tab=general");
         const workspace = await waitForTenantView(page, "settings");
         await expect(page.locator("html")).toHaveAttribute(
           "dir",
@@ -692,7 +692,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
           });
         });
 
-        await page.goto("/app?view=settings");
+        await page.goto("/app?view=settings&tab=general");
         await expect(
           page.locator('[data-application-ready="true"]'),
         ).toBeVisible();

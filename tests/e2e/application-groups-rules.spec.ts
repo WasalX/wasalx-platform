@@ -1,4 +1,5 @@
 import { expectAxeClean } from "../helpers/axe";
+import { closeAccount, navigateToView, openAccount } from "./shell";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
@@ -157,12 +158,11 @@ if (role === "tenant_owner") {
     await open(page, "groups");
     for (const language of ["en", "ar"] as const) {
       if (language === "ar") {
+        await openAccount(page);
         await page.getByRole("button", { name: "العربية" }).click();
         await expect(page.locator("html")).toHaveAttribute("lang", "ar");
-        await page
-          .locator("nav")
-          .getByRole("link", { name: "المجموعات", exact: true })
-          .click();
+        await closeAccount(page);
+        await navigateToView(page, "groups");
       }
       await refreshCounts();
       await expect(
@@ -180,13 +180,7 @@ if (role === "tenant_owner") {
         }),
       ).toBeVisible();
       // Client navigation preserves the refreshed fixture; a full SSR reload would restore its original groups.
-      await page
-        .locator("nav")
-        .getByRole("link", {
-          name: language === "en" ? "Rules" : "القواعد",
-          exact: true,
-        })
-        .click();
+      await navigateToView(page, "rules");
       await expect(
         page.locator("select option").filter({
           hasText:
@@ -276,12 +270,17 @@ if (role === "tenant_owner") {
       "90",
     );
     await expectAxeClean(page);
+    await openAccount(page);
     await page.getByRole("button", { name: "العربية" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+    await closeAccount(page);
     await expect(
       page.getByRole("heading", { name: "إعدادات سجل المجموعات" }),
     ).toBeVisible();
+    await openAccount(page);
     await page.getByRole("button", { name: "English" }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await closeAccount(page);
     await expect(
       page.getByRole("heading", { name: "Group history defaults" }),
     ).toBeVisible();

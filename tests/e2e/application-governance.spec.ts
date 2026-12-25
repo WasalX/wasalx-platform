@@ -1,3 +1,4 @@
+import { gotoSettingsList, openAccount } from "./shell";
 import { readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import {
   auditWorkspaceJourney,
@@ -72,9 +73,12 @@ test(
     const panel = page.getByRole("tabpanel");
     for (const language of ["English", "العربية"]) {
       if (language !== "English") {
+        await gotoSettingsList(page);
+        await openAccount(page);
         await page.getByRole("button", { name: language }).click();
         // #569: the switch reloads the document; wait for the Arabic one before reading the panel.
         await expect(page.locator("html")).toHaveAttribute("lang", "ar");
+        await page.goto("/app?view=settings&tab=privacy");
       }
       await expect(panel.getByRole("table")).toHaveCount(2);
       for (const width of [390, 320]) {

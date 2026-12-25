@@ -180,7 +180,7 @@ export function Settings({
       setNotice(null);
     }
     setSection(next);
-    syncUrlViewParams({ tab: next === "general" ? null : next }, "settings");
+    syncUrlViewParams({ tab: next }, "settings");
     return true;
   };
   useLayoutEffect(()=>{if(!loading)settingsNav.current?.querySelector<HTMLElement>(`#settings-tab-${activeSection}`)?.scrollIntoView({block:"nearest",inline:"nearest"})},[activeSection,loading]);

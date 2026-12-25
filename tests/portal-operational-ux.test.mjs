@@ -649,7 +649,7 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(page, /role: String\(dashboard\.tenant\.role \?\? ""\)/u);
   assert.match(app, /href=\{`\/app\?\$\{query\}`\}/u);
   assert.match(app, /event\.metaKey \|\|\s+event\.ctrlKey \|\|\s+event\.shiftKey \|\|\s+event\.altKey/u);
-  assert.match(app, /<LocaleSwitcher className=\{`top-locale-switcher /u);
+  assert.match(app, /<LocaleSwitcher\s+className=\{`top-locale-switcher /u);
   assert.match(await read("app/Shell.module.css"), /\.language button\[aria-pressed="true"\] \{\s*background: var\(--wx-color-surface\);/u);
   assert.match(app, /fetch\("\/api\/dashboard", \{ cache: "no-store"/u);
   assert.doesNotMatch(app, /useVisibleRefresh\(\(\) => \{[\s\S]{0,300}router\.refresh\(\)/u);

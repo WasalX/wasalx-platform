@@ -529,18 +529,24 @@ export function registerTeamActionJourneys(
 
         if (width === 390) {
           await expectArabicMobileFit(team);
-          for (const control of [
-            page.locator('button[aria-controls="primary-navigation"]'),
-            page.locator('button[aria-controls="operational-notifications"]'),
-          ]) {
-            await expectTouchTarget(control);
-            await keyboardFocus(control);
-            await page.keyboard.press("Enter");
-            await expect(control).toHaveAttribute("aria-expanded", "true");
-            await page.keyboard.press("Escape");
-            await expect(control).toHaveAttribute("aria-expanded", "false");
-            await expect(control).toBeFocused();
-          }
+          // The section's back button leads to the Settings list, which carries the shell's own controls.
+          const back = page.getByRole("button", { name: t("shell.back"), exact: true });
+          await expectTouchTarget(back);
+          await keyboardFocus(back);
+          await page.keyboard.press("Enter");
+          const people = page
+            .getByRole("navigation", { name: t("shell.place.settings"), exact: true })
+            .getByRole("link", { name: t("shell.settings.people"), exact: true });
+          await expectTouchTarget(people);
+          const control = page.locator('button[aria-controls="operational-notifications"]');
+          await expectTouchTarget(control);
+          await keyboardFocus(control);
+          await page.keyboard.press("Enter");
+          await expect(control).toHaveAttribute("aria-expanded", "true");
+          await page.keyboard.press("Escape");
+          await expect(control).toHaveAttribute("aria-expanded", "false");
+          await expect(control).toBeFocused();
+          await people.click();
 
           await team.getByRole("button", { name: t("tenant.team.actions.invite"), exact: true }).click();
           const dialog = page.getByRole("dialog");

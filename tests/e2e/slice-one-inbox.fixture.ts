@@ -738,7 +738,8 @@ export function registerSliceOneInboxJourneys(
         await dialog.accept();
       });
       await navigateToView(page, "overview");
-      await expect(page).toHaveURL(/\/app$/u);
+      // Agents land in the Inbox, so their Home names its view.
+      await expect(page).toHaveURL(role === "agent" ? /\/app\?view=overview$/u : /\/app$/u);
       expect(confirmation).toBe(t("tenant.settings.confirmLeave"));
       await navigateToView(page, "inbox");
       await ticket(page).click();

@@ -407,6 +407,7 @@ export async function captureTenantDesign(
             .first(),
         });
         await openAccount(page);
+        await expect(page.locator(".workspace-avatar")).toBeVisible();
         await expectInterfaceFont(locale, {
           workspaceAvatar: page.locator(".workspace-avatar"),
         });

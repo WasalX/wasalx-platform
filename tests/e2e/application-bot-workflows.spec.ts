@@ -167,7 +167,7 @@ installApplicationHooks();
     await expect(loading.locator('[aria-hidden="true"]')).toHaveCount(3);
     releaseCatalog();
     await expect(
-      page.getByRole("heading", { level: 1, name: "Workflows" }),
+      page.getByRole("heading", { level: 1, name: "Automation" }),
     ).toBeVisible();
 
     await open(page, "deliveries");
@@ -656,9 +656,10 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
   ).toBeVisible();
   await expect(page.getByText("Support team: Riyadh Operations")).toBeVisible();
 
+  // Agents have no Automation place; a linked screen carries its own name.
   await navigateToView(page, "plugins");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Plugins" }),
+    page.getByRole("heading", { level: 1, name: role === "agent" ? "Actions" : "Automation" }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Plugin catalog" }),
@@ -667,7 +668,7 @@ test("one-to-one bot configuration, simulation, handoff, and role boundaries sta
 
   await navigateToView(page, "routing");
   await expect(
-    page.getByRole("heading", { level: 1, name: "Client routing" }),
+    page.getByRole("heading", { level: 1, name: role === "agent" ? "Clients" : "Automation" }),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: "Configuration sources" }),

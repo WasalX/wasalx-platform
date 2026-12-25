@@ -55,6 +55,27 @@ export async function navigateToView(page: Page, view: string) {
   await expect(dialog).toHaveCount(0);
 }
 
+/** The full-page list of settings sections on a phone. */
+export async function gotoSettingsList(page: Page) {
+  await page.goto("/app?view=settings");
+  await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+}
+
+/** The avatar; the phone's Settings list shows the person's own row instead. */
+function accountTrigger(page: Page, copy: Readonly<Record<string, string>>) {
+  return page
+    .getByRole("button", { name: copy["shell.account"], exact: true })
+    .or(
+      page
+        .getByRole("navigation", {
+          name: copy["shell.place.settings"],
+          exact: true,
+        })
+        .getByRole("button"),
+    )
+    .filter({ visible: true });
+}
+
 /** The account page holds the workspace, language, appearance and sign-out. */
 export async function openAccount(page: Page) {
   const copy = await messages(page);
@@ -64,9 +85,7 @@ export async function openAccount(page: Page) {
     exact: true,
   });
   if (await heading.isVisible()) return;
-  await page
-    .getByRole("button", { name: copy["shell.account"], exact: true })
-    .click();
+  await accountTrigger(page, copy).click();
   await expect(heading).toBeVisible();
 }
 
@@ -89,6 +108,11 @@ export async function closeAccount(page: Page) {
 
 export async function setTheme(page: Page, theme: "light" | "dark") {
   const copy = await messages(page);
+  // A phone's settings section has no shell tools: the list one step back does.
+  const section = (await accountTrigger(page, copy).count())
+    ? null
+    : page.url();
+  if (section) await gotoSettingsList(page);
   await openAccount(page);
   const option = page.getByRole("button", {
     name: copy[`account.${theme}`],
@@ -97,4 +121,8 @@ export async function setTheme(page: Page, theme: "light" | "dark") {
   await option.click();
   await expect(option).toHaveAttribute("aria-pressed", "true");
   await closeAccount(page);
+  if (section) {
+    await page.goto(section);
+    await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
+  }
 }

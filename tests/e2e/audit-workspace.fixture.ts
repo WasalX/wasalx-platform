@@ -6,6 +6,7 @@ import { captureViewport } from "./viewport-capture";
 import { languageTag } from "../../lib/i18n/locales";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant";
+import { getMessages } from "../../lib/i18n/messages/index";
 
 export function registerAuditPagingJourney(locale: "en" | "ar", role: string) {
   if (role !== "auditor") return;
@@ -63,6 +64,7 @@ export function registerAuditPagingJourney(locale: "en" | "ar", role: string) {
 /** Public HTTP fixtures exercise presentation and download; controller projection is tested separately. */
 export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", role: string, info: TestInfo) {
   const copy: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
+  const shellCopy = getMessages(locale) as Readonly<Record<string, string>>;
   const actions = [
     ["group_workspace.ticket_linked", "groupTicketLinked"], ["group_workspace.read", "groupRead"],
     ["group_workspace.message_queued", "groupMessageQueued"], ["group_workspace.reaction_queued", "groupReactionQueued"],
@@ -98,14 +100,14 @@ export async function auditWorkspaceJourney(page: Page, locale: "en" | "ar", rol
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
   const exportButton = page.getByRole("button", { name: copy["tenant.audit.export.open"], exact: true });
   if (role === "agent") {
-    await expect(page.getByRole("link", { name: copy["shell.settings.audit"], exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: shellCopy["shell.settings.audit"], exact: true })).toHaveCount(0);
     await expect(page.locator(".audit-row")).toHaveCount(0);
     await expect(exportButton).toHaveCount(0);
     expect(requests).toEqual([]);
     return;
   }
-  await expect(page.getByRole("heading", { level: 1, name: copy["shell.settings.audit"], exact: true })).toBeVisible();
-  const heading = page.getByRole("heading", { level: 1, name: copy["shell.settings.audit"], exact: true });
+  await expect(page.getByRole("heading", { level: 1, name: shellCopy["shell.settings.audit"], exact: true })).toBeVisible();
+  const heading = page.getByRole("heading", { level: 1, name: shellCopy["shell.settings.audit"], exact: true });
   await page.getByRole("combobox", { name: copy["tenant.audit.scope.label"] }).selectOption("include");
   const entries = page.locator(".audit-row");
   await expect(entries).toContainText(actions.map(([, key]) => copy[`tenant.audit.action.${key}`]));

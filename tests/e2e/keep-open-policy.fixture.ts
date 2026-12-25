@@ -16,6 +16,8 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   await page.route("**/api/**", async route => {
     const request = route.request(), path = new URL(request.url()).pathname;
     if (["GET", "HEAD"].includes(request.method())) { await route.continue(); return; }
+    // The shell reads its waiting count and availability over POST; the read fixture answers those two and nothing else.
+    if (path === "/api/inbox" && ["WAITING_SUMMARY", "AVAILABILITY_SHOW"].includes(request.postDataJSON()?.operation)) { await route.fallback(); return; }
     expect(request.method()).toBe("POST");
     expect(path === "/api/bot-flows" || /^\/api\/bot-flows\/[^/]+\/clone$/u.test(path), "only immutable fixture drafts may be written").toBe(true);
     expect(request.headers()["idempotency-key"]).toBeTruthy();

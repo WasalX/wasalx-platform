@@ -1,5 +1,5 @@
 import { navigateToView } from "./shell";
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import type { TeamAccessData } from "../../lib/control-plane-data";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
@@ -110,7 +110,7 @@ export function registerUrlStateJourneys(
   if (role === "tenant_admin") {
     test("Team member search and section tabs persist in the URL across reload and history", async ({
       page,
-    }, testInfo) => {
+    }) => {
       await page.route("**/api/team", (route) =>
         route.fulfill({ json: teamData }),
       );
@@ -271,8 +271,8 @@ export function registerUrlStateJourneys(
           `settings-tab-${key}`,
         );
         await expect
-          .poll(() => urlParam(page, "tab"))
-          .toBe(key === "general" ? null : key);
+          .poll(() => urlParam(page, "tab") ?? "general")
+          .toBe(key);
       };
 
       await open(page, "settings");
@@ -326,16 +326,23 @@ export function registerUrlStateJourneys(
         name: t("tenant.quickJump.group.sections"),
         exact: true,
       });
+      // The search dialog uses the names of the Settings list; two older sections keep their own.
+      const sectionLabel = (key: string) =>
+        t(
+          key === "identity" || key === "groupHistory"
+            ? `tenant.settings.sections.${key}`
+            : `shell.settings.${key === "security" ? "signIn" : key}`,
+        );
       const sectionOption = (key: string) =>
         sectionsGroup.getByRole("option").filter({
           has: page.locator("b", {
-            hasText: t(`tenant.settings.sections.${key}`),
+            hasText: new RegExp(`^${sectionLabel(key)}$`, "u"),
           }),
         });
 
       await navigateToView(page, "team");
       await waitForTenantView(page, "team");
-      // At 760 px and below the Quick Jump trigger is hidden by design (QuickJumpTrigger.module.css).
+      // On a phone an open Settings section shows its own back button instead of the shell tools.
       if (testInfo.project.name === "mobile-390") {
         await expect(trigger).toBeHidden();
         return;
@@ -343,9 +350,19 @@ export function registerUrlStateJourneys(
       await trigger.click();
       await expect(dialog).toBeVisible();
       await expect(sectionsGroup.getByRole("option").locator("b")).toHaveText(
-        ["general", "identity", "security", "groupHistory", "privacy"].map(
-          (key) => t(`tenant.settings.sections.${key}`),
-        ),
+        [
+          "general",
+          "identity",
+          "security",
+          "groupHistory",
+          "privacy",
+          "hours",
+          "targets",
+          "replies",
+          "tags",
+          "rating",
+          "teams",
+        ].map(sectionLabel),
       );
       await sectionOption("privacy").click();
       await expect(dialog).toHaveCount(0);
@@ -365,7 +382,7 @@ export function registerUrlStateJourneys(
   if (role === "supervisor") {
     test("Audit category filter, exact timestamps, clear action, and query and scope URL state", async ({
       page,
-    }, testInfo) => {
+    }) => {
       await page.clock.setFixedTime(new Date(now));
       await page.route("**/api/audit?*", (route) =>
         route.fulfill({ json: auditRows }),

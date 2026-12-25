@@ -14,6 +14,8 @@ import {
 import type { ChatGPTUser } from "./chatgpt-auth";
 import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
+import { HomeOverview } from "./Home";
+import { MetaCostDisclosure } from "./MetaCostDisclosure";
 import { NotificationCenter } from "./NotificationCenter";
 import { PAGE_ACTIONS_ID } from "./PageActions";
 import { attentionCount, issueDeliveries, type DashboardData, type NavigationTarget } from "./dashboard-data";
@@ -41,8 +43,6 @@ import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { type RecordRow, type ConnectionDetailRow, isDuplicateIdentityRejection, apiError, WorkspaceLoading, SectionLoading, safeNavigationTarget } from "./tenant-ui";
 import { readUrlQueryParam } from "./url-view-state";
 
-const HomeOverview = lazy(async () => ({ default: (await import("./Home")).HomeOverview }));
-const MetaCostDisclosure = lazy(async () => ({ default: (await import("./MetaCostDisclosure")).MetaCostDisclosure }));
 const InboxWorkspace = lazy(async () => ({ default: (await import("./InboxWorkspace")).InboxWorkspace }));
 const SupportTeams = lazy(async () => ({ default: (await import("./SupportTeams")).SupportTeams }));
 const MailboxAdministration = lazy(async () => ({ default: (await import("./MailboxAdministration")).MailboxAdministration }));
@@ -136,7 +136,7 @@ const hasSections = (view: string) => view === "settings" || view === "team";
 
 function validSectionTab(view: string, tab: string | null | undefined, role: TenantRole, isPrivateDemo: boolean) {
   if (!tab) return null;
-  if (view === "settings") return canAccessSettingsTab(tab, role, isPrivateDemo) ? tab : null;
+  if (view === "settings") return [tab, "general"].find(id => canAccessSettingsTab(id, role, isPrivateDemo)) ?? null;
   if (view === "team") return tab === "accounts" || (tab === "teams" && can(role, "team:write")) ? tab : null;
   return null;
 }
@@ -728,7 +728,8 @@ function TenantWasalXApp({
     const restore = (event?: PopStateEvent) => {
       const requested = new URL(window.location.href).searchParams.get("view") ?? landing;
       const next = visibleViewIds.split(",").includes(requested) ? requested : landing;
-      const requestedTab = validSectionTab(next, new URL(window.location.href).searchParams.get("tab"), role, isPrivateDemo);
+      const tabParameter = new URL(window.location.href).searchParams.get("tab");
+      const requestedTab = validSectionTab(next, tabParameter, role, isPrivateDemo);
       const sectionChanged = Boolean(event) && next === view && requestedTab !== sectionTab;
       if ((next !== view || sectionChanged) && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) {
         window.history.pushState({ wasalxView: view }, "", navigationUrl(window.location.href, view, {

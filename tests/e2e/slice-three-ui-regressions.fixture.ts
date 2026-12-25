@@ -245,7 +245,7 @@ export function registerSliceThreeUiRegressions(
   }
 
   // #1320 + #1349: URL parameter persistence across reload, popstate, and view-switch cleanup.
-  async function verifyUrlParameterPersistence(page: Page, testInfo: TestInfo) {
+  async function verifyUrlParameterPersistence(page: Page) {
     // 1. BotAutomation (tab)
     await open(page, "automation");
     const assignmentsTab = page.getByRole("tab", {
@@ -562,7 +562,7 @@ export function registerSliceThreeUiRegressions(
         await test.step("Sidebar groups expose localized names and collapse cleanly on tablet", () =>
           verifyPlacesAndSettingsGroups(page, testInfo));
         await test.step("View tabs, filters, and search queries persist across reload and popstate", () =>
-          verifyUrlParameterPersistence(page, testInfo));
+          verifyUrlParameterPersistence(page));
         await test.step("Group Inbox renders owner-aware empty copy and inline 403/503 alerts without overflow", () =>
           verifyGroupInboxEmptyAndErrors(page));
         await test.step("Managed Groups hides select-all controls when filtered empty and restores them", () =>
@@ -601,8 +601,8 @@ export function registerSliceThreeUiRegressions(
   if (role === "tenant_admin") {
     test("View tabs, filters, and search queries persist across reload and popstate and clear on view switch", async ({
       page,
-    }, testInfo) => {
-      await verifyUrlParameterPersistence(page, testInfo);
+    }) => {
+      await verifyUrlParameterPersistence(page);
     });
 
     test("Group Inbox renders owner-aware empty copy and inline 403/503 alerts without overflow", async ({

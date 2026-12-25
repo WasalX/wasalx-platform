@@ -1,6 +1,7 @@
 import { openAccount } from "./shell";
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
+import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import {expect,test} from '@playwright/test';
 import {captureViewport} from './viewport-capture';
 import {englishTenantMessages} from '../../lib/i18n/messages/en/tenant';
@@ -47,6 +48,7 @@ test('approved managed terms record intent without a funding or send-ready claim
   await route.continue();
  });
   await installMetaRoutingReadFixture(page);
+  await installWorkspaceReadFixture(page,role);
  await page.goto(`/app?view=connections&connection=${id}`);await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
  const policySelector=`section[aria-labelledby="payment-policy-${id}"]`;
  const section=page.locator(policySelector);

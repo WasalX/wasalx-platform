@@ -1,4 +1,4 @@
-import { openAccount } from "./shell";
+import { closeAccount, openAccount } from "./shell";
 import { expectAxeClean } from "../helpers/axe";
 import {
   registerSliceThreeAccessJourneys,
@@ -58,6 +58,7 @@ installApplicationHooks();
     await openAccount(page);
     await page.getByRole("button", { name: "English" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await closeAccount(page);
     await expect(
       page.getByRole("heading", { name: "Retention and deletion policy" }),
     ).toBeVisible();
@@ -184,7 +185,7 @@ installApplicationHooks();
     await expect(
       page.getByRole("heading", { level: 1, name: "Inbox", exact: true }),
     ).toHaveCount(1);
-    await expect(page).toHaveURL(/^http:\/\/localhost:\d+\/app\/?$/u);
+    await expect(page).toHaveURL(/^http:\/\/localhost:\d+\/app\?view=inbox$/u);
   },
 );
 

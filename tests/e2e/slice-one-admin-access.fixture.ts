@@ -54,7 +54,7 @@ export function registerSliceOneAdminAndAccessJourneys(
           await expect(
             page.locator('[data-application-ready="true"]'),
           ).toBeVisible();
-          await expect(page).toHaveURL(/\/app$/u);
+          await expect(page).toHaveURL(/\/app\?view=inbox$/u);
           await expect(
             page.getByRole("heading", { level: 1, name: t("shell.place.inbox") }),
           ).toHaveCount(1);

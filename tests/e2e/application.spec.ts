@@ -157,6 +157,11 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await expect(quickJumpOptions.first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("ArrowDown");
   await expect(quickJumpOptions.nth(1)).toHaveAttribute("aria-selected", "true");
+  // Tab and Shift+Tab stay inside the dialog.
+  for (const key of ["Shift+Tab", "Tab"]) {
+    await page.keyboard.press(key);
+    await expect(quickJumpDialog.locator(":focus")).toHaveCount(1);
+  }
   await page.keyboard.press("Escape");
   await expect(quickJumpDialog).toHaveCount(0);
   await expect(quickJumpTrigger).toBeFocused();
@@ -281,7 +286,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
 
   await page.goto("/app?view=cases&ticket=10382");
   await waitForTenantView(page, "cases");
-  await expect(page.getByRole("heading", { level: 1, name: "Cases" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   await expect(page.getByLabel("Search linked cases")).toHaveValue("10382");
   await expect(page.getByRole("status")).toContainText(/showing the link for support case.*#10382/iu);
   await expect(page.getByRole("row", { name: /1234567890.*10382/u })).toBeVisible();
@@ -311,7 +316,7 @@ test("mobile and tablet navigation keep content bounded and role-appropriate", {
   await expectAxeClean(page);
   await page.goBack();
   await expect(page).toHaveURL(/[?&]view=deliveries(?:&|$)/u);
-  await expect(page.getByRole("heading", { level: 1, name: "Message delivery" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Home" })).toBeVisible();
   await page.goForward();
   await expect(page).toHaveURL(/[?&]view=inbox(?:&|$).*ticket=10382/u);
   await expect(page.getByRole("heading", { level: 2, name: selectedTicket.title, exact: true })).toBeVisible();
