@@ -3670,20 +3670,6 @@ function zammadGroupId(name: string) {
     ["Returns", "6"],
   ]).get(name);
 }
-export async function restartConnection(id: string, actor: string) {
-  const item = connections.find((row) => row.id === id);
-  if (item) {
-    item.state = "CONNECTING";
-    item.action_reason = null;
-    item.last_event_at = now();
-  }
-  record(
-    actor,
-    "connection.restart_requested",
-    id,
-    "Started a safe connection recovery",
-  );
-}
 export async function toggleGroup(id: string, enabled: boolean, actor: string) {
   const item = groups.find((row) => row.id === id);
   if (item) {

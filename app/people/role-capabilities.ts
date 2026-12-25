@@ -45,7 +45,6 @@ export const ROLE_CAPABILITIES = [
   see: readonly Permission[];
 }[];
 
-export type RoleCapability = (typeof ROLE_CAPABILITIES)[number];
 export type CapabilityLevel = "full" | "view" | "none";
 
 export function capabilityLevel(

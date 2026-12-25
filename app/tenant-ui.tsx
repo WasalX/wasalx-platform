@@ -7,7 +7,7 @@ import { MarketingIcon, type IconName } from "./MarketingIcon";
 import { MessageStatus, messageStatusView } from "./MessageStatus";
 import { IconButton } from "./design-system/kit";
 import deliveryStyles from "./Deliveries.module.css";
-import { formatDateTime, formatDuration, formatNativeDateValue, formatPastRelativeTime, formatRelativeTime } from "../lib/i18n/format.ts";
+import { formatDateTime, formatNativeDateValue, formatPastRelativeTime, formatRelativeTime } from "../lib/i18n/format.ts";
 import { localizedUiError } from "../lib/ui-error.ts";
 import { hasOpenModalDialog, isEditableShortcutTarget } from "./quick-jump-access.ts";
 
@@ -71,10 +71,6 @@ export function RelativeTime({ value, pastOnly = false }: { value: unknown; past
       {pastOnly ? formatPastRelativeTime(date, locale, renderedAt) : formatRelativeTime(date, locale, renderedAt)}
     </time>
   );
-}
-
-export function duration(value: unknown, locale: "en" | "ar") {
-  return formatDuration(Math.max(0, Number(value ?? 0)), locale);
 }
 
 export function exactTime(value: unknown, locale: "en" | "ar", fallback: string) {
