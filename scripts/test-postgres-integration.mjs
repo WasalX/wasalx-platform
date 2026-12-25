@@ -5139,6 +5139,10 @@ try{
     has_function_privilege('wasalx_app','app.claim_invitation_email_jobs(uuid, integer)','EXECUTE') AS app_mail_claim,
     has_function_privilege('wasalx_invitation_mailer','app.claim_invitation_email_jobs(uuid, integer)','EXECUTE') AS mailer_claim,
     has_function_privilege('wasalx_app','app.accept_tenant_invitation(text, text, text, text)','EXECUTE') AS app_accept_invitation,
+    has_function_privilege('wasalx_app','app.preview_tenant_invitation(text)','EXECUTE') AS app_preview_invitation,
+    has_function_privilege('public','app.preview_tenant_invitation(text)','EXECUTE') AS public_preview_invitation,
+    has_function_privilege('wasalx_app','app.begin_invitation_account(text)','EXECUTE') AS app_begin_account,
+    has_function_privilege('public','app.begin_invitation_account(text)','EXECUTE') AS public_begin_account,
     has_function_privilege('wasalx_app','app.activate_tenant_identity_policy(uuid, bigint, text)','EXECUTE') AS app_activate_policy,
     has_function_privilege('wasalx_provisioning_client','app.activate_tenant_identity_policy(uuid, bigint, text)','EXECUTE') AS provisioner_activate_policy,
     has_table_privilege('wasalx_app','tenant_invitations','SELECT') AS app_read_invitation_table,
@@ -5162,6 +5166,7 @@ try{
     has_column_privilege('wasalx_invitation_mailer','tenant_invitation_email_outbox','token_ciphertext','SELECT') AS mailer_read_invite_ciphertext`);
   assert.deepEqual(tenantAdministrationPrivileges.rows[0],{
     app_mail_claim:false,mailer_claim:true,app_accept_invitation:true,
+    app_preview_invitation:true,public_preview_invitation:false,app_begin_account:true,public_begin_account:false,
     app_activate_policy:false,provisioner_activate_policy:true,
     app_read_invitation_table:false,app_insert_invitation_table:false,app_update_invitation_table:false,
     app_delete_invitation:false,app_read_invitation_email:true,app_read_invitation_token_hash:false,
@@ -5207,6 +5212,21 @@ try{
     ]);
     assert.deepEqual(permittedInvitationUpdate.rows,[{state:"PENDING",version:"2"}]);
   }finally{await app.query("ROLLBACK")}
+  const previewInvitation=async token=>(await app.query("SELECT * FROM app.preview_tenant_invitation($1)",[token])).rows;
+  const invitationPreview=await previewInvitation("d".repeat(64));
+  assert.deepEqual(invitationPreview.map(row=>[Object.keys(row).sort(),row.invited_email]),
+    [[["invited_email","invited_name","tenant_name"],"invitee@a.invalid"]]);
+  assert.deepEqual(await previewInvitation("0".repeat(64)),[]);
+  const accountAudits=()=>tenant("10000000-0000-4000-8000-000000000001",async()=>(await app.query(
+    "SELECT actor_type,new_value FROM audit_events WHERE action='account.sign_in_created'",
+  )).rows);
+  await assert.rejects(()=>app.query("SELECT * FROM app.begin_invitation_account($1)",["0".repeat(64)]),error=>error.code==="P0002");
+  await app.query("BEGIN");
+  await app.query("SELECT * FROM app.begin_invitation_account($1)",["d".repeat(64)]);
+  await app.query("ROLLBACK");
+  assert.deepEqual(await accountAudits(),[],"a failed account creation leaves no audit event");
+  assert.deepEqual((await app.query("SELECT * FROM app.begin_invitation_account($1)",["d".repeat(64)])).rows,[{invited_email:"invitee@a.invalid"}]);
+  assert.deepEqual(await accountAudits(),[{actor_type:"SYSTEM",new_value:{source:"INVITATION"}}]);
   const acceptedInvitation=await app.query(
     "SELECT tenant_id,user_id,membership_role FROM app.accept_tenant_invitation($1,$2,$3,$4)",
     ["d".repeat(64),"oidc-invitee-a","invitee@a.invalid","Invitee A"],
@@ -5218,6 +5238,8 @@ try{
       "d".repeat(64),"oidc-invitee-a","invitee@a.invalid","Invitee A",
     ],
   ),error=>error.code==="P0002");
+  assert.deepEqual(await previewInvitation("d".repeat(64)),[],"a used invitation reveals nothing");
+  await assert.rejects(()=>app.query("SELECT * FROM app.begin_invitation_account($1)",["d".repeat(64)]),error=>error.code==="P0002");
   const acceptedInvitationEvidence=await tenant("10000000-0000-4000-8000-000000000001",()=>app.query(`SELECT
     (SELECT count(*)::integer FROM tenant_memberships WHERE user_id=$1) AS memberships,
     (SELECT count(*)::integer FROM audit_events WHERE action='team.invitation_accepted' AND actor_id=$1::text) AS audits`,[

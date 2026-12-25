@@ -59,8 +59,7 @@ export class InvitationRequestTooLargeError extends Error {
   }
 }
 
-export async function readBoundedInvitationRequest(request: Request, timeoutMs = 5_000) {
-  const maximumBytes = 512;
+export async function readBoundedInvitationRequest(request: Request, timeoutMs = 5_000, maximumBytes = 512) {
   const declaredHeader = request.headers.get("content-length");
   if (declaredHeader !== null) {
     const declared = Number(declaredHeader);
@@ -106,6 +105,7 @@ export function invitationAuthorizationUrl(
   transaction: InvitationOidcTransaction,
   challenge: string,
   locale: Locale = "en",
+  email?: string,
 ) {
   const config = invitationOidcConfiguration();
   const url = new URL(config.authorizationEndpoint);
@@ -123,6 +123,8 @@ export function invitationAuthorizationUrl(
     ui_locales: locale,
   }).toString();
   url.searchParams.set("acr_values", required("OIDC_PRIVILEGED_ACR_VALUES"));
+  // The provider fills in the invited address, so nobody signs in with another one by mistake.
+  if (email) url.searchParams.set("login_hint", email);
   return url;
 }
 

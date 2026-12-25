@@ -23,6 +23,11 @@ const baseUrl = adminBaseUrl();
 const portalClientId = "wasalx-portal";
 const qualificationZammadClientId = "wasalx-00000000000040008000000000000001";
 const platformClientId = "wasalx-platform-portal";
+const provisionerClientId = "wasalx-account-provisioner";
+const provisionerSecret = process.env.WASALX_IDENTITY_PROVISIONER_SECRET ?? "";
+if (provisionerSecret && !/^[\x21-\x7e]{32,256}$/u.test(provisionerSecret)) {
+  throw new Error("WASALX_IDENTITY_PROVISIONER_SECRET must be 32 to 256 printable characters");
+}
 
 class BootstrapLookupError extends Error {}
 
@@ -194,7 +199,7 @@ async function lookupClient(token, realm, clientId) {
   return client.id;
 }
 
-async function reconcilePublicClient(token, realm, desired, existingId) {
+async function reconcileClient(token, realm, desired, existingId) {
   stage = `${realm} client reconciliation`;
   const response = await adminRequest(
     baseUrl, token, realm,
@@ -294,6 +299,7 @@ async function reconcile(token, qualificationOwner, qualificationOwnerId, isolat
     await reconcileTotpEnrollment(token, "wasalx", isolationOwnerUsername);
   }
   await reconcilePublicClients(token, config);
+  await reconcileAccountProvisioner(token);
   stage = "platform password reset";
   await resetPassword(token, "wasalx-platform", platformOperatorUsername, platformPassword);
   await reconcileTotpEnrollment(token, "wasalx-platform", platformOperatorUsername);
@@ -426,7 +432,51 @@ async function reconcilePublicClients(token, { portalOrigin, portalBackchannelOr
     updates.push({ realm, client, id });
   }
   for (const { realm, client, id } of updates) {
-    await reconcilePublicClient(token, realm, client, id);
+    await reconcileClient(token, realm, client, id);
+  }
+}
+
+// The control API signs in as this client to create accounts for invitees. It holds
+// manage-users in the staff realm and nothing else; operators live in another realm.
+async function reconcileAccountProvisioner(token) {
+  if (!provisionerSecret) return;
+  const realm = "wasalx";
+  const existingId = await lookupClient(token, realm, provisionerClientId);
+  await reconcileClient(token, realm, {
+    clientId: provisionerClientId,
+    name: "WasalX account provisioner",
+    enabled: true,
+    publicClient: false,
+    bearerOnly: false,
+    standardFlowEnabled: false,
+    implicitFlowEnabled: false,
+    directAccessGrantsEnabled: false,
+    serviceAccountsEnabled: true,
+    fullScopeAllowed: false,
+    clientAuthenticatorType: "client-secret",
+    secret: provisionerSecret,
+    protocol: "openid-connect",
+    redirectUris: [],
+    webOrigins: [],
+    defaultClientScopes: ["basic", "roles", "kc-admin-api"],
+    optionalClientScopes: [],
+  }, existingId);
+  const id = existingId ?? await lookupClient(token, realm, provisionerClientId);
+  const managementId = await lookupClient(token, realm, "realm-management");
+  stage = `${realm} account provisioner role`;
+  const read = async path => {
+    const response = await adminRequest(baseUrl, token, realm, path);
+    if (!response.ok) throw new Error(`Keycloak account provisioner lookup failed for ${realm}`);
+    return readJson(response);
+  };
+  const account = await read(`/clients/${id}/service-account-user`);
+  const role = await read(`/clients/${managementId}/roles/manage-users`);
+  for (const path of [
+    `/users/${account.id}/role-mappings/clients/${managementId}`,
+    `/clients/${id}/scope-mappings/clients/${managementId}`,
+  ]) {
+    const response = await adminRequest(baseUrl, token, realm, path, "POST", [role]);
+    if (response.status !== 204) throw new Error(`Keycloak account provisioner role failed for ${realm}`);
   }
 }
 
@@ -476,6 +526,7 @@ try {
       throw new BootstrapLookupError("Keycloak seeded isolation user is missing for wasalx");
     }
     await reconcilePublicClients(token, clientOrigins, { requireExisting: true });
+    await reconcileAccountProvisioner(token);
     process.stdout.write("Keycloak existing realms and users verified. Public clients reconciled.\n");
   } else {
     await reconcile(token, qualificationOwner, qualificationOwnerId, isolationOwner, isolationOwnerId, reconciliationConfig);

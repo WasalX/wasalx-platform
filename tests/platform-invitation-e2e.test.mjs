@@ -4,6 +4,7 @@ import { assertSignedInvitationBrowserJourneys } from "./support/slice-three-inv
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { assertNativeStepUpJourneys, prepareNativeStepUp } from "./support/slice-three-keycloak-step-up.fixture.mjs";
+import { assertInvitedAccountJourneys } from "./support/invited-account.fixture.mjs";
 import test from "node:test";
 import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
 import { assertSignedAuditDownloads } from "./support/signed-audit-downloads.mjs";
@@ -473,6 +474,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     // Invitation cases observe every fetch while the simulated provider is installed.
     const native = await prepareNativeStepUp({ freePort, nativeTenantRuntime });
     try {
+      await assertInvitedAccountJourneys(t, resources, native);
       await assertNativeStepUpJourneys(t, resources, native);
     } finally {
       await native.close();

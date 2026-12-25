@@ -33,6 +33,28 @@ export class DatabaseService implements OnModuleDestroy {
     ]);
     return result.rows[0]??null;
   }
+  async previewTenantInvitation(tokenHash:string){
+    const result=await this.pool.query<{invited_email:string;invited_name:string|null;tenant_name:string}>(
+      "SELECT * FROM app.preview_tenant_invitation($1)",[tokenHash],
+    );
+    return result.rows[0]??null;
+  }
+  /** Audits and locks the invitation while `create` runs; a failure leaves neither. */
+  async withInvitationAccount<T>(tokenHash:string,create:(email:string)=>Promise<T>){
+    const client=await this.pool.connect();
+    try{
+      await client.query("BEGIN");
+      const {rows}=await client.query<{invited_email:string}>("SELECT * FROM app.begin_invitation_account($1)",[tokenHash]);
+      const result=await create(rows[0]!.invited_email);
+      await client.query("COMMIT");
+      return result;
+    }catch(error){
+      await client.query("ROLLBACK");
+      throw error;
+    }finally{
+      client.release();
+    }
+  }
   async resolveWahaWebhookRoute(routeHash:string){const result=await this.pool.query<WebhookRoute>("SELECT * FROM app.resolve_waha_webhook_route($1)",[routeHash]);return result.rows[0]??null}
   async resolveMetaWebhookRoute(externalKey:string){const result=await this.pool.query<WebhookRoute>("SELECT * FROM app.resolve_meta_webhook_route($1)",[externalKey]);return result.rows[0]??null}
   async metaTestStatusRecipientLink(route:WebhookRoute,status:Record<string,unknown>,appId=process.env.META_APP_ID??""){

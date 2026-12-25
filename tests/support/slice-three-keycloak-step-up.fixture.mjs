@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
+import { addAccountProvisioner } from "./invited-account.fixture.mjs";
 import { pollFor } from "./poll-for.mjs";
 import {
   storedSession,
@@ -95,12 +96,17 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
       (client) => client.clientId === "wasalx-portal",
     );
     assert.ok(portal);
-    portal.redirectUris = [origin + "/auth/callback"];
+    portal.redirectUris = [
+      origin + "/auth/callback",
+      origin + "/invitations/callback",
+    ];
     portal.webOrigins = [origin];
     portal.attributes = {
       "pkce.code.challenge.method":
         portal.attributes["pkce.code.challenge.method"],
     };
+    const provisionerSecret = randomBytes(32).toString("hex");
+    addAccountProvisioner(realm, provisionerSecret);
     const realmFile = join(scratch, realm.realm + "-realm.json");
     await writeFile(realmFile, JSON.stringify(realm), {
       mode: 0o644,
@@ -150,7 +156,9 @@ export async function prepareNativeStepUp({ freePort, nativeTenantRuntime }) {
       60_000,
       250,
     );
-    stopPortal = await nativeTenantRuntime(issuer, portalPort);
+    stopPortal = await nativeTenantRuntime(issuer, portalPort, {
+      IDENTITY_PROVISIONER_CLIENT_SECRET: provisionerSecret,
+    });
     return { actors, issuer, origin, close };
   } catch (error) {
     await close();

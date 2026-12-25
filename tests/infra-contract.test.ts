@@ -542,6 +542,8 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
   const operatorId = "10000000-0000-4000-8000-000000000002";
   const isolationEmail = "isolation@fixture.example.edu";
   const tenantUsers = "/admin/realms/wasalx/users";
+  const provisionerPath = "/admin/realms/wasalx/clients/wasalx-account-provisioner-0";
+  const managementPath = "/admin/realms/wasalx/clients/realm-management-0";
   const platformUsers = "/admin/realms/wasalx-platform/users";
   const ownerPath = `${tenantUsers}/${ownerId}`;
   const isolationPath = `${tenantUsers}/${isolationId}`;
@@ -572,6 +574,10 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
       configError: /^Error: WASALX_PORTAL_PUBLIC_ORIGIN is invalid$/u },
     { name: "preserve updates existing clients to the review origin without changing users", mode: preserve,
       existingIsolation: "example.isolation", portalOrigin: reviewOrigin },
+    { name: "preserve adds the account provisioner when its secret is set", mode: preserve,
+      existingIsolation: "example.isolation", provisionerSecret: "synthetic-provisioner-secret-0123456789" },
+    { name: "a short account provisioner secret fails before login", provisionerSecret: "too-short",
+      configError: /WASALX_IDENTITY_PROVISIONER_SECRET must be 32 to 256 printable characters/u },
     { name: "preserve fails closed on a lookup error", mode: preserve, realmStatus: 503, preserveError: /wasalx realm lookup/u },
     { name: "preserve refuses a missing required isolation owner", mode: preserve, preserveError: /seeded isolation user is missing/u },
     { name: "preserve refuses an ambiguous user lookup", mode: preserve, ambiguousUser: true, preserveError: /user lookup was ambiguous/u },
@@ -603,6 +609,7 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
         WASALX_PLATFORM_OPERATOR_PASSWORD: scenario.mode ? undefined : "synthetic-operator-password",
         WASALX_QUALIFICATION_OWNER_EMAIL: "",
         WASALX_ISOLATION_OWNER_EMAIL: isolationEmail,
+        WASALX_IDENTITY_PROVISIONER_SECRET: scenario.provisionerSecret,
         WASALX_KEYCLOAK_SMTP_HOST: scenario.smtpHost ?? "",
         WASALX_KEYCLOAK_SMTP_PORT: "",
         WASALX_KEYCLOAK_SMTP_FROM: "",
@@ -646,7 +653,8 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
           const body = JSON.parse(String(init?.body));
           writes.push({ method, path, body });
           if (method === "POST" && path === tenantUsers) users.set(isolationPath, { ...body, id: isolationId });
-          return new Response(null, { status: method === "POST" ? 201 : 204 });
+          const created = method === "POST" && !path.includes("-mappings/");
+          return new Response(null, { status: created ? 201 : 204 });
         }
         if (path === "/admin/realms/wasalx" || path === "/admin/realms/wasalx-platform") {
           return scenario.realmStatus
@@ -662,6 +670,8 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
               redirectUris: ["http://127.0.0.1:3000/auth/callback"], webOrigins: ["http://127.0.0.1:3000"] })));
         }
         if (path.endsWith("/credentials")) return Response.json([]);
+        if (path === `${provisionerPath}/service-account-user`) return Response.json({ id: "provisioner-user" });
+        if (path === `${managementPath}/roles/manage-users`) return Response.json({ id: "manage-users-id", name: "manage-users" });
         if (path === tenantUsers || path === platformUsers) {
           if (scenario.ambiguousUser) return Response.json([{ id: "first" }, { id: "second" }]);
           const field = searchParams.has("email") ? "email" : "username";
@@ -693,6 +703,23 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
       } finally {
         stderr.mock.restore();
         process.exitCode = previousExitCode;
+      }
+      if (scenario.provisionerSecret) {
+        const [client, ...grants] = writes.splice(3);
+        assert.equal(client.path, provisionerPath);
+        const { publicClient, serviceAccountsEnabled, fullScopeAllowed, standardFlowEnabled, directAccessGrantsEnabled, secret } = client.body;
+        assert.deepEqual(
+          { publicClient, serviceAccountsEnabled, fullScopeAllowed, standardFlowEnabled, directAccessGrantsEnabled, secret },
+          { publicClient: false, serviceAccountsEnabled: true, fullScopeAllowed: false, standardFlowEnabled: false,
+            directAccessGrantsEnabled: false, secret: scenario.provisionerSecret },
+        );
+        const manageUsers = [{ id: "manage-users-id", name: "manage-users" }];
+        assert.deepEqual(grants, [
+          { method: "POST", path: `${tenantUsers}/provisioner-user/role-mappings/clients/realm-management-0`, body: manageUsers },
+          { method: "POST", path: `${provisionerPath}/scope-mappings/clients/realm-management-0`, body: manageUsers },
+        ]);
+        assert.deepEqual(errors, []);
+        return;
       }
       if (!scenario.preserveError && !scenario.error) {
         const origin = scenario.portalOrigin ?? "http://127.0.0.1:3000";
