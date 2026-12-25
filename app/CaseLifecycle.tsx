@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { formatNumber, formatPastRelativeTime } from "../lib/i18n/format";
+import { formatNumber, formatPastRelativeTime, isolate } from "../lib/i18n/format";
 import { operatorFailure, operatorFailureMessage, createLatestRequestFence, operatorResponseFailure, type OperatorFailure } from "../lib/operator-ui";
 import { useI18n, useRelativeClock } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
@@ -273,7 +273,7 @@ export function CaseLifecycle({
         <tbody>{visible.map((row) => <tr key={row.id} aria-current={targetFilterActive && row.id === targetedCase?.id ? "true" : undefined}>
           <td className={styles.reference}><button type="button" className="mono" aria-haspopup="dialog" onClick={() => setDetailId(row.id)}><bdi>{row.normalized_reference}</bdi></button></td>
           <td>{openTicket ? <button type="button" className={`${styles.ticketLink} ticket`} onClick={() => openTicket(row.zammad_ticket_number)} aria-label={t("cases.action.open", { ticket: `#${row.zammad_ticket_number}` })}><bdi>#{row.zammad_ticket_number}</bdi></button> : <span className="ticket"><bdi>#{row.zammad_ticket_number}</bdi></span>}</td>
-          <td className={styles.group}><bdi dir="auto">{row.group_name}</bdi></td>
+          <td><bdi dir="auto">{row.group_name}</bdi></td>
           <td><CaseState value={row.state} /></td>
           <td className={styles.time}><time dateTime={row.detached_at ?? row.updated_at}>{row.detached_at ? t("cases.updated.detached", { time: relativeTime(row.detached_at, locale, renderedAt, t) }) : relativeTime(row.updated_at, locale, renderedAt, t)}</time></td>
           <td className={styles.action}>{row.state !== "DETACHED" && canDetach ? <button type="button" className="wx-button" aria-label={t("cases.action.startFor", { reference: isolate(row.normalized_reference), ticket: isolate(`#${row.zammad_ticket_number}`) })} onClick={() => openDetach(row)}>{t("cases.action.start")}</button> : null}</td>
@@ -313,4 +313,3 @@ function relativeTime(value: string, locale: "en" | "ar", renderedAt: number, t:
   return Number.isFinite(time) ? formatPastRelativeTime(time, locale, renderedAt) : t("cases.time.unknown");
 }
 
-function isolate(value: string) { return `\u2068${value}\u2069`; }

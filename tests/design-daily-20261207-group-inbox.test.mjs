@@ -190,10 +190,6 @@ test("Groups filter select stacks full-width on mobile and keeps logical RTL che
     globals,
     /\.filter-select select\{block-size:var\(--wx-control-height\);[^}]*padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-8\);[^}]*appearance:none\}/u,
   );
-  assert.match(
-    globals,
-    /\.tester select\{block-size:var\(--wx-control-height\);padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-6\)\}/u,
-  );
   // The Cases filter is a row of buttons: it wraps under the search on a phone and has no select left to inset.
   assert.doesNotMatch(casesCss, /\bselect\b/u);
   assert.match(
@@ -281,7 +277,7 @@ test("Form selects use logical RTL chevron inset with forced-colors fallback (#1
   );
   assert.match(
     globals,
-    /\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select,\.settings-form>fieldset>label>select:not\(\[multiple\]\):not\(\[size\]\)\{padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-8\);appearance:none;background-image:var\(--wx-select-chevron,/u,
+    /\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select\{padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-8\);appearance:none;background-image:var\(--wx-select-chevron,/u,
   );
   assert.match(
     globals,
@@ -289,7 +285,7 @@ test("Form selects use logical RTL chevron inset with forced-colors fallback (#1
   );
   assert.match(
     globals,
-    /\[dir="rtl"\] :is\(\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select,\.settings-form>fieldset>label>select:not\(\[multiple\]\):not\(\[size\]\)\)\{background-position:var\(--wx-space-3\) 50%\}/u,
+    /\[dir="rtl"\] :is\(\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select\)\{background-position:var\(--wx-space-3\) 50%\}/u,
   );
 
   const forcedGlobals =
@@ -298,11 +294,11 @@ test("Form selects use logical RTL chevron inset with forced-colors fallback (#1
     )?.[1] ?? "";
   assert.match(
     forcedGlobals,
-    /\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select,\.settings-form>fieldset>label>select:not\(\[multiple\]\):not\(\[size\]\)\{appearance:auto;background-image:none;padding-inline:var\(--wx-space-3\)\}/u,
+    /\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select\{appearance:auto;background-image:none;padding-inline:var\(--wx-space-3\)\}/u,
   );
 });
 
-test("Privacy inputs set dir=ltr, eyebrow is quiet text, glyphs hidden, and close guard wired (#1376)", async () => {
+test("Privacy inputs set dir=ltr, no eyebrow, glyphs hidden, and close guard wired (#1376)", async () => {
   const [settings, globals] = await Promise.all([
     read("app/settings/Privacy.tsx"),
     read("app/globals.css"),
@@ -313,11 +309,8 @@ test("Privacy inputs set dir=ltr, eyebrow is quiet text, glyphs hidden, and clos
   );
   assert.equal(confirmInputs?.length, 2);
 
-  assert.match(
-    globals,
-    /\.eyebrow\{color:var\(--muted\);font:500 var\(--wx-font-size-2\) var\(--font-sans\)\}/u,
-  );
-  assert.doesNotMatch(globals, /\.eyebrow[^{]*\{[^}]*(?:letter-spacing|text-transform)/u);
+  // The eyebrow is gone with its last user; it must not come back as styled capitals.
+  assert.doesNotMatch(globals, /\.eyebrow\b/u);
 
   assert.match(
     settings,

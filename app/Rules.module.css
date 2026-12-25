@@ -120,9 +120,6 @@
 .step textarea {
   resize: vertical;
 }
-.testAction {
-  justify-self: start;
-}
 
 .editor {
   display: grid;

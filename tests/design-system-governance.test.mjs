@@ -206,7 +206,7 @@ test("a rejected Settings field's focus outline uses the danger token: no screen
   const hasId = (selector) => /#[A-Za-z_-]/u.test(selector.replace(/"[^"]*"|'[^']*'/gu, ""));
   const name = ({ path, selector }) => `${path}: ${selector}`;
   // The Settings fieldset rule (specificity 0,2,3) is the one that kept a rejected field's outline accent-coloured.
-  assert.ok(screens.some(({ selector }) => selector === ".settings-form>fieldset>label>:is(input,select,textarea):focus-visible"), "the Settings field focus rule is checked");
+  assert.ok(screens.some(({ path, selector }) => path === "app/settings/Settings.module.css" && selector === ".fact :is(input, select):focus-visible"), "the Settings field focus rule is checked");
   assert.deepEqual(shared.filter(({ selector }) => !hasId(selector)).map(({ selector }) => selector), [], "every shared aria-invalid selector has ID specificity");
   assert.ok(shared.some(({ selector, declarations }) => selector.endsWith(":focus") && declarations.includes("outline:2px solid var(--danger)")), "the focus outline uses the danger token");
   assert.deepEqual(screens.filter(({ selector }) => hasId(selector)).map(name), [], "no screen field rule reaches ID specificity, so none outranks the shared rule");
@@ -315,7 +315,7 @@ test("every app stylesheet uses color, type, radius, elevation and spacing token
 });
 
 test("working surfaces are flat: gradients stay on the brand mark, chart grid and skeletons", async () => {
-  const allowed = new Set([".brand-mark", ".operatorMark", ".chart-grid", ".group-skeleton", ".review-loading span", ".skeleton span", ".wx-skeleton-stack span"]);
+  const allowed = new Set([".brand-mark", ".operatorMark", ".group-skeleton", ".review-loading span", ".skeleton span", ".wx-skeleton-stack span"]);
   const gradients = [];
   for (const path of await appEntries()) {
     if (!path.endsWith(".css")) continue;
@@ -600,12 +600,8 @@ test("tenant screens keep the URL, icon, name and mailbox fixes from issue 565",
 });
 
 test("workspace settings keep the mailbox spacing fixes from issue 571", async () => {
-  const [mailbox, globals] = await Promise.all(["app/email-setup/MailboxList.tsx", "app/globals.css"].map(read));
+  const mailbox = await read("app/email-setup/MailboxList.tsx");
   assert.match(mailbox, /if \(!rows\.length\)\s*return[\s\S]*?<EmptyNote[\s\S]*?<ul className=\{styles\.list\} role="list">/u, "an empty padded list leaves a blank band above the empty state");
-  assert.match(globals, /\.settings-grid\+\.settings-grid\{margin-block-start:var\(--wx-space-4\)\}/u, "the settings and mailbox grids are siblings in a block container, so the grid gap does not separate them");
-  for (const columns of ["210px minmax(0,1fr)", "11.25rem minmax(0,1fr)", "minmax(0,1fr)"]) {
-    assert.ok(globals.includes(`.settings-grid.settings-grid-privacy,.settings-grid-privacy+.settings-grid{grid-template-columns:${columns}`), `the mailbox card follows the Privacy columns ${columns}`);
-  }
 });
 
 test("ticket routing sync keeps its body on the card inset at body size (issue 596)", async () => {
@@ -635,9 +631,8 @@ test("Shell, Cases and Settings keep the phone, tone and font fixes from issue 8
   const resolved = cases.match(/\.resolved \{([^}]+)\}/u)[1];
   assert.match(resolved, /background: var\(--wx-hue-gray-soft\);\s*color: var\(--wx-hue-gray-text\);/u, "Closed uses the quiet gray status tag; violet is for interaction only");
   assert.doesNotMatch(resolved, /accent|violet/u);
-  const phone = [...globals.matchAll(/@media\(max-width:760px\)\{(.*)\}/gu)].map((match) => match[1]).join("");
-  assert.match(phone, /\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*border-bottom:2px solid transparent;[^}]*white-space:nowrap/u, "the phone Settings menu is a one-line tab strip");
   assert.doesNotMatch(globals, /\.settings-nav[^{]*\{display:grid/u, "no Settings menu grid on phones");
+  assert.match(await read("app/Shell.module.css"), /\.tabs a \{[^}]*border-block-end: 2px solid transparent;[^}]*white-space: nowrap/u, "the section tabs are a one-line strip");
   assert.match(globals, /\.workspace-switcher b\{[^}]*overflow:hidden;text-overflow:ellipsis;white-space:nowrap\}/u, "a workspace name is one line ending in an ellipsis (issue 1014)");
   assert.match(await read("app/Shell.module.css"), /\.places em \{[^}]*min-inline-size:\s*1\.25rem;\s*block-size:\s*1\.25rem;/u, "a count is at least as wide as it is tall");
   assert.match(globals, /\.input-prefix\{display:flex;align-items:center;/u);
@@ -671,7 +666,6 @@ test("drawers share the 16 px inset and tenant copy never names the internal saf
   const [globals, english, arabic] = await Promise.all(["app/globals.css", "lib/i18n/messages/en/tenant.ts", "lib/i18n/messages/ar/tenant.ts"].map(read));
   assert.match(globals, /\.group-drawer-head\{flex:0 0 auto;padding:var\(--wx-space-4\);/u, "every drawer header uses the body's 16 px inset");
   assert.match(globals, /\.group-drawer-loading\{[^}]*padding:var\(--wx-space-4\);/u, "a loading drawer body uses the same inset");
-  assert.match(globals, /\.support-metadata-preview>span\{[^}]*padding:var\(--wx-space-3\) var\(--wx-space-4\);/u, "evidence cells sit on the 16 px inset of their section heading");
   assert.doesNotMatch(english, /:\s*"[^"]*\bsafe (?:issue|summary|evidence|request metadata|review metadata)\b/iu, "English tenant copy says what the operator sees, not the internal safe field");
   assert.doesNotMatch(arabic, /المشكلة الآمنة|ملخص آمن|الأدلة الآمنة|الوصفية الآمنة|المراجعة الآمنة/u, "Arabic tenant copy says what the operator sees, not the internal safe field");
 });
@@ -745,23 +739,19 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
     }
   }
   const fields = 'input:not([type="checkbox"],[type="radio"],[type="file"],[type="hidden"]),select';
-  assert.ok(globals.includes(`:where(.modal,.wx-ticket-create,.wx-group-modal,.settings-form,.meta-group-form,.meta-credential-grid,.privacy-policy-fields) :where(${fields}){block-size:var(--wx-control-height)}`), "dialog, settings and privacy policy fields share one fixed-height rule, so Arabic line height cannot grow them");
+  assert.ok(globals.includes(`:where(.modal,.wx-group-modal,.meta-group-form,.meta-credential-grid,.privacy-policy-fields) :where(${fields}){block-size:var(--wx-control-height)}`), "dialog, settings and privacy policy fields share one fixed-height rule, so Arabic line height cannot grow them");
   assert.ok(sheets.get("app/platform/PlatformConsole.module.css").some((rule) => rule.selectors.join(",") === `.dialog .formGrid :is(${fields})` && /block-size:var\(--wx-control-height\)/u.test(rule.body)), "platform console dialog fields keep the control height, so Arabic line height cannot grow them");
   const costRules = cssRules(await read("app/MetaCostUsage.module.css"));
   for (const selector of [".filters select", ".fieldset select"]) {
     assert.ok(costRules.some((rule) => rule.selectors.includes(selector) && /block-size:var\(--wx-control-height\)/u.test(rule.body)), `Meta cost ${selector} keeps the control height, so Arabic line height cannot grow it`);
   }
-  const fieldset = globals.match(/\.settings-form>fieldset\{([^}]*)\}/u)?.[1] ?? "";
-  assert.match(fieldset, /border:0(?:;|$)/u, "settings fieldsets draw no browser border for the legend to cut into");
-  // Card groups (bot editor cards, .provider-options, .rule-command-config, .settings-role-grid) keep their border and are not listed.
+  // Card groups (bot editor cards, .provider-options, .settings-role-grid) keep their border and are not listed.
   for (const [file, selector] of [["app/globals.css", ".meta-template-preparation fieldset"], ["app/MetaCostUsage.module.css", ".fieldset"], ["app/platform/PlatformConsole.module.css", ".routingFields"], ["app/platform/PlatformConsole.module.css", ".routingFields fieldset"], ["app/NativeRoutingSync.module.css", ".policy"]]) {
     const bodies = cssRules(await read(file)).filter((rule) => rule.selectors.includes(selector)).map((rule) => rule.body);
     assert.ok(bodies.length, `${file} styles ${selector}`);
     for (const body of bodies) assert.doesNotMatch(body, /border:\s*1px/u, `${selector} in ${file} draws no border; its legend is a title above the fields`);
     assert.ok(bodies.some((body) => /border:\s*0/u.test(body)), `${selector} in ${file} removes the browser fieldset border`);
   }
-  const settingsFields = globals.match(/\.settings-form>fieldset>label>:is\(input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\),select,textarea\)\{([^}]*)\}/u)?.[1] ?? "";
-  assert.match(settingsFields, /padding:var\(--wx-space-2\) var\(--wx-space-3\)(?:;|$)/u, "settings fields leave room for text inside the control height");
   const [people, adminPages] = await Promise.all(["app/teams/TeamPeople.tsx", "app/teams/AdminPages.module.css"].map(read));
   assert.match(people, /<SectionHead[\s\S]*?id="team-grants-heading"/u, "People uses the shared section heading");
   for (const selector of [/\.form > fieldset,\s*\.plainSet \{([^}]*)\}/u, /\.exact \{([^}]*)\}/u]) assert.match(adminPages.match(selector)?.[1] ?? "", /border: 0;/u, "team and email fieldsets draw no browser border");
@@ -843,7 +833,6 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
 
   const fixedHeightSelects = [
     ["app/globals.css", ".modal select"],
-    ["app/globals.css", ".settings-form>fieldset>label>select:not([multiple]):not([size])"],
     ["app/globals.css", ".meta-group-form select"],
     ["app/globals.css", ".group-config-grid select"],
     ["app/globals.css", ".review-reprocess-form select"],
@@ -871,9 +860,7 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
 
   const circularMarks = [
     ["app/globals.css", ".settings-load-error>span"],
-    ["app/globals.css", ".rule-test-required>span"],
     ["app/globals.css", ".rule-readiness>span"],
-    ["app/globals.css", ".dot-violet"],
     ["app/globals.css", ".status i"],
     ["app/platform/PlatformConsole.module.css", ".steps li>i"],
     ["app/design-system/primitives.css", ".wx-spinner"],
@@ -1042,12 +1029,10 @@ test("active tabs, navigation items and selected controls remain distinguishable
   };
 
   const forcedGlobals = forcedBlock(globals, "app/globals.css");
-  assert.match(forcedGlobals, /\.tabs button,\s*\.settings-nav:not\(\.settings-skeleton-nav\) button\s*\{border-block-end-color:\s*transparent;\s*padding-inline:\s*var\(--wx-space-2\)\}/u);
+  assert.match(forcedGlobals, /\.tabs button\s*\{border-block-end-color:\s*transparent;\s*padding-inline:\s*var\(--wx-space-2\)\}/u);
   const activeRule = forcedGlobals.match(/([^{}]+)\{forced-color-adjust:\s*none;\s*border:\s*1px solid Highlight;\s*background:\s*Highlight;\s*color:\s*HighlightText\}/u)?.[1] ?? "";
   for (const selector of [
     '.tabs button:is(.active,[aria-selected="true"],[aria-pressed="true"])',
-    '.settings-nav:not(.settings-skeleton-nav) button:is(.active,[aria-selected="true"])',
-    '.delivery-workspace-switch button:is(.active,[aria-pressed="true"])',
     '.connection-detail-auth-methods .button[aria-pressed="true"]',
     '.workspace-options button[aria-current="true"]',
     '.routing-combobox-options>button[aria-selected="true"]',

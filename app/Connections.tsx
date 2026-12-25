@@ -226,7 +226,7 @@ function NumberCard({
         >
           {t(`channels.state.${state.id}`)}
         </Tag>
-        <Tag className={styles.kind} hue={isOfficial(row) ? "sky" : "teal"}>
+        <Tag hue={isOfficial(row) ? "sky" : "teal"}>
           {kind}
         </Tag>
         {action ? (

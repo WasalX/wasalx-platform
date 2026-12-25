@@ -306,7 +306,6 @@ test("primary navigation exposes bypass and current-page semantics", async () =>
   assert.match(source, /<main\s+id="main-content"\s+className=\{styles\.main\}\s+tabIndex=\{-1\}\s*>/u);
   assert.match(source, /aria-current=\{current === place\.id \? "page" : undefined\}/u);
   assert.match(styles, /\.skip-link:focus\{transform:none\}/u);
-  assert.match(styles, /\.audit-row small\{display:block;margin-block-start:var\(--wx-space-1\)\}/u);
 });
 
 test("tenant shell fails closed on expiry and keeps every place reachable at each width", async () => {
@@ -697,11 +696,10 @@ test("portal UX has no dead operational controls and keeps sensitive content fai
   assert.match(app, /!isDuplicateIdentityRejection\((?:connection|row)\.action_reason\)/u);
   assert.match(app, /!isDuplicateIdentityRejection\(c\.action_reason\)/u);
   assert.match(app, /!isDuplicateIdentityRejection\(row\.action_reason\)/u);
-  assert.match(css, /@media\(max-width:760px\).*\.connections-panel>\.panel-heading\{align-items:flex-start;flex-direction:column\}\.connections-panel>\.panel-heading>\.button\{margin-inline-start:0\}/su);
   assert.doesNotMatch(css, /\.top-actions>\.connect-number-action|\.connect-number-action-label\{display:none\}/u);
   assert.match(css, /@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),input:where\(:not\(\[type="hidden"\]\):not\(\[type="checkbox"\]\):not\(\[type="radio"\]\)\),select,textarea[^}]*min-block-size:44px/u);
   assert.match(css, /@media\(any-pointer:coarse\).*\.modal-head>button.*min-inline-size:44px/su);
-  assert.match(css, /th,td small,\.timeline [^\n]+font-size:var\(--wx-font-size-2\)/u);
+  assert.match(css, /th,td small,\.support-layout [^\n]+font-size:var\(--wx-font-size-2\)/u);
   assert.doesNotMatch(css, /font-size:(?:9|10|11)px|font:(?:500|550|600|650) (?:9|10|11)px|font:9px/u);
   assert.doesNotMatch(css, /\.top-actions>\.button\.primary\{display:none\}/u);
 });
@@ -787,7 +785,6 @@ test("tenant identity and provider visuals stay bidi-safe and token-driven", asy
     "--wx-color-brand-start",
     "--wx-color-brand-end",
     "--wx-color-provider-waha",
-    "--wx-color-provider-meta",
     "--wx-color-qr-surface",
   ]) assert.ok(css.includes(`var(${token})`), `${token} must drive its tenant surface`);
   assert.doesNotMatch(css, /#a595ff|#6650db|#22a06b|border:8px solid #fff/u);
@@ -888,7 +885,7 @@ test("shared shell stays truthful, bounded, and operable on mobile", async () =>
   assert.doesNotMatch(source, /mobileNavigationOpen|sidebarPinned/u, "places are always visible, so no drawer has to trap focus");
   assert.match(css, /\.workspace-identity>b\{[^}]*-webkit-line-clamp:2;[^}]*overflow-wrap:anywhere;/u);
   assert.match(css, /\.operational-drawer-body>\*\{flex-shrink:0\}/u);
-  assert.match(css, /@media\(max-width:760px\)\{[^@]*\.settings-nav:not\(\.settings-skeleton-nav\) button\{[^}]*white-space:nowrap/u);
+  assert.match(await read("app/Shell.module.css"), /\.tabs a\s*\{[^}]*white-space:\s*nowrap/u);
   assert.match(css, /\.modal-backdrop\[open\]\{display:grid;place-items:safe center\}/u);
   assert.match(css, /\.group-drawer\{[^}]*width:min\(720px,100%\);height:100%;max-height:100%/u);
   assert.match(css, /\.routing-combobox-options\{position:relative/u);
@@ -957,7 +954,6 @@ test("group commands are configured through the governed rule form without raw J
   assert.match(app,/testGroupNameCounts\.get\(name\)[\s\S]{0,240}tenant\.rules\.tester\.groupOptionDetailed/u);
   assertDictionaryCopy(en,"tenant.rules.tester.groupOptionDetailed","{name} · {connection} · {members} members");
   assert.match(styles,/\.rule-command-input\{display:grid/u);
-  assert.match(styles,/\.rule-command-config \.check>span\{display:flex;min-width:0;flex-direction:column/u);
   for(const key of ["tenant.rules.command.title","tenant.rules.command.enable","tenant.rules.command.action","tenant.rules.command.successReply","tenant.rules.command.failureReply"]){assert.match(en,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"));assert.match(ar,new RegExp(`"${key.replaceAll(".","\\.")}":`,"u"))}
 });
 
