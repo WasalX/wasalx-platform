@@ -314,11 +314,11 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
   await page.keyboard.press("Tab");
   await expect(reason).toBeFocused();
   await reason.fill("Approved group operations");
-  await policyRegion.getByRole("button", { name: "Save changes" }).click();
+  await policyRegion.getByRole("button", { name: "Save", exact: true }).click();
   await expect(policyRegion.getByRole("alert")).toContainText(
     "This service is temporarily unavailable.",
   );
-  await policyRegion.getByRole("button", { name: "Save changes" }).click();
+  await policyRegion.getByRole("button", { name: "Save", exact: true }).click();
   await expect(policyRegion.getByRole("status")).toContainText(
     "Group messaging policy saved.",
   );
@@ -498,7 +498,7 @@ test("WAHA group messaging policy follows settings permissions and preserves ret
 
 test("duplicate cleanup reconciles the connection list immediately on close", async ({
   page,
-}) => {
+}, testInfo) => {
   await page.route(
     /\/api\/connections\/12000000-0000-4000-8000-000000000002$/u,
     async (route) => {
@@ -551,6 +551,9 @@ test("duplicate cleanup reconciles the connection list immediately on close", as
   await expect(navigationLink(page, "Channels").locator("em")).toHaveCount(
     0,
   );
+  // On a phone the Channels page gives its own button the bell's place; Home keeps the bell.
+  if (testInfo.project.name === "mobile-390")
+    await navigateToView(page, "overview");
   await page.getByRole("button", { name: /^\d+ notifications?$/u }).click();
   const notifications = page.getByRole("region", {
     name: "Notifications",

@@ -95,6 +95,8 @@ div.quiet { display: flex; align-items: center; justify-content: space-between; 
 @media (max-width: 760px) {
   .top :global(.modal-head) > :global(.button) { min-block-size: var(--wx-control-height-touch); }
   .numberPage.numberPage { border: 0; border-radius: 0; }
+  /* Shared phone dialogs stop short of the top edge; this page does not. */
+  .backdrop.backdrop > .numberPage.numberPage { max-block-size: 100%; }
   .top :global(.modal-head) { gap: var(--wx-space-2); padding: var(--wx-space-3); }
   .top :global(.modal-head) h2 { font-size: var(--wx-font-size-4); }
   .top :global(.modal-head) > button:first-child { inline-size: var(--wx-control-height-touch); block-size: var(--wx-control-height-touch); }

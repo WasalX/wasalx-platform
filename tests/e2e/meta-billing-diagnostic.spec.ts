@@ -5,6 +5,7 @@ import {
   readyBoundingBox,
 } from "../helpers/browser-readiness.mjs";
 import { installMetaRoutingReadFixture } from "./meta-routing.fixture";
+import { installWorkspaceReadFixture } from "./workspace-read.fixture";
 import { waitForTenantView } from "./tenant-view-ready";
 import { expect, test } from "@playwright/test";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant";
@@ -176,6 +177,7 @@ test(
       else await route.continue();
     });
     await installMetaRoutingReadFixture(page);
+    await installWorkspaceReadFixture(page, role);
     await openNumberSections(page);
     await page.goto(`/app?view=connections&connection=${alpha}`);
     await waitForTenantView(page, "connections");
@@ -431,6 +433,7 @@ test.describe("in the user's time zone", () => {
       else await route.continue();
     });
     await installMetaRoutingReadFixture(page);
+    await installWorkspaceReadFixture(page, process.env.WASALX_E2E_ROLE ?? "tenant_owner");
     await openNumberSections(page);
     await page.goto(`/app?view=connections&connection=${id}`);
     await waitForTenantView(page, "connections");
