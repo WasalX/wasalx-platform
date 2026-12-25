@@ -108,7 +108,9 @@ export async function closeAccount(page: Page) {
 
 export async function setTheme(page: Page, theme: "light" | "dark") {
   const copy = await messages(page);
-  // A phone's settings section has no shell tools: the list one step back does.
+  // On a phone a screen's own button takes the place of the shell tools once its data is in, so let it settle.
+  await page.waitForLoadState("networkidle");
+  // A phone's settings section has no shell tools either: the list one step back does.
   const section = (await accountTrigger(page, copy).count())
     ? null
     : page.url();

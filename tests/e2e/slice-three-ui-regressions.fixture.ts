@@ -35,6 +35,10 @@ export function registerSliceThreeUiRegressions(
   const t = createTranslator(getMessages(locale));
 
   // #1321 + #1345: Overview attention links navigate directly to target connection, delivery, and review queue.
+  // Phones shorten the label to "Open"; the row's title describes it.
+  const needLabel = (page: Page, key: Parameters<typeof t>[0]) =>
+    t(page.viewportSize()!.width <= 760 ? "home.need.open" : key);
+
   async function verifyOverviewAttention(page: Page) {
     await open(page, "overview");
     const attention = page.getByRole("region", {
@@ -84,7 +88,7 @@ export function registerSliceThreeUiRegressions(
       .filter({ hasText: "#10381" });
     await deliveryRow
       .getByRole("button", {
-        name: t("home.need.openMessage"),
+        name: needLabel(page, "home.need.openMessage"),
         exact: true,
       })
       .click();
@@ -100,8 +104,10 @@ export function registerSliceThreeUiRegressions(
     await open(page, "overview");
     await showAll();
     const openReviewsButton = attention
+      .getByRole("listitem")
+      .filter({ hasText: t("home.need.openReview") })
       .getByRole("button", {
-        name: t("home.need.openReview"),
+        name: needLabel(page, "home.need.openReview"),
         exact: true,
       })
       .first();

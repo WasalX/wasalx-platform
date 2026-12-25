@@ -271,7 +271,7 @@ export function CaseLifecycle({
         <table className={`stacked-table ${styles.table}`}>
         <thead><tr><th>{t("cases.table.reference")}</th><th>{t("cases.table.ticket")}</th><th>{t("cases.table.group")}</th><th>{t("cases.table.state")}</th><th>{t("cases.table.updated")}</th><th><span className="sr-only">{t("cases.table.actions")}</span></th></tr></thead>
         <tbody>{visible.map((row) => <tr key={row.id} aria-current={targetFilterActive && row.id === targetedCase?.id ? "true" : undefined}>
-          <td className={styles.reference}><button type="button" aria-haspopup="dialog" onClick={() => setDetailId(row.id)}><bdi>{row.normalized_reference}</bdi></button></td>
+          <td className={styles.reference}><button type="button" aria-haspopup="dialog" onClick={() => setDetailId(row.id)}><bdi className="mono">{row.normalized_reference}</bdi></button></td>
           <td>{openTicket ? <button type="button" className={`${styles.ticketLink} ticket`} onClick={() => openTicket(row.zammad_ticket_number)} aria-label={t("cases.action.open", { ticket: `#${row.zammad_ticket_number}` })}><bdi>#{row.zammad_ticket_number}</bdi></button> : <span className="ticket"><bdi>#{row.zammad_ticket_number}</bdi></span>}</td>
           <td><bdi dir="auto">{row.group_name}</bdi></td>
           <td><CaseState value={row.state} /></td>

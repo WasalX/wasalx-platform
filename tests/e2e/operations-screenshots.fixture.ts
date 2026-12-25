@@ -427,14 +427,16 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           await expect(source).toBeVisible();
           await expect(editorSelect("routing.editor.supportOwner")).toBeVisible();
           await expect(editorSelect("routing.editor.type")).toBeVisible();
-          const actual = await routingFieldInk(page, detailCapture);
+          // The phone's fixed bar would cover whichever field lies under it in a full-page picture.
+          const fieldsPicture = () => page.screenshot({ fullPage: true, scale: "css", style: "nav { visibility: hidden !important; }" });
+          const actual = await routingFieldInk(page, await fieldsPicture());
           expect(actual.length).toBeGreaterThan(0);
           // DESIGN.md: 34 to 38 px fields on a fine pointer; a 44 px touch minimum on a coarse pointer.
           const coarse = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
           // Give the same fields ample room, keeping the font, value, width and theme.
           const roomy = await page.addStyleTag({ content: `${routingSingleLineFields.replaceAll(":visible", "")} { block-size: 5em; }` });
           try {
-            const reference = await routingFieldInk(page, await page.screenshot({ fullPage: true, scale: "css" }));
+            const reference = await routingFieldInk(page, await fieldsPicture());
             expect(actual.map(field => field.value)).toEqual(reference.map(field => field.value));
             for (const [index, field] of actual.entries()) {
               if (coarse) expect(field.height, field.value).toBeGreaterThanOrEqual(44);
