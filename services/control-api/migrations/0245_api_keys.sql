@@ -23,6 +23,8 @@ CREATE TABLE api_keys (
   revoked_at timestamptz,
   UNIQUE (tenant_id,id)
 );
+CREATE TRIGGER tenant_actor_membership_guard BEFORE INSERT OR UPDATE OF created_by ON api_keys
+  FOR EACH ROW EXECUTE FUNCTION app.enforce_bot_action_actor_membership('created_by');
 CREATE INDEX api_keys_tenant_idx ON api_keys (tenant_id,created_at DESC,id DESC);
 ALTER TABLE api_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE api_keys FORCE ROW LEVEL SECURITY;

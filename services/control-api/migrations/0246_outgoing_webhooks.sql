@@ -16,6 +16,8 @@ CREATE TABLE webhook_endpoints (
   updated_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (tenant_id,id)
 );
+CREATE TRIGGER tenant_actor_membership_guard BEFORE INSERT OR UPDATE OF created_by ON webhook_endpoints
+  FOR EACH ROW EXECUTE FUNCTION app.enforce_bot_action_actor_membership('created_by');
 CREATE TABLE webhook_signing_secrets (
   id uuid PRIMARY KEY,
   -- The stored secret must be deleted from the secret manager before the row goes.
