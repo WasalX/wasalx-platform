@@ -116,7 +116,7 @@ export class InvitationMailerProcessor {
   }
 }
 
-function classifyFailure(error: unknown) {
+export function classifyFailure(error: unknown) {
   if (error instanceof InvitationDeliveryError || error instanceof MailerSecretError) {
     return {
       code: error.code,
@@ -140,9 +140,9 @@ export function nextAttempt(attempt: number, random = Math.random) {
   return new Date(Date.now() + Math.round(base * jitter));
 }
 
-function recordJobMetric(outcome: string, reason: string) {
+export function recordJobMetric(outcome: string, reason: string, component = "invitation_mailer") {
   recordMetric("wasalx_worker_jobs_total", 1, {
-    component: "invitation_mailer",
+    component,
     outcome,
     reason,
   });

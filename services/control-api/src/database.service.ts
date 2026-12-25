@@ -15,6 +15,10 @@ export class DatabaseService implements OnModuleDestroy {
   async withTenant<T>(tenantId:string,operation:(client:PoolClient)=>Promise<T>){const client=await this.pool.connect();try{await client.query("BEGIN");await setMetaTestPhoneTransaction(client,tenantId);const result=await operation(client);await client.query("COMMIT");return result}catch(error){await client.query("ROLLBACK");throw error}finally{client.release()}}
   async ready(){const result=await this.pool.query<{ok:number}>("SELECT 1 AS ok");return result.rows[0]?.ok===1}
   async pendingNativeMembershipTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_native_membership_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}
+  async pendingNotificationTenants() {
+    const result = await this.pool.query<{ tenant_id: string }>("SELECT app.pending_notification_tenants() AS tenant_id");
+    return result.rows.map((row) => row.tenant_id);
+  }
   async pendingNativeRoutingTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_native_routing_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}
   async receiveMetaDeletionReceipt(input:{appId:string;subjectDigest:string;payloadSha256:string;verificationKeyFingerprint:string;locator:string;issuedAt:number;expires?:number;maxAgeSeconds:number;retentionDays:number}) {
     const result=await this.pool.query<{result:{locator:string}}>("SELECT app.accept_meta_deletion_receipt($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",[input.appId,input.subjectDigest,input.payloadSha256,input.verificationKeyFingerprint,input.locator,input.issuedAt,input.expires??null,input.maxAgeSeconds,input.retentionDays]);

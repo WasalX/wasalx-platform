@@ -1,0 +1,133 @@
+import type { Permission } from "./tenant-permissions.js";
+
+export type NotificationLocale = "en" | "ar";
+export type NotificationParams = Record<string, string | number>;
+type NotificationText = { title: string; body: string };
+
+export type NotificationKindDefinition = {
+  category:
+    | "numbers"
+    | "messages"
+    | "security"
+    | "billing"
+    | "workspace"
+    | "integrations";
+  /** Only people whose role has this permission receive the alert. */
+  permission: Permission;
+  /** Email starts on for people whose role has this permission, and off for everyone else. */
+  emailPermission: Permission | null;
+  /** The workspace screen that helps, as in /app?view=connections. */
+  view: string;
+  /** The preference label, then the alert itself. {count} is how often it was raised since it was last read. */
+  label: Record<NotificationLocale, string>;
+  text: Record<NotificationLocale, NotificationText>;
+};
+
+/**
+ * Every alert that WasalX can send. To add one, add an entry here and raise it
+ * with raiseNotification, or app.raise_notification in SQL. The text must never
+ * need message content, customer names, phone numbers or email addresses.
+ */
+export const notificationKinds = {
+  "connection.attention": {
+    category: "numbers",
+    permission: "connection:read",
+    emailPermission: "connection:write",
+    view: "connections",
+    label: {
+      en: "A WhatsApp number stops working",
+      ar: "توقف رقم واتساب عن العمل",
+    },
+    text: {
+      en: {
+        title: "{name} needs attention",
+        body: "This WhatsApp number may not send or receive messages until someone checks it.",
+      },
+      ar: {
+        title: "{name} يحتاج إلى متابعة",
+        body: "قد لا يرسل رقم واتساب هذا الرسائل أو يستقبلها حتى يتحقق منه أحد.",
+      },
+    },
+  },
+  "message.not_sent": {
+    category: "messages",
+    permission: "delivery:read",
+    emailPermission: null,
+    view: "deliveries",
+    label: { en: "A message is not sent", ar: "عدم إرسال رسالة" },
+    text: {
+      en: {
+        title: "Messages not sent: {count}",
+        body: "WhatsApp did not accept them. Open messages to see why and what to do.",
+      },
+      ar: {
+        title: "رسائل لم تُرسل: {count}",
+        body: "لم يقبلها واتساب. افتح الرسائل لمعرفة السبب وما يمكن فعله.",
+      },
+    },
+  },
+  "message.needs_review": {
+    category: "messages",
+    permission: "review:read",
+    emailPermission: null,
+    view: "deliveries",
+    label: { en: "A message needs a review", ar: "حاجة رسالة إلى مراجعة" },
+    text: {
+      en: {
+        title: "Messages to review: {count}",
+        body: "WasalX could not finish handling them on its own.",
+      },
+      ar: {
+        title: "رسائل بانتظار المراجعة: {count}",
+        body: "لم يتمكن WasalX من إكمال معالجتها تلقائيًا.",
+      },
+    },
+  },
+  "support.access_requested": {
+    category: "security",
+    permission: "support:approve",
+    emailPermission: "support:approve",
+    view: "support",
+    label: {
+      en: "WasalX support asks for access",
+      ar: "طلب دعم WasalX الوصول",
+    },
+    text: {
+      en: {
+        title: "WasalX support asks for access",
+        body: "Nobody can see your workspace until you approve the request.",
+      },
+      ar: {
+        title: "يطلب دعم WasalX الوصول",
+        body: "لا يمكن لأحد رؤية مساحة عملك حتى توافق على الطلب.",
+      },
+    },
+  },
+} as const satisfies Record<string, NotificationKindDefinition>;
+
+export type NotificationKind = keyof typeof notificationKinds;
+
+export function isNotificationKind(value: unknown): value is NotificationKind {
+  return typeof value === "string" && Object.hasOwn(notificationKinds, value);
+}
+
+export function notificationText(
+  kind: NotificationKind,
+  locale: NotificationLocale,
+  params: NotificationParams,
+  occurrences: number,
+): NotificationText {
+  const values: NotificationParams = { ...params, count: occurrences };
+  const fill = (template: string) =>
+    template.replace(/\{([a-z_]+)\}/gu, (_match, name: string) => {
+      const value = values[name] ?? "";
+      return typeof value === "number"
+        ? new Intl.NumberFormat(
+            locale === "ar" ? "ar-SA-u-nu-arab" : "en",
+          ).format(value)
+        : // Isolation marks keep a name in its own direction inside the sentence.
+          `\u2068${value}\u2069`;
+    });
+  const text: NotificationText = notificationKinds[kind].text[locale];
+  return { title: fill(text.title), body: fill(text.body) };
+}

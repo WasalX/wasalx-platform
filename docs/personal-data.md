@@ -8,12 +8,13 @@ Where WasalX holds personal data, how long it is kept and how it is deleted. [AG
 - **Customer contacts** — WhatsApp participant IDs and phone numbers, group participants, coexistence contacts, and WhatsApp marketing preferences in the control database. Marketing preferences stay until tenant or applicable contact deletion so later template delivery can honor stops.
 - **Messages and media references** — Normalized messages, raw webhooks in the event inbox, delivery outbox payloads, media references, bot conversations, and group history in the control database.
 - **Privacy records and email routing** — Privacy requests, holds, export records, and email-routing applications in the control database.
+- **Staff alerts** — Alerts, alert choices and the state of alert emails for each member in the control database. An alert holds its kind, a count and at most the name of a number or record, never message text or customer details. The mailer reads a member's address when it sends and stores no copy.
 - **WhatsApp data-deletion callback receipts** — The control database stores receipts with a hashed subject identifier. Public status expires after the number of days set by `META_DELETION_RECEIPT_RETENTION_DAYS` (required, 1 to 365 days). After status expiry, cleanup removes the subject and review-evidence digests from refused receipts and purges those receipts after the replay window. Unresolved receipts stay available for review. Held receipts keep their subject digest for as long as they remain held, even after public status expires.
 - **Help desk and identity provider** — Help-desk tickets, articles, attachments, and customer and agent contact data in help-desk storage. Staff accounts and credentials in the identity provider's database.
 - **Unsent Inbox replies** — An operator's unsent Inbox reply or note is kept in that browser tab's session storage, one entry per workspace and staff member holding one draft per conversation, so it survives a page reload. It is never sent to the server or written to local storage. It is removed when the reply is sent, when the operator leaves the Inbox and confirms discarding it, on sign-out, when Inbox access is withdrawn, and when the tab closes. A reply whose send is unconfirmed is not kept. A browser that restores a closed tab can restore its session storage too, so signing out is the way to clear it on a shared machine.
 - **Group invite links** — An eligible tenant administrator or owner can retrieve the current link in Managed groups. The drawer keeps it in memory, conceals it until shown, and discards it when the drawer or authorized session changes. Choosing Copy writes the link to the system clipboard. A confirmed reset invalidates the previous link.
 - **Object storage and backups** — Media and privacy exports in object storage. Backups can contain copies of database and help-desk data.
-- **Outside processors** — The email provider receives invitee email addresses. WhatsApp providers receive recipients and message content.
+- **Outside processors** — The email provider receives invitee email addresses, and the address, workspace name and alert text for each alert email. WhatsApp providers receive recipients and message content.
 - **Logs** — Structured application logs identify people and records by ID and redact sensitive fields by key. Free-text redaction truncates at token boundaries and scans only the retained prefix.
 
 ## Audit activity
@@ -22,7 +23,7 @@ Audit history is append-only. New audit entries in the control database store UU
 
 ## Retention
 
-Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours.
+Tenant retention settings keep resolved cases and media for 1 to 3,650 days, with a default of 90 days. Group history uses its own setting with the same range and default. Unmatched webhook diagnostics are eligible for purge within 24 hours, subject to legal holds. Privacy exports expire within 168 hours. Staff alerts are deleted 90 days after they were last raised, and with their alert choices when the member is removed.
 
 ## Deletion and export
 

@@ -1,0 +1,418 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { Client, Pool } from "pg";
+import { DatabaseService } from "../services/control-api/dist/database.service.js";
+import { NotificationsController } from "../services/control-api/dist/notifications.controller.js";
+import {
+  NotificationDispatchService,
+  raiseNotification,
+  resolveNotification,
+} from "../services/control-api/dist/notifications.js";
+import { NotificationMailerProcessor } from "../services/invitation-mailer/dist/notification-processor.js";
+import { PostgresInvitationMailerStore } from "../services/invitation-mailer/dist/repository.js";
+
+/** Runs the real API role, mailer role and triggers against two synthetic tenants. */
+export async function verifyNotifications(
+  adminUrl,
+  appUrl,
+  workerConfig,
+  mailerUrl,
+) {
+  const admin = new Client({ connectionString: adminUrl });
+  await admin.connect();
+  const worker = new Pool({ ...workerConfig, max: 1 });
+  const previousUrl = process.env.DATABASE_URL;
+  process.env.DATABASE_URL = appUrl;
+  const database = new DatabaseService();
+  if (previousUrl === undefined) delete process.env.DATABASE_URL;
+  else process.env.DATABASE_URL = previousUrl;
+  const store = new PostgresInvitationMailerStore(mailerUrl);
+  const dispatcher = new NotificationDispatchService(database);
+  const controller = new NotificationsController(database);
+  const [tenant, foreign, connection] = [
+    randomUUID(),
+    randomUUID(),
+    randomUUID(),
+  ];
+  const person = (tenantId, role) => ({ tenantId, role, userId: randomUUID() });
+  const owner = person(tenant, "tenant_owner");
+  const agent = person(tenant, "agent");
+  const suspended = person(tenant, "tenant_owner");
+  const outsider = person(foreign, "tenant_owner");
+  const email = ({ userId }) => `${userId}@example.invalid`;
+  const request = (principal) => ({
+    principal,
+    id: `notifications-${principal.userId}`,
+  });
+  const list = (principal, query) => controller.list(request(principal), query);
+  const raise = (tenantId, input) =>
+    database.withTenant(tenantId, (client) => raiseNotification(client, input));
+  const setConnection = (state) =>
+    admin.query("UPDATE connections SET state=$1 WHERE id=$2", [
+      state,
+      connection,
+    ]);
+  const emails = async () =>
+    (
+      await admin.query(
+        `SELECT email.state,alert.user_id,alert.kind FROM notification_emails email
+           JOIN notifications alert ON alert.id=email.notification_id
+          WHERE email.tenant_id=$1 ORDER BY email.created_at,alert.kind`,
+        [tenant],
+      )
+    ).rows;
+  const makeDue = () =>
+    admin.query(
+      "UPDATE notification_emails SET available_at=now()-interval '1 second' WHERE tenant_id=$1 AND state='PENDING'",
+      [tenant],
+    );
+  const denied = (action) =>
+    assert.rejects(action, (error) => error.code === "42501");
+
+  try {
+    await admin.query(
+      "INSERT INTO tenants(id,name,slug,state) VALUES($1::uuid,'Synthetic alerts','alerts-'||$1::text,'ACTIVE'),($2::uuid,'Foreign alerts','alerts-'||$2::text,'ACTIVE')",
+      [tenant, foreign],
+    );
+    for (const member of [owner, agent, suspended, outsider]) {
+      await admin.query("SELECT set_config('app.tenant_id',$1,false)", [
+        member.tenantId,
+      ]);
+      await admin.query(
+        "INSERT INTO users(id,oidc_subject,email,display_name) VALUES($1::uuid,$1::text,$2,'Synthetic')",
+        [member.userId, email(member)],
+      );
+      await admin.query(
+        "INSERT INTO tenant_memberships(tenant_id,user_id,role,state) VALUES($1,$2,$3,$4)",
+        [
+          member.tenantId,
+          member.userId,
+          member.role,
+          member === suspended ? "SUSPENDED" : "ACTIVE",
+        ],
+      );
+    }
+    await admin.query("SELECT set_config('app.tenant_id',$1,false)", [tenant]);
+    await admin.query(
+      "INSERT INTO connections(id,tenant_id,name,provider,engine,state,secret_reference) VALUES($1,$2,'Support line','WAHA','GOWS','WORKING','secret://synthetic')",
+      [connection, tenant],
+    );
+
+    // A failing number reaches every active member of its tenant, and nobody else.
+    await setConnection("FAILED");
+    await setConnection("DEGRADED");
+    await dispatcher.dispatchTenant(tenant);
+    const first = await list(owner);
+    assert.equal(first.unread, 1);
+    assert.deepEqual(
+      first.items.map(({ kind, dedupe_key, params, occurrences }) => ({
+        kind,
+        dedupe_key,
+        params,
+        occurrences,
+      })),
+      [
+        {
+          kind: "connection.attention",
+          dedupe_key: connection,
+          params: { name: "Support line" },
+          occurrences: 1,
+        },
+      ],
+    );
+    assert.equal((await list(agent)).unread, 1);
+    assert.equal((await list(suspended)).items.length, 0);
+    assert.equal((await list(outsider)).items.length, 0);
+    assert.equal((await list({ ...owner, tenantId: foreign })).items.length, 0);
+
+    // Only a person who can fix the number is emailed by default, once it lasted two minutes.
+    assert.deepEqual(await emails(), [
+      { state: "PENDING", user_id: owner.userId, kind: "connection.attention" },
+    ]);
+    const sent = [];
+    const mailer = new NotificationMailerProcessor(
+      {
+        workerId: randomUUID(),
+        batchSize: 10,
+        maxAttempts: 3,
+        portalOrigin: "https://portal.invalid",
+        sender: "alerts@example.invalid",
+      },
+      store,
+      {
+        sendNotification: async (message) => (
+          sent.push(message),
+          { messageId: `receipt-${sent.length}` }
+        ),
+      },
+    );
+    await mailer.drainOnce();
+    assert.equal(sent.length, 0);
+    await makeDue();
+    await mailer.drainOnce();
+    assert.deepEqual(
+      sent.map(({ recipient }) => recipient),
+      [email(owner)],
+    );
+    assert.match(sent[0].subject, /^Support line needs attention · /u);
+    assert.match(
+      sent[0].text,
+      /https:\/\/portal\.invalid\/app\?view=connections/u,
+    );
+    assert.equal((await emails())[0].state, "SENT");
+
+    // Recovery closes the alert. A second outage soon after waits out the hour.
+    await setConnection("WORKING");
+    await dispatcher.dispatchTenant(tenant);
+    const recovered = await list(owner);
+    assert.equal(recovered.unread, 0);
+    assert.ok(recovered.items[0].resolved_at);
+    await setConnection("FAILED");
+    await dispatcher.dispatchTenant(tenant);
+    assert.equal((await list(owner)).unread, 1);
+    const wait = await admin.query(
+      "SELECT available_at>now()+interval '50 minutes' AS throttled FROM notification_emails WHERE tenant_id=$1 AND state='PENDING'",
+      [tenant],
+    );
+    assert.deepEqual(wait.rows, [{ throttled: true }]);
+
+    // Reading an alert in the portal cancels its waiting email, for that person only.
+    await controller.read(request(owner), {
+      throughId: (await list(owner)).items[0].id,
+    });
+    assert.equal((await list(owner)).unread, 0);
+    assert.equal((await list(agent)).unread, 1);
+    await controller.read(request(outsider), {
+      ids: [(await list(agent)).items[0].id],
+    });
+    assert.equal((await list(agent)).unread, 1);
+    await makeDue();
+    await mailer.drainOnce();
+    assert.equal(sent.length, 1);
+    assert.deepEqual(
+      (await emails()).map(({ state }) => state),
+      ["SENT", "CANCELLED"],
+    );
+
+    // The worker raises through its own role; repeats count on one alert, then start again once read.
+    const workerRaise = async () => {
+      const client = await worker.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query("SELECT set_config('app.tenant_id',$1,true)", [
+          tenant,
+        ]);
+        await client.query(
+          "SELECT app.raise_notification('message.not_sent','messages')",
+        );
+        await client.query("COMMIT");
+      } finally {
+        client.release();
+      }
+    };
+    await workerRaise();
+    await workerRaise();
+    await dispatcher.dispatchTenant(tenant);
+    const [counted] = (await list(agent)).items;
+    assert.equal(counted.occurrences, 2);
+    await controller.read(request(agent), { ids: [counted.id] });
+    await workerRaise();
+    await dispatcher.dispatchTenant(tenant);
+    const [again] = (await list(agent)).items;
+    assert.deepEqual(
+      [again.id, again.occurrences, again.read_at],
+      [counted.id, 1, null],
+    );
+
+    // Pages follow each other without gaps.
+    const page = await list(agent, { limit: "1" });
+    const next = await list(agent, { limit: "1", cursor: page.next_cursor });
+    assert.deepEqual(
+      [page.items[0].kind, next.items[0].kind],
+      ["message.not_sent", "connection.attention"],
+    );
+
+    // Each person's choice is respected and audited once.
+    const choice = { kind: "message.not_sent", inApp: false, email: true };
+    await controller.updatePreference(request(agent), choice);
+    await controller.updatePreference(request(agent), choice);
+    assert.deepEqual(
+      (await controller.preferences(request(agent))).find(
+        ({ kind }) => kind === choice.kind,
+      ),
+      choice,
+    );
+    assert.equal(
+      (await controller.preferences(request(agent))).some(
+        ({ kind }) => kind === "support.access_requested",
+      ),
+      false,
+    );
+    await assert.rejects(
+      controller.updatePreference(request(agent), {
+        kind: "support.access_requested",
+        inApp: true,
+        email: true,
+      }),
+      /invalid/u,
+    );
+    const audits = await admin.query(
+      "SELECT action,actor_id,new_value FROM audit_events WHERE tenant_id=$1 AND action LIKE 'notification.%'",
+      [tenant],
+    );
+    assert.deepEqual(audits.rows, [
+      {
+        action: "notification.preference_updated",
+        actor_id: agent.userId,
+        new_value: choice,
+      },
+    ]);
+    await workerRaise();
+    await dispatcher.dispatchTenant(tenant);
+    assert.equal(
+      (await list(agent)).items.some(({ kind }) => kind === choice.kind),
+      false,
+    );
+    assert.equal((await list(owner)).items[0].kind, choice.kind);
+    assert.ok(
+      (await emails()).some(
+        (row) =>
+          row.user_id === agent.userId &&
+          row.kind === choice.kind &&
+          row.state === "PENDING",
+      ),
+    );
+
+    // A support request reaches approvers and closes with the request.
+    const support = randomUUID();
+    await admin.query(
+      `INSERT INTO platform_support_access_requests(id,tenant_id,operator_subject,operator_email,operator_display_name,reason,requested_duration_seconds)
+       VALUES($1,$2,'synthetic-operator','operator@example.invalid','Synthetic operator','Synthetic alert check',3600)`,
+      [support, tenant],
+    );
+    await dispatcher.dispatchTenant(tenant);
+    assert.equal((await list(owner)).items[0].kind, "support.access_requested");
+    assert.equal(
+      (await list(agent)).items.some(({ kind }) => kind.startsWith("support.")),
+      false,
+    );
+
+    // A rolled-back change leaves no alert, and unknown kinds are dropped.
+    await assert.rejects(
+      database.withTenant(tenant, async (client) => {
+        await raiseNotification(client, {
+          kind: "message.not_sent",
+          key: "rolled-back",
+        });
+        throw new Error("rollback");
+      }),
+    );
+    await raise(tenant, { kind: "synthetic.unknown", key: "x" });
+    await database.withTenant(tenant, (client) =>
+      resolveNotification(client, {
+        kind: "message.not_sent",
+        key: "messages",
+      }),
+    );
+    await dispatcher.dispatchTenant(tenant);
+    assert.equal(
+      (
+        await admin.query(
+          "SELECT 1 FROM notification_events WHERE tenant_id=$1",
+          [tenant],
+        )
+      ).rowCount,
+      0,
+    );
+    assert.equal(
+      (
+        await admin.query(
+          "SELECT 1 FROM notifications WHERE dedupe_key IN ('rolled-back','x')",
+        )
+      ).rowCount,
+      0,
+    );
+    assert.ok(
+      (await list(owner)).items.find(({ kind }) => kind === "message.not_sent")
+        .resolved_at,
+    );
+
+    // An abandoned send is never repeated.
+    await admin.query(
+      `UPDATE notification_emails SET state='SENDING',lease_id=gen_random_uuid(),lease_expires_at=now()-interval '1 second'
+        WHERE tenant_id=$1 AND state='PENDING' AND notification_id IN (SELECT id FROM notifications WHERE user_id=$2)`,
+      [tenant, agent.userId],
+    );
+    await mailer.drainOnce();
+    assert.equal(sent.length, 1);
+    assert.ok(
+      (await emails()).some(
+        (row) =>
+          row.user_id === agent.userId && row.state === "FAILED_TERMINAL",
+      ),
+    );
+
+    // Roles hold only what they need.
+    await denied(
+      database.withTenant(tenant, (client) =>
+        client.query(
+          "INSERT INTO notification_events(tenant_id,action,kind,dedupe_key) VALUES($1,'RAISE','a.b','c')",
+          [tenant],
+        ),
+      ),
+    );
+    await denied(
+      database.withTenant(tenant, (client) =>
+        client.query(
+          "SELECT * FROM app.claim_notification_emails(gen_random_uuid(),1)",
+        ),
+      ),
+    );
+    const mailerClient = new Client({ connectionString: mailerUrl });
+    await mailerClient.connect();
+    try {
+      await denied(mailerClient.query("SELECT 1 FROM notifications"));
+      await denied(
+        mailerClient.query("SELECT app.raise_notification('a.b','c')"),
+      );
+      await denied(
+        mailerClient.query(
+          "SELECT * FROM app.claim_notification_emails(gen_random_uuid(),1)",
+        ),
+      );
+    } finally {
+      await mailerClient.end();
+    }
+
+    // Alerts leave with the person and after 90 days.
+    await admin.query(
+      "UPDATE notifications SET raised_at=now()-interval '91 days' WHERE tenant_id=$1 AND user_id=$2",
+      [tenant, owner.userId],
+    );
+    assert.ok((await database.pendingNotificationTenants()).includes(tenant));
+    await dispatcher.dispatchTenant(tenant);
+    assert.equal((await list(owner)).items.length, 0);
+    await admin.query(
+      "DELETE FROM tenant_memberships WHERE tenant_id=$1 AND user_id=$2",
+      [tenant, agent.userId],
+    );
+    assert.equal(
+      (
+        await admin.query(
+          "SELECT 1 FROM notification_preferences WHERE user_id=$1",
+          [agent.userId],
+        )
+      ).rowCount,
+      0,
+    );
+    return "verified";
+  } finally {
+    await Promise.allSettled([
+      database.onModuleDestroy(),
+      store.close(),
+      worker.end(),
+    ]);
+    // Audit history is append-only, so the synthetic tenants stay in the disposable database.
+    await admin.end();
+  }
+}

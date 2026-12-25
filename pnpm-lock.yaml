@@ -313,6 +313,9 @@ importers:
 
   services/invitation-mailer:
     dependencies:
+      '@wasalx/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@wasalx/observability':
         specifier: workspace:*
         version: link:../../packages/observability
