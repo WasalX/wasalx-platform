@@ -356,8 +356,14 @@ export default {
 type Story = StoryObj<typeof Pieces>;
 
 export const Private: Story = {};
+export const PrivateDark: Story = { globals: { theme: "dark" } };
 export const Group: Story = { args: { group: true } };
 export const Arabic: Story = { args: { locale: "ar" } };
+export const ArabicDark: Story = {
+  args: { locale: "ar" },
+  globals: { theme: "dark" },
+};
+export const ArabicGroup: Story = { args: { group: true, locale: "ar" } };
 export const Writing: Story = {
   args: { draft: `${copy.en.ready} ${copy.en.failed}\n\n${copy.en.checking}` },
 };

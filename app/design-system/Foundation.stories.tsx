@@ -4,18 +4,6 @@ import {
   spacingTokens,
   typographyTokens,
 } from "./catalog";
-import {
-  Avatar,
-  Card,
-  EmptyNote,
-  HUES,
-  IconButton,
-  IconTile,
-  Row,
-  SectionHead,
-  Segmented,
-  Tag,
-} from "./kit";
 
 function TokenReference() {
   return (
@@ -162,73 +150,6 @@ function ThemeParityReference() {
   );
 }
 
-const people = [
-  ["Huda Nasser", "HN"],
-  ["Omar Trading", "OT"],
-  ["Riyadh Branches", "RB"],
-] as const;
-
-function KitReference() {
-  return (
-    <main className="wx-story-section">
-      <h1>Shared pieces</h1>
-      <Card as="div">
-        <SectionHead
-          title="Tags"
-          action={<IconButton icon="dots" label="More" />}
-        />
-        <p>
-          <Tag filled hue="amber" icon="clock">
-            Waiting 6 min
-          </Tag>{" "}
-          <Tag filled hue="coral" icon="alert">
-            Not sent
-          </Tag>{" "}
-          <Tag filled hue="teal" icon="checks">
-            On
-          </Tag>
-        </p>
-        <p>
-          {HUES.map((hue) => (
-            <span key={hue}>
-              <Tag hue={hue}>{hue}</Tag>{" "}
-              <Tag hue={hue} icon="tag">
-                {hue}
-              </Tag>{" "}
-            </span>
-          ))}
-        </p>
-      </Card>
-      <Card aria-label="People" flush>
-        {people.map(([name, initials]) => (
-          <Row
-            detail="Riyadh Support"
-            end={<Tag hue="teal">Riyadh Support</Tag>}
-            key={name}
-            lead={<Avatar initials={initials} name={name} />}
-            onOpen={() => undefined}
-            title={name}
-          />
-        ))}
-        <Row lead={<IconTile icon="file" />} title="Export" />
-      </Card>
-      <Segmented
-        label="Show"
-        onChange={() => undefined}
-        options={[
-          { label: "All", value: "all" },
-          { count: "3", label: "Waiting", value: "waiting" },
-          { label: "Mine", value: "mine" },
-        ]}
-        value="all"
-      />
-      <Card as="div">
-        <EmptyNote icon="inbox" title="No conversations yet" />
-      </Card>
-    </main>
-  );
-}
-
 const meta = {
   title: "Design system/Foundation",
   component: TokenReference,
@@ -256,13 +177,4 @@ export const DarkTokens: Story = {
 
 export const ThemeParity: Story = {
   render: () => <ThemeParityReference />,
-};
-
-export const SharedPieces: Story = {
-  render: () => <KitReference />,
-};
-
-export const SharedPiecesDark: Story = {
-  globals: { theme: "dark" },
-  render: () => <KitReference />,
 };
