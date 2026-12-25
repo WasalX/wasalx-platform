@@ -4,7 +4,6 @@ import {
   useEffect,
   useRef,
   useState,
-  type FormEvent,
   type ReactNode,
 } from "react";
 import {
@@ -47,18 +46,21 @@ import {
 } from "../billing/presentation";
 import billingStyles from "../billing/Billing.module.css";
 import { EmptyNote, Segmented, Tag } from "../design-system/kit";
-import {
-  DirtyCloseConfirmation,
-  useDialogCloseGuard,
-} from "../dialog-close-guard";
 import { useI18n } from "../I18nProvider";
 import { ModalDialog } from "../ModalDialog";
 import { NativeDateField } from "../tenant-ui";
+import {
+  failureStatus,
+  FormDialog,
+  Panel,
+  useSave,
+  type Save,
+} from "./PlatformBillingParts";
 import styles from "./PlatformConsole.module.css";
+import { PlatformZatca } from "./PlatformZatca";
 
 type Operator = { csrfToken: string };
 type Account = BillingAccount & { tenantId: string; tenantName: string };
-type Save = (path: string, body: Record<string, unknown>) => Promise<void>;
 type Dialog =
   | { kind: "plan"; plan: BillingCatalogPlan | null }
   | { kind: "assign"; account: Account }
@@ -323,6 +325,14 @@ export function PlatformBilling({
           settings={catalog.settings}
         />
       ) : null}
+      {section === "settings" ? (
+        <PlatformZatca
+          canManage={canManage}
+          operator={operator}
+          save={save}
+          version={version}
+        />
+      ) : null}
 
       {dialog?.kind === "plan" && catalog ? (
         <PlanDialog
@@ -356,32 +366,6 @@ export function PlatformBilling({
         />
       ) : null}
     </div>
-  );
-}
-
-function failureStatus(problem: unknown) {
-  return problem && typeof problem === "object" && "status" in problem
-    ? problem.status
-    : undefined;
-}
-
-function Panel({
-  action,
-  children,
-  title,
-}: {
-  action?: ReactNode;
-  children: ReactNode;
-  title: string;
-}) {
-  return (
-    <section aria-label={title} className={styles.panel}>
-      <div className={styles.panelHeader}>
-        <h2>{title}</h2>
-        {action}
-      </div>
-      <div className={billingStyles.panelBody}>{children}</div>
-    </section>
   );
 }
 
@@ -503,99 +487,6 @@ function InvoiceList({
         </div>
       ) : null}
     </Panel>
-  );
-}
-
-function useSave(save: Save) {
-  const { t } = useI18n();
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const submit: Save = async (path, body) => {
-    if (saving) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await save(path, body);
-    } catch {
-      setError(t("operatorBilling.errors.save"));
-    } finally {
-      setSaving(false);
-    }
-  };
-  return { error, saving, submit };
-}
-
-function FormDialog({
-  action,
-  busy,
-  children,
-  close,
-  danger = false,
-  error,
-  submit,
-  title,
-}: {
-  action: string;
-  busy: boolean;
-  children: ReactNode;
-  close: () => void;
-  danger?: boolean;
-  error: string | null;
-  submit: (form: FormData) => void;
-  title: string;
-}) {
-  const { t } = useI18n();
-  const guard = useDialogCloseGuard(close, busy);
-  return (
-    <ModalDialog
-      aria-labelledby="platform-billing-dialog"
-      className={styles.backdrop}
-      close={guard.requestClose}
-    >
-      <form
-        className={styles.dialog}
-        data-unsaved={guard.dirty || undefined}
-        onChangeCapture={guard.markDirty}
-        onSubmit={(event: FormEvent<HTMLFormElement>) => {
-          event.preventDefault();
-          submit(new FormData(event.currentTarget));
-        }}
-      >
-        <header>
-          <h2 id="platform-billing-dialog">{title}</h2>
-          <button
-            aria-label={t("platform.actions.closeDialog")}
-            onClick={guard.requestClose}
-            type="button"
-          >
-            <span aria-hidden="true">×</span>
-          </button>
-        </header>
-        {error ? (
-          <div className={styles.dialogFeedback} role="alert">
-            {error}
-          </div>
-        ) : null}
-        <DirtyCloseConfirmation guard={guard} />
-        {children}
-        <footer className={styles.dialogActions}>
-          <button
-            className={styles.secondaryButton}
-            disabled={busy}
-            onClick={guard.requestClose}
-            type="button"
-          >
-            {t("platform.actions.cancel")}
-          </button>
-          <button
-            className={danger ? styles.dangerButton : styles.primaryButton}
-            disabled={busy}
-          >
-            {action}
-          </button>
-        </footer>
-      </form>
-    </ModalDialog>
   );
 }
 

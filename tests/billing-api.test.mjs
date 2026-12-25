@@ -12,6 +12,7 @@ import {
   parseBillingPlan,
   parseBillingProfile,
   parseBillingSettings,
+  parseZatcaConnection,
 } from "../packages/core/src/billing.ts";
 import { isProductFeature } from "../packages/core/dist/product-features.js";
 import {
@@ -381,12 +382,18 @@ test("the console proxy passes only the known billing routes", () => {
     ["POST", `billing/tenants/${tenant}/invoices/${invoice}/void`],
     ["GET", `billing/tenants/${tenant}/invoices/${invoice}/pdf`],
     ["GET", `billing/tenants/${tenant}/invoices/${invoice}/xml`],
+    ["GET", "billing/zatca"],
+    ["POST", "billing/zatca"],
+    ["POST", "billing/zatca/off"],
+    ["POST", `billing/zatca/documents/${invoice}/resend`],
   ])
     assert.ok(allowedPlatformProxyRoute(method, path), `${method} ${path}`);
   for (const [method, path] of [
     ["POST", "billing/catalog"],
     ["GET", "billing/plans"],
     ["DELETE", "billing/plans"],
+    ["GET", "billing/zatca/off"],
+    ["POST", "billing/zatca/documents/other/resend"],
     ["GET", "billing/tenants/other"],
     ["POST", `billing/tenants/${tenant}`],
   ])
@@ -496,4 +503,59 @@ test("PDFs are made for invoices and credit notes, and a missing document is ref
       (error) => error.getStatus() === status,
       `${method} ${kind}`,
     );
+});
+
+test("a tax document is handed over only after ZATCA cleared it, with the cleared file inside", async () => {
+  let state = { state: "QUEUED", qr: null };
+  const controller = new PlatformBillingController({
+    isConfigured: () => true,
+    invoice: async () => ({
+      ...voided,
+      zatca: { invoice: state, "credit-note": null },
+    }),
+    zatca: async (call, [id]) => {
+      assert.deepEqual([call, id], ["xml", voided.id]);
+      return { xml: "<Invoice>cleared by the stand-in</Invoice>" };
+    },
+  });
+  const download = async (method, kind) => {
+    let sent;
+    const reply = { header: () => reply, send: (body) => (sent = body) };
+    await controller[method](request, reply, tenant, voided.id, kind);
+    return sent;
+  };
+  for (const waiting of ["QUEUED", "REJECTED"]) {
+    state = { state: waiting, qr: null };
+    await assert.rejects(download("pdf", "invoice"), (error) => {
+      assert.equal(error.getStatus(), 409);
+      return error.getResponse().code === "ZATCA_NOT_CLEARED";
+    });
+  }
+  // A document from before the connection downloads as it always did.
+  assert.ok(!(await download("pdf", "credit-note")).includes("/EmbeddedFile"));
+  state = { state: "CLEARED", qr: "AQVDbGVhcg==" };
+  const pdf = await download("pdf", "invoice");
+  assert.ok(pdf.includes("/EmbeddedFile"));
+  assert.ok(pdf.includes("<pdfaid:part>3</pdfaid:part>"));
+  assert.match(String(await download("xml", "invoice")), /cleared by the/u);
+});
+
+test("connecting ZATCA takes a six-digit code and one of its two services", () => {
+  const input = {
+    environment: "SIMULATION",
+    code: "123456",
+    branch: "Main",
+    industry: "Software",
+    expectedVersion: 1,
+  };
+  assert.deepEqual(parseZatcaConnection(input), input);
+  for (const wrong of [
+    { environment: "OFF" },
+    { code: "12345" },
+    { code: "12345a" },
+    { branch: "" },
+    { expectedVersion: 0 },
+    { url: "https://example.invalid" },
+  ])
+    assert.throws(() => parseZatcaConnection({ ...input, ...wrong }));
 });

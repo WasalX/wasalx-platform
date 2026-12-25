@@ -1,4 +1,8 @@
-import type { BillingParty, BillingTaxTreatment } from "@wasalx/core/billing";
+import type {
+  BillingDocument,
+  BillingParty,
+  BillingTaxTreatment,
+} from "@wasalx/core/billing";
 import {
   decimal,
   lastDay,
@@ -25,12 +29,27 @@ const CATEGORIES: Record<BillingTaxTreatment, { id: string; reason?: string }> =
     OUT_OF_SCOPE: { id: "O", reason: "VATEX-SA-OOS" },
   };
 
+/** ZATCA also wants to see a debit note before it connects a company. The platform issues none. */
+export type EInvoiceDocument = Omit<IssuedDocument, "kind"> & {
+  kind: BillingDocument | "debit-note";
+};
+const TYPE_CODES: Record<EInvoiceDocument["kind"], string> = {
+  invoice: "388",
+  "credit-note": "381",
+  "debit-note": "383",
+};
+
 type Node = string | false | null;
-const escape = (value: string) =>
+// Escaped as canonical XML writes it, because ZATCA hashes that form of the file.
+export const escapeText = (value: string) =>
   value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
+    .replaceAll(">", "&gt;");
+const escapeAttribute = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
     .replaceAll('"', "&quot;");
 function element(
   name: string,
@@ -38,7 +57,7 @@ function element(
   ...children: Node[]
 ) {
   const written = Object.entries(attributes)
-    .map(([key, value]) => ` ${key}="${escape(value)}"`)
+    .map(([key, value]) => ` ${key}="${escapeAttribute(value)}"`)
     .join("");
   return `<${name}${written}>${children.filter(Boolean).join("")}</${name}>`;
 }
@@ -48,7 +67,7 @@ const cbc = (
   name: string,
   value: string | number,
   attributes: Record<string, string> = {},
-) => element(`cbc:${name}`, attributes, escape(String(value)));
+) => element(`cbc:${name}`, attributes, escapeText(String(value)));
 
 /** Unified national numbers start with 7; other registrations are commercial registrations. */
 const registrationScheme = (value: string) =>
@@ -91,11 +110,12 @@ function party({ address, name, registrationNumber, taxNumber }: BillingParty) {
 
 /**
  * The unsigned UBL 2.1 file of a standard tax invoice or its credit note, as in ZATCA's XML implementation
- * standard. Element order is part of the format. ZATCA adds its stamp and QR code when it clears the file.
+ * standard. Element order is part of the format. `stamp` adds the signature and QR code.
  */
 export function eInvoiceXml(
-  { invoice, issuedAt, kind, number, taxSarMinor, uuid }: IssuedDocument,
+  { invoice, issuedAt, kind, number, taxSarMinor, uuid }: EInvoiceDocument,
   chain: EInvoiceChain = FIRST_IN_CHAIN,
+  stamp?: { extensions: string; qr: string },
 ) {
   const issued = saudiTime(issuedAt);
   const { currency } = invoice;
@@ -125,7 +145,10 @@ export function eInvoiceXml(
         "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2",
       "xmlns:cbc":
         "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2",
+      "xmlns:ext":
+        "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2",
     },
+    stamp ? stamp.extensions : null,
     cbc("ProfileID", "reporting:1.0"),
     cbc("ID", number),
     cbc("UUID", uuid),
@@ -133,12 +156,12 @@ export function eInvoiceXml(
     cbc("IssueTime", issued.time),
     // 01 is a standard invoice between businesses, which ZATCA clears before it is shared.
     // The fifth digit marks an export.
-    cbc("InvoiceTypeCode", kind === "invoice" ? "388" : "381", {
+    cbc("InvoiceTypeCode", TYPE_CODES[kind], {
       name: invoice.taxTreatment === "ZERO_RATED" ? "0100100" : "0100000",
     }),
     cbc("DocumentCurrencyCode", currency),
     cbc("TaxCurrencyCode", "SAR"),
-    kind === "credit-note" &&
+    kind !== "invoice" &&
       cac(
         "BillingReference",
         cac("InvoiceDocumentReference", cbc("ID", invoice.number)),
@@ -158,6 +181,28 @@ export function eInvoiceXml(
         }),
       ),
     ),
+    stamp
+      ? cac(
+          "AdditionalDocumentReference",
+          cbc("ID", "QR"),
+          cac(
+            "Attachment",
+            cbc("EmbeddedDocumentBinaryObject", stamp.qr, {
+              mimeCode: "text/plain",
+            }),
+          ),
+        )
+      : null,
+    stamp
+      ? cac(
+          "Signature",
+          cbc("ID", "urn:oasis:names:specification:ubl:signature:Invoice"),
+          cbc(
+            "SignatureMethod",
+            "urn:oasis:names:specification:ubl:dsig:enveloped:xades",
+          ),
+        )
+      : null,
     cac("AccountingSupplierParty", party(invoice.seller)),
     cac("AccountingCustomerParty", party(invoice.buyer)),
     cac(
@@ -165,7 +210,7 @@ export function eInvoiceXml(
       cbc("ActualDeliveryDate", saudiTime(new Date(invoice.periodStart)).date),
       cbc("LatestDeliveryDate", lastDay(invoice)),
     ),
-    kind === "credit-note" &&
+    kind !== "invoice" &&
       cac(
         "PaymentMeans",
         // 1 means no payment method is stated. The note is the reason, which a credit note must give.

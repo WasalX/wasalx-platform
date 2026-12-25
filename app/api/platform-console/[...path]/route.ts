@@ -86,7 +86,8 @@ async function proxy(request: Request, context: RouteContext) {
       },
       body,
       redirect: "error",
-      signal: AbortSignal.timeout(15_000),
+      // Connecting ZATCA takes five answers from its service.
+      signal: AbortSignal.timeout(normalizedPath === "billing/zatca" ? 170_000 : 15_000),
     });
     const contentType =
       response.headers.get("content-type") ?? "application/json";

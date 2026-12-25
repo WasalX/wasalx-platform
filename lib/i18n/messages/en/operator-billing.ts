@@ -100,4 +100,48 @@ export const englishOperatorBillingMessages = {
   "operatorBilling.settings.provider.MANUAL": "Recorded by hand",
   "operatorBilling.settings.note":
     "New invoices use these settings. To charge tax, enter the seller's tax number, registration and full address.",
+  "operatorBilling.zatca.title": "ZATCA e-invoicing",
+  "operatorBilling.zatca.state.OFF": "Not connected. Nothing is sent to ZATCA.",
+  "operatorBilling.zatca.state.SIMULATION":
+    "Connected to ZATCA's test service. New invoices and credit notes are sent there as a trial. They don't count, and downloads stay as they were.",
+  "operatorBilling.zatca.state.PRODUCTION":
+    "Connected to ZATCA. New invoices and credit notes are signed and sent, and can be downloaded once ZATCA clears them.",
+  "operatorBilling.zatca.help":
+    "When it is on, every new invoice and credit note is signed and sent to ZATCA. Start with the test service.",
+  "operatorBilling.zatca.connect": "Connect ZATCA",
+  "operatorBilling.zatca.reconnect": "Connect again",
+  "operatorBilling.zatca.off": "Turn off",
+  "operatorBilling.zatca.off.confirm":
+    "New invoices and credit notes will no longer be sent to ZATCA. Those already cleared stay as they are.",
+  "operatorBilling.zatca.environment": "Service",
+  "operatorBilling.zatca.environment.SIMULATION": "Test (simulation)",
+  "operatorBilling.zatca.environment.PRODUCTION": "Real (production)",
+  "operatorBilling.zatca.code": "One-time code",
+  "operatorBilling.zatca.codeHelp":
+    "Six digits from ZATCA's Fatoora portal. A code works once and expires within an hour. Get it from the simulation part of the portal for the test service.",
+  "operatorBilling.zatca.branch": "Branch name",
+  "operatorBilling.zatca.industry": "Industry",
+  "operatorBilling.zatca.connectNote":
+    "Invoices issued from now on are sent. Earlier ones are not. Connecting can take a minute.",
+  "operatorBilling.zatca.since": "Since",
+  "operatorBilling.zatca.expires": "Certificate expires",
+  "operatorBilling.zatca.cleared": "Cleared",
+  "operatorBilling.zatca.waiting": "Waiting",
+  "operatorBilling.zatca.expiring":
+    "The certificate expires on {date}. Connect again with a new code before then.",
+  "operatorBilling.zatca.delayed":
+    "ZATCA did not accept the last try ({code}). It is tried again automatically.",
+  "operatorBilling.zatca.rejected": "Refused by ZATCA",
+  "operatorBilling.zatca.rejectedHelp":
+    "An issued invoice never changes. If its details are wrong, correct them in the billing settings or billing details, void the invoice and issue a new one. Send it again only if the fault was at ZATCA.",
+  "operatorBilling.zatca.resend": "Send again",
+  "operatorBilling.zatca.resendLabel": "Send again: {number}",
+  "operatorBilling.zatca.incomplete":
+    "The full tax details of the seller or the organization are missing.",
+  "operatorBilling.zatca.error.ZATCA_REFUSED":
+    "ZATCA refused the connection. Check the one-time code and the seller's details.",
+  "operatorBilling.zatca.error.ZATCA_UNREACHABLE":
+    "ZATCA could not be reached. Try again with a new code.",
+  "operatorBilling.zatca.error.ZATCA_SELLER_INCOMPLETE":
+    "Save the seller's name, tax number, registration number and full address first.",
 } as const satisfies MessageDictionary;

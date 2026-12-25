@@ -71,6 +71,7 @@ import {verifyMetaTemplatePreparation} from "../tests/meta-template-preparation-
 import { verifyMessageTemplates } from "../tests/message-templates-postgres.mjs";
 import { verifyNotifications } from "../tests/notifications-postgres.mjs";
 import { verifyBilling } from "../tests/billing-postgres.mjs";
+import { verifyBillingZatca } from "../tests/billing-zatca-postgres.mjs";
 import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import {verifyMetaLegacyMigration} from "../tests/meta-legacy-migration-postgres.mjs";
@@ -6269,6 +6270,7 @@ if (shouldRun("workspaceClosure")) {
     ["messageTemplates",()=>verifyMessageTemplates({...metaCostOptions,cleanupUrl:cleanupUrl.toString()})],
     ["notifications", () => verifyNotifications(adminUrl, appUrl, connectorWorkerConfig, invitationMailerUrl.toString())],
     ["billing",()=>verifyBilling({adminUrl,appUrl,meteringIngestUrl:meteringIngestUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString()})],
+    ["billingZatca",()=>verifyBillingZatca({adminUrl,appUrl,platformOperationsUrl:platformOperationsUrl.toString()})],
     ["listPaging",()=>verifyListPaging({...metaCostOptions,cleanupUrl:cleanupUrl.toString()})],
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["metaTransitionOperatorReviews",()=>verifyMetaTransitionOperatorReviews({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],

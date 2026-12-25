@@ -462,3 +462,48 @@
 .fields {
   display: contents;
 }
+
+.panelBody > h3 {
+  margin: var(--wx-space-2) 0 0;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-3) var(--wx-space-6);
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.facts dd {
+  margin: var(--wx-space-1) 0 0;
+  font-size: var(--wx-font-size-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.refusals {
+  display: grid;
+  gap: var(--wx-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.refusals > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-3);
+}
+
+.refusals p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

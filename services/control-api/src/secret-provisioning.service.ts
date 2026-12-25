@@ -55,6 +55,12 @@ export class SecretProvisioningService implements OnModuleDestroy {
     await this.request("/v1/store", { reference, value: { hmacKey } }, false);
   }
 
+  async storeZatcaUnit(reference: string, value: { privateKey: string; token: string; secret: string }) {
+    validateReference(reference);
+    for (const [label, part] of Object.entries(value)) validateToken(part, label);
+    await this.request("/v1/store", { reference, value }, false);
+  }
+
   /** Deletion is intentionally idempotent so compensation can be safely retried. */
   async deleteSecret(reference: string) {
     validateReference(reference);
