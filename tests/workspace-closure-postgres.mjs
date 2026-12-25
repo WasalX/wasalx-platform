@@ -114,6 +114,9 @@ export async function verifyWorkspaceClosure({
         [id],
       );
     }
+    for (const id of [tenantId, other]) await seedGroupDetails(asTenant, id);
+    const groupDetails = async (id) =>
+      asTenant(id, "SELECT note FROM group_details WHERE tenant_id=$1", [id]);
     const presentation = async (id) =>
       (
         await asTenant(
@@ -171,6 +174,12 @@ export async function verifyWorkspaceClosure({
 
     await drain(tenantId);
     assert.equal(objects.size, 1);
+    const [bytes] = objects.values();
+    const [exportedGroup] = JSON.parse(new TextDecoder().decode(bytes)).local
+      .groupDetails;
+    assert.equal(exportedGroup.group_name, "Closing group");
+    assert.deepEqual(exportedGroup.tags, ["VIP"]);
+    assert.equal(exportedGroup.note, "Private group note");
     assert.equal(await advance(), 1);
     const grace = await closureOf(tenantId);
     assert.equal(grace.state, "GRACE");
@@ -274,6 +283,8 @@ export async function verifyWorkspaceClosure({
 
     await drain(tenantId);
     assert.equal(objects.size, 0, "The erasure removes the exports too");
+    assert.deepEqual(await groupDetails(tenantId), []);
+    assert.equal((await groupDetails(other)).length, 1);
     assert.equal(await advance(), 1);
     assert.equal((await closureOf(tenantId)).state, "STOPPING");
 
@@ -833,4 +844,28 @@ async function seedWorkspace(asTenant) {
     ],
   );
   return tenantId;
+}
+
+async function seedGroupDetails(asTenant, tenantId) {
+  const connectionId = randomUUID();
+  const groupId = randomUUID();
+  await asTenant(
+    tenantId,
+    "INSERT INTO connections (id,tenant_id,name,provider,engine,state,secret_reference) VALUES ($1,$2,'Closing number','WAHA','GOWS','WORKING',$3)",
+    [
+      connectionId,
+      tenantId,
+      `secret://${tenantId}/connections/${connectionId}/waha`,
+    ],
+  );
+  await asTenant(
+    tenantId,
+    "INSERT INTO whatsapp_groups (id,tenant_id,connection_id,external_group_id,display_name) VALUES ($1,$2,$3,$4,'Closing group')",
+    [groupId, tenantId, connectionId, `${groupId}@g.us`],
+  );
+  await asTenant(
+    tenantId,
+    "INSERT INTO group_details (tenant_id,whatsapp_group_id,tags,note) VALUES ($1,$2,'{VIP}','Private group note')",
+    [tenantId, groupId],
+  );
 }

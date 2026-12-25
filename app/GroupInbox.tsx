@@ -809,7 +809,7 @@ function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup,
         </div>
       </>}
     </div>
-    {group && detailsShown ? <GroupDetails name={group.name} number={conversation?.connection_name ?? null} team={conversation?.team ?? null} people={people}
+    {group && detailsShown ? <GroupDetails name={group.name} number={conversation?.connection_name ?? null} team={conversation?.team ?? null} about={group.details} people={people}
       peopleCount={group.participant_count ?? null} cases={tickets} moreCases={Boolean(ticketCursor)} busy={busy} overlay={!wide}
       onLoadCases={() => void run(() => loadTickets(ticketCursor ?? undefined))} onOpenCase={selectTicket} onOpenMessage={showMessage}
       canWrite={canWrite} execute={execute} recoveryScope={recoveryScope}

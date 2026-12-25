@@ -12,6 +12,7 @@ import {
   type BotConversationPageQuery,
 } from "./bot-conversations.ts";
 import { portalFixturePersona } from "./fixture-role.ts";
+import { can } from "./tenant-permissions.ts";
 import { describeRuleChange } from "./rule-version-diff.ts";
 import { getMessages } from "./i18n/messages/index.ts";
 import type { Locale } from "./i18n/locales.ts";
@@ -67,6 +68,13 @@ const groupWorkspaceSettings = {
   version: 1,
 };
 const groupWorkspaceGroups = new Map<string, Record<string, unknown>>();
+type FixtureGroupDetails = {
+  version: number;
+  owner: { id: string; name: string } | null;
+  tags: string[];
+  note: string | null;
+};
+const groupDetails = new Map<string, FixtureGroupDetails>();
 const groupWorkspaceGrants = new Map<string, Array<Record<string, unknown>>>();
 const now = () => new Date().toISOString();
 const nativeRoutingSync: NativeRoutingSyncStatus = {
@@ -2300,14 +2308,23 @@ export async function reviewAction(
 let workspaceLogo: string | null = null;
 export async function getWorkspaceLogo() {
   if (!workspaceLogo || !workspaceSettings.logo_sha256)
-    throw Object.assign(new Error("The workspace has no logo"), { status: 404 });
+    throw Object.assign(new Error("The workspace has no logo"), {
+      status: 404,
+    });
   return { image: workspaceLogo, sha256: workspaceSettings.logo_sha256 };
 }
 export async function saveWorkspaceLogo(image: unknown) {
-  if (typeof image !== "string" || !workspaceLogoValid(Buffer.from(image, "base64")))
-    throw Object.assign(new Error("Choose another picture for the logo"), { status: 400 });
+  if (
+    typeof image !== "string" ||
+    !workspaceLogoValid(Buffer.from(image, "base64"))
+  )
+    throw Object.assign(new Error("Choose another picture for the logo"), {
+      status: 400,
+    });
   workspaceLogo = image;
-  workspaceSettings.logo_sha256 = createHash("sha256").update(image, "base64").digest("hex");
+  workspaceSettings.logo_sha256 = createHash("sha256")
+    .update(image, "base64")
+    .digest("hex");
   return { logo_sha256: workspaceSettings.logo_sha256 };
 }
 export async function removeWorkspaceLogo() {
@@ -3743,7 +3760,54 @@ export async function getGroupWorkspaceGroup(id: string) {
     ...structuredClone(value),
     group_workspace_enabled: groupWorkspaceSettings.group_workspace_enabled,
     grants: structuredClone(groupWorkspaceGrants.get(id) ?? []),
+    ...(can(fixturePersona().role, "group:write")
+      ? { details: structuredClone(groupDetails.get(id) ?? noGroupDetails) }
+      : {}),
   };
+}
+const noGroupDetails: FixtureGroupDetails = {
+  version: 0,
+  owner: null,
+  tags: [],
+  note: null,
+};
+export async function updateGroupDetails(
+  id: string,
+  input: Record<string, unknown>,
+  actor: string,
+) {
+  await getGroupWorkspaceGroup(id);
+  const current = groupDetails.get(id) ?? noGroupDetails;
+  if (Number(input.expectedVersion) !== current.version)
+    throw Object.assign(
+      new Error("Group details changed; reload before saving"),
+      { status: 409 },
+    );
+  const owner = teamMembers.find(
+    (member) =>
+      member.user_id === input.ownerUserId && member.state === "ACTIVE",
+  );
+  if (input.ownerUserId && !owner)
+    throw Object.assign(
+      new Error("Choose an active workspace member as the owner"),
+      { status: 400 },
+    );
+  const updated = {
+    version: current.version + 1,
+    owner: owner
+      ? { id: String(owner.user_id), name: String(owner.display_name) }
+      : null,
+    tags: (input.tags as unknown[]).map(String),
+    note: String(input.note ?? "").trim() || null,
+  };
+  groupDetails.set(id, updated);
+  record(
+    actor,
+    "group_workspace.details_updated",
+    id,
+    "Updated the group's owner, tags or note",
+  );
+  return structuredClone(updated);
 }
 export async function updateGroupWorkspaceGroup(
   id: string,
@@ -4770,6 +4834,7 @@ export function resetFixtureData(): void {
 
   groupWorkspaceGroups.clear();
   groupWorkspaceGrants.clear();
+  groupDetails.clear();
   nativeRoutingCommands.clear();
   privacyRequestKeys.clear();
   providerEvents.clear();

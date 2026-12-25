@@ -29,6 +29,8 @@ export type Group = {
   access_scope: "MY" | "TEAM" | "UNASSIGNED" | "ALL";
   unread_count: number;
   participant_count?: number | null;
+  /** Older servers leave this out. */
+  details?: { owner: string | null; tags: string[]; note: string | null };
   send_available: boolean;
   reactions_available: boolean;
   media_capabilities: {

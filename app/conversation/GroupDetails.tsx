@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { formatInitials, formatNumber } from "../../lib/i18n/format";
-import { Avatar, IconButton, Tag } from "../design-system/kit";
+import { Avatar, hueFor, IconButton, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { ModalDialog } from "../ModalDialog";
-import type { GroupParticipant, GroupTicket } from "./group-types";
+import type { Group, GroupParticipant, GroupTicket } from "./group-types";
 import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import { useCaseState } from "./use-case-state";
 import styles from "./GroupDetails.module.css";
@@ -17,6 +17,8 @@ export type GroupDetailsProps = {
   /** Number that carries the group and the team that follows it; left out when unknown. */
   number: string | null;
   team: string | null;
+  /** Owner, tags and note; left out when the server does not keep them. */
+  about?: Group["details"];
   /** Null while the list is loading, "failed" when it could not be loaded. */
   people: readonly GroupParticipant[] | "failed" | null;
   peopleCount: number | null;
@@ -76,6 +78,7 @@ function DetailsBody({
   name,
   number,
   team,
+  about,
   people,
   peopleCount,
   cases,
@@ -120,24 +123,44 @@ function DetailsBody({
         <h3>
           <bdi dir="auto">{name}</bdi>
         </h3>
-        {open.length ? (
-          <Tag icon="cases" hue="sky">
-            {t(
-              open.length === 1 && !moreCases
-                ? "groupChat.openCases.one"
-                : "groupChat.openCases",
-              {
-                count: `${formatNumber(open.length, locale)}${moreCases ? "+" : ""}`,
-              },
-            )}
-          </Tag>
+        {open.length || about?.tags.length ? (
+          <div className={styles.tags}>
+            {open.length ? (
+              <Tag icon="cases" hue="sky">
+                {t(
+                  open.length === 1 && !moreCases
+                    ? "groupChat.openCases.one"
+                    : "groupChat.openCases",
+                  {
+                    count: `${formatNumber(open.length, locale)}${moreCases ? "+" : ""}`,
+                  },
+                )}
+              </Tag>
+            ) : null}
+            {about?.tags.map((tag) => (
+              <Tag hue={hueFor(tag)} key={tag}>
+                {tag}
+              </Tag>
+            ))}
+          </div>
         ) : null}
       </div>
-      {team || number ? (
+      {team || number || about?.owner ? (
         <dl className={styles.facts}>
+          {about?.owner ? (
+            <Fact label={t("groupChat.owner")}>{about.owner}</Fact>
+          ) : null}
           {team ? <Fact label={t("groupChat.team")}>{team}</Fact> : null}
           {number ? <Fact label={t("groupChat.number")}>{number}</Fact> : null}
         </dl>
+      ) : null}
+      {about?.note ? (
+        <section className={styles.section}>
+          <h3>{t("groupChat.note")}</h3>
+          <p className={styles.note} dir="auto">
+            {about.note}
+          </p>
+        </section>
       ) : null}
       <section className={`${styles.section} wx-group-related`}>
         <h3>{t("groupChat.cases")}</h3>

@@ -2,6 +2,7 @@ import { openSettingsSection } from "./tenant-view-ready";
 import { expectAxeClean } from "../helpers/axe";
 import { closeAccount, navigateToView, openAccount } from "./shell";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
+import { registerGroupDetailsJourneys } from "./group-details.fixture";
 import { registerGroupInviteJourneys } from "./group-invite.fixture";
 import { registerQuickJumpJourneys } from "./quick-jump.fixture";
 import { registerUrlStateJourneys } from "./url-state-journeys.fixture";
@@ -475,6 +476,7 @@ if (role === "tenant_admin") test(
   },
 );
 
+registerGroupDetailsJourneys("en", role, open);
 registerGroupInviteJourneys("en", role, open);
 registerQuickJumpJourneys("en", role, open);
 registerUrlStateJourneys("en", role, open);

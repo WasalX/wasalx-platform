@@ -135,7 +135,7 @@ test("group history API preserves its numeric version contract for PostgreSQL bi
   const{GroupWorkspaceController}=await import("../services/control-api/dist/group-workspace.controller.js");
   const tenantId="10000000-0000-4000-8000-000000000001";
   const groupId="20000000-0000-4000-8000-000000000001";
-  const request={principal:{tenantId}};
+  const request={principal:{tenantId,role:"tenant_owner"}};
   const base={id:groupId,capture_enabled:false,enabled_at:null,retention_days:90,visibility:"RESTRICTED",
     agent_prefix:"Agent:",agent_identity_placement:"HEADER",group_workspace_enabled:false,grants:[]};
   const read=async version=>new GroupWorkspaceController({rows:async()=>[{...base,version}]}).group(request,groupId);

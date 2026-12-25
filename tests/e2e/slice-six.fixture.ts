@@ -20,6 +20,7 @@ const profilePath = "/api/settings";
 const defaultsPath = "/api/group-workspace/settings";
 const bindingPath = "/api/groups/grp_riyadh/binding";
 const historyPath = "/api/group-workspace/groups/grp_riyadh";
+const detailsPath = `${historyPath}/details`;
 
 export function registerSliceSixJourneys(
   locale: Locale,
@@ -39,7 +40,14 @@ export function registerSliceSixJourneys(
         [defaultsPath, "settings:write"],
       ];
       if (role !== "tenant_admin") {
-        checks.push([bindingPath, "group:write"], [historyPath, "group:write"]);
+        checks.push(
+          [bindingPath, "group:write"],
+          [historyPath, "group:write"],
+          [detailsPath, "group:write"],
+        );
+        const shown = await request.get(historyPath);
+        expect(shown.ok()).toBe(true);
+        expect(await shown.json()).not.toHaveProperty("details");
         const revoke = await request.delete(
           `${historyPath}/grants/synthetic-grant`,
           { headers },

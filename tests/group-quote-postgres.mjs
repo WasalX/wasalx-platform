@@ -60,7 +60,7 @@ async function verifyGroupConversations(client, tenantId) {
     assert(!JSON.stringify(all.covered).includes(external(disabled)),"a chat without capture keeps its cases in the list");
     assert.deepEqual(all.items[1],{id:first,connection_id:connectionId,connection_name:"Inbox line",name:"Inbox chat 0",team_id:null,mine:false,
       preview:"Second question",author:"Synthetic sender",last_sender:"customer",last_at:"2026-12-02T10:05:00.000002Z",
-      waiting_since:"2026-12-02T10:00:00.000001Z",unread_count:2,delivery_failed:false});
+      waiting_since:"2026-12-02T10:00:00.000001Z",unread_count:2,delivery_failed:false,tags:[]});
     assert.deepEqual([all.items[0].preview,all.items[0].last_sender,all.items[0].author,all.items[0].team_id,all.items[0].delivery_failed],["Staff answer","agent",null,"5",true]);
     const page=await list({limit:1});
     assert.deepEqual(page.items.map(item=>item.id),[second]);

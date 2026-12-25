@@ -211,6 +211,7 @@ export class PrivacyProcessor {
         messages: local.messages,
         participantIdentities: local.participantIdentities,
         ...(local.whatsappMarketingPreferences ? { whatsappMarketingPreferences: local.whatsappMarketingPreferences } : {}),
+        ...(local.groupDetails ? { groupDetails: local.groupDetails } : {}),
         metaDirectAliases: local.metaDirectAliases,
         metaDirectIdentityEvents: local.metaDirectIdentityEvents,
         metaDirectRecipients: local.metaDirectRecipients,

@@ -7,6 +7,8 @@ export const englishGroupChatMessages = {
   "groupChat.details": "Details",
   "groupChat.detailsBack": "Back to the conversation",
   "groupChat.detailsClose": "Close details",
+  "groupChat.owner": "Owner",
+  "groupChat.note": "Note",
   "groupChat.team": "Team",
   "groupChat.number": "Through",
   "groupChat.cases": "Cases in this group",
