@@ -40,6 +40,12 @@ export type InboxDetail = InboxTicket &
     owners: Array<{ id: string; name: string; available?: boolean }>;
     states: Array<{ id: string; name: string; closed: boolean }>;
   };
+/** The help desk accepts only staff with full access to the case's team as its owner. */
+export const canTakeCase = ({
+  owners,
+  viewer_id,
+}: Pick<InboxDetail, "owners" | "viewer_id">) =>
+  Boolean(viewer_id) && owners.some(({ id }) => id === viewer_id);
 export type InboxArticle = {
   id: string;
   has_source?: boolean;

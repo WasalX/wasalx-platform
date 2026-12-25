@@ -126,6 +126,7 @@ export function SavedReplies({ execute, recoveryScope }: SetupScreenProps) {
   const readAll = async () => {
     const rows: SavedReplyRow[] = [];
     let cursor: string | null = null;
+    let pages = 0;
     try {
       do {
         const next: SavedReplyList = await execute("SAVED_REPLY_LIST", {
@@ -134,7 +135,7 @@ export function SavedReplies({ execute, recoveryScope }: SetupScreenProps) {
         });
         rows.push(...next.items);
         cursor = next.next_cursor;
-      } while (cursor && rows.length < 10_000);
+      } while (cursor && ++pages < 50);
       return cursor ? null : rows;
     } catch {
       return null;

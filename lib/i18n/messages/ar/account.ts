@@ -40,10 +40,14 @@ export const arabicAccountMessages = {
   "auditLog.action.team.invitation_revoked": "ألغى دعوة",
   "auditLog.action.team.invitation_expired": "أغلق دعوة منتهية",
   "auditLog.action.team.service_access_changed": "غيّر صلاحيات أتمتة WasalX",
+  "auditLog.action.team.support_team_changed": "غيّر فريق دعم",
   "auditLog.action.support_access.approved": "وافق على وصول الدعم",
   "auditLog.action.support_access.denied": "رفض وصول الدعم",
   "auditLog.action.support_access.revoked": "أنهى وصول الدعم",
   "auditLog.action.settings.workspace_updated": "غيّر إعدادات مساحة العمل",
+  "auditLog.action.settings.conversation_setup_changed":
+    "غيّر إعدادات المحادثات",
+  "auditLog.action.settings.customer_email_changed": "غيّر إعدادات بريد العملاء",
   "auditLog.action.privacy.retention_policy_updated":
     "غيّر مدة الاحتفاظ بالبيانات",
   "auditLog.action.privacy.export_requested": "طلب تصدير بيانات",

@@ -11,6 +11,7 @@ import {
 } from "../../lib/conversation-setup.ts";
 import type { SetupReceipt } from "../../lib/tags-contract.ts";
 import { useVisibleRefresh } from "../use-visible-refresh";
+import { listAll } from "./setup-records";
 import type { WorkspaceExecutor } from "./workspace-executor";
 
 export type SetupOutcome = "applied" | "stopped" | SetupFailure;
@@ -247,21 +248,11 @@ export type SetupTeam = { id: string; name: string; active: boolean };
 export function useSetupTeams(execute: WorkspaceExecutor) {
   return useSetupLoad(
     useCallback(
-      async (signal: AbortSignal) => {
-        const teams: SetupTeam[] = [];
-        let before: string | undefined;
-        do {
-          const page: { items: SetupTeam[]; next_cursor: string | null } =
-            await execute(
-              "TEAM_LIST",
-              { limit: 100, ...(before ? { before } : {}) },
-              signal,
-            );
-          teams.push(...page.items);
-          before = page.next_cursor ?? undefined;
-        } while (before && teams.length < 1000);
-        return teams;
-      },
+      (signal: AbortSignal) =>
+        listAll<SetupTeam>(execute, "TEAM_LIST", {
+          cursorKey: "before",
+          signal,
+        }),
       [execute],
     ),
     false,

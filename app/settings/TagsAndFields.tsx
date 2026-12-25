@@ -81,6 +81,7 @@ export function TagsAndFields({ execute, recoveryScope }: SetupScreenProps) {
         const items: TagRow[] = [];
         let page: TagList;
         let cursor: string | null = null;
+        let pages = 0;
         // Names must be unique, so the whole list is on screen.
         do {
           page = await execute<TagList>(
@@ -90,7 +91,7 @@ export function TagsAndFields({ execute, recoveryScope }: SetupScreenProps) {
           );
           items.push(...page.items);
           cursor = page.next_cursor;
-        } while (cursor && items.length < 10_000);
+        } while (cursor && ++pages < 50);
         return { items, can_manage: page.can_manage };
       },
       [execute],

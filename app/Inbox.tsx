@@ -20,7 +20,7 @@ import type {
   InboxTicket,
   InboxUpload,
 } from "../lib/inbox-contract";
-import { parseInboxPending } from "../lib/inbox-contract";
+import { canTakeCase, parseInboxPending } from "../lib/inbox-contract";
 import type { ConversationPage } from "../lib/conversations-contract";
 import {
   createLatestRequestFence,
@@ -253,6 +253,7 @@ export function Inbox({
   const owned = Boolean(detail && detail.owner_id !== NOBODY && detail.owner);
   const mine = Boolean(detail && viewerId && detail.owner_id === viewerId);
   const others = owned && Boolean(viewerId) && !mine;
+  const canTake = Boolean(detail && canTakeCase(detail));
   const windowEnds =
     detail?.channel === "whatsapp" && detail.window_expires_at
       ? Date.parse(detail.window_expires_at)
@@ -1407,7 +1408,7 @@ export function Inbox({
   const assignLabel = t(
     others || (detail?.bot && !detail.can_reply)
       ? "conversation.takeOver"
-      : viewerId
+      : canTake
         ? "conversation.assignToMe"
         : "conversation.assign",
   );
@@ -1420,12 +1421,13 @@ export function Inbox({
   const headerActions =
     !detail || !canUpdate || detail.closed ? null : mine ? (
       <span className={styles.wideOnly}>{closeButton}</span>
-    ) : viewerId || !owned ? (
+    ) : canTake || !owned ? (
       <Button
         disabled={locked}
         onClick={() => {
-          if (viewerId) void update(detail, { owner_id: viewerId });
-          // An older add-on does not say who is signed in; the person picks the owner.
+          if (viewerId && canTake) void update(detail, { owner_id: viewerId });
+          // An older add-on does not say who is signed in, and some staff cannot own
+          // this team's cases; the person picks the owner.
           else if (!detailsOpen) toggleDetails();
         }}
       >
