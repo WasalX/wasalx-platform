@@ -257,6 +257,8 @@ async function teamsJourney(locale) {
     const active = page.getByRole("switch", { name: t("teamsAdmin.active"), exact: true }), saves = () => fixture.writes.filter(row => row.operation === "TEAM_SAVE").length, before = saves();
     await active.click(); await button("teams.keepOn").click(); await expect(active).toBeChecked(); assert.equal(saves(), before);
     await active.click(); await expect(page.getByRole("dialog")).toContainText(t("teams.turnOffOpenUnknown")); await button("teams.turnOff").click();
+    // The unsaved access goes first and reports its own success, so wait for the team's own save.
+    await expect.poll(() => saves()).toBe(before + 1);
     await expect(page.getByRole("status").filter({ hasText: t("teamsAdmin.saved") })).toBeVisible(); await expect(active).not.toBeChecked(); assert.equal(saves(), before + 1);
     // Pending read after confirmed denial must never repopulate the old team's data.
     await page.reload({ waitUntil: "networkidle" });

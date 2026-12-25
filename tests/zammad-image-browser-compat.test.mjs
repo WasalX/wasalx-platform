@@ -618,6 +618,7 @@ async function runNativeChecks({ directory, evidenceDirectory, runStep, runRunti
   assert.deepEqual(soleGroupProof.source, nativeProof.source);
   assert.deepEqual([...nativeProof.proof].sort(), [
     "native-team-read-write-and-channel-boundaries",
+    "signed-conversation-list-scope-filters-and-cursor",
     "signed-inbox-invalid-cursor-and-limit",
     "signed-inbox-read-reply-and-media-deny-other-teams",
     "article-and-attachment-authorization",

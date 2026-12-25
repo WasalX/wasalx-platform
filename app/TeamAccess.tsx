@@ -384,6 +384,9 @@ export function TeamAccess({
       ),
     [data, matches],
   );
+  const canInvite = data
+    ? data.capabilities.can_invite
+    : role === "tenant_owner" || role === "tenant_admin";
   const allInvitations = data?.capabilities.can_invite ? data.invitations : [];
   const invitations = allInvitations.filter((invitation) =>
     matches(invitation.display_name, invitation.email, invitation.role),
@@ -413,6 +416,20 @@ export function TeamAccess({
           titleId="people-record-title"
         />
       )}
+      {/* The invite button holds its place while the list loads, so the page does not move. */}
+      {activeTab === "members" && canInvite && (data || loading) ? (
+        <PageActions>
+          <Button
+            className={styles.invite}
+            disabled={!data}
+            onClick={() => setInviteOpen(true)}
+            variant="primary"
+          >
+            <MarketingIcon name="plus" />
+            {t("tenant.team.actions.invite")}
+          </Button>
+        </PageActions>
+      ) : null}
       {activeTab === "roles" ? (
         <RolesTable />
       ) : loading && !data ? (
@@ -476,18 +493,6 @@ export function TeamAccess({
             </Suspense>
           ) : (
             <>
-              {data.capabilities.can_invite ? (
-                <PageActions>
-                  <Button
-                    className={styles.invite}
-                    onClick={() => setInviteOpen(true)}
-                    variant="primary"
-                  >
-                    <MarketingIcon name="plus" />
-                    {t("tenant.team.actions.invite")}
-                  </Button>
-                </PageActions>
-              ) : null}
               <div className={styles.search}>
                 <Toolbar
                   query={memberQuery}

@@ -18,3 +18,30 @@ diff --git a/dist/config/next-config.js b/dist/config/next-config.js
  	return randomUUID();
  }
  /**
+diff --git a/dist/entries/app-browser-entry.js b/dist/entries/app-browser-entry.js
+--- a/dist/entries/app-browser-entry.js
++++ b/dist/entries/app-browser-entry.js
+@@ -79,15 +79,21 @@ function toLinkPrefetchRoutes(routes) {
+ 	for (const route of routes) for (const intercept of route.siblingIntercepts) if ((intercept.loadingPaths?.length ?? 0) > 0) siblingInterceptLoadingTargets.push(splitPatternParts(intercept.targetPattern));
+ 	return routes.map((route) => isLinkPrefetchRoute(route) ? toLinkPrefetchRoute(route, siblingInterceptLoadingTargets.some((targetParts) => patternsStructurallyEquivalent(targetParts, route.patternParts))) : toDocumentOnlyAppRoute(route));
+ }
++/**
++* The browser plans soft navigations only between pages. Links to route
++* handlers stay document-only through `__VINEXT_LINK_PREFETCH_ROUTES__`, so
++* the segment graph sent to every page leaves handler-only routes out.
++*/
+ function buildRouteManifestExpression(routeManifest) {
+ 	if (routeManifest === null) return "null";
+ 	const graph = routeManifest.segmentGraph;
++	const pageRoutes = new Map(Array.from(graph.routes).filter(([, route]) => route.pageId !== null || route.routeHandlerId === null));
+ 	return `{
+   graphVersion: ${JSON.stringify(routeManifest.graphVersion)},
+   segmentGraph: {
+-    routes: ${buildMapExpression(graph.routes)},
++    routes: ${buildMapExpression(pageRoutes)},
+     pages: ${buildMapExpression(graph.pages)},
+-    routeHandlers: ${buildMapExpression(graph.routeHandlers)},
++    routeHandlers: new Map(),
+     layouts: ${buildMapExpression(graph.layouts)},
+     templates: ${buildMapExpression(graph.templates)},
+     slots: ${buildMapExpression(graph.slots)},

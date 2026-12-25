@@ -1085,6 +1085,10 @@ test("privacy holds and retry replay when an internal UUID changes letter case",
     }
   }
   const retry = await h.controller.retryRequest(h.request, id, "privacy-retry", {});
+  const audits = JSON.stringify(h.statements.filter(row => /INSERT INTO audit_events/u.test(row.sql)).map(row => row.values));
+  assert.match(audits, /privacy\.request_retry_requested/u);
+  assert.match(audits, /scope_sha256/u);
+  assert.doesNotMatch(audits, /scope_value/u);
   for (const stored of [id, mixed]) {
     h.operations.get("privacy-retry").request_sha256 = digest({ id: stored, confirmation: null });
     assert.deepEqual(await h.controller.retryRequest(h.request, mixed, "privacy-retry", {}), { ...retry, duplicate: true });

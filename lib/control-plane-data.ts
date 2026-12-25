@@ -1,5 +1,6 @@
 import { WORKSPACE_INLINE_MEDIA_TYPES } from "../packages/core/src/media";
 import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from "../packages/core/src/group-invite";
+import { scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
 import { LIST_CURSOR_HEADER, type ListPage } from "../packages/core/src/list-page.ts";
 import { listPagePath, type ListQuery } from "./list-page.ts";
 import {metaTariffQueryString,type MetaTariffQuery,type MetaTariffPage,type MetaPolicySelection} from '../packages/core/src/meta-billing-policy-contract';
@@ -17,6 +18,7 @@ import {
   type BotConversationPageQuery,
 } from "./bot-conversations";
 import type { TriggerRule } from "./domain";
+import { can } from "./tenant-permissions.ts";
 import type { RuleTestRequest, RuleTestResult } from "./rule-test-contract";
 import {
   PortalSessionError,
@@ -211,20 +213,26 @@ export async function currentPortalSession() {
   return loadStoredPortalSession(value);
 }
 
-export async function getDashboardData() {
+export async function getDashboardData(scope: DashboardScope = "full") {
   const session = await currentPortalSession();
   const auditAllowed =
     session.role === "tenant_owner" ||
     session.role === "tenant_admin" ||
     session.role === "supervisor" ||
     session.role === "auditor";
+  // Home shows recent activity only to people who cannot read conversations.
+  const auditNeeded = scope === "full" || (scope === "home" && !can(session.role, "ticket:read"));
   const settingsAllowed = session.role !== "agent";
   const [connections, groups, ruleSets, deliveries, audit, health, workspace] = await Promise.all([
     callList<Row>(session, "/v1/connections"),
-    call<Row[]>(session, "/v1/groups?limit=200"),
-    callList<Row>(session, "/v1/rule-sets?state=ACTIVE"),
+    scope === "shell"
+      ? Promise.resolve([])
+      : call<Row[]>(session, "/v1/groups?limit=200"),
+    scope === "full"
+      ? callList<Row>(session, "/v1/rule-sets?state=ACTIVE")
+      : Promise.resolve([]),
     call<Row[]>(session, "/v1/deliveries"),
-    auditAllowed
+    auditAllowed && auditNeeded
       ? call<Row[]>(session, "/v1/audit-events?routine=exclude")
       : Promise.resolve([]),
     call<Row>(session, "/v1/health"),
@@ -255,7 +263,7 @@ export async function getDashboardData() {
       ruleSetName: String(set.name),
     })),
   );
-  return {
+  return scopeDashboard({
     tenant: {
       id: session.tenantId,
       name: session.tenantName,
@@ -272,7 +280,7 @@ export async function getDashboardData() {
     deliveries: deliveries.map(normalizeDelivery),
     audit: normalizeAuditRows(audit),
     health,
-  };
+  }, scope);
 }
 
 function normalizeDelivery(row: Row) {
