@@ -127,6 +127,7 @@ function openTab(next: TeamTab) {
 export function TeamAccess({
   role,
   currentUserId,
+  canManage,
   mutationHeaders,
   supportTeams = null,
 }: {
@@ -413,6 +414,21 @@ export function TeamAccess({
           titleId="people-record-title"
         />
       )}
+      {/* The button is there while the list loads, so the list does not move when it arrives. */}
+      {activeTab === "members" &&
+      (data ? data.capabilities.can_invite : loading && canManage) ? (
+        <PageActions>
+          <Button
+            className={styles.invite}
+            disabled={!data}
+            onClick={() => setInviteOpen(true)}
+            variant="primary"
+          >
+            <MarketingIcon name="plus" />
+            {t("tenant.team.actions.invite")}
+          </Button>
+        </PageActions>
+      ) : null}
       {activeTab === "roles" ? (
         <RolesTable />
       ) : loading && !data ? (
@@ -476,18 +492,6 @@ export function TeamAccess({
             </Suspense>
           ) : (
             <>
-              {data.capabilities.can_invite ? (
-                <PageActions>
-                  <Button
-                    className={styles.invite}
-                    onClick={() => setInviteOpen(true)}
-                    variant="primary"
-                  >
-                    <MarketingIcon name="plus" />
-                    {t("tenant.team.actions.invite")}
-                  </Button>
-                </PageActions>
-              ) : null}
               <div className={styles.search}>
                 <Toolbar
                   query={memberQuery}

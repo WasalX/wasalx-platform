@@ -431,8 +431,8 @@ export function registerOperationsScreenshots(locale: "en" | "ar") {
           const fieldsPicture = () => page.screenshot({ fullPage: true, scale: "css", style: "nav { visibility: hidden !important; }" });
           const actual = await routingFieldInk(page, await fieldsPicture());
           expect(actual.length).toBeGreaterThan(0);
-          // DESIGN.md: 34 to 38 px fields on a fine pointer; a 44 px touch minimum on a coarse pointer.
-          const coarse = await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches);
+          // DESIGN.md: 34 to 38 px fields on a fine pointer; a 44 px minimum on a coarse pointer and at 760 px and below.
+          const coarse = await page.evaluate(() => matchMedia("(any-pointer: coarse), (width <= 760px)").matches);
           // Give the same fields ample room, keeping the font, value, width and theme.
           const roomy = await page.addStyleTag({ content: `${routingSingleLineFields.replaceAll(":visible", "")} { block-size: 5em; }` });
           try {
