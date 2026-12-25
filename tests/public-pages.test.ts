@@ -1,14 +1,23 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { POST } from "../app/api/access-requests/route.ts";
 import { arabicPublicMessages } from "../lib/i18n/messages/ar/public.ts";
 import { englishPublicMessages } from "../lib/i18n/messages/en/public.ts";
 import { helpTopics } from "../lib/public-content/help.ts";
-import { privacyPolicy, termsOfService } from "../lib/public-content/legal.ts";
+import { DEFAULT_LEGAL_TEXT } from "../lib/public-content/legal.ts";
 import { allowedPlatformProxyRoute } from "../lib/platform-proxy-routes.ts";
+import { legalDocument } from "../lib/public-site.ts";
 import { checkServiceStatus } from "../lib/service-status.ts";
 import { parseAccessRequest } from "../packages/core/src/access-request.ts";
+import {
+  COMPANY_DETAIL_NAMES,
+  companyDetailKeys,
+  legalSections,
+  missingCompanyDetails,
+  parseCompanyDetails,
+  parseLegalText,
+} from "../packages/core/src/public-site.ts";
+import { PublicSiteEditorController } from "../services/control-api/dist/public-site-editor.controller.js";
 import {
   AccessRequestReviewController,
   PublicSiteController,
@@ -259,7 +268,23 @@ test("operators reach only the review commands, with a checked cursor and state"
   assert.equal(calls.length, 1);
 });
 
-test("public text matches between English and Arabic, and unapproved legal text stays a marked draft", async () => {
+const complete = {
+  "legalName.en": "Example Trading",
+  "legalName.ar": "شركة المثال",
+  registrationNumber: "1000000000",
+  "address.en": "Example Street",
+  "address.ar": "شارع المثال",
+  contactEmail: "contact@example.invalid",
+  "hosting.en": "Example Cloud",
+  "hosting.ar": "سحابة المثال",
+  backupDays: "30",
+  exportDays: "14",
+  "governingLaw.en": "Example law",
+  "governingLaw.ar": "نظام المثال",
+  prevailingLanguage: "ar",
+};
+
+test("public text matches between English and Arabic, and the default legal text never shows a gap", () => {
   const shape = (
     sections: readonly {
       id: string;
@@ -270,37 +295,205 @@ test("public text matches between English and Arabic, and unapproved legal text 
       section,
       body.map((block) => (typeof block === "string" ? "text" : block.length)),
     ]);
-  for (const sections of [
-    helpTopics,
-    termsOfService.sections,
-    privacyPolicy.sections,
-  ])
-    assert.deepEqual(shape(sections.ar), shape(sections.en));
+  assert.deepEqual(shape(helpTopics.ar), shape(helpTopics.en));
+  assert.deepEqual(missingCompanyDetails(complete), []);
+  assert.deepEqual(parseCompanyDetails(complete), {
+    ok: true,
+    content: complete,
+  });
+  for (const kind of ["terms", "privacy"] as const) {
+    assert.deepEqual(parseLegalText(DEFAULT_LEGAL_TEXT[kind]), {
+      ok: true,
+      content: DEFAULT_LEGAL_TEXT[kind],
+    });
+    // Nothing filled in, everything filled in, and each detail missing on its own.
+    for (const content of [
+      {},
+      complete,
+      ...COMPANY_DETAIL_NAMES.map((name) =>
+        Object.fromEntries(
+          Object.entries(complete).filter(
+            ([key]) => !companyDetailKeys(name).includes(key),
+          ),
+        ),
+      ),
+    ]) {
+      const site = {
+        company: { version: 1, content, effectiveFrom: null },
+      } as Parameters<typeof legalDocument>[0];
+      const en = legalDocument(site, kind, "en").sections;
+      const ar = legalDocument(site, kind, "ar").sections;
+      assert.deepEqual(shape(ar), shape(en));
+      assert.ok(en.length > 5);
+      for (const { title, body } of [...en, ...ar])
+        for (const words of [title, ...body].flat())
+          assert.doesNotMatch(words, /[[\]{}|]|undefined| {2}| [.,،:;]/u);
+    }
+  }
   assert.deepEqual(
     Object.keys(arabicPublicMessages),
     Object.keys(englishPublicMessages),
   );
-  const all = JSON.stringify([
-    englishPublicMessages,
-    arabicPublicMessages,
-    helpTopics,
-    termsOfService,
-    privacyPolicy,
+  assert.doesNotMatch(
+    JSON.stringify([
+      englishPublicMessages,
+      arabicPublicMessages,
+      helpTopics,
+      DEFAULT_LEGAL_TEXT,
+    ]),
+    /zammad|\bwaha\b|gows|control plane/iu,
+  );
+});
+
+test("legal text drops a line that needs a missing detail, and rejects text that can't be shown", () => {
+  const text = `## One
+{legalName|The company} runs this.
+Ask by {contactEmail}.
+- first
+- registered as {registrationNumber}
+
+## Two
+{governingLaw}`;
+  assert.deepEqual(legalSections(text, "en", {}), [
+    {
+      id: "section-1",
+      title: "One",
+      body: ["The company runs this.", ["first"]],
+    },
   ]);
-  assert.doesNotMatch(all, /zammad|\bwaha\b|gows|control plane/iu);
-  // An approved document cannot still contain a bracketed gap.
-  for (const document of [termsOfService, privacyPolicy])
-    if (document.effectiveFrom)
-      assert.doesNotMatch(
-        JSON.stringify(document.sections),
-        /\[(?:Confirm|Legal|List|تأكيد|تلزم|إدراج|legal entity|اسم الكيان)/u,
-      );
-  const page = await readFile(
-    new URL("../app/public-pages/LegalPage.tsx", import.meta.url),
-    "utf8",
+  assert.deepEqual(
+    legalSections(text, "ar", complete).map(({ body }) => body),
+    [
+      [
+        "شركة المثال runs this.",
+        "Ask by contact@example.invalid.",
+        ["first", "registered as 1000000000"],
+      ],
+      ["نظام المثال"],
+    ],
   );
-  assert.match(
-    page,
-    /document\.effectiveFrom\s*\?\s*\{\}\s*:\s*\{ robots: \{ index: false/u,
+  const problem = (en: string) => {
+    const parsed = parseLegalText({ en, ar: "## عنوان\nنص" });
+    return parsed.ok ? null : parsed.problems.en;
+  };
+  assert.equal(problem("## A\r\ntext  \n"), null);
+  assert.equal(problem(" \n"), "empty");
+  assert.equal(problem("text"), "heading");
+  assert.equal(problem("## A\n{companyName}"), "detail");
+  assert.equal(problem("## A\n{legalName"), "detail");
+  assert.equal(problem("## A\n{constructor}"), "detail");
+  assert.equal(problem("## A\n\u202etext"), "characters");
+  assert.equal(problem(`## A\n${"a".repeat(14_000)}`), "tooLong");
+  assert.deepEqual(
+    parseCompanyDetails({
+      contactEmail: "nobody",
+      backupDays: "0",
+      prevailingLanguage: "fr",
+      "legalName.en": "  ",
+    }),
+    {
+      ok: false,
+      invalid: ["contactEmail", "backupDays", "prevailingLanguage"],
+    },
   );
+  assert.deepEqual(parseCompanyDetails({ owner: "x" }), {
+    ok: false,
+    invalid: [],
+  });
+});
+
+test("operators save only checked public text", () => {
+  const calls: unknown[][] = [];
+  const record = (...values: unknown[]) => {
+    calls.push(values);
+  };
+  const controller = new PublicSiteEditorController({
+    savePublicSite: record,
+    publicSiteHistory: record,
+    publicSiteVersion: record,
+  } as never);
+  const request = {
+    platformOperator: { subject: "operator" },
+    id: "request",
+  } as never;
+  const content = { en: "## A\ntext", ar: "## أ\nنص" };
+  const terms = { expectedVersion: 0, content, effectiveFrom: "2030-01-31" };
+  controller.save(request, "terms", terms);
+  controller.save(request, "company", {
+    expectedVersion: 2,
+    content: { registrationNumber: " 1 " },
+  });
+  assert.deepEqual(
+    calls.map(([input]) => input),
+    [
+      {
+        kind: "terms",
+        expectedVersion: 0,
+        content,
+        effectiveFrom: "2030-01-31",
+      },
+      {
+        kind: "company",
+        expectedVersion: 2,
+        content: { registrationNumber: "1" },
+        effectiveFrom: null,
+      },
+    ],
+  );
+  for (const [kind, body] of [
+    ["terms", null],
+    ["terms", { ...terms, effectiveFrom: "2030-02-30" }],
+    ["terms", { ...terms, effectiveFrom: undefined }],
+    ["terms", { ...terms, expectedVersion: -1 }],
+    ["terms", { ...terms, extra: true }],
+    ["terms", { ...terms, content: { en: content.en } }],
+    ["company", { ...terms, content: {} }],
+    ["company", { expectedVersion: 0, content: { contactEmail: "x" } }],
+  ] as const)
+    assert.throws(() => controller.save(request, kind, body), /invalid/u);
+  assert.throws(() => controller.save(request, "help", terms), /not found/u);
+  assert.throws(() => controller.history("terms", "0"), /invalid/u);
+  assert.throws(() => controller.version("terms", "x"), /invalid/u);
+  assert.equal(calls.length, 2);
+  assert.ok(allowedPlatformProxyRoute("GET", "public-site"));
+  assert.ok(allowedPlatformProxyRoute("GET", "public-site/terms/history"));
+  assert.ok(allowedPlatformProxyRoute("GET", "public-site/company/versions/3"));
+  assert.ok(allowedPlatformProxyRoute("POST", "public-site/privacy"));
+  assert.ok(!allowedPlatformProxyRoute("POST", "public-site"));
+  assert.ok(!allowedPlatformProxyRoute("GET", "public-site/help/history"));
+});
+
+test("a legal page keeps the last known text and never falls back to the default after a failure", async (context) => {
+  const names = ["PORTAL_DATA_BACKEND", "CONTROL_API_URL"] as const;
+  const previous = names.map((name) => process.env[name]);
+  context.after(() =>
+    names.forEach((name, index) => {
+      if (previous[index] === undefined) delete process.env[name];
+      else process.env[name] = previous[index];
+    }),
+  );
+  process.env.PORTAL_DATA_BACKEND = "control-plane";
+  process.env.CONTROL_API_URL = "http://control-api.invalid";
+  context.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const saved = { company: { version: 1, content: complete } };
+  let up = false;
+  let calls = 0;
+  context.mock.method(globalThis, "fetch", async () => {
+    calls += 1;
+    return up ? Response.json(saved) : new Response(null, { status: 503 });
+  });
+  const { publicContactEmail, readPublicSite } =
+    await import("../lib/public-site.ts");
+  assert.equal(await readPublicSite(), null);
+  up = true;
+  assert.equal(await readPublicSite(), null);
+  context.mock.timers.tick(5_000);
+  assert.deepEqual(await readPublicSite(), saved);
+  await readPublicSite();
+  assert.equal(calls, 2);
+  up = false;
+  context.mock.timers.tick(31_000);
+  assert.deepEqual(await readPublicSite(), saved);
+  assert.equal(calls, 3);
+  assert.equal(await publicContactEmail(), "contact@example.invalid");
 });

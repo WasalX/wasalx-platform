@@ -1,5 +1,7 @@
 import { uuidReplayDigests } from "./uuid-replay-digests.js";
+import type { PublicSiteKind } from "@wasalx/core/public-site";
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
@@ -11,6 +13,7 @@ import {
   PlatformOperationsRepository,
   type PlatformTenantFilter,
   type PlatformUsageWindow,
+  type PublicSiteSave,
 } from "./platform-operations.repository.js";
 import type { PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
 
@@ -67,6 +70,13 @@ export class PlatformOperationsService {
   }
   deleteAccessRequest(id:string,operator:PlatformOperatorPrincipal,requestId:string){
     return this.execute(()=>this.repository.deleteAccessRequest(id,operator,requestId));
+  }
+
+  publicSite(){return this.execute(()=>this.repository.publicSite());}
+  publicSiteHistory(kind:PublicSiteKind,before:number|null){return this.execute(()=>this.repository.publicSiteHistory(kind,before));}
+  publicSiteVersion(kind:PublicSiteKind,version:number){return this.execute(()=>this.repository.publicSiteVersion(kind,version));}
+  savePublicSite(input:PublicSiteSave,operator:PlatformOperatorPrincipal,requestId:string){
+    return this.execute(()=>this.repository.savePublicSite(input,operator,requestId));
   }
 
   overview(operator: PlatformOperatorPrincipal, requestId: string) {
@@ -172,6 +182,9 @@ export class PlatformOperationsService {
         throw new ConflictException(
           "The platform configuration changed or the idempotency key was reused",
         );
+      }
+      if (code === "22008") {
+        throw new BadRequestException("The effective date has passed");
       }
       if (code === "P0002") {
         throw new NotFoundException("The requested record was not found");

@@ -27,6 +27,7 @@ export class DatabaseService implements OnModuleDestroy {
   }
   async submitAccessRequest(input:AccessRequestInput){await this.pool.query("SELECT app.submit_access_request($1,$2,$3,$4,$5,$6)",[input.fullName,input.email,input.organization,input.teamSize,input.message,input.locale])}
   async purgeAccessRequests(){await this.pool.query("SELECT app.purge_access_requests()")}
+  async publicSite(){return(await this.pool.query<{site:Record<string,unknown>}>("SELECT app.public_site() AS site")).rows[0]!.site}
   async publicMessagingState(){return(await this.pool.query<{state:string}>("SELECT app.public_messaging_state() AS state")).rows[0]?.state??"unknown"}
   async rows<T extends QueryResultRow>(tenantId:string,sql:string,values:unknown[]=[]){return this.withTenant(tenantId,async(client)=>(await client.query<T>(sql,values)).rows)}
   async acceptTenantInvitation(input:{tokenHash:string;oidcSubject:string;email:string;displayName:string}){

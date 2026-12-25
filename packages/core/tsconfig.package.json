@@ -15,7 +15,7 @@
     ]
   },
   "include": [
-    "src/access-request.ts",
+    "src/access-request.ts", "src/public-site.ts",
     "src/list-page.ts",
     "src/business-hours.ts",
     "src/display-time-zone.ts",

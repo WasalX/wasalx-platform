@@ -10,10 +10,6 @@ import { PublicFooterLinks } from "./PublicFooter";
 import "../marketing.css";
 import styles from "./public-pages.module.css";
 
-export function publicContactEmail() {
-  return process.env.PUBLIC_CONTACT_EMAIL?.trim() || "contact@example.invalid";
-}
-
 /** The public site's header, theme and footer around one text page. */
 export async function PublicPage({
   locale,

@@ -1,29 +1,20 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { getRequestLocale } from "../../lib/i18n/request-locale.ts";
-import { privacyPolicy } from "../../lib/public-content/legal.ts";
+import { publicContactEmail } from "../../lib/public-site.ts";
 import { LegalPage, legalMetadata } from "../public-pages/LegalPage";
-import { publicContactEmail } from "../public-pages/PublicPage";
 import styles from "../public-pages/public-pages.module.css";
 
-export async function generateMetadata(): Promise<Metadata> {
-  return legalMetadata(
-    await getRequestLocale(),
-    "public.navigation.privacy",
-    privacyPolicy,
-  );
-}
+export const dynamic = "force-dynamic";
+export const generateMetadata = () => legalMetadata("privacy");
 
 export default async function PrivacyPage() {
-  const locale = await getRequestLocale();
-  const email = publicContactEmail();
+  const [locale, email] = await Promise.all([
+    getRequestLocale(),
+    publicContactEmail(),
+  ]);
   return (
-    <LegalPage
-      locale={locale}
-      title="public.navigation.privacy"
-      document={privacyPolicy}
-    >
+    <LegalPage kind="privacy">
       <p className={styles.links}>
         <a href={`mailto:${email}`}>
           <bdi dir="ltr">{email}</bdi>

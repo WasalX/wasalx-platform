@@ -1,7 +1,15 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
+import type { CompanyDetails, LegalText, PublicSiteKind } from "@wasalx/core/public-site";
 import { Pool } from "pg";
 import type { PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
 import type {MetaRoutingOperatorDto,MetaRoutingReviewResult} from '@wasalx/core/meta-routing-contract';
+
+export type PublicSiteSave = {
+  kind: PublicSiteKind;
+  expectedVersion: number;
+  content: CompanyDetails | LegalText;
+  effectiveFrom: string | null;
+};
 
 export type PlatformTenantFilter = {
   state?: string;
@@ -111,6 +119,19 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
   }
   async deleteAccessRequest(id:string,operator:PlatformOperatorPrincipal,requestId:string) {
     return this.jsonFunction("SELECT app.operator_delete_access_request($1,$2,$3) AS result",[id,operator.subject,requestId]);
+  }
+
+  async publicSite() {
+    return this.jsonFunction("SELECT app.operator_public_site() AS result",[]);
+  }
+  async publicSiteHistory(kind:PublicSiteKind,before:number|null) {
+    return this.jsonFunction("SELECT app.operator_public_site_history($1,$2) AS result",[kind,before]);
+  }
+  async publicSiteVersion(kind:PublicSiteKind,version:number) {
+    return this.jsonFunction("SELECT app.operator_public_site_version($1,$2) AS result",[kind,version]);
+  }
+  async savePublicSite(input:PublicSiteSave,operator:PlatformOperatorPrincipal,requestId:string) {
+    return this.jsonFunction("SELECT app.operator_save_public_site($1,$2,$3::jsonb,$4::date,$5,$6) AS result",[input.kind,input.expectedVersion,JSON.stringify(input.content),input.effectiveFrom,operator.subject,requestId]);
   }
 
   async overview(operator: PlatformOperatorPrincipal, requestId: string) {

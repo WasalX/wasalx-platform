@@ -73,6 +73,19 @@ export class PublicSiteController implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  /** Saved terms, privacy policy and company details. An empty answer means the default text applies. */
+  @Get("site")
+  @Header("Cache-Control", "no-store")
+  async site() {
+    try {
+      return await this.database.publicSite();
+    } catch {
+      throw new ServiceUnavailableException({
+        code: "PUBLIC_SITE_UNAVAILABLE",
+      });
+    }
+  }
+
   @Post("access-requests")
   @HttpCode(202)
   @Header("Cache-Control", "no-store")

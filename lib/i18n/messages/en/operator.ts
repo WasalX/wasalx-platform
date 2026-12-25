@@ -4,6 +4,7 @@ import type { MessageDictionary } from "../../translate.ts";
 export const englishOperatorMessages = {
   "operator.navigation.console": "Console",
   "operator.navigation.costs": "Costs",
+  "operator.navigation.publicSite": "Public pages",
   "operator.navigation.requests": "Access requests",
   "operator.navigation.reviews": "Reviews",
   "operator.account.open": "Account",

@@ -151,3 +151,102 @@ GRANT EXECUTE ON FUNCTION app.submit_access_request(text,text,text,text,text,tex
 GRANT EXECUTE ON FUNCTION app.operator_list_access_requests(text,text,boolean,timestamptz,uuid),
   app.operator_set_access_request_state(uuid,bigint,text,text,text),
   app.operator_delete_access_request(uuid,text,text) TO wasalx_platform_operations_client;
+
+-- Terms, privacy policy and company details for the public pages. Every save adds a version and none is changed.
+-- They describe the whole installation, so they belong to no tenant. Until a first save the portal shows its own default.
+CREATE TABLE public.public_site_versions (
+  kind text NOT NULL CHECK (kind IN ('company','terms','privacy')),
+  version integer NOT NULL CHECK (version > 0),
+  content jsonb NOT NULL CHECK (jsonb_typeof(content) = 'object' AND octet_length(content::text) <= 131072),
+  effective_from date,
+  created_by text NOT NULL CHECK (length(created_by) BETWEEN 1 AND 255),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (kind, version),
+  CHECK ((kind = 'company') = (effective_from IS NULL))
+);
+ALTER TABLE public.public_site_versions ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.public_site_versions
+  FROM PUBLIC, wasalx_app, wasalx_connector_worker, wasalx_platform_operations_client;
+
+-- The newest version whose date has come, by UTC date. A later save replaces a scheduled version that has not started.
+CREATE FUNCTION app.public_site() RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, app, pg_temp SET row_security = off AS $$
+  SELECT COALESCE(jsonb_object_agg(kind, jsonb_build_object(
+    'version', version, 'content', content, 'effectiveFrom', effective_from)), '{}'::jsonb)
+  FROM (
+    SELECT DISTINCT ON (kind) kind, version, content, effective_from FROM public.public_site_versions
+    WHERE effective_from IS NULL OR effective_from <= (now() AT TIME ZONE 'UTC')::date
+    ORDER BY kind, version DESC
+  ) live;
+$$;
+
+CREATE FUNCTION app.operator_public_site() RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, app, pg_temp SET row_security = off AS $$
+  SELECT jsonb_build_object('live', app.public_site(), 'latest', COALESCE(jsonb_object_agg(kind, jsonb_build_object(
+    'version', version, 'content', content, 'effectiveFrom', effective_from)), '{}'::jsonb))
+  FROM (
+    SELECT DISTINCT ON (kind) kind, version, content, effective_from FROM public.public_site_versions
+    ORDER BY kind, version DESC
+  ) latest;
+$$;
+
+CREATE FUNCTION app.operator_public_site_history(kind_value text, before_version integer) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, app, pg_temp SET row_security = off AS $$
+  WITH page AS (
+    SELECT version, effective_from, created_at FROM public.public_site_versions
+    WHERE kind = kind_value AND (before_version IS NULL OR version < before_version)
+    ORDER BY version DESC LIMIT 21
+  ), visible AS (SELECT * FROM page ORDER BY version DESC LIMIT 20)
+  SELECT jsonb_build_object(
+    'items', COALESCE((SELECT jsonb_agg(jsonb_build_object(
+      'version', version, 'effectiveFrom', effective_from, 'savedAt', created_at) ORDER BY version DESC) FROM visible), '[]'::jsonb),
+    'nextCursor', CASE WHEN (SELECT count(*) FROM page) > 20 THEN (SELECT min(version) FROM visible) END);
+$$;
+
+CREATE FUNCTION app.operator_public_site_version(kind_value text, version_value integer) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, app, pg_temp SET row_security = off AS $$
+DECLARE result jsonb;
+BEGIN
+  SELECT jsonb_build_object('version', version, 'content', content, 'effectiveFrom', effective_from) INTO result
+    FROM public.public_site_versions WHERE kind = kind_value AND version = version_value;
+  IF result IS NULL THEN RAISE EXCEPTION 'Public text version is unavailable' USING ERRCODE = 'P0002'; END IF;
+  RETURN result;
+END;
+$$;
+
+CREATE FUNCTION app.operator_save_public_site(
+  kind_value text, expected_version integer, content_value jsonb, effective_value date, actor_subject text, audit_request_id text
+) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, app, pg_temp SET row_security = off AS $$
+DECLARE latest public.public_site_versions%ROWTYPE; next_version integer;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('public_site:' || kind_value, 0));
+  SELECT * INTO latest FROM public.public_site_versions WHERE kind = kind_value ORDER BY version DESC LIMIT 1;
+  -- A retry after a lost response finds its own result.
+  IF latest.version = expected_version + 1 AND latest.content = content_value
+    AND latest.effective_from IS NOT DISTINCT FROM effective_value AND latest.created_by = actor_subject THEN
+    RETURN jsonb_build_object('version', latest.version);
+  END IF;
+  IF COALESCE(latest.version, 0) <> expected_version THEN
+    RAISE EXCEPTION 'Public text changed' USING ERRCODE = '40001';
+  END IF;
+  IF effective_value < (now() AT TIME ZONE 'UTC')::date THEN
+    RAISE EXCEPTION 'Effective date has passed' USING ERRCODE = '22008';
+  END IF;
+  next_version := expected_version + 1;
+  INSERT INTO public.public_site_versions(kind, version, content, effective_from, created_by)
+  VALUES (kind_value, next_version, content_value, effective_value, actor_subject);
+  INSERT INTO public.platform_operations_audit_events(operator_subject, action, target_type, target_id, safe_metadata, request_id)
+  VALUES (actor_subject, 'public_site.version_saved', 'public_site', kind_value,
+    jsonb_strip_nulls(jsonb_build_object('version', next_version, 'effective_from', effective_value)), audit_request_id);
+  RETURN jsonb_build_object('version', next_version);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION app.public_site(), app.operator_public_site(), app.operator_public_site_history(text,integer),
+  app.operator_public_site_version(text,integer), app.operator_save_public_site(text,integer,jsonb,date,text,text)
+  FROM PUBLIC, wasalx_app, wasalx_connector_worker, wasalx_platform_operations_client;
+GRANT EXECUTE ON FUNCTION app.public_site() TO wasalx_app;
+GRANT EXECUTE ON FUNCTION app.operator_public_site(), app.operator_public_site_history(text,integer),
+  app.operator_public_site_version(text,integer), app.operator_save_public_site(text,integer,jsonb,date,text,text)
+  TO wasalx_platform_operations_client;

@@ -338,6 +338,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             </a>
           ))}
           <a href="/platform/access-requests"><MarketingIcon name="email" />{t("operator.navigation.requests")}</a>
+          <a href="/platform/public-site"><MarketingIcon name="globe" />{t("operator.navigation.publicSite")}</a>
         </nav>
       </aside>
       <AccountMenu

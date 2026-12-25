@@ -48,23 +48,6 @@
   font-size: var(--wx-font-size-3);
 }
 
-.draft {
-  margin-block: var(--wx-space-6) var(--wx-space-4);
-  border: 1px solid
-    color-mix(in srgb, var(--wx-color-warning) 40%, var(--border));
-  border-radius: var(--wx-radius-panel);
-  background: color-mix(in srgb, var(--wx-color-warning) 6%, var(--surface));
-  padding: var(--wx-space-4);
-}
-
-.draft strong {
-  color: var(--wx-color-warning);
-}
-
-.draft p {
-  margin: var(--wx-space-1) 0 0;
-}
-
 .contents {
   margin-block: var(--wx-space-6) var(--wx-space-12);
   border-block: 1px solid var(--border);

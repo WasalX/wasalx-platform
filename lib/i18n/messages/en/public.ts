@@ -8,11 +8,7 @@ export const englishPublicMessages = {
   "public.navigation.privacy": "Privacy",
   "public.navigation.requestAccess": "Request access",
   "public.navigation.footer": "Help and legal",
-  "public.legal.draft": "Draft, not in force",
-  "public.legal.draftDetail":
-    "This text is waiting for legal approval. It describes how WasalX works today, but it is not yet an agreement. Text in [square brackets] still has to be filled in.",
   "public.legal.effective": "In force from {date}",
-  "public.legal.updated": "Last updated {date}",
   "public.legal.contents": "On this page",
   "public.help.title": "Help",
   "public.help.description": "Answers to common questions about WasalX.",
@@ -107,4 +103,84 @@ export const englishPublicMessages = {
   "public.queue.deleteCancel": "Keep it",
   "public.queue.acceptNote":
     "Accepting closes the request. It doesn’t create a workspace or email the person. Create the workspace from the console.",
+  "public.legal.unavailable":
+    "This page can’t be loaded right now. Try again in a minute.",
+  "public.site.title": "Public pages",
+  "public.site.description":
+    "The terms, privacy policy and company details that visitors see.",
+  "public.site.choose": "Text to edit",
+  "public.site.company": "Company details",
+  "public.site.terms": "Terms",
+  "public.site.privacy": "Privacy policy",
+  "public.site.missing": "Still missing: {names}",
+  "public.site.missingDetail":
+    "Visitors see text that reads properly without these. Fill them in to add them to the pages.",
+  "public.site.complete": "Every company detail is filled in.",
+  "public.site.companyNote":
+    "Changes appear on the public pages within a minute.",
+  "public.site.localized.en": "{name} (English)",
+  "public.site.localized.ar": "{name} (Arabic)",
+  "public.site.detail.legalName": "Legal name",
+  "public.site.detail.registrationNumber": "Registration number",
+  "public.site.detail.address": "Address",
+  "public.site.detail.contactEmail": "Contact email",
+  "public.site.detail.hosting":
+    "Hosting providers and countries where data is stored",
+  "public.site.detail.backupDays": "Days until backups are deleted",
+  "public.site.detail.exportDays":
+    "Days to ask for an export after a workspace closes",
+  "public.site.detail.governingLaw": "Governing law and courts",
+  "public.site.detail.prevailingLanguage":
+    "Language that applies if the texts differ",
+  "public.site.contactEmailHelp":
+    "While this is empty, the pages use the address in the server settings.",
+  "public.site.notSet": "Not set",
+  "public.site.invalid.detail": "Check this value.",
+  "public.site.invalid.contactEmail":
+    "Enter an email address, such as name@company.com.",
+  "public.site.invalid.days": "Enter a whole number from 1 to 9999.",
+  "public.site.live.default": "Visitors see the default text.",
+  "public.site.live.version":
+    "Visitors see version {version}, in force from {date}.",
+  "public.site.scheduled":
+    "Version {version} starts on {date}. Saving a new version replaces it.",
+  "public.site.english": "English text",
+  "public.site.arabic": "Arabic text",
+  "public.site.format":
+    "Start each heading with “## ” and each list item with “- ”. To use a company detail, write its code, such as {example}. A line is left out while its detail is missing, unless you add other words after a “|”.",
+  "public.site.codes": "Company detail codes",
+  "public.site.invalid.empty": "Write the text for this language.",
+  "public.site.invalid.tooLong":
+    "This text is too long. Use up to {limit} characters.",
+  "public.site.invalid.characters":
+    "This text has hidden characters that can’t be published. Paste it again as plain text.",
+  "public.site.invalid.heading":
+    "Start the text with a heading, such as “## Title”.",
+  "public.site.invalid.detailCode":
+    "Check the curly brackets. One of them isn’t a known company detail code.",
+  "public.site.effective": "In force from",
+  "public.site.effectiveHelp": "Today or later, by UTC date.",
+  "public.site.invalid.effective": "Choose today or a later date.",
+  "public.site.language.en": "English",
+  "public.site.language.ar": "Arabic",
+  "public.site.preview": "Preview",
+  "public.site.save": "Save new version",
+  "public.site.saving": "Saving…",
+  "public.site.saved": "Version {version} is saved.",
+  "public.site.saveFailed":
+    "It wasn’t saved. Your text is still here. Try again.",
+  "public.site.conflict":
+    "Someone else saved a newer version. Copy anything you need from your text, then load their version.",
+  "public.site.loadLatest": "Load the latest version",
+  "public.site.history": "Earlier versions",
+  "public.site.historyEmpty": "Nothing has been saved yet.",
+  "public.site.version": "Version {version}",
+  "public.site.savedAt": "Saved {time}",
+  "public.site.starts": "In force from {date}",
+  "public.site.use": "Put in the editor",
+  "public.site.useFor": "Put version {version} in the editor",
+  "public.site.useDefault": "Put the default text in the editor",
+  "public.site.loaded":
+    "The text is in the editor. Visitors see it only after you save.",
+  "public.site.unsaved": "You have changes that aren’t saved.",
 } as const satisfies MessageDictionary;

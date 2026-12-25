@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { getPublicMessages } from "../../lib/i18n/messages/public.ts";
 import { getRequestLocale } from "../../lib/i18n/request-locale.ts";
-import { PublicPage, publicContactEmail } from "../public-pages/PublicPage";
+import { publicContactEmail } from "../../lib/public-site.ts";
+import { PublicPage } from "../public-pages/PublicPage";
 import { RequestAccessForm } from "./RequestAccessForm";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -24,7 +25,7 @@ export default async function RequestAccessPage() {
       <RequestAccessForm
         locale={locale}
         copy={copy}
-        contactEmail={publicContactEmail()}
+        contactEmail={await publicContactEmail()}
       />
     </PublicPage>
   );

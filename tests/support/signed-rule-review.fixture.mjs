@@ -298,7 +298,7 @@ export async function assertSignedReviewLinkDenied(
               await expect(
                 page.getByRole("heading", {
                   level: 1,
-                  name: copy["shell.place.home"],
+                  name: copy["shell.view.deliveries"],
                 }),
               ).toBeVisible();
               await expect(page).toHaveURL(deliveries);

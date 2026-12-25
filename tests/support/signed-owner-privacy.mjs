@@ -325,7 +325,10 @@ export async function assertSignedOwnerPrivacy(
                     exact: true,
                   }),
                 ).toBeVisible();
-                await privacyButton(detail, copy, "close").click();
+                // The corner button has the same name, so use the one that shows the word.
+                await privacyButton(detail, copy, "close")
+                  .filter({ hasText: copy["tenant.privacy.action.close"] })
+                  .click();
 
                 const [urlResponse] = await Promise.all([
                   refreshed.waitForResponse(

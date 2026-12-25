@@ -12,6 +12,7 @@ import { MarketingIcon } from "./MarketingIcon";
 import { MarketingInbox } from "./MarketingInbox";
 import { MarketingHeadline, MarketingMotion, MarketingThemeToggle } from "./MarketingMotion";
 import { getPublicMessages } from "../lib/i18n/messages/public.ts";
+import { publicContactEmail } from "../lib/public-site.ts";
 import { PublicFooterLinks } from "./public-pages/PublicFooter";
 import "./marketing.css";
 
@@ -34,7 +35,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pa
   }
   if (legacy.has("view") || legacyTenantKeys.slice(1).some((key) => legacy.has(key))) redirect(`/app?${legacy.toString()}`);
   const t = createTranslator(getMessages(locale));
-  const contactEmail = process.env.PUBLIC_CONTACT_EMAIL?.trim() || "contact@example.invalid";
+  const contactEmail = await publicContactEmail();
   const upcomingChannels = (["instagram", "x", "tiktok", "slack"] as const).map(channel => ({ channel, text: t(`marketing.channels.${channel}`) }));
 
   return (

@@ -185,10 +185,121 @@ export async function verifyAccessRequests(adminUrl, appUrl, platformUrl) {
         .state,
       /^(?:operational|degraded|outage|unused)$/u,
     );
+    await verifyPublicSite(admin, app, operator, `public-site-${run}`);
   } finally {
+    await admin
+      .query("DELETE FROM public.public_site_versions")
+      .catch(() => undefined);
     await admin
       .query("DELETE FROM public.access_requests")
       .catch(() => undefined);
     await Promise.all([admin.end(), app.end(), operator.end()]);
   }
+}
+
+// Who may edit the public text, versions, scheduled dates and the audit record.
+async function verifyPublicSite(admin, app, operator, actor) {
+  const save =
+    "SELECT app.operator_save_public_site($1,$2,$3::jsonb,$4::date,$5,$6) AS result";
+  const live = async () =>
+    (await app.query("SELECT app.public_site() AS site")).rows[0].site;
+  const text = (words) => JSON.stringify({ en: words, ar: words });
+  const { today, tomorrow } = (
+    await admin.query(
+      "SELECT (now() AT TIME ZONE 'UTC')::date::text today,((now() AT TIME ZONE 'UTC')::date+1)::text tomorrow",
+    )
+  ).rows[0];
+  await admin.query("DELETE FROM public.public_site_versions");
+  assert.deepEqual(await live(), {});
+  for (const [client, sql, values] of [
+    [app, "SELECT * FROM public.public_site_versions", []],
+    [app, save, ["terms", 0, text("forged"), today, actor, "r"]],
+    [app, "SELECT app.operator_public_site()", []],
+    [operator, "SELECT * FROM public.public_site_versions", []],
+    [operator, "UPDATE public.public_site_versions SET version=9", []],
+  ])
+    await assert.rejects(
+      client.query(sql, values),
+      (error) => error.code === "42501",
+      sql,
+    );
+
+  const first = ["terms", 0, text("one"), today, actor, "r1"];
+  assert.deepEqual((await operator.query(save, first)).rows[0].result, {
+    version: 1,
+  });
+  // A repeat after a lost response changes nothing. A different change on the old version is refused.
+  assert.equal((await operator.query(save, first)).rows[0].result.version, 1);
+  await assert.rejects(
+    operator.query(save, ["terms", 0, text("two"), today, actor, "r2"]),
+    (error) => error.code === "40001",
+  );
+  await assert.rejects(
+    operator.query(save, ["terms", 1, text("two"), "2020-01-01", actor, "r3"]),
+    (error) => error.code === "22008",
+  );
+  await assert.rejects(
+    operator.query(save, ["terms", 1, text("two"), null, actor, "r4"]),
+    (error) => error.code === "23514",
+  );
+
+  // A later date waits its turn, while company details apply at once.
+  await operator.query(save, ["terms", 1, text("two"), tomorrow, actor, "r5"]);
+  await operator.query(save, [
+    "company",
+    0,
+    JSON.stringify({ registrationNumber: "1" }),
+    null,
+    actor,
+    "r6",
+  ]);
+  const shown = await live();
+  assert.deepEqual(
+    [shown.terms.version, shown.terms.effectiveFrom, shown.company.content],
+    [1, today, { registrationNumber: "1" }],
+  );
+  const edited = (
+    await operator.query("SELECT app.operator_public_site() AS site")
+  ).rows[0].site;
+  assert.deepEqual(
+    [edited.live.terms.version, edited.latest.terms.version],
+    [1, 2],
+  );
+  const history = (
+    await operator.query(
+      "SELECT app.operator_public_site_history('terms',NULL) AS page",
+    )
+  ).rows[0].page;
+  assert.deepEqual(
+    [history.items.map((item) => item.version), history.nextCursor],
+    [[2, 1], null],
+  );
+  const version = "SELECT app.operator_public_site_version('terms',$1) AS v";
+  assert.equal(
+    (await operator.query(version, [1])).rows[0].v.content.en,
+    "one",
+  );
+  await assert.rejects(
+    operator.query(version, [9]),
+    (error) => error.code === "P0002",
+  );
+  assert.deepEqual(
+    (
+      await admin.query(
+        "SELECT target_id,safe_metadata FROM public.platform_operations_audit_events WHERE operator_subject=$1 AND action='public_site.version_saved' ORDER BY request_id",
+        [actor],
+      )
+    ).rows,
+    [
+      {
+        target_id: "terms",
+        safe_metadata: { version: 1, effective_from: today },
+      },
+      {
+        target_id: "terms",
+        safe_metadata: { version: 2, effective_from: tomorrow },
+      },
+      { target_id: "company", safe_metadata: { version: 1 } },
+    ],
+  );
 }

@@ -56,18 +56,19 @@ test("every public page opens from the footer, fits the screen and passes the ac
   }
 });
 
-test("unapproved legal pages say they are drafts and stay out of search", async ({
+test("the legal pages show the default text with its date and no gap", async ({
   page,
 }) => {
   for (const path of ["/terms", "/privacy"]) {
     await page.goto(path);
-    await expect(page.getByRole("note")).toContainText(
-      copy["public.legal.draft"],
+    await expect(page.locator("main p").first()).toContainText(
+      arabic ? "٢٠٢٦" : "2026",
     );
-    await expect(page.locator('meta[name="robots"]')).toHaveAttribute(
-      "content",
-      /noindex/u,
-    );
+    await expect(page.locator("main section").first()).toBeVisible();
+    await expect(page.locator("main")).not.toContainText(/[[\]{}]/u);
+    await expect(
+      page.locator('meta[name="robots"][content*="noindex"]'),
+    ).toHaveCount(0);
   }
 });
 

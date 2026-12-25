@@ -1,0 +1,186 @@
+.page {
+  min-block-size: 100dvh;
+}
+
+.content {
+  display: grid;
+  gap: var(--wx-space-4);
+  justify-items: start;
+  inline-size: min(100%, 64rem);
+  margin-inline: auto;
+  padding: var(--wx-space-8) var(--wx-space-4);
+}
+
+.content :is(h1, h2, p) {
+  margin: 0;
+}
+
+.content h1 {
+  font-size: var(--wx-font-size-6);
+}
+
+.content a {
+  color: var(--wx-color-accent);
+}
+
+.content p {
+  color: var(--wx-color-text-muted);
+}
+
+.views {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.views button[aria-pressed="true"] {
+  border-color: var(--wx-color-accent);
+  background: var(--wx-color-accent-wash);
+  color: var(--wx-color-accent);
+}
+
+.missing,
+.preview {
+  box-sizing: border-box;
+  inline-size: 100%;
+  border: 1px solid var(--wx-color-border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--wx-color-surface);
+  padding: var(--wx-space-4);
+}
+
+.missing {
+  display: grid;
+  gap: var(--wx-space-1);
+}
+
+.preview {
+  max-block-size: 32rem;
+  overflow: auto;
+}
+
+.preview :is(h2, p, ul) {
+  margin-block-end: var(--wx-space-3);
+}
+
+.panel {
+  display: grid;
+  gap: var(--wx-space-4);
+  justify-items: start;
+  inline-size: 100%;
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.panel h2 {
+  font-size: var(--wx-font-size-5);
+}
+
+.form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--wx-space-4);
+  place-items: start;
+  inline-size: 100%;
+}
+
+.wide,
+.form > button {
+  grid-column: 1 / -1;
+}
+
+.field {
+  display: grid;
+  gap: var(--wx-space-1);
+  inline-size: 100%;
+}
+
+.field small {
+  color: var(--wx-color-text-muted);
+}
+
+.field :is(input, select, textarea) {
+  box-sizing: border-box;
+  inline-size: 100%;
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+  padding-inline: var(--wx-space-2);
+}
+
+.field :is(input, select) {
+  block-size: var(--wx-control-height);
+}
+
+.field textarea {
+  padding-block: var(--wx-space-2);
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.codes {
+  display: grid;
+  gap: var(--wx-space-1);
+  margin: var(--wx-space-2) 0 0;
+}
+
+.codes > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-1) var(--wx-space-3);
+}
+
+.codes dd {
+  margin: 0;
+}
+
+.history {
+  display: grid;
+  gap: var(--wx-space-3);
+  justify-items: start;
+  inline-size: 100%;
+}
+
+.history ul {
+  display: grid;
+  gap: var(--wx-space-2);
+  inline-size: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2) var(--wx-space-4);
+  border-block-end: 1px solid var(--wx-color-border);
+  padding-block-end: var(--wx-space-2);
+}
+
+.content .failure {
+  color: var(--wx-color-danger);
+}
+
+.content .success {
+  color: var(--wx-color-success);
+}
+
+@media (width <= 760px) {
+  .form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (forced-colors: active) {
+  .views button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}

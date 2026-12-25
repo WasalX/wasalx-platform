@@ -4,6 +4,7 @@ import type { englishOperatorMessages } from "../en/operator.ts";
 export const arabicOperatorMessages = {
   "operator.navigation.console": "لوحة التشغيل",
   "operator.navigation.costs": "التكاليف",
+  "operator.navigation.publicSite": "الصفحات العامة",
   "operator.navigation.requests": "طلبات الوصول",
   "operator.navigation.reviews": "المراجعات",
   "operator.account.open": "الحساب",

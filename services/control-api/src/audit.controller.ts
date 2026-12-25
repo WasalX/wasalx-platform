@@ -319,6 +319,8 @@ function isSensitiveAuditKey(key: string) {
     "messagetext",
     "rawbody",
     "objectkey",
+    // Retried privacy requests once recorded the data subject here; the rows are append-only.
+    "scopevalue",
   ].some((sensitive) => normalized.includes(sensitive));
 }
 

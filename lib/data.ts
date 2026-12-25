@@ -1,4 +1,5 @@
 import type { TriggerRule } from "./domain";
+import { scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
 import type { BotConversationPageQuery } from "./bot-conversations";
 import { portalDataBackend, sitesPrivateDemoError } from "./backend";
 import { fixtureListPage, type ListQuery } from "./list-page.ts";
@@ -181,9 +182,9 @@ async function all<T>(sql: string, ...values: unknown[]): Promise<T[]> {
   return result.results ?? [];
 }
 
-export async function getDashboardData() {
-  if (fixtureMode) return (await fixture()).getDashboardData();
-  if (controlPlaneMode) return (await controlPlane()).getDashboardData();
+export async function getDashboardData(scope: DashboardScope = "full") {
+  if (fixtureMode) return scopeDashboard(await (await fixture()).getDashboardData(), scope);
+  if (controlPlaneMode) return (await controlPlane()).getDashboardData(scope);
   const [tenant, connections, groups, ruleRows, deliveries, audit] = await Promise.all([
     all<Record<string, unknown>>("SELECT * FROM tenants WHERE id = ?", TENANT_ID),
     all<Record<string, unknown>>("SELECT * FROM connections WHERE tenant_id = ? ORDER BY created_at", TENANT_ID),
@@ -200,7 +201,7 @@ export async function getDashboardData() {
     enabled: Boolean(row.enabled), matchCount: Number(row.match_count), version: Number(row.version),
   }));
 
-  return {
+  return scopeDashboard({
     tenant: { ...tenant[0], role: "tenant_owner", runtime: "D1", default_theme: "SYSTEM" },
     connections,
     groups,
@@ -211,7 +212,7 @@ export async function getDashboardData() {
       body_available: true,
     })),
     audit,
-  };
+  }, scope);
 }
 
 export async function toggleGroup(id: string, enabled: boolean, actor: string, expectedRevision=0,idempotencyKey="") {

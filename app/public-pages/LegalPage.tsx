@@ -1,63 +1,67 @@
 import type { ReactNode } from "react";
 import { formatDateTime } from "../../lib/i18n/format.ts";
-import type { Locale } from "../../lib/i18n/locales.ts";
 import {
   getPublicMessages,
   type PublicMessageKey,
 } from "../../lib/i18n/messages/public.ts";
+import { getRequestLocale } from "../../lib/i18n/request-locale.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
-import type { LegalDocument } from "../../lib/public-content/legal.ts";
+import { legalDocument, readPublicSite } from "../../lib/public-site.ts";
+import type { LegalKind } from "../../packages/core/src/public-site.ts";
 import { ContentSections } from "./ContentSections";
 import { PublicPage } from "./PublicPage";
 import styles from "./public-pages.module.css";
 
-/** A draft stays out of search results until it has an effective date. */
-export function legalMetadata(
-  locale: Locale,
-  title: PublicMessageKey,
-  document: LegalDocument,
-) {
+const titles = {
+  terms: "public.navigation.terms",
+  privacy: "public.navigation.privacy",
+} as const satisfies Record<LegalKind, PublicMessageKey>;
+
+/** Text that can't be read right now stays out of search results. */
+export async function legalMetadata(kind: LegalKind) {
+  const [locale, site] = await Promise.all([
+    getRequestLocale(),
+    readPublicSite(),
+  ]);
   return {
-    title: getPublicMessages(locale)[title],
-    ...(document.effectiveFrom
-      ? {}
-      : { robots: { index: false, follow: true } }),
+    title: getPublicMessages(locale)[titles[kind]],
+    ...(site ? {} : { robots: { index: false, follow: true } }),
   };
 }
 
-export function LegalPage({
-  locale,
-  title,
-  document,
+export async function LegalPage({
+  kind,
   children,
 }: {
-  locale: Locale;
-  title: PublicMessageKey;
-  document: LegalDocument;
+  kind: LegalKind;
   children?: ReactNode;
 }) {
+  const [locale, site] = await Promise.all([
+    getRequestLocale(),
+    readPublicSite(),
+  ]);
   const t = createTranslator(getPublicMessages(locale));
-  const date = (value: string) =>
-    formatDateTime(value, locale, { dateStyle: "long", timeZone: "UTC" });
+  const document = site && legalDocument(site, kind, locale);
   return (
-    <PublicPage locale={locale} title={t(title)}>
-      {document.effectiveFrom ? (
-        <p className={styles.meta}>
-          {t("public.legal.effective", { date: date(document.effectiveFrom) })}
-        </p>
+    <PublicPage locale={locale} title={t(titles[kind])}>
+      {document ? (
+        <>
+          <p className={styles.meta}>
+            {t("public.legal.effective", {
+              date: formatDateTime(document.effectiveFrom, locale, {
+                dateStyle: "long",
+                timeZone: "UTC",
+              }),
+            })}
+          </p>
+          <ContentSections
+            sections={document.sections}
+            contents={t("public.legal.contents")}
+          />
+        </>
       ) : (
-        <div className={styles.draft} role="note">
-          <strong>{t("public.legal.draft")}</strong>
-          <p>{t("public.legal.draftDetail")}</p>
-        </div>
+        <p role="alert">{t("public.legal.unavailable")}</p>
       )}
-      <p className={styles.meta}>
-        {t("public.legal.updated", { date: date(document.updated) })}
-      </p>
-      <ContentSections
-        sections={document.sections[locale]}
-        contents={t("public.legal.contents")}
-      />
       {children}
     </PublicPage>
   );

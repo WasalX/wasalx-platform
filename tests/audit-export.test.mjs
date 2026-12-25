@@ -95,6 +95,7 @@ test("audit CSV is spreadsheet-safe and recursively redacts secret-like values",
       previous_value: {
         state: "WORKING",
         hmacKey: "must-not-export",
+        scope_value: "+12025550199",
         nested: { access_token: "also-secret", safe: "visible" },
       },
       new_value: {
@@ -110,7 +111,7 @@ test("audit CSV is spreadsheet-safe and recursively redacts secret-like values",
   assert.match(csv, /\[REDACTED\]/);
   assert.match(csv, /visible/);
   assert.match(csv, /DEGRADED/);
-  assert.doesNotMatch(csv, /must-not-export|also-secret|private group content/);
+  assert.doesNotMatch(csv, /must-not-export|also-secret|private group content|12025550199/);
 });
 
 test("the portal audit-export bridge never reflects upstream error bodies", () => {

@@ -335,10 +335,10 @@ test("routing webhook verifies signed raw JSON and only wakes a replay-fenced fu
 
 test("Notion webhook verification stores the provider token beside the existing OAuth credential",async()=>{
   const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"notion",kind:"NOTION",secret_reference:`secret://tenants/${tenantId}/routing/notion`};
-  const stored=[];
+  const stored=[];const generatedKey="g".repeat(43);
   const controller=new WebhookIngressController(
     {resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("verification must not enqueue")},
-    {resolveHmac:async()=>"placeholder-hmac-secret",resolveRoutingCredential:async()=>({hmacKey:"placeholder-hmac-secret",accessToken:"oauth-access",refreshToken:"oauth-refresh"})},
+    {resolveHmac:async()=>generatedKey,resolveRoutingCredential:async()=>({hmacKey:generatedKey,accessToken:"oauth-access",refreshToken:"oauth-refresh"})},
     {wakeRouting:async()=>assert.fail("verification must not wake")},
     {externalConnectorsEnabled:true},
     {storeRoutingCredential:async(reference,value)=>stored.push([reference,value])},
@@ -346,6 +346,21 @@ test("Notion webhook verification stores the provider token beside the existing 
   const body={verification_token:"notion-verification-token"};
   assert.deepEqual(await controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(JSON.stringify(body)),headers:{"content-type":"application/json"}},body),{accepted:true,verification:true});
   assert.deepEqual(stored,[[route.secret_reference,{hmacKey:"notion-verification-token",accessToken:"oauth-access",refreshToken:"oauth-refresh"}]]);
+});
+
+test("an unsigned Notion verification cannot replace a key that Notion already set",async()=>{
+  const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"notion",kind:"NOTION",secret_reference:`secret://tenants/${tenantId}/routing/notion`};
+  const current="secret_"+"n".repeat(43);
+  const controller=new WebhookIngressController(
+    {resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("verification must not enqueue")},
+    {resolveHmac:async()=>current,resolveRoutingCredential:async()=>({hmacKey:current,accessToken:"oauth-access"})},
+    {wakeRouting:async()=>assert.fail("verification must not wake")},
+    {externalConnectorsEnabled:true},
+    {storeRoutingCredential:async()=>assert.fail("the verified key must not change")},
+  );
+  const send=verification_token=>{const body={verification_token};return controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(JSON.stringify(body)),headers:{"content-type":"application/json"}},body)};
+  await assert.rejects(()=>send("attacker-chosen-signing-key"),UnauthorizedException);
+  assert.deepEqual(await send(current),{accepted:true,verification:true});
 });
 
 test("custom routing ingress deduplicates the signed body when unsigned headers change",async()=>{
