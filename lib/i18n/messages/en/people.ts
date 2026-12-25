@@ -27,7 +27,7 @@ export const englishPeopleMessages = {
   "people.member.suspendBody":
     "They lose access to this workspace until you restore it. Role, WhatsApp numbers and history stay.",
   "people.member.suspendConfirm": "Suspend now",
-  "people.roles.title": "What each role can do",
+  "people.roles.title": "Who can do what",
   "people.roles.capability": "What",
   "people.roles.yes": "Yes",
   "people.roles.no": "No",

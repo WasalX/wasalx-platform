@@ -16,7 +16,7 @@ import { MarketingIcon } from "./MarketingIcon";
 import { HomeOverview } from "./Home";
 import { MetaCostDisclosure } from "./MetaCostDisclosure";
 import { NotificationCenter } from "./NotificationCenter";
-import { PAGE_ACTIONS_ID } from "./PageActions";
+import { PAGE_ACTIONS_ID, PAGE_RECORD_ID } from "./PageActions";
 import { attentionCount, issueDeliveries, type DashboardData, type NavigationTarget } from "./dashboard-data";
 import { formatInitials } from "../lib/i18n/format.ts";
 import { Avatar, Tag } from "./design-system/kit.tsx";
@@ -121,7 +121,7 @@ const hasSections = (view: string) => view === "settings" || view === "team";
 function validSectionTab(view: string, tab: string | null | undefined, role: TenantRole, isPrivateDemo: boolean) {
   if (!tab) return null;
   if (view === "settings") return [tab, "general"].find(id => canAccessSettingsTab(id, role, isPrivateDemo)) ?? null;
-  if (view === "team") return tab === "accounts" || (tab === "teams" && can(role, "team:write")) ? tab : null;
+  if (view === "team") return tab === "accounts" || tab === "roles" || (tab === "teams" && can(role, "team:write")) ? tab : null;
   return null;
 }
 
@@ -1117,6 +1117,7 @@ function TenantWasalXApp({
               <h1 ref={pageHeadingRef} tabIndex={-1}>
                 {settingsRoot ? <><span className={styles.wideTitle}>{heading}</span><span className={styles.phoneTitle}>{t("shell.place.settings")}</span></> : heading}
               </h1>
+              <div id={PAGE_RECORD_ID} className={styles.record} />
               {environment ? (
                 <span className={styles.environment} title={environment.detail}>
                   <Tag filled hue={environment.hue}>{environment.label}</Tag>

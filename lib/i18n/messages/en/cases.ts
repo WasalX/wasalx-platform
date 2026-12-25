@@ -310,7 +310,7 @@ export const englishCaseMessages = {
   "mailboxes.user": "Username",
   "mailboxes.folder": "Folder",
   "mailboxes.password": "Password",
-  "mailboxes.passwordHelp": "Saved. Type to replace it.",
+  "mailboxes.passwordHelp": "Saved",
   "mailboxes.saveDraft": "Save",
   "mailboxes.saved": "Saved",
   "mailboxes.active": "Working",

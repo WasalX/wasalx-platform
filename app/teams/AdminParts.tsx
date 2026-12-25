@@ -1,4 +1,4 @@
-import type { ReactNode, Ref } from "react";
+import type { ReactNode } from "react";
 import { MarketingIcon } from "../MarketingIcon";
 import { Button } from "../design-system/primitives";
 import styles from "./AdminPages.module.css";
@@ -26,38 +26,6 @@ export function Switch({
     >
       <span aria-hidden="true" />
     </button>
-  );
-}
-
-/** Way back to the list and the name of the open record; the shell keeps the page title. */
-export function RecordHead({
-  back,
-  disabled,
-  onBack,
-  title,
-  titleRef,
-}: {
-  back: string;
-  disabled?: boolean;
-  onBack: () => void;
-  title: string;
-  titleRef?: Ref<HTMLHeadingElement>;
-}) {
-  return (
-    <>
-      <button
-        className={styles.back}
-        disabled={disabled}
-        onClick={onBack}
-        type="button"
-      >
-        <MarketingIcon name="chevronstart" />
-        {back}
-      </button>
-      <h2 className={styles.title} ref={titleRef} tabIndex={-1}>
-        <bdi>{title}</bdi>
-      </h2>
-    </>
   );
 }
 

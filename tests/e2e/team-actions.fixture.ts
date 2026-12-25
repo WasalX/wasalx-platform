@@ -287,7 +287,7 @@ export function registerTeamActionJourneys(
   const toolbarButton = (page: Page, key: "people.accounts" | "people.roles.title") =>
     page.getByRole("navigation", { name: t("people.more"), exact: true }).getByRole("button", { name: t(key) });
   const backToPeople = (page: Page) =>
-    page.locator(".team-layout").getByRole("button", { name: t("people.back"), exact: true });
+    page.locator("#main-content").getByRole("button", { name: t("people.back"), exact: true });
   const notice = (page: Page) => page.locator('.team-feedback[role="status"]');
 
   // A rejected field's border and focus outline both take the theme's danger token (issue 919).
@@ -437,6 +437,17 @@ export function registerTeamActionJourneys(
       const box = await readyBoundingBox(toolbarButton(page, key));
       expect(box !== null && box.x >= 0 && box.x + box.width <= geometry.clientWidth).toBe(true);
     }
+  });
+
+  test("a link to who can do what opens it with its own name and way back", async ({ page }) => {
+    await page.goto("/app?view=team&tab=roles");
+    const main = page.locator("#main-content");
+    await expect(main.getByRole("heading", { level: 2, name: t("people.roles.title"), exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/[?&]tab=roles(?:&|$)/u);
+    await expect(toolbarButton(page, "people.accounts")).toHaveCount(0);
+    await backToPeople(page).click();
+    await expect(toolbarButton(page, "people.accounts")).toBeVisible();
+    await expect(page).toHaveURL(/\?view=team$/u);
   });
 
   if (locale === "ar") {
@@ -832,7 +843,7 @@ export function registerTeamActionJourneys(
       await expect(line.getByText(t("teamsAdmin.active"), { exact: true })).toBeVisible();
       await line.getByRole("button", { name: "Synthetic customer support", exact: true }).click();
       // The open team takes the place of the list and focus moves to its name.
-      const openTeam = supportTeams.getByRole("heading", { name: "Synthetic customer support", exact: true });
+      const openTeam = page.locator("#main-content").getByRole("heading", { name: "Synthetic customer support", exact: true });
       await expect(openTeam).toBeFocused();
       await expect(line).toHaveCount(0);
       const teamName = supportTeams.getByRole("textbox", {

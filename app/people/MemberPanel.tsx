@@ -19,6 +19,7 @@ import {
   nativeAccountStatusState,
 } from "../NativeAccountStatus";
 import { apiError, RelativeTime, ScrollRegion, Status } from "../tenant-ui";
+import { ActiveMark } from "./ActiveMark";
 import { PanelFeedback } from "./PanelFeedback";
 import { RoleOptions } from "./RoleOptions";
 import type { TeamMember } from "./types";
@@ -185,7 +186,11 @@ export function MemberPanel({
                 <RelativeTime pastOnly value={member.updated_at} />
               </small>
             </div>
-            <Status value={member.state} />
+            {member.state === "ACTIVE" ? (
+              <ActiveMark />
+            ) : (
+              <Status value={member.state} />
+            )}
           </div>
           <section
             aria-labelledby="member-access-heading"
@@ -330,7 +335,6 @@ export function MemberPanel({
                     setError(null);
                     setConfirming("suspend");
                   }}
-                  variant="danger"
                 >
                   {t("people.member.suspend")}
                 </Button>

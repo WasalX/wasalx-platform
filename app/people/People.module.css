@@ -33,18 +33,20 @@
   min-block-size: var(--wx-control-height-touch);
 }
 .invite svg,
-.back svg,
 .open svg,
 .allowed svg {
   inline-size: var(--wx-icon-size-inline);
   block-size: var(--wx-icon-size-inline);
   flex: none;
 }
-[dir="rtl"] .back svg,
 [dir="rtl"] .open svg {
   transform: scaleX(-1);
 }
 
+/* Three columns fit beside the settings menu on a tablet. */
+.people table {
+  min-inline-size: 0;
+}
 .people td {
   block-size: auto;
   padding-block: var(--wx-space-3);
@@ -88,6 +90,23 @@
   padding-inline: var(--wx-space-2);
   font-size: var(--wx-font-size-2);
   font-weight: var(--wx-weight-medium);
+  white-space: nowrap;
+}
+.active:global(.status) {
+  display: inline-flex;
+  min-block-size: 1.5rem;
+  align-items: center;
+  gap: var(--wx-space-1);
+  background: none;
+  color: var(--success);
+  padding: 0;
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+}
+.active svg {
+  inline-size: 0.9375rem;
+  block-size: 0.9375rem;
+  flex: none;
 }
 .status {
   display: flex;
@@ -134,33 +153,12 @@
   font-size: var(--wx-font-size-3);
 }
 
-.back {
-  display: inline-flex;
-  align-self: flex-start;
-  min-block-size: var(--wx-control-height);
-  align-items: center;
-  gap: var(--wx-space-2);
-  border: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 0;
-  font-size: var(--wx-font-size-3);
-  font-weight: var(--wx-weight-medium);
-}
-.back:hover {
-  color: var(--text);
-}
 .subview,
 .rolesNarrow {
   display: flex;
   min-inline-size: 0;
   flex-direction: column;
   gap: var(--wx-space-4);
-}
-.subviewTitle {
-  margin: 0;
-  font-size: var(--wx-font-size-5);
-  font-weight: var(--wx-weight-semibold);
 }
 .rolesNarrow {
   display: none;
@@ -188,6 +186,8 @@
   font-size: var(--wx-font-size-3);
 }
 .allowed {
+  display: inline-flex;
+  vertical-align: middle;
   color: var(--success);
 }
 .cardTitle {
@@ -298,9 +298,6 @@
   color: var(--muted);
   font-size: var(--wx-font-size-2);
 }
-.section select {
-  padding-block: 0;
-}
 .section :is(select, textarea),
 .confirm :is(input, textarea) {
   inline-size: 100%;
@@ -311,6 +308,9 @@
   color: var(--text);
   padding: var(--wx-space-2) var(--wx-space-3);
   font-size: var(--wx-font-size-3);
+}
+.section select {
+  padding-block: 0;
 }
 .section textarea,
 .confirm textarea {
@@ -447,8 +447,7 @@
     gap: var(--wx-space-2);
     min-block-size: 1.5rem;
   }
-  .open,
-  .back {
+  .open {
     min-inline-size: var(--wx-control-height-touch);
     min-block-size: var(--wx-control-height-touch);
   }
@@ -456,12 +455,6 @@
     display: flex;
     min-block-size: var(--wx-control-height-touch);
     align-items: center;
-  }
-  .rolesWide {
-    display: none;
-  }
-  .rolesNarrow {
-    display: flex;
   }
   .requestHead {
     flex-wrap: wrap;
@@ -471,5 +464,25 @@
   }
   .layout .actions > button {
     flex: 1;
+  }
+}
+
+@media (760px < width <= 1000px) {
+  .search {
+    flex-wrap: wrap;
+  }
+  .search > :first-child {
+    flex-basis: 100%;
+  }
+}
+
+/* Five role columns do not fit beside the settings menu on a tablet. */
+@media (width <= 1000px) {
+  .rolesWide {
+    display: none;
+  }
+  .rolesNarrow {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
   }
 }
