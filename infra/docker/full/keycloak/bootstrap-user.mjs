@@ -513,7 +513,7 @@ async function reconcileCompanySignIn(token) {
 }
 
 // The control API signs in as this client to create accounts for invitees and to set up
-// company sign-in. It holds two roles in the staff realm; operators live in another realm.
+// company sign-in. It also reads the sign-in history for the audit log. Its roles are in the staff realm only; operators live in another realm.
 async function reconcileAccountProvisioner(token) {
   if (!provisionerSecret) return;
   const realm = "wasalx";
@@ -547,7 +547,7 @@ async function reconcileAccountProvisioner(token) {
   };
   const account = await read(`/clients/${id}/service-account-user`);
   const roles = [];
-  for (const name of ["manage-users", "manage-identity-providers"]) {
+  for (const name of ["manage-users", "manage-identity-providers", "view-events"]) {
     roles.push(await read(`/clients/${managementId}/roles/${name}`));
   }
   for (const path of [

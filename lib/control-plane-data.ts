@@ -12,6 +12,7 @@ import { cookies } from "next/headers";
 import type { NativeRoutingSyncCommand, NativeRoutingSyncStatus } from "../packages/core/src/native-routing-contract";
 export async function getNativeRoutingSync(){return call<NativeRoutingSyncStatus>(await currentPortalSession(),"/v1/zammad/routing-sync");}
 export async function requestNativeRoutingSync(command:NativeRoutingSyncCommand,key:string){return call<NativeRoutingSyncStatus>(await currentPortalSession(),"/v1/zammad/routing-sync",{method:"POST",headers:{"idempotency-key":key},body:JSON.stringify(command)});}
+import { ownAccountRequest, type OwnAccount, type OwnAccountChange } from "./own-account.ts";
 import { companySignInRequest, type CompanySignInChange, type CompanySignInSettings } from "./company-sign-in.ts";
 import { traceCarrierHeaders, withSpan } from "@wasalx/observability";
 import { readBoundedBody, readBoundedJson } from "./bounded-json.ts";
@@ -916,6 +917,20 @@ async function storedAlerts<T>(path: string): Promise<T | null> {
     if (error instanceof ControlPlaneError && error.status === 404) return null;
     throw error;
   }
+}
+
+export async function ownAccount(change: OwnAccountChange) {
+  const { path, ...request } = ownAccountRequest(change);
+  const result = await call<OwnAccount>(await currentPortalSession(), path, request);
+  if (change.action === "rename") await renameCurrentSession(result.name);
+  return result;
+}
+
+/** The session carries the name, so the next page load shows the new one. */
+async function renameCurrentSession(name: string) {
+  const { cookies } = await import("next/headers");
+  const { renameStoredPortalSession } = await import("./portal-session-store.ts");
+  await renameStoredPortalSession((await cookies()).get(sessionCookieName())?.value, name);
 }
 
 export async function getTeamAccess(): Promise<TeamAccessData> {

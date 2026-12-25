@@ -760,7 +760,7 @@ test("Keycloak bootstrap reconciles public clients in both modes and initializes
           { publicClient: false, serviceAccountsEnabled: true, fullScopeAllowed: false, standardFlowEnabled: false,
             directAccessGrantsEnabled: false, secret: scenario.provisionerSecret },
         );
-        const roles = ["manage-users", "manage-identity-providers"].map((name) => ({ id: `${name}-id`, name }));
+        const roles = ["manage-users", "manage-identity-providers", "view-events"].map((name) => ({ id: `${name}-id`, name }));
         assert.deepEqual(grants, [
           { method: "POST", path: `${tenantUsers}/provisioner-user/role-mappings/clients/realm-management-0`, body: roles },
           { method: "POST", path: `${provisionerPath}/scope-mappings/clients/realm-management-0`, body: roles },

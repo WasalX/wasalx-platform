@@ -3,6 +3,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { localeMetadata } from "../../lib/i18n/locales.ts";
+import { IdentityAccountsService } from "../../services/control-api/dist/identity-accounts.service.js";
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import {
   sha256,
@@ -12,7 +13,11 @@ import {
 } from "./signed-platform-fixture.mjs";
 
 const clientId = "wasalx-account-provisioner";
-const provisionerRoles = ["manage-users", "manage-identity-providers"];
+const provisionerRoles = [
+  "manage-users",
+  "manage-identity-providers",
+  "view-events",
+];
 const inviteeEmail = (locale, width) =>
   `new-invitee-${locale}-${width}@example.test`;
 const reservedEmail = inviteeEmail("ar", 390);
@@ -215,4 +220,25 @@ export function totp(base32, later = 0) {
   const mac = createHmac("sha256", key).update(counter).digest();
   const value = mac.readUInt32BE(mac.at(-1) & 15) & 0x7fffffff;
   return String(value % 1_000_000).padStart(6, "0");
+}
+
+/** Calls the identity provider from this process as the control API's provisioner client. */
+export async function withIdentityAccounts(
+  { issuer, provisionerSecret },
+  operation,
+) {
+  const previous = {
+    OIDC_ISSUER: process.env.OIDC_ISSUER,
+    IDENTITY_PROVISIONER_CLIENT_SECRET:
+      process.env.IDENTITY_PROVISIONER_CLIENT_SECRET,
+  };
+  process.env.OIDC_ISSUER = issuer;
+  process.env.IDENTITY_PROVISIONER_CLIENT_SECRET = provisionerSecret;
+  try {
+    return await operation(new IdentityAccountsService());
+  } finally {
+    for (const [name, value] of Object.entries(previous))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  }
 }

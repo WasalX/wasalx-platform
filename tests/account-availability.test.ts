@@ -124,8 +124,8 @@ test("a closed panel publishes nothing, and one change runs at a time", async ()
 test("the account panel gates availability and names its controls in both languages", async () => {
   const source = (
     await Promise.all(
-      ["AccountPanel.tsx", "AvailabilityRow.tsx"].map((name) =>
-        readFile(new URL(`../app/${name}`, import.meta.url), "utf8"),
+      ["AccountPanel.tsx", "AccountSecurity.tsx", "AvailabilityRow.tsx"].map(
+        (name) => readFile(new URL(`../app/${name}`, import.meta.url), "utf8"),
       ),
     )
   ).join("\n");

@@ -2,6 +2,7 @@ import type { AccessRequestInput } from "@wasalx/core/access-request";
 import { ConflictException, Injectable, NotFoundException, OnModuleDestroy } from "@nestjs/common";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import { metaDirectIdentityChangeEvidence,metaDirectTransitionEvidence } from "@wasalx/core/meta-direct-identity";
+import type { SignInChange } from "./identity-accounts.service.js";
 import { acceptCoexistence, type CoexistenceIngressInput } from "./meta-coexistence-ingress.js";
 import type { MetaRoutingEvidence } from "@wasalx/core/meta-routing";
 import { resolveMetaTestStatusRecipientLink, type MetaTestRecipientLink } from "@wasalx/core/meta-test-recipient-link";
@@ -26,6 +27,21 @@ export class DatabaseService implements OnModuleDestroy {
   async pendingNotificationTenants() {
     const result = await this.pool.query<{ tenant_id: string }>("SELECT app.pending_notification_tenants() AS tenant_id");
     return result.rows.map((row) => row.tenant_id);
+  }
+  /** How far the identity provider's history has been copied into the audit log. */
+  async signInHistoryRecordedThrough() {
+    const { rows } = await this.pool.query<{ recorded_through: Date }>("SELECT recorded_through FROM sign_in_history_cursor");
+    return rows[0]?.recorded_through;
+  }
+  async closedCompanySignIns() {
+    const { rows } = await this.pool.query<{ tenant_id: string }>("SELECT app.closed_company_sign_ins() AS tenant_id");
+    return rows.map((row) => row.tenant_id);
+  }
+  async forgetClosedCompanySignIn(tenantId: string) {
+    await this.pool.query("SELECT app.forget_closed_company_sign_in($1)", [tenantId]);
+  }
+  async recordSignInChanges(changes: SignInChange[]) {
+    await this.pool.query("SELECT app.record_sign_in_changes($1::jsonb)", [JSON.stringify(changes)]);
   }
   async pendingNativeRoutingTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_native_routing_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}
   async pendingHelpDeskTimeZoneTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_help_desk_time_zone_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}

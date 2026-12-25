@@ -22,7 +22,7 @@ export const tenantPermissions = [
   "team:read", "team:invite", "team:write",
   "privacy:read", "privacy:policy:write", "privacy:hold:write", "privacy:export", "privacy:delete",
   "support:read", "support:approve",
-  "notification:own", "release:read", "developer:read", "developer:write",
+  "notification:own", "account:own", "release:read", "developer:read", "developer:write",
 ] as const;
 
 export type Permission = (typeof tenantPermissions)[number];
@@ -35,23 +35,23 @@ const rolePermissions: Record<TenantRole, ReadonlySet<Permission>> = {
     "delivery:read", "delivery:content:read", "delivery:retry", "review:read", "review:write",
     "audit:read", "audit:export", "billing:read", "billing:export", "settings:read", "team:read", "team:invite", "team:write",
     "privacy:read", "privacy:export", "support:read",
-    "ticket:read", "ticket:write", "notification:own", "release:read", "developer:read", "developer:write",
+    "ticket:read", "ticket:write", "notification:own", "account:own", "release:read", "developer:read", "developer:write",
   ]),
   supervisor: new Set([
     "connection:read", "group:read", "rule:read", "bot:read", "bot:operate", "case:read",
     "case:detach", "delivery:read", "delivery:content:read", "delivery:retry", "review:read",
     "review:write", "audit:read", "settings:read", "team:read",
-    "ticket:read", "ticket:write", "notification:own", "release:read",
+    "ticket:read", "ticket:write", "notification:own", "account:own", "release:read",
   ]),
   agent: new Set([
     "connection:read", "group:read", "rule:read", "bot:read", "bot:operate", "delivery:read",
     "delivery:content:read",
-    "ticket:read", "ticket:write", "notification:own", "release:read",
+    "ticket:read", "ticket:write", "notification:own", "account:own", "release:read",
   ]),
   auditor: new Set([
     "connection:read", "group:read", "rule:read", "bot:read", "case:read", "delivery:read",
     "review:read", "audit:read", "audit:export", "billing:read", "billing:export", "settings:read", "team:read", "privacy:read",
-    "support:read", "notification:own", "release:read", "developer:read",
+    "support:read", "notification:own", "account:own", "release:read", "developer:read",
   ]),
 };
 

@@ -614,6 +614,12 @@ export async function changeBilling(action:"plan"|"cancellation"|"profile",input
   throw sitesPrivateDemoError("Billing");
 }
 
+export async function ownAccount(change:import("./own-account").OwnAccountChange){
+  if(fixtureMode)return(await fixture()).ownAccount(change);
+  if(controlPlaneMode)return(await controlPlane()).ownAccount(change);
+  throw Object.assign(new Error("Your account requires the managed service or the preview workspace"),{status:503});
+}
+
 export async function getTeamAccess(){
   if(fixtureMode)return(await fixture()).getTeamAccess();
   if(controlPlaneMode)return(await controlPlane()).getTeamAccess();

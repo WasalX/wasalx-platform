@@ -85,6 +85,11 @@ function friendlyAuditAction(value: unknown, t: TenantTranslator) {
   if (knownAction) return t(knownAction);
   const messageKey = [
     "auditLog.action.account.sign_in_created",
+    "auditLog.action.account.name_changed",
+    "auditLog.action.account.sessions_ended",
+    "auditLog.action.account.authenticator_removed",
+    "auditLog.action.account.password_changed",
+    "auditLog.action.account.authenticator_added",
     "auditLog.action.team.membership_updated",
     "auditLog.action.team.membership_removed",
     "auditLog.action.team.invitation_created",
