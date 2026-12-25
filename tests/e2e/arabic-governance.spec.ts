@@ -1,3 +1,4 @@
+import { openSettingsSection } from "./tenant-view-ready";
 import { expect, test } from "@playwright/test";
 import { arabicMessages } from "../../lib/i18n/messages/ar/index.ts";
 import {
@@ -88,12 +89,7 @@ if (role === "tenant_owner") {
         await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
       }
       if (view === "settings") {
-        await page
-          .getByRole("tab", {
-            name: arabicMessages["tenant.settings.sections.mailboxes"],
-            exact: true,
-          })
-          .click();
+        await openSettingsSection(page, "mailboxes");
       }
       const panel = page.getByRole("region", { name: title, exact: true });
       await expect(panel.getByRole("alert")).toHaveText(expected);
@@ -114,4 +110,4 @@ registerSliceOneAdminAndAccessJourneys("ar", role, open, expectBackendError);
 registerSliceThreeAccessJourneys("ar", role, open, expectBackendError);
 registerSliceThreeTabletJourneys("ar", role, open);
 registerSliceThreeUiRegressions("ar", role, open, expectBackendError);
-registerSettingsControlJourneys("ar", role, open);
+registerSettingsControlJourneys("ar", role);

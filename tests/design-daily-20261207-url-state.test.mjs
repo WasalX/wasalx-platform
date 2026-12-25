@@ -730,7 +730,7 @@ test("Settings and Audit URL state round-trip, fall back cleanly, and preserve p
   );
 });
 
-test("Customer email lives in .settings-nav with RBAC, URL sync, and RTL keyboard parity", async () => {
+test("Customer email is a Settings section with RBAC, and older section links open the merged section", async () => {
   const [shell, settings, audit] = await Promise.all([
     read("app/WasalXApp.tsx"),
     read("app/TenantSettings.tsx"),
@@ -748,11 +748,11 @@ test("Customer email lives in .settings-nav with RBAC, URL sync, and RTL keyboar
   );
   assert.match(shell, /window\.dispatchEvent\(new Event\("wasalx:settings-tab"\)\)/u);
 
-  // Settings owns the 6th mailboxes tab with strict RBAC gating and RTL arrow parity.
+  // Settings gates the mailboxes section and leaves the address, menu and title to the shell.
   assert.match(settings, /from "\.\/url-view-state"/u);
   assert.match(
     settings,
-    /const canManageMailboxes = editable && !isPrivateDemo && Boolean\(mailboxAdministration\);/u,
+    /const canManageMailboxes =\s*editable && !isPrivateDemo && Boolean\(mailboxAdministration\);/u,
   );
   assert.match(
     settings,
@@ -760,7 +760,7 @@ test("Customer email lives in .settings-nav with RBAC, URL sync, and RTL keyboar
   );
   assert.match(
     settings,
-    /aria-labelledby="settings-tab-mailboxes"/u,
+    /activeSection === "mailboxes" && canManageMailboxes/u,
   );
   assert.match(
     settings,
@@ -772,21 +772,14 @@ test("Customer email lives in .settings-nav with RBAC, URL sync, and RTL keyboar
   );
   assert.match(
     settings,
-    // Every section names itself: on a phone, an address without a tab is the Settings list.
-    /syncUrlViewParams\(\{ tab: next \}, "settings"\)/u,
+    /MERGED_SECTIONS[^=]*= \{\s*identity: "security",\s*groupHistory: "privacy",?\s*\}/u,
   );
+  // One menu only: the shell's. A remembered section must never override the address.
+  assert.doesNotMatch(settings, /role="tab(?:list|panel)?"|sessionStorage/u);
   assert.match(settings, /window\.addEventListener\("popstate", onUrlChange\)/u);
   assert.match(
     settings,
     /window\.addEventListener\("wasalx:settings-tab", onUrlChange\)/u,
-  );
-  assert.match(
-    settings,
-    /const isRtl=window\.getComputedStyle\(event\.currentTarget\)\.direction==="rtl"\|\|document\.documentElement\.dir==="rtl";/u,
-  );
-  assert.match(
-    settings,
-    /const step=event\.key==="ArrowDown"\?1:event\.key==="ArrowUp"\?-1:event\.key==="ArrowRight"\?\(isRtl\?-1:1\):\(isRtl\?1:-1\);/u,
   );
 
   // Audit wires guarded filter & q URL sync safely for SSR and popstate.

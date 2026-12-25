@@ -5,7 +5,7 @@ import { formatNumber } from "../../lib/i18n/format.ts";
 import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
-import { waitForTenantView } from "./tenant-view-ready";
+import { openSettingsSection, waitForTenantView } from "./tenant-view-ready";
 
 // Issue 1418: browser journeys for Team tabs and search (#1389), Settings and Audit URL state (#1386)
 // and the Audit category filter (#1382). They run in the tenant_admin and supervisor shards only (#527).
@@ -246,45 +246,24 @@ export function registerUrlStateJourneys(
       page,
     }, testInfo) => {
       const workspace = page.locator("#main-content");
-      const settingsTabs = workspace.getByRole("tablist", {
-        name: t("tenant.settings.sections.label"),
-        exact: true,
-      });
-      const section = (key: string) =>
-        settingsTabs.getByRole("tab", {
-          name: t(`tenant.settings.sections.${key}`),
-          exact: true,
-        });
       const panel = workspace.locator("#settings-panel");
-      const expectSection = async (key: string) => {
-        await expect(section(key)).toHaveAttribute("aria-selected", "true");
-        await expect(panel).toHaveAttribute(
-          "aria-labelledby",
-          `settings-tab-${key}`,
+      const merged: Record<string, string> = {
+        identity: "security",
+        groupHistory: "privacy",
+      };
+      const expectSection = async (key: string, tab: string | null = key) => {
+        await expect(panel).toHaveAccessibleName(
+          t(`tenant.settings.sections.${merged[key] ?? key}`),
         );
-        await expect
-          .poll(() => urlParam(page, "tab") ?? "general")
-          .toBe(key);
+        await expect.poll(() => urlParam(page, "tab")).toBe(tab);
       };
 
       await open(page, "settings");
-      await expectSection("general");
-      // Customer email is an owner section; an administrator sees the readable sections only.
-      await expect(settingsTabs.getByRole("tab")).toHaveText(
-        ["general", "identity", "security", "groupHistory", "privacy"].map(
-          (key) => t(`tenant.settings.sections.${key}`),
-        ),
-      );
+      await expectSection("general", null);
+      await expect(workspace.getByRole("tablist")).toHaveCount(0);
 
-      await section("security").click();
+      await openSettingsSection(page, "security");
       await expectSection("security");
-      await expect(
-        workspace.getByRole("heading", {
-          name: t("tenant.settings.heading.security"),
-          exact: true,
-        }),
-      ).toBeVisible();
-
       await page.reload();
       await waitForTenantView(page, "settings");
       await expectSection("security");
@@ -296,14 +275,13 @@ export function registerUrlStateJourneys(
       await waitForTenantView(page, "settings");
       await expectSection("security");
 
-      // A deep link wins over the remembered section, and a section this role cannot open falls back to General.
-      await page.goto("/app?view=settings&tab=identity");
-      await waitForTenantView(page, "settings");
+      // A link from before the merge opens the section that took it over; one this role cannot open shows General.
+      await openSettingsSection(page, "identity");
       await expectSection("identity");
-      await page.goto("/app?view=settings&tab=mailboxes");
-      await waitForTenantView(page, "settings");
-      await expectSection("general");
-      await expect(section("mailboxes")).toHaveCount(0);
+      await openSettingsSection(page, "mailboxes");
+      await expect(panel).toHaveAccessibleName(
+        t("tenant.settings.sections.general"),
+      );
 
       // Quick Jump lists the readable Settings sections in their own group and opens the exact tab.
       const trigger = page.getByRole("button", {

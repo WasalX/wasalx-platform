@@ -121,7 +121,7 @@ test("group history is fully configurable through tenant-authorized UI routes", 
   assert.match(app,/aria-describedby="group-history-retention-help"/);
   assert.match(app,/aria-describedby="group-history-default-retention-help"/);
   assert.match(app,/tenant\.group\.history\.captureBody/);
-  assert.match(app,/tenant\.settings\.sections\.\$\{item\}/);
+  assert.match(app,/tenant\.settings\.sections\.groupHistory/);
   assert.match(styles,/\.group-history-grants/);
   assert.match(englishTenantMessages["tenant.group.history.captureBody"],/Earlier messages are never imported/u);
   assert.match(englishTenantMessages["tenant.group.history.access.help"],/Ticket access does not automatically grant/u);
@@ -167,7 +167,7 @@ test("group history mutations use one durable tenant-scoped idempotency contract
   assert.match(app,/"idempotency-key":\s*idempotencyKey[\s\S]*historySaveKey\.current\s*\?\?\s*crypto\.randomUUID\(\)/u);
   assert.match(app,/response\.status\s*===\s*409[\s\S]*JSON\.stringify\(currentForm\)\s*===\s*JSON\.stringify\(savedHistoryForm\)[\s\S]*submit\(Number\(current\.version\),\s*retryKey\)/u);
   assert.match(app,/grantOperationKeys\.current\.get\(operation\)\s*\?\?\s*crypto\.randomUUID\(\)/u);
-  assert.match(app,/const saveKey=useRef<string\|null>\(null\)[\s\S]*saveKey\.current\?\?crypto\.randomUUID\(\)/u);
+  assert.match(app,/const saveKey\s*=\s*useRef<string\s*\|\s*null>\(null\)[\s\S]*saveKey\.current\s*\?\?\s*crypto\.randomUUID\(\)/u);
 
   const{withOperationReceipt}=await import("../services/control-api/dist/idempotent-operation.js");
   const receipts=new Map();let executions=0;

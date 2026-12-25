@@ -1,3 +1,4 @@
+import { openSettingsSection } from "./tenant-view-ready";
 import { expectAxeClean } from "../helpers/axe";
 import { closeAccount, navigateToView, openAccount } from "./shell";
 import { verifyRuleModalLabels } from "./design-evidence.fixture";
@@ -356,33 +357,31 @@ if (role === "tenant_owner") {
     await expectAxeClean(page);
 
     await page.keyboard.press("Escape");
-    await open(page, "settings");
-    await page.getByRole("tab", { name: "Group history" }).click();
+    // The old group history link opens Privacy, where the defaults now live.
+    const settings = await openSettingsSection(page, "groupHistory");
+    await expect(settings).toHaveAccessibleName("Privacy");
+    await page.getByRole("button", { name: "Edit", exact: true }).click();
+    const defaults = settings.getByRole("form", { name: "Group history" });
     await expect(
-      page.getByRole("heading", { name: "Group history defaults" }),
-    ).toBeVisible();
-    await expect(
-      page.getByText(
-        "Messages received before capture is enabled are not imported or presented as history.",
+      defaults.getByText(
+        "Older messages are not added when history is turned on.",
       ),
     ).toBeVisible();
-    await expect(page.getByLabel("Default retention in days")).toHaveValue(
-      "90",
-    );
+    await expect(defaults.getByLabel("Keep for (days)")).toHaveValue("90");
     await expectAxeClean(page);
     await openAccount(page);
     await page.getByRole("button", { name: "العربية" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "ar");
     await closeAccount(page);
     await expect(
-      page.getByRole("heading", { name: "إعدادات سجل المجموعات" }),
+      settings.getByRole("heading", { name: "مدة حفظ البيانات" }),
     ).toBeVisible();
     await openAccount(page);
     await page.getByRole("button", { name: "English" }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await closeAccount(page);
     await expect(
-      page.getByRole("heading", { name: "Group history defaults" }),
+      settings.getByRole("heading", { name: "Keep data for" }),
     ).toBeVisible();
   },
 );

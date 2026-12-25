@@ -108,9 +108,11 @@ test("operator data refreshes automatically while visible and preserves manual r
   assert.match(shell, /useVisibleRefresh\(\s*(?:signal|\(\s*signal\s*\))\s*=>\s*load\(\s*true\s*,\s*signal\s*,?\s*\)\s*,\s*!dirty\s*&&\s*!saving\s*,?\s*\)/u);
   assert.match(shell, /fetch\(\s*"\/api\/group-workspace\/settings"\s*,\s*\{\s*cache:\s*"no-store"\s*,\s*signal\s*,?\s*\}\s*,?\s*\)/u);
   assert.match(shell, /loadError\s+instanceof\s+DOMException\s*&&\s*loadError\.name\s*===\s*"AbortError"/u);
-  // The address alone names the open settings section; a section the role may not read falls back to General.
+  // The address alone decides the Settings section; every earlier section still opens, and Privacy only for roles that may read it.
   assert.doesNotMatch(shell, /SETTINGS_SECTION_STORAGE_KEY|wasalx:settings-section/u);
-  assert.match(shell, /next = readUrlEnumParam\(params, "tab", settingsSections, "general"\)/u);
+  assert.match(shell, /"general",\s*"security",\s*\.\.\.\(canReadPrivacy \? \(\["privacy"\] as const\) : \[\]\)/u);
+  assert.match(shell, /identity: "security",\s*groupHistory: "privacy"/u);
+  assert.match(shell, /settingsSections\.includes\(section\)\s*\?\s*section\s*:\s*"general"/u);
   assert.equal(canAccessSettingsTab("privacy", "supervisor", false), false);
   assert.equal(canAccessSettingsTab("privacy", "auditor", false), true);
   assert.equal(settingsSectionOf("settings", "privacy", "supervisor", false), "general");
@@ -1082,8 +1084,8 @@ test("lazy slots in panels, drawers and dialogs use a compact, accurately labell
   // Skeleton loaders keep aria-busy on the skeleton and announce through one plain status inside it (#325).
   const skeletons = [readTenantPortalSource(), ...await Promise.all([readBotsSource(), readCustomersSource(), read("app/CaseLifecycle.tsx"), read("app/NativeRoutingSync.tsx")])].join("\n");
   assert.deepEqual([...skeletons.matchAll(/<\w+ [^>]*role="status"[^>]*>/gu)].map((match) => match[0]).filter((tag) => tag.includes("aria-busy")), [], "a live region is never busy");
-  const statuses = [...skeletons.matchAll(/<\w+\s+className="[^"]*"\s+aria-busy="true"\s*>\s*<p\s+className="sr-only"\s+role="status"\s+aria-label=\{t\("([\w.]+)"\)\}\s*>\s*\{t\("\1"\)\}\s*<\/p>/gu)].map((match) => match[1]);
-  assert.deepEqual(statuses, ["tenant.settings.loading", "tenant.privacy.loading", "tenant.privacy.detail.loading", "tenant.team.loading", "bot.loading", "bot.flows.loadingDetail", "bot.conversations.loadingExecution", "plugins.loading", "bot.canvas.loading", "routing.loading", "routing.detail.loading"]);
+  const statuses = [...skeletons.matchAll(/<\w+\s+className=(?:"[^"]*"|\{[^}]*\})\s+aria-busy="true"\s*>\s*<p\s+className="sr-only"\s+role="status"\s+aria-label=\{t\("([\w.]+)"\)\}\s*>\s*\{t\("\1"\)\}\s*<\/p>/gu)].map((match) => match[1]);
+  assert.deepEqual(statuses, ["tenant.settings.loading", "tenant.privacy.loading", "tenant.privacy.detail.loading", "tenant.team.loading", "bot.loading", "bot.flows.loadingDetail", "bot.conversations.loadingExecution", "plugins.loading", "bot.canvas.loading", "routing.loading", "routing.detail.loading", "cases.loading"]);
   assert.match(skeletons, /className="panel bot-loading"\s+aria-busy="true"\s*>\s*<p className="sr-only" role="status" aria-label=\{t\("bot\.loading"\)\}>/u);
   assert.match(skeletons, /className="panel bot-loading" aria-busy="true">\s*<p className="sr-only" role="status" aria-label=\{t\("routing\.loading"\)\}>\{t\("routing\.loading"\)\}<\/p>/u);
   assert.match(skeletons, /className=\{styles\.skeleton\} aria-busy="true"><p className="sr-only" role="status" aria-label=\{t\("cases\.loading"\)\}>\{t\("cases\.loading"\)\}<\/p>/u);

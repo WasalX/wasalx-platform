@@ -462,7 +462,7 @@ test("application E2E harness is role-complete, bounded, fixture-only, and artif
   assert.match(spec, /page\.goBack\(\)/u);
   assert.match(spec, /temporarily unavailable/u);
   assert.match(layout, /icons:\s*\{\s*icon:\s*"\/favicon\.svg\?v=wx-1"\s*\}/u);
-  assert.match(app, /className="settings-grid"/u);
+  assert.match(app, /id="settings-form"/u);
   assert.match(app, /role="status"/u);
   assert.match(app, /aria-live="polite"/u);
   assert.match(app, /aria-busy="true"/u);
