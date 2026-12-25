@@ -1,3 +1,4 @@
+import {allowCaseReadPost} from './simulation-portal-case-contract.mjs';
 import assert from'node:assert/strict';import{createHash}from'node:crypto';
 import{verifyTenantEvidence,bindTenantEvidenceRows}from'./simulation-owner-evidence.mjs';
 import{runRolePermissionWave,rebindSimulationRole}from'./simulation-team-role-wave.mjs';
@@ -46,7 +47,7 @@ export function workflowWaveRows(wave,plan,testIdFor){
  return plan.flatMap(({role,indexes})=>{const proof=wave.proofs.find(row=>row.role===role);assert(proof,'Role wave proof missing: '+role);if(Array.isArray(proof.observation))return proof.observation;
   return indexes.map(index=>({testId:testIdFor(index),result:'failed',contextId:role+'-en-desktop',startedAt:proof.startedAt,finishedAt:proof.finishedAt,actorRef:proof.actorRef,tenantRef:proof.tenantRef,proof:{classification:'requires-review',stage:proof.stage??'role-observer',...(proof.failure??{})}}));});
 }
-export async function guardedWorkflowRead(session,page,run){const mutations=[],guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===session.portalOrigin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push(u.pathname);return route.abort();}return route.fallback();};await page.route('**/api/**',guard);try{const value=await run();assert.deepEqual(mutations,[]);return value;}finally{await page.unroute('**/api/**',guard);}}
+export async function guardedWorkflowRead(session,page,run){const mutations=[],guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===session.portalOrigin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,session.portalOrigin)){mutations.push(u.pathname);return route.abort();}return route.fallback();};await page.route('**/api/**',guard);try{const value=await run();assert.deepEqual(mutations,[]);return value;}finally{await page.unroute('**/api/**',guard);}}
 export async function workflowViewsStage(session,args){
  const draft=admitWorkflowViews(session,args),page=session.ownerPage,origin=session.portalOrigin,restricted=session.capabilities.secondActor.page,startedAt=new Date().toISOString();
  const selected=args.config?.selectedTestIds,ids=selected?workflowViewIds.filter(id=>selected.includes(id)):[...workflowViewIds];
@@ -56,7 +57,7 @@ export async function workflowViewsStage(session,args){
  const read=id=>page.evaluate(async id=>{const r=await fetch('/api/bot-flows/'+id,{cache:'no-store'});if(!r.ok)throw Error('Workflow unavailable');return r.json();},id);
  await session.verifyOwner(page,session.ownerId,'tenant_owner');await session.verifyOwner(restricted,args.inputs.secondActor.userId,'agent');
  const before=await read(draft.draftVersionId);assert.equal(before.state,'DRAFT');const definition=before.definition;assert(Array.isArray(definition.nodes));const proofs=[];
- const mutations=[];const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push(u.pathname);return route.abort();}return route.fallback();};await page.route('**/api/**',guard);await restricted.route('**/api/**',guard);
+ const mutations=[];const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,origin)){mutations.push(u.pathname);return route.abort();}return route.fallback();};await page.route('**/api/**',guard);await restricted.route('**/api/**',guard);
  const select=p=>selectWorkflowVersion(p,origin,{familyId:before.family_id,version:before.version});
  const plan=workflowViewPlan(ids,args.checks),capability=session.capabilities.secondActor;
  // The owner clone view gates lifecycle collection, so it is observed even when only lifecycle checks are allocated.

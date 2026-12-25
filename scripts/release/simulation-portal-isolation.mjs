@@ -55,7 +55,7 @@ async function waitIsolationListRender(page){
 }
 export async function ensurePortalIsolationListVisible(page){
  const input=page.locator('#inbox-search'),toggle=page.locator('[aria-controls="inbox-search-field"]');await input.waitFor({state:'attached'});
- if(!await toggle.isVisible())await page.getByRole('button',{name:'Back to conversations',exact:true}).click();
+ if(!await toggle.isVisible())await page.getByRole('button',{name:'Back to inbox',exact:true}).click();
  if(!await input.isVisible())await toggle.click();
  await input.waitFor({state:'visible'});await waitIsolationListRender(page);return input;
 }
@@ -90,7 +90,7 @@ assert.equal(await operator.page.locator('[data-article-id]').count(),0);
 }
 async function absentSearch(operator,foreign){
  const input=await ensurePortalIsolationListVisible(operator.page);
- const response=await actionResponse(operator.page,r=>{try{const b=r.request().postDataJSON();return new URL(r.url()).pathname==='/api/inbox'&&b.operation==='LIST'&&b.input.query===foreign.marker;}catch{return false;}},()=>input.fill(foreign.marker));
+ const response=await actionResponse(operator.page,r=>{try{const b=r.request().postDataJSON();return new URL(r.url()).pathname==='/api/inbox'&&b.operation==='CONVERSATION_LIST'&&b.input.query===foreign.marker;}catch{return false;}},()=>input.fill(foreign.marker));
  assert.equal(response.status(),200);assert.deepEqual((await response.json()).items,[]);await waitIsolationListRender(operator.page);
  assert(!(await operator.page.locator('main').innerText()).includes(foreign.marker));
  assert.equal(await operator.page.locator('[data-article-id]').count(),0);return{actualSearchInput:true,currentServerResults:0,noForeignSnippets:true};

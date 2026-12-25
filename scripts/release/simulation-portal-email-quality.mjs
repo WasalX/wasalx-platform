@@ -4,7 +4,7 @@ import {capturePortalOperatorEvidence,bindPortalOperatorResult,openPortalTicket,
 import {qualityRequestObservers} from './simulation-quality-request-observers.mjs';
 import {reachByTab} from './simulation-direct-quality.mjs';
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export const portalMailReadOperations=new Set(['CHECK','LIST','SHOW','ARTICLES','ARTICLE_CONTENT','CREATE_OPTIONS','PREVIEW']);
+export const portalMailReadOperations=new Set(['CHECK','LIST','SHOW','ARTICLES','ARTICLE_CONTENT','CREATE_OPTIONS','PREVIEW','CONVERSATION_LIST','CONVERSATION_FIELDS_SHOW','CONVERSATION_START_OPTIONS','TICKET_TEMPLATE_LIST','TAG_LIST','FIELD_LIST','SAVED_REPLY_LIST','WAITING_SUMMARY','REPORT_SUMMARY','AVAILABILITY_SHOW']);
 export function portalMailReadRequest(request,origin){
  const url=new URL(request.url());if(url.origin!==origin)return true;
  if(['GET','HEAD','OPTIONS'].includes(request.method()))return true;
@@ -57,7 +57,7 @@ export async function runPortalTicketQuality({operator,ticketId,ticketNumber,art
    await page.route('**/api/inbox',fault);let timer;
    try{
     await Promise.all([page.goto(origin+'/app?view=inbox&ticket='+encodeURIComponent(ticketNumber),{waitUntil:'domcontentloaded'}),Promise.race([seen,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Exact portal ticket read absent')),15000);})])]);
-    if(kind==='loading')await page.locator('[aria-busy="true"]').filter({hasText:'Loading conversations'}).first().waitFor({state:'visible'});
+    if(kind==='loading')await page.locator('[aria-busy="true"]').filter({hasText:'Loading…'}).first().waitFor({state:'visible'});
     else{await page.getByRole('alert').filter({hasText:'The conversation workspace could not be loaded'}).waitFor({state:'visible'});assert(!(await page.locator('body').innerText()).includes('SIMULATED_PRIVATE_SENTINEL'));}
     await protectedComposer(page);release();await page.unroute('**/api/inbox',fault);
     if(kind==='loading')await ready();else{await page.getByRole('button',{name:'Reload conversations',exact:true}).click();await ready();}
@@ -65,8 +65,8 @@ export async function runPortalTicketQuality({operator,ticketId,ticketNumber,art
    }finally{clearTimeout(timer);release();await page.unroute('**/api/inbox',fault);}
   });
   await check('keyboard-focus',async()=>{
-   await open();const trigger=page.getByRole('button',{name:'New ticket',exact:true});await reachByTab(page,trigger);await page.keyboard.press('Enter');
-   const dialog=page.getByRole('dialog',{name:'New ticket',exact:true});await dialog.waitFor({state:'visible'});
+   await open();const trigger=page.getByRole('button',{name:'New conversation',exact:true});await reachByTab(page,trigger);await page.keyboard.press('Enter');
+   const dialog=page.getByRole('dialog',{name:'New conversation',exact:true});await dialog.waitFor({state:'visible'});
    assert(await dialog.evaluate(element=>{const target=document.activeElement,style=getComputedStyle(target);return element.contains(target)&&target.matches(':focus-visible')&&style.outlineStyle!=='none'&&parseFloat(style.outlineWidth)>0;}));
    await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});assert(await trigger.evaluate(element=>element===document.activeElement));return{tabReached:true,visibleFocus:true,escapeRestoresFocus:true};
   });

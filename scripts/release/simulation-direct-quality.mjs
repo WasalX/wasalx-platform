@@ -1,4 +1,5 @@
 
+import {allowCaseReadPost} from './simulation-portal-case-contract.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {makeOwnedGetHandler} from './simulation-owned-get-boundary.mjs';
@@ -14,7 +15,7 @@ export async function runDirectConversationQuality({page,origin,checkpoint,verif
  const results=[],mutations=[],before=await readEffects();
  const path='/api/bot-flows/conversations/'+conversationId+'/events?limit=50';
  const read=p=>page.evaluate(async p=>{const r=await fetch(p,{cache:'no-store',signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error('Read-only admission failed');return r.json();},p);
- const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push({path:u.pathname,method:r.method()});return route.abort('blockedbyclient');}return route.fallback();};
+ const guard=async route=>{const r=route.request(),u=new URL(r.url());if(u.origin===origin&&u.pathname.startsWith('/api/')&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,origin)){mutations.push({path:u.pathname,method:r.method()});return route.abort('blockedbyclient');}return route.fallback();};
  await page.route('**/api/**',guard);page.setDefaultTimeout(5000);page.setDefaultNavigationTimeout(20000);
  const failures=[];try{for(const viewport of viewports){await page.setViewportSize(viewport);const binding=await verifyOwner(page);assert(binding===true||binding?.role===role);const startedAt=new Date().toISOString();
   const emit=async(suffix,result,proof)=>{if(binding!==true)assert.deepEqual(page.viewportSize(),binding.viewport);for(const testId of testIds.filter(id=>id.endsWith('::'+suffix))){const row={testId,result,startedAt,finishedAt:new Date().toISOString(),viewport:page.viewportSize(),role,locale:'en',sharedSurface:'Direct conversations / retained execution history',...(binding!==true?{actorRef:binding.actorRef,tenantRef:binding.tenantRef,actualViewport:page.viewportSize(),verifiedContext:binding}:{}),proof:{...proof,...(binding!==true?{actorVerified:true}:{})}};results.push(row);await checkpoint({phase:'direct-quality',...row});}};

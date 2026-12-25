@@ -1,3 +1,4 @@
+import {allowCaseReadPost} from './simulation-portal-case-contract.mjs';
 import {verifyOwnerEvidence,bindOwnerEvidenceRows} from './simulation-owner-evidence.mjs';
 import assert from 'node:assert/strict';import{createHash}from'node:crypto';
 import{reachByTab,assertDialogOrder}from'./simulation-direct-quality.mjs';
@@ -10,7 +11,7 @@ export async function teamQualityStage(s,args){
  teamQualityAdmission(s,args);const page=s.ownerPage,origin=s.portalOrigin,path='/api/team',url=origin+'/app?view=team',results=[],startedAt=new Date().toISOString(),hash=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex');
  await page.setViewportSize(desktop);const actor=await s.verifyOwner(page);assert(actor.userMatched&&actor.workspaceMatched);assert.deepEqual(page.viewportSize(),desktop);const read=()=>page.evaluate(async()=>{const r=await fetch('/api/team',{cache:'no-store'});if(r.status!==200)throw Error('Team prerequisite unavailable');return r.json()});
  const normal=async()=>{await page.goto(url);await page.locator('.team-layout').waitFor({state:'visible'})};const mutations=[];
- const guard=async route=>{const r=route.request();if(new URL(r.url()).origin===origin&&!['GET','HEAD','OPTIONS'].includes(r.method())){mutations.push(r.method()+' '+new URL(r.url()).pathname);return route.abort('blockedbyclient')}return route.fallback()};await page.route('**/api/**',guard);
+ const guard=async route=>{const r=route.request();if(new URL(r.url()).origin===origin&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,origin)){mutations.push(r.method()+' '+new URL(r.url()).pathname);return route.abort('blockedbyclient')}return route.fallback()};await page.route('**/api/**',guard);
  const record=async(suffix,fn)=>{let row;try{row={testId:teamQualityIds.find(id=>id.endsWith('::'+suffix)),result:'passed',startedAt,finishedAt:new Date().toISOString(),proof:await fn()};row.finishedAt=new Date().toISOString()}catch(e){row={testId:teamQualityIds.find(id=>id.endsWith('::'+suffix)),result:'failed',startedAt,finishedAt:new Date().toISOString(),proof:{errorClass:e.name,messageSha256:hash(e.message)}}}results.push(row);await s.checkpoint({phase:'team-quality',...row})};
  let original;try{
  await normal();original=await read();assert(original.members.some(x=>x.user_id===args.inputs.secondActor.userId));

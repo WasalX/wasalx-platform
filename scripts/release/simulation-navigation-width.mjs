@@ -1,3 +1,4 @@
+import {allowCaseReadPost} from './simulation-portal-case-contract.mjs';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 export const navigationWidthId='tenant-navigation/responsive-collapse-pin-and-workspace-switch::navigation-collapses-and-expands-at-each-viewport::03';
@@ -8,7 +9,7 @@ export function checkNavigationGeometry(g,width){assert.equal(g.width,width);ass
 export async function observeNavigationWidth({page,origin,role,verifyActor,checkpoint,tabletOnly=false,selectedViews}){
  if(selectedViews!==undefined)assert(Array.isArray(selectedViews)&&selectedViews.length&&new Set(selectedViews).size===selectedViews.length&&selectedViews.every(view=>['desktop','tablet'].includes(view)),'Unsupported selected width views');
  assert(navigationWidthRoles.includes(role));const old=page.viewportSize(),oldUrl=page.url(),results=[];let writes=0;
- const block=route=>{const r=route.request();if(new URL(r.url()).origin===origin&&!['GET','HEAD','OPTIONS'].includes(r.method())){writes++;return route.abort();}return route.fallback();};
+ const block=route=>{const r=route.request();if(new URL(r.url()).origin===origin&&!['GET','HEAD','OPTIONS'].includes(r.method())&&!allowCaseReadPost(r,origin)){writes++;return route.abort();}return route.fallback();};
  const admitted=await verifyActor();await page.route('**/api/**',block);
  try{for(const viewport of [{name:'desktop',width:1440,height:1000},{name:'tablet',width:820,height:1180}].filter(v=>(!tabletOnly||v.name==='tablet')&&(selectedViews===undefined||selectedViews.includes(v.name)))){
  const startedAt=new Date().toISOString();let proof,result='passed';
