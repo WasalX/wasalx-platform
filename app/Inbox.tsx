@@ -19,7 +19,7 @@ import type {
   InboxTicket,
   InboxUpload,
 } from "../lib/inbox-contract";
-import { parseInboxPending } from "../lib/inbox-contract";
+import { NOBODY, parseInboxPending, statusOf } from "../lib/inbox-contract";
 import type { ConversationPage } from "../lib/conversations-contract";
 import {
   createLatestRequestFence,
@@ -79,12 +79,9 @@ const PREVIEW_DELAY_MS = 700;
 const CONFIRM_DELAY_MS = 500;
 /** The reply window is mentioned only when it is about to end. */
 const WINDOW_NOTICE_MS = 4 * 3_600_000;
-const NOBODY = "1";
 const SHA256 = /^[a-f0-9]{64}$/u;
 const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
 
-const statusOf = (failure: unknown) =>
-  (failure as { status?: number } | null)?.status;
 
 // Owners are never told to ask the owner; a held case workspace (503) is unavailable, not missing access.
 function inboxFailureKey(

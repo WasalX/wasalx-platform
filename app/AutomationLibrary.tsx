@@ -13,7 +13,7 @@ import {
   type LibraryKind,
 } from "../lib/automation-library";
 import type { TriggerRule } from "../lib/domain";
-import { formatList, formatNumber } from "../lib/i18n/format.ts";
+import { formatList, formatNumber, isolate } from "../lib/i18n/format.ts";
 import type { Locale } from "../lib/i18n/locales.ts";
 import { pluralCategory } from "../lib/i18n/translate.ts";
 import { Card, EmptyNote, IconTile, Tag, type Hue } from "./design-system/kit";
@@ -83,9 +83,6 @@ const readers: Record<Source, (signal?: AbortSignal) => Promise<RecordRow[]>> =
       readLibraryPages("/api/bot-flows/actions/catalog", signal),
   };
 
-export function isolate(text: string) {
-  return `\u2068${text}\u2069`;
-}
 
 export function librarySentence(
   { sentence }: Pick<LibraryItem, "sentence">,

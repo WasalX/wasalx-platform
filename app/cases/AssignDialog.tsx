@@ -6,7 +6,7 @@ import type {
   AssignmentTarget,
 } from "../../lib/conversation-assignment";
 import { formatInitials, formatNumber } from "../../lib/i18n/format";
-import type { InboxDetail } from "../../lib/inbox-contract";
+import { NOBODY, type InboxDetail } from "../../lib/inbox-contract";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
 import { ModalDialog } from "../ModalDialog";
@@ -16,7 +16,6 @@ import type { WorkspaceExecutor } from "../settings/workspace-executor";
 import styles from "./cases.module.css";
 
 /** The native owner id that means "nobody". */
-const NOBODY = "1";
 
 export function AssignDialog({
   assign,

@@ -226,3 +226,6 @@ export function formatBytes(bytes: number, locale: Locale) {
     maximumFractionDigits: unitIndex === 0 ? 0 : 1,
   }).format(value);
 }
+
+/** Keeps a name, number or code from changing the direction of the text around it. */
+export const isolate = (value: string) => `\u2068${value}\u2069`;

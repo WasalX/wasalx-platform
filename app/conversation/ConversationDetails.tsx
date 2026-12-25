@@ -1,39 +1,26 @@
 "use client";
 
-import { useId, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { formatDateTime, formatInitials } from "../../lib/i18n/format";
-import type { InboxDetail } from "../../lib/inbox-contract";
+import { NOBODY, type InboxDetail } from "../../lib/inbox-contract";
 import { Avatar, IconButton } from "../design-system/kit";
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
 import { ModalDialog } from "../ModalDialog";
+import { useMediaQuery } from "../use-media-query";
 import type { ConversationDetailsProps } from "./contracts";
 import { FieldEditor } from "./FieldEditor";
 import { InlineSelect } from "./InlineSelect";
 import { TagEditor } from "./TagEditor";
 import styles from "./ConversationDetails.module.css";
 
-/** The help desk account that stands for "no owner". */
-const NOBODY = "1";
 const WINDOW_NOTICE_MS = 3 * 60 * 60_000;
-
-function useMedia(query: string) {
-  return useSyncExternalStore(
-    (changed) => {
-      const media = window.matchMedia(query);
-      media.addEventListener("change", changed);
-      return () => media.removeEventListener("change", changed);
-    },
-    () => window.matchMedia(query).matches,
-    () => query.includes("min-width"),
-  );
-}
 
 /** A column beside the conversation, an overlay on tablets and a full screen on phones. */
 export function ConversationDetails(props: ConversationDetailsProps) {
   const { t } = useI18n();
-  const beside = useMedia("(min-width: 1200px)");
-  const phone = useMedia("(max-width: 760px)");
+  const beside = useMediaQuery("(min-width: 1200px)");
+  const phone = useMediaQuery("(max-width: 760px)");
   const body = <DetailsBody key={props.detail.id} {...props} />;
   if (beside)
     return (

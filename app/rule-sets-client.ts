@@ -11,6 +11,10 @@ import { apiError } from "./tenant-ui";
 
 const PAGE = 200;
 
+export function idempotentHeaders(headers: Record<string, string>) {
+  return { ...headers, "idempotency-key": crypto.randomUUID() };
+}
+
 /** The rule lists in use now, with every field a next version needs. */
 export async function readActiveRuleSets(
   signal?: AbortSignal,

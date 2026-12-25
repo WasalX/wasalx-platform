@@ -14,7 +14,7 @@ import {
   type PendingAssignment,
 } from "../../lib/conversation-assignment";
 import type { InboxDetail } from "../../lib/inbox-contract";
-import { formatDuration } from "../../lib/i18n/format";
+import { formatDuration, isolate } from "../../lib/i18n/format";
 import { createLatestRequestFence } from "../../lib/operator-ui";
 import { useI18n, useRelativeClock } from "../I18nProvider";
 import { Card, EmptyNote, IconTile, Row } from "../design-system/kit";
@@ -26,7 +26,6 @@ import styles from "./cases.module.css";
 
 const PAGE = 50;
 const waitingFrom = (item: Conversation) => item.waiting_since ?? item.last_at;
-const isolate = (value: string) => `\u2068${value}\u2069`;
 
 /** Waiting conversations without an owner. The caller shows it only to supervisors and above. */
 export function AssignList({

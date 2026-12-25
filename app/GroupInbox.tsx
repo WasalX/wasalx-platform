@@ -1,7 +1,7 @@
 "use client";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { Conversation, ConversationPage } from "../lib/conversations-contract";
 import { isAbortError } from "../lib/bot-conversations";
 import { formatNumber } from "../lib/i18n/format";
@@ -22,6 +22,7 @@ import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import type { WorkspaceExecutor } from "./settings/workspace-executor";
 import { ScrollRegion } from "./tenant-ui";
+import { useMediaQuery } from "./use-media-query";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import "./GroupInbox.css";
 
@@ -81,9 +82,6 @@ export function parseGroupRecovery(raw: string | null): Recovery[] {
   });
 }
 
-const useMedia = (query: string) => useSyncExternalStore(
-  notify => { const media = matchMedia(query); media.addEventListener("change", notify); return () => media.removeEventListener("change", notify); },
-  () => matchMedia(query).matches, () => false);
 
 // Owners are never told to ask the owner; a held workspace (503) is unavailable, not missing access.
 function groupFailureKey(status: number | undefined, owner: boolean) {
@@ -105,7 +103,7 @@ export function GroupInbox(props: GroupInboxProps) {
 
 function GroupInboxSession({ selectedGroup, selectedMessage = null, selectGroup, selectTicket, mutationHeaders, canWrite, scope, recoveryScope, active = true, isOwner = false, onSetUpGroup }: GroupInboxProps) {
   const { t, locale, direction } = useI18n();
-  const wide = useMedia("(min-width: 1200px)"), phone = useMedia("(max-width: 760px)");
+  const wide = useMediaQuery("(min-width: 1200px)"), phone = useMediaQuery("(max-width: 760px)");
   const deniedKey = groupFailureKey(403, isOwner);
   const [group, setGroup] = useState<Group | null>(null);
   const [messages, setMessages] = useState<Message[]>([]), [older, setOlder] = useState<string | null>(null);
