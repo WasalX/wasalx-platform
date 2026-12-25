@@ -389,7 +389,11 @@ function Actions({
             {t("plugins.actions.new")}
           </button>
         </div>
-      ) : null}
+      ) : (
+        <div className={styles.toolbar}>
+          <Tag>{t("automation.common.readOnly")}</Tag>
+        </div>
+      )}
       <Card
         aria-label={t("plugins.catalog.title")}
         className={`plugin-list ${styles.list}`}

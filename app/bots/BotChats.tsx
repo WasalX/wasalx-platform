@@ -313,6 +313,11 @@ export function BotChats({
       : null;
   return (
     <div className={`bot-conversations ${styles.stack}`}>
+      {canOperate ? null : (
+        <div className={styles.toolbar}>
+          <Tag>{t("automation.common.readOnly")}</Tag>
+        </div>
+      )}
       <Card
         aria-label={t("bot.tabs.conversations")}
         className={`${styles.list} ${styles.chats}`}

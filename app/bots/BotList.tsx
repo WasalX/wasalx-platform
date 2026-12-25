@@ -129,7 +129,11 @@ export function BotList({
             {t("bot.flows.new")}
           </button>
         </div>
-      ) : null}
+      ) : (
+        <div className={styles.toolbar}>
+          <Tag>{t("automation.common.readOnly")}</Tag>
+        </div>
+      )}
       <Card
         aria-label={t("bot.tabs.flows")}
         className={`bot-list ${styles.list}`}
