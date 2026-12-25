@@ -3,8 +3,8 @@ import type {
   InboxDetail,
   InboxReplyPreview,
 } from "../../lib/inbox-contract";
-import { formatDateTime } from "../../lib/i18n/format.ts";
-import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
+import { formatDateTime, formatNumber } from "../../lib/i18n/format.ts";
+import type { Locale } from "../../lib/i18n/locales.ts";
 import type { MessageKey } from "../../lib/i18n/messages/index.ts";
 import type { MessageBubbleProps } from "./contracts";
 
@@ -161,11 +161,11 @@ export function shortDuration(milliseconds: number, locale: Locale) {
       : minutes < 1_440
         ? [Math.floor(minutes / 60), "hour"]
         : [Math.floor(minutes / 1_440), "day"];
-  return new Intl.NumberFormat(languageTag(locale), {
+  return formatNumber(amount as number, locale, {
     style: "unit",
     unit: unit as string,
     unitDisplay: "short",
-  }).format(amount as number);
+  });
 }
 
 export type ReplyNotice = "blocked" | "handover" | "routing" | null;

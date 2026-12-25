@@ -37,7 +37,7 @@
 
 @media (max-width: 760px) {
   /* An open conversation takes the whole screen and stays above the phone keyboard. */
-  .workspace[data-phone-immersive] { position: fixed; z-index: 30; inset-inline: 0; inset-block-start: var(--wx-visual-offset, 0px); block-size: var(--wx-visual-block-size, 100dvh); background: var(--wx-color-surface); padding-block-start: env(safe-area-inset-top); }
+  .workspace[data-phone-immersive] { position: fixed; z-index: 30; inset-inline: 0; inset-block-start: 0; block-size: var(--wx-visual-block-size, 100dvh); background: var(--wx-color-surface); padding-block-start: env(safe-area-inset-top); }
   .conversation { border: 0; border-radius: 0; }
   .composer { padding: 0 var(--wx-space-2) max(var(--wx-space-3), env(safe-area-inset-bottom)); }
   .wideOnly { display: none; }

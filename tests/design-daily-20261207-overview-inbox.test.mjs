@@ -563,7 +563,7 @@ test("Inbox and GroupInbox isolate mixed-script card text with inline bdi (#1347
       read("app/conversation/GroupDetails.tsx"),
     ]);
 
-  assert.match(row, /<bdi>\{item\.name\}<\/bdi>/u);
+  assert.match(row, /<b className=\{styles\.name\} dir="auto">\s*\{item\.name\}\s*<\/b>/u);
   assert.match(row, /<bdi>#\{item\.ticket_number\}<\/bdi>/u);
   assert.match(privateThread, /<bdi dir="auto">\{detail\.title\}<\/bdi>/u);
   assert.match(

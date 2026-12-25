@@ -202,8 +202,8 @@ export function registerSliceFourRegressionJourneys(
             await element.evaluate((node) => ({
               dir: node.getAttribute("dir"),
               direction: getComputedStyle(node).direction,
-              isolated: [...node.querySelectorAll("bdi")].some(
-                (part) => part.textContent === "عميل Synthetic 7" && !part.dir,
+              isolated: [...node.querySelectorAll("bdi, b[dir=auto]")].some(
+                (part) => part.textContent === "عميل Synthetic 7",
               ),
             })),
           ).toEqual({ dir: null, direction, isolated: true });

@@ -603,10 +603,7 @@ export function Inbox({
         "--wx-visual-block-size",
         `${viewport.height}px`,
       );
-      element.style.setProperty(
-        "--wx-visual-offset",
-        `${viewport.offsetTop}px`,
-      );
+      element.style.insetBlockStart = `${viewport.offsetTop}px`;
     };
     fit();
     viewport.addEventListener("resize", fit);
@@ -615,7 +612,7 @@ export function Inbox({
       viewport.removeEventListener("resize", fit);
       viewport.removeEventListener("scroll", fit);
       element.style.removeProperty("--wx-visual-block-size");
-      element.style.removeProperty("--wx-visual-offset");
+      element.style.removeProperty("inset-block-start");
     };
   }, [phone, immersive, active]);
 
