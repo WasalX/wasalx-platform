@@ -1,0 +1,223 @@
+.panel {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-3);
+}
+
+.person {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+
+.person > [data-hue] {
+  inline-size: 3.5rem;
+  block-size: 3.5rem;
+  font-size: var(--wx-font-size-5);
+}
+
+.identity {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.identity b {
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.identity small {
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+  overflow-wrap: anywhere;
+}
+
+.role {
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-tag);
+  color: var(--wx-hue-gray-text);
+  padding-inline: var(--wx-space-2);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+}
+
+.settings {
+  padding-block: var(--wx-space-2);
+}
+
+.setting {
+  display: flex;
+  min-block-size: 3.25rem;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-1) var(--wx-space-3);
+  padding-block: var(--wx-space-1);
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.setting + .setting {
+  border-block-start: 1px solid var(--border);
+}
+
+/* The language control is the shared switcher; both choices look the same here. */
+.choice,
+.language fieldset {
+  display: flex;
+  margin: 0;
+  gap: var(--wx-space-1);
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-hue-gray-soft);
+  padding: var(--wx-space-1);
+}
+
+.choice button,
+.language fieldset button {
+  min-block-size: var(--wx-control-height);
+  border: 0;
+  border-radius: var(--wx-radius-tag);
+  background: transparent;
+  box-shadow: none;
+  color: var(--wx-hue-gray-text);
+  padding-inline: var(--wx-space-3);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+}
+
+.choice button[aria-pressed="true"],
+.language fieldset button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.switch {
+  display: grid;
+  inline-size: 3rem;
+  block-size: var(--wx-control-height-touch);
+  flex: none;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.switch > span {
+  display: flex;
+  inline-size: 2.625rem;
+  block-size: 1.5rem;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--wx-radius-panel);
+  background: var(--wx-color-border-field);
+  padding: 0 calc(var(--wx-space-1) / 2);
+  transition: background-color var(--wx-duration-fast) var(--wx-ease-enter);
+}
+
+.switch > span::before {
+  content: "";
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+  border-radius: 50%;
+  background: var(--wx-color-on-solid);
+}
+
+.switch[aria-checked="true"] > span {
+  justify-content: flex-end;
+  background: var(--wx-color-accent-solid);
+}
+
+.switch[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.problem {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-2);
+}
+
+.problem p {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--wx-font-size-2);
+}
+
+.signOut {
+  align-self: flex-start;
+}
+
+/* The shell's workspace switcher, as a plain row of this card. */
+.workspaces > :global(.workspace-switcher) {
+  border: 0;
+  background: transparent;
+  margin: var(--wx-space-2) 0 0;
+  padding: 0;
+}
+
+.workspaces :global(.workspace-avatar) {
+  inline-size: var(--wx-control-height);
+  block-size: var(--wx-control-height);
+}
+
+.workspaces :global(.workspace-identity > b) {
+  font-size: var(--wx-font-size-message);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.workspaces :global(.workspace-current) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wx-space-1);
+  color: var(--wx-hue-teal-text);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+}
+
+.workspaces :global(.workspace-current) svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+@media (width <= 760px) {
+  .choice button,
+  .language fieldset button,
+  .problem button,
+  .signOut {
+    min-block-size: var(--wx-control-height-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch > span {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .switch > span {
+    border-color: ButtonText;
+  }
+
+  .switch > span::before {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+
+  .choice button[aria-pressed="true"],
+  .language fieldset button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}

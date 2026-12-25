@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
+import { readBotsSource } from "./helpers/bots-source.mjs";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -13,6 +14,7 @@ import { arabicCommonMessages } from "../lib/i18n/messages/ar/common.ts";
 import { operatorFailureMessage } from "../lib/operator-ui.ts";
 import { localizedUiError } from "../lib/ui-error.ts";
 import { fixtureListPage, listPageResponse } from "../lib/list-page.ts";
+import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -34,14 +36,14 @@ test("array list pages preserve tied rows, signal the last page, and reject inva
 
 test("logical UI retries retain one idempotency key through every bridge", async () => {
   const [botUi, routingUi, botRoute, bridge, botController, botService, retryRoute, deliveries] = await Promise.all([
-    read("app/BotAutomation.tsx"), read("app/ClientRouting.tsx"),
+    readBotsSource(), readCustomersSource(),
     read("app/api/bot-flows/assignments/[id]/state/route.ts"), read("lib/control-plane-data.ts"),
     read("services/control-api/src/bot-flows.controller.ts"), read("services/control-api/src/bot-flows.service.ts"),
     read("app/api/deliveries/[id]/retry/route.ts"), read("services/control-api/src/deliveries.controller.ts"),
   ]);
   assert.match(botUi,/mutationIntents\.current\.get\(intent\)[\s\S]*mutationIntents\.current\.delete\(intent\)/u);
   assert.match(botUi,/assignments\/\$\{encodeURIComponent[\s\S]*bot\.assignments[\s\S]*true/u);
-  assert.match(routingUi,/credentialOperation\.current\?\.fingerprint[\s\S]*credentialOperation\.current=null/u);
+  assert.match(routingUi,/credentialOperation\.current\?\.fingerprint[\s\S]*credentialOperation\.current\s*=\s*null/u);
   assert.match(routingUi,/mutationKeys\.current\.get\(intent\)[\s\S]*mutationKeys\.current\.delete\(intent\)/u);
   assert.match(botRoute,/request\.headers\.get\("idempotency-key"\)/u);
   assert.match(botRoute,/setBotAssignmentState\([\s\S]*,key\)/u);
@@ -70,7 +72,7 @@ test("group mutations are revision fenced, immutable, and reject missing keys", 
   const governance = await read("services/control-api/src/rule-governance.service.ts");
   assert.match(governance,/UPDATE group_bindings[\s\S]*revision=revision\+1[\s\S]*RETURNING id,revision[\s\S]*app\.record_group_binding_version/u);
   assert.match(drawer,/bindingSaveIntent\.current\?\.fingerprint/u);
-  assert.match(drawer,/expectedRevision:Number\(detail\?\.binding_revision\?\?0\)/u);
+  assert.match(drawer,/expectedRevision:\s*Number\(detail\?\.binding_revision\s*\?\?\s*0\)/u);
   assert.match(bindingRoute,/request\.headers\.get\("idempotency-key"\)[\s\S]*status:400/u);
   for(const source of [workspaceSettings,workspaceGroup,grants,revoke]){
     assert.match(source,/request\.headers\.get\("idempotency-key"\)/u);
@@ -128,14 +130,19 @@ test("operator-visible API errors never name the control plane (#339)", async ()
 test("a view given an unmapped API error shows the translated fallback, never the API text (#358)", async () => {
   const source = await read("app/platform/PlatformConsole.tsx");
   const parsed = ts.createSourceFile("PlatformConsole.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const component = parsed.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "Progress");
+  const component = parsed.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === "WorkspaceView");
   assert.ok(component);
   const compiled = ts.transpileModule(component.getText(parsed), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
   const apiText = "Provisioning step failed after the upstream returned 502";
   for (const [locale, dictionary] of [["en", englishPlatformMessages], ["ar", arabicPlatformMessages]]) {
-    const t = createTranslator(dictionary);
-    const Progress = new Function("React", "useI18n", "formatNumber", "stateLabel", "styles", `${compiled};return Progress;`)(React, () => ({ locale, t }), formatNumber, (value) => value, {});
-    const html = renderToStaticMarkup(React.createElement(Progress, { tenant: { progress_percent: 40, error_code: "UNMAPPED_PROVISIONING_FAILURE", safe_error: apiText } }));
+    const translate = createTranslator(dictionary);
+    const t = (key, values) => key in dictionary ? translate(key, values) : key;
+    const scope = {
+      React, formatNumber, useI18n: () => ({ locale, t }), useRelativeClock: () => 0, stateLabel: (value) => value,
+      formatDateTime: () => "", formatRelativeTime: () => "", styles: {}, SETUP_STEPS: [], MarketingIcon: () => null, WorkspaceStatus: () => null,
+    };
+    const WorkspaceView = new Function(...Object.keys(scope), `${compiled};return WorkspaceView;`)(...Object.values(scope));
+    const html = renderToStaticMarkup(React.createElement(WorkspaceView, { tenant: { tenant_id: "t", tenant_state: "PROVISIONING", progress_percent: 40, error_code: "UNMAPPED_PROVISIONING_FAILURE", safe_error: apiText } }));
     assert.ok(dictionary["platform.tenants.operationFailed"], `${locale} catalogue has the fallback`);
     assert.ok(html.includes(dictionary["platform.tenants.operationFailed"]), `${locale} shows the fallback`);
     assert.ok(!html.includes(apiText), `${locale} hides the API text`);

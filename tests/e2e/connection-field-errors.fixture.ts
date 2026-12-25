@@ -81,6 +81,11 @@ export function registerConnectionFieldErrorJourneys(
       name: t("tenant.setup.actions.continue"),
       exact: true,
     });
+    // Step 2 starts the setup itself; there is no separate confirmation step.
+    const startButton = dialog.getByRole("button", {
+      name: t("tenant.setup.actions.start"),
+      exact: true,
+    });
     const heading = (key: string) =>
       dialog.getByRole("heading", { level: 2, name: t(key), exact: true });
 
@@ -180,8 +185,8 @@ export function registerConnectionFieldErrorJourneys(
       );
     }
     await expect(dialog.locator(".field-error")).toHaveCount(0);
-    await expect(continueButton).toBeEnabled();
-    await continueButton.click();
+    await expect(startButton).toBeEnabled();
+    await startButton.click();
     await expect(heading("tenant.setup.steps.reviewTitle")).toBeVisible();
     await expectFieldError(
       dialog,
@@ -222,11 +227,11 @@ export function registerConnectionFieldErrorJourneys(
     );
     await phone.fill("123456789");
     await expect(dialog.locator("#connection-meta-phone-error")).toHaveCount(0);
-    await continueButton.click();
+    await startButton.click();
     await expect(waba).toBeFocused();
     await waba.fill("987654321");
     await token.fill("short");
-    await continueButton.click();
+    await startButton.click();
     await expectFieldError(
       dialog,
       token,
@@ -236,16 +241,9 @@ export function registerConnectionFieldErrorJourneys(
     );
     await expect(token).toBeFocused();
     await token.fill("synthetic-browser-token-not-a-credential");
-    await continueButton.click();
-    await expect(heading("tenant.setup.steps.readyTitle")).toBeVisible();
+    await expect(dialog.locator(".field-error")).toHaveCount(0);
 
     // Existing WhatsApp groups: the required acceptance names itself too.
-    await dialog
-      .getByRole("button", {
-        name: t("tenant.setup.actions.back"),
-        exact: true,
-      })
-      .click();
     await dialog
       .getByRole("button", {
         name: t("tenant.setup.actions.back"),
@@ -262,7 +260,7 @@ export function registerConnectionFieldErrorJourneys(
       exact: true,
     });
     await expect(dialog.locator(".field-error")).toHaveCount(0);
-    await continueButton.click();
+    await startButton.click();
     await expect(heading("tenant.setup.steps.reviewTitle")).toBeVisible();
     await expectFieldError(
       dialog,
@@ -273,16 +271,9 @@ export function registerConnectionFieldErrorJourneys(
     await expect(accept).toBeFocused();
     await accept.check();
     await expect(dialog.locator("#connection-accept-error")).toHaveCount(0);
-    await continueButton.click();
-    await expect(heading("tenant.setup.steps.readyTitle")).toBeVisible();
     expect(submissions).toHaveLength(0);
     expectFailure(page, "/api/connections", 400);
-    await dialog
-      .getByRole("button", {
-        name: t("tenant.setup.actions.start"),
-        exact: true,
-      })
-      .click();
+    await startButton.click();
     await expectFieldError(
       dialog,
       name,

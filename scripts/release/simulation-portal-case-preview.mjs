@@ -42,25 +42,23 @@ export async function portalCasePreviewStage(s,{namespace,inputs}){
   const draft='Owned preview '+namespace,expectedText='Portal preview '+draft;
   for(const[viewport,width,height]of[['desktop',1440,1000],['mobile',390,844]]){
    await agent.page.setViewportSize({width,height});await agent.page.goto(s.portalOrigin+'/app?view=inbox&ticket='+encodeURIComponent(correlation.zammad_ticket_number));
-   const detail=await inbox('SHOW',{ticket_id:String(g.ticketId)});assert(detail.can_reply);await agent.page.getByRole('heading',{name:detail.title,exact:true}).waitFor();
+   const detail=await inbox('SHOW',{ticket_id:String(g.ticketId)});assert(detail.can_reply);await agent.page.getByRole('heading',{name:detail.customer,exact:true}).waitFor();
    assert(/^en(?:[-_]|$)/iu.test(await agent.page.evaluate(()=>document.documentElement.lang)));
-   await agent.page.getByLabel('Message type',{exact:true}).selectOption('reply');
-   await agent.page.getByLabel('Reply to customer',{exact:true}).fill(draft);
    const before=await snapshot();let previewRequests=0,replyRequests=0;
    const observe=q=>{if(new URL(q.url()).origin!==s.portalOrigin||new URL(q.url()).pathname!=='/api/inbox'||q.method()!=='POST')return;const body=q.postDataJSON();if(body.operation==='PREVIEW')previewRequests++;if(body.operation==='REPLY')replyRequests++;};
    agent.page.on('request',observe);
    try{
     const responsePromise=agent.page.waitForResponse(r=>new URL(r.url()).pathname==='/api/inbox'&&r.request().method()==='POST'&&r.request().postDataJSON().operation==='PREVIEW');
-    await agent.page.getByRole('button',{name:'Preview reply',exact:true}).click();const response=await responsePromise;assert.equal(response.status(),200);const preview=await response.json();
+    await agent.page.locator('#inbox-message').fill(draft);const response=await responsePromise;assert.equal(response.status(),200);const preview=await response.json();
     assert.equal(preview.text,expectedText);assert.equal(preview.channel,'whatsapp');assert(preview.can_send&&preview.quoted&&!preview.handover_required);assert.equal(preview.ticket_updated_at,detail.updated_at);assert.match(preview.draft_sha256,/^[a-f0-9]{64}$/u);
-    await agent.page.locator('.wx-ticket-preview').getByText(expectedText,{exact:true}).waitFor();assert.equal(previewRequests,1);assert.equal(replyRequests,0);assertPreviewReadOnly(before,await snapshot());
+    await agent.page.getByRole('button',{name:'Send',exact:true}).waitFor();assert.equal(await agent.page.locator('[data-send-notice]').count(),0);assert.equal(previewRequests,1);assert.equal(replyRequests,0);assertPreviewReadOnly(before,await snapshot());
     if(viewport==='mobile'){
-     // Current UI cancels preview by clearing its draft; no imaginary Cancel button.
-     await agent.page.getByLabel('Reply to customer',{exact:true}).fill('');assert.equal(await agent.page.locator('.wx-ticket-preview').count(),0);assert(await agent.page.getByRole('button',{name:'Send reply',exact:true}).isDisabled());
+     // Clearing the text cancels the check; nothing can be sent without text.
+     await agent.page.locator('#inbox-message').fill('');assert(await agent.page.getByRole('button',{name:'Send',exact:true}).isDisabled());
      assert.equal(replyRequests,0);assertPreviewReadOnly(before,await snapshot());await record(viewport,'passed',{actualNativePreview:true,cancelled:true,noSecondEffect:true,customFlowId:flowId});continue;
     }
     replyAttempted=true;await s.checkpoint({phase:'intent',step:'portal-preview-send-once',ticketRef:'sha256:'+sha(g.ticketId),draftSha256:sha(draft)});
-    await agent.page.getByRole('button',{name:'Send reply',exact:true}).click();
+    await agent.page.getByRole('button',{name:'Send',exact:true}).click();
     // Never replay after timeout/ambiguous response: reconcile exact effect delta.
     const deadline=Date.now()+120000;let after,delivery,execution;
     do{await h.drainEffects();after=await snapshot();const delta=after.outbox.filter(d=>!before.outbox.some(b=>b.id===d.id));assert(delta.length<=1,'Duplicate delivery');delivery=delta[0];execution=delivery&&after.executions.find(e=>e.id===delivery.ticket_event_execution_id);if(delivery?.state==='SENT'&&execution?.state==='APPLIED')break;await new Promise(resolve=>setTimeout(resolve,300));}while(Date.now()<deadline);

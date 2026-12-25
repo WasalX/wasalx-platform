@@ -53,6 +53,10 @@ begin
       raise 'Unexpected outbound ticket' unless scope == 'zammad:outbound' && owned_tickets.include?(input[:ticket_id].to_i)
       admissions << input.deep_dup
       { 'id' => SecureRandom.uuid, 'state' => 'QUEUED' }
+    when '/internal/v1/zammad/group-workspace/conversations'
+      raise 'Unexpected conversation scope or actor' unless scope == 'zammad:groups' && actor &&
+        members.values.any? { |row| row.user_id.to_s == actor[:user_id].to_s }
+      { 'items' => [], 'counts' => { 'waiting' => 0, 'mine' => 0, 'all' => 0 }, 'covered' => [], 'connections' => [] }
     else
       raise "Unexpected synthetic boundary: #{path}"
     end
@@ -70,6 +74,11 @@ begin
       raise source_mapping_error if source_mapping_error
       items = source_contexts.fetch(match[1], {}).values.select { |item| ids.include?(item.fetch('article_id')) }
       next({ 'items' => items, 'truncated' => source_mapping_truncated })
+    end
+    if (match = %r{\A/internal/v1/zammad/tickets/([1-9][0-9]*)/(context|deliveries)\z}.match(uri.path))
+      raise 'Unexpected ticket context' unless scope == 'zammad:context' && owned_tickets.include?(match[1].to_i)
+      next({ 'items' => [] }) if match[2] == 'deliveries'
+      next({ 'connection_id' => Ticket.find(match[1]).wasalx_connection_id, 'connection_name' => 'Synthetic line', 'service_window_expires_at' => nil })
     end
     raise 'Unexpected preflight boundary' unless scope == 'zammad:outbound'  &&
       uri.path == '/internal/v1/zammad/outbound/preflight' && owned_tickets.include?(query['ticket_id'].to_i) &&
@@ -209,6 +218,40 @@ begin
   assert.call(call.call('SHOW', { ticket_id: ticket.id.to_s }, members['reader']).last['can_update'] == false, 'Read-only native grant gained writes')
   assert.call(call.call('REPLY', new_note_draft.call, members['reader']).first == 403, 'Read-only native actor created article')
   assert.call(call.call('SHOW', { ticket_id: plain.id.to_s }).last['can_reply'] == false, 'Unsupported channel became email')
+  end
+
+  check.call('signed-conversation-list-scope-filters-and-cursor') do
+    pages = []
+    cursor = nil
+    loop do
+      status, page = call.call('CONVERSATION_LIST', { view: 'all', limit: 1, cursor: cursor }.compact)
+      assert.call(status == 200, 'Conversation list is unavailable')
+      pages.concat(page['items'])
+      cursor = page['next_cursor']
+      break if cursor.nil? || pages.length > 200
+    end
+    status, full = call.call('CONVERSATION_LIST', { view: 'all', limit: 100 })
+    ids = full['items'].map { |row| row['id'] }
+    assert.call(status == 200 && ids.include?(ticket.id.to_s) && !ids.include?(hidden.id.to_s), 'Conversation list differs from native ticket scope')
+    assert.call(pages.map { |row| row['id'] } == ids && ids.uniq == ids, 'Conversation cursor repeated or skipped a case')
+    assert.call(full['items'].map { |row| row['last_at'] } == full['items'].map { |row| row['last_at'] }.sort.reverse, 'Conversation order differs from the last message')
+    assert.call(full['counts']['all'] == ids.length, 'Conversation count differs from the list')
+    found = call.call('CONVERSATION_LIST', { view: 'all', query: hidden.number }).last
+    assert.call(found['items'].empty? && found['counts'].values.all?(&:zero?), 'Conversation search disclosed another team')
+    %w[waiting mine].each do |view|
+      status, page = call.call('CONVERSATION_LIST', { view: view })
+      assert.call(status == 200 && (page['items'].map { |row| row['id'] } - ids).empty?, "Conversation view #{view} widened the scope")
+    end
+    { kind: %w[private group email], tag: ['synthetic'], unassigned: [true], closed: [true], team_id: [ticket.group_id.to_s],
+      connection_id: [SecureRandom.uuid] }.each do |key, values|
+      values.each { |value| assert.call(call.call('CONVERSATION_LIST', { view: 'all', key => value }).first == 200, "Conversation filter #{key} failed") }
+    end
+    [{ view: 'other' }, { view: 'all', cursor: 'invalid' }, { view: 'all', limit: 101 }, { view: 'all', actor: '1' }].each do |input|
+      assert.call(call.call('CONVERSATION_LIST', input).first == 400, 'Malformed conversation filter was accepted')
+    end
+    detail = call.call('SHOW', { ticket_id: ticket.id.to_s }).last
+    assert.call(%w[waiting_since window_expires_at connection_id connection_name bot tags customer_phone customer_email].all? { |key| detail.key?(key) },
+      'Conversation details are incomplete')
   end
 
   check.call('signed-inbox-invalid-cursor-and-limit') do

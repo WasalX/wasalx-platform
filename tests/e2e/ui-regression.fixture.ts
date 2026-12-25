@@ -84,36 +84,6 @@ export async function expectValueDirection(field: Locator) {
   expect(directions.control, JSON.stringify(directions)).toBe(directions.expected);
 }
 
-// #1514: the 28 px tablet rail pin keeps a centred 44 x 44 hit area inside the 72 px rail that covers no other control.
-export async function expectRailPinHitArea(pin: Locator) {
-  await expect(pin).toBeVisible();
-  const geometry = await pin.evaluate((element) => {
-    const rail = element.closest(".sidebar")!.getBoundingClientRect();
-    const box = element.getBoundingClientRect();
-    const x = box.left + box.width / 2;
-    const y = box.top + box.height / 2;
-    const area = { left: x - 22, right: x + 22, top: y - 22, bottom: y + 22 };
-    const lands = ([pointX, pointY]: number[]) => {
-      const target = document.elementFromPoint(pointX!, pointY!);
-      return target !== null && (target === element || element.contains(target));
-    };
-    const corners = [[x, y], [x - 21, y - 21], [x + 21, y - 21], [x - 21, y + 21], [x + 21, y + 21]];
-    const covered = [...document.querySelectorAll("a[href],button,input,select,textarea,summary,[tabindex]:not([tabindex='-1'])")]
-      .filter((other) => other !== element && !element.contains(other) && !other.contains(element))
-      .filter((other) => {
-        const r = other.getBoundingClientRect();
-        return r.width > 0 && r.height > 0 && r.left < area.right && r.right > area.left && r.top < area.bottom && r.bottom > area.top;
-      })
-      .map((other) => other.outerHTML.slice(0, 120));
-    return { rail: { left: rail.left, right: rail.right, width: rail.width }, area, landed: corners.map(lands), covered };
-  });
-  expect(Math.round(geometry.rail.width)).toBe(72);
-  expect(geometry.area.left, JSON.stringify(geometry)).toBeGreaterThanOrEqual(geometry.rail.left - 0.5);
-  expect(geometry.area.right, JSON.stringify(geometry)).toBeLessThanOrEqual(geometry.rail.right + 0.5);
-  expect(geometry.landed, JSON.stringify(geometry)).toEqual([true, true, true, true, true]);
-  expect(geometry.covered).toEqual([]);
-}
-
 export async function expectArabicMobileFit(scope: Locator) {
   await expect(scope).toBeVisible();
   const layout = await scope.evaluate(async (element) => {
@@ -147,29 +117,31 @@ export async function verifyPortalForcedColors(
   await open(page, "inbox");
   const colors = await forcedColorsPalette(page);
 
-  const primary = page.getByRole("navigation", { name: "Primary navigation" });
+  const primary = page.getByRole("navigation", { name: "Main navigation" });
   const inbox = primary.getByRole("link", { name: "Inbox", exact: true });
-  const overview = primary.getByRole("link", { name: "Overview", exact: true });
-  const tabs = page.getByRole("navigation", { name: "Conversation workspace" });
+  const home = primary.getByRole("link", { name: /^Home(?:, \d+ needs? attention)?$/u });
+  const tabs = page.getByRole("group", { name: "Show", exact: true });
   const selected = tabs.getByRole("button", { pressed: true });
-  const unselected = tabs.getByRole("button", { pressed: false });
+  const unselected = tabs.getByRole("button", { pressed: false }).first();
   await expect(inbox).toHaveAttribute("aria-current", "page");
   for (const [active, inactive] of [
-    [inbox, overview],
+    [inbox, home],
     [selected, unselected],
   ]) {
     await expect(active).toHaveCSS("background-color", colors.Highlight);
     await expect(active).toHaveCSS("color", colors.HighlightText);
     await expect(inactive).not.toHaveCSS("background-color", colors.Highlight);
   }
-  expect(await keyboardFocus(inbox)).toBe(colors.Highlight);
+  // Both selected controls are filled with Highlight, so their focus ring sits inside in the text colour.
+  expect(await keyboardFocus(inbox)).toBe(colors.HighlightText);
+  await expect(inbox).toHaveCSS("outline-offset", "-4px");
   expect(await keyboardFocus(selected)).toBe(colors.HighlightText);
   await expect(selected).toHaveCSS("outline-offset", "-4px");
 
   await open(page, "groups");
   const automation = page.locator("button.switch");
   const on = automation.and(
-    page.getByRole("button", { name: /Riyadh .* Last mile/u, pressed: true }),
+    page.getByRole("button", { name: /Riyadh .* Field team/u, pressed: true }),
   );
   const off = automation.and(
     page.getByRole("button", { name: /VIP customers/u, pressed: false }),
@@ -256,7 +228,6 @@ export async function verifyConnectionsProviderPickerForcedColors(
     await expect(card).toHaveCSS("border-top-color", colors.Highlight);
     await expect(card).toHaveCSS("color", colors.HighlightText);
     await expect(card.locator("small")).toHaveCSS("color", colors.HighlightText);
-    await expect(card.locator("em")).toHaveCSS("color", colors.HighlightText);
     await expect(card.locator("i")).toHaveCSS("opacity", "1");
     await expect(card.locator(".provider-big")).toHaveCSS("border-top-color", colors.HighlightText);
     await expect(card).toHaveCSS("outline-style", "solid");

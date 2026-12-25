@@ -11,21 +11,21 @@ delete process.env.PORTAL_FIXTURE_ROLE;
 
 const fixture = await import(`../lib/fixture-data.ts?privacy-portal=${Date.now()}`);
 const portalSource = readTenantPortalSource();
-const settingsSource = await readFile(new URL("../app/TenantSettings.tsx", import.meta.url), "utf8");
+const settingsSource = await readFile(new URL("../app/settings/Privacy.tsx", import.meta.url), "utf8");
 const privacySource = settingsSource.slice(settingsSource.indexOf("function PrivacySettings"));
 
 test("privacy settings are role-aware, private-demo safe, and content-minimizing", () => {
-  assert.match(portalSource, /tenant\.settings\.sections\.privacy/u);
+  assert.match(portalSource, /tenant\.settings\.sections\.\$\{activeSection\}/u);
   assert.match(portalSource, /role === "tenant_owner" \|\| role === "tenant_admin" \|\| role === "auditor"/);
   assert.match(privacySource, /tenant\.privacy\.demo\.noOperations/u);
   assert.match(privacySource, /tenant\.privacy\.demo\.noOperationsBody/u);
   assert.match(privacySource, /tenant\.privacy\.requestDialog\.irreversibleBody/u);
   assert.match(privacySource, /DELETE TENANT DATA/);
   assert.match(privacySource, /tenant\.privacy\.requestDialog\.exportLimitsBody/u);
-  assert.equal(englishTenantMessages["tenant.settings.sections.privacy"], "Privacy & retention");
-  assert.match(englishTenantMessages["tenant.privacy.demo.noOperationsBody"], /No live privacy records are loaded/u);
-  assert.match(englishTenantMessages["tenant.privacy.requestDialog.irreversibleBody"], /recent sign-in within five minutes/iu);
-  assert.match(englishTenantMessages["tenant.privacy.requestDialog.exportLimitsBody"], /signed link lasts no more than five minutes/iu);
+  assert.equal(englishTenantMessages["tenant.settings.sections.privacy"], "Privacy");
+  assert.match(englishTenantMessages["tenant.privacy.demo.noOperationsBody"], /no real records/u);
+  assert.match(englishTenantMessages["tenant.privacy.requestDialog.irreversibleBody"], /sign in within the last five minutes/iu);
+  assert.match(englishTenantMessages["tenant.privacy.requestDialog.exportLimitsBody"], /link works for five minutes at most/iu);
   assert.doesNotMatch(privacySource, /message_body|object_key|secret_reference/);
 });
 
@@ -113,7 +113,7 @@ test("BFF fixture paths preserve permission checks while the control API enforce
   assert.match(retryRoute, /request\.headers\.get\("idempotency-key"\)/u);
   assert.match(controller, /withOperationReceipt\(client,request\.principal,"PRIVACY_REQUEST_RETRY"/u);
   assert.match(controller, /Type "\$\{expected\}" to confirm deletion/u);
-  assert.match(privacySource, /"idempotency-key":intent\.operationId/u);
+  assert.match(privacySource, /"idempotency-key":\s*intent\.operationId/u);
   assert.match(privacySource, /value="WHATSAPP_GROUP"/u);
   assert.match(controller, /requirePrivilegedAuthentication/);
   assert.match(privilegedAuth, /privileged_reauth_minutes/);

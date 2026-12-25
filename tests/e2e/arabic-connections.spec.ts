@@ -81,7 +81,7 @@ test("Arabic data-service connections keep recovery and read-only states clear",
     ).toBeVisible();
     await expect(
       connections.getByRole("button", {
-        name: "إعادة الاتصال: مراجعة العمليات",
+        name: "إعادة الربط: مراجعة العمليات",
       }),
     ).toBeVisible();
   } else {
@@ -114,9 +114,9 @@ test("Arabic data-service connections keep recovery and read-only states clear",
   await expectAxeClean(page);
 });
 
-test("generic configuration dialogs remain centered in RTL on desktop and mobile", async ({
+test("generic configuration dialogs are centered on desktop and rise from the bottom edge on a phone in RTL", async ({
   page,
-}) => {
+}, testInfo) => {
   test.skip(
     !["tenant_owner", "tenant_admin"].includes(role),
     "writable desktop and mobile projects own modal geometry",
@@ -143,10 +143,19 @@ test("generic configuration dialogs remain centered in RTL on desktop and mobile
         verticalOffset: Math.abs(
           bounds.top + bounds.height / 2 - window.innerHeight / 2,
         ),
+        top: bounds.top,
+        bottomGap: Math.abs(window.innerHeight - bounds.bottom),
+        sideGap: window.innerWidth - bounds.width,
       };
     });
   expect(geometry.horizontalOffset).toBeLessThanOrEqual(2);
-  expect(geometry.verticalOffset).toBeLessThanOrEqual(2);
+  if (testInfo.project.name === "mobile-390") {
+    expect(geometry.bottomGap).toBeLessThanOrEqual(1);
+    expect(geometry.sideGap).toBeLessThanOrEqual(1);
+    expect(geometry.top).toBeGreaterThanOrEqual(0);
+  } else {
+    expect(geometry.verticalOffset).toBeLessThanOrEqual(2);
+  }
   await dialog
     .getByRole("button", { name: arabicMessages["tenant.setup.actions.close"] })
     .click();

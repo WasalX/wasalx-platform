@@ -1,3 +1,7 @@
+import { isAbortError } from "./abort-error.ts";
+
+export { isAbortError };
+
 export const BOT_CONVERSATION_PAGE_SIZE = 50;
 
 export type BotConversationRow = Record<string, unknown>;
@@ -163,10 +167,6 @@ export function appendBotConversationEventPage(
     next_cursor: next.next_cursor,
     overlay_events: next.overlay_events,
   };
-}
-
-export function isAbortError(error: unknown) {
-  return error instanceof Error && error.name === "AbortError";
 }
 
 function compareBotConversations(left: BotConversationRow, right: BotConversationRow) {

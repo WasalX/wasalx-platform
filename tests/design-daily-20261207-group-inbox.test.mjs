@@ -4,31 +4,33 @@ import test from "node:test";
 import { sourceText } from "./helpers/css-source.mjs";
 
 const root = new URL("../", import.meta.url);
-const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
+const read = async (path) =>
+  sourceText(path, await readFile(new URL(path, root), "utf8"));
 
-test("GroupInbox empty states, selects, and modal use DESIGN.md tokens (#1310)", async () => {
+test("GroupInbox states, selects, and modal use DESIGN.md tokens (#1310)", async () => {
   const css = await read("app/GroupInbox.css");
+  const rule = (selector) =>
+    [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)].find(
+      ([, selectors]) => selectors.trim() === selector,
+    )?.[2] ?? "";
 
   assert.match(
-    css,
-    /\.wx-group-list > label \{\s*padding: var\(--wx-space-4\);\s*border-block-end: 1px solid var\(--wx-color-border\);\s*\}/u,
+    rule(".wx-group-state"),
+    /color: var\(--wx-color-text-muted\);/u,
   );
   assert.match(
     css,
-    /\.wx-group-list > p,\s*\.wx-group-conversation > p \{\s*margin: 0;\s*padding: var\(--wx-space-4\);\s*color: var\(--wx-color-text-muted\);\s*\}/u,
+    /\.wx-group-modal select \{\s*block-size: var\(--wx-control-height\);\s*padding-inline: var\(--wx-space-3\);\s*padding-block: 0;\s*\}/u,
   );
-  assert.match(
-    css,
-    /\.wx-group select,\s*\.wx-group-modal select \{\s*block-size: var\(--wx-control-height\);\s*padding-inline: var\(--wx-space-3\);\s*padding-block: 0;\s*\}/u,
-  );
-  assert.match(
-    css,
-    /\.wx-group-inline-feedback \{\s*flex-direction: column;\s*align-items: flex-start;\s*gap: var\(--wx-space-3\);\s*margin: var\(--wx-space-4\);\s*\}/u,
-  );
+  const feedback = rule(".wx-group-feedback");
+  assert.match(feedback, /display: flex;/u);
+  assert.match(feedback, /flex-wrap: wrap;/u);
+  assert.match(feedback, /gap: var\(--wx-space-\d\) var\(--wx-space-\d\);/u);
   assert.match(
     css,
     /\.wx-group-modal \{[^}]*inline-size: min\(32rem, calc\(100% - 2rem\)\);[^}]*border-radius: var\(--wx-radius-dialog\);[^}]*box-shadow: var\(--wx-shadow-dialog\);/u,
   );
+  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(/iu);
 
   const forcedBlock =
     css.match(/@media \(forced-colors: active\) \{([\s\S]*?)\n\}/u)?.[1] ?? "";
@@ -38,7 +40,7 @@ test("GroupInbox empty states, selects, and modal use DESIGN.md tokens (#1310)",
   );
 });
 
-test("GroupInbox renders list-load errors inline with owner-aware copy (#1310)", async () => {
+test("GroupInbox renders load errors in the conversation with owner-aware copy (#1310)", async () => {
   const [groupInbox, workspace, enCases, arCases] = await Promise.all([
     read("app/GroupInbox.tsx"),
     read("app/InboxWorkspace.tsx"),
@@ -59,26 +61,17 @@ test("GroupInbox renders list-load errors inline with owner-aware copy (#1310)",
     groupInbox,
     /return status === 503 \? "groups\.serviceUnavailable" : "groups\.failed";/u,
   );
+  // One alert, shown in the open conversation or its empty state; the dialog shows its own.
   assert.match(
     groupInbox,
-    /const inlineListError = Boolean\(error && !activeRecovery\.length && !groups\.length && !selectedGroup\);/u,
+    /const feedback = error && !action \? <div className="wx-group-feedback" role="alert"><p>\{error\}<\/p>\s*\{activeRecovery\.length \? null : <button type="button" className=\{button\} disabled=\{busy\} onClick=\{reload\}>\{t\("groups\.reload"\)\}<\/button>\}<\/div> : null;/u,
   );
-  assert.match(
-    groupInbox,
-    /\{error && !inlineListError \? <div className="wx-group-feedback" role="alert">/u,
-  );
-
-  const listStart = groupInbox.indexOf('<aside className="wx-group-list"');
-  const listEnd = groupInbox.indexOf("</aside>", listStart);
-  assert.ok(listStart > 0 && listEnd > listStart);
-  const listPane = groupInbox.slice(listStart, listEnd);
-  assert.match(
-    listPane,
-    /\{inlineListError \? <div className="wx-group-feedback wx-group-inline-feedback" role="alert"><p>\{error\}<\/p><button type="button" className=\{button\} disabled=\{busy\} onClick=\{reloadGroups\}>\{t\("groups\.reload"\)\}<\/button><\/div> :\s*!groups\.length \? <p>\{t\(isOwner \? "groups\.emptyOwner" : "groups\.empty"\)\}<\/p>/u,
-  );
+  assert.equal(groupInbox.match(/\{feedback\}/gu)?.length, 2);
+  // The conversation list owns the group list, its search and its empty state.
+  assert.doesNotMatch(groupInbox, /GROUP_LIST|wx-group-list|wx-group-scope/u);
 
   for (const key of [
-    "groups.emptyOwner",
+    "groups.denied",
     "groups.deniedOwner",
     "groups.serviceUnavailable",
   ]) {
@@ -87,11 +80,11 @@ test("GroupInbox renders list-load errors inline with owner-aware copy (#1310)",
   }
   assert.doesNotMatch(
     enCases,
-    /"groups\.(?:emptyOwner|deniedOwner)": "[^"]*ask your workspace owner/iu,
+    /"groups\.deniedOwner":\s*"[^"]*ask your workspace owner/iu,
   );
   assert.doesNotMatch(
     arCases,
-    /"groups\.(?:emptyOwner|deniedOwner)": "[^"]*اطلب من مالك مساحة العمل/u,
+    /"groups\.deniedOwner":\s*"[^"]*اطلب من مالك مساحة العمل/u,
   );
 });
 
@@ -105,7 +98,7 @@ test("Managed Groups hides select-all controls when no groups are visible (#1310
   assert.match(groups, /\{showSelectColumn \? <th className="select-column">/u);
   assert.match(groups, /\{showSelectColumn \? <td className="select-column">/u);
   assert.equal(
-    (groups.match(/colSpan=\{showSelectColumn \? 8 : 7\}/gu) ?? []).length,
+    (groups.match(/colSpan=\{showSelectColumn \? 6 : 5\}/gu) ?? []).length,
     2,
   );
 });
@@ -140,8 +133,9 @@ test("Managed Groups checkboxes keep >= 24 px fine and >= 44 px coarse targets w
   );
 
   const forcedGlobals =
-    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
-    "";
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(
+      -1,
+    )?.[1] ?? "";
   assert.match(
     forcedGlobals,
     /\.select-column input\{forced-color-adjust:none\}/u,
@@ -161,19 +155,20 @@ test("Deliveries tab strip applies logical scroll padding and mobile breathing r
 
   assert.match(
     globals,
-    /\.tabs\{position:relative;height:50px;display:flex;flex-direction:row;align-items:end;gap:var\(--wx-space-4\);padding-block:0;padding-inline:var\(--wx-space-4\) var\(--wx-space-6\);border-bottom:1px solid var\(--border\);overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scroll-padding-inline:var\(--wx-space-4\);scrollbar-width:thin;scrollbar-color:var\(--border-strong\) transparent\}/u,
+    /\.tabs\{position:relative;height:2\.8125rem;display:flex;flex-direction:row;align-items:end;gap:var\(--wx-space-1\);padding-block:0;padding-inline:var\(--wx-space-1\) var\(--wx-space-4\);border-bottom:1px solid var\(--border\);overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scroll-padding-inline:var\(--wx-space-4\);scrollbar-width:none\}/u,
   );
   assert.match(
     globals,
-    /\.tabs button\{height:50px;min-inline-size:24px;flex-shrink:0;/u,
+    /\.tabs button\{height:2\.75rem;min-inline-size:24px;flex-shrink:0;/u,
   );
 
   const mobileTabsBlock =
-    globals.match(/@media\(max-width:760px\)\{\.operational-drawer[^\n]*\}/u)?.[0] ??
-    "";
+    globals.match(
+      /@media\(max-width:760px\)\{\.operational-drawer[^\n]*\}/u,
+    )?.[0] ?? "";
   assert.match(
     mobileTabsBlock,
-    /\.tabs\{gap:var\(--wx-space-3\);padding-inline:var\(--wx-space-3\) var\(--wx-space-6\);scroll-padding-inline:var\(--wx-space-3\)\}/u,
+    /\.tabs\{padding-inline:0 var\(--wx-space-4\);scroll-padding-inline:0 var\(--wx-space-4\)\}/u,
   );
 });
 
@@ -195,17 +190,15 @@ test("Groups filter select stacks full-width on mobile and keeps logical RTL che
     globals,
     /\.filter-select select\{block-size:var\(--wx-control-height\);[^}]*padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-8\);[^}]*appearance:none\}/u,
   );
-  assert.match(
-    globals,
-    /\.tester select\{block-size:var\(--wx-control-height\);padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-6\)\}/u,
-  );
+  // The Cases filter is a row of buttons: it wraps under the search on a phone and has no select left to inset.
+  assert.doesNotMatch(casesCss, /\bselect\b/u);
   assert.match(
     casesCss,
-    /\.toolbar select \{\s*padding-block: 0;\s*padding-inline: var\(--wx-space-3\) var\(--wx-space-6\);\s*\}/u,
+    /@media \(max-width: 760px\) \{\s*\.toolbar \{\s*align-items: stretch;\s*flex-direction: column;/u,
   );
 
   const mobileShellBlock =
-    globals.match(/@media\(max-width:760px\)\{\.app-shell\{[^\n]*\}/u)?.[0] ??
+    globals.match(/@media\(max-width:760px\)\{\.table-scroll-cue\{[^\n]*\}/u)?.[0] ??
     "";
   assert.match(
     mobileShellBlock,
@@ -213,8 +206,9 @@ test("Groups filter select stacks full-width on mobile and keeps logical RTL che
   );
 
   const forcedGlobals =
-    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
-    "";
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(
+      -1,
+    )?.[1] ?? "";
   assert.match(forcedGlobals, /\.filter-select::after\{display:none\}/u);
   assert.match(forcedGlobals, /\.filter-select select\{appearance:auto\}/u);
 });
@@ -253,8 +247,9 @@ test("Settings Security MFA checkboxes meet fine/coarse targets and forced-color
   );
 
   const forcedGlobals =
-    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
-    "";
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(
+      -1,
+    )?.[1] ?? "";
   assert.match(
     forcedGlobals,
     /\.settings-role-grid input\{forced-color-adjust:none\}/u,
@@ -282,7 +277,7 @@ test("Form selects use logical RTL chevron inset with forced-colors fallback (#1
   );
   assert.match(
     globals,
-    /\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select,\.settings-form>fieldset>label>select:not\(\[multiple\]\):not\(\[size\]\)\{padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-8\);appearance:none;background-image:var\(--wx-select-chevron,/u,
+    /\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select\{padding-block:0;padding-inline:var\(--wx-space-3\) var\(--wx-space-8\);appearance:none;background-image:var\(--wx-select-chevron,/u,
   );
   assert.match(
     globals,
@@ -290,50 +285,40 @@ test("Form selects use logical RTL chevron inset with forced-colors fallback (#1
   );
   assert.match(
     globals,
-    /\[dir="rtl"\] :is\(\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select,\.settings-form>fieldset>label>select:not\(\[multiple\]\):not\(\[size\]\)\)\{background-position:var\(--wx-space-3\) 50%\}/u,
+    /\[dir="rtl"\] :is\(\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select\)\{background-position:var\(--wx-space-3\) 50%\}/u,
   );
 
   const forcedGlobals =
-    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(-1)?.[1] ??
-    "";
+    [...globals.matchAll(/^@media\(forced-colors:active\)\{(.*)\}$/gmu)].at(
+      -1,
+    )?.[1] ?? "";
   assert.match(
     forcedGlobals,
-    /\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select,\.settings-form>fieldset>label>select:not\(\[multiple\]\):not\(\[size\]\)\{appearance:auto;background-image:none;padding-inline:var\(--wx-space-3\)\}/u,
+    /\.settings-fields select,\.privacy-policy-fields select,\.privacy-dialog-fields select,\.team-dialog-grid select,\.audit-export-fields select\{appearance:auto;background-image:none;padding-inline:var\(--wx-space-3\)\}/u,
   );
 });
 
-test("Settings tablist arrow keys are RTL-aware, Privacy inputs set dir=ltr, eyebrow is uppercase, glyphs hidden, and close guard wired (#1376)", async () => {
+test("Privacy inputs set dir=ltr, no eyebrow, glyphs hidden, and close guard wired (#1376)", async () => {
   const [settings, globals] = await Promise.all([
-    read("app/TenantSettings.tsx"),
+    read("app/settings/Privacy.tsx"),
     read("app/globals.css"),
   ]);
 
-  assert.match(
-    settings,
-    /const isRtl=window\.getComputedStyle\(event\.currentTarget\)\.direction==="rtl"\|\|document\.documentElement\.dir==="rtl";/u,
-  );
-  assert.match(
-    settings,
-    /const step=event\.key==="ArrowDown"\?1:event\.key==="ArrowUp"\?-1:event\.key==="ArrowRight"\?\(isRtl\?-1:1\):\(isRtl\?1:-1\);/u,
-  );
-
   const confirmInputs = settings.match(
-    /<label className="privacy-confirm-input">[\s\S]*?<input dir="ltr"/gu,
+    /<label className="privacy-confirm-input">[\s\S]*?<input\s+dir="ltr"/gu,
   );
   assert.equal(confirmInputs?.length, 2);
 
-  assert.match(
-    globals,
-    /\.eyebrow\{font:600 var\(--wx-font-size-1\) var\(--font-sans\);color:var\(--accent\);letter-spacing:\.08em;text-transform:uppercase\}\n\[lang="ar"\] \.eyebrow,\[dir="rtl"\] \.eyebrow\{letter-spacing:normal\}/u,
-  );
+  // The eyebrow is gone with its last user; it must not come back as styled capitals.
+  assert.doesNotMatch(globals, /\.eyebrow\b/u);
 
   assert.match(
     settings,
-    /canManageHolds\?<button className="button secondary icon-action"[\s\S]*?t\("tenant\.privacy\.action\.createHold"\)/u,
+    /canManageHolds \? \(\s*<Button\s+className=\{styles\.add\}[\s\S]*?<MarketingIcon name="plus" \/>\s*\{t\("tenant\.privacy\.action\.createHold"\)/u,
   );
   assert.doesNotMatch(
     settings,
-    /canManageHolds\?<button className="button primary icon-action"/u,
+    /canManageHolds \? \(\s*<Button\b[^>]*variant="primary"/u,
   );
 
   assert.doesNotMatch(
@@ -353,19 +338,19 @@ test("Settings tablist arrow keys are RTL-aware, Privacy inputs set dir=ltr, eye
   for (const dialogSource of [holdDialog, requestDialog]) {
     assert.match(
       dialogSource,
-      /const closeGuard=useDialogCloseGuard\(close,saving,draftDirty,/u,
+      /const closeGuard\s*=\s*useDialogCloseGuard\(\s*close,\s*saving,\s*draftDirty,/u,
     );
     assert.match(
       dialogSource,
-      /<ModalDialog close=\{closeGuard\.requestClose\}/u,
+      /<ModalDialog\s+close=\{closeGuard\.requestClose\}/u,
     );
     assert.match(
       dialogSource,
-      /data-unsaved=\{closeGuard\.dirty\|\|undefined\}/u,
+      /data-unsaved=\{closeGuard\.dirty\s*\|\|\s*undefined\}/u,
     );
     assert.match(
       dialogSource,
-      /<DirtyCloseConfirmation guard=\{closeGuard\}\/>/u,
+      /<DirtyCloseConfirmation guard=\{closeGuard\}\s*\/>/u,
     );
     const closeTriggers =
       dialogSource.match(/onClick=\{closeGuard\.requestClose\}/gu) ?? [];

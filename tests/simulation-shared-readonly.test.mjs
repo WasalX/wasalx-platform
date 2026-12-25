@@ -10,8 +10,8 @@ test('declared Meta producer must match installed callback before read-only stag
 test('read-only review readiness accepts the exact populated or empty surface',async()=>{
  const seen=[];const locator=name=>({first(){return this},or(other){seen.push(['or',name,other.name]);return this},async waitFor(options){seen.push(['waitFor',name,options])},name});
  const page={locator:selector=>locator(selector),getByText:(text,options)=>{assert.deepEqual(options,{exact:true});return locator(text)}};
- await waitForSharedQualityReady(page,{ready:'.review-table',empty:'Review queue is clear'});
- assert.deepEqual(seen,[['or','.review-table','Review queue is clear'],['waitFor','.review-table',{state:'visible'}]]);
+ await waitForSharedQualityReady(page,{ready:'.review-table',empty:'Nothing to check'});
+ assert.deepEqual(seen,[['or','.review-table','Nothing to check'],['waitFor','.review-table',{state:'visible'}]]);
 });
 
 test('unselected reload prerequisite preserves safe failure provenance for blocked checks',async()=>{

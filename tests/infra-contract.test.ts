@@ -1779,8 +1779,8 @@ test("Docker smoke may reuse only a complete, explicitly verified local image se
   assert.match(smoke, /exec -T portal node --input-type=module - portal < scripts\/release\/docker-smoke-http\.mjs/u);
   assert.match(smoke, /exec -T control-api node --input-type=module - control-api < scripts\/release\/docker-smoke-http\.mjs/u);
   const httpProbes = await read("scripts/release/docker-smoke-http.mjs");
-  assert.match(httpProbes, /<title>Operational overview · WasalX<\/title>/);
-  assert.match(httpProbes, /Operational overview/);
+  assert.match(httpProbes, /<title>Home · WasalX<\/title>/);
+  assert.match(httpProbes, /id="primary-navigation"/);
   assert.doesNotMatch(httpProbes, /Operations control plane/);
 });
 

@@ -3,6 +3,10 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 
+import { arabicCommonMessages } from "../lib/i18n/messages/ar/common.ts";
+import { englishCommonMessages } from "../lib/i18n/messages/en/common.ts";
+import { arabicShellMessages } from "../lib/i18n/messages/ar/shell.ts";
+import { englishShellMessages } from "../lib/i18n/messages/en/shell.ts";
 import { arabicTenantMessages } from "../lib/i18n/messages/ar/tenant.ts";
 import { englishTenantMessages } from "../lib/i18n/messages/en/tenant.ts";
 import { createTranslator } from "../lib/i18n/translate.ts";
@@ -10,15 +14,16 @@ import ts from "typescript";
 import * as React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { formatNumber } from "../lib/i18n/format.ts";
+import { getMessages } from "../lib/i18n/messages/index.ts";
 
 test("rule inspection renders saved parameters, escaped literals, and explicit missing values in both locales", async () => {
   const source = readTenantPortalSource();
   const parsed = ts.createSourceFile("WasalXApp.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  assert.match(source, /<RuleMatcherCondition rule=\{selectedRule\} locale=\{locale\} t=\{t\} \/>/u);
+  assert.match(source, /<RuleMatcherCondition\s+rule=\{rule\}\s+locale=\{locale\}\s+t=\{t\}\s*\/>/u);
   assert.ok(!parsed.statements.some(node => ts.isFunctionDeclaration(node) && node.name?.text === "RulePrefixFacts"));
   const component = parsed.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === "RuleMatcherCondition");
   assert.ok(component);
-  const compiled = ts.transpileModule(component.getText(parsed), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
+  const compiled = ts.transpileModule(component.getText(parsed).replace(/^export /u, ""), { compilerOptions: { jsx: ts.JsxEmit.React } }).outputText;
   const RuleMatcherCondition = new Function("React", "formatNumber", `${compiled};return RuleMatcherCondition;`)(React, formatNumber);
   for (const [locale, dictionary] of [["en", englishTenantMessages], ["ar", arabicTenantMessages]]) {
     const t = createTranslator(dictionary);
@@ -75,6 +80,7 @@ test("audit events have distinct localized actions while direct-flow events reta
     "workspace_email.route_manually_overridden": "tenant.audit.action.mailRouteOverridden",
     "delivery.retry_requested_from_workspace": "tenant.audit.action.workspaceDeliveryRetry",
   };
+  for (const locale of ["en", "ar"]) assert.ok(getMessages(locale)["home.need.noneWorking"], locale);
   for (const dictionary of [englishTenantMessages, arabicTenantMessages]) {
     const t = createTranslator(dictionary);
     for (const [action, key] of Object.entries(actions)) {
@@ -96,7 +102,7 @@ test("known uncertain and suspended states retain distinct truthful labels", asy
   assert.ok(helper&&component);
   const compiled=ts.transpileModule(`${helper.getText(parsed)}\n${component.getText(parsed)}`.replace(/^export /gmu,""),{compilerOptions:{jsx:ts.JsxEmit.React}}).outputText;
   // The connections state filter reuses the row badge label, so a revoked row and its filter option read the same.
-  assert.match(source,/<option key=\{value\} value=\{value\}>\s*\{t\(statusPresentation\(value\)\[0\]\)\}\s*<\/option>/u);
+  assert.match(source,/<option key=\{value\} value=\{value\}>\s*\{t\(`channels\.state\.\$\{value\}`\)\}\s*<\/option>/u);
   for(const dictionary of [englishTenantMessages,arabicTenantMessages]){
     const Status=new Function("useI18n","React",`${compiled};return Status;`)(()=>({t:key=>dictionary[key]}),React);
     const label=value=>Status({value}).props.children[1];
@@ -125,13 +131,17 @@ test("tenant shell uses the locale provider, explicit render time, and document 
   assert.match(source, /\[\["inactive", "disabled", "consent_required"\], "common\.status\.inactive"/u);
   assert.match(source, /\[\["succeeded", "completed"\], "tenant\.status\.completed"/u);
   assert.match(source, /\[\["released"\], "tenant\.status\.released"/u);
-  assert.doesNotMatch(source, /useSyncExternalStore/u);
+  // Time and language never come from a browser store; only the open People tab follows the address, with a fixed server value.
+  assert.deepEqual(source.match(/useSyncExternalStore\(.*\);/gu), ['useSyncExternalStore(subscribeToAddress, readTab, () => "");']);
+  assert.equal(source.match(/useSyncExternalStore\s*(?:<[^(]*>)?\(/gu).length, 1);
 });
 
 test("tenant errors are mapped to stable localized copy instead of raw provider detail", async () => {
   const source = readTenantPortalSource();
   assert.match(source, /localizedUiError\(locale, \{ status: response\.status, code: body\.code \}\)\.message/u);
-  assert.match(source, /أعد التحقق/u);
+  const signInAgain = new RegExp(source.match(/function requiresPrivilegedReauthentication[\s\S]*?message && \/(.+?)\/i\.test/u)[1], "iu");
+  assert.match(createTranslator(englishCommonMessages)("common.errors.reauthenticationRequired"), signInAgain);
+  assert.match(createTranslator(arabicCommonMessages)("common.errors.reauthenticationRequired"), signInAgain);
   assert.doesNotMatch(source, /body\.(?:message|error)/u);
   assert.doesNotMatch(source, /\{String\((?:detail\.)?(?:action_reason|latest_operation_safe_error|safe_error|error_message)\)\}/u);
   assert.doesNotMatch(source, /<p>\{(?:request|detail)\.safe_error\}<\/p>/u);
@@ -143,12 +153,12 @@ test("tenant catalogs retain exact bilingual parity and meaningful Arabic shell 
     Object.keys(arabicTenantMessages).sort(),
     Object.keys(englishTenantMessages).sort(),
   );
-  const en = createTranslator(englishTenantMessages);
   const ar = createTranslator(arabicTenantMessages);
-  assert.equal(en("tenant.navigation.connections"), "Connections");
-  assert.equal(ar("tenant.navigation.connections"), "الاتصالات");
+  assert.equal(englishShellMessages["shell.view.connections"], "Numbers");
+  assert.equal(arabicShellMessages["shell.view.connections"], "الأرقام");
   assert.equal(ar("tenant.errors.privacyReview"), "يحتاج طلب الخصوصية هذا إلى المراجعة قبل أن يتمكن من المتابعة.");
-  assert.notEqual(en("tenant.title.overview"), ar("tenant.title.overview"));
+  assert.deepEqual(Object.keys(arabicShellMessages), Object.keys(englishShellMessages));
+  for (const key of Object.keys(englishShellMessages)) assert.match(arabicShellMessages[key], /\p{Script=Arabic}/u, key);
 });
 
 test("tenant routes contain no unreviewed visible English literals", async () => {
@@ -220,26 +230,30 @@ test("tenant routes contain no unreviewed visible English literals", async () =>
 test("owner-facing health, access and settings states stay truthful and consistent", async () => {
   const read = path => readFile(new URL(`../${path}`, import.meta.url), "utf8");
   const source = readTenantPortalSource();
-  const [inbox, mailboxes, mailboxAdmin, serviceAccess, routing] = await Promise.all(["app/Inbox.tsx",
-    "app/MailboxSettings.tsx", "app/MailboxAdministration.tsx", "app/ServiceAccess.tsx", "app/NativeRoutingSync.tsx"].map(read));
+  const [inbox, mailboxes, mailboxList, mailboxAdmin, serviceAccess, routing] = await Promise.all(["app/Inbox.tsx",
+    "app/MailboxSettings.tsx", "app/email-setup/MailboxList.tsx", "app/MailboxAdministration.tsx", "app/ServiceAccess.tsx", "app/NativeRoutingSync.tsx"].map(read));
   // Zero working connections is never reported as healthy.
-  assert.match(source, /const noneWorking = data\.connections\.length > 0 && working === 0;/u);
-  assert.match(source, /noneWorking\?t\("tenant\.health\.noWorkingConnections"\):t\("tenant\.overview\.healthy"\)/u);
-  assert.match(source, /warn=\{connectionIssues>0\|\|noneWorking\}/u);
+  assert.match(source, /numbers\.length === 0 &&\s*data\.connections\.length > 0 &&\s*!data\.connections\.some\(connectionIsReady\)\s*\)\s*items\.push/u);
   // Only pending invitations show an expiry; generic audit actors share one mark.
-  assert.match(source, /invitation\.state === "PENDING" \? <small>\{t\("tenant.[a-z]+.invitations.expires"\)\}/u);
-  assert.match(source, /: "WX"\}\s*<\/span>\s*<span className="audit-line"/u);
+  assert.match(source, /invitation\.state === "PENDING" \? \(\s*<small>\s*\{t\("tenant\.team\.invitations\.expires"\)\}/u);
+  assert.match(source, /invitation\.state === "PENDING" \? \(\s*<div>\s*<dt>\{t\("tenant\.team\.invitations\.expires"\)\}/u);
+  assert.equal(source.match(/tenant\.team\.invitations\.expires"/gu).length, 2, "the list and the panel are the only places with an expiry");
+  assert.match(source, /<Avatar name=\{named \? person : "WasalX"\} initials=\{named \? formatInitials\(person, locale\) \|\| "W" : "W"\} \/>/u);
   // Owners are never told to ask the owner, and a held service is not reported as missing access.
   assert.match(inbox, /return owner \? "inbox\.accessDeniedOwner" : "inbox\.accessDenied";/u);
   assert.match(inbox, /status === 503 \? "inbox\.serviceUnavailable"/u);
   assert.match(source, /owner=\{role === "tenant_owner"\}/u);
   // Settings never label a retry as reloading conversations, nor show an empty state over a load failure.
   for (const file of [mailboxes, mailboxAdmin, serviceAccess]) assert.doesNotMatch(file, /"inbox\.reload"/u);
-  assert.match(mailboxes, /!rows\.length && !error \? <p className="workspace-access-state">\{t\("mailboxes\.empty"\)\}/u);
+  assert.match(mailboxes, /\{rows\.length \|\| loading \|\| !error \? <MailboxList/u);
+  assert.match(mailboxList, /if \(!rows\.length\)\s*return[\s\S]*?loading \?[\s\S]*?mailboxes\.loading[\s\S]*?mailboxes\.empty/u);
   // Ticket routing shows one state without internal revision counters.
   assert.doesNotMatch(routing, /desiredRevision, locale|nativeRouting\.(?:revisions|notChecked)/u);
+  for (const locale of ["en", "ar"]) assert.ok(getMessages(locale)["home.need.noneWorking"], locale);
   for (const dictionary of [englishTenantMessages, arabicTenantMessages]) {
-    for (const key of ["tenant.health.noWorkingConnections", "tenant.rules.matches.one"]) assert.ok(dictionary[key], key);
-    assert.doesNotMatch(dictionary["tenant.rules.governedVersion"], /Governed|المحكوم/u);
+    for (const key of ["tenant.rules.activeSet", "tenant.rules.noActiveSetBody"]) {
+      assert.ok(dictionary[key], key);
+      assert.doesNotMatch(dictionary[key], /governed|المحكوم|محكومًا/iu);
+    }
   }
 });

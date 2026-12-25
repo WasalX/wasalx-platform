@@ -383,7 +383,7 @@ export class BotFlowsService {
     if(input.cursor!==undefined&&!paginated)throw new BadRequestException("Conversation page limit is required with a cursor");
     const limit=paginated?conversationPageLimit(input.limit!):LEGACY_CONVERSATION_LIMIT;
     const cursor=conversationCursor(input.cursor,principal.tenantId);
-    const rows=await this.database.rows<ConversationRow>(principal.tenantId,`SELECT conversation.id,conversation.connection_id,conversation.state,conversation.flow_version_id,
+    const rows=await this.database.rows<ConversationRow>(principal.tenantId,`SELECT conversation.id,conversation.connection_id,conversation.state,conversation.flow_version_id,version.family_id AS flow_family_id,
       conversation.current_node_id,conversation.step_count,conversation.fencing_token,conversation.zammad_ticket_number,
       conversation.last_activity_at,to_char(conversation.last_activity_at AT TIME ZONE 'UTC',
         'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS pagination_activity_at,

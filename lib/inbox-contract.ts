@@ -1,3 +1,8 @@
+import type {
+  ConversationDetail,
+  MessageDeliveryState,
+} from "./conversations-contract";
+
 export type InboxTicket = {
   id: string;
   number: string;
@@ -22,16 +27,25 @@ export type InboxRecipientDelivery = {
   state: "CLEAR" | "RECENT_FAILURE" | "UNCONFIRMED";
   reason: "INVALID_ADDRESS" | "BOUNCE_OR_DELIVERY_FAILURE" | null;
 };
-export type InboxDetail = InboxTicket & {
-  teams: Array<{ id: string; name: string }>;
-  owner_team_id: string;
-  upload_constraints: InboxUploadConstraints;
-  recipient_delivery?: InboxRecipientDelivery | null;
-  can_update: boolean;
-  can_reply: boolean;
-  owners: Array<{ id: string; name: string }>;
-  states: Array<{ id: string; name: string; closed: boolean }>;
-};
+export type InboxDetail = InboxTicket &
+  Partial<ConversationDetail> & {
+    teams: Array<{ id: string; name: string }>;
+    owner_team_id: string;
+    /** Owner identifier of the signed-in person; absent from an older add-on. */
+    viewer_id?: string;
+    upload_constraints: InboxUploadConstraints;
+    recipient_delivery?: InboxRecipientDelivery | null;
+    can_update: boolean;
+    can_reply: boolean;
+    owners: Array<{ id: string; name: string; available?: boolean }>;
+    states: Array<{ id: string; name: string; closed: boolean }>;
+  };
+/** The help desk accepts only staff with full access to the case's team as its owner. */
+export const canTakeCase = ({
+  owners,
+  viewer_id,
+}: Pick<InboxDetail, "owners" | "viewer_id">) =>
+  Boolean(viewer_id) && owners.some(({ id }) => id === viewer_id);
 export type InboxArticle = {
   id: string;
   has_source?: boolean;
@@ -44,12 +58,19 @@ export type InboxArticle = {
   sender: string;
   created_at: string;
   delivery?: InboxEmailDelivery | null;
-  attachments: Array<{ id: string; filename: string; size: number }>;
+  delivery_state?: MessageDeliveryState | null;
+  attachments: Array<{
+    id: string;
+    filename: string;
+    size: number;
+    mime_type?: string | null;
+  }>;
 };
 export type InboxPage<T> = { items: T[]; next_cursor: string | null };
 export type InboxOperation =
   | "CHECK"
   | "LIST"
+  | "CONVERSATION_LIST"
   | "SHOW"
   | "ARTICLES"
   | "REPLY"
@@ -77,7 +98,7 @@ export type InboxUploadConstraints = {
 };
 export type InboxCreateOptions = {
   groups: { id: string; name: string }[];
-  owners: { id: string; name: string }[];
+  owners: { id: string; name: string; available?: boolean }[];
   states: { id: string; name: string; closed: boolean }[];
   customers: { id: string; name: string; email: string | null }[];
   can_create: boolean;
@@ -233,3 +254,10 @@ export function parseInboxDrafts(raw: string | null): Record<string, string> {
     throw new Error("Invalid draft recovery");
   return Object.fromEntries(entries) as Record<string, string>;
 }
+
+/** The help desk account that stands for "no owner". */
+export const NOBODY = "1";
+
+/** The HTTP status of a failed workspace request, when there was an answer. */
+export const statusOf = (failure: unknown) =>
+  (failure as { status?: number } | null)?.status;

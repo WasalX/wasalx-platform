@@ -53,8 +53,6 @@ test("group configuration drawer exposes the complete v1 binding surface and rec
   for (const key of [
     "tenant.group.configureNamed",
     "tenant.group.viewNamed",
-    "tenant.group.configure",
-    "tenant.group.view",
     "tenant.group.configuration.readiness.blockedTitle",
     "tenant.group.configuration.readiness.blockedBody",
     "tenant.group.configuration.readiness.readyBody",
@@ -66,8 +64,8 @@ test("group configuration drawer exposes the complete v1 binding surface and rec
     "tenant.group.configuration.messages.preview",
   ]) assert.match(app, new RegExp(key.replaceAll(".", "\\.")));
   assert.match(englishTenantMessages["tenant.group.configuration.discard.title"], /Discard unsaved changes/u);
-  assert.match(englishTenantMessages["tenant.group.configuration.readiness.readyBody"], /Activating this group does not send a message/u);
-  assert.match(englishTenantMessages["tenant.group.configuration.readiness.readyBody"], /next successful case acknowledgement/u);
+  assert.match(englishTenantMessages["tenant.group.configuration.readiness.readyBody"], /Turning the group on sends nothing/u);
+  assert.match(englishTenantMessages["tenant.settings.general.disclosureHelp"], /with its next case confirmation/u);
   assert.doesNotMatch(englishTenantMessages["tenant.group.routing.unavailableSelection"], /\{value\}/u);
   assert.doesNotMatch(app, /unavailableSelection", \{ value \}/u);
   assert.match(app, /role="combobox"/);
@@ -111,22 +109,22 @@ test("tenant alias cannot be overwritten by provider group synchronization", () 
 
 test("group history is fully configurable through tenant-authorized UI routes", () => {
   for(const field of ["group-history-capture","group-history-retention","group-history-visibility","group-history-agent-identity-placement","group-history-agent-prefix","group-history-subject-type","group-history-subject"])assert.match(app,new RegExp(field));
-  assert.match(app,/const captureOnly=!detail\?\.binding_state/);
+  assert.match(app,/const captureOnly\s*=\s*!detail\?\.binding_state/);
   assert.match(workspaceAttributionMigration,/group_workspace_settings[\s\S]*agent_prefix[\s\S]*agent_identity_placement/);
   assert.match(groupWorkspaceController,/workspace\.agent_prefix\) AS agent_prefix/);
   assert.match(groupWorkspaceController,/workspace\.agent_identity_placement\) AS agent_identity_placement/);
   assert.match(groupWorkspaceController,/\$9=0 OR EXISTS \([\s\S]*current\.tenant_id=g\.tenant_id[\s\S]*current\.whatsapp_group_id=g\.id[\s\S]*current\.version=\$9/);
   assert.match(app,/HistoryForm/);
-  assert.match(app,/submit\(history\.version/);
-  assert.match(app,/historyDirty\|\|historySaving/);
+  assert.match(app,/submit\(\s*history\.version/);
+  assert.match(app,/!historyDirty\s*&&\s*!historySaving/);
   assert.match(app,/loadHistory\(true\)/);
   assert.match(app,/aria-describedby="group-history-retention-help"/);
   assert.match(app,/aria-describedby="group-history-default-retention-help"/);
   assert.match(app,/tenant\.group\.history\.captureBody/);
-  assert.match(app,/tenant\.settings\.sections\.\$\{item\}/);
+  assert.match(app,/tenant\.settings\.sections\.groupHistory/);
   assert.match(styles,/\.group-history-grants/);
   assert.match(englishTenantMessages["tenant.group.history.captureBody"],/Earlier messages are never imported/u);
-  assert.match(englishTenantMessages["tenant.group.history.access.help"],/Ticket access does not automatically grant/u);
+  assert.match(englishTenantMessages["tenant.group.history.access.help"],/do not see its history unless you add them/u);
   for(const routeSource of [historySettingsRoute,historyGroupRoute,historyGrantRoute,historyRevokeRoute])assert.match(routeSource,/private, no-store/);
   assert.match(historySettingsRoute,/settings:read/);assert.match(historySettingsRoute,/settings:write/);
   assert.match(historyGroupRoute,/group:read/);assert.match(historyGroupRoute,/group:write/);
@@ -166,10 +164,10 @@ test("group history mutations use one durable tenant-scoped idempotency contract
     assert.match(routeSource,/status:400/u);
     assert.doesNotMatch(routeSource,/randomUUID/u);
   }
-  assert.match(app,/historySaveKey\.current\?\?crypto\.randomUUID\(\)[\s\S]*"idempotency-key":idempotencyKey/u);
-  assert.match(app,/response\.status===409[\s\S]*JSON\.stringify\(currentForm\)===JSON\.stringify\(savedHistoryForm\)[\s\S]*submit\(Number\(current\.version\),retryKey\)/u);
-  assert.match(app,/grantOperationKeys\.current\.get\(operation\)\?\?crypto\.randomUUID\(\)/u);
-  assert.match(app,/const saveKey=useRef<string\|null>\(null\)[\s\S]*saveKey\.current\?\?crypto\.randomUUID\(\)/u);
+  assert.match(app,/"idempotency-key":\s*idempotencyKey[\s\S]*historySaveKey\.current\s*\?\?\s*crypto\.randomUUID\(\)/u);
+  assert.match(app,/response\.status\s*===\s*409[\s\S]*JSON\.stringify\(currentForm\)\s*===\s*JSON\.stringify\(savedHistoryForm\)[\s\S]*submit\(Number\(current\.version\),\s*retryKey\)/u);
+  assert.match(app,/grantOperationKeys\.current\.get\(operation\)\s*\?\?\s*crypto\.randomUUID\(\)/u);
+  assert.match(app,/const saveKey\s*=\s*useRef<string\s*\|\s*null>\(null\)[\s\S]*saveKey\.current\s*\?\?\s*crypto\.randomUUID\(\)/u);
 
   const{withOperationReceipt}=await import("../services/control-api/dist/idempotent-operation.js");
   const receipts=new Map();let executions=0;
@@ -244,8 +242,24 @@ test("the signed-in group drawer gates invite controls separately from configura
   const groups = app.match(/<Groups\s[\s\S]*?\/>/u)?.[0] ?? "";
   assert.match(groups, /key=\{inboxScope\}/u);
   assert.match(groups, /canManageInvites=\{!isPrivateDemo && can\(role, "group:write"\) && shellValidationState === "ready" && !signingOut\}/u);
-  assert.match(app, /<GroupConfigurationDrawer\s+key=\{selectedGroupId\}/u);
-  assert.match(app, /canManageInvites && <GroupInvite groupId=\{groupId\}[^>]*\/>\}\s*<form\b/u);
+  assert.match(app, /<GroupConfigurationDrawer\s+key=\{setup\.groupId\}/u);
+  assert.match(app, /<\/form>[\s\S]*?\{canManageInvites \? \(\s*<div [^>]*hidden=\{tab !== "access"\}>\s*<GroupInvite\s+groupId=\{groupId\}[^>]*\/>\s*<\/div>\s*\) : null\}/u);
+  assert.equal((app.match(/<GroupInvite\s/gu) ?? []).length, 1);
+});
+
+test("trying a message builds its example from the rule and never invents a case number", async () => {
+  const { exampleReference, markReferences, previewReply, tryOutcome } = await import("../app/groups/try-message.ts");
+  assert.deepEqual(exampleReference({ matcherType: "exact_length", digitLength: 4 }), { reference: "9876", atStart: false });
+  assert.deepEqual(exampleReference({ matcherType: "prefix_length", prefix: "AB", digitLength: "3" }), { reference: "AB987", atStart: false });
+  assert.deepEqual(exampleReference({ matcherType: "starts_with", pattern: "REF" }), { reference: "REF", atStart: true });
+  assert.equal(exampleReference({ matcherType: "regex", pattern: "[0-9]+" }), null);
+  assert.equal(exampleReference(undefined), null);
+  assert.deepEqual(markReferences("a 12 b 34", [{ start: 7, end: 9 }, { start: 2, end: 4 }, { start: 3, end: 4 }, { start: 8, end: 99 }]), [
+    { text: "a ", found: false }, { text: "12", found: true }, { text: " b ", found: false }, { text: "34", found: true },
+  ]);
+  assert.deepEqual([tryOutcome(0, 2), tryOutcome(2, 2), tryOutcome(3, 2)], ["none", "opens", "review"]);
+  assert.equal(previewReply("{{count}}: {{tickets}} / {{reference}}", 2, "(case number)"), "2: (case number) / (case number)");
+  assert.match(app, /fetch\("\/api\/rules\/test"/u);
 });
 
 test("group invite capability, retrieval and confirmed reset use the scoped no-store contract", async context => {

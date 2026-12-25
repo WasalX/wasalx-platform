@@ -24,197 +24,55 @@ import {
 const root = new URL("../", import.meta.url);
 const read = async (path) => sourceText(path, await readFile(new URL(path, root), "utf8"));
 
-test("Overview empty deliveries and 0/0 connections (#1311)", async () => {
-  const app = await read("app/WasalXApp.tsx");
-  const overviewStart = app.indexOf("function Overview(");
-  const healthStart = app.indexOf("function Health(", overviewStart);
-  assert.ok(overviewStart > 0 && healthStart > overviewStart);
-  const overview = app.slice(overviewStart, healthStart);
-
-  // Recent deliveries shows Empty when there are no deliveries.
-  assert.match(
-    overview,
-    /\{data\.deliveries\.length \? \(\s*<DeliveryTable rows=\{data\.deliveries\.slice\(0, 4\)\} compact openCase=\{canReadCases \? \(ticket\) => navigate\("inbox", \{ ticket \}\) : undefined\} \/>\s*\) : \(\s*<Empty\s+title=\{t\("tenant\.deliveries\.empty\.title"\)\}\s+body=\{t\("tenant\.deliveries\.empty\.body"\)\}\s*\/>\s*\)\}/u,
+// Home and its notifications are rendered and checked for every role in home-overview.test.mjs.
+test("only roles that may set up or review get those parts of Home (#1311)", async () => {
+  const [app, connections, tenantUi, dashboard] = await Promise.all(
+    ["app/WasalXApp.tsx", "app/Connections.tsx", "app/tenant-ui.tsx", "app/dashboard-data.ts"].map(read),
   );
-
-  // Only owners and admins have connection:write for connection setup CTAs.
   assert.deepEqual(
     tenantRoles.filter((role) => can(role, "connection:write")),
     ["tenant_owner", "tenant_admin"],
   );
-  assert.match(app, /<Overview[\s\S]*?canConfigure=\{canConfigure\}/u);
-
-  // 0/0 connections uses a neutral setup state with a role-gated CTA.
-  assert.match(
-    overview,
-    /const noConnections = data\.connections\.length === 0;/u,
-  );
-  assert.match(
-    overview,
-    /<b className=\{noConnections \? "" : connectionIssues \|\| noneWorking \? "warning-text" : "positive"\}>/u,
-  );
-  assert.match(
-    overview,
-    /noConnections\s*\?\s*t\("tenant\.overview\.noNumbersConnected"\)/u,
-  );
-  assert.match(
-    overview,
-    /\{t\(noConnections && canConfigure \? "tenant\.overview\.openConnections" : "tenant\.actions\.viewAll"\)\}/u,
-  );
-  assert.match(
-    overview,
-    /\{noConnections \? \(\s*<div className="health-row">[\s\S]*?<span className="status status-neutral">[\s\S]*?\{t\("tenant\.overview\.noNumbersConnected"\)\}[\s\S]*?<button type="button" className="text-button" onClick=\{\(\) => navigate\("connections"\)\}>[\s\S]*?\{t\(canConfigure \? "tenant\.overview\.openConnections" : "tenant\.actions\.viewAll"\)\}/u,
-  );
-  assert.match(
-    overview,
-    /\{noConnections && canConfigure && onConnect \? \(\s*<section\s+className="panel recent connections-panel overview-setup-panel"[\s\S]*?t\("tenant\.connections\.connect"\)[\s\S]*?\) : null\}/u,
-    "Overview renders Connect number only in the 0/0 setup panel for configurators",
-  );
-  const systemHealthSection = overview.slice(
-    overview.indexOf('<section className="panel" id="system-health">'),
-  );
-  assert.doesNotMatch(
-    systemHealthSection,
-    /tenant\.connections\.connect/u,
-    "Overview system health keeps Open connections/View all without duplicating Connect number",
-  );
-  // Existing warning tones for length > 0 && working === 0 remain intact.
-  assert.match(
-    overview,
-    /const noneWorking = data\.connections\.length > 0 && working === 0;/u,
-  );
-  assert.match(overview, /warn=\{connectionIssues>0\|\|noneWorking\}/u);
-
-  // Sidebar health subtitle stays consistent when coreHealthy is false.
-  assert.match(
-    app,
-    /zammadState !== "WORKING"\s*\?\s*t\("tenant\.notifications\.caseAttentionBody"\)[\s\S]*?:\s*coreHealthy\s*\?\s*t\("tenant\.health\.allServicesReady"\)\s*:\s*t\("tenant\.health\.reviewSystemHealth"\)/u,
-  );
-});
-
-test("Overview pending delivery dedupe and attention (#1311)", async () => {
-  const [app, connectionsView, tenantUi] = await Promise.all(["app/WasalXApp.tsx", "app/Connections.tsx", "app/tenant-ui.tsx"].map(read));
-  const notificationsStart = app.indexOf("function NotificationCenter(");
-  const overviewStart = app.indexOf("function Overview(");
-  const healthStart = app.indexOf("function Health(", overviewStart);
-  const connectionsStart = connectionsView.indexOf("export function Connections(");
-  assert.ok(
-    notificationsStart > 0 &&
-      overviewStart > notificationsStart &&
-      healthStart > overviewStart &&
-      connectionsStart > 0,
-  );
-  const notifications = app.slice(notificationsStart, overviewStart);
-  const overview = app.slice(overviewStart, healthStart);
-  const connections = connectionsView.slice(connectionsStart);
-
-  // Oldest pending delivery appears once in System health only.
-  assert.equal(
-    app.match(/tenant\.overview\.oldestPendingDelivery/gu)?.length,
-    1,
-    "Oldest pending delivery must appear once on Overview",
-  );
-  assert.doesNotMatch(
-    app,
-    /tenant\.health\.oldestPending/u,
-    "Sidebar health footer must not repeat Oldest pending delivery",
-  );
-  assert.match(
-    overview,
-    /<Health name=\{t\("tenant\.overview\.inProgressDeliveries"\)\} value=\{formatNumber\(inProgressDeliveries, locale\)\} detail=\{t\("tenant\.status\.pendingSendingRetrying"\)\}\/>/u,
-  );
-  assert.match(
-    overview,
-    /<Health name=\{t\("tenant\.health\.pendingDeliveries"\)\} value=\{duration\(deliveryHealth\.queue_age_seconds, locale\)\} detail=\{t\("tenant\.overview\.oldestPendingDelivery"\)\} warn=\{Number\(deliveryHealth\.queue_age_seconds\?\?0\)>60\}\/>/u,
-  );
-
-  // Review workspace targets and review-queue items are gated on review:read.
-  assert.equal(can("agent", "review:read"), false);
   assert.deepEqual(
     tenantRoles.filter((role) => can(role, "review:read")),
     ["tenant_owner", "tenant_admin", "supervisor", "auditor"],
   );
+  const home = app.match(/<HomeOverview[\s\S]*?\/>/u)?.[0] ?? "";
+  assert.match(home, /onConnect=\{canConfigure \? \(\) => setConnectionModal\(true\) : undefined\}/u);
+  assert.match(home, /canConfigure=\{canConfigure\}/u);
+  assert.match(home, /canReadCases=\{can\(role, "ticket:read"\)\}/u);
+  assert.match(home, /canReadReview=\{canReadReview\}/u);
+  assert.match(home, /canManageTeam=\{canReadTeam && canManageTeam\}/u);
   assert.match(
     app,
-    /<NotificationCenter data=\{dashboardData\} navigate=\{navigate\} canReadReview=\{canReadReview\} \/>/u,
-  );
-  assert.match(app, /<Overview[\s\S]*?canReadReview=\{canReadReview\}/u);
-  assert.match(
-    notifications,
-    /target:\s*canReadReview && String\(delivery\.state\) === "OUTCOME_UNKNOWN"/u,
-  );
-  assert.match(
-    notifications,
-    /\.\.\.\(canReadReview\s*\?\s*\[\s*\.\.\.unmatchedReviews\(data\)\.map/u,
-  );
-  assert.match(
-    notifications,
-    /\.\.\.\(canReadReview && data\.reviewQueueAvailable === false/u,
+    /<NotificationCenter [^>]*data=\{dashboardData\} navigate=\{navigate\} canReadReview=\{canReadReview\}/u,
   );
 
-  // Working-but-not-ready connections reuse one reason helper in both views.
+  // Working-but-not-ready connections reuse one reason helper on Home and in the list.
   assert.match(
     tenantUi,
     /const connectionNotReadyReasonKey = \(row: RecordRow\) =>[\s\S]*?"tenant\.connection\.guidance\.metaRoutingRequired\.title"[\s\S]*?"tenant\.connection\.guidance\.metaRoutingHeld\.title"[\s\S]*?"tenant\.connections\.inboundNotVerified"/u,
   );
   assert.match(
-    overview,
-    /const notReadyWorking = state === "WORKING" && !connectionIsReady\(connection\);[\s\S]*?detail: t\(notReadyWorking \? connectionNotReadyReasonKey\(connection\) : statusKey\)/u,
+    connections,
+    /: state\.id === "notReady"\s*\? t\(connectionNotReadyReasonKey\(row\)\)/u,
   );
   assert.match(
     connections,
-    /<small className="warning-text">\s*\{t\(connectionNotReadyReasonKey\(row\)\)\}\s*<\/small>/u,
-  );
-
-  // Inline attention breakdown links directly to affected views.
-  assert.match(
-    overview,
-    /<section className="panel recent" aria-labelledby="overview-attention-title">/u,
+    /\{note \? \(\s*<p className=\{styles\.note\} data-tone=\{state\.tone\}>\s*\{note\}\s*<\/p>/u,
   );
   assert.match(
-    overview,
-    /onOpen: \(\) => navigate\("connections", \{ connection: String\(connection\.id\) \}\)/u,
-  );
-  assert.match(
-    overview,
-    /navigate\(\s*"deliveries",\s*canReadReview && review \? \{ workspace: "review", review \} : \{ delivery: String\(delivery\.id\) \},\s*\)/u,
-  );
-  assert.match(
-    overview,
-    /canReadReview && openUnmatchedReviews\.length > 0[\s\S]*?navigate\("deliveries", \{ workspace: "review", review: String\(review\.id\) \}\)/u,
-  );
-  assert.match(
-    overview,
-    /else if \(canReadReview && reviewIssues\) navigate\("deliveries", \{ workspace: "review" \}\);/u,
-  );
-  assert.match(overview, /if \(canManageTeam\) navigate\("team"\);/u);
-  assert.match(
-    overview,
-    /<div className="health-row" key=\{item\.id\}>[\s\S]*?<small className=\{item\.tone === "danger" \? "danger-text" : "warning-text"\}>[\s\S]*?<button type="button" className="text-button" onClick=\{item\.onOpen\}>/u,
-  );
-  const attentionStart = overview.indexOf("const attentionItems:");
-  const attentionEnd = overview.indexOf(
-    "const visibleAttentionItems =",
-    attentionStart,
-  );
-  assert.ok(attentionStart > 0 && attentionEnd > attentionStart);
-  const attentionBlock = overview.slice(attentionStart, attentionEnd);
-  assert.match(
-    attentionBlock,
-    /actionLabel:\s*t\("tenant\.overview\.attention\.viewConnection"\)/u,
-  );
-  assert.doesNotMatch(
-    attentionBlock,
-    /tenant\.setup\.actions\.view|tenant\.metaSignup\.view|tenant\.overview\.openConnections/u,
-    "Overview attention actions must not reuse setup or connections CTA keys",
+    dashboard,
+    /state === "WORKING"\s*\? t\(connectionNotReadyReasonKey\(row\)\)/u,
   );
 });
 
-test("Inbox recovery action and New ticket note (#1311)", async () => {
-  const [app, workspace, inbox] = await Promise.all([
+test("Inbox recovery action and New conversation note (#1311)", async () => {
+  const [app, workspace, inbox, list] = await Promise.all([
     read("app/WasalXApp.tsx"),
     read("app/InboxWorkspace.tsx"),
     read("app/Inbox.tsx"),
+    read("app/conversation/ConversationList.tsx"),
   ]);
 
   // Only tenant_owner and tenant_admin have both team:read and team:write.
@@ -230,97 +88,47 @@ test("Inbox recovery action and New ticket note (#1311)", async () => {
   );
   assert.match(app, /canManageTeam=\{canReadTeam && canManageTeam\}/u);
   assert.match(workspace, /onOpenTeamAccess\?: \(\) => void;/u);
-  assert.match(workspace, /onOpenTeamAccess=\{onOpenTeamAccess\}/u);
+  assert.equal(
+    workspace.match(/onOpenTeamAccess=\{onOpenTeamAccess\}/gu)?.length,
+    2,
+    "Both the list and the open conversation receive it",
+  );
 
   // Secondary Open Team & access button renders only when denied and allowed.
-  assert.equal(
-    inbox.match(
-      /\{denied && onOpenTeamAccess \? <button type="button" className="wx-button wx-button-secondary" onClick=\{onOpenTeamAccess\}>\{t\("tenant\.actions\.openTeamAccess"\)\}<\/button> : null\}/gu,
-    )?.length,
-    2,
-    "Both Inbox alerts offer Open Team & access for permitted users",
+  assert.match(
+    inbox,
+    /\{denied && onOpenTeamAccess \? \(\s*<Button onClick=\{onOpenTeamAccess\}>\s*\{t\("tenant\.actions\.openTeamAccess"\)\}\s*<\/Button>\s*\) : null\}/u,
+  );
+  assert.match(
+    list,
+    /\{problem === "denied" && onOpenTeamAccess \? \(\s*<button\s+className="wx-button wx-button-secondary"\s+onClick=\{onOpenTeamAccess\}\s+type="button"\s*>\s*\{t\("inboxList\.openAccess"\)\}\s*<\/button>\s*\) : null\}/u,
   );
 
-  // Disabled New ticket exposes accessible context when access is denied.
+  // Disabled New conversation is described by the denied alert.
   assert.match(
-    inbox,
-    /disabled=\{!createReady \|\| denied\} aria-describedby=\{denied \? "inbox-new-ticket-unavailable" : undefined\} title=\{newTicketAccessNote\}/u,
+    list,
+    /aria-describedby=\{\s*problem === "denied" \? "inbox-list-problem" : undefined\s*\}[\s\S]*?disabled=\{problem === "denied"\}/u,
   );
-  assert.match(
-    inbox,
-    /\{canWrite && denied \? <small id="inbox-new-ticket-unavailable" className=\{styles\.notice\}>\{newTicketAccessNote\}<\/small> : null\}/u,
-  );
+  assert.match(list, /role="alert">\s*<p id="inbox-list-problem">/u);
 });
 
-test("Overview and Inbox i18n plural and Arabic parity (#1311)", async () => {
-  const app = await read("app/WasalXApp.tsx");
-  assert.match(
-    app,
-    /connectionIssues === 1\s*\?\s*"tenant\.overview\.requireAction\.one"\s*:\s*"tenant\.overview\.requireAction"/u,
-  );
-  assert.match(
-    app,
-    /connectionIssues === 1\s*\?\s*"tenant\.health\.requireRecovery\.one"\s*:\s*"tenant\.health\.requireRecovery"/u,
-  );
+test("Home actions stay distinct from the setup dialog in both languages (#1311, #1343)", () => {
+  const en = createTranslator(englishMessages);
+  const ar = createTranslator(arabicMessages);
+  assert.equal(en("tenant.actions.openTeamAccess"), "Open People");
+  assert.equal(ar("tenant.actions.openTeamAccess"), "فتح الأشخاص");
 
-  const en = createTranslator(englishTenantMessages);
-  const ar = createTranslator(arabicTenantMessages);
-
-  assert.equal(
-    en("tenant.overview.requireAction.one", { count: "1" }),
-    "1 requires action",
-  );
-  assert.equal(
-    en("tenant.overview.requireAction", { count: "2" }),
-    "2 require action",
-  );
-  assert.equal(
-    en("tenant.health.requireRecovery.one", { count: "1" }),
-    "1 requires recovery",
-  );
-  assert.equal(
-    en("tenant.health.requireRecovery", { count: "3" }),
-    "3 require recovery",
-  );
-  assert.equal(
-    en("tenant.overview.noNumbersConnected"),
-    "No numbers connected",
-  );
-  assert.equal(ar("tenant.overview.noNumbersConnected"), "لا توجد أرقام متصلة");
-  assert.equal(en("tenant.overview.openConnections"), "Open connections");
-  assert.equal(ar("tenant.overview.openConnections"), "فتح الاتصالات");
-  assert.equal(
-    en("tenant.health.reviewSystemHealth"),
-    "Review connection and delivery health",
-  );
-  assert.equal(
-    ar("tenant.health.reviewSystemHealth"),
-    "راجع سلامة الاتصالات وعمليات التسليم",
-  );
-  assert.equal(en("tenant.actions.openTeamAccess"), "Open Team & access");
-  assert.equal(ar("tenant.actions.openTeamAccess"), "فتح الفريق والصلاحيات");
-  assert.equal(
-    en("tenant.overview.attention.viewConnection"),
-    "Inspect connection",
-  );
-  assert.equal(ar("tenant.overview.attention.viewConnection"), "فحص الاتصال");
-  assert.equal(
-    en("tenant.overview.attention.viewDelivery"),
-    "Inspect delivery",
-  );
-  assert.equal(ar("tenant.overview.attention.viewDelivery"), "فحص التسليم");
-
-  // Overview attention CTAs must stay distinct from setup-dialog and
-  // connections-navigation labels in both locales to avoid accessible-name
-  // collisions when onboarding opens over Overview (#1343).
-  const attentionActionKeys = [
-    "tenant.overview.attention.viewConnection",
-    "tenant.overview.attention.viewDelivery",
-    "tenant.overview.attention.openReviews",
+  // Setup can open over Home, so an accessible name there must not match one on Home.
+  const homeActions = [
+    "home.need.reconnect",
+    "home.need.openNumber",
+    "home.need.openNumbers",
+    "home.need.openMessage",
+    "home.need.openReview",
+    "home.need.openReviews",
     "tenant.actions.openTeamAccess",
-    "tenant.actions.viewDetails",
   ];
-  const conflictingOverviewKeys = [
+  const setupActions = [
     "tenant.setup.actions.view",
     "tenant.setup.actions.start",
     "tenant.setup.actions.continue",
@@ -328,53 +136,20 @@ test("Overview and Inbox i18n plural and Arabic parity (#1311)", async () => {
     "tenant.setup.actions.cancel",
     "tenant.setup.actions.close",
     "tenant.metaSignup.view",
-    "tenant.overview.openConnections",
   ];
-  const locales = [
-    { locale: "en", translate: en },
-    { locale: "ar", translate: ar },
-  ];
-  for (const { locale, translate } of locales) {
-    for (const attentionKey of attentionActionKeys) {
-      const attentionLabel = translate(attentionKey).toLowerCase();
-      for (const otherKey of conflictingOverviewKeys) {
-        const otherLabel = translate(otherKey).toLowerCase();
-        assert.equal(
-          attentionLabel.includes(otherLabel) ||
-            otherLabel.includes(attentionLabel),
-          false,
-          `${locale} ${attentionKey} must not collide with ${otherKey}`,
-        );
+  for (const translate of [en, ar])
+    for (const home of homeActions)
+      for (const setup of setupActions) {
+        const [one, other] = [home, setup].map((key) => translate(key).toLowerCase());
+        assert.equal(one.includes(other) || other.includes(one), false, `${home} must not collide with ${setup}`);
       }
-    }
-  }
 
-  const addedKeys = [
-    "tenant.actions.openTeamAccess",
-    "tenant.overview.requireAction.one",
-    "tenant.overview.noNumbersConnected",
-    "tenant.overview.openConnections",
-    "tenant.overview.inProgressDeliveries",
-    "tenant.overview.attention.title",
-    "tenant.overview.attention.description",
-    "tenant.overview.attention.viewConnection",
-    "tenant.overview.attention.viewDelivery",
-    "tenant.overview.attention.openReviews",
-    "tenant.overview.attention.more",
-    "tenant.overview.attention.more.one",
-    "tenant.health.allServicesReady",
-    "tenant.health.reviewSystemHealth",
-    "tenant.health.requireRecovery.one",
-    "tenant.inbox.newTicketAccessRequired",
-  ];
-  for (const key of addedKeys) {
-    assert.ok(englishTenantMessages[key], `Missing EN key: ${key}`);
-    assert.ok(arabicTenantMessages[key], `Missing AR key: ${key}`);
-    assert.doesNotMatch(
-      arabicTenantMessages[key],
-      /وصل إكس/u,
-      `Arabic product copy must use WasalX brand consistently (${key})`,
-    );
+  const homeKeys = Object.keys(englishMessages).filter((key) => key.startsWith("home."));
+  assert.ok(homeKeys.length > 50);
+  for (const key of [...homeKeys, "tenant.actions.openTeamAccess"]) {
+    assert.ok(englishMessages[key], `Missing EN key: ${key}`);
+    assert.ok(arabicMessages[key], `Missing AR key: ${key}`);
+    assert.doesNotMatch(arabicMessages[key], /وصل إكس/u, `Arabic copy uses the WasalX brand (${key})`);
   }
 });
 
@@ -386,23 +161,23 @@ test("Inbox and GroupInbox guard deep-link loading before unavailable (#1347)", 
 
   assert.match(
     inbox,
-    /const conversationLoading = opening \|\| \(loading && Boolean\(selectedNumber\) && !detail\) \|\| Boolean\(active && selectedId && !detail && settledDetailId !== selectedId\);/u,
+    /const conversationLoading =\s*opening \|\|\s*\(loading && Boolean\(selectedNumber\) && !detail\) \|\|\s*Boolean\(active && selectedId && !detail && settledDetailId !== selectedId\);/u,
   );
   assert.match(
     inbox,
-    /<div className=\{styles\.conversation\} aria-busy=\{conversationLoading\}>/u,
+    /<div\s+aria-busy=\{conversationLoading\}\s+className=\{styles\.conversation\}/u,
   );
   assert.match(
     inbox,
-    /\{conversationLoading \? <p className=\{styles\.empty\}>\{t\("inbox\.loading"\)\}<\/p> : detail \? <>/u,
+    /\{conversationLoading \? \(\s*<p className=\{styles\.empty\}>\{t\("conversation\.loading"\)\}<\/p>\s*\) : detail \? \(\s*<>/u,
   );
   assert.match(
     inbox,
-    /if \(!selectedId\) \{ setSettledDetailId\(null\); setOpening\(false\); return; \}/u,
+    /if \(!selectedId\) \{\s*setSettledDetailId\(null\);\s*setOpening\(false\);\s*return;\s*\}/u,
   );
   assert.match(
     inbox,
-    /setSettledDetailId\(selectedId\); setOpening\(false\);/u,
+    /setSettledDetailId\(selectedId\);\s*setOpening\(false\);/u,
   );
 
   assert.match(
@@ -419,7 +194,7 @@ test("Inbox and GroupInbox guard deep-link loading before unavailable (#1347)", 
   );
   assert.match(
     groupInbox,
-    /\{groupLoading \? <p>\{t\("groups\.loading"\)\}<\/p> : !group \? <p>\{t\(selectedGroup \? "groups\.unavailable" : "groups\.choose"\)\}<\/p> : <>/u,
+    /\{groupLoading \|\| !group \? <>[\s\S]*?\{groupLoading \? <p className="wx-group-state" role="status">\{t\("groups\.loading"\)\}<\/p>\s*: <EmptyNote icon="chat" title=\{t\(selectedGroup \? "groups\.unavailable" : "groups\.choose"\)\} \/>\}\s*<\/> : <>/u,
   );
 });
 
@@ -430,7 +205,7 @@ test("Inbox and GroupInbox keep loaded detail mounted during list refresh (#1383
   ]);
 
   const conversationExpr = inbox.match(
-    /const conversationLoading = ([^;]+);/u,
+    /const conversationLoading =\s*([^;]+);/u,
   )?.[1];
   assert.ok(conversationExpr, "Missing conversationLoading in app/Inbox.tsx");
   const evalConversationLoading = (context) =>
@@ -549,86 +324,62 @@ test("Inbox and GroupInbox keep loaded detail mounted during list refresh (#1383
 });
 
 test("Inbox and GroupInbox isolate mixed-script card text with inline bdi (#1347)", async () => {
-  const [inbox, groupInbox] = await Promise.all([
-    read("app/Inbox.tsx"),
-    read("app/GroupInbox.tsx"),
-  ]);
+  const [inbox, row, privateThread, groupInbox, header, thread, composerParts, details] =
+    await Promise.all([
+      read("app/Inbox.tsx"),
+      read("app/conversation/ConversationRow.tsx"),
+      read("app/conversation/Thread.tsx"),
+      read("app/GroupInbox.tsx"),
+      read("app/conversation/ConversationHeader.tsx"),
+      read("app/conversation/GroupThread.tsx"),
+      read("app/conversation/GroupComposerParts.tsx"),
+      read("app/conversation/GroupDetails.tsx"),
+    ]);
 
+  assert.match(row, /<b className=\{styles\.name\} dir="auto">\s*\{item\.name\}\s*<\/b>/u);
+  assert.match(row, /<bdi>#\{item\.ticket_number\}<\/bdi>/u);
+  assert.match(privateThread, /<bdi dir="auto">\{detail\.title\}<\/bdi>/u);
   assert.match(
     inbox,
-    /<strong><bdi dir="auto">\{row\.title\}<\/bdi><\/strong>/u,
+    /<ConversationHeader\s[\s\S]*?name=\{detail \? name : ticketName \|\| `#\$\{selectedNumber\}`\}/u,
   );
-  assert.match(
-    inbox,
-    /<small><bdi dir="auto">\{row\.team\}<\/bdi> · <bdi dir="auto">\{row\.owner \|\| t\("inbox\.unassigned"\)\}<\/bdi><\/small>/u,
-  );
-  assert.match(
-    inbox,
-    /<h2 ref=\{heading\} tabIndex=\{-1\}><bdi dir="auto">\{detail\.title\}<\/bdi><\/h2>/u,
-  );
+  assert.match(inbox, /<bdi>#\{detail\.number\}<\/bdi>/u);
   assert.doesNotMatch(
-    inbox,
+    `${inbox}${row}${privateThread}`,
     /<(?:strong|small|h2)\b[^>]*\bdir="auto"/u,
     "Inbox block titles and metadata inherit document direction and wrap dynamic text in bdi",
   );
 
-  assert.match(groupInbox, /<b><bdi dir="auto">\{item\.name\}<\/bdi><\/b>/u);
+  // The group name goes to the shared header; people, quotes and files isolate theirs.
   assert.match(
     groupInbox,
-    /<h2 ref=\{heading\} tabIndex=\{-1\}><bdi dir="auto">\{group\.name\}<\/bdi><\/h2>/u,
+    /<ConversationHeader name=\{group\.name\} group headingRef=\{heading\}/u,
   );
-  assert.doesNotMatch(
-    groupInbox,
-    /<(?:b|h2)\b[^>]*\bdir="auto"/u,
-    "GroupInbox card and header titles inherit document direction and wrap dynamic text in bdi",
-  );
+  assert.match(header, /<h2[^>]*>\s*<bdi>\{name\}<\/bdi>\s*<\/h2>/u);
+  assert.match(composerParts, /<bdi>\{person\.name\}<\/bdi>/u);
+  assert.match(composerParts, /<bdi>\{file\.filename\}<\/bdi>/u);
+  assert.match(details, /<bdi dir="auto">\{name\}<\/bdi>/u);
+  for (const source of [groupInbox, header, thread, composerParts, details])
+    assert.doesNotMatch(
+      source,
+      /<(?:b|h2)\b[^>]*\bdir="auto"/u,
+      "Group titles inherit document direction and wrap dynamic text in bdi",
+    );
 });
 
 test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)", async () => {
-  const [deliveries, app] = await Promise.all([
-    read("app/Deliveries.tsx"),
-    read("app/WasalXApp.tsx"),
-  ]);
+  const deliveries = await read("app/Deliveries.tsx");
   const arTenant = createTranslator(arabicTenantMessages);
   const arCases = createTranslator(arabicCaseMessages);
   const enCases = createTranslator(englishCaseMessages);
 
-  assert.equal(
-    arTenant("tenant.notifications.deliveryReview", { reference: "#32003" }),
-    "يحتاج التسليم \u2068#32003\u2069 إلى الانتباه",
-  );
   assert.equal(
     arTenant("tenant.deliveries.table.openCase", { reference: "#32003" }),
     "فتح الحالة \u2068#32003\u2069",
   );
   assert.equal(
     arCases("groups.ticketSaved", { number: "32003" }),
-    "تم حفظ التذكرة \u2066#32003\u2069.",
-  );
-  assert.equal(
-    arTenant("tenant.notifications.deliveryReview", {
-      reference: arTenant("tenant.deliveries.table.noCase"),
-    }),
-    "يحتاج التسليم \u2068لا توجد حالة دعم\u2069 إلى الانتباه",
-  );
-  assert.equal(
-    app.match(/t\("tenant\.notifications\.deliveryReview"/gu)?.length,
-    2,
-    "Overview Attention and NotificationCenter both use deliveryReview",
-  );
-
-  assert.equal(
-    arTenant("tenant.notifications.needReview.one", { count: "١" }),
-    "يحتاج عنصر واحد إلى المراجعة",
-  );
-  assert.doesNotMatch(
-    arabicTenantMessages["tenant.notifications.needReview.one"],
-    /عناصر/u,
-  );
-  assert.equal(arTenant("tenant.deliveries.detail.receipts.one"), "تأكيد");
-  assert.notEqual(
-    arabicTenantMessages["tenant.deliveries.detail.receipts.one"],
-    arabicTenantMessages["tenant.deliveries.detail.receipts"],
+    "فُتحت الحالة \u2066#32003\u2069",
   );
 
   assert.match(
@@ -640,7 +391,7 @@ test("Arabic BiDi isolation, singular grammar, and Delivery channel copy (#1347)
   assert.equal(arCases("inbox.channel.whatsapp"), "واتساب");
 });
 
-test("Team view organizes 3 URL-synced tabs, count badges, member search, and RBAC (#1380)", async () => {
+test("Team view keeps its URL-synced screens, attention count, member search, and RBAC (#1380)", async () => {
   const [app, team, supportTeams, teamCss, tenantUi] = await Promise.all([
     read("app/WasalXApp.tsx"),
     read("app/TeamAccess.tsx"),
@@ -650,8 +401,8 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   ]);
 
   // URL round-trip and unknown/restricted tab fallbacks.
-  const allTeamTabs = ["members", "teams", "accounts"];
-  const readOnlyTeamTabs = ["members", "accounts"];
+  const allTeamTabs = ["members", "teams", "accounts", "roles"];
+  const readOnlyTeamTabs = ["members", "accounts", "roles"];
   assert.equal(
     readUrlEnumParam("?view=team&tab=teams", "tab", allTeamTabs, "members"),
     "teams",
@@ -701,31 +452,25 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
     `${origin}/app?view=team`,
   );
 
-  // 3-tab .tabs workspace with ARIA roles, RTL-aware arrow keyboarding, and count/attention badges.
+  // Settings lists People and Teams; the address picks the screen and the attention count sits on its button.
   assert.match(
     team,
-    /const TEAM_TABS = \["members", "teams", "accounts"\] as const;/u,
+    /const TEAM_TABS = \["members", "teams", "accounts", "roles"\] as const;/u,
   );
   assert.match(
     team,
-    /className="tabs team-tabs"\s+role="tablist"\s+aria-label=\{t\("tenant\.team\.tabs\.label"\)\}/u,
+    /const PEOPLE_TABS: readonly TeamTab\[\] = \["members", "accounts", "roles"\];/u,
+  );
+  assert.doesNotMatch(team, /role="tab(?:list|panel)?"/u);
+  assert.match(team, /<nav aria-label=\{t\("people\.more"\)\}/u);
+  assert.match(
+    team,
+    /className="team-account-attention"\s+filled\s+hue=\{accountDanger \? "coral" : "amber"\}\s+icon="alert"/u,
   );
   assert.match(
     team,
-    /role="tab"\s+aria-selected=\{activeTab === item\}\s+aria-controls=\{`team-panel-\$\{item\}`\}/u,
+    /<span className="sr-only">[\s\S]{0,60}t\("people\.accountsAttention"\)/u,
   );
-  assert.match(
-    team,
-    /id=\{`team-panel-\$\{activeTab\}`\}\s+role="tabpanel"\s+aria-labelledby=\{`team-tab-\$\{activeTab\}`\}/u,
-  );
-  assert.match(
-    team,
-    /event\.key === "ArrowRight"\s*\?\s*\(direction === "rtl" \? -1 : 1\)\s*:\s*\(direction === "rtl" \? 1 : -1\)/u,
-  );
-  assert.match(team, /tenant\.team\.tabs\.pendingBadge/u);
-  assert.match(team, /tenant\.team\.tabs\.attentionLabel/u);
-  assert.match(team, /team-tab-badge-warning/u);
-  assert.match(team, /team-tab-badge-danger/u);
   assert.match(
     supportTeams,
     /onCountChange\?\.\(\{ count: teams\.length, hasMore: cursor !== null \}\)/u,
@@ -736,7 +481,7 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   );
   assert.match(
     app,
-    /if \(nextView !== "automation" && nextView !== "settings" && nextView !== "team"\) url\.searchParams\.delete\("tab"\);/u,
+    /if \(nextView !== "automation" && nextView !== "rules" && nextView !== "groups"\) url\.searchParams\.delete\("tab"\);[\s\S]*nextView === "team" \|\| nextView === "automation" \|\| nextView === "rules"\) && target\.tab\) url\.searchParams\.set\("tab", target\.tab\)/u,
   );
   assert.match(
     app,
@@ -746,16 +491,16 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   // In-page / Toolbar member search filter + Empty no-matches state with one-click clear.
   assert.match(
     team,
-    /<Toolbar query=\{memberQuery\} setQuery=\{updateMemberQuery\} placeholder=\{t\("tenant\.team\.search\.placeholder"\)\}>/u,
+    /<Toolbar\s+query=\{memberQuery\}\s+setQuery=\{updateMemberQuery\}\s+placeholder=\{t\("tenant\.team\.search\.placeholder"\)\}\s*>/u,
   );
-  assert.match(team, /tenant\.team\.search\.noMembersTitle/u);
-  assert.match(team, /tenant\.team\.search\.noInvitationsTitle/u);
-  assert.match(team, /tenant\.team\.search\.clear/u);
+  assert.match(
+    team,
+    /<EmptyNote\s+action=\{\s*searchNeedle \? \(\s*<Button onClick=\{clearMemberQuery\}>\s*\{t\("tenant\.team\.search\.clear"\)\}[\s\S]{0,180}title=\{t\(\s*searchNeedle \? "people\.noMatches" : "people\.empty",?\s*\)\}/u,
+  );
   assert.match(tenantUi, /export function Empty\(\{\s*title,\s*body,\s*action,/u);
 
-  // Forced-colors and mobile parity rules live in TeamAccess.css.
-  assert.match(teamCss, /@media \(forced-colors: active\)/u);
-  assert.match(teamCss, /\.team-tab-panel > \.panel/u);
+  // Phone cards live in TeamAccess.css.
+  assert.match(teamCss, /\.team-members-table tbody tr/u);
 
   // Existing RBAC boundaries remain fail-closed and untouched.
   assert.deepEqual(
@@ -770,46 +515,42 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   assert.match(app, /const canManageTeam = can\(role, "team:write"\);/u);
   assert.match(
     team,
-    /const activeTab: TeamTab = tab === "teams" && !hasSupportTeams \? "members" : tab;/u,
+    /const allowed = hasSupportTeams \? TEAM_TABS : PEOPLE_TABS;/u,
   );
   assert.match(team, /data\.capabilities\.can_invite/u);
   assert.match(
     team,
-    /data\.capabilities\.can_manage_members && !\(role === "tenant_admin" && member\.role === "tenant_owner"\)/u,
+    /role === "tenant_admin" && personRole === "tenant_owner"/u,
   );
-  assert.match(team, /owner=\{role==="tenant_owner"\}/u);
+  assert.match(
+    team,
+    /data\.capabilities\.can_manage_members\s*\? ownerOnly\(member\.role\)\s*\? "owner"/u,
+  );
+  assert.match(team, /owner=\{role === "tenant_owner"\}/u);
 
   // EN and AR copy parity for all new Team tab & search keys.
   const en = createTranslator(englishTenantMessages);
   const ar = createTranslator(arabicTenantMessages);
   const teamKeys = [
-    "tenant.team.tabs.label",
-    "tenant.team.tabs.members",
-    "tenant.team.tabs.teams",
-    "tenant.team.tabs.accounts",
-    "tenant.team.tabs.pendingBadge",
-    "tenant.team.tabs.attentionLabel",
     "tenant.team.search.placeholder",
     "tenant.team.search.count",
     "tenant.team.search.clear",
-    "tenant.team.search.noMembersTitle",
-    "tenant.team.search.noMembersBody",
-    "tenant.team.search.noInvitationsTitle",
-    "tenant.team.search.noInvitationsBody",
   ];
-  for (const key of teamKeys) {
-    assert.ok(englishTenantMessages[key], `Missing EN key: ${key}`);
-    assert.ok(arabicTenantMessages[key], `Missing AR key: ${key}`);
-    assert.notEqual(englishTenantMessages[key], arabicTenantMessages[key]);
+  const peopleKeys = [
+    "people.more",
+    "people.accounts",
+    "people.accountsAttention",
+    "people.roles.title",
+    "people.noMatches",
+    "people.past",
+  ];
+  for (const key of [...teamKeys, ...peopleKeys]) {
+    assert.ok(englishMessages[key], `Missing EN key: ${key}`);
+    assert.ok(arabicMessages[key], `Missing AR key: ${key}`);
+    assert.notEqual(englishMessages[key], arabicMessages[key]);
   }
-  assert.equal(en("tenant.team.tabs.members"), "Members & invitations");
-  assert.equal(en("tenant.team.tabs.teams"), "Support teams");
-  assert.equal(en("tenant.team.tabs.accounts"), "Ticket accounts");
-  assert.equal(ar("tenant.team.tabs.members"), "الأعضاء والدعوات");
-  assert.equal(ar("tenant.team.tabs.teams"), "فرق الدعم");
-  assert.equal(ar("tenant.team.tabs.accounts"), "حسابات التذاكر");
-  assert.equal(en("tenant.team.tabs.pendingBadge", { count: "2" }), "2 pending");
-  assert.equal(ar("tenant.team.tabs.pendingBadge", { count: "٢" }), "٢ معلّقة");
+  assert.equal(englishMessages["people.accounts"], "Case accounts");
+  assert.equal(arabicMessages["people.accounts"], "حسابات الحالات");
   assert.equal(
     en("tenant.team.search.count", { visible: "1", total: "4" }),
     "1 of 4",
@@ -820,38 +561,7 @@ test("Team view organizes 3 URL-synced tabs, count badges, member search, and RB
   );
 });
 
-test("Team tab badge resets nested span cascade for tone and forced-colors parity (#1380)", async () => {
-  const teamCss = await read("app/TeamAccess.css");
-
-  // Nested spans inside .team-tab-badge (such as the ! glyph) reset globals.css .tabs button span margin and inherit badge tone + forced-colors text.
-  assert.match(
-    teamCss,
-    /\.team-tabs button \.team-tab-badge span \{\s*margin-inline-start: 0;\s*color: inherit;\s*\}/u,
-  );
-  const dangerBadgeIndex = teamCss.indexOf(
-    ".team-tabs button .team-tab-badge-danger",
-  );
-  const nestedSpanIndex = teamCss.indexOf(
-    ".team-tabs button .team-tab-badge span",
-  );
-  assert.ok(
-    dangerBadgeIndex > 0 && nestedSpanIndex > dangerBadgeIndex,
-    "Nested badge span rule follows badge variant rules in non-descending specificity order",
-  );
-});
-
-test("Team active-tab scrollIntoView depends on boolean hasData, not data identity (#1380)", async () => {
-  const team = await read("app/TeamAccess.tsx");
-
-  assert.match(team, /const hasData = Boolean\(data\);/u);
-  assert.match(
-    team,
-    /useLayoutEffect\(\(\) => \{\s*if \(hasData\) tabsRef\.current\?\.querySelector<HTMLElement>\(`#team-tab-\$\{activeTab\}`\)\?\.scrollIntoView\(\{ block: "nearest", inline: "nearest" \}\);\s*\}, \[activeTab, hasData\]\);/u,
-  );
-  assert.doesNotMatch(team, /scrollIntoView[\s\S]{0,80}\[activeTab,\s*data\]/u);
-});
-
-test("SupportTeams reports paginated hasMore count, renders partial badge, and clears on 401/403 denial (#1380)", async () => {
+test("SupportTeams reports paginated hasMore count and clears on 401/403 denial (#1380)", async () => {
   const [app, team, supportTeams] = await Promise.all([
     read("app/WasalXApp.tsx"),
     read("app/TeamAccess.tsx"),
@@ -874,25 +584,10 @@ test("SupportTeams reports paginated hasMore count, renders partial badge, and c
     team,
     /supportTeamCount\?: \{ count: number; hasMore: boolean \} \| null/u,
   );
-  assert.match(
-    team,
-    /supportTeamCount\.hasMore\s*\?\s*\(\s*<span title=\{t\("tenant\.list\.loadedRecords"\)\}>\s*<bdi dir="ltr" aria-hidden="true">\{formatNumber\(supportTeamCount\.count, locale\)\}\+<\/bdi>\s*<span className="sr-only">[\s\S]{0,160}tenant\.team\.tabs\.moreCountLabel[\s\S]{0,160}<\/span>\s*<\/span>\s*\)\s*:\s*\(\s*<span>\{formatNumber\(supportTeamCount\.count, locale\)\}<\/span>\s*\)/u,
-  );
-
-  const en = createTranslator(englishTenantMessages);
-  const ar = createTranslator(arabicTenantMessages);
-  assert.equal(
-    en("tenant.team.tabs.moreCountLabel", { count: "50" }),
-    "50 or more loaded",
-  );
-  assert.equal(
-    ar("tenant.team.tabs.moreCountLabel", { count: "٥٠" }),
-    "٥٠ أو أكثر محمّلة",
-  );
 });
 
 test("Team copy avoids control API leaks and matches E.164 validation (#1377)", async () => {
-  const team = await read("app/TeamAccess.tsx");
+  const team = await read("app/people/MemberPanel.tsx");
 
   for (const [key, value] of Object.entries(englishMessages)) {
     assert.doesNotMatch(
@@ -909,7 +604,7 @@ test("Team copy avoids control API leaks and matches E.164 validation (#1377)", 
     );
   }
   assert.doesNotMatch(
-    arabicTenantMessages["tenant.team.member.protection"],
+    arabicMessages["people.member.self"],
     /وصل إكس/u,
   );
 
@@ -970,7 +665,7 @@ test("ServiceAccess uses defined panel inset classes and BiDi legacy-account iso
   );
 });
 
-test("Team and Mailbox secondary section CTAs stay secondary while Invite remains primary (#1377)", async () => {
+test("People, Teams and Email each show one primary action beside the page title (#1377)", async () => {
   const [team, supportTeams, mailbox] = await Promise.all([
     read("app/TeamAccess.tsx"),
     read("app/SupportTeams.tsx"),
@@ -979,27 +674,55 @@ test("Team and Mailbox secondary section CTAs stay secondary while Invite remain
 
   assert.match(
     team,
-    /<button className="button primary icon-action" onClick=\{\(\) => setInviteOpen\(true\)\}><MarketingIcon name="plus" \/>\{t\("tenant\.team\.actions\.invite"\)\}<\/button>/u,
+    /<PageActions>\s*<Button\s+className=\{styles\.invite\}\s+onClick=\{\(\) => setInviteOpen\(true\)\}\s+variant="primary"\s*>\s*<MarketingIcon name="plus" \/>\s*\{t\("tenant\.team\.actions\.invite"\)\}\s*<\/Button>/u,
   );
   assert.match(
     supportTeams,
-    /<button type="button" className="button secondary icon-action" disabled=\{blocked\} onClick=\{\(\) => void open\("new"\)\}><MarketingIcon name="plus" \/>\{t\("teamsAdmin\.createTeam"\)\}<\/button>/u,
+    /<button type="button" className=\{`wx-button wx-button-primary \$\{styles\.create\}`\} disabled=\{blocked\} onClick=\{\(\) => void open\("new"\)\}><MarketingIcon name="plus" \/><span>\{t\("teamsAdmin\.createTeam"\)\}<\/span><\/button>/u,
   );
   assert.match(
     mailbox,
-    /<button type="button" className="button secondary icon-action" disabled=\{disabled \|\| !canCreate\} onClick=\{\(\) => void open\(null\)\}><MarketingIcon name="plus" \/>\{t\("mailboxes\.create"\)\}<\/button>/u,
+    /<button type="button" className=\{`wx-button wx-button-primary \$\{styles\.create\}`\} disabled=\{disabled \|\| !canCreate\} onClick=\{\(\) => void open\(null\)\}><MarketingIcon name="plus" \/><span>\{t\("mailboxes\.create"\)\}<\/span><\/button>/u,
   );
+  // Teams replaces People, and the open record's Save replaces Create, so two primary actions never meet.
+  assert.match(
+    team,
+    /if \(showsTeams\) return <div className="team-layout">\{supportTeams\}<\/div>;/u,
+  );
+  assert.match(
+    supportTeams,
+    /<PageActions>\{selected !== null\s*\? editing \? <Button form="team-form" [^>]*variant="primary"/u,
+  );
+  assert.match(
+    mailbox,
+    /<PageActions>\{editing\s*\? selected\?\.active \? null : <Button form="mailbox-form" [^>]*variant="primary"/u,
+  );
+  for (const source of [team, supportTeams, mailbox])
+    assert.equal(source.match(/<PageActions>/gu)?.length, 1);
 });
 
 test("Decorative status glyphs and avatars in TeamAccess and WorkspaceAccess are aria-hidden (#1377)", async () => {
-  const [team, workspaceAccess] = await Promise.all([
-    read("app/TeamAccess.tsx"),
+  const [kit, workspaceAccess, ...people] = await Promise.all([
+    read("app/design-system/kit.tsx"),
     read("app/WorkspaceAccess.tsx"),
+    read("app/TeamAccess.tsx"),
+    read("app/people/InvitationPanel.tsx"),
+    read("app/people/InviteDialog.tsx"),
+    read("app/people/MemberPanel.tsx"),
+    read("app/people/PanelFeedback.tsx"),
+    read("app/people/RolesTable.tsx"),
+    read("app/people/SupportAccess.tsx"),
   ]);
+  const team = people.join("\n");
 
+  // Initials come only from the shared Avatar, which hides itself.
+  assert.match(
+    kit.slice(kit.indexOf("export function Avatar(")),
+    /^[\s\S]{0,900}?<span\s+aria-hidden="true"/u,
+  );
   assert.match(
     team,
-    /<span className="avatar small" aria-hidden="true">\{formatInitials\(item\.operator_display_name, locale\) \|\| "OP"\}<\/span>/u,
+    /<Avatar\s+initials=\{formatInitials\(request\.operator_display_name, locale\) \|\| "OP"\}/u,
   );
   assert.doesNotMatch(
     team,
@@ -1008,12 +731,8 @@ test("Decorative status glyphs and avatars in TeamAccess and WorkspaceAccess are
   );
   assert.doesNotMatch(
     team,
-    /<span className="avatar small">/u,
-    "SupportAccess avatar.small must set aria-hidden=true",
-  );
-  assert.match(
-    team,
-    /<p className="support-origin-note"><span aria-hidden="true">i<\/span>\{t\("tenant\.support\.originNote"\)\}<\/p>/u,
+    /className="avatar/u,
+    "People and support access use the shared Avatar",
   );
 
   assert.doesNotMatch(
@@ -1028,8 +747,9 @@ test("Decorative status glyphs and avatars in TeamAccess and WorkspaceAccess are
 });
 
 test("Horizontally scrollable nav, tab, and table containers establish a positioned containing block (#1410)", async () => {
-  const [globals, metaCostCss, platformCss] = await Promise.all([
+  const [globals, shellCss, metaCostCss, platformCss] = await Promise.all([
     read("app/globals.css"),
+    read("app/Shell.module.css"),
     read("app/MetaCostUsage.module.css"),
     read("app/platform/PlatformConsole.module.css"),
   ]);
@@ -1045,17 +765,7 @@ test("Horizontally scrollable nav, tab, and table containers establish a positio
   };
 
   expectPositionedRule(globals, /\.tabs\{([^}]*)\}/u, ".tabs");
-  expectPositionedRule(globals, /\.settings-nav\{([^}]*)\}/u, ".settings-nav");
-  expectPositionedRule(
-    globals,
-    /\.delivery-workspace-switch\{([^}]*)\}/u,
-    ".delivery-workspace-switch",
-  );
-  expectPositionedRule(
-    globals,
-    /\.workflow-palette\{([^}]*)\}/u,
-    ".workflow-palette",
-  );
+  expectPositionedRule(shellCss, /\.tabs\s*\{([^}]*)\}/u, "Shell .tabs");
   expectPositionedRule(globals, /\.table-scroll\{([^}]*)\}/u, ".table-scroll");
   expectPositionedRule(
     metaCostCss,

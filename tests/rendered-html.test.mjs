@@ -55,27 +55,32 @@ test("server-renders the WasalX operational portal", async () => {
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
   const html = await response.text();
-  assert.match(html, /<title>Operational overview · WasalX<\/title>/i);
+  assert.match(html, /<title>Home · WasalX<\/title>/i);
   assert.doesNotMatch(html, /WasalX · WasalX/i);
-  assert.match(html, /Operational overview/);
-  assert.match(html, /Northstar Logistics/);
-  assert.match(html, /aria-label="Rules"/);
-  assert.match(html, /Workspace(?:<!-- -->)? needs attention/);
-  assert.match(html, /Case workspace needs attention/);
+  assert.match(html, /<h1[^>]*>Home<\/h1>/);
+  assert.match(html, /Northstar Services/);
+  assert.match(html, /href="\/app\?view=library"/);
+  // Home counts what needs a person in the navigation and lists the first of it in words.
+  const [, attention] = html.match(/aria-label="Home, (\d+) needs? attention"/) ?? [];
+  assert.ok(Number(attention) > 3, "the fixture has more to do than Home lists at first");
+  assert.match(html, new RegExp(`See all (?:<!-- -->)?${attention}\\b`, "u"));
+  assert.match(html, /Returns desk\u2069 is disconnected/u);
+  assert.match(html, /Was this reply sent\?/);
+  assert.match(html, /A reply was not sent/);
   assert.doesNotMatch(html, /Your site is taking shape|react-loading-skeleton/);
 });
 
 test("includes semantic navigation without promotional social images", async () => {
   const html = await (await render()).text();
   assert.doesNotMatch(html, /wasalx-social\.png/);
-  assert.match(html, /aria-label="Primary navigation"/);
-  assert.match(html, /aria-label="Switch to (?:light|dark) theme"/);
+  assert.match(html, /aria-label="Main navigation"/);
+  assert.match(html, /title="Your account"/);
 });
 
 test("rules sample keeps an explicit accessible label with prefilled text", async () => {
   const html = await (await render("/app?view=rules")).text();
   assert.match(html, /<label for="rule-test-sample">/);
-  assert.match(html, /<span id="rule-test-sample-label">Sample WhatsApp message<\/span>/);
+  assert.match(html, /<span id="rule-test-sample-label">Message<\/span>/);
   assert.match(html, /<textarea[^>]*id="rule-test-sample"[^>]*aria-labelledby="rule-test-sample-label"[^>]*>[^<]+<\/textarea>/);
 });
 
@@ -107,7 +112,7 @@ test("server-renders the public product landing page", async () => {
   assert.match(html, /One shared inbox for your team · WasalX/iu);
   assert.match(html, /All your conversations/iu);
   assert.match(html, /Your team’s workspace/iu);
-  assert.match(html, /Shipment #4821/iu);
+  assert.match(html, /Request #4821/iu);
   assert.match(html, /Handed over by bot/iu);
   assert.match(html, /mailto:contact@example\.invalid/u);
   assert.match(html, /Customer support/u);

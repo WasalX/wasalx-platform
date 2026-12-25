@@ -1,3 +1,6 @@
+import { openNumberSections } from "../helpers/number-sections";
+import { arabicNumberMessages } from "../../lib/i18n/messages/ar/number";
+import { englishNumberMessages } from "../../lib/i18n/messages/en/number";
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from "@playwright/test";
 import type { MetaSignupAttemptView } from "../../lib/meta-signup-contract";
@@ -20,6 +23,8 @@ export function consumeExpectedReconnectDenial(page: Page, message: ConsoleMessa
 
 /** Browser fixtures only: no actual Graph authorization or connection rotation. */
 export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role: string, testInfo: TestInfo) {
+  await openNumberSections(page);
+  const numberMessages = locale === "ar" ? arabicNumberMessages : englishNumberMessages;
   const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
   const t = (key: string) => messages[key]!;
   const alpha = "12000000-0000-4000-8000-000000000081";
@@ -139,6 +144,8 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
       await expect(details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toHaveCount(0);
       return null;
     }
+    // A number that is opened again starts from its overview.
+    await details.getByRole("tab", { name: numberMessages["number.tab.account"], exact: true }).click();
     // #1510: Replace stays enabled with an empty token; pressing it names the token (checked at the end of this journey).
     await expect(details.getByRole("button", { name: t("tenant.connection.metaCredential.replace"), exact: true })).toBeEnabled();
     await pressWhenReady(button, "Enter");
@@ -273,7 +280,7 @@ export async function metaReconnectJourney(page: Page, locale: "en" | "ar", role
   await expect(section!).toHaveCount(0); await callback("late-after-navigation");
   expect(writes.filter(write => write.path.endsWith("/exchange"))).toHaveLength(exchanges);
   await details.getByRole("button", { name: t("tenant.metaSignup.reconnect.open"), exact: true }).click();
-  await expect(details.locator('#meta-signup-heading').locator('..').getByText("Access Beta", { exact: true })).toBeVisible();
+  await expect(details.locator('section[aria-labelledby="meta-signup-heading"]').getByText("Access Beta", { exact: true })).toBeVisible();
 
   // Even an actor-readable view from another target/purpose is never accepted by this surface.
   for (const wrong of [initial(beta), { ...initial(), purpose: "NEW_NUMBER" as const, target: undefined }]) {
