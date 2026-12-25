@@ -2760,4 +2760,11 @@ export const arabicTenantMessages = {
   "tenant.quickJump.resultsCount": "{count} نتائج",
   "tenant.quickJump.resultsCountOne": "نتيجة واحدة",
   "tenant.quickJump.closeLabel": "إغلاق البحث السريع",
+  "tenant.audit.category.billing": "غيّر الفوترة",
+  "tenant.audit.category.release": "غيّر إصدارًا",
+  "tenant.audit.category.account": "غيّر حسابًا",
+  "tenant.audit.category.platform": "غيّر إعدادًا في المنصة",
+  "tenant.audit.category.developer": "غيّر وصول المطورين",
+  "tenant.audit.category.notification": "غيّر الإشعارات",
+  "tenant.audit.category.template": "غيّر قالب رسالة",
 } as const satisfies DictionaryFor<typeof englishTenantMessages>;

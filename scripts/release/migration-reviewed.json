@@ -231,5 +231,7 @@
   {"file": "0230_platform_feature_rollouts.sql", "sha256": "52e514696df3ae6028987e225a767b93328ebfa5d3ba0e7cc32dcfc73bcc132f", "destructive": false},
   {"file": "0231_platform_settings_history_index.sql", "sha256": "eb0a42b16db41bee42ca6845fd9e00293de2efd9ebd451c5f49b647ae7ac3841", "destructive": false},
   {"file": "0232_platform_meta_webhook_apps.sql", "sha256": "5fd044a491176036fd7e7e569ed1573bb8d47d5cc10aeac34915631c79841527", "destructive": false},
-  {"file": "0233_billing.sql", "sha256": "01a34c8f382b12ba184fbb58f2b7c6aa5b58a376a86667db8cbf27936b0f0d51", "destructive": false}
+  {"file": "0233_billing.sql", "sha256": "01a34c8f382b12ba184fbb58f2b7c6aa5b58a376a86667db8cbf27936b0f0d51", "destructive": false},
+  {"file": "0234_audit_filters_and_platform_log.sql", "sha256": "a4ec245e4c2fc8abbdf8ff879f0180f0d7ed4cff6f214317d9f4c4b18c37c271", "destructive": false},
+  {"file": "0235_audit_filter_indexes.sql", "sha256": "198f29eb657d5e6807ea9780c58f6130a244d71ff2ab269e556c24fd842ffaac", "destructive": false}
 ]

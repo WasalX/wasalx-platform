@@ -11,6 +11,27 @@ export type PlatformTenantFilter = {
   cursor?: string;
 };
 
+export type PlatformAuditFilter = {
+  tenantId?: string;
+  operator?: string;
+  includeReads: boolean;
+  from?: string;
+  to?: string;
+  /** The database's own timestamp text, so its microseconds survive the round trip. */
+  cursor?: { time: string; id: string };
+  limit: number;
+  exporting: boolean;
+};
+
+export type PlatformAuditPage = {
+  items: Array<{
+    id: string; created_at: string; operator_subject: string; operator_name: string | null; is_self: boolean;
+    action: string; target_type: string; target_id: string; tenant_id: string | null; tenant_name: string | null;
+    details: unknown; request_id: string;
+  }>;
+  next_cursor: { time: string; id: string } | null;
+};
+
 export type PlatformUsageWindow = {
   tenantId: string;
   from: string;
@@ -162,6 +183,15 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
       "SELECT app.operator_platform_operations_overview($1,$2) AS result",
       [operator.subject, requestId],
     );
+  }
+
+  async audit(filter: PlatformAuditFilter, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction(
+      "SELECT app.operator_platform_audit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS result",
+      [operator.subject, requestId, filter.tenantId ?? null, filter.operator ?? null, filter.includeReads,
+        filter.from ?? null, filter.to ?? null, filter.cursor?.time ?? null, filter.cursor?.id ?? null,
+        filter.limit, filter.exporting],
+    ) as Promise<PlatformAuditPage>;
   }
 
   async tenants(

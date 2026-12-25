@@ -7,6 +7,7 @@ import { NativeDateField, ScrollRegion } from "../tenant-ui";
 import { LocaleSwitcher } from "../LocaleSwitcher";
 import { MarketingIcon, type IconName } from "../MarketingIcon";
 import { EmptyNote, IconTile, Tag } from "../design-system/kit";
+import { PlatformAudit } from "./PlatformAudit";
 import { MetaDeletionReview } from "./MetaDeletionReview";
 import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import { useVisibleRefresh } from "../use-visible-refresh";
@@ -46,6 +47,7 @@ const PLATFORM_PLACES = [
   { id: "billing", icon: "money", label: "operatorBilling.title" },
   { id: "costs", icon: "chart", label: "operator.navigation.costs" },
   { id: "reviews", icon: "list", label: "operator.navigation.reviews", needs: "reviews:manage" },
+  { id: "audit", icon: "clock", label: "operator.navigation.auditShort" },
   { id: "operators", icon: "people", label: "operator.navigation.operators", needs: "operators:manage" },
   { id: "settings", icon: "sliders", label: "operator.navigation.settings", needs: "settings:manage" },
 ] as const satisfies readonly { id: string; icon: IconName; label: string; needs?: PlatformPermission }[];
@@ -481,6 +483,7 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
             </section>
           ) : null}
 
+          {view.place === "audit" ? <PlatformAudit csrfToken={operator.csrfToken} tenants={tenants.items} /> : null}
           {view.place === "billing" ? (
             <section className={styles.stack} id="billing" aria-label={t("operatorBilling.title")}>
               <PlatformBilling canManage={can("costs:manage")} operator={operator} tenantId={view.tenantId} picker={<TenantSelect tenants={tenants.items} opened={openedTenant} value={view.tenantId ?? ""} change={(tenantId) => { window.location.hash = `billing/${tenantId}`; }} />} />
@@ -652,6 +655,7 @@ const PLACE_TITLES = {
   billing: "operatorBilling.title",
   costs: "operator.navigation.costs",
   reviews: "operator.navigation.reviews",
+  audit: "operator.navigation.audit",
   operators: "operator.navigation.operators",
   settings: "operator.navigation.settings",
 } as const satisfies Record<PlatformPlace, string>;

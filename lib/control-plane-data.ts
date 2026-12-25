@@ -1,3 +1,4 @@
+import type { AuditFilter, AuditPerson } from "./audit-filter.ts";
 import { WORKSPACE_INLINE_MEDIA_TYPES } from "../packages/core/src/media";
 import type { GroupInviteCapability, GroupInviteLink, GroupInviteReset } from "../packages/core/src/group-invite";
 import { scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
@@ -319,13 +320,17 @@ function friendlyTicketNumber(value: unknown) {
   return `#${number}`;
 }
 
-export async function getAuditEvents(cursor?: { createdAt: string; id: string }, routine: "include" | "exclude" = "exclude", targetId?: string) {
-  const query = new URLSearchParams({ routine });
+export async function getAuditEvents(cursor?: { createdAt: string; id: string }, routine: "include" | "exclude" = "exclude", targetId?: string, filter: AuditFilter = {}) {
+  const query = new URLSearchParams({ routine, ...filter });
   if(cursor){query.set("cursor",cursor.createdAt);query.set("cursorId",cursor.id)}
   if (targetId !== undefined) query.set("targetId", targetId);
   return normalizeAuditRows(
     await call<Row[]>(await currentPortalSession(), `/v1/audit-events?${query}`),
   );
+}
+
+export async function getAuditPeople() {
+  return call<AuditPerson[]>(await currentPortalSession(), "/v1/audit-events/people");
 }
 
 function normalizeAuditRows(rows: Row[]) {
@@ -895,6 +900,7 @@ export async function exportAuditCsv(input: {
   to: string;
   limit: number;
   targetId?: string;
+  filter?: Pick<AuditFilter, "area" | "actor">;
 }) {
   const session = await currentPortalSession();
   const base = process.env.CONTROL_API_URL?.replace(/\/$/u, "");
@@ -903,6 +909,7 @@ export async function exportAuditCsv(input: {
     from: input.from,
     to: input.to,
     limit: String(input.limit),
+    ...input.filter,
   });
   if (input.targetId !== undefined) query.set("targetId", input.targetId);
   const response = await fetch(`${base}/v1/audit-events/export?${query}`, {

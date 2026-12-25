@@ -120,6 +120,10 @@
       "types": "./dist/group-invite.d.ts",
       "default": "./dist/group-invite.js"
     },
+    "./audit-areas": {
+      "types": "./dist/audit-areas.d.ts",
+      "default": "./dist/audit-areas.js"
+    },
     "./platform-permissions": {
       "types": "./dist/platform-permissions.d.ts",
       "default": "./dist/platform-permissions.js"
