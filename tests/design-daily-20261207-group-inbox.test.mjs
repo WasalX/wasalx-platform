@@ -155,11 +155,11 @@ test("Deliveries tab strip applies logical scroll padding and mobile breathing r
 
   assert.match(
     globals,
-    /\.tabs\{position:relative;height:50px;display:flex;flex-direction:row;align-items:end;gap:var\(--wx-space-4\);padding-block:0;padding-inline:var\(--wx-space-4\) var\(--wx-space-6\);border-bottom:1px solid var\(--border\);overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scroll-padding-inline:var\(--wx-space-4\);scrollbar-width:thin;scrollbar-color:var\(--border-strong\) transparent\}/u,
+    /\.tabs\{position:relative;height:2\.8125rem;display:flex;flex-direction:row;align-items:end;gap:var\(--wx-space-1\);padding-block:0;padding-inline:var\(--wx-space-1\) var\(--wx-space-4\);border-bottom:1px solid var\(--border\);overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scroll-padding-inline:var\(--wx-space-4\);scrollbar-width:none\}/u,
   );
   assert.match(
     globals,
-    /\.tabs button\{height:50px;min-inline-size:24px;flex-shrink:0;/u,
+    /\.tabs button\{height:2\.75rem;min-inline-size:24px;flex-shrink:0;/u,
   );
 
   const mobileTabsBlock =
@@ -168,7 +168,7 @@ test("Deliveries tab strip applies logical scroll padding and mobile breathing r
     )?.[0] ?? "";
   assert.match(
     mobileTabsBlock,
-    /\.tabs\{gap:var\(--wx-space-3\);padding-inline:var\(--wx-space-3\) var\(--wx-space-6\);scroll-padding-inline:var\(--wx-space-3\)\}/u,
+    /\.tabs\{padding-inline:0 var\(--wx-space-4\);scroll-padding-inline:0 var\(--wx-space-4\)\}/u,
   );
 });
 
@@ -302,7 +302,7 @@ test("Form selects use logical RTL chevron inset with forced-colors fallback (#1
   );
 });
 
-test("Privacy inputs set dir=ltr, eyebrow is uppercase, glyphs hidden, and close guard wired (#1376)", async () => {
+test("Privacy inputs set dir=ltr, eyebrow is quiet text, glyphs hidden, and close guard wired (#1376)", async () => {
   const [settings, globals] = await Promise.all([
     read("app/settings/Privacy.tsx"),
     read("app/globals.css"),
@@ -315,8 +315,9 @@ test("Privacy inputs set dir=ltr, eyebrow is uppercase, glyphs hidden, and close
 
   assert.match(
     globals,
-    /\.eyebrow\{font:600 var\(--wx-font-size-1\) var\(--font-sans\);color:var\(--accent\);letter-spacing:\.08em;text-transform:uppercase\}\n\[lang="ar"\] \.eyebrow,\[dir="rtl"\] \.eyebrow\{letter-spacing:normal\}/u,
+    /\.eyebrow\{color:var\(--muted\);font:500 var\(--wx-font-size-2\) var\(--font-sans\)\}/u,
   );
+  assert.doesNotMatch(globals, /\.eyebrow[^{]*\{[^}]*(?:letter-spacing|text-transform)/u);
 
   assert.match(
     settings,

@@ -224,8 +224,8 @@ test("Connect number CTA moves out of the global topbar into Connections and Ove
   );
   assert.match(
     design,
-    /It holds only shell utilities: a view.s own actions/u,
-    "DESIGN.md documents contextual primary action placement outside the rail",
+    /navigation rail holds only shell utilities/u,
+    "DESIGN.md documents contextual primary action placement outside the navigation rail",
   );
 });
 

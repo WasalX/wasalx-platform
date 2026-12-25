@@ -6,6 +6,12 @@ import { MarketingIcon } from "./MarketingIcon";
 import { useI18n } from "./I18nProvider";
 import { formatNumber } from "../lib/i18n/format.ts";
 import {
+  parseConversationPage,
+  type Conversation,
+} from "../lib/conversations-contract.ts";
+import { Avatar } from "./design-system/kit";
+import type { WorkspaceExecutor } from "./settings/workspace-executor";
+import {
   buildQuickJumpCommands,
   filterQuickJumpCommands,
   type QuickJumpCommand,
@@ -15,12 +21,67 @@ import {
 } from "./quick-jump-commands.ts";
 import styles from "./QuickJumpDialog.module.css";
 
-const GROUP_ORDER: readonly QuickJumpCommandGroup[] = [
+type ConversationItem = {
+  id: string;
+  group: "conversations";
+  label: string;
+  conversation: Conversation;
+};
+type QuickJumpItem = QuickJumpCommand | ConversationItem;
+
+const GROUP_ORDER: readonly (QuickJumpCommandGroup | "conversations")[] = [
   "views",
   "sections",
   "triage",
+  "conversations",
   "workspaces",
 ];
+
+function initialsOf(name: string) {
+  return name
+    .split(/\s+/u)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => [...word][0])
+    .join("")
+    .toLocaleUpperCase();
+}
+
+/** Conversations that match the typed words. A failed search leaves the pages usable. */
+function useConversationMatches(
+  execute: WorkspaceExecutor | undefined,
+  query: string,
+): readonly Conversation[] {
+  const words = query.trim();
+  const [matches, setMatches] = useState<{
+    words: string;
+    items: readonly Conversation[];
+  }>({ words: "", items: [] });
+  useEffect(() => {
+    if (!execute || words.length < 2) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const page = parseConversationPage(
+          await execute(
+            "CONVERSATION_LIST",
+            { view: "all", query: words, limit: 5 },
+            controller.signal,
+          ),
+        );
+        if (!controller.signal.aborted)
+          setMatches({ words, items: page.items });
+      } catch {
+        if (!controller.signal.aborted) setMatches({ words, items: [] });
+      }
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [execute, words]);
+  return execute && matches.words === words ? matches.items : [];
+}
 
 function quickJumpOptionId(baseId: string, commandId: string) {
   return `${baseId}-opt-${commandId}`;
@@ -40,6 +101,9 @@ type QuickJumpDialogProps = {
     target?: { workspace?: "review"; tab?: string },
   ) => void;
   onSwitchWorkspace: (tenantId: string) => void;
+  /** Both are needed to find conversations; leave them out for a role without the inbox. */
+  execute?: WorkspaceExecutor;
+  onOpenConversation?: (conversation: Conversation) => void;
   close: () => void;
 };
 
@@ -54,6 +118,8 @@ export function QuickJumpDialog({
   openReviewCount,
   onNavigate,
   onSwitchWorkspace,
+  execute: runOperation,
+  onOpenConversation,
   close,
 }: QuickJumpDialogProps) {
   const { t, locale } = useI18n();
@@ -89,10 +155,25 @@ export function QuickJumpDialog({
     ],
   );
 
-  const filtered = useMemo(
-    () => filterQuickJumpCommands(commands, query),
-    [commands, query],
+  const conversations = useConversationMatches(
+    onOpenConversation ? runOperation : undefined,
+    query,
   );
+  // One flat list in the order shown, so the arrow keys follow the screen.
+  const filtered = useMemo(() => {
+    const items: QuickJumpItem[] = [
+      ...filterQuickJumpCommands(commands, query),
+      ...conversations.map((conversation) => ({
+        id: `conversation:${conversation.kind}:${conversation.id}`,
+        group: "conversations" as const,
+        label: conversation.name,
+        conversation,
+      })),
+    ];
+    return GROUP_ORDER.flatMap((group) =>
+      items.filter((item) => item.group === group),
+    );
+  }, [commands, conversations, query]);
 
   const safeActiveIndex = filtered.length
     ? Math.min(activeIndex, filtered.length - 1)
@@ -102,12 +183,12 @@ export function QuickJumpDialog({
 
   const grouped = useMemo(() => {
     const entries: Array<{
-      group: QuickJumpCommandGroup;
-      items: Array<{ command: QuickJumpCommand; index: number }>;
+      group: QuickJumpItem["group"];
+      items: Array<{ command: QuickJumpItem; index: number }>;
     }> = [];
     const indexByGroup = new Map<
-      QuickJumpCommandGroup,
-      Array<{ command: QuickJumpCommand; index: number }>
+      QuickJumpItem["group"],
+      Array<{ command: QuickJumpItem; index: number }>
     >();
     filtered.forEach((command, index) => {
       const bucket = indexByGroup.get(command.group) ?? [];
@@ -128,8 +209,12 @@ export function QuickJumpDialog({
       ?.scrollIntoView({ block: "nearest" });
   }, [activeCommand, baseId]);
 
-  const execute = (command: QuickJumpCommand) => {
+  const execute = (command: QuickJumpItem) => {
     close();
+    if (command.group === "conversations") {
+      onOpenConversation?.(command.conversation);
+      return;
+    }
     if (command.action.type === "navigate") {
       onNavigate(
         command.action.view,
@@ -150,17 +235,9 @@ export function QuickJumpDialog({
       }}
     >
       <div className={styles.dialog}>
-        <div className={styles.head}>
-          <h2 id={titleId}>{t("tenant.quickJump.title")}</h2>
-          <button
-            type="button"
-            className={styles.close}
-            aria-label={t("tenant.quickJump.closeLabel")}
-            onClick={close}
-          >
-            <MarketingIcon name="close" />
-          </button>
-        </div>
+        <h2 id={titleId} className="wx-visually-hidden">
+          {t("tenant.quickJump.title")}
+        </h2>
 
         <div className={styles.search}>
           <span className={styles.icon} aria-hidden="true">
@@ -182,7 +259,11 @@ export function QuickJumpDialog({
                 : undefined
             }
             aria-label={t("tenant.quickJump.searchLabel")}
-            placeholder={t("tenant.quickJump.placeholder")}
+            placeholder={t(
+              onOpenConversation
+                ? "tenant.quickJump.placeholder"
+                : "tenant.quickJump.placeholderPages",
+            )}
             autoComplete="off"
             spellCheck={false}
             dir="auto"
@@ -214,6 +295,14 @@ export function QuickJumpDialog({
               }
             }}
           />
+          <button
+            type="button"
+            className={styles.close}
+            aria-label={t("tenant.quickJump.closeLabel")}
+            onClick={close}
+          >
+            <MarketingIcon name="close" />
+          </button>
         </div>
 
         <div
@@ -273,20 +362,25 @@ export function QuickJumpDialog({
                           }}
                           onClick={() => execute(command)}
                         >
-                          <span className={styles.mark} aria-hidden="true">
-                            <MarketingIcon name={command.icon} />
-                          </span>
+                          {command.group === "conversations" ? (
+                            <Avatar
+                              name={command.label}
+                              initials={initialsOf(command.label)}
+                            />
+                          ) : (
+                            <span className={styles.mark} aria-hidden="true">
+                              <MarketingIcon name={command.icon} />
+                            </span>
+                          )}
                           <span className={styles.text}>
                             <b>
-                              {command.isolatedLabel ? (
+                              {command.group === "conversations" ||
+                              command.isolatedLabel ? (
                                 <bdi dir="auto">{command.label}</bdi>
                               ) : (
                                 command.label
                               )}
                             </b>
-                            {command.description ? (
-                              <small>{command.description}</small>
-                            ) : null}
                           </span>
                           <span className={styles.meta}>
                             {command.group === "views" && command.current ? (
@@ -303,7 +397,7 @@ export function QuickJumpDialog({
                                 className="reading-arrow"
                                 aria-hidden="true"
                               >
-                                <MarketingIcon name="arrow" />
+                                <MarketingIcon name="chevronend" />
                               </span>
                             )}
                           </span>
@@ -321,18 +415,6 @@ export function QuickJumpDialog({
             </div>
           )}
         </div>
-
-        <footer className={styles.footer} aria-hidden="true">
-          <span>
-            <kbd dir="ltr">↑↓</kbd> {t("tenant.quickJump.hint.navigate")}
-          </span>
-          <span>
-            <kbd dir="ltr">↵</kbd> {t("tenant.quickJump.hint.select")}
-          </span>
-          <span>
-            <kbd dir="ltr">Esc</kbd> {t("tenant.quickJump.hint.close")}
-          </span>
-        </footer>
       </div>
     </ModalDialog>
   );

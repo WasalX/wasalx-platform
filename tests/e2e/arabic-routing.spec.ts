@@ -135,7 +135,7 @@ test("Arabic Meta external routing preserves exact lost-response recovery and se
     for (const height of heights) expectFieldHeight(height);
     await expect(
       page.locator(".routing-field-mapping label").first(),
-    ).toHaveCSS("font-size", "12px");
+    ).toHaveCSS("font-size", "13px");
     const addSource = page.getByRole("button", {
       name: arabicMessages["routing.editor.addSource"],
       exact: true,

@@ -2868,14 +2868,16 @@ export const arabicTenantMessages = {
   "tenant.workspaceAccess.observation.UNVERIFIED":
     "لم يُتحقّق من الوصول الحالي لحساب الحالات.",
   "tenant.workspaceAccess.observation.checked": "آخر تحقق: {time}",
-  "tenant.quickJump.title": "الانتقال السريع",
-  "tenant.quickJump.placeholder":
-    "انتقل إلى صفحة أو قائمة مراجعة أو مساحة عمل…",
-  "tenant.quickJump.searchLabel": "تصفية وجهات الانتقال السريع",
-  "tenant.quickJump.listLabel": "وجهات الانتقال السريع",
+  "tenant.quickJump.trigger": "بحث سريع",
+  "tenant.quickJump.title": "بحث سريع",
+  "tenant.quickJump.placeholder": "انتقل إلى صفحة أو محادثة",
+  "tenant.quickJump.placeholderPages": "انتقل إلى صفحة",
+  "tenant.quickJump.searchLabel": "بحث",
+  "tenant.quickJump.listLabel": "النتائج",
   "tenant.quickJump.group.views": "الصفحات",
-  "tenant.quickJump.group.sections": "أقسام الإعدادات",
-  "tenant.quickJump.group.triage": "الفرز والمتابعة",
+  "tenant.quickJump.group.sections": "الإعدادات",
+  "tenant.quickJump.group.triage": "يحتاج إلى متابعة",
+  "tenant.quickJump.group.conversations": "المحادثات",
   "tenant.quickJump.group.workspaces": "مساحات العمل",
   "tenant.quickJump.current": "الحالية",
   "tenant.quickJump.triage.attentionDeliveries":
@@ -2886,13 +2888,9 @@ export const arabicTenantMessages = {
   "tenant.quickJump.triage.reviewQueueDescription":
     "اعرض عناصر التسليم المفتوحة بانتظار المراجعة.",
   "tenant.quickJump.switchWorkspaceDescription": "التبديل إلى مساحة العمل هذه",
-  "tenant.quickJump.emptyTitle": "لا توجد وجهات مطابقة",
-  "tenant.quickJump.emptyBody":
-    "جرّب اسم صفحة أخرى أو قائمة مراجعة أو مساحة عمل.",
-  "tenant.quickJump.resultsCount": "{count} وجهات متاحة",
-  "tenant.quickJump.resultsCountOne": "وجهة واحدة متاحة",
-  "tenant.quickJump.hint.navigate": "تنقّل",
-  "tenant.quickJump.hint.select": "فتح",
-  "tenant.quickJump.hint.close": "إغلاق",
-  "tenant.quickJump.closeLabel": "إغلاق الانتقال السريع",
+  "tenant.quickJump.emptyTitle": "لا توجد نتائج",
+  "tenant.quickJump.emptyBody": "جرّب كلمة أخرى.",
+  "tenant.quickJump.resultsCount": "{count} نتائج",
+  "tenant.quickJump.resultsCountOne": "نتيجة واحدة",
+  "tenant.quickJump.closeLabel": "إغلاق البحث السريع",
 } as const satisfies DictionaryFor<typeof englishTenantMessages>;

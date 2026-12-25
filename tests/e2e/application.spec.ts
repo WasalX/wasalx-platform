@@ -164,9 +164,9 @@ test("role navigation, history, titles, profile, and persisted theme behave as o
   await quickJumpTrigger.focus();
   await expect(quickJumpTrigger).toBeFocused();
   await page.keyboard.press("Meta+K");
-  const quickJumpDialog = page.getByRole("dialog", { name: "Quick jump" });
+  const quickJumpDialog = page.getByRole("dialog", { name: "Quick search" });
   await expect(quickJumpDialog).toBeVisible();
-  const quickJumpInput = quickJumpDialog.getByRole("combobox", { name: "Filter quick-jump destinations" });
+  const quickJumpInput = quickJumpDialog.getByRole("combobox", { name: "Search" });
   await expect(quickJumpInput).toBeFocused();
   const quickJumpOptions = quickJumpDialog.getByRole("option");
   await expect(quickJumpOptions.first()).toHaveAttribute("aria-selected", "true");

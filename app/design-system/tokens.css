@@ -8,8 +8,12 @@
 
 :root {
   /* Typography */
-  --wx-font-sans: var(--font-geist-sans, "Geist Sans"), ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --wx-font-mono: var(--font-geist-mono, "Geist Mono"), ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --wx-font-sans:
+    var(--font-geist-sans, "Geist Sans"), ui-sans-serif, system-ui,
+    -apple-system, sans-serif;
+  --wx-font-mono:
+    var(--font-geist-mono, "Geist Mono"), ui-monospace, "SFMono-Regular",
+    Consolas, monospace;
   --wx-font-size-1: 0.75rem;
   --wx-font-size-2: 0.8125rem;
   --wx-font-size-3: 0.875rem;
@@ -63,13 +67,17 @@
 }
 
 [lang="ar"] {
-  --wx-font-sans: "Noto Sans Arabic", var(--font-geist-sans, "Geist Sans"), ui-sans-serif, system-ui, sans-serif;
+  --wx-font-sans:
+    "Noto Sans Arabic", var(--font-geist-sans, "Geist Sans"), ui-sans-serif,
+    system-ui, sans-serif;
   --font-sans: var(--wx-font-sans);
   font-family: var(--wx-font-sans);
 }
 
 [lang="en"] {
-  --wx-font-sans: var(--font-geist-sans, "Geist Sans"), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --wx-font-sans:
+    var(--font-geist-sans, "Geist Sans"), ui-sans-serif, system-ui,
+    -apple-system, sans-serif;
   --font-sans: var(--wx-font-sans);
   font-family: var(--wx-font-sans);
 }
@@ -102,13 +110,13 @@ html:has(.theme-dark),
   --wx-color-brand-start: #6d5ce7;
   --wx-color-brand-end: #6d5ce7;
   --wx-color-accent-wash: rgb(124 105 239 / 12%);
-  --wx-color-overlay: rgb(0 0 0 / 72%);
+  --wx-color-overlay: rgb(0 0 0 / 60%);
   --wx-color-shadow: rgb(0 0 0 / 45%);
   --wx-color-control-shadow: rgb(0 0 0 / 8%);
   --wx-color-inset: rgb(255 255 255 / 25%);
   --wx-color-inset-subtle: rgb(255 255 255 / 2.5%);
   --wx-color-avatar-border: rgb(128 110 240 / 30%);
-  --wx-shadow-dialog: 0 1.5rem 5rem var(--wx-color-shadow);
+  --wx-shadow-dialog: 0 1.25rem 3rem var(--wx-color-shadow);
 
   /* Conversation wall, field borders and the tag palette: soft background, text on it, solid mark. */
   --wx-color-wall: #0d0d10;
@@ -167,13 +175,13 @@ html:has(.theme-light),
   --wx-color-brand-start: #5b4bd6;
   --wx-color-brand-end: #5b4bd6;
   --wx-color-accent-wash: rgb(91 75 214 / 9%);
-  --wx-color-overlay: rgb(23 23 28 / 52%);
-  --wx-color-shadow: rgb(23 23 28 / 12%);
+  --wx-color-overlay: rgb(24 24 27 / 32%);
+  --wx-color-shadow: rgb(24 24 27 / 22%);
   --wx-color-control-shadow: rgb(23 23 28 / 8%);
   --wx-color-inset: rgb(255 255 255 / 30%);
   --wx-color-inset-subtle: rgb(23 23 28 / 3%);
   --wx-color-avatar-border: rgb(91 75 214 / 30%);
-  --wx-shadow-dialog: 0 1.5rem 5rem var(--wx-color-shadow);
+  --wx-shadow-dialog: 0 1.25rem 3rem var(--wx-color-shadow);
 
   /* Conversation wall, field borders and the tag palette: soft background, text on it, solid mark. */
   --wx-color-wall: #fafafb;
@@ -225,6 +233,13 @@ html:has(.theme-light),
   --danger: var(--wx-color-danger);
   --overlay: var(--wx-color-overlay);
   --shadow: var(--wx-shadow-dialog);
+}
+
+/* Phones: every control grows to a touch target. */
+@media (max-width: 760px) {
+  :root {
+    --wx-control-height: var(--wx-control-height-touch);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

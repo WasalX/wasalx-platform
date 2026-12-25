@@ -4,6 +4,18 @@ import {
   spacingTokens,
   typographyTokens,
 } from "./catalog";
+import {
+  Avatar,
+  Card,
+  EmptyNote,
+  HUES,
+  IconButton,
+  IconTile,
+  Row,
+  SectionHead,
+  Segmented,
+  Tag,
+} from "./kit";
 
 function TokenReference() {
   return (
@@ -74,10 +86,14 @@ function TokenReference() {
         <section className="wx-token-card">
           <h2>Shape and motion</h2>
           <p>
-            Controls use 6 px, panels use 8 px, and dialogs use 12 px radii.
+            Tags use 6 px, controls 8 px, panels 12 px, and dialogs 14 px radii.
             Motion remains functional and honors reduced motion.
           </p>
           <div className="wx-token-list">
+            <div className="wx-token-row">
+              <span>Tag radius</span>
+              <code>--wx-radius-tag</code>
+            </div>
             <div className="wx-token-row">
               <span>Control radius</span>
               <code>--wx-radius-control</code>
@@ -146,6 +162,73 @@ function ThemeParityReference() {
   );
 }
 
+const people = [
+  ["Huda Nasser", "HN"],
+  ["Omar Trading", "OT"],
+  ["Riyadh Branches", "RB"],
+] as const;
+
+function KitReference() {
+  return (
+    <main className="wx-story-section">
+      <h1>Shared pieces</h1>
+      <Card as="div">
+        <SectionHead
+          title="Tags"
+          action={<IconButton icon="dots" label="More" />}
+        />
+        <p>
+          <Tag filled hue="amber" icon="clock">
+            Waiting 6 min
+          </Tag>{" "}
+          <Tag filled hue="coral" icon="alert">
+            Not sent
+          </Tag>{" "}
+          <Tag filled hue="teal" icon="checks">
+            On
+          </Tag>
+        </p>
+        <p>
+          {HUES.map((hue) => (
+            <span key={hue}>
+              <Tag hue={hue}>{hue}</Tag>{" "}
+              <Tag hue={hue} icon="tag">
+                {hue}
+              </Tag>{" "}
+            </span>
+          ))}
+        </p>
+      </Card>
+      <Card aria-label="People" flush>
+        {people.map(([name, initials]) => (
+          <Row
+            detail="Riyadh Support"
+            end={<Tag hue="teal">Riyadh Support</Tag>}
+            key={name}
+            lead={<Avatar initials={initials} name={name} />}
+            onOpen={() => undefined}
+            title={name}
+          />
+        ))}
+        <Row lead={<IconTile icon="file" />} title="Export" />
+      </Card>
+      <Segmented
+        label="Show"
+        onChange={() => undefined}
+        options={[
+          { label: "All", value: "all" },
+          { count: "3", label: "Waiting", value: "waiting" },
+          { label: "Mine", value: "mine" },
+        ]}
+        value="all"
+      />
+      <Card as="div">
+        <EmptyNote icon="inbox" title="No conversations yet" />
+      </Card>
+    </main>
+  );
+}
+
 const meta = {
   title: "Design system/Foundation",
   component: TokenReference,
@@ -173,4 +256,13 @@ export const DarkTokens: Story = {
 
 export const ThemeParity: Story = {
   render: () => <ThemeParityReference />,
+};
+
+export const SharedPieces: Story = {
+  render: () => <KitReference />,
+};
+
+export const SharedPiecesDark: Story = {
+  globals: { theme: "dark" },
+  render: () => <KitReference />,
 };

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ModalDialog } from "./ModalDialog";
 import { operatorFailureMessage, operatorLocalFailure } from "../lib/operator-ui.ts";
 import { useI18n, useRelativeClock } from "./I18nProvider";
-import { MarketingIcon } from "./MarketingIcon";
+import { MarketingIcon, type IconName } from "./MarketingIcon";
 import { MessageStatus, messageStatusView } from "./MessageStatus";
 import { IconButton } from "./design-system/kit";
 import deliveryStyles from "./Deliveries.module.css";
@@ -175,14 +175,16 @@ export function Empty({
   title,
   body,
   action,
+  icon = "box",
 }: {
   title: string;
   body: string;
   action?: React.ReactNode;
+  icon?: IconName;
 }) {
   return (
     <div className="empty">
-      <span className="empty-icon" aria-hidden="true">◇</span>
+      <span className="empty-icon" aria-hidden="true"><MarketingIcon name={icon} /></span>
       <strong>{title}</strong>
       <p>{body}</p>
       {action}

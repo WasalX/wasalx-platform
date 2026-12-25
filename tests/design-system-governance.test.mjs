@@ -213,24 +213,47 @@ test("a rejected Settings field's focus outline uses the danger token: no screen
   assert.deepEqual(screens.filter(({ declarations }) => declarations.some((declaration) => /^(?:outline|border|box-shadow)[^:]*:.*!important$/u.test(declaration))).map(name), [], "no screen field rule uses !important on outline, border or box-shadow");
 });
 
-test("every status badge's text meets 4.5:1 on its own tint over every surface in both themes", async () => {
-  const tokens = await read("app/design-system/tokens.css");
-  const globals = await read("app/globals.css");
-  const badges = [...globals.matchAll(/\.status-([\w-]+)\{color:var\(--([\w-]+)\);background:color-mix\(in srgb,var\(--\2\) (\d+)%,transparent\)\}/gu)];
-  assert.deepEqual(badges.map((match) => match[1]).sort(), ["danger", "success", "warning"], "every tinted .status-* variant follows the shared rule");
+function themeColors(tokens, theme) {
+  const block = tokens.match(new RegExp(`\\.theme-${theme} \\{([\\s\\S]*?)\\n\\}`, "u"))?.[1] ?? "";
+  return Object.fromEntries([...block.matchAll(/(--wx-(?:color|hue)-[\w-]+):\s*(#[\da-f]{6});/giu)].map((match) => [match[1], match[2]]));
+}
+
+test("every tag hue meets WCAG AA in both themes: text on its fill, and text, icon and dot on every surface", async () => {
+  const [tokens, kit, kitCss] = await Promise.all(["app/design-system/tokens.css", "app/design-system/kit.tsx", "app/design-system/kit.module.css"].map(read));
+  const hues = [...(kit.match(/export const HUES = \[([^\]]*)\]/u)?.[1] ?? "").matchAll(/"(\w+)"/gu)].map((match) => match[1]);
+  assert.equal(hues.length, 8, "the kit exports the eight tag hues");
+  const surfaces = ["--wx-color-surface", "--wx-color-surface-raised", "--wx-color-page"];
   for (const theme of ["dark", "light"]) {
-    const block = tokens.match(new RegExp(`\\.theme-${theme} \\{([\\s\\S]*?)\\n\\}`, "u"))?.[1] ?? "";
-    const values = Object.fromEntries([...block.matchAll(/(--wx-color-[\w-]+):\s*(#[\da-f]{6});/giu)].map((match) => [match[1], match[2]]));
-    const alias = (name) => values[tokens.match(new RegExp(`--${name}: var\\((--wx-color-[\\w-]+)\\)`, "u"))?.[1]];
-    const channels = (hex) => hex.match(/[\da-f]{2}/giu).map((channel) => Number.parseInt(channel, 16));
-    for (const [, variant, color, percent] of badges) {
-      const text = channels(alias(color));
-      for (const surface of ["--wx-color-page", "--wx-color-surface", "--wx-color-surface-raised", "--wx-color-surface-selected"]) {
-        const tint = channels(values[surface]).map((channel, index) => Math.round(text[index] * percent / 100 + channel * (1 - percent / 100)));
-        const ratio = contrast(alias(color), tint.map((channel) => channel.toString(16).padStart(2, "0")).join(""));
-        assert.ok(ratio >= 4.5, `${theme} .status-${variant} on ${surface} is ${ratio.toFixed(2)}:1, needs 4.5:1`);
-      }
+    const values = themeColors(tokens, theme);
+    const declared = [...new Set(Object.keys(values).map((name) => name.match(/^--wx-hue-(\w+)-/u)?.[1]).filter(Boolean))];
+    assert.deepEqual(declared.sort(), [...hues].sort(), `${theme} declares exactly the kit's hues`);
+    for (const hue of hues) {
+      const color = (part) => values[`--wx-hue-${hue}-${part}`];
+      const check = (first, second, floor, name) => {
+        const ratio = contrast(first, second);
+        assert.ok(ratio >= floor, `${theme} ${hue} ${name} is ${ratio.toFixed(2)}:1, needs ${floor}:1`);
+      };
+      check(color("text"), color("soft"), 4.5, "text on its fill");
+      for (const surface of surfaces) check(color("text"), values[surface], 4.5, `text on ${surface}`);
+      // A dot on an outline tag sits on the card surface.
+      check(color("solid"), values["--wx-color-surface"], 3, "dot on the card");
+      for (const part of ["soft", "text", "solid"]) assert.ok(kitCss.includes(`--hue-${part}: var(--wx-hue-${hue}-${part})`) || kitCss.includes(`--hue-${part}:var(--wx-hue-${hue}-${part})`), `the kit maps ${hue} ${part}`);
     }
+    // Outline tags use the gray text on the card, and a field's border is visible around it.
+    const field = Math.min(...["--wx-color-surface", "--wx-color-page"].map((surface) => contrast(values["--wx-color-border-field"], values[surface])));
+    assert.ok(field >= 3, `${theme} field border is ${field.toFixed(2)}:1, needs 3:1`);
+  }
+});
+
+test("color fills only a status: each toned status uses one hue pair, and every other tag is an outline", async () => {
+  const [globals, primitives] = await Promise.all(["app/globals.css", "app/design-system/primitives.css"].map(read));
+  const badges = [...globals.matchAll(/\.status-([\w-]+)\{color:var\(--wx-hue-(\w+)-text\);background:var\(--wx-hue-(\w+)-soft\)/gu)];
+  // The pair's 4.5:1 contrast is checked above; its opaque fill keeps it whatever surface is behind.
+  assert.deepEqual(badges.map(([, variant, text, soft]) => [variant, text, soft]).sort(), [["danger", "coral", "coral"], ["success", "teal", "teal"], ["warning", "amber", "amber"]], "every toned .status-* variant uses one hue pair");
+  assert.match(globals, /\.status,\.tag\{[^}]*border:1px solid var\(--border\);[^}]*background:var\(--surface\);color:var\(--wx-hue-gray-text\)/u, "a plain tag is an outline on the card surface");
+  assert.doesNotMatch(globals, /(?:^|\})\.tag\{[^}]*background:(?!var\(--surface\))/mu, "no rule fills a plain tag");
+  for (const [variant, hue] of [["success", "teal"], ["warning", "amber"], ["danger", "coral"]]) {
+    assert.match(primitives, new RegExp(`\\.wx-status-${variant} \\{[^}]*background: var\\(--wx-hue-${hue}-soft\\);[^}]*color: var\\(--wx-hue-${hue}-text\\);`, "u"), `.wx-status-${variant} uses the ${hue} pair`);
   }
 });
 
@@ -319,12 +342,12 @@ test("form controls keep a visible keyboard focus ring, also in forced colors", 
   assert.deepEqual(removals, [], "form-control rules must not remove the shared focus outline");
 });
 
-test("toggle switches keep a 31 x 18 track with a 44 x 44 hit area on coarse pointers", async () => {
+test("toggle switches keep a 42 x 24 track with a 44 x 44 hit area on coarse pointers", async () => {
   const globals = await read("app/globals.css");
   const [, width, height] = globals.match(/\.switch\{[^}]*width:(\d+)px;height:(\d+)px/u);
   const coarse = globals.match(/@media\(any-pointer:coarse\)\{:is\(button[^{]*\{min-block-size:44px\}.*?\}\}/u)[0];
   assert.match(coarse, /^@media\(any-pointer:coarse\)\{:is\(button:not\(\.switch\),/u, "the 44 px button minimum must not stretch the switch track");
-  assert.deepEqual([Number(width), Number(height)], [31, 18]);
+  assert.deepEqual([Number(width), Number(height)], [42, 24]);
   assert.match(coarse, /\.switch::after\{content:"";position:absolute;inset:50% auto auto 50%;width:44px;height:44px;translate:-50% -50%\}/u, "the hit area is a centred 44 x 44 box");
 });
 
@@ -597,7 +620,7 @@ test("Workflows and Client routing fields share one field style at body size (is
   const [globals, routing, bot] = await Promise.all([read("app/globals.css"), readCustomersSource(), readBotsSource()]);
   const shared = globals.match(/\.bot-automation :where\(input,select,textarea\),\.routing-workspace :where\(input,select,textarea\)\{([^}]*)\}/u);
   assert.ok(shared, "Client routing fields join the Workflows field rule");
-  assert.match(shared[1], /border:1px solid var\(--border-strong\);[^}]*background:var\(--surface-2\);[^}]*padding:var\(--wx-space-2\) var\(--wx-space-3\);font-size:var\(--wx-font-size-3\)$/u);
+  assert.match(shared[1], /border:1px solid var\(--wx-color-border-field\);[^}]*background:var\(--surface\);[^}]*padding:var\(--wx-space-2\) var\(--wx-space-3\);font-size:var\(--wx-font-size-3\)$/u);
   for (const state of ["focus-visible", "user-invalid", "disabled"]) assert.ok(globals.includes(`.routing-workspace :where(input,select,textarea):${state}{`), `Client routing fields share the ${state} state`);
   assert.doesNotMatch(globals, /:where\(input,select(?:,textarea)?\)\{[^}]*font-size:var\(--wx-font-size-4\)/u, "no shared field rule uses the 16 px size");
   const workspaceStart = routing.search(/<div\s+className="routing-workspace"/u);
@@ -640,7 +663,7 @@ test("Client routing keeps code fields left-to-right, fields at the field height
     const row = routing.slice(routing.lastIndexOf('<div className="wx-card-actions">', at), at);
     assert.ok(row.startsWith('<div className="wx-card-actions">') && row.split("<button").length === 2 && !row.includes("</div>"), `${key} sits in the shared card-actions row`);
   }
-  assert.match(globals, /\.routing-editor-grid label>small\{[^}]*font-size:var\(--wx-font-size-1\)/u, "field notes use the 12 px minimum");
+  assert.match(globals, /\.routing-editor-grid label>small\{[^}]*font-size:var\(--wx-font-size-2\)/u, "field notes use the 13 px detail size");
   assert.doesNotMatch(fixture, /Zammad owner ID/u, "the sample workspace does not name the help-desk provider");
 });
 
@@ -1315,8 +1338,8 @@ test("every native date or time field in app/ shows its value once in the page l
   assert.doesNotMatch(component, /\{children\}/u, "the label holds nothing but the label text and the input");
   const globals = await read("app/globals.css");
   assert.match(globals, /^\.native-date-field\{display:flex;min-width:0;flex-direction:column;gap:var\(--wx-space-1\)\}$/mu, "the wrapper stacks the label and its value line");
-  assert.match(globals, /^\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-1\);/mu, "the value line is muted 12 px help text");
-  assert.match(globals, /^\.native-date-help\{color:var\(--wx-color-text-subtle\);font-size:var\(--wx-font-size-1\);/mu, "the help text is subtle 12 px text");
+  assert.match(globals, /^\.native-date-value\{color:var\(--wx-color-text-muted\);font-size:var\(--wx-font-size-2\);/mu, "the value line is muted 13 px help text");
+  assert.match(globals, /^\.native-date-help\{color:var\(--wx-color-text-subtle\);font-size:var\(--wx-font-size-2\);/mu, "the help text is subtle 13 px text");
   assert.match((await read("DESIGN.md")).split("\n").find((line) => line.startsWith("- **Inputs**")) ?? "", /`NativeDateField`.*page locale.*`aria-describedby`.*never inside it.*`help`.*its error, then its help text, then the value line.*help text first, then the line/u, "DESIGN.md Inputs states the rule");
 
   // No raw native date or time <input> anywhere in app/: each one goes through NativeDateField.
