@@ -73,3 +73,5 @@ same route (the platform console proxy accepts only that one UUID query
 parameter on the list). A cursor that is not a plan of that workspace returns
 HTTP 404. The plan selector's Load more control follows it, and Refresh plans
 rereads as many pages as were shown.
+
+The [portal operations](portal-operations.md) of the redesign use `next_cursor` in the response body instead.
