@@ -1,0 +1,128 @@
+/* Features and Meta apps in the operators' console. */
+.row + .row {
+  border-block-start: 1px solid var(--wx-color-border);
+}
+
+/* Long labels wrap inside the panel instead of widening it. */
+.detail,
+.section {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.section {
+  display: grid;
+  justify-items: start;
+  gap: var(--wx-space-2);
+  inline-size: 100%;
+  max-inline-size: 42rem;
+}
+
+.section h3 {
+  margin: 0;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.section > :is(div, ul, ol) {
+  inline-size: 100%;
+}
+
+.mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2) var(--wx-space-3);
+}
+
+.mode label {
+  flex-basis: 100%;
+  font-weight: var(--wx-weight-medium);
+}
+
+.mode select {
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+}
+
+.mode select,
+.workspaces select,
+.app label > input:not([type="checkbox"]) {
+  min-block-size: var(--wx-control-height);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-surface);
+  color: var(--wx-color-text);
+  padding-inline: var(--wx-space-3);
+  font: inherit;
+}
+
+.workspaces,
+.history {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workspaces li,
+.history li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-1) var(--wx-space-3);
+  padding-block: var(--wx-space-2);
+}
+
+.workspaces li + li,
+.history li + li {
+  border-block-start: 1px solid var(--wx-color-border);
+}
+
+.workspaces li > span,
+.history span {
+  min-inline-size: 0;
+  flex: 1 1 12rem;
+  overflow-wrap: anywhere;
+}
+
+.history time {
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.app label {
+  display: grid;
+  gap: var(--wx-space-1);
+  font-weight: var(--wx-weight-medium);
+}
+
+.app .check {
+  display: flex;
+  min-block-size: var(--wx-control-height);
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.check input {
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  margin: 0;
+  accent-color: var(--wx-color-accent);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-3);
+}
+
+@media (width <= 900px) {
+  .mode select,
+  .workspaces select,
+  .app label > input:not([type="checkbox"]),
+  .app .check {
+    min-block-size: 44px;
+  }
+}

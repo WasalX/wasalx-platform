@@ -260,6 +260,31 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     await this.pool?.end();
   }
 
+  featureRollouts() {
+    return this.jsonFunction("SELECT app.operator_list_feature_rollouts() AS result", []);
+  }
+  featureWorkspaces(key: string, page: { query: string | null; cursor: string | null; limit: number }, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_list_feature_workspaces($1,$2,$3,$4,$5,$6) AS result",
+      [key, page.query, page.cursor, page.limit, operator.subject, requestId]);
+  }
+  featureHistory(key: string, page: { cursor: string | null; limit: number }) {
+    return this.jsonFunction("SELECT app.operator_list_feature_history($1,$2,$3) AS result", [key, page.cursor, page.limit]);
+  }
+  setFeatureMode(key: string, mode: string, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_set_feature_mode($1,$2,$3,$4,$5) AS result", [key, mode, expectedVersion, operator.subject, requestId]);
+  }
+  setTenantFeature(key: string, tenantId: string, enabled: boolean | null, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_set_tenant_feature($1,$2,$3,$4,$5) AS result", [key, tenantId, enabled, operator.subject, requestId]);
+  }
+  metaWebhookApps() {
+    return this.jsonFunction("SELECT app.operator_list_meta_webhook_apps() AS result", []);
+  }
+  saveMetaWebhookApp(input: { appId: string; secretReference: string; verifyTokenReference: string; enabled: boolean; expectedVersion: number },
+    operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_save_meta_webhook_app($1,$2,$3,$4,$5,$6,$7) AS result",
+      [input.appId, input.secretReference, input.verifyTokenReference, input.enabled, input.expectedVersion, operator.subject, requestId]);
+  }
+
   async metaRoutingReview(input:{tenantId:string;connectionId:string;operator:PlatformOperatorPrincipal;requestId:string}){
     return await this.jsonFunction("SELECT app.operator_meta_routing_review($1,$2,$3,$4) AS result",[input.tenantId,input.connectionId,input.operator.subject,input.requestId]) as MetaRoutingOperatorDto;
   }

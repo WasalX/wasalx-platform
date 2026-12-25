@@ -366,6 +366,19 @@ test("platform BFF exposes only reviewed paths and never constructs tenant conte
   assert.match(proxySource, /readBoundedBody\(request, isStatement \? 524_288 : 65_536, 30_000\)/);
 });
 
+test("platform settings routes accept only their own methods and identifiers", () => {
+  const tenant = "10000000-0000-4000-8000-000000000001";
+  for (const [method, path] of [
+    ["GET", "settings/features"], ["GET", "settings/meta-apps"],
+    ["GET", "settings/features/meta.guided-signup/workspaces"], ["GET", "settings/features/reports/history"],
+    ["PUT", "settings/features/reports"], ["PUT", `settings/features/reports/workspaces/${tenant}`], ["PUT", "settings/meta-apps/2000000002"],
+  ] as const) assert.equal(allowedPlatformProxyRoute(method, path), true, `${method} ${path}`);
+  for (const [method, path] of [
+    ["POST", "settings/features/reports"], ["PATCH", "settings/meta-apps/2000000002"], ["PUT", "settings/features"],
+    ["PUT", "settings/meta-apps/../features"], ["PUT", "settings/features/reports/workspaces/other"], ["GET", "settings/features/reports/history/1"],
+  ] as const) assert.equal(allowedPlatformProxyRoute(method, path), false, `${method} ${path}`);
+});
+
 test("platform page is managed-control-plane only and supports real operator workflows without synthetic success", () => {
   assert.match(pageSource, /if \(!isControlPlaneBackend\(\)\) notFound\(\)/);
   assert.match(pageSource, /platformSessionCookieName/);

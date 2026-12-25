@@ -30,6 +30,7 @@ import { operatorFailureMessage, operatorLocalFailure, confirmUnsavedNavigation,
 import { forgetUnownedAutomationDrafts } from "../lib/automation-drafts.ts";
 import { inboxDraftStorageKey } from "../lib/inbox-contract.ts";
 import { useVisibleRefresh } from "./use-visible-refresh";
+import { useWorkspaceFeature } from "./use-workspace-features";
 import { listPagePath } from "../lib/list-page.ts";
 import { isAbortError } from "../lib/abort-error.ts";
 import { can, isTenantRole, type TenantRole } from "../lib/tenant-permissions.ts";
@@ -310,6 +311,7 @@ function TenantWasalXApp({
   const [liveData, setLiveData] = useState(initialData);
   const [dashboardFreshness, setDashboardFreshness] = useState<"confirmed" | "stale">("confirmed");
   const [view, setView] = useState(() => visibleNavigation.some(([id]) => id === initialView) ? initialView! : landing);
+  const screenFeatureOn = useWorkspaceFeature(isPrivateDemo ? null : view === "routing" ? "routing.customer" : view === "plugins" ? "automation.plugin-actions" : null);
   const [sectionTab, setSectionTab] = useState<string | null>(() => validSectionTab(view, initialTab, role, isPrivateDemo));
   const [accountOpen, setAccountOpen] = useState(false);
   const accountHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -1216,6 +1218,7 @@ function TenantWasalXApp({
                 )}
               </WorkspaceView>
             )}
+            {screenFeatureOn ? null : <p className="inline-warning" role="status">{t("shell.feature.off")}</p>}
             {view === "reports" && !isPrivateDemo && (
               <WorkspaceView view={view}>
                 <Reports key={inboxScope} execute={executeWorkspace} />
@@ -1290,7 +1293,7 @@ function TenantWasalXApp({
             {view === "plugins" && (
               <WorkspaceView view={view}>
                 <PluginCatalog
-                  canWrite={canConfigure}
+                  canWrite={canConfigure && screenFeatureOn}
                   mutationHeaders={mutationHeaders}
                 />
               </WorkspaceView>
@@ -1298,7 +1301,7 @@ function TenantWasalXApp({
             {view === "routing" && (
               <WorkspaceView view={view}>
                 <ClientRouting
-                  canWrite={canConfigure}
+                  canWrite={canConfigure && screenFeatureOn}
                   mutationHeaders={mutationHeaders}
                   connections={assignableConnections}
                 />

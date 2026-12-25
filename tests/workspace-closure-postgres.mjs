@@ -45,8 +45,13 @@ export async function verifyWorkspaceClosure({
         values,
       )
     ).rows[0].result;
-  const refused = (promise, code) =>
-    assert.rejects(promise, (error) => error.code === code);
+  const refused = async (promise, code) => {
+    await assert.rejects(promise, (error) => error.code === code);
+    // The error arrives before the refused statement lets go of its row locks, and a closing step skips locked rows.
+    await Promise.all(
+      [platform, provisioning].map((client) => client.query("SELECT 1")),
+    );
+  };
   const asTenant = async (tenantId, sql, values = []) => {
     await admin.query("BEGIN");
     try {

@@ -6,6 +6,7 @@ import { arabicMarketingMessages } from "./marketing.ts";
 import { arabicPlatformMessages } from "./platform.ts";
 import { arabicEntryMessages } from "./entry.ts";
 import { arabicOperatorMessages } from "./operator.ts";
+import { arabicPlatformSettingsMessages } from "./platform-settings.ts";
 import { arabicWorkspaceMessages } from "./workspace.ts";
 
 export const arabicMessages = {
@@ -16,4 +17,5 @@ export const arabicMessages = {
   ...arabicPlatformMessages,
   ...arabicEntryMessages,
   ...arabicOperatorMessages,
+  ...arabicPlatformSettingsMessages,
 } as const satisfies DictionaryFor<typeof englishMessages>;

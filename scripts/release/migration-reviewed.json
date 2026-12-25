@@ -227,5 +227,8 @@
   {"file": "0226_read_path_indexes.sql", "sha256": "c24d15e86a370faa2fb9987826c5451fa5d38de0e34d81d22b3d1bf5f034e26e", "destructive": false},
   {"file": "0227_platform_operator_roles.sql", "sha256": "540947e595a55c71d7e88433bd1dc3160c21f51a0566ac54447ebdf3651bc270", "destructive": false},
   {"file": "0228_workspace_closures.sql", "sha256": "12d9857a5138f914c253a894bc50eb5e9b7e8eb31632a2d18acc166ed6990be5", "destructive": false},
-  {"file": "0229_platform_sending_stop.sql", "sha256": "99894a2c80d61009fc252682006a661196d835e4f69c9d8bd64f3c88f7f90a4c", "destructive": false}
+  {"file": "0229_platform_sending_stop.sql", "sha256": "99894a2c80d61009fc252682006a661196d835e4f69c9d8bd64f3c88f7f90a4c", "destructive": false},
+  {"file": "0230_platform_feature_rollouts.sql", "sha256": "52e514696df3ae6028987e225a767b93328ebfa5d3ba0e7cc32dcfc73bcc132f", "destructive": false},
+  {"file": "0231_platform_settings_history_index.sql", "sha256": "eb0a42b16db41bee42ca6845fd9e00293de2efd9ebd451c5f49b647ae7ac3841", "destructive": false},
+  {"file": "0232_platform_meta_webhook_apps.sql", "sha256": "5fd044a491176036fd7e7e569ed1573bb8d47d5cc10aeac34915631c79841527", "destructive": false}
 ]

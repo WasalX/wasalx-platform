@@ -611,6 +611,9 @@ export async function commandBotConversation(id:string,input:Record<string,unkno
 export async function getClientRouting(){return callList<Row>(await currentPortalSession(),"/v1/bot-flows/routing")}
 export async function getClientRoutingCatalog(query=""){return call<{items:Row[];next_cursor:string|null}>(await currentPortalSession(),`/v1/bot-flows/routing/catalog${query}`)}
 export async function getClientRoutingVersion(id:string){return call<Row>(await currentPortalSession(),`/v1/bot-flows/routing/${encodeURIComponent(id)}`)}
+export async function getWorkspaceFeatures() {
+  return call<{ features: Record<string, boolean> }>(await currentPortalSession(), "/v1/features");
+}
 export async function getClientRoutingCapabilities(){return call<{externalConnectorsEnabled:boolean;notionOAuthEnabled:boolean}>(await currentPortalSession(),"/v1/bot-flows/routing/capabilities")}
 export async function getClientRoutingSources(){return call<Row[]>(await currentPortalSession(),"/v1/bot-flows/routing/sources")}
 export async function getClientRoutingIntegrations(){return callList<Row>(await currentPortalSession(),"/v1/bot-flows/routing/integrations")}

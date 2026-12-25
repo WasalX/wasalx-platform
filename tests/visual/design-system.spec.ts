@@ -1,5 +1,6 @@
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { createHash } from "node:crypto";
+import { formatNumber } from "../../lib/i18n/format.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
 import { expect, test } from "@playwright/test";
@@ -88,6 +89,86 @@ test("platform operations story provides a keyboard-safe responsive browser lane
     .analyze();
   expect(accessibility.violations, JSON.stringify(accessibility.violations, null, 2)).toEqual([]);
 });
+for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
+  test(`operators manage features and Meta apps (${locale}, ${width})`, async ({ page }) => {
+    const messages = getMessages(locale), tenantId = "10000000-0000-4000-8000-000000000001";
+    const say = (key: string, values: Record<string, string> = {}) =>
+      Object.entries(values).reduce((text, [name, value]) => text.replace(`{${name}}`, value), String(messages[key as keyof typeof messages]));
+    const features = ["meta.guided-signup", "meta.coexistence", "reports"].map((key) => ({
+      key, mode: null as string | null, version: 0, updatedAt: null, defaultEnabled: key === "reports", configured: key === "reports", workspacesOn: 0, workspacesOff: 0,
+    }));
+    const reports = features[2]!, writes: { path: string; body: unknown }[] = [], history: unknown[] = [];
+    let override: boolean | null = null, conflict = true, secretMissing = true;
+    const apps: Record<string, unknown>[] = [];
+    await page.route("**/api/platform-console/settings/**", async (route) => {
+      const request = route.request(), url = new URL(request.url()), path = decodeURIComponent(url.pathname).split("/settings/")[1]!;
+      if (request.method() === "PUT") {
+        expect(request.headers()["x-wasalx-platform-csrf"]).toBe("storybook-platform-csrf");
+        const body = request.postDataJSON();
+        writes.push({ path, body });
+        if (path === "features/reports") {
+          if (conflict) { conflict = false; reports.mode = "SELECTED"; reports.version = 1; return route.fulfill({ status: 409, json: { code: "PLATFORM_SETTING_CHANGED" } }); }
+          history.unshift({ id: "2", at: "2026-10-08T09:00:00Z", action: "platform.feature_changed", operator: "Synthetic operator", tenantId: null, workspace: null, previous: reports.mode, value: body.mode });
+          Object.assign(reports, { mode: body.mode, version: 2 });
+        } else if (path.includes("/workspaces/")) {
+          override = body.enabled;
+          reports.workspacesOn = override ? 1 : 0;
+        } else {
+          if (secretMissing) { secretMissing = false; return route.fulfill({ status: 400, json: { code: "META_APP_SECRET_MISSING" } }); }
+          apps.push({ ...body, appId: path.split("/")[1], version: 1, updatedAt: "2026-10-08T09:00:00Z", source: "CONSOLE" });
+        }
+        return route.fulfill({ json: {} });
+      }
+      if (path === "features") return route.fulfill({ json: { items: features } });
+      if (path === "meta-apps") return route.fulfill({ json: { mainAppId: "1000000001", items: apps } });
+      if (path.endsWith("/history")) return route.fulfill({ json: { items: history, nextCursor: null } });
+      return route.fulfill({ json: { items: url.searchParams.has("query") || override !== null ? [{ tenantId, name: "Northstar Group", override }] : [], nextCursor: null } });
+    });
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`/iframe.html?id=product-platform-operations--${locale === "ar" ? "arabic" : "dark"}&viewMode=story&globals=a11y.manual:!true#settings`);
+    const root = page.locator("#settings"), name = say("platformSettings.feature.reports");
+    await root.getByRole("button", { name: say("platformSettings.actionFor", { action: say("platformSettings.change"), name }), exact: true }).click();
+    const detail = root.getByRole("group", { name, exact: true });
+    const mode = detail.getByRole("combobox", { name: say("platformSettings.mode.label"), exact: true });
+    const save = detail.getByRole("button", { name: say("platformSettings.save"), exact: true });
+    await expect(save).toBeDisabled();
+    await mode.selectOption("NOBODY");
+    await save.click();
+    // Someone else changed it first: the newest setting is shown and nothing is overwritten.
+    await expect(detail.getByRole("alert")).toHaveText(say("platformSettings.changed"));
+    await expect(mode).toHaveValue("SELECTED");
+    await mode.selectOption("NOBODY");
+    await save.click();
+    await expect(detail.getByRole("status").filter({ hasText: say("platformSettings.saved") })).toBeVisible();
+    await expect(detail.locator("ol li")).toContainText(say("platformSettings.state.NOBODY"));
+    await detail.getByRole("searchbox", { name: say("platformSettings.workspaces.search"), exact: true }).fill("north");
+    const workspace = detail.getByRole("combobox", { name: say("platformSettings.workspaces.setting", { name: "Northstar Group" }), exact: true });
+    await workspace.selectOption("on");
+    await expect(workspace).toHaveValue("on");
+    await expect(root.getByText(say("platformSettings.exceptions", { on: formatNumber(1, locale), off: formatNumber(0, locale) }))).toBeVisible();
+
+    await root.getByRole("button", { name: say("platformSettings.apps.add"), exact: true }).click();
+    await root.getByLabel(say("platformSettings.apps.id")).fill("2000000002");
+    await root.getByLabel(say("platformSettings.apps.secret")).fill("secret://meta/second/app-secret");
+    await root.getByLabel(say("platformSettings.apps.verify")).fill("secret://meta/second/verify-token");
+    const saveApp = root.locator("form").last().getByRole("button", { name: say("platformSettings.save"), exact: true });
+    await saveApp.click();
+    await expect(root.getByRole("alert")).toHaveText(say("platformSettings.apps.secretMissing"));
+    await saveApp.click();
+    await expect(root.getByText(say("platformSettings.apps.fromConsole"))).toBeVisible();
+    await expect(root.getByRole("heading", { name: say("platformSettings.apps.title"), exact: true })).toBeFocused();
+    expect(writes).toEqual([
+      { path: "features/reports", body: { mode: "NOBODY", expectedVersion: 0 } },
+      { path: "features/reports", body: { mode: "NOBODY", expectedVersion: 1 } },
+      { path: `features/reports/workspaces/${tenantId}`, body: { enabled: true } },
+      ...[1, 2].map(() => ({ path: "meta-apps/2000000002", body: { secretReference: "secret://meta/second/app-secret", verifyTokenReference: "secret://meta/second/verify-token", enabled: true, expectedVersion: 0 } })),
+    ]);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    const accessibility = await (await axeOnReady(page, "#settings")).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    expect(accessibility.violations, JSON.stringify(accessibility.violations, null, 2)).toEqual([]);
+    await page.screenshot({ path: `output/playwright/platform-settings-${locale}-${width}.png`, fullPage: true });
+  });
+}
 for (const locale of ["en", "ar"] as const) for (const width of [1216, 390]) {
   test(`deletion review preserves the same intent after response loss (${locale}, ${width})`, async ({ page }, testInfo) => {
     const messages=getMessages(locale),id="10000000-0000-4000-8000-000000000001";

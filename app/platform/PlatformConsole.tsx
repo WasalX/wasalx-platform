@@ -13,6 +13,7 @@ import { useVisibleRefresh } from "../use-visible-refresh";
 import { rememberBoundaryTheme } from "../boundary-preferences.ts";
 import { MetaTransitionOperator } from "./MetaTransitionOperator";
 import { platformRequest } from "../../lib/platform-client";
+import { PlatformSettings } from "./PlatformSettings";
 import { PlatformMetaCosts } from "./MetaCostManagement";
 import { OperatorRoles } from "./OperatorRoles";
 import { Dialog, DialogActions, type DialogProps } from "./PlatformDialog";
@@ -44,6 +45,7 @@ const PLATFORM_PLACES = [
   { id: "costs", icon: "money", label: "operator.navigation.costs" },
   { id: "reviews", icon: "list", label: "operator.navigation.reviews", needs: "reviews:manage" },
   { id: "operators", icon: "people", label: "operator.navigation.operators", needs: "operators:manage" },
+  { id: "settings", icon: "sliders", label: "operator.navigation.settings", needs: "settings:manage" },
 ] as const satisfies readonly { id: string; icon: IconName; label: string; needs?: PlatformPermission }[];
 type PlatformPlace = typeof PLATFORM_PLACES[number]["id"];
 /** The address names the place and, for workspaces and costs, one workspace: `#tenants/<id>`. */
@@ -496,6 +498,8 @@ export function PlatformConsole({ initialOverview, initialTenants, operator, ini
           </div> : null}
 
           {view.place === "operators" ? <OperatorRoles operator={operator} /> : null}
+
+          {view.place === "settings" && can("settings:manage") ? <PlatformSettings operator={operator} /> : null}
         </div>
       </main>
 
@@ -640,6 +644,7 @@ const PLACE_TITLES = {
   costs: "operator.navigation.costs",
   reviews: "operator.navigation.reviews",
   operators: "operator.navigation.operators",
+  settings: "operator.navigation.settings",
 } as const satisfies Record<PlatformPlace, string>;
 
 function AccountMenu({ operator, signingOut, signOut, theme, toggleTheme }: { operator: Operator; signingOut: boolean; signOut: () => Promise<void>; theme: "dark" | "light"; toggleTheme: () => void }) {
