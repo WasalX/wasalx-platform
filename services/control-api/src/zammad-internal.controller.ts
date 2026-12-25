@@ -2,6 +2,7 @@ import { uuidReplayDigests } from "./uuid-replay-digests.js";
 import { assertMetaCredentialProof } from '@wasalx/core/meta-account-relation';
 import { approvedTicketTemplate } from '@wasalx/core/meta-template-continuity';
 import { assertDirectNativeBarrier } from '@wasalx/core/direct-keep-open';
+import { bindStartedConversation, conversationStartOptions, prepareConversationStart, requireTemplateAccount, templateWindowOpen } from './conversation-starts.js';
 import { MetaCredentialService } from './meta-credential.service.js';
 import { MetaGroupsClientFactory } from './meta-groups.client.js';
 import {assertMetaDirectEffectCurrent} from '@wasalx/core/meta-direct-identity';
@@ -29,6 +30,7 @@ type OutboundAttachment={id?:string|number;filename?:string;content_type?:string
 type OutboundBody={native_reply_intent_id?:string;tenant_id?:string;connection_id?:string;group_id?:string;ticket_id?:string|number;article_id?:string|number;body?:string;content_type?:string;reply_to_message_id?:string;reply_to_article_id?:string|number;idempotency_key?:string;internal?:boolean;agent?:{id?:string|number;display_name?:string};attachments?:OutboundAttachment[]};
 type TicketTemplateBody={tenant_id?:string;connection_id?:string;group_id?:string;ticket_id?:string|number;
   request_token?:string;delivery_id?:string;template_id?:string;template_sha256?:string;parameters?:unknown};
+type ConversationStartBody=TicketTemplateBody&{ticket_number?:string;customer_id?:string|number;query?:string;phone?:string};
 type ValidAttachment={id:number;filename:string;mimeType:string;byteSize:number};
 export type QueuedOutboundAttachment=
   |{source:"ARTICLE";id:number;filename:string;mimeType:string;byteSize:number}
@@ -45,7 +47,7 @@ type EmailRoutingBody={tenant_id?:string;instance_id?:string;ticket_id?:string|n
 type EmailRoutingAcknowledgementBody={tenant_id?:string;instance_id?:string;route_id?:string;ticket_id?:string|number;article_id?:string|number;idempotency_key?:string;application_status?:string;observed_group_id?:string|number;observed_owner_id?:string|number|null};
 type EmailRouteRow={id:string;zammad_instance_id:string|null;source_article_id:string|null;request_sha256:string|null;client_routing_version_id:string|null;client_route_status:"MATCHED"|"FALLBACK"|"UNCONFIGURED";client_id:string|null;client_route_matched_by:"EMAIL"|"DOMAIN"|"CLIENT_IDENTIFIER"|"FALLBACK"|null;definition:unknown|null};
 type EmailRouteApplicationRow={route_id:string;idempotency_key:string;request_sha256:string;application_status:"APPLIED"|"MANUAL_OVERRIDE";observed_group_id:string;observed_owner_id:string|null};
-type TicketContextRow={ticket_id:string;connection_id:string;provider:"WAHA"|"META";connection_state:string;binding_state:string;group_name:string;correlation_state:string;bot_state?:string|null;last_customer_message_at?:string|Date|null;last_heartbeat_at:string|Date|null;last_provider_event_at:string|Date|null;delivery_id:string|null;zammad_article_id:string|null;delivery_state:string|null;delivery_updated_at:string|Date|null;manual_retry_allowed:boolean|null};
+type TicketContextRow={ticket_id:string;connection_id:string;connection_name:string;provider:"WAHA"|"META";connection_state:string;binding_state:string;group_name:string;correlation_state:string;bot_state?:string|null;last_customer_message_at?:string|Date|null;last_heartbeat_at:string|Date|null;last_provider_event_at:string|Date|null;delivery_id:string|null;zammad_article_id:string|null;delivery_state:string|null;delivery_updated_at:string|Date|null;manual_retry_allowed:boolean|null};
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const PROVIDER_CONTEXT_STATES=new Set(["WAHA","META"]);
 const CONNECTION_CONTEXT_STATES=new Set(["PROVISIONING","AWAITING_AUTH","CONNECTING","WORKING","DEGRADED","ACTION_REQUIRED","FAILED","PAUSED","REVOKED"]);
@@ -194,7 +196,7 @@ export class ZammadInternalController{
          ORDER BY (correlation.state<>'DETACHED') DESC,correlation.generation DESC
          LIMIT 1
       )
-      SELECT correlation.zammad_ticket_id AS ticket_id,connection.id AS connection_id,
+      SELECT correlation.zammad_ticket_id AS ticket_id,connection.id AS connection_id,connection.name AS connection_name,
              connection.provider,connection.state AS connection_state,binding.state AS binding_state,
              COALESCE(group_record.wasalx_name,group_record.display_name) AS group_name,
              correlation.state AS correlation_state,
@@ -221,7 +223,7 @@ export class ZammadInternalController{
         ) latest_delivery ON true`,[claims.tenantId,ticketId])).rows[0];
       if(group)return group;
       const workspace=(await client.query<TicketContextRow>(`SELECT link.zammad_ticket_id AS ticket_id,
-             connection.id AS connection_id,connection.provider,connection.state AS connection_state,
+             connection.id AS connection_id,connection.name AS connection_name,connection.provider,connection.state AS connection_state,
              'ACTIVE'::text AS binding_state,COALESCE(group_record.wasalx_name,group_record.display_name) AS group_name,
              'OPEN'::text AS correlation_state,connection.last_heartbeat_at,connection.last_provider_event_at,
              latest_delivery.id AS delivery_id,latest_delivery.zammad_article_id,
@@ -250,7 +252,7 @@ export class ZammadInternalController{
        ORDER BY link.created_at DESC,link.id DESC LIMIT 1`,[claims.tenantId,ticketId])).rows[0];
       if(workspace)return workspace;
       return(await client.query<TicketContextRow>(`SELECT conversation.zammad_ticket_id AS ticket_id,
-             connection.id AS connection_id,connection.provider,connection.state AS connection_state,
+             connection.id AS connection_id,connection.name AS connection_name,connection.provider,connection.state AS connection_state,
              'ACTIVE'::text AS binding_state,'Private WhatsApp conversation'::text AS group_name,
              CASE WHEN conversation.state='RESOLVED' THEN 'RESOLVED' ELSE 'OPEN' END AS correlation_state,
              conversation.state AS bot_state,
@@ -296,6 +298,7 @@ export class ZammadInternalController{
     return{
       ticket_id:context.ticket_id,
       connection_id:context.connection_id,
+      connection_name:context.connection_name,
       provider,
       connection_state:contextEnum(context.connection_state,CONNECTION_CONTEXT_STATES,"connection state"),
       binding_state:contextEnum(context.binding_state,BINDING_CONTEXT_STATES,"binding state"),
@@ -313,6 +316,19 @@ export class ZammadInternalController{
       delivery_retry_allowed:retryAllowed(context.delivery_state,context.manual_retry_allowed),
       delivery_retry_requires_confirmation:false,
     };
+  }
+  @Get("tickets/:ticketId/deliveries")async ticketDeliveries(@Headers("authorization")authorization:string|undefined,@Param("ticketId")ticketIdValue:string,
+    @Query("article_ids")articleIdsValue:string|undefined,@Req()request?:ZammadServiceRequest){
+    const claims=await this.claims(authorization,"zammad:context",request);
+    const ticketId=String(positiveIdentifier(ticketIdValue,"Ticket ID"));
+    const articleIds=(articleIdsValue??"").split(",").map(value=>String(positiveIdentifier(value,"Article ID")));
+    if(articleIds.length>20||new Set(articleIds).size!==articleIds.length)throw new BadRequestException("Article IDs are invalid");
+    const rows=await this.database.rows<{article_id:string;states:string[]}>(claims.tenantId,`SELECT zammad_article_id AS article_id,
+      array_agg(DISTINCT state) AS states FROM delivery_outbox
+      WHERE tenant_id=$1 AND zammad_ticket_id=$2 AND zammad_article_id=ANY($3::text[]) AND content_redacted_at IS NULL
+        AND content_type<>'application/vnd.wasalx.whatsapp-reaction'
+      GROUP BY zammad_article_id`,[claims.tenantId,ticketId,articleIds]);
+    return{items:rows.map(row=>({article_id:row.article_id,state:articleDeliveryState(row.states)}))};
   }
 @Post('direct-native-intents/:operationId/absent')
 async absentDirectNativeIntent(@Headers('authorization')authorization:string|undefined,@Param('operationId')operationId:string,
@@ -504,7 +520,7 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     return this.database.withTenant(claims.tenantId,async client=>{
       await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId:input.ticketId});
       const context=await this.ticketTemplateContext(client,claims,input);
-      const open=await customerWindowOpen(client,input);
+      const open=await templateWindowOpen(client,{...input,conversationId:context.id});
       if(open!==false)return {window:open===true?"OPEN":"UNKNOWN",templates:[]};
       return {window:"CLOSED",templates:await this.approvedTemplates(client,claims,input,context)};
     });
@@ -513,6 +529,10 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
   @Post("ticket-templates/send")
   async sendTicketTemplate(@Headers("authorization")authorization:string|undefined,@Body()body:TicketTemplateBody,@Req()request?:ZammadServiceRequest){
     const claims=await this.claims(authorization,"zammad:outbound",request);
+    return this.queueTicketTemplate(claims,body);
+  }
+
+  private async queueTicketTemplate(claims:ZammadClaims,body:TicketTemplateBody,start?:{ticketNumber:string;customerId:string}){
     const input=validateTicketTemplateTarget(body,claims);
     const {request_token:token,template_id:id,template_sha256:sha256,parameters}=body;
     if(typeof token!=="string"||!UUID.test(token)||typeof id!=="string"||!/^[0-9]{1,32}$/u.test(id)
@@ -526,6 +546,8 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     );
     const result=await this.database.withTenant(claims.tenantId,async client=>{
       await lockTicketCommand(client,{tenantId:claims.tenantId,ticketId:input.ticketId,instanceId:claims.instanceId});
+      if(start)await bindStartedConversation(client,{tenantId:claims.tenantId,instanceId:claims.instanceId,userId:claims.userId!,
+        connectionId:input.connectionId,chatId:input.groupId,ticketId:input.ticketId,...start,requestId:idempotencyKey});
       const context=await this.ticketTemplateContext(client,claims,input);
       const queueInput:QueueOutboundInput={tenantId:claims.tenantId,connectionId:input.connectionId,
         groupBindingId:null,workspaceGroupId:null,botConversationId:context.id,externalChatId:input.groupId,
@@ -536,17 +558,12 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
       if(accepted)return {id:accepted.id,state:accepted.state};
       await assertTicketCommandBarrier(client,{tenantId:claims.tenantId,ticketId:input.ticketId});
       await assertDirectNativeBarrier(client,{tenantId:claims.tenantId,conversationId:context.id});
-      if(await customerWindowOpen(client,input)!==false)throw new ConflictException("The closed customer-service window could not be verified");
+      if(await templateWindowOpen(client,{...input,conversationId:context.id})!==false)throw new ConflictException("The closed customer-service window could not be verified");
       const templates=await this.approvedTemplates(client,claims,input,context);
       const template=templates.find(item=>item.id===id&&item.semanticSha256===sha256);
       if(!template||parameters.length!==template.parameterCount)throw new ConflictException("The approved template or its parameters changed");
-      if(await customerWindowOpen(client,input)!==false)throw new ConflictException("The closed customer-service window changed");
-      const account=(await client.query<{retired:boolean}>("SELECT retired FROM app.lock_meta_ticket_template_account_status($1,$2)",
-        [input.connectionId,context.account_id])).rows[0];
-      if(!account)throw new ConflictException({code:"META_TICKET_TEMPLATE_PAYMENT_RESPONSIBILITY_REQUIRED",
-        message:"Set payment responsibility for this Meta account before sending a template."});
-      if(account.retired)throw new ConflictException({code:"META_TICKET_TEMPLATE_ACCOUNT_RETIRED",
-        message:"This Meta account is retired. Ask a workspace administrator to review account access before sending a template."});
+      if(await templateWindowOpen(client,{...input,conversationId:context.id})!==false)throw new ConflictException("The closed customer-service window changed");
+      await requireTemplateAccount(client,input.connectionId,context.account_id);
       // The provider renders the approved body. Keep the ticket status free of parameter values.
       const queued=await queueOutboundParts(client,{...queueInput,body:template.name,templateContent:{type:"template",name:template.name,
         languageCode:template.language,bodyParameters:parameters,ticketTemplateId:id,ticketTemplateSha256:sha256}});
@@ -556,6 +573,38 @@ async quotedCommandAdmission(@Headers('authorization') authorization:string|unde
     });
     await this.drain.wake(claims.tenantId);
     return result;
+  }
+
+  @Post("conversation-starts/options")
+  async conversationStartOptions(@Headers("authorization")authorization:string|undefined,@Body()body:ConversationStartBody,@Req()request?:ZammadServiceRequest){
+    const claims=await this.claims(authorization,"zammad:outbound",request);
+    requireTenantAgent(body,claims);
+    const {connection_id:connectionId,query=""}=body;
+    if((connectionId!==undefined&&(typeof connectionId!=="string"||!UUID.test(connectionId)))||typeof query!=="string"||query.length>160||hasControl(query))
+      throw new BadRequestException("Invalid conversation start request");
+    return this.database.withTenant(claims.tenantId,client=>conversationStartOptions(client,
+      {tenantId:claims.tenantId,connectionId:connectionId?.toLowerCase(),query:query.trim()},{credentials:this.metaCredentials,clients:this.metaClients}));
+  }
+
+  @Post("conversation-starts/prepare")
+  async prepareConversationStart(@Headers("authorization")authorization:string|undefined,@Body()body:ConversationStartBody,@Req()request?:ZammadServiceRequest){
+    const claims=await this.claims(authorization,"zammad:outbound",request);
+    requireTenantAgent(body,claims);
+    const {connection_id:connectionId,phone,template_id:id,template_sha256:sha256,parameters}=body;
+    if(typeof connectionId!=="string"||!UUID.test(connectionId)||typeof phone!=="string"||!/^\+[1-9][0-9]{6,14}$/u.test(phone)
+      ||typeof id!=="string"||!/^[0-9]{1,32}$/u.test(id)||typeof sha256!=="string"||!/^[a-f0-9]{64}$/u.test(sha256)
+      ||!Array.isArray(parameters)||parameters.length>20)throw new BadRequestException("Invalid conversation start request");
+    return this.database.withTenant(claims.tenantId,client=>prepareConversationStart(client,{tenantId:claims.tenantId,
+      connectionId:connectionId.toLowerCase(),phone,templateId:id,templateSha256:sha256,parameterCount:parameters.length},
+      {credentials:this.metaCredentials,clients:this.metaClients}));
+  }
+
+  @Post("conversation-starts/send")
+  async sendConversationStart(@Headers("authorization")authorization:string|undefined,@Body()body:ConversationStartBody,@Req()request?:ZammadServiceRequest){
+    const claims=await this.claims(authorization,"zammad:outbound",request);
+    const ticketNumber=body?.ticket_number;
+    if(typeof ticketNumber!=="string"||!/^[0-9]{1,32}$/u.test(ticketNumber))throw new BadRequestException("Invalid conversation start request");
+    return this.queueTicketTemplate(claims,body,{ticketNumber,customerId:String(positiveIdentifier(body.customer_id,"Customer ID"))});
   }
 
   @Post("ticket-templates/status")
@@ -748,6 +797,12 @@ function contextText(value:string,label:string){
   if(!normalized)throw new Error(`Stored WasalX ${label} is invalid`);
   return normalized.slice(0,200);
 }
+// One article can have several message parts: the worst or least advanced part is what staff must see.
+function articleDeliveryState(states:string[]){
+  if(states.some(state=>state==="FAILED_TERMINAL"||state==="BLOCKED"))return"FAILED";
+  if(states.some(state=>state==="OUTCOME_UNKNOWN"||!DELIVERY_CONTEXT_STATES.has(state)))return"UNKNOWN";
+  return["SENT","DELIVERED","READ"].find(state=>states.includes(state)&&states.every(other=>["SENT","DELIVERED","READ"].includes(other)))??"QUEUED";
+}
 function retryAllowed(state:string|null,manualRetryAllowed:boolean|null){return state==="FAILED_RETRYABLE"||(state==="FAILED_TERMINAL"&&manualRetryAllowed===true)}
 function validateRetry(body:RetryBody,claims:ZammadClaims){
   if(body.tenant_id!==claims.tenantId||body.instance_id!==claims.instanceId)throw new UnauthorizedException("Tenant or Zammad instance mismatch");
@@ -938,8 +993,11 @@ function ticketTemplateKey(claims:ZammadClaims,ticketId:string,token:string){
   return `ticket-template:${claims.instanceId}:${ticketId}:${claims.userId}:${token.toLowerCase()}`;
 }
 
-function validateTicketTemplateTarget(body:TicketTemplateBody,claims:ZammadClaims){
+function requireTenantAgent(body:{tenant_id?:string}|undefined,claims:ZammadClaims){
   if(!claims.userId||body?.tenant_id!==claims.tenantId)throw new UnauthorizedException("A matching Zammad agent identity is required");
+}
+function validateTicketTemplateTarget(body:TicketTemplateBody,claims:ZammadClaims){
+  requireTenantAgent(body,claims);
   if(typeof body.connection_id!=="string"||!UUID.test(body.connection_id)||typeof body.group_id!=="string"||
     !body.group_id||body.group_id.length>512||hasControl(body.group_id))throw new BadRequestException("Invalid ticket template destination");
   return {connectionId:body.connection_id,groupId:body.group_id,ticketId:String(positiveIdentifier(body.ticket_id,"Ticket ID"))};

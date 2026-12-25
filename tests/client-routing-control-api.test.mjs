@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { BotFlowsService } from "../services/control-api/dist/bot-flows.service.js";
 import { ZammadInternalController } from "../services/control-api/dist/zammad-internal.controller.js";
+import { readCustomersSource } from "./helpers/customers-source.mjs";
 
 const tenantId="10000000-0000-4000-8000-000000000001";const userId="10100000-0000-4000-8000-000000000001";
 const admittedAt="2026-08-09T12:00:00.123456Z";
@@ -608,7 +609,7 @@ test("routing activation pins one full-precision boundary with valid lifecycle a
 });
 
 test("routing history uses bounded keyset pages and preserves access to every immutable version",async()=>{
-  const source=await readFile(new URL("../app/ClientRouting.tsx",import.meta.url),"utf8");
+  const source=await readCustomersSource();
   assert.match(source,/\/api\/client-routing\/catalog\$\{query\}/u);
   assert.match(source,/cursor=\$\{encodeURIComponent\(cursor\)\}/u);
   assert.match(source,/routing\.versions\.loadMore/u);
@@ -756,7 +757,7 @@ test("portal routing routes are permissioned, idempotent, and no-store",async()=
   const credentialTest=await readFile(new URL("../app/api/client-routing/integrations/[id]/test/route.ts",import.meta.url),"utf8");
   const qualifications=await readFile(new URL("../app/api/client-routing/[id]/qualifications/route.ts",import.meta.url),"utf8");
   const qualify=await readFile(new URL("../app/api/client-routing/[id]/sources/[sourceId]/qualify/route.ts",import.meta.url),"utf8");
-  const editor=await readFile(new URL("../app/ClientRouting.tsx",import.meta.url),"utf8");
+  const editor=await readCustomersSource();
   const messages=await readFile(new URL("../lib/i18n/messages/en/automation.ts",import.meta.url),"utf8");
   assert.match(base,/bot:read/);assert.match(base,/bot:write/);assert.match(base,/idempotency-key/);assert.match(base,/private, no-store/);
   assert.match(activate,/bot:write/);assert.match(activate,/idempotency-key/);assert.match(activate,/private, no-store/);
@@ -770,13 +771,13 @@ test("portal routing routes are permissioned, idempotent, and no-store",async()=
   assert.match(credentialTest,/bot:write/);assert.match(credentialTest,/idempotency-key/);assert.match(credentialTest,/private, no-store/);assert.match(credentialTest,/status:202/);
   assert.match(qualifications,/bot:read/);assert.match(qualifications,/private, no-store/);
   assert.match(qualify,/bot:write/);assert.match(qualify,/idempotency-key/);assert.match(qualify,/private, no-store/);
-  assert.match(editor,/externalConnectorsEnabled[\s\S]*<option value="NOTION">/);assert.match(editor,/routing\.errors\.externalDisabled/);assert.match(messages,/Data source connections are not enabled for this workspace/);
+  assert.match(editor,/externalConnectorsEnabled[\s\S]*<option value="NOTION">/);assert.match(editor,/routing\.errors\.externalDisabled/);assert.match(messages,/Data services are off for this workspace/);
   assert.match(editor,/type="password"[\s\S]*autoComplete="new-password"/u);assert.match(editor,/routing\.integrations\.writeOnlyHelp/u);
   assert.match(editor,/step_up=privileged[\s\S]*routing\.integrations\.reauthenticate/u);
   assert.doesNotMatch(editor,/routing\.editor\.secretReference/u);
   assert.match(editor,/fetch\("\/api\/client-routing\/simulate"[\s\S]*headers: mutationHeaders/);assert.match(editor,/<button type="submit" className="button primary small"/);
-  assert.match(editor,/versionState==="DRAFT"[\s\S]*routing\.sources\.qualification/u);
-  assert.match(editor,/expectedIntegrationRevision:integration\.revision,expectedRoutingRevision:selected\.revision/u);
+  assert.match(editor,/versionState\s*===\s*"DRAFT"[\s\S]*routing\.sources\.qualification/u);
+  assert.match(editor,/expectedIntegrationRevision:\s*integration\.revision,\s*expectedRoutingRevision:\s*selected\.revision/u);
 });
 
 test("deployment configuration keeps external routing connectors explicitly default-off",async()=>{

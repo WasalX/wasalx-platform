@@ -9,6 +9,7 @@ import {
 } from "../helpers/browser-readiness.mjs";
 import { keepOpenPolicyJourney } from "./keep-open-policy.fixture";
 import { waitForTenantView } from "./tenant-view-ready";
+import { conversationPage, emptyConversationExtras } from "./conversation-page";
 
 const deliveryId = "16000000-0000-4000-8000-000000000003";
 const ticket: InboxTicket = {
@@ -22,7 +23,7 @@ const ticket: InboxTicket = {
   team_id: "2",
   owner: null,
   owner_id: "1",
-  customer: "Synthetic customer",
+  customer: "عميل Synthetic 7",
   channel: "whatsapp",
 };
 
@@ -52,14 +53,14 @@ export function registerSliceFourRegressionJourneys(
   const canConnect = role === "tenant_admin";
   const connectName = t("tenant.connections.connect");
 
-  // #1341: one contextual Connect number action on Connections, never in the global top bar.
-  test(`${locale} Connect number lives on Connections for ${role}, not in the top bar`, async ({
+  // #1341: one contextual Connect number action beside the Channels title, never in the rail.
+  test(`${locale} Connect number lives on Connections for ${role}, not in the rail`, async ({
     page,
   }) => {
     for (const view of ["overview", "groups", "automation"]) {
       await open(page, view);
       await expect(
-        page.locator(".topbar").getByRole("button", {
+        page.locator("#primary-navigation").locator("..").getByRole("button", {
           name: connectName,
           exact: true,
           includeHidden: true,
@@ -68,13 +69,13 @@ export function registerSliceFourRegressionJourneys(
     }
     await open(page, "connections");
     await expect(
-      page.locator(".topbar").getByRole("button", {
+      page.locator("#primary-navigation").locator("..").getByRole("button", {
         name: connectName,
         exact: true,
         includeHidden: true,
       }),
     ).toHaveCount(0);
-    const action = page.locator(".connections-panel").getByRole("button", {
+    const action = page.locator("#page-actions").getByRole("button", {
       name: connectName,
       exact: true,
       includeHidden: true,
@@ -128,8 +129,12 @@ export function registerSliceFourRegressionJourneys(
             operation: string;
             input?: Record<string, unknown>;
           };
+          const extras = emptyConversationExtras(operation);
+          if (extras) return route.fulfill({ json: extras });
           if (operation === "CHECK")
             return route.fulfill({ json: { allowed: true } });
+          if (operation === "CONVERSATION_LIST")
+            return route.fulfill({ json: conversationPage([ticket]) });
           if (operation === "LIST") {
             list.seen();
             await list.released;
@@ -158,13 +163,13 @@ export function registerSliceFourRegressionJourneys(
         // The conversation pane, not the list's own loading line.
         const loading = workspace
           .locator('div[aria-busy="true"]')
-          .filter({ hasText: t("inbox.loading") });
+          .filter({ hasText: t("conversation.loading") });
         const unavailable = workspace.getByText(t("inbox.unavailable"), {
           exact: true,
         });
         const heading = workspace.getByRole("heading", {
           level: 2,
-          name: ticket.title,
+          name: ticket.customer!,
           exact: true,
         });
         try {
@@ -189,17 +194,19 @@ export function registerSliceFourRegressionJourneys(
 
         // Mixed Arabic and Latin text is isolated inline; the card and heading follow the page direction.
         const card = workspace
-          .locator("strong")
-          .filter({ has: page.locator("bdi", { hasText: ticket.title }) });
+          .getByRole("button")
+          .filter({ hasText: `#${ticket.number}` });
         for (const element of [card, heading]) {
           await expect(element).toHaveCount(1);
           expect(
             await element.evaluate((node) => ({
               dir: node.getAttribute("dir"),
               direction: getComputedStyle(node).direction,
-              isolate: node.querySelector("bdi")?.getAttribute("dir"),
+              isolated: [...node.querySelectorAll("bdi, b[dir=auto]")].some(
+                (part) => part.textContent === "عميل Synthetic 7",
+              ),
             })),
-          ).toEqual({ dir: null, direction, isolate: "auto" });
+          ).toEqual({ dir: null, direction, isolated: true });
         }
       },
     );
@@ -310,23 +317,28 @@ export function registerSliceFourRegressionJourneys(
         return {
           overflowX: style.overflowX,
           overscroll: style.overscrollBehaviorX,
-          paddingLeft: parseFloat(style.paddingLeft),
-          paddingRight: parseFloat(style.paddingRight),
-          buttonWidths: [...node.querySelectorAll("button")].map(
-            (button) => button.getBoundingClientRect().width,
+          edges: node.getBoundingClientRect().toJSON() as DOMRect,
+          buttons: [...node.querySelectorAll("button")].map(
+            (button) => button.getBoundingClientRect().toJSON() as DOMRect,
           ),
           pageOverflow: document.documentElement.scrollWidth - innerWidth,
         };
       }),
     );
     expect(strip).toMatchObject({ overflowX: "auto", overscroll: "contain" });
-    const [tabEnd, tabStart] =
+    // The strip starts at the inline start and runs to the inline end: right in English, left in Arabic.
+    const starts = strip.buttons.map((button) =>
       direction === "rtl"
-        ? [strip.paddingLeft, strip.paddingRight]
-        : [strip.paddingRight, strip.paddingLeft];
-    expect(tabEnd).toBeGreaterThan(tabStart);
-    for (const width of strip.buttonWidths)
+        ? strip.edges.right - button.right
+        : button.left - strip.edges.left,
+    );
+    expect(Math.abs(starts[0]!)).toBeLessThanOrEqual(1);
+    expect(starts).toEqual([...starts].sort((left, right) => left - right));
+    expect(new Set(starts).size).toBe(strip.buttons.length);
+    for (const { width, height } of strip.buttons) {
       expect(width).toBeGreaterThanOrEqual(minimum);
+      expect(height).toBeGreaterThanOrEqual(minimum);
+    }
     expect(strip.pageOverflow).toBeLessThanOrEqual(1);
   });
 

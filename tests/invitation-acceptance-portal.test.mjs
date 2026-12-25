@@ -147,10 +147,11 @@ test("invalid invitation fragments are scrubbed before presenting the error", as
   assert.match(component, /if \(!token[^\n]+\{\s*window\.history\.replaceState\(null, "", window\.location\.pathname\);\s*setState\("invalid"\)/u);
 });
 
-test("pre-auth invitation screens use the approved public light theme and localized navigation", async () => {
+test("pre-auth invitation screens use the approved public light theme and localized navigation home and between languages", async () => {
   const shell = await source("../app/invitations/InvitationShell.tsx");
   assert.match(shell, /theme-light wx-design-system public-access-shell/u);
-  assert.match(shell, /PublicHeader locale=\{locale\} copy=\{header\}/u);
+  assert.match(shell, /href="\/"\s+aria-label=\{copy\.home\}/u);
+  assert.match(shell, /<LocaleSwitcher\s+className=\{styles\.language\}\s+locale=\{locale\}/u);
 });
 
 async function source(relative) {

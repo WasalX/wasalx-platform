@@ -9,7 +9,7 @@ import { formatNumber } from "../../lib/i18n/format.ts";
 import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages/index.ts";
 import { createTranslator } from "../../lib/i18n/translate.ts";
-import { waitForTenantView } from "./tenant-view-ready";
+import { openSettingsSection, waitForTenantView } from "./tenant-view-ready";
 import { pressWhenReady } from "../helpers/browser-readiness.mjs";
 
 const requestsPath = "/api/privacy/requests";
@@ -80,16 +80,23 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         );
       }
 
-      await page.goto("/app?view=settings");
+      await page.goto("/app?view=settings&tab=privacy");
       await expect(
         page.locator('[data-application-ready="true"]'),
       ).toBeVisible();
-      const tab = page.getByRole("tab", {
-        name: t("tenant.settings.sections.privacy"),
-        exact: true,
-      });
       if (!canRead) {
-        await expect(tab).toHaveCount(0);
+        // The address alone must not open a section the role cannot read.
+        if (role === "agent") {
+          // An agent has no Settings at all and lands in the Inbox.
+          await waitForTenantView(page, "inbox");
+          await expect(page).toHaveURL(/\/app\?view=inbox$/u);
+          await expect(page.locator("#settings-panel")).toHaveCount(0);
+        } else {
+          const fallback = await openSettingsSection(page, "privacy");
+          await expect(fallback).toHaveAccessibleName(
+            t("tenant.settings.sections.general"),
+          );
+        }
         for (const path of [policyPath, requestsPath, holdsPath]) {
           expect((await page.request.get(path)).status()).toBe(403);
         }
@@ -101,10 +108,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         "dir",
         locale === "ar" ? "rtl" : "ltr",
       );
-      await tab.click();
-      const panel = page.getByRole("tabpanel", {
-        name: t("tenant.settings.sections.privacy"),
-      });
+      const panel = page.locator("#settings-panel");
       await expect(
         panel.getByText(t("tenant.privacy.requests.emptyTitle"), {
           exact: true,
@@ -115,16 +119,16 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
       ).toBeVisible();
       empty = false;
       await page.reload();
-      await tab.click();
       await expect(
         panel.getByRole("heading", {
           name: t("tenant.privacy.requests.title"),
+          exact: true,
         }),
       ).toBeVisible();
       await expect(
         panel.getByRole("heading", { name: t("tenant.privacy.holds.title") }),
       ).toBeVisible();
-      await expect(panel.getByRole("table")).toHaveCount(2);
+      await expect(panel.getByRole("list")).toHaveCount(2);
       await expect(
         panel.getByRole("button", {
           name: t("tenant.privacy.action.requestExport"),
@@ -178,33 +182,23 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
             exact: true,
           }),
         ).toBeVisible();
+        // Every saved value is readable; nothing on the card can change it.
+        for (const label of [
+          t("tenant.privacy.policy.resolvedRetention"),
+          t("tenant.privacy.policy.mediaRetention"),
+        ])
+          await expect(
+            panel.getByRole("term").filter({ hasText: label }),
+          ).toBeVisible();
+        for (const control of ["spinbutton", "combobox"] as const)
+          await expect(panel.getByRole(control)).toHaveCount(0);
         for (const name of [
-          t("tenant.privacy.policy.resolvedDays"),
-          t("tenant.privacy.policy.mediaDays"),
-          t("tenant.privacy.policy.diagnosticHours"),
-          t("tenant.privacy.policy.exportHours"),
-        ]) {
-          const field = panel.getByRole("spinbutton", { name });
-          await expect(field).toBeVisible();
-          await expect(field).not.toBeEditable();
-        }
-        await expect(
-          panel.getByRole("combobox", {
-            name: t("tenant.privacy.policy.lifecycle"),
-          }),
-        ).toBeDisabled();
-        await expect(
-          panel.getByRole("button", {
-            name: t("tenant.privacy.policy.includeOpenAria"),
-            exact: true,
-          }),
-        ).toBeDisabled();
-        await expect(
-          panel.getByRole("button", {
-            name: t("tenant.privacy.action.savePolicy"),
-            exact: true,
-          }),
-        ).toBeDisabled();
+          t("security.privacy.edit"),
+          t("tenant.privacy.action.savePolicy"),
+        ])
+          await expect(
+            panel.getByRole("button", { name, exact: true }),
+          ).toHaveCount(0);
         expect(policyWrites).toEqual([]);
       }
     });
@@ -214,19 +208,11 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         "inspects and recovers exports from the requests table",
         { tag: owner ? "@desktop-only" : [] },
         async ({ page }) => {
-          await page.goto("/app?view=settings");
+          await page.goto("/app?view=settings&tab=privacy");
           await expect(
             page.locator('[data-application-ready="true"]'),
           ).toBeVisible();
-          await page
-            .getByRole("tab", {
-              name: t("tenant.settings.sections.privacy"),
-              exact: true,
-            })
-            .click();
-          const panel = page.getByRole("tabpanel", {
-            name: t("tenant.settings.sections.privacy"),
-          });
+          const panel = page.locator("#settings-panel");
           await page.route(`**${readyExport}`, async (route) => {
             const response = await route.fetch();
             await route.fulfill({
@@ -235,14 +221,9 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
             });
           });
           const readyRow = panel
-            .getByRole("row")
+            .getByRole("listitem")
             .filter({ hasText: "ABC1234567" });
-          await readyRow
-            .getByRole("button", {
-              name: t("tenant.privacy.action.inspect"),
-              exact: true,
-            })
-            .click();
+          await readyRow.getByRole("button", { name: /ABC1234567/u }).click();
           const detail = page.getByRole("dialog", {
             name: t("tenant.privacy.detail.title"),
           });
@@ -270,6 +251,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
               name: t("tenant.privacy.action.close"),
               exact: true,
             })
+            .filter({ hasText: t("tenant.privacy.action.close") })
             .click();
 
           const download = page.waitForResponse(
@@ -306,7 +288,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
             }),
           );
           const failedRow = panel
-            .getByRole("row")
+            .getByRole("listitem")
             .filter({ hasText: "12025550100" });
           await failedRow
             .getByRole("button", {
@@ -385,18 +367,11 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
           return route.fulfill({ json: policy });
         });
 
-        await page.goto("/app?view=settings");
+        await page.goto("/app?view=settings&tab=privacy");
         await expect(
           page.locator('[data-application-ready="true"]'),
         ).toBeVisible();
-        const tab = page.getByRole("tab", {
-          name: t("tenant.settings.sections.privacy"),
-          exact: true,
-        });
-        await tab.click();
-        const panel = page.getByRole("tabpanel", {
-          name: t("tenant.settings.sections.privacy"),
-        });
+        const panel = page.locator("#settings-panel");
         const resolved = panel.getByRole("spinbutton", {
           name: t("tenant.privacy.policy.resolvedDays"),
         });
@@ -410,6 +385,12 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         const saved = panel
           .getByRole("status")
           .filter({ hasText: t("tenant.privacy.notice.policySaved") });
+        const edit = panel.getByRole("button", {
+          name: t("security.privacy.edit"),
+          exact: true,
+        });
+        await edit.click();
+        await expect(save).toHaveCount(0);
         await expect(resolved).toHaveValue("365");
         await expect(media).toHaveValue("90");
         for (const [field, label, valid] of [
@@ -437,7 +418,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
 
         await save.click();
         await expect(saved).toBeVisible();
-        await expect(save).toBeDisabled();
+        await expect(save).toHaveCount(0);
         const submitted = {
           state: "ACTIVE",
           resolvedCaseDays: 1,
@@ -449,7 +430,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         };
         expect(writes).toEqual([submitted]);
         await page.reload();
-        await tab.click();
+        await edit.click();
         await expect(resolved).toHaveValue("1");
         await expect(media).toHaveValue("3650");
 
@@ -490,7 +471,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
           .click();
         await expect(resolved).toHaveValue("15");
         await expect(media).toHaveValue("45");
-        await expect(save).toBeDisabled();
+        await expect(save).toHaveCount(0);
       });
 
       test("rejects wrong deletion confirmation and blocks deletion under an active legal hold", async ({
@@ -508,21 +489,13 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
           }
         });
 
-        await page.goto("/app?view=settings");
+        await page.goto("/app?view=settings&tab=privacy");
         const workspace = await waitForTenantView(page, "settings");
         await expect(page.locator("html")).toHaveAttribute(
           "dir",
           locale === "ar" ? "rtl" : "ltr",
         );
-        await workspace
-          .getByRole("tab", {
-            name: t("tenant.settings.sections.privacy"),
-            exact: true,
-          })
-          .click();
-        const panel = workspace.getByRole("tabpanel", {
-          name: t("tenant.settings.sections.privacy"),
-        });
+        const panel = workspace.locator("#settings-panel");
         await panel
           .getByRole("button", {
             name: t("tenant.privacy.action.createHold"),
@@ -547,7 +520,9 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
             exact: true,
           }),
         ).toBeVisible();
-        const holdRow = panel.getByRole("row").filter({ hasText: reference });
+        const holdRow = panel
+          .getByRole("listitem")
+          .filter({ hasText: reference });
         await expect(holdRow.getByText(reason, { exact: true })).toBeVisible();
 
         await panel
@@ -692,14 +667,10 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
           });
         });
 
-        await page.goto("/app?view=settings");
+        await page.goto("/app?view=settings&tab=privacy");
         await expect(
           page.locator('[data-application-ready="true"]'),
         ).toBeVisible();
-        const tab = page.getByRole("tab", {
-          name: t("tenant.settings.sections.privacy"),
-          exact: true,
-        });
         const exportButton = page.getByRole("button", {
           name: t("tenant.privacy.action.requestExport"),
           exact: true,
@@ -707,7 +678,6 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         const dialog = page.getByRole("dialog", {
           name: t("tenant.privacy.requestDialog.exportTitle"),
         });
-        await tab.click();
         await exportButton.click();
         await dialog.locator("#privacy-request-target").fill(reference);
         const lost = page.waitForResponse(
@@ -734,7 +704,6 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
         ]);
 
         await page.reload();
-        await tab.click();
         await exportButton.click();
         await expect(
           dialog.getByRole("button", {
@@ -769,7 +738,7 @@ export function registerPrivacySettingsJourneys(locale: Locale, role: string) {
           }),
         ).toBeVisible();
         await expect(
-          page.getByRole("row").filter({ hasText: reference }),
+          page.getByRole("listitem").filter({ hasText: reference }),
         ).toHaveCount(1);
         expect(submissions).toHaveLength(1);
       });

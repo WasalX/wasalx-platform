@@ -117,7 +117,7 @@ export function registerDialogFocusJourneys(
       page,
       page.locator("#main-content").getByRole("heading", {
         level: 1,
-        name: t("tenant.title.connections"),
+        name: t("shell.place.channels"),
         exact: true,
       }),
     );

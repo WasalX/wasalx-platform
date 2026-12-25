@@ -2,7 +2,8 @@ import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { getMessages } from "../../lib/i18n/messages";
 import { I18nProvider } from "../I18nProvider";
-import { Inbox } from "../Inbox";
+import { InboxWorkspace } from "../InboxWorkspace";
+import "../globals.css";
 
 const headers = { "content-type": "application/json" };
 function Workspace({ locale = "en" }: { locale?: "en" | "ar" }) {
@@ -18,12 +19,16 @@ function Workspace({ locale = "en" }: { locale?: "en" | "ar" }) {
         lang={locale}
         dir={locale === "ar" ? "rtl" : "ltr"}
       >
-        <Inbox
+        <InboxWorkspace
+          mode="tickets"
           mutationHeaders={headers}
-          targetTicketNumber={ticket}
+          selectedGroup={null}
+          selectedTicket={ticket}
+          selectGroup={() => undefined}
           selectTicket={setTicket}
           canWrite
           scope="storybook:synthetic-operator"
+          recoveryScope="storybook:synthetic-operator"
         />
       </div>
     </I18nProvider>

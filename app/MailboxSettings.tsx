@@ -4,8 +4,16 @@ import { useI18n } from "./I18nProvider";
 import { MarketingIcon } from "./MarketingIcon";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import { createLatestRequestFence } from "../lib/operator-ui";
-import { formatDateTime } from "../lib/i18n/format";
-import { verificationCompletedAt, type MailboxConfig, type MailboxExecute, type MailboxRow } from "../lib/mailbox-contract";
+import { PageActions, PageRecord } from "./PageActions";
+import { Button } from "./design-system/primitives";
+import { Card } from "./design-system/kit";
+import { Field, PendingChange } from "./teams/AdminParts";
+import { MailboxList } from "./email-setup/MailboxList";
+import { MailboxSignature, type Signature } from "./email-setup/MailboxSignature";
+import { MailboxTest } from "./email-setup/MailboxTest";
+import { withAddress, withTeam } from "./email-setup/defaults";
+import styles from "./teams/AdminPages.module.css";
+import type { MailboxConfig, MailboxExecute, MailboxRow } from "../lib/mailbox-contract";
 
 type Receipt = { state: "APPLIED" | "CANCELLED" | "UNKNOWN"; mailbox_id?: string };
 type Intent = { operation_id: string; kind: string; mailbox_id?: string; team_id?: string };
@@ -31,16 +39,18 @@ const empty = (team_id: string): MailboxConfig => ({ email: "", name: "", team_i
 
 export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExecute; scope: string; teams: Array<{ id: string; name: string }> }) {
   const { t } = useI18n();
+  // A new address starts with the first team and its name as the sender.
+  const blank = withTeam(empty(""), teams, teams[0]?.id ?? "");
   const [rows, setRows] = useState<MailboxRow[]>([]);
   const [selected, setSelected] = useState<MailboxRow | null>(null);
   const [editing, setEditing] = useState(false);
-  const [config, setConfig] = useState<MailboxConfig>(() => empty(teams[0]?.id ?? ""));
+  const [config, setConfig] = useState<MailboxConfig>(() => empty(""));
   const [passwords, setPasswords] = useState({ inbound: "", outbound: "" });
   const [pending, setPending] = useState<Intent | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [signature, setSignature] = useState<{ team_id: string; version: string; body: string; requires_plain_replacement: boolean } | null>(null);
+  const [signature, setSignature] = useState<Signature | null>(null);
   const [signatureDraft, setSignatureDraft] = useState("");
   const [replaceFormatting, setReplaceFormatting] = useState(false);
   const [recoveryCorrupt, setRecoveryCorrupt] = useState(false);
@@ -49,6 +59,9 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
   const [loading, setLoading] = useState(true);
   const [canCreate, setCanCreate] = useState(false);
   const [mailReady, setMailReady] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const returnTo = useRef<string | null>(null);
   const active = useRef(false);
   const lifecycle = useRef({ mounted: false, generation: 0 });
   const [recoveryReady, setRecoveryReady] = useState(false);
@@ -69,7 +82,7 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
   const listFence = useRef(createLatestRequestFence());
   const selectionFence = useRef(createLatestRequestFence());
   const storageKey = `wasalx:mailbox-operation:${scope}`;
-  const dirty = editing && (JSON.stringify(config) !== JSON.stringify(selected?.config ?? empty(teams[0]?.id ?? "")) || Boolean(passwords.inbound || passwords.outbound)) || Boolean(signature && signatureDraft !== signature.body);
+  const dirty = editing && (JSON.stringify(config) !== JSON.stringify(selected?.config ?? blank) || Boolean(passwords.inbound || passwords.outbound)) || Boolean(signature && signatureDraft !== signature.body);
   const disabled = busy || Boolean(pending) || recoveryCorrupt || !recoveryReady || denied;
   const dirtyRef = useRef(dirty);
   useLayoutEffect(() => { dirtyRef.current = dirty; }, [dirty]);
@@ -132,7 +145,7 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
     try {
       const next = row ? await request<MailboxRow>("MAILBOX_SHOW", { mailbox_id: row.id }) : null;
       if (!selectionFence.current.isCurrent(execution)) return;
-      setSelected(next); setConfig(next?.config ?? empty(teams[0]?.id ?? "")); setPasswords({ inbound: "", outbound: "" }); setEditing(true); setSignature(null); setReplaceFormatting(false);
+      setSelected(next); setConfig(next?.config ?? blank); setPasswords({ inbound: "", outbound: "" }); setEditing(true); setSignature(null); setReplaceFormatting(false);
     } catch (cause) { if (selectionFence.current.isCurrent(execution)) failure(cause); } finally { if (live(generation)) { active.current = false; setBusy(false); } }
   };
   const mutate = async (kind: Intent["kind"], input: Record<string, unknown>) => {
@@ -153,7 +166,7 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
       if (!live(generation)) return;
       if (result.mailbox_id) { const row = await request<MailboxRow>("MAILBOX_SHOW", { mailbox_id: result.mailbox_id }); if (!live(generation)) return; setSelected(row); setConfig(row.config); }
       if (kind === "MAILBOX_SIGNATURE_SAVE") {
-        const next = await request<{ team_id: string; version: string; body: string; requires_plain_replacement: boolean }>("MAILBOX_SIGNATURE_SHOW", { team_id: input.team_id });
+        const next = await request<Signature>("MAILBOX_SIGNATURE_SHOW", { team_id: input.team_id });
         if (!live(generation)) return;
         setSignature(next); setSignatureDraft(next.body); setReplaceFormatting(false);
       }
@@ -176,7 +189,7 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
         setSelected(row); setConfig(row.config); setEditing(true); setPasswords({ inbound: "", outbound: "" });
       }
       if (result.state === "APPLIED" && pending.kind === "MAILBOX_SIGNATURE_SAVE") {
-        const next = await request<{ team_id: string; version: string; body: string; requires_plain_replacement: boolean }>("MAILBOX_SIGNATURE_SHOW", { team_id: pending.team_id });
+        const next = await request<Signature>("MAILBOX_SIGNATURE_SHOW", { team_id: pending.team_id });
         if (!live(generation)) return;
         setSignature(next); setSignatureDraft(next.body); setReplaceFormatting(false);
       }
@@ -186,49 +199,94 @@ export function MailboxSettings({ execute, scope, teams }: { execute: MailboxExe
     try { await request("MAILBOX_LIST", {}, signal); }
     catch (cause) { if (!signal?.aborted) failure(cause); }
   });
-  useVisibleRefresh(async signal => {
+  const checkTest = async (signal?: AbortSignal) => {
     if (active.current || !selected || selected.verification !== "RUNNING" || dirty) return;
     const execution = selectionFence.current.begin();
     try { const row = await request<MailboxRow>("MAILBOX_VERIFY_STATUS", { mailbox_id: selected.id, operation_id: selected.verification_operation_id }, signal); if (!signal?.aborted && selectionFence.current.isCurrent(execution) && !dirtyRef.current) { setSelected(row); await load(signal); } }
     catch (cause) { if (!signal?.aborted && selectionFence.current.isCurrent(execution)) failure(cause); }
-  }, !disabled);
-  const openSignature = async () => {
-    if (!selected || active.current || disabled || dirty) return;
+  };
+  useVisibleRefresh(checkTest, !disabled);
+  const openSignature = async (teamId: string) => {
+    if (!teamId || active.current || disabled || dirty && !window.confirm(t("mailboxes.discard"))) return;
     const generation = lifecycle.current.generation, execution = selectionFence.current.begin();
-    active.current = true; setBusy(true); setError(null);
+    active.current = true; setBusy(true); setError(null); setMessage(null);
     try {
-      const value = await request<{ team_id: string; version: string; body: string; requires_plain_replacement: boolean }>("MAILBOX_SIGNATURE_SHOW", { team_id: selected.config.team_id });
+      const value = await request<Signature>("MAILBOX_SIGNATURE_SHOW", { team_id: teamId });
       if (selectionFence.current.isCurrent(execution)) { setSignature(value); setSignatureDraft(value.body); setReplaceFormatting(false); }
     } catch (cause) { if (selectionFence.current.isCurrent(execution)) failure(cause); }
     finally { if (live(generation)) { active.current = false; setBusy(false); } }
   };
+  const close = () => {
+    if (active.current || dirty && !window.confirm(t("mailboxes.discard"))) return;
+    selectionFence.current.invalidate(); returnTo.current = selected?.id ?? null;
+    setEditing(false); setSelected(null); setConfig(empty("")); setPasswords({ inbound: "", outbound: "" }); setError(null); setMessage(null);
+  };
+  // Opening an address moves focus to its name; going back returns it to the address's line.
+  useEffect(() => {
+    if (editing) headingRef.current?.focus();
+    else if (returnTo.current) {
+      document.querySelector<HTMLElement>(`[data-mailbox="${CSS.escape(returnTo.current)}"]`)?.focus();
+      returnTo.current = null;
+    }
+  }, [editing, selected?.id]);
+  const settle = (cancel: boolean) => { setChecking(true); void reconcile(cancel).finally(() => setChecking(false)); };
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void mutate(selected ? "MAILBOX_SAVE" : "MAILBOX_CREATE", { config,
       ...(selected ? { mailbox_id: selected.id, expected_version: selected.version } : {}),
       credentials: { ...(passwords.inbound ? { inbound: passwords.inbound } : {}), ...(passwords.outbound ? { outbound: passwords.outbound } : {}) } });
   };
-  const fields = (direction: "inbound" | "outbound") => <fieldset disabled={disabled || Boolean(selected?.active) || selected?.editable === false}><legend>{t(direction === "inbound" ? "mailboxes.inbound" : "mailboxes.outbound")}</legend>
-    <label>{t("mailboxes.host")}<input required value={config[direction].host} maxLength={253} autoComplete="off" onChange={event => setConfig(current => ({ ...current, [direction]: { ...current[direction], host: event.target.value } }))}/></label>
-    <label>{t("mailboxes.port")}<input required type="number" min={1} max={65535} value={config[direction].port} onChange={event => setConfig(current => ({ ...current, [direction]: { ...current[direction], port: Number(event.target.value) } }))}/></label>
-    <label>{t("mailboxes.security")}<select value={config[direction].security} onChange={event => setConfig(current => ({ ...current, [direction]: { ...current[direction], security: event.target.value as "TLS" | "STARTTLS" } }))}><option value="TLS">TLS</option><option value="STARTTLS">STARTTLS</option></select></label>
-    <label>{t("mailboxes.user")}<input required value={config[direction].user} maxLength={320} autoComplete="off" onChange={event => setConfig(current => ({ ...current, [direction]: { ...current[direction], user: event.target.value } }))}/></label>
-    <label>{t("mailboxes.password")}<input type="password" autoComplete="new-password" maxLength={4096} value={passwords[direction]} required={!selected || !(direction === "inbound" ? selected.inbound_credential_configured : selected.outbound_credential_configured)} onChange={event => setPasswords(current => ({ ...current, [direction]: event.target.value }))}/><small>{t("mailboxes.passwordHelp")}</small></label>
-    {direction === "inbound" ? <label>{t("mailboxes.folder")}<input required maxLength={255} value={config.inbound.folder} onChange={event => setConfig(current => ({ ...current, inbound: { ...current.inbound, folder: event.target.value } }))}/></label> : null}
-  </fieldset>;
-  return <section className="panel" aria-labelledby="mailboxes-heading" data-unsaved={dirty || undefined}><div className="panel-heading"><div><h2 id="mailboxes-heading">{t("mailboxes.title")}</h2><p>{t("mailboxes.body")}</p></div><button type="button" className="button secondary icon-action" disabled={disabled || !canCreate} onClick={() => void open(null)}><MarketingIcon name="plus" />{t("mailboxes.create")}</button></div>
-    {!canCreate && !loading && !error ? <p className="workspace-access-state" role="status">{t("mailboxes.setupRequired")}</p> : null}{!mailReady && !loading && !error ? <p className="workspace-access-state" role="status">{t("mailboxes.templateReview")}</p> : null}{error ? <><p className="settings-feedback error" role="alert">{error}</p><button type="button" className="button secondary" disabled={busy || !recoveryReady || recoveryCorrupt} onClick={() => void reload()}>{t("common.actions.retry")}</button></> : null}{reauthenticate ? <a className="button secondary wx-button" href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dsettings">{t("tenant.privacy.action.reauthenticate")}</a> : null}{message ? <p className="settings-feedback success" role="status">{message}</p> : null}{pending ? <div className="settings-validation"><p>{t("mailboxes.unknown")}</p><button type="button" className="button secondary" disabled={busy} onClick={() => void reconcile()}>{t("mailboxes.check")}</button><button type="button" className="button secondary" disabled={busy} onClick={() => void reconcile(true)}>{t("mailboxes.cancelMissing")}</button></div> : null}
-    {rows.length ? <ul className="mailbox-list" role="list">{rows.map(row => <li key={row.id}><button type="button" className="button secondary" disabled={disabled} onClick={() => open(row)}><bdi>{row.config.email}</bdi> · {t(row.active ? "mailboxes.active" : "mailboxes.paused")}</button><span><span>{t(`mailboxes.verification.${row.verification}`)}</span><MailboxVerifiedAt row={row} /></span></li>)}</ul> : null}{loading ? <p className="workspace-access-state" role="status">{t("mailboxes.loading")}</p> : !rows.length && !error ? <p className="workspace-access-state">{t("mailboxes.empty")}</p> : null}{cursor ? <button type="button" className="button secondary" disabled={disabled} onClick={() => void reload(cursor)}>{t("mailboxes.more")}</button> : null}
-    {editing ? <><form className="settings-form" onSubmit={submit}><fieldset disabled={disabled || Boolean(selected?.active) || selected?.editable === false}><legend>{t(selected ? "mailboxes.edit" : "mailboxes.create")}</legend><label>{t("mailboxes.address")}<input required type="email" maxLength={320} value={config.email} onChange={event => setConfig(current => ({ ...current, email: event.target.value }))}/></label><label>{t("mailboxes.name")}<input required maxLength={160} value={config.name} onChange={event => setConfig(current => ({ ...current, name: event.target.value }))}/></label><label>{t("mailboxes.team")}<select required value={config.team_id} onChange={event => setConfig(current => ({ ...current, team_id: event.target.value }))}><option value="">{t("mailboxes.chooseTeam")}</option>{selected && !teams.some(team => team.id === selected.config.team_id) ? <option value={selected.config.team_id}>{selected.team_name || t("mailboxes.currentTeam")}</option> : null}{teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select></label></fieldset>{fields("inbound")}{fields("outbound")}<button className="button primary" disabled={disabled || Boolean(selected?.active) || selected?.editable === false}>{t("mailboxes.saveDraft")}</button></form>
-    {selected ? <div className="save-bar"><p>{selected.active ? t("mailboxes.pauseHelp") : t("mailboxes.verifyHelp")}</p><div className="settings-actions"><button type="button" className="button secondary" disabled={disabled || dirty || selected.active || !selected.editable || selected.verification === "RUNNING"} onClick={() => void mutate("MAILBOX_VERIFY_START", { mailbox_id: selected.id, expected_version: selected.version })}>{t("mailboxes.verify")}</button>{selected.verification === "UNKNOWN" ? <button type="button" className="button secondary" disabled={disabled || dirty} onClick={() => void mutate("MAILBOX_VERIFY_RECHECK", { mailbox_id: selected.id, expected_version: selected.version })}>{t("mailboxes.recheck")}</button> : null}<button type="button" className="button primary" disabled={disabled || dirty || !selected.active && (!mailReady || !selected.editable || selected.verification !== "VERIFIED" || selected.verification_version !== selected.version)} onClick={() => void mutate(selected.active ? "MAILBOX_PAUSE" : "MAILBOX_ACTIVATE", { mailbox_id: selected.id, expected_version: selected.version })}>{t(selected.active ? "mailboxes.pause" : "mailboxes.activate")}</button><button type="button" className="button secondary" disabled={disabled || dirty} onClick={() => void openSignature()}>{t("mailboxes.signature")}</button></div></div> : null}
-    </> : null}
-    {signature ? <form className="settings-form" onSubmit={event => { event.preventDefault(); void mutate("MAILBOX_SIGNATURE_SAVE", { team_id: signature.team_id, expected_version: signature.version, body: signatureDraft, replace_formatting: replaceFormatting }); }}><label>{t("mailboxes.signature")}<textarea rows={5} maxLength={4000} value={signatureDraft} disabled={disabled} onChange={event => setSignatureDraft(event.target.value)}/><small>{t("mailboxes.signatureHelp")}</small></label>{signature.requires_plain_replacement ? <label className="check"><input type="checkbox" checked={replaceFormatting} disabled={disabled} onChange={event => setReplaceFormatting(event.target.checked)}/>{t("mailboxes.replaceFormatting")}</label> : null}<button className="button primary" disabled={disabled || signature.body === signatureDraft || signature.requires_plain_replacement && !replaceFormatting}>{t("mailboxes.saveSignature")}</button></form> : null}
+  const locked = disabled || Boolean(selected?.active) || selected?.editable === false;
+  const setServer = (direction: "inbound" | "outbound", value: Partial<MailboxConfig["inbound"]>) => setConfig(current => ({ ...current, [direction]: { ...current[direction], ...value } }));
+  const fields = (direction: "inbound" | "outbound") => {
+    const saved = direction === "inbound" ? selected?.inbound_credential_configured : selected?.outbound_credential_configured;
+    return <Card as="div"><fieldset className={styles.plainSet} disabled={locked}><legend className={styles.groupTitle}>{t(direction === "inbound" ? "mailboxes.inbound" : "mailboxes.outbound")}</legend>
+      <div className={styles.fields}>
+        <div className={`${styles.fields} ${styles.server}`}>
+          <Field label={t("mailboxes.host")}><input required dir="ltr" value={config[direction].host} maxLength={253} autoComplete="off" onChange={event => setServer(direction, { host: event.target.value })}/></Field>
+          <Field label={t("mailboxes.port")}><input required dir="ltr" type="number" min={1} max={65535} value={config[direction].port} onChange={event => setServer(direction, { port: Number(event.target.value) })}/></Field>
+        </div>
+        <div className={`${styles.fields} ${styles.pair}`} data-keep="true">
+          <Field label={t("mailboxes.user")}><input required dir="ltr" value={config[direction].user} maxLength={320} autoComplete="off" onChange={event => setServer(direction, { user: event.target.value })}/></Field>
+          <Field label={t("mailboxes.password")}><input type="password" autoComplete="new-password" maxLength={4096} value={passwords[direction]} placeholder={saved ? t("mailboxes.passwordHelp") : undefined} required={!saved} onChange={event => setPasswords(current => ({ ...current, [direction]: event.target.value }))}/></Field>
+        </div>
+      </div>
+      {/* A field the browser rejects must be visible for its message. */}
+      <details className={styles.moreSettings} onInvalidCapture={event => { event.currentTarget.open = true; }}><summary>{t("emailSetup.moreSettings")}</summary>
+        <div className={`${styles.fields} ${styles.pair}`}>
+          <Field label={t("mailboxes.security")}><select value={config[direction].security} onChange={event => setServer(direction, { security: event.target.value as "TLS" | "STARTTLS" })}><option value="TLS">TLS</option><option value="STARTTLS">STARTTLS</option></select></Field>
+          {direction === "inbound" ? <Field label={t("mailboxes.folder")}><input required dir="ltr" maxLength={255} value={config.inbound.folder} onChange={event => setServer("inbound", { folder: event.target.value })}/></Field> : null}
+        </div>
+      </details>
+    </fieldset></Card>;
+  };
+  const version = selected ? { mailbox_id: selected.id, expected_version: selected.version } : {};
+  return <section className={styles.page} aria-labelledby="mailboxes-heading" data-unsaved={dirty || undefined}>
+    <h2 id="mailboxes-heading" className="sr-only">{t("mailboxes.title")}</h2>
+    <PageActions>{editing
+      ? selected?.active ? null : <Button form="mailbox-form" type="submit" variant="primary" loading={busy} disabled={locked}>{t("mailboxes.saveDraft")}</Button>
+      : <button type="button" className={`wx-button wx-button-primary ${styles.create}`} disabled={disabled || !canCreate} onClick={() => void open(null)}><MarketingIcon name="plus" /><span>{t("mailboxes.create")}</span></button>}</PageActions>
+    {editing ? <PageRecord back={t("mailboxes.title")} disabled={busy} onBack={close} title={selected?.config.email ?? t("mailboxes.create")} titleRef={headingRef} /> : null}
+    {!canCreate && !loading && !error ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.setupRequired")}</p></Card> : null}
+    {!mailReady && !loading && !error ? <Card><p className="workspace-access-state" role="status">{t("mailboxes.templateReview")}</p></Card> : null}
+    {error && !(pending && error === t("mailboxes.unknown")) ? <div className={`settings-feedback error ${styles.feedback}`}><p role="alert">{error}</p><Button disabled={busy || !recoveryReady || recoveryCorrupt} onClick={() => void reload()}>{t("common.actions.retry")}</Button></div> : null}
+    {reauthenticate ? <a className="button secondary wx-button" href="/auth/login?step_up=privileged&return_to=%2Fapp%3Fview%3Dsettings">{t("tenant.privacy.action.reauthenticate")}</a> : null}
+    {message ? <p className="settings-feedback success" role="status">{message}</p> : null}
+    {pending && (!busy || checking) ? <PendingChange busy={busy} message={t("mailboxes.unknown")} check={t("mailboxes.check")} cancel={t("mailboxes.cancelMissing")} onCheck={() => settle(false)} onCancel={() => settle(true)} /> : null}
+    {editing ? <>
+      <form id="mailbox-form" className={styles.form} onSubmit={submit}>
+        <Card as="div"><fieldset className={styles.plainSet} disabled={locked}><div className={`${styles.fields} ${styles.pair}`}>
+          <Field label={t("mailboxes.address")}><input required dir="ltr" type="email" maxLength={320} value={config.email} onChange={event => setConfig(current => selected ? { ...current, email: event.target.value } : withAddress(current, event.target.value))}/></Field>
+          <Field label={t("mailboxes.team")}><select required value={config.team_id} onChange={event => setConfig(current => selected ? { ...current, team_id: event.target.value } : withTeam(current, teams, event.target.value))}><option value="">{t("mailboxes.chooseTeam")}</option>{selected && !teams.some(team => team.id === selected.config.team_id) ? <option value={selected.config.team_id}>{selected.team_name || t("mailboxes.currentTeam")}</option> : null}{teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}</select></Field>
+          <Field label={t("mailboxes.name")}><input required maxLength={160} value={config.name} onChange={event => setConfig(current => ({ ...current, name: event.target.value }))}/></Field>
+        </div></fieldset></Card>
+        {fields("inbound")}{fields("outbound")}
+      </form>
+      {selected ? <MailboxTest dirty={dirty} disabled={disabled} mailReady={mailReady} onActivate={() => void mutate("MAILBOX_ACTIVATE", version)} onCheck={() => void checkTest()} onPause={() => void mutate("MAILBOX_PAUSE", version)} onRecheck={() => void mutate("MAILBOX_VERIFY_RECHECK", version)} onTest={() => void mutate("MAILBOX_VERIFY_START", version)} row={selected} /> : null}
+    </> : <>
+      {rows.length || loading || !error ? <MailboxList disabled={disabled} loading={loading} onOpen={row => void open(row)} rows={rows} teams={teams} /> : null}
+      {cursor ? <Button className={styles.more} disabled={disabled} onClick={() => void reload(cursor)}>{t("mailboxes.more")}</Button> : null}
+      {rows.length || signature ? <MailboxSignature disabled={disabled} draft={signatureDraft} onDraft={setSignatureDraft} onOpen={teamId => void openSignature(teamId)} onReplace={setReplaceFormatting} onSave={value => void mutate("MAILBOX_SIGNATURE_SAVE", { team_id: value.team_id, expected_version: value.version, body: signatureDraft, replace_formatting: replaceFormatting })} replace={replaceFormatting} rows={rows} signature={signature} teams={teams} /> : null}
+    </>}
   </section>;
-}
-
-function MailboxVerifiedAt({ row }: { row: MailboxRow }) {
-  const { locale, t } = useI18n();
-  const at = verificationCompletedAt(row);
-  const text = at ? formatDateTime(at, locale) : "";
-  return at && text ? <small>{t("mailboxes.verifiedAt")} <time dateTime={at}>{text}</time></small> : null;
 }

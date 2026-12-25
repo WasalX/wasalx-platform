@@ -15,16 +15,32 @@ test('sign-in cache versions match the exact deployed asset bytes', async () => 
   }
 });
 
-function page({ stored = {}, dark = false, denied = false, platform = false } = {}) {
+// Enough of an element for the script to build the appearance menu and the language button.
+function element() {
+  const node = { dataset: {}, attributes: {}, children: [], listeners: {}, hidden: true, title: '', textContent: '',
+    setAttribute(name, value) { node.attributes[name] = value; }, getAttribute: name => node.attributes[name] ?? null,
+    append(...items) { node.children.push(...items); }, after() {}, cloneNode: element,
+    addEventListener(name, callback) { node.listeners[name] = callback; } };
+  return node;
+}
+
+function page({ stored = {}, dark = false, denied = false, platform = false, languages } = {}) {
   const events = {};
   const writes = [];
   const documentElement = { dataset: {}, classList: { toggle(name, on) { this[name] = on; } } };
   const label = { hidden: true };
-  const select = { value: '', closest: () => label, addEventListener: (name, callback) => { events[name] = callback; } };
+  Object.assign(label, { after() {} });
+  const select = { value: '', options: [], previousElementSibling: element(), closest: () => label, addEventListener: (name, callback) => { events[name] = callback; } };
+  const links = element();
+  const utilities = { hidden: false };
+  const changes = [];
+  const language = languages && Object.assign(element(), { options: languages, closest: () => utilities,
+    dispatchEvent(event) { changes.push([event.type, language.value]); } });
   const media = { matches: dark, addEventListener: (_, callback) => { events.media = callback; } };
   runInNewContext(script, {
-    document: { documentElement, querySelectorAll: () => [], getElementById: id => id === 'wasalx-auth-theme' ? select : null, addEventListener: (name, callback) => { events[name] = callback; } },
-    location: { pathname: `/identity/realms/${platform ? 'wasalx-platform' : 'wasalx'}/login-actions/authenticate` },
+    document: { documentElement, createElement: element, querySelector: selector => selector === '.wasalx-auth-links' ? links : null, getElementById: id => ({ 'wasalx-auth-theme': select, 'login-select-toggle': language })[id] ?? null, addEventListener: (name, callback) => { events[name] = callback; } },
+    URL, Event,
+    location: { href: 'https://identity.example.test/', pathname: `/identity/realms/${platform ? 'wasalx-platform' : 'wasalx'}/login-actions/authenticate` },
     matchMedia: () => media,
     localStorage: {
       getItem(key) { if (denied) throw Error('Unavailable'); return stored[key] ?? null; },
@@ -32,14 +48,14 @@ function page({ stored = {}, dark = false, denied = false, platform = false } = 
     },
   });
   events.DOMContentLoaded();
-  return { root: documentElement, label, select, media, events, writes, stored };
+  return { root: documentElement, label, select, media, events, writes, stored, links, utilities, changes };
 }
 
 test('native sign-in appearance follows the system until explicitly changed, and persists only the choice', () => {
   const view = page({ dark: true });
   assert.equal(view.root.classList['pf-v5-theme-dark'], true);
   assert.equal(view.select.value, 'system');
-  assert.equal(view.label.hidden, false);
+  assert.equal(view.label.hidden, true, 'the menu replaces the native list');
   view.media.matches = false; view.events.media();
   assert.equal(view.root.classList['pf-v5-theme-dark'], false);
   view.select.value = 'dark'; view.events.change();
@@ -69,6 +85,33 @@ test('native sign-in appearance handles storage denial and invalid values withou
   assert.equal(operator.select.value, 'light');
   operator.select.value = 'system'; operator.events.change();
   assert.deepEqual(operator.writes, [['wasalx-platform-auth-theme', 'system']]);
+});
+
+test('the card offers only the other language and changes it through the native list', () => {
+  const view = page({ languages: [
+    { value: '/auth?kc_locale=ar', selected: false }, { value: '/auth?kc_locale=en', selected: true },
+  ] });
+  assert.equal(view.utilities.hidden, true);
+  assert.deepEqual(view.links.children.map(button => [button.type, button.lang, button.textContent]), [['button', 'ar', 'العربية']]);
+  view.links.children[0].listeners.click();
+  assert.deepEqual(view.changes, [['change', '/auth?kc_locale=ar']]);
+});
+
+test('the footer offers recovery only where the password field does, and the two-step form is the native one', async () => {
+  const [fields, footer, otp] = await Promise.all(['field.ftl', 'footer.ftl', 'login-otp.ftl'].map(path => readFile(new URL(path, root), 'utf8')));
+  assert.match(fields, /<#if forgotPassword><#global wasalxForgotPassword = true><\/#if>/u);
+  assert.match(footer, /<#if \.globals\.wasalxForgotPassword\?\?><a href="\$\{url\.loginResetCredentialsUrl\}">/u);
+  assert.match(otp, /action="\$\{url\.loginAction\}" method="post"/u);
+  assert.match(otp, /name="selectedCredentialId"/u);
+  assert.match(otp, /@field\.input name="otp"[^\n]*autocomplete="one-time-code" fieldName="totp"/u);
+  assert.match(otp, /id="kc-login" name="login"/u);
+  // Neither language says whether an account exists, on the recovery page or after it.
+  for (const locale of ['en', 'ar']) {
+    const copy = await readFile(new URL(`messages/messages_${locale}.properties`, root), 'utf8');
+    assert.match(copy, locale === 'en' ? /^emailInstruction=If /mu : /^emailInstruction=إذا /mu);
+    assert.match(copy, locale === 'en' ? /^emailSentMessage=If /mu : /^emailSentMessage=إذا /mu);
+    assert.doesNotMatch(copy, /^(?:invalidUser|accountTemporarilyDisabled|accountDisabled)/mu, 'sign-in failures keep one shared wording');
+  }
 });
 
 test('presentation changes preserve inherited login forms, autofill and session policy', async () => {

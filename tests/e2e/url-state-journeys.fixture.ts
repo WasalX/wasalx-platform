@@ -1,10 +1,11 @@
-import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { navigateToView } from "./shell";
+import { expect, test, type Page } from "@playwright/test";
 import type { TeamAccessData } from "../../lib/control-plane-data";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { languageTag, type Locale } from "../../lib/i18n/locales.ts";
 import { getMessages } from "../../lib/i18n/messages";
 import { createTranslator } from "../../lib/i18n/translate";
-import { waitForTenantView } from "./tenant-view-ready";
+import { openSettingsSection, waitForTenantView } from "./tenant-view-ready";
 
 // Issue 1418: browser journeys for Team tabs and search (#1389), Settings and Audit URL state (#1386)
 // and the Audit category filter (#1382). They run in the tenant_admin and supervisor shards only (#527).
@@ -106,67 +107,34 @@ export function registerUrlStateJourneys(
   );
   const number = (value: number) => formatNumber(value, locale);
 
-  async function navigateFromSidebar(
-    page: Page,
-    view: string,
-    testInfo: TestInfo,
-  ) {
-    if (testInfo.project.name === "mobile-390") {
-      const toggle = page.getByRole("button", {
-        name: t("tenant.sidebar.openNavigation"),
-        exact: true,
-      });
-      if (
-        (await toggle.isVisible()) &&
-        (await toggle.getAttribute("aria-expanded")) === "false"
-      ) {
-        await toggle.click();
-      }
-    }
-    await page
-      .getByRole("navigation", {
-        name: t("tenant.navigation.primary"),
-        exact: true,
-      })
-      .locator(`a[href="/app?view=${view}"]`)
-      .click();
-    await waitForTenantView(page, view);
-  }
-
   if (role === "tenant_admin") {
-    test("Team member search and section tabs persist in the URL across reload and history", async ({
+    test("Team member search and screens persist in the URL across reload and history", async ({
       page,
-    }, testInfo) => {
+    }) => {
       await page.route("**/api/team", (route) =>
         route.fulfill({ json: teamData }),
       );
       await open(page, "team");
       const workspace = page.locator("#main-content");
-      const tablist = workspace.getByRole("tablist", {
-        name: t("tenant.team.tabs.label"),
+      const accountsButton = workspace
+        .getByRole("navigation", { name: t("people.more"), exact: true })
+        .getByRole("button", { name: t("people.accounts") });
+      const back = workspace.getByRole("button", {
+        name: t("people.back"),
         exact: true,
-      });
-      const membersTab = tablist.getByRole("tab", {
-        name: t("tenant.team.tabs.members"),
-      });
-      const accountsTab = tablist.getByRole("tab", {
-        name: t("tenant.team.tabs.accounts"),
       });
       const search = workspace.getByRole("textbox", {
         name: t("tenant.team.search.placeholder"),
         exact: true,
       });
-      const memberRows = workspace.locator(".team-members-table tbody tr");
-      const invitations = workspace.locator(".team-invitations article");
+      const people = workspace.locator(".team-members-table tbody tr");
+      const invitations = people.filter({ hasText: t("people.invited") });
+      const memberRows = people.filter({ hasNotText: t("people.invited") });
       const searchMeta = workspace.locator(".team-search-meta");
-      const noMembers = workspace
-        .locator(".empty")
-        .filter({ hasText: t("tenant.team.search.noMembersTitle") });
-      const noInvitations = workspace
-        .locator(".empty")
-        .filter({ hasText: t("tenant.team.search.noInvitationsTitle") });
+      const noMatches = workspace.getByText(t("people.noMatches"), {
+        exact: true,
+      });
 
-      await expect(membersTab).toHaveAttribute("aria-selected", "true");
       await expect(memberRows).toHaveCount(3);
       await expect(invitations).toHaveCount(1);
       await expect(searchMeta).toHaveCount(0);
@@ -175,15 +143,14 @@ export function registerUrlStateJourneys(
       await page.keyboard.press("/");
       await expect(search).toBeFocused();
 
-      // A name query narrows members, shows the count, empties invitations and syncs q.
+      // A name query narrows members, shows the count, hides invitations and syncs q.
       await search.fill("rami");
       await expect(memberRows).toHaveCount(1);
       await expect(memberRows.first()).toContainText("rami@example.test");
       await expect(searchMeta).toContainText(
-        t("tenant.team.search.count", { visible: number(1), total: number(3) }),
+        t("tenant.team.search.count", { visible: number(1), total: number(4) }),
       );
       await expect(invitations).toHaveCount(0);
-      await expect(noInvitations).toBeVisible();
       await expect.poll(() => urlParam(page, "q")).toBe("rami");
 
       await page.reload();
@@ -192,7 +159,7 @@ export function registerUrlStateJourneys(
       await expect(memberRows).toHaveCount(1);
       await expect(memberRows.first()).toContainText("rami@example.test");
       await expect(searchMeta).toContainText(
-        t("tenant.team.search.count", { visible: number(1), total: number(3) }),
+        t("tenant.team.search.count", { visible: number(1), total: number(4) }),
       );
 
       // The count's clear action restores every member and the invitation and drops q.
@@ -207,28 +174,29 @@ export function registerUrlStateJourneys(
       await expect(invitations).toHaveCount(1);
       await expect.poll(() => urlParam(page, "q")).toBeNull();
 
-      // An invitation-only match shows the no-members state with the invitation still listed.
+      // An invitation-only match lists just the invitation.
       await search.fill("dana");
-      await expect(noMembers).toBeVisible();
+      await expect(noMatches).toHaveCount(0);
       await expect(memberRows).toHaveCount(0);
       await expect(invitations).toHaveCount(1);
       await expect(invitations.first()).toContainText("dana@example.test");
       await expect(searchMeta).toContainText(
-        t("tenant.team.search.count", { visible: number(0), total: number(3) }),
+        t("tenant.team.search.count", { visible: number(1), total: number(4) }),
       );
 
-      // A query with no match empties both lists; the empty state's clear action restores them.
+      // A query with no match empties the list; the empty state's clear action restores them.
       await search.fill("no-such-member-1418");
-      await expect(noMembers).toBeVisible();
-      await expect(noInvitations).toBeVisible();
+      await expect(noMatches).toBeVisible();
+      await expect(people).toHaveCount(0);
       await expect.poll(() => urlParam(page, "q")).toBe("no-such-member-1418");
-      await noMembers
+      await workspace
+        .locator(".team-panel")
         .getByRole("button", {
           name: t("tenant.team.search.clear"),
           exact: true,
         })
         .click();
-      await expect(noMembers).toHaveCount(0);
+      await expect(noMatches).toHaveCount(0);
       await expect(memberRows).toHaveCount(3);
       await expect(invitations).toHaveCount(1);
       await expect(search).toHaveValue("");
@@ -239,26 +207,25 @@ export function registerUrlStateJourneys(
         name: t("tenant.workspaceAccess.title"),
         exact: true,
       });
-      await accountsTab.click();
-      await expect(accountsTab).toHaveAttribute("aria-selected", "true");
+      await accountsButton.click();
+      await expect(people).toHaveCount(0);
       await expect(accounts).toBeVisible();
       await expect.poll(() => urlParam(page, "tab")).toBe("accounts");
 
       await page.reload();
       await waitForTenantView(page, "team");
-      await expect(accountsTab).toHaveAttribute("aria-selected", "true");
       await expect(accounts).toBeVisible();
       await expect.poll(() => urlParam(page, "tab")).toBe("accounts");
 
-      await navigateFromSidebar(page, "audit", testInfo);
+      await navigateToView(page, "audit");
+      await waitForTenantView(page, "audit");
       await expect.poll(() => urlParam(page, "view")).toBe("audit");
       expect(urlParam(page, "tab")).toBeNull();
 
       await page.goBack();
       await waitForTenantView(page, "team");
       await expect.poll(() => urlParam(page, "tab")).toBe("accounts");
-      await expect(accountsTab).toHaveAttribute("aria-selected", "true");
-      await expect(membersTab).toHaveAttribute("aria-selected", "false");
+      await expect(people).toHaveCount(0);
       await expect(accounts).toBeVisible();
 
       await page.goForward();
@@ -266,11 +233,11 @@ export function registerUrlStateJourneys(
       expect(urlParam(page, "tab")).toBeNull();
       await page.goBack();
       await waitForTenantView(page, "team");
-      await expect(accountsTab).toHaveAttribute("aria-selected", "true");
+      await expect(accounts).toBeVisible();
 
       // The default tab is not written to the URL.
-      await membersTab.click();
-      await expect(membersTab).toHaveAttribute("aria-selected", "true");
+      await back.click();
+      await expect(accounts).toHaveCount(0);
       await expect(memberRows).toHaveCount(3);
       await expect.poll(() => urlParam(page, "tab")).toBeNull();
     });
@@ -279,67 +246,46 @@ export function registerUrlStateJourneys(
       page,
     }, testInfo) => {
       const workspace = page.locator("#main-content");
-      const settingsTabs = workspace.getByRole("tablist", {
-        name: t("tenant.settings.sections.label"),
-        exact: true,
-      });
-      const section = (key: string) =>
-        settingsTabs.getByRole("tab", {
-          name: t(`tenant.settings.sections.${key}`),
-          exact: true,
-        });
       const panel = workspace.locator("#settings-panel");
-      const expectSection = async (key: string) => {
-        await expect(section(key)).toHaveAttribute("aria-selected", "true");
-        await expect(panel).toHaveAttribute(
-          "aria-labelledby",
-          `settings-tab-${key}`,
+      const merged: Record<string, string> = {
+        identity: "security",
+        groupHistory: "privacy",
+      };
+      const expectSection = async (key: string, tab = key) => {
+        await expect(panel).toHaveAccessibleName(
+          t(`tenant.settings.sections.${merged[key] ?? key}`),
         );
-        await expect
-          .poll(() => urlParam(page, "tab"))
-          .toBe(key === "general" ? null : key);
+        await expect.poll(() => urlParam(page, "tab")).toBe(tab);
       };
 
       await open(page, "settings");
       await expectSection("general");
-      // Customer email is an owner section; an administrator sees the readable sections only.
-      await expect(settingsTabs.getByRole("tab")).toHaveText(
-        ["general", "identity", "security", "groupHistory", "privacy"].map(
-          (key) => t(`tenant.settings.sections.${key}`),
-        ),
-      );
+      await expect(workspace.getByRole("tablist")).toHaveCount(0);
 
-      await section("security").click();
+      await openSettingsSection(page, "security");
       await expectSection("security");
-      await expect(
-        workspace.getByRole("heading", {
-          name: t("tenant.settings.heading.security"),
-          exact: true,
-        }),
-      ).toBeVisible();
-
       await page.reload();
       await waitForTenantView(page, "settings");
       await expectSection("security");
 
-      await navigateFromSidebar(page, "team", testInfo);
+      await navigateToView(page, "team");
+      await waitForTenantView(page, "team");
       expect(urlParam(page, "tab")).toBeNull();
       await page.goBack();
       await waitForTenantView(page, "settings");
       await expectSection("security");
 
-      // A deep link wins over the remembered section, and a section this role cannot open falls back to General.
-      await page.goto("/app?view=settings&tab=identity");
-      await waitForTenantView(page, "settings");
+      // A link from before the merge opens the section that took it over; one this role cannot open shows General.
+      await openSettingsSection(page, "identity");
       await expectSection("identity");
-      await page.goto("/app?view=settings&tab=mailboxes");
-      await waitForTenantView(page, "settings");
-      await expectSection("general");
-      await expect(section("mailboxes")).toHaveCount(0);
+      await openSettingsSection(page, "mailboxes");
+      await expect(panel).toHaveAccessibleName(
+        t("tenant.settings.sections.general"),
+      );
 
       // Quick Jump lists the readable Settings sections in their own group and opens the exact tab.
       const trigger = page.getByRole("button", {
-        name: t("tenant.quickJump.trigger"),
+        name: t("shell.search"),
         exact: true,
       });
       const dialog = page.getByRole("dialog", {
@@ -350,15 +296,23 @@ export function registerUrlStateJourneys(
         name: t("tenant.quickJump.group.sections"),
         exact: true,
       });
+      // The search dialog uses the names of the Settings list; two older sections keep their own.
+      const sectionLabel = (key: string) =>
+        t(
+          key === "identity" || key === "groupHistory"
+            ? `tenant.settings.sections.${key}`
+            : `shell.settings.${key === "security" ? "signIn" : key}`,
+        );
       const sectionOption = (key: string) =>
         sectionsGroup.getByRole("option").filter({
           has: page.locator("b", {
-            hasText: t(`tenant.settings.sections.${key}`),
+            hasText: new RegExp(`^${sectionLabel(key)}$`, "u"),
           }),
         });
 
-      await navigateFromSidebar(page, "team", testInfo);
-      // At 760 px and below the Quick Jump trigger is hidden by design (QuickJumpTrigger.module.css).
+      await navigateToView(page, "team");
+      await waitForTenantView(page, "team");
+      // On a phone an open Settings section shows its own back button instead of the shell tools.
       if (testInfo.project.name === "mobile-390") {
         await expect(trigger).toBeHidden();
         return;
@@ -366,9 +320,19 @@ export function registerUrlStateJourneys(
       await trigger.click();
       await expect(dialog).toBeVisible();
       await expect(sectionsGroup.getByRole("option").locator("b")).toHaveText(
-        ["general", "identity", "security", "groupHistory", "privacy"].map(
-          (key) => t(`tenant.settings.sections.${key}`),
-        ),
+        [
+          "general",
+          "identity",
+          "security",
+          "groupHistory",
+          "privacy",
+          "hours",
+          "targets",
+          "replies",
+          "tags",
+          "rating",
+          "teams",
+        ].map(sectionLabel),
       );
       await sectionOption("privacy").click();
       await expect(dialog).toHaveCount(0);
@@ -388,20 +352,20 @@ export function registerUrlStateJourneys(
   if (role === "supervisor") {
     test("Audit category filter, exact timestamps, clear action, and query and scope URL state", async ({
       page,
-    }, testInfo) => {
+    }) => {
       await page.clock.setFixedTime(new Date(now));
       await page.route("**/api/audit?*", (route) =>
         route.fulfill({ json: auditRows }),
       );
       await page.goto("/app?view=audit&filter=all");
       const workspace = await waitForTenantView(page, "audit");
-      const entries = workspace.locator(".audit-row");
+      const entries = workspace.locator("[data-audit-row]");
       const scope = workspace.getByRole("combobox", {
         name: t("tenant.audit.scope.label"),
         exact: true,
       });
       const category = workspace.getByRole("combobox", {
-        name: t("common.filters.categoryLabel"),
+        name: t("auditLog.areaLabel"),
         exact: true,
       });
       const search = workspace.getByRole("textbox", {
@@ -418,35 +382,57 @@ export function registerUrlStateJourneys(
       await expect(entries).toHaveCount(auditRows.length);
       expect(urlParam(page, "filter")).toBe("all");
 
-      // Each row shows its exact local timestamp beside the relative time.
+      // Each row shows its local time under its local day, and keeps the exact timestamp.
       const timeZone = await page.evaluate(
         () => Intl.DateTimeFormat().resolvedOptions().timeZone,
       );
-      const exact = new Intl.DateTimeFormat(languageTag(locale), {
-        dateStyle: "medium",
-        timeStyle: "short",
-        timeZone,
+      const local = (options: Intl.DateTimeFormatOptions) =>
+        new Intl.DateTimeFormat(languageTag(locale), { ...options, timeZone });
+      const exact = local({ dateStyle: "medium", timeStyle: "short" });
+      const time = local({ timeStyle: "short" });
+      const fullDay = local({
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
       });
+      const today = fullDay.format(new Date(now));
+      const yesterday = fullDay.format(new Date(Date.parse(now) - 86_400_000));
+      const dayTitles: string[] = [];
       for (const [index, row] of auditRows.entries()) {
         const entry = entries.nth(index);
+        const at = new Date(row.created_at);
         await expect(entry).toContainText(label(index));
-        await expect(entry.locator("small time")).toHaveAttribute(
+        await expect(entry.locator("time")).toHaveAttribute(
           "datetime",
           row.created_at,
         );
-        await expect(entry.locator("small > bdi")).toHaveText(
-          exact.format(new Date(row.created_at)),
+        await expect(entry.locator("time")).toHaveAttribute(
+          "title",
+          exact.format(at),
         );
+        await expect(entry.locator("time")).toHaveText(time.format(at));
+        const day = fullDay.format(at);
+        const title =
+          day === today
+            ? t("auditLog.today")
+            : day === yesterday
+              ? t("auditLog.yesterday")
+              : day;
+        if (dayTitles.at(-1) !== title) dayTitles.push(title);
       }
+      await expect(
+        workspace.locator("[data-audit-log]").getByRole("heading", { level: 2 }),
+      ).toHaveText(dayTitles);
 
       // The category filter lists only loaded categories in a stable order and narrows the rows.
       await expect(category).toHaveValue("all");
       await expect(category.locator("option")).toHaveText([
-        t("common.filters.allCategories"),
-        t("tenant.navigation.connections"),
-        t("tenant.navigation.groups"),
-        t("tenant.navigation.deliveries"),
-        t("tenant.navigation.sections.workspace"),
+        t("auditLog.allAreas"),
+        t("auditLog.area.connection"),
+        t("auditLog.area.group"),
+        t("auditLog.area.delivery"),
+        t("auditLog.area.workspace"),
       ]);
       await category.selectOption("group");
       await expect(entries).toHaveCount(2);
@@ -487,7 +473,8 @@ export function registerUrlStateJourneys(
       await expect(entries.first()).toContainText(query);
       expect(urlParam(page, "filter")).toBe("all");
 
-      await navigateFromSidebar(page, "team", testInfo);
+      await navigateToView(page, "team");
+      await waitForTenantView(page, "team");
       expect(urlParam(page, "q")).toBeNull();
       expect(urlParam(page, "filter")).toBeNull();
       await page.goBack();

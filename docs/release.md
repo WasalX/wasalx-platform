@@ -84,6 +84,11 @@ before dispatch and holds the send when signed template safety changes before
 admission. Marketing preferences are checked at the same boundary. The ticket
 tracks the exact delivery, including after a lost response or tab reload.
 
+An agent can also start a private conversation from an official number with an
+approved template. The same checks apply. WasalX reuses the person's case when
+one exists, queues the template with the new conversation in one transaction, and
+keeps the operation receipt so that a lost response never sends it again.
+
 ## Release notes
 
 Promotion renders notes from the release tag, verified source commit and sorted

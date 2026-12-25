@@ -1,9 +1,13 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady, pressWhenReady, readyBoundingBox } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type TestInfo } from '@playwright/test';
 import { captureViewport } from './viewport-capture';
 import type { MetaTemplatePreparationView, MetaTemplatePreparationRequest } from '../../packages/core/src/meta-template-preparation-contract';
 import { englishTenantMessages } from '../../lib/i18n/messages/en/tenant';
 import { arabicTenantMessages } from '../../lib/i18n/messages/ar/tenant';
+import { englishOfficialAdminMessages } from '../../lib/i18n/messages/en/official-admin';
+import { arabicOfficialAdminMessages } from '../../lib/i18n/messages/ar/official-admin';
+import { installMetaTemplateListFixture } from './meta-routing.fixture';
 import { expectArabicMobileFit, expectTouchTarget, keyboardFocus } from './ui-regression.fixture';
 
 const expectedDenials = new WeakMap<Page, { url: string; status: number }[]>();
@@ -16,8 +20,10 @@ export function consumeExpectedTemplateDenial(page: Page, message: ConsoleMessag
 
 /** Mock HTTP browser behavior only; no actual Meta, installed stack or migration proof. */
 export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 'ar', role: string, info: TestInfo) {
+  await openNumberSections(page, "templates");
   await page.clock.install();
   const messages: Readonly<Record<string, string>> = locale === 'ar' ? arabicTenantMessages : englishTenantMessages;
+  const admin: Readonly<Record<string, string>> = locale === 'ar' ? arabicOfficialAdminMessages : englishOfficialAdminMessages;
   const t = (key: string) => messages[`tenant.metaTemplates.${key}`]!;
   const id = (n: number) => `65000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
   let source = id(1), base = `/api/connections/${source}/meta/template-preparations`;
@@ -133,8 +139,15 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
     }
     throw new Error('Unexpected template mutation');
   });
+  await installMetaTemplateListFixture(page, [
+    { id: 'approved-en', name: 'appointment_reminder', language: 'en_US', body: 'Hello {{1}}, your appointment is tomorrow.', variables: 1 },
+    { id: 'approved-ar', name: 'appointment_reminder', language: 'ar', body: 'مرحبًا {{1}}، موعدك غدًا.', variables: 1 },
+    { id: 'approved-follow-up', name: 'follow_up', language: 'en_US', body: 'Do you still need help?', variables: 0 },
+  ]);
   const section = () => page.getByRole('region', { name: t('title'), exact: true });
   const button = (key: string) => section().getByRole('button', { name: t(key), exact: true });
+  /** An action the review does not allow is either not offered or disabled; never usable. */
+  const expectNotAvailable = (key: string) => expect.poll(async () => (await button(key).count()) === 0 || await button(key).isDisabled(), { message: `${key} is not available` }).toBe(true);
   const open = async () => {
     await page.goto(`/app?view=connections&connection=${source}`);
     await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
@@ -146,10 +159,19 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   };
   await open();
+  // Every role sees the approved templates, their languages and the exact text before anyone copies.
+  const approved = section().getByRole('list', { name: admin['officialAdmin.templates.list'], exact: true });
+  await expect(approved.locator(':scope > li')).toHaveCount(2);
+  await approved.locator('summary').filter({ hasText: 'Appointment reminder' }).click();
+  await expect(approved.getByText('Hello {{1}}, your appointment is tomorrow.')).toBeVisible();
+  await expect(approved.getByText('مرحبًا {{1}}، موعدك غدًا.')).toBeVisible();
+  const search = section().getByRole('searchbox', { name: admin['officialAdmin.templates.search'], exact: true });
+  await search.fill('follow up'); await expect(approved.locator(':scope > li')).toHaveCount(1);
+  await search.fill('');
   if (!writable) {
     await expect(button('prepare')).toHaveCount(0);
     await expect(section().getByText(t('readOnly'), { exact: true })).toBeVisible();
-    for (const key of ['observe', 'reconcile', 'reviewCopy', 'cancelPlan']) await expect(button(key)).toBeDisabled();
+    for (const key of ['observe', 'reconcile', 'reviewCopy', 'cancelPlan']) await expectNotAvailable(key);
     expect(writes).toEqual([]); expect((await (await axeOnReady(page, '.meta-template-preparation')).analyze()).violations).toEqual([]);
     await capture('template-read-only', 'refresh'); return;
   }
@@ -176,7 +198,7 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
   prepareAdmission = true; await choose().selectOption(target); await button('prepare').click();
   await expect(button('resolve')).toBeEnabled(); await page.reload(); await button('open').click();
   await expect(button('resolve')).toBeEnabled(); await button('resolve').click(); await expect(button('observe')).toBeEnabled();
-  await expect(section().getByText(t('reason.INVENTORY_INCOMPLETE'), { exact: true })).toBeVisible(); await expect(button('reviewCopy')).toBeDisabled();
+  await expect(section().getByText(t('reason.INVENTORY_INCOMPLETE'), { exact: true })).toBeVisible(); await expectNotAvailable('reviewCopy');
   expect(new Set(writes.filter(write => write.suffix === '').map(write => write.key)).size).toBe(2);
   await button('observe').click(); await expect(section().getByRole('checkbox', { name: /order_update/u })).toBeEnabled();
   for (const label of ['same_name', 'unsupported_media']) await expect(section().getByRole('checkbox', { name: new RegExp(label) })).toBeDisabled();
@@ -221,7 +243,7 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
   await button('reviewCopy').click(); await button('confirmCopy').evaluate(button => { if (!(button instanceof HTMLButtonElement)) throw new Error('Expected native button'); button.click(); button.click(); });
   await expect(section().getByText(t('copyOutcome.SUCCEEDED'), { exact: true })).toBeVisible();
   await expect(section().getByText(t('state.REVIEW'), { exact: true })).toBeVisible();
-  await expect(button('reviewCopy')).toBeDisabled(); await expect(button('resolve')).toHaveCount(0);
+  await expectNotAvailable('reviewCopy'); await expect(button('resolve')).toHaveCount(0);
   expect(writes.filter(write => write.suffix.endsWith('/copy'))).toHaveLength(1);
   const completedCopy = structuredClone(currentPlan().originalCopy);
   // Readiness is a separate deliberate provider-read operation. It does not
@@ -267,7 +289,7 @@ export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 
   // Equal target contents do not repair the durable unknown original copy.
   plan = { ...currentPlan(), state: 'HELD', choices: choices().map(choice => ({ ...choice, selectable: false, compatibility: 'EQUIVALENT' })), reasons: ['SIGNED_TEMPLATE_CHANGE', 'COPY_OUTCOME_UNRESOLVED'] };
   await button('refresh').click(); await expect(section().getByText(t('reason.SIGNED_TEMPLATE_CHANGE'), { exact: true })).toBeVisible();
-  await expect(button('reviewCopy')).toBeDisabled(); await expect(button('cancelPlan')).toBeDisabled();
+  await expectNotAvailable('reviewCopy'); await expectNotAvailable('cancelPlan');
   const unknownOriginal = structuredClone(currentPlan().originalCopy);
   await button('resolve').click(); await expect(button('resolve')).toBeEnabled();
   const copies = writes.filter(write => write.suffix.endsWith('/copy'));

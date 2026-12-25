@@ -132,24 +132,25 @@ for (const scenario of [
         name: copy["platform.deletion.refresh"],
         exact: true,
       });
+      // Opening the place reads the list once; Refresh reads it again.
+      await expect(panel.locator("article")).toContainText(
+        copy["operatorTools.deletion.state.SCOPE_REVIEW_REQUIRED"],
+      );
+      expect(reads).toBe(1);
       await refresh.click();
-      await expect(
-        panel.getByText(copy["platform.deletion.state.SCOPE_REVIEW_REQUIRED"], {
-          exact: false,
-        }),
-      ).toBeVisible();
+      await expect.poll(() => reads).toBe(2);
+      await expect(refresh).toBeEnabled();
       const displayTime = new Intl.DateTimeFormat(languageTag(locale), {
         dateStyle: "medium",
         timeStyle: "short",
         timeZone: timezoneId,
       }).format(new Date(original.receivedAt));
       await expect(panel.locator("article")).toContainText(displayTime);
-      expect(reads).toBe(1);
+      expect(reads).toBe(2);
       await panel
-        .getByRole("button", {
-          name: copy["platform.deletion.review"],
-          exact: true,
-        })
+        .locator("article")
+        .getByRole("button")
+        .filter({ hasText: copy["operatorTools.review"] })
         .click();
       await panel
         .getByRole("combobox", { name: copy["platform.deletion.disposition"] })
@@ -192,9 +193,9 @@ for (const scenario of [
         await expect(save).toHaveCount(0);
         await expect(reconcile).toHaveCount(0);
         await expect(panel.locator("article")).toContainText(
-          copy["platform.deletion.state.NEEDS_INFORMATION"],
+          copy["operatorTools.deletion.state.NEEDS_INFORMATION"],
         );
-        expect(reads).toBe(2);
+        expect(reads).toBe(3);
         expect(writes).toBe(0);
         expect(attempts).toHaveLength(1);
         return;
@@ -208,7 +209,7 @@ for (const scenario of [
           }),
         ).toBeEnabled();
         await expect(panel.locator("article")).toContainText(
-          copy["platform.deletion.state.SCOPE_REVIEW_REQUIRED"],
+          copy["operatorTools.deletion.state.SCOPE_REVIEW_REQUIRED"],
         );
         expect(writes).toBe(0);
         expect(attempts).toHaveLength(1);
@@ -219,7 +220,7 @@ for (const scenario of [
         await expect(reconcile).toBeEnabled();
         await refresh.click();
         await expect(panel.locator("article")).toContainText(
-          copy["platform.deletion.state.HELD"],
+          copy["operatorTools.deletion.state.HELD"],
         );
         expect(attempts).toHaveLength(1);
         expect(writes).toBe(1);
@@ -229,7 +230,7 @@ for (const scenario of [
       }
       await expect(save).toHaveCount(0);
       await expect(panel.locator("article")).toContainText(
-        copy["platform.deletion.state.HELD"],
+        copy["operatorTools.deletion.state.HELD"],
       );
       expect(writes).toBe(1);
 
@@ -276,7 +277,7 @@ for (const scenario of [
           }
           await expect(articles).toHaveCount(201);
           await expect(articles.last()).toContainText(
-            copy["platform.deletion.state.NEEDS_INFORMATION"],
+            copy["operatorTools.deletion.state.NEEDS_INFORMATION"],
           );
           await expect(more).toHaveCount(0);
           expect(cursors).toEqual([null, receipts[99].id, receipts[199].id]);

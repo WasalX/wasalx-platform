@@ -8,6 +8,7 @@ import test from "node:test";
 import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
 import { assertSignedAuditDownloads } from "./support/signed-audit-downloads.mjs";
 import { Pool } from "pg";
+import { openPlatformAccount } from "./support/platform-console.mjs";
 import { assertSignedOperatorBoundary, assertSignedOperatorEmptyQueue } from "./support/signed-platform-operator-journeys.mjs";
 import { assertAuthErrorPagesStartNoSignIn } from "./support/signed-auth-error-pages.fixture.mjs";
 import { assertPlatformLoadingFollowsStoredTheme } from "./support/signed-platform-loading-theme.fixture.mjs";
@@ -151,7 +152,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
     resources.identity.profile = "valid-invitee";
     await page.goto(`${portalOrigin}/invitations/accept#token=${invitationToken}`);
     await page.waitForURL("**/app");
-    await page.getByRole("heading", { name: "Operational overview" }).waitFor();
+    await page.getByRole("heading", { name: "Home" }).waitFor();
     await assertBasicAxe(page);
     const tenantSession = await storedSession(context, resources.redis, portalOrigin, "wasalx_session", "wasalx:portal:session:");
     assert.equal(tenantSession.value.tenantId, tenantId);
@@ -272,7 +273,7 @@ test("platform and invitation journeys cross signed OIDC, portal, API, Redis, an
           assert.equal(winners.length, 1);
           const winner = winners[0];
           const loser = pages.find((candidate) => candidate !== winner);
-          await expect(winner.getByRole("heading", { name: messages["tenant.title.overview"] })).toBeVisible();
+          await expect(winner.getByRole("heading", { name: messages["shell.place.home"] })).toBeVisible();
           await loser.waitForURL("**/invitations/result?state=expired_or_used");
           await expect(loser.getByRole("heading", { name: messages["invitation.result.expired.title"] })).toBeVisible();
           for (const candidate of pages) await expect(candidate.locator("html")).toHaveAttribute("lang", locale);
@@ -695,6 +696,7 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     await waitForStep("the first focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
     assert.equal(await waitForStep("the held overview response", refreshEntered.promise), 200);
     await waitForStep("the follow-up focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
+    await waitForStep("the account menu to open", openPlatformAccount(page));
     const [logoutResponse] = await Promise.all([
       page.waitForResponse((response) => {
         if (response.url() !== `${portalOrigin}/platform/auth/logout` || response.request().method() !== "POST") return false;

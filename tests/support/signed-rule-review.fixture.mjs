@@ -298,15 +298,15 @@ export async function assertSignedReviewLinkDenied(
               await expect(
                 page.getByRole("heading", {
                   level: 1,
-                  name: copy["tenant.title.deliveries"],
+                  name: copy["shell.place.home"],
                 }),
               ).toBeVisible();
               await expect(page).toHaveURL(deliveries);
               await expect(page.getByRole("table")).toBeVisible();
               await expect(page.getByRole("dialog")).toHaveCount(0);
               await expect(
-                page.getByText(copy["tenant.deliveries.review.title"], {
-                  exact: true,
+                page.getByRole("button", {
+                  name: copy["tenant.deliveries.operatorReview"],
                 }),
               ).toHaveCount(0);
               assert.deepEqual(reviewReads, []);

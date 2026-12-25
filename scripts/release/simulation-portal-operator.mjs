@@ -69,23 +69,23 @@ export async function openPortalTicket(operator,{ticketNumber,articleId,marker,r
  const {page,session:s}=operator;await operator.verify();
  // The responsive conversation hides its list at the existing <=760px breakpoint.
  const listState=page.viewportSize().width<=760?'attached':'visible';
- await page.goto(`${s.portalOrigin}/app?view=inbox&ticket=${encodeURIComponent(ticketNumber)}`);await page.locator('#inbox-search').waitFor({state:listState});
+ await page.goto(`${s.portalOrigin}/app?view=inbox&ticket=${encodeURIComponent(ticketNumber)}`);await page.locator('[aria-controls="inbox-search-field"]').waitFor({state:listState});
  const current=page.locator('button[aria-current="true"]').filter({hasText:'#'+ticketNumber});await current.waitFor({state:listState});assert.equal(await current.count(),1);
  const list=await readPortalOperation(operator,'LIST',{ticket_number:String(ticketNumber),limit:1});assert.equal(list.items?.length,1);assert.equal(list.items[0].number,String(ticketNumber));
- const ticket=list.items[0];await page.getByRole('heading',{level:2,name:ticket.title,exact:true}).waitFor({state:'visible'});
+ const ticket=list.items[0];await page.getByRole('heading',{level:2,name:ticket.customer,exact:true}).waitFor({state:'visible'});
  const observe=async()=>{if(articleId!==undefined){const article=page.locator(`[data-article-id="${articleId}"]`);for(let index=0;await article.count()===0&&index<50;index++){
-   const older=page.locator('[role="region"] > button');if(await older.count()!==1)break;const before=await page.locator('[data-article-id]').count();const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/inbox'&&r.request().method()==='POST'&&r.request().postDataJSON()?.operation==='ARTICLES');await older.click();assert((await response).ok());await page.waitForFunction(count=>document.querySelectorAll('[data-article-id]').length>count,before);
+   const older=page.getByRole('button',{name:'Load earlier messages',exact:true});if(await older.count()!==1)break;const before=await page.locator('[data-article-id]').count();const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/inbox'&&r.request().method()==='POST'&&r.request().postDataJSON()?.operation==='ARTICLES');await older.click();assert((await response).ok());await page.waitForFunction(count=>document.querySelectorAll('[data-article-id]').length>count,before);
   }await article.waitFor({state:'visible'});if(marker!==undefined)assert((await article.innerText()).includes(marker),'Exact portal article content differs');}
   else if(marker!==undefined)await page.locator('[data-article-id]').filter({hasText:marker}).first().waitFor({state:'visible'});};
- await observe();if(reload){await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{level:2,name:ticket.title,exact:true}).waitFor({state:'visible'});await observe();}
+ await observe();if(reload){await page.reload({waitUntil:'domcontentloaded'});await page.getByRole('heading',{level:2,name:ticket.customer,exact:true}).waitFor({state:'visible'});await observe();}
  const binding=await operator.verify();return{renderedTicketId:String(ticket.id),renderedTicketNumber:String(ticketNumber),...(articleId===undefined?{}:{articleId:String(articleId)}),reload,actualViewport:binding.viewport,surface:'portal'};
 }
 export async function openPortalGroup(operator,{groupId,messageId}){
  assert.match(groupId,uuid);if(messageId!==undefined)assert.match(messageId,uuid);const {page,session:s}=operator;await operator.verify();
- await page.goto(`${s.portalOrigin}/app?view=inbox&workspace=groups&group=${encodeURIComponent(groupId)}${messageId?'&message='+encodeURIComponent(messageId):''}`);await page.locator('.wx-group-header h2').waitFor({state:'visible'});
- const group=await readPortalOperation(operator,'GROUP_SHOW',{group_id:groupId});assert.equal(group.id,groupId);assert.equal(await page.locator('.wx-group-header h2').innerText(),group.name);
+ await page.goto(`${s.portalOrigin}/app?view=inbox&workspace=groups&group=${encodeURIComponent(groupId)}${messageId?'&message='+encodeURIComponent(messageId):''}`);await page.locator('.wx-group h2').waitFor({state:'visible'});
+ const group=await readPortalOperation(operator,'GROUP_SHOW',{group_id:groupId});assert.equal(group.id,groupId);assert.equal(await page.locator('.wx-group h2').innerText(),group.name);
  if(messageId){const target=page.locator(`[data-message-id="${messageId}"]`);for(let index=0;await target.count()===0&&index<50;index++){
-   const older=page.locator('.wx-group-history > button');if(await older.count()!==1)break;
+   const older=page.locator('.wx-group-history .wx-group-older');if(await older.count()!==1)break;
    const before=await page.locator('[data-message-id]').count(),response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/inbox'&&r.request().method()==='POST'&&r.request().postDataJSON()?.operation==='GROUP_MESSAGES');
    await older.click();assert((await response).ok());await page.waitForFunction(count=>document.querySelectorAll('[data-message-id]').length>count,before);
   }await target.waitFor({state:'visible'});await target.scrollIntoViewIfNeeded();}

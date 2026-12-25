@@ -1,3 +1,5 @@
+import { botEditor } from "./bot-editor.fixture";
+import { closeBot } from "./bot-navigation.fixture";
 import {
   expect,
   test,
@@ -54,25 +56,30 @@ export function registerSliceOneAdminAndAccessJourneys(
           await expect(
             page.locator('[data-application-ready="true"]'),
           ).toBeVisible();
-          await expect(page).toHaveURL(/\/app$/u);
+          await expect(page).toHaveURL(/\/app\?view=inbox$/u);
           await expect(
-            page.getByRole("heading", {
-              level: 1,
-              name: t("tenant.title.overview"),
-            }),
-          ).toBeVisible();
+            page.getByRole("heading", { level: 1, name: t("shell.place.inbox") }),
+          ).toHaveCount(1);
         } else {
           await open(page, "cases");
           const table = page.getByRole("table");
           await expect(
             table.getByText("#10382", { exact: true }),
           ).toBeVisible();
-          await expect(table.getByRole("button")).toHaveCount(0);
+          // Read-only: the references open details; nothing opens the Inbox or starts a case.
+          const references = table.locator('button[aria-haspopup="dialog"]');
+          await expect(table.getByRole("button")).toHaveCount(
+            await references.count(),
+          );
+          await references.first().click();
+          const details = page.getByRole("dialog");
           await expect(
-            table
-              .getByText(t("cases.action.readOnly"), { exact: true })
-              .first(),
+            details.getByRole("heading", { name: t("caseList.history") }),
           ).toBeVisible();
+          await expect(details.getByRole("button")).toHaveCount(1);
+          await details
+            .getByRole("button", { name: t("caseList.close") })
+            .click();
         }
         expectFailure(page, path + "/open", 403);
         const opened = await page.goto(path + "/open");
@@ -246,7 +253,9 @@ export function registerSliceOneAdminAndAccessJourneys(
         .getByLabel(t("routing.editor.value"))
         .fill("synthetic-duplicate.example");
     const rejectedRow = "synthetic-duplicate-client";
+    // The other steps stay mounted but hidden, and carry a disclosure with the same words.
     await editor
+      .getByRole("group", { name: t("routing.editor.clients"), exact: true })
       .getByText(t("routing.editor.advancedClient"), { exact: true })
       .last()
       .click();
@@ -300,7 +309,7 @@ export function registerSliceOneAdminAndAccessJourneys(
           { exact: true },
         ),
       });
-    await expect(activeVersion).toContainText(t("automation.status.active"));
+    await expect(activeVersion).toContainText(t("customers.state.live"));
     expect(await readRoutingCatalog(request)).toEqual(before);
     await expect(
       (await newDraft(page)).getByLabel(t("routing.editor.versionName")),
@@ -354,6 +363,8 @@ export function registerSliceOneAdminAndAccessJourneys(
       .click();
     const editor = page.locator("form.bot-flow-editor");
     await editor.getByLabel(t("bot.editor.name"), { exact: true }).fill(name);
+    const steps = botEditor(page);
+    await steps.openStep("handoff");
     await editor.locator("#bot-node-handoff-target").selectOption("FIXED");
     await editor.locator("#bot-node-handoff-group").selectOption(team.id);
     await editor.locator("#bot-node-handoff-owner").selectOption(handoff.id);
@@ -362,14 +373,13 @@ export function registerSliceOneAdminAndAccessJourneys(
         new URL(response.url()).pathname === bot &&
         response.request().method() === "POST",
     );
-    await editor
-      .getByRole("button", { name: t("bot.editor.save"), exact: true })
-      .click();
+    await steps.save();
     const created = await draft;
     expect(created.status()).toBe(201);
     const saved = (await created.json()) as { id: string; familyId: string };
     await expect(editor).toHaveCount(0);
-    await panel
+    await page
+      .locator(".bot-heading-actions")
       .getByRole("button", { name: t("bot.flow.review"), exact: true })
       .click();
     await page
@@ -394,6 +404,7 @@ export function registerSliceOneAdminAndAccessJourneys(
       zammadGroupId: team.id,
       zammadOwnerId: handoff.id,
     });
+    await closeBot(page, locale);
     await page
       .getByRole("tab", { name: t("bot.tabs.assignments"), exact: true })
       .click();
@@ -409,7 +420,7 @@ export function registerSliceOneAdminAndAccessJourneys(
       .getByRole("button", { name: t("bot.assignments.confirm"), exact: true })
       .click();
     await expect(
-      assignments.getByRole("article").filter({ hasText: name }),
+      assignments.getByRole("listitem").filter({ hasText: name }),
     ).toContainText(team.name);
     const result = await request.get(assignmentPath);
     expect(result.ok()).toBe(true);

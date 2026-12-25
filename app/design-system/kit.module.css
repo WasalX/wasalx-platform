@@ -1,0 +1,394 @@
+/* Shared pieces of the product screens. Colors come only from tokens.css. */
+[data-hue="violet"] {
+  --hue-soft: var(--wx-hue-violet-soft);
+  --hue-text: var(--wx-hue-violet-text);
+  --hue-solid: var(--wx-hue-violet-solid);
+}
+
+[data-hue="teal"] {
+  --hue-soft: var(--wx-hue-teal-soft);
+  --hue-text: var(--wx-hue-teal-text);
+  --hue-solid: var(--wx-hue-teal-solid);
+}
+
+[data-hue="amber"] {
+  --hue-soft: var(--wx-hue-amber-soft);
+  --hue-text: var(--wx-hue-amber-text);
+  --hue-solid: var(--wx-hue-amber-solid);
+}
+
+[data-hue="coral"] {
+  --hue-soft: var(--wx-hue-coral-soft);
+  --hue-text: var(--wx-hue-coral-text);
+  --hue-solid: var(--wx-hue-coral-solid);
+}
+
+[data-hue="sky"] {
+  --hue-soft: var(--wx-hue-sky-soft);
+  --hue-text: var(--wx-hue-sky-text);
+  --hue-solid: var(--wx-hue-sky-solid);
+}
+
+[data-hue="pink"] {
+  --hue-soft: var(--wx-hue-pink-soft);
+  --hue-text: var(--wx-hue-pink-text);
+  --hue-solid: var(--wx-hue-pink-solid);
+}
+
+[data-hue="lime"] {
+  --hue-soft: var(--wx-hue-lime-soft);
+  --hue-text: var(--wx-hue-lime-text);
+  --hue-solid: var(--wx-hue-lime-solid);
+}
+
+[data-hue="gray"] {
+  --hue-soft: var(--wx-hue-gray-soft);
+  --hue-text: var(--wx-hue-gray-text);
+  --hue-solid: var(--wx-hue-gray-solid);
+}
+
+.tag {
+  display: inline-flex;
+  max-inline-size: 100%;
+  min-block-size: 1.5rem;
+  align-items: center;
+  gap: var(--wx-space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-tag);
+  background: var(--surface);
+  color: var(--wx-hue-gray-text);
+  padding-inline: var(--wx-space-2);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+  line-height: var(--wx-line-height-compact);
+}
+
+.tag bdi {
+  min-inline-size: 0;
+  overflow: hidden;
+
+  /* Arabic letters are taller than the compact line and would lose their dots. */
+  line-height: var(--wx-line-height-relaxed);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag svg {
+  inline-size: 0.8125rem;
+  block-size: 0.8125rem;
+  flex: none;
+  color: var(--hue-text);
+}
+
+.tag.filled {
+  border-color: var(--hue-soft);
+  background: var(--hue-soft);
+  color: var(--hue-text);
+}
+
+.dot {
+  inline-size: 0.4375rem;
+  block-size: 0.4375rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--hue-solid);
+}
+
+.avatar {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--hue-soft);
+  color: var(--hue-text);
+  font-weight: var(--wx-weight-semibold);
+  line-height: 1;
+}
+
+.small {
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  font-size: var(--wx-font-size-1);
+}
+
+.medium {
+  inline-size: 2.375rem;
+  block-size: 2.375rem;
+  font-size: var(--wx-font-size-2);
+}
+
+.large {
+  inline-size: 4.75rem;
+  block-size: 4.75rem;
+  font-size: var(--wx-font-size-6);
+}
+
+.badge {
+  position: absolute;
+  inset-block-end: calc(-1 * var(--wx-space-1));
+  inset-inline-end: calc(-1 * var(--wx-space-1));
+  display: grid;
+  inline-size: 1rem;
+  block-size: 1rem;
+  place-items: center;
+  border: 1px solid var(--surface);
+  border-radius: 50%;
+  background: var(--hue-solid);
+  color: var(--wx-color-on-solid);
+}
+
+.badge svg {
+  inline-size: 0.625rem;
+  block-size: 0.625rem;
+}
+
+.large .badge {
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-width: 2px;
+}
+
+.large .badge svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+.tile {
+  display: grid;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  flex: none;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-control);
+  background: var(--surface);
+  color: var(--hue-text);
+}
+
+.tile.filled {
+  border-color: var(--hue-soft);
+  background: var(--hue-soft);
+}
+
+.tile svg {
+  inline-size: 1.1875rem;
+  block-size: 1.1875rem;
+}
+
+.iconButton {
+  display: inline-grid;
+  inline-size: var(--wx-control-height);
+  block-size: var(--wx-control-height);
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: transparent;
+  color: var(--muted);
+  padding: 0;
+}
+
+.iconButton:hover,
+.iconButton[aria-expanded="true"] {
+  background: var(--wx-hue-violet-soft);
+  color: var(--wx-hue-violet-text);
+}
+
+.iconButton svg {
+  inline-size: 1.1875rem;
+  block-size: 1.1875rem;
+}
+
+.sectionHead {
+  display: flex;
+  min-block-size: var(--wx-control-height);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wx-space-3);
+}
+
+.sectionHead h2 {
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+  line-height: var(--wx-line-height-compact);
+}
+
+.card {
+  min-inline-size: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  padding: var(--wx-space-4);
+}
+
+.card.flush {
+  overflow: hidden;
+  padding: 0;
+}
+
+.row {
+  position: relative;
+  display: flex;
+  min-block-size: 3.75rem;
+  align-items: center;
+  gap: var(--wx-space-3);
+  padding: var(--wx-space-3) var(--wx-space-4);
+}
+
+.row + .row {
+  border-block-start: 1px solid var(--border);
+}
+
+.row[data-opens="true"]:hover {
+  background: var(--surface-2);
+}
+
+.rowText {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--wx-space-1);
+}
+
+.rowTitle {
+  max-inline-size: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 0;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+/* The title's hit area is the whole row, on touch too; tags and actions stay above it. */
+.row .rowText > button.rowTitle {
+  min-block-size: 0;
+}
+
+button.rowTitle::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.rowText small {
+  color: var(--muted);
+  font-size: var(--wx-font-size-2);
+  overflow-wrap: anywhere;
+}
+
+.rowEnd {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--wx-space-2);
+}
+
+.segmented {
+  display: flex;
+  min-inline-size: 0;
+  gap: var(--wx-space-1);
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+
+.segmented button {
+  display: inline-flex;
+  min-block-size: var(--wx-control-height);
+  flex: none;
+  align-items: center;
+  gap: var(--wx-space-2);
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: transparent;
+  color: var(--muted);
+  padding-inline: var(--wx-space-3);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+  white-space: nowrap;
+}
+
+.segmented button:hover {
+  background: var(--surface-2);
+}
+
+.segmented button[aria-pressed="true"] {
+  background: var(--wx-hue-violet-soft);
+  color: var(--wx-hue-violet-text);
+}
+
+.segmented button span {
+  color: var(--muted);
+  font-weight: var(--wx-weight-regular);
+}
+
+.segmented button:focus-visible {
+  outline-offset: -2px;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--wx-space-3);
+  padding: var(--wx-space-12) var(--wx-space-4);
+  text-align: center;
+}
+
+.empty p {
+  margin: 0;
+  color: var(--muted);
+}
+
+@media (width <= 760px) {
+  .iconButton {
+    inline-size: var(--wx-control-height-touch);
+    block-size: var(--wx-control-height-touch);
+  }
+
+  .segmented button {
+    min-block-size: var(--wx-control-height-touch);
+  }
+}
+
+@media (forced-colors: active) {
+  .tag,
+  .avatar,
+  .tile {
+    border: 1px solid CanvasText;
+  }
+
+  .tag svg,
+  .tile svg {
+    color: CanvasText;
+  }
+
+  .dot {
+    background: CanvasText;
+  }
+
+  .segmented button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .segmented button[aria-pressed="true"] span {
+    color: HighlightText;
+  }
+
+  .segmented button[aria-pressed="true"]:focus-visible {
+    outline-color: HighlightText;
+    outline-offset: -4px;
+  }
+}

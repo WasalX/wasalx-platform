@@ -44,13 +44,12 @@ export async function bindPortalRuleRows(rows,operator,ids){
 export async function closePortalWorkflowTicket(operator,ticket,closed,{checkpoint,lifecycle,helpers,observeAction}){
  const h=helpers??await import('./simulation-portal-operator.mjs'),observe=observeAction??(await import('./simulation-portal-groups.mjs')).observePortalAction,page=operator.page;
  await h.openPortalTicket(operator,{ticketNumber:String(ticket.number)});
- await page.locator('#inbox-state').selectOption(String(closed.id));
  try{
-  const observed=await observe({operator,operation:'UPDATE',checkpoint,action:()=>page.getByRole('button',{name:'Save changes',exact:true}).click(),
+  const observed=await observe({operator,operation:'UPDATE',checkpoint,action:()=>page.getByRole('combobox',{name:'Status',exact:true}).selectOption(String(closed.id)),
    beforeDispatch:intent=>{assert.equal(String(intent.ticket_id),String(ticket.id));assert.equal(String(intent.state_id),String(closed.id));assert.match(intent.operation_id,/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/iu);lifecycle.unsettled=true;lifecycle.intent=intent;}});
   if(observed.status!==200||observed.value?.state!=='APPLIED'||observed.value.operation_id!==lifecycle.intent.operation_id||String(observed.value.ticket_id)!==String(lifecycle.intent.ticket_id))throw Error('Portal close not acknowledged; retain original operation');
   lifecycle.unsettled=false;
-  await page.getByText('Saved. Delivery continues in the background.',{exact:true}).waitFor({state:'visible'});
+  await page.getByRole('status').filter({hasText:/^Saved$/u}).first().waitFor({state:'visible'});
   const current=await h.privateNativeRead(operator.session,'ticket',{ticketId:String(ticket.id)});
   assert.equal(String(current.state_id),String(closed.id));await operator.verify();return current;
  }catch(error){if(lifecycle.unsettled){error.qualificationOutcomeUnknown=true;error.intent=lifecycle.intent;}throw error;}

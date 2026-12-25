@@ -114,14 +114,14 @@ test("Connect number and the invite display name use the server's own rules", as
     ["services/control-api/src/connections.controller.ts", /metaNumericIdProblem\(value\) !== null/u],
     ["services/control-api/src/meta-signup.service.ts", /connectionNameProblem\(body\.name\) !== null/u],
     ["services/control-api/src/tenant-administration.controller.ts", /invitationDisplayNameProblem\(value\) !== null[\s\S]*?INVITATION_DISPLAY_NAME_INVALID/u],
-    ["app/ConnectionDetail.tsx", /connectionNameProblem\(sentName\)/u],
+    ["app/ConnectNumber.tsx", /connectionNameProblem\(sentName\)/u],
     ["app/api/connections/route.ts", /connectionNameProblem\(body\.name\)/u],
     ["app/api/connections/meta/signup/[...path]/route.ts", /connectionNameProblem\(input\.name\)/u],
     // Embedded signup's Start checks the same rule on the trimmed name it sends, so it never refuses silently.
     ["app/MetaSignup.tsx", /connectionNameProblem\(name\.trim\(\)\) !== null/u],
     // Token replacement's submit guard checks the same token rule on the token it sends.
     ["app/ConnectionDetail.tsx", /metaAccessTokenProblem\(token\) !== null/u],
-    ["app/ConnectionDetail.tsx", /metaNumericIdProblem\(value\)/u],
-    ["app/TeamAccess.tsx", /invitationDisplayNameProblem\(displayName\)/u],
+    ["app/ConnectNumber.tsx", /metaNumericIdProblem\(value\)/u],
+    ["app/people/InviteDialog.tsx", /invitationDisplayNameProblem\(displayName\)/u],
   ] as const) assert.match(await readFile(new URL(`../${path}`, import.meta.url), "utf8"), rule, path);
 });

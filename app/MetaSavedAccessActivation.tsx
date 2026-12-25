@@ -1,5 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { MetaPanel } from "./MetaPanel";
+import { Tag } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
 import { localizedUiError, type UiErrorCode } from "../lib/ui-error";
 import { readBoundedJson } from "../lib/bounded-json";
@@ -7,6 +9,7 @@ import {
   META_ADD_ACCESS_ACTIVATION_REASONS,
   type MetaAddAccessActivationView,
 } from "../packages/core/src/meta-add-access-activation-contract";
+import styles from "./MetaPanel.module.css";
 type Props = {
   connectionId: string;
   canConfigure: boolean;
@@ -174,27 +177,36 @@ function Activation({
     }
   }
   if (!loading && view?.applicable === false) return null;
+  const on = view?.operation?.locallyActivated === true;
   return (
-    <section
-      className="connection-detail-section"
-      aria-labelledby={`saved-access-${connectionId}`}
+    <MetaPanel
+      id={`saved-access-${connectionId}`}
+      title={t("tenant.metaActivation.title")}
+      tag={
+        loading || !view || connectionRevoked ? null : running ? (
+          <Tag filled hue="sky" icon="clock">
+            {t("officialNumber.state.working")}
+          </Tag>
+        ) : view.readyToCheck ? (
+          <Tag filled hue="violet">
+            {t("officialNumber.state.ready")}
+          </Tag>
+        ) : on ? (
+          <Tag filled hue="teal" icon="check">
+            {t("officialNumber.state.checked")}
+          </Tag>
+        ) : (
+          <Tag filled hue="amber" icon="alert">
+            {t("officialNumber.state.actionNeeded")}
+          </Tag>
+        )
+      }
     >
-      <div className="connection-detail-section-head">
-        <div>
-          <h3 id={`saved-access-${connectionId}`}>
-            {t("tenant.metaActivation.title")}
-          </h3>
-          <p>
-            {t(
-              connectionRevoked
-                ? "tenant.connection.guidance.revoked.body"
-                : "tenant.metaActivation.body",
-            )}
-          </p>
-        </div>
-      </div>
+      {connectionRevoked ? (
+        <p>{t("tenant.connection.guidance.revoked.body")}</p>
+      ) : null}
       {loading || running || !connectionRevoked ? (
-        <p role="status" aria-live="polite" className="connection-detail-note">
+        <p role="status" aria-live="polite" className={styles.strong}>
           {loading
             ? t("tenant.metaActivation.loading")
             : running
@@ -206,37 +218,9 @@ function Activation({
                   : t("tenant.metaActivation.reason.SETUP_INCOMPLETE")}
         </p>
       ) : null}
-      <p className="connection-detail-note">
-        {t("tenant.metaActivation.scope")}
-      </p>
-      {view?.operation?.locallyActivated ? (
-        <p className="connection-detail-note">
-          {t("tenant.metaActivation.completed")}
-        </p>
-      ) : null}
-      {canConfigure && !connectionRevoked ? (
-        <button
-          type="button"
-          className="button primary"
-          disabled={loading || pending || running || !view?.readyToCheck}
-          onClick={() => void activate()}
-        >
-          {t("tenant.metaActivation.activate")}
-        </button>
-      ) : null}
-      <button
-        type="button"
-        className="button secondary"
-        disabled={loading || pending}
-        onClick={() => void load()}
-      >
-        {t("tenant.metaActivation.refresh")}
-      </button>
+      {on ? <p>{t("tenant.metaActivation.completed")}</p> : null}
       {error ? (
-        <div
-          role="alert"
-          className="connection-detail-alert connection-detail-alert-danger"
-        >
+        <div role="alert" className={styles.alert}>
           <p>{error.message}</p>
           {error.code === "REAUTHENTICATION_REQUIRED" ? (
             <a
@@ -248,7 +232,33 @@ function Activation({
           ) : null}
         </div>
       ) : null}
-    </section>
+      <div className={styles.actions}>
+        {canConfigure && !connectionRevoked ? (
+          <button
+            type="button"
+            className="button primary"
+            disabled={loading || pending || running || !view?.readyToCheck}
+            onClick={() => void activate()}
+          >
+            {t("tenant.metaActivation.activate")}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          className="button secondary"
+          disabled={loading || pending}
+          onClick={() => void load()}
+        >
+          {t("tenant.metaActivation.refresh")}
+        </button>
+      </div>
+      <details className={styles.fold}>
+        <summary>{t("officialNumber.whatThisDoes")}</summary>
+        <div>
+          <p>{t("tenant.metaActivation.scope")}</p>
+        </div>
+      </details>
+    </MetaPanel>
   );
 }
 async function failure(response: Response) {

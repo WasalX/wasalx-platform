@@ -20,6 +20,9 @@ import {
   connectionNameProblem,
 } from "../packages/core/src/operator-field-rules.ts";
 import { localizedUiError } from "../lib/ui-error";
+import panel from "./MetaPanel.module.css";
+import type { IconName } from "./MarketingIcon";
+import { Tag, type Hue } from "./design-system/kit";
 import { useI18n } from "./I18nProvider";
 import { useVisibleRefresh } from "./use-visible-refresh";
 import styles from "./MetaSignup.module.css";
@@ -45,6 +48,15 @@ async function readResponse<T>(response: Response): Promise<T> {
   }
   return response.json() as Promise<T>;
 }
+
+const readinessHue = (value: string): Hue =>
+  ["VERIFIED", "REGISTERED", "CONFIRMED", "AVAILABLE"].includes(value)
+    ? "teal"
+    : ["FAILED", "BLOCKED"].includes(value)
+      ? "coral"
+      : ["ACTION_REQUIRED", "LIMITED", "REGISTRATION_REQUIRED"].includes(value)
+        ? "amber"
+        : "gray";
 
 type MetaSignupProps = {
   name: string;
@@ -733,7 +745,11 @@ function MetaSignupSession({
     (!attempt || attempt.canStartAgain) ? (
       <button
         type="button"
-        className={recoveringCredential ? "button secondary" : "button primary"}
+        className={
+          recoveringCredential || attempt?.status === "COMPLETED"
+            ? "button secondary"
+            : "button primary"
+        }
         disabled={
           pending ||
           !sdkReady ||
@@ -758,508 +774,601 @@ function MetaSignupSession({
         )}
       </button>
     ) : null;
+  const signupTag = (hue: Hue, icon: IconName | undefined, key: string) => (
+    <Tag filled hue={hue} {...(icon ? { icon } : {})}>
+      {t(`officialNumber.state.${key}`)}
+    </Tag>
+  );
+  const tag = scopeMismatch
+    ? signupTag("amber", "alert", "stopped")
+    : uncertain || attempt?.status === "OUTCOME_UNKNOWN"
+      ? signupTag("amber", "alert", "check")
+      : loading || !capability?.enabled
+        ? null
+        : !attempt || ["CANCELLED", "EXPIRED"].includes(attempt.status)
+          ? signupTag("gray", undefined, "notStarted")
+          : attempt.status === "FAILED"
+            ? signupTag("coral", "alert", "failed")
+            : attempt.status === "AWAITING_AUTHORIZATION"
+              ? signupTag("violet", undefined, "inMeta")
+              : ["EXCHANGING", "PROVISIONING"].includes(attempt.status)
+                ? signupTag("sky", "clock", "working")
+                : attempt.status === "SELECTION_REQUIRED"
+                  ? signupTag("violet", undefined, "chooseNumber")
+                  : attempt.status !== "COMPLETED"
+                    ? signupTag("amber", "alert", "actionNeeded")
+                    : renewed || added
+                      ? signupTag("gray", "pause", "savedPaused")
+                      : reconnect || addingAccess
+                        ? signupTag("amber", "alert", "check")
+                        : signupTag("teal", "check", "connected");
+  const beforeMeta =
+    !scopeMismatch &&
+    !uncertain &&
+    capability?.enabled &&
+    (!attempt ||
+      ["AWAITING_AUTHORIZATION", "CANCELLED", "EXPIRED", "FAILED"].includes(
+        attempt.status,
+      ));
+  const readiness =
+    attempt && attempt.status !== "AWAITING_AUTHORIZATION" ? (
+      <dl className={styles.readiness}>
+        {[
+          ...(
+            ["authorization", "number", "subscription", "messaging"] as const
+          ).map((key) => [key, attempt.readiness[key]] as const),
+          ["payment", attempt.readiness.payment.status] as const,
+        ].map(([key, value]) => (
+          <div key={key}>
+            <dt>{t(`tenant.metaSignup.readiness.${key}`)}</dt>
+            <dd>
+              <Tag
+                filled
+                hue={readinessHue(value)}
+                {...(readinessHue(value) === "teal"
+                  ? { icon: "check" as const }
+                  : {})}
+              >
+                {t(`tenant.metaSignup.value.${value}`)}
+              </Tag>
+            </dd>
+          </div>
+        ))}
+      </dl>
+    ) : null;
+  const consentToggle = (
+    key: "history" | "contacts" | "echoes",
+    checked: boolean,
+    change: (value: boolean) => void,
+  ) => (
+    <label className={key === "echoes" ? styles.agree : styles.toggle}>
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => {
+          startKey.current = crypto.randomUUID();
+          change(event.target.checked);
+        }}
+      />
+      <span>{t(`tenant.metaCoexistence.signup.${key}`)}</span>
+    </label>
+  );
   return (
     <section className={styles.setup} aria-labelledby="meta-signup-heading">
-      <h3 id="meta-signup-heading" ref={heading} tabIndex={-1}>
-        {t(
-          legacy
-            ? "tenant.metaSignup.legacy.title"
-            : readback
-              ? "tenant.metaSignup.readback.title"
-              : reconnect
-                ? "tenant.metaSignup.reconnect.title"
-                : addingAccess
-                  ? "tenant.metaSignup.addAccess.title"
-                  : "tenant.metaSignup.title",
-        )}
-      </h3>
+      <div className={styles.head}>
+        <h3 id="meta-signup-heading" ref={heading} tabIndex={-1}>
+          {t(
+            legacy
+              ? "tenant.metaSignup.legacy.title"
+              : readback
+                ? "tenant.metaSignup.readback.title"
+                : reconnect
+                  ? "tenant.metaSignup.reconnect.title"
+                  : addingAccess
+                    ? "tenant.metaSignup.addAccess.title"
+                    : "tenant.metaSignup.title",
+          )}
+        </h3>
+        {tag}
+      </div>
       {target ? (
-        <p>
+        <div className={styles.target}>
           {t("tenant.metaSignup.reconnect.target")}{" "}
           <strong>
             <bdi>{attempt?.target?.name ?? target.name}</bdi>
           </strong>
-        </p>
-      ) : null}
-      <p>
-        {t(
-          legacy
-            ? "tenant.metaSignup.legacy.body"
-            : readback
-              ? "tenant.metaSignup.readback.body"
-              : reconnect
-                ? "tenant.metaSignup.reconnect.body"
-                : addingAccess
-                  ? "tenant.metaSignup.addAccess.body"
-                  : "tenant.metaSignup.ownership",
-        )}
-      </p>
-      <p>
-        {t(
-          legacy
-            ? "tenant.metaSignup.legacy.billing"
-            : readback
-              ? "tenant.metaSignup.readback.billing"
-              : reconnect
-                ? "tenant.metaSignup.reconnect.billing"
-                : addingAccess
-                  ? "tenant.metaSignup.addAccess.billing"
-                  : "tenant.metaSignup.billing",
-        )}
-      </p>
-      {!reconnect &&
-      !addingAccess &&
-      capability?.businessAppEnabled &&
-      (!attempt || attempt.canStartAgain) ? (
-        <fieldset
-          className={styles.choices}
-          disabled={pending || waitingForMeta || uncertain}
-        >
-          <legend>{t("tenant.metaCoexistence.signup.variant")}</legend>
-          {(["STANDARD", "BUSINESS_APP"] as const).map((option) => (
-            <label className={styles.choice} key={option}>
-              <input
-                type="radio"
-                name="meta-signup-variant"
-                checked={variant === option}
-                onChange={() => {
-                  startKey.current = crypto.randomUUID();
-                  setVariant(option);
-                }}
-              />
-              <span>{t(`tenant.metaCoexistence.signup.${option}`)}</span>
-            </label>
-          ))}
-        </fieldset>
-      ) : null}
-      {selectedVariant ? (
-        <div>
-          <p>{t("tenant.metaCoexistence.signup.eligibility")}</p>
-          <p>{t("tenant.metaCoexistence.signup.devices")}</p>
-          <p>{t("tenant.metaCoexistence.signup.oneShot")}</p>
-          {attempt && !attempt.canStartAgain ? (
-            <dl className={styles.readiness}>
-              {(["history", "contacts", "echoes"] as const).map((key) => (
-                <div key={key}>
-                  <dt>{t(`tenant.metaCoexistence.signup.${key}`)}</dt>
-                  <dd>
-                    {t(
-                      attempt.coexistenceConsent?.[key]
-                        ? "tenant.metaCoexistence.signup.allowed"
-                        : "tenant.metaCoexistence.signup.notAllowed",
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <fieldset
-              className={styles.choices}
-              disabled={pending || uncertain}
-            >
-              <legend>{t("tenant.metaCoexistence.signup.consent")}</legend>
-              <label className={styles.choice}>
-                <input
-                  type="checkbox"
-                  checked={historyConsent}
-                  onChange={(event) => {
-                    startKey.current = crypto.randomUUID();
-                    setHistoryConsent(event.target.checked);
-                  }}
-                />
-                <span>{t("tenant.metaCoexistence.signup.history")}</span>
-              </label>
-              <label className={styles.choice}>
-                <input
-                  type="checkbox"
-                  checked={contactsConsent}
-                  onChange={(event) => {
-                    startKey.current = crypto.randomUUID();
-                    setContactsConsent(event.target.checked);
-                  }}
-                />
-                <span>{t("tenant.metaCoexistence.signup.contacts")}</span>
-              </label>
-              <label className={styles.choice}>
-                <input
-                  type="checkbox"
-                  checked={echoesConsent}
-                  onChange={(event) => {
-                    startKey.current = crypto.randomUUID();
-                    setEchoesConsent(event.target.checked);
-                  }}
-                />
-                <span>{t("tenant.metaCoexistence.signup.echoes")}</span>
-              </label>
-            </fieldset>
-          )}
         </div>
       ) : null}
-      {target?.canContinue === false ? (
-        <p role="status">
-          {t(
-            legacy
-              ? "tenant.metaSignup.legacy.held"
-              : readback
-                ? "tenant.metaSignup.readback.held"
-                : "tenant.metaSignup.reason.META_SIGNUP_RECONNECT_PAUSE_REQUIRED",
-          )}
-        </p>
-      ) : null}
-      {target?.canPrepare === false && !attempt ? (
-        <p role="status">{t("tenant.metaSignup.reconnect.waiting")}</p>
-      ) : null}
-      {loading ? <p role="status">{t("tenant.metaSignup.loading")}</p> : null}
-      {!loading && capability && !capability.enabled ? (
-        <p role="status">
-          {t(
-            reconnect
-              ? "tenant.metaSignup.reconnect.unavailable"
-              : "tenant.metaSignup.unavailable",
-          )}
-        </p>
-      ) : null}
-      {scopeMismatch ? (
-        <p className={styles.error} role="alert">
-          {t("tenant.metaSignup.scopeChanged")}
-        </p>
-      ) : null}
-      {error ? (
-        <p className={styles.error} role="alert">
-          {error}
-        </p>
-      ) : null}
-      {uncertain ? (
-        <p role="status">{t("tenant.metaSignup.checking")}</p>
-      ) : null}
-      {attempt && !scopeMismatch ? (
-        <>
-          <p role="status" aria-live="polite">
-            {t(waitingForMeta ? "tenant.metaSignup.waiting" : statusKey)}
-          </p>
-          {attempt.reasonCode ? (
-            <p id={recoveringCredential ? recoveryGuidanceId : undefined}>
+      <div className={styles.layout}>
+        <div className={styles.main}>
+          {scopeMismatch ? (
+            <p className={styles.error} role="alert">
+              {t("tenant.metaSignup.scopeChanged")}
+            </p>
+          ) : null}
+          {error ? (
+            <p className={styles.error} role="alert">
+              {error}
+            </p>
+          ) : null}
+          {loading ? (
+            <p role="status">{t("tenant.metaSignup.loading")}</p>
+          ) : null}
+          {!loading && capability && !capability.enabled ? (
+            <p role="status">
               {t(
-                recoveringCredential
-                  ? credentialRecoveryGuidance
-                  : `tenant.metaSignup.reason.${attempt.reasonCode}`,
+                reconnect
+                  ? "tenant.metaSignup.reconnect.unavailable"
+                  : "tenant.metaSignup.unavailable",
               )}
             </p>
           ) : null}
-          {attempt.status === "AWAITING_AUTHORIZATION" &&
-          !authorizationPrepared &&
-          !pending &&
-          !waitingForMeta ? (
-            <p>{t("tenant.metaSignup.resumeAuthorization")}</p>
+          {target?.canContinue === false ? (
+            <p role="status">
+              {t(
+                legacy
+                  ? "tenant.metaSignup.legacy.held"
+                  : readback
+                    ? "tenant.metaSignup.readback.held"
+                    : "tenant.metaSignup.reason.META_SIGNUP_RECONNECT_PAUSE_REQUIRED",
+              )}
+            </p>
           ) : null}
-          {attempt.choices.length ? (
+          {target?.canPrepare === false && !attempt ? (
+            <p role="status">{t("tenant.metaSignup.reconnect.waiting")}</p>
+          ) : null}
+          {uncertain ? (
+            <p role="status">{t("tenant.metaSignup.checking")}</p>
+          ) : null}
+          {attempt && !scopeMismatch ? (
+            <>
+              <p className={styles.state} role="status" aria-live="polite">
+                {t(waitingForMeta ? "tenant.metaSignup.waiting" : statusKey)}
+              </p>
+              {attempt.reasonCode ? (
+                <p id={recoveringCredential ? recoveryGuidanceId : undefined}>
+                  {t(
+                    recoveringCredential
+                      ? credentialRecoveryGuidance
+                      : `tenant.metaSignup.reason.${attempt.reasonCode}`,
+                  )}
+                </p>
+              ) : null}
+              {attempt.status === "AWAITING_AUTHORIZATION" &&
+              !authorizationPrepared &&
+              !pending &&
+              !waitingForMeta ? (
+                <p>{t("tenant.metaSignup.resumeAuthorization")}</p>
+              ) : null}
+            </>
+          ) : null}
+          {!reconnect &&
+          !addingAccess &&
+          capability?.businessAppEnabled &&
+          (!attempt || attempt.canStartAgain) ? (
             <fieldset
               className={styles.choices}
-              disabled={
-                pending ||
-                target?.canContinue === false ||
-                attempt.nextAction !== "SELECT_NUMBER"
-              }
+              disabled={pending || waitingForMeta || uncertain}
             >
-              <legend>
-                {t(
-                  legacy
-                    ? "tenant.metaSignup.legacy.choose"
-                    : readback
-                      ? "tenant.metaSignup.readback.choose"
-                      : reconnect
-                        ? "tenant.metaSignup.reconnect.choose"
-                        : addingAccess
-                          ? "tenant.metaSignup.addAccess.choose"
-                          : "tenant.metaSignup.choose",
-                )}
-              </legend>
-              {attempt.choices.map((choice) => (
-                <label key={choice.choiceId} className={styles.choice}>
+              <legend>{t("tenant.metaCoexistence.signup.variant")}</legend>
+              {(["STANDARD", "BUSINESS_APP"] as const).map((option) => (
+                <label className={styles.choice} key={option}>
                   <input
                     type="radio"
-                    name="meta-signup-number"
-                    value={choice.choiceId}
-                    checked={choiceId === choice.choiceId}
-                    disabled={!selectable(choice)}
+                    name="meta-signup-variant"
+                    checked={variant === option}
+                    aria-labelledby={`meta-signup-variant-${option}`}
+                    aria-describedby={`meta-signup-variant-${option}-detail`}
                     onChange={() => {
-                      setChoiceId(choice.choiceId);
-                      setPin("");
+                      startKey.current = crypto.randomUUID();
+                      setVariant(option);
                     }}
                   />
                   <span>
-                    <strong>
-                      <bdi>{choice.displayPhoneNumber}</bdi>
+                    <strong id={`meta-signup-variant-${option}`}>
+                      {t(`tenant.metaCoexistence.signup.${option}`)}
                     </strong>
-                    <span>
-                      <bdi>{choice.accountName}</bdi>
-                    </span>
-                    {choice.verifiedName &&
-                    choice.verifiedName !== choice.accountName ? (
-                      <small>
-                        <bdi>{choice.verifiedName}</bdi>
-                      </small>
-                    ) : null}
-                    <small>
-                      <bdi>{choice.businessName}</bdi>
+                    <small id={`meta-signup-variant-${option}-detail`}>
+                      {t(`officialNumber.variant.${option}`)}
                     </small>
-                    {choice.reasonCode ? (
-                      <small>
-                        {t(`tenant.metaSignup.reason.${choice.reasonCode}`)}
-                      </small>
-                    ) : null}
                   </span>
                 </label>
               ))}
             </fieldset>
           ) : null}
-          {addingAccess
-            ? attempt.choices
-                .filter((choice) => choice.existingConnection)
-                .map((choice) => (
-                  <div key={choice.choiceId} className={styles.actions}>
-                    <button
-                      type="button"
-                      className="button secondary"
-                      disabled={pending}
-                      onClick={() =>
-                        created(choice.existingConnection!.connectionId)
-                      }
-                    >
-                      {t("tenant.metaSignup.addAccess.reviewExisting", {
-                        name: `\u2068${choice.existingConnection!.name}\u2069`,
-                      })}
-                    </button>
+          {selectedVariant ? (
+            <>
+              {attempt && !attempt.canStartAgain ? (
+                <details className={panel.fold}>
+                  <summary>
+                    {t("tenant.metaCoexistence.signup.consent")}
+                  </summary>
+                  <div>
+                    <dl className={styles.readiness}>
+                      {(["history", "contacts", "echoes"] as const).map(
+                        (key) => (
+                          <div key={key}>
+                            <dt>{t(`tenant.metaCoexistence.signup.${key}`)}</dt>
+                            <dd>
+                              {t(
+                                attempt.coexistenceConsent?.[key]
+                                  ? "tenant.metaCoexistence.signup.allowed"
+                                  : "tenant.metaCoexistence.signup.notAllowed",
+                              )}
+                            </dd>
+                          </div>
+                        ),
+                      )}
+                    </dl>
                   </div>
-                ))
-            : null}
-          {needsPin ? (
-            <div>
-              <label htmlFor="meta-signup-registration-pin">
-                {t("tenant.metaSignup.pin")}
-                <input
-                  id="meta-signup-registration-pin"
-                  type="password"
-                  inputMode="numeric"
-                  autoComplete="new-password"
-                  dir="ltr"
-                  maxLength={6}
-                  value={pin}
-                  disabled={pending}
-                  aria-invalid={(Boolean(pin) && !pinValid) || undefined}
-                  onChange={(event) => setPin(event.target.value)}
-                  aria-describedby="meta-signup-pin-help"
-                />
-              </label>
-              <small id="meta-signup-pin-help">
-                {t(
-                  resumingSelection
-                    ? "tenant.metaSignup.pinResumeHelp"
-                    : "tenant.metaSignup.pinHelp",
-                )}
-              </small>
+                </details>
+              ) : (
+                <fieldset
+                  className={styles.choices}
+                  disabled={pending || uncertain}
+                >
+                  <legend>{t("tenant.metaCoexistence.signup.consent")}</legend>
+                  {consentToggle(
+                    "contacts",
+                    contactsConsent,
+                    setContactsConsent,
+                  )}
+                  {consentToggle("history", historyConsent, setHistoryConsent)}
+                  {consentToggle("echoes", echoesConsent, setEchoesConsent)}
+                </fieldset>
+              )}
+              <p>{t("tenant.metaCoexistence.signup.oneShot")}</p>
+              <details className={panel.fold}>
+                <summary>{t("officialNumber.phoneNeeds")}</summary>
+                <div>
+                  <p>{t("tenant.metaCoexistence.signup.eligibility")}</p>
+                  <p>{t("tenant.metaCoexistence.signup.devices")}</p>
+                </div>
+              </details>
+            </>
+          ) : null}
+          {attempt && !scopeMismatch ? (
+            <>
+              {attempt.choices.length ? (
+                <fieldset
+                  className={styles.choices}
+                  disabled={
+                    pending ||
+                    target?.canContinue === false ||
+                    attempt.nextAction !== "SELECT_NUMBER"
+                  }
+                >
+                  <legend>
+                    {t(
+                      legacy
+                        ? "tenant.metaSignup.legacy.choose"
+                        : readback
+                          ? "tenant.metaSignup.readback.choose"
+                          : reconnect
+                            ? "tenant.metaSignup.reconnect.choose"
+                            : addingAccess
+                              ? "tenant.metaSignup.addAccess.choose"
+                              : "tenant.metaSignup.choose",
+                    )}
+                  </legend>
+                  {attempt.choices.map((choice) => (
+                    <label key={choice.choiceId} className={styles.choice}>
+                      <input
+                        type="radio"
+                        name="meta-signup-number"
+                        value={choice.choiceId}
+                        checked={choiceId === choice.choiceId}
+                        disabled={!selectable(choice)}
+                        onChange={() => {
+                          setChoiceId(choice.choiceId);
+                          setPin("");
+                        }}
+                      />
+                      <span>
+                        <strong>
+                          <bdi>{choice.displayPhoneNumber}</bdi>
+                        </strong>
+                        <span>
+                          <bdi>{choice.accountName}</bdi>
+                        </span>
+                        {choice.verifiedName &&
+                        choice.verifiedName !== choice.accountName ? (
+                          <small>
+                            <bdi>{choice.verifiedName}</bdi>
+                          </small>
+                        ) : null}
+                        <small>
+                          <bdi>{choice.businessName}</bdi>
+                        </small>
+                        {choice.reasonCode ? (
+                          <small>
+                            {t(`tenant.metaSignup.reason.${choice.reasonCode}`)}
+                          </small>
+                        ) : null}
+                      </span>
+                    </label>
+                  ))}
+                </fieldset>
+              ) : null}
+              {addingAccess
+                ? attempt.choices
+                    .filter((choice) => choice.existingConnection)
+                    .map((choice) => (
+                      <div key={choice.choiceId} className={styles.actions}>
+                        <button
+                          type="button"
+                          className="button secondary"
+                          disabled={pending}
+                          onClick={() =>
+                            created(choice.existingConnection!.connectionId)
+                          }
+                        >
+                          {t("tenant.metaSignup.addAccess.reviewExisting", {
+                            name: `\u2068${choice.existingConnection!.name}\u2069`,
+                          })}
+                        </button>
+                      </div>
+                    ))
+                : null}
+              {needsPin ? (
+                <div>
+                  <label htmlFor="meta-signup-registration-pin">
+                    {t("tenant.metaSignup.pin")}
+                    <input
+                      id="meta-signup-registration-pin"
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="new-password"
+                      dir="ltr"
+                      maxLength={6}
+                      value={pin}
+                      disabled={pending}
+                      aria-invalid={(Boolean(pin) && !pinValid) || undefined}
+                      onChange={(event) => setPin(event.target.value)}
+                      aria-describedby="meta-signup-pin-help"
+                    />
+                  </label>
+                  <small id="meta-signup-pin-help">
+                    {t(
+                      resumingSelection
+                        ? "tenant.metaSignup.pinResumeHelp"
+                        : "tenant.metaSignup.pinHelp",
+                    )}
+                  </small>
+                </div>
+              ) : null}
+              {attempt.status === "SELECTION_REQUIRED" ? null : readiness}
+              {attempt.connectionId && !reconnect ? (
+                <p>
+                  {t(
+                    addingAccess
+                      ? "tenant.metaSignup.addAccess.next"
+                      : "tenant.metaSignup.workflow",
+                  )}
+                </p>
+              ) : null}
+            </>
+          ) : null}
+          <p>
+            {t(
+              legacy
+                ? "tenant.metaSignup.legacy.body"
+                : readback
+                  ? "tenant.metaSignup.readback.body"
+                  : reconnect
+                    ? "tenant.metaSignup.reconnect.body"
+                    : addingAccess
+                      ? "tenant.metaSignup.addAccess.body"
+                      : "tenant.metaSignup.ownership",
+            )}
+          </p>
+          <p>
+            {t(
+              legacy
+                ? "tenant.metaSignup.legacy.billing"
+                : readback
+                  ? "tenant.metaSignup.readback.billing"
+                  : reconnect
+                    ? "tenant.metaSignup.reconnect.billing"
+                    : addingAccess
+                      ? "tenant.metaSignup.addAccess.billing"
+                      : "tenant.metaSignup.billing",
+            )}
+          </p>
+        </div>
+        <div className={styles.aside}>
+          {beforeMeta ? (
+            <div className={styles.next}>
+              <strong id="meta-signup-next">{t("officialNumber.next")}</strong>
+              <ol aria-labelledby="meta-signup-next">
+                {(["signIn", "business", "number"] as const).map((step) => (
+                  <li key={step}>{t(`officialNumber.next.${step}`)}</li>
+                ))}
+              </ol>
             </div>
           ) : null}
-          {attempt.status !== "AWAITING_AUTHORIZATION" ? (
-            <dl className={styles.readiness}>
-              {(
-                [
-                  "authorization",
-                  "number",
-                  "subscription",
-                  "messaging",
-                ] as const
-              ).map((key) => (
-                <div key={key}>
-                  <dt>{t(`tenant.metaSignup.readiness.${key}`)}</dt>
-                  <dd>
-                    {t(`tenant.metaSignup.value.${attempt.readiness[key]}`)}
-                  </dd>
-                </div>
-              ))}
-              <div>
-                <dt>{t("tenant.metaSignup.readiness.payment")}</dt>
-                <dd>
-                  {t(
-                    `tenant.metaSignup.value.${attempt.readiness.payment.status}`,
-                  )}
-                </dd>
-              </div>
-            </dl>
+          <div className={styles.actions}>
+            {!recoveringCredential ? prepareAction : null}
+            {!scopeMismatch &&
+            attempt?.status === "AWAITING_AUTHORIZATION" &&
+            authorizationPrepared ? (
+              <button
+                type="button"
+                className={
+                  waitingForMeta ? "button secondary" : "button primary"
+                }
+                aria-disabled={waitingForMeta || undefined}
+                disabled={
+                  pending ||
+                  !sdkReady ||
+                  uncertain ||
+                  target?.canContinue === false
+                }
+                onClick={connect}
+              >
+                {t("tenant.metaSignup.connect")}
+              </button>
+            ) : null}
+            {selected ? (
+              <button
+                type="button"
+                className="button primary"
+                disabled={
+                  pending ||
+                  uncertain ||
+                  !pinValid ||
+                  target?.canContinue === false
+                }
+                onClick={select}
+              >
+                {t(
+                  legacy
+                    ? "tenant.metaSignup.legacy.select"
+                    : readback
+                      ? "tenant.metaSignup.readback.select"
+                      : reconnect
+                        ? "tenant.metaSignup.reconnect.select"
+                        : addingAccess
+                          ? "tenant.metaSignup.addAccess.select"
+                          : resumingSelection
+                            ? "tenant.metaSignup.resumeSelect"
+                            : "tenant.metaSignup.select",
+                )}
+              </button>
+            ) : null}
+            {!scopeMismatch &&
+            attempt?.connectionId &&
+            ((!reconnect && !addingAccess) ||
+              renewed ||
+              added ||
+              (addingAccess && attempt.status !== "COMPLETED")) ? (
+              <button
+                type="button"
+                className="button primary"
+                disabled={pending}
+                onClick={() => created(attempt.connectionId!)}
+              >
+                {t(
+                  legacy
+                    ? "tenant.metaSignup.legacy.back"
+                    : readback
+                      ? "tenant.metaSignup.readback.back"
+                      : "tenant.metaSignup.view",
+                )}
+              </button>
+            ) : null}
+            {canDiscover ? (
+              <button
+                type="button"
+                className={
+                  canRecoverNumbers ? "button primary" : "button secondary"
+                }
+                disabled={pending || uncertain}
+                aria-describedby={
+                  canRecoverNumbers ? recoveryGuidanceId : undefined
+                }
+                onClick={() =>
+                  void mutate(
+                    `attempts/${encodeURIComponent(attempt.attemptId)}/discover`,
+                    { expectedRevision: attempt.revision },
+                  )
+                }
+              >
+                {t("tenant.metaSignup.discover")}
+              </button>
+            ) : null}
+            {!scopeMismatch && attempt?.canCancel ? (
+              <button
+                type="button"
+                className="button secondary"
+                disabled={pending}
+                onClick={cancel}
+              >
+                {t("tenant.metaSignup.cancel")}
+              </button>
+            ) : null}
+            {!scopeMismatch &&
+            (uncertain ||
+              attempt?.status === "OUTCOME_UNKNOWN" ||
+              ((reconnect || addingAccess) &&
+                attempt?.status === "COMPLETED" &&
+                !(renewed || added))) ? (
+              <button
+                type="button"
+                className={
+                  recoveringCredential && !canRecoverNumbers
+                    ? "button primary"
+                    : "button secondary"
+                }
+                disabled={pending}
+                aria-describedby={
+                  recoveringCredential && !canRecoverNumbers
+                    ? recoveryGuidanceId
+                    : undefined
+                }
+                onClick={() =>
+                  void refresh().catch((failure) =>
+                    setError(localizedUiError(locale, failure).message),
+                  )
+                }
+              >
+                {t("tenant.metaSignup.refresh")}
+              </button>
+            ) : null}
+            {recoveringCredential ? prepareAction : null}
+          </div>
+          <div className={styles.actions}>
+            {!(
+              (renewed || added) &&
+              attempt?.connectionId &&
+              !scopeMismatch
+            ) ? (
+              <button
+                type="button"
+                className="button secondary"
+                disabled={pending}
+                onClick={back}
+              >
+                {t(
+                  legacy
+                    ? "tenant.metaSignup.legacy.back"
+                    : readback
+                      ? "tenant.metaSignup.readback.back"
+                      : reconnect
+                        ? "tenant.metaSignup.reconnect.back"
+                        : "tenant.setup.actions.back",
+                )}
+              </button>
+            ) : null}
+            {!reconnect && manual ? (
+              <button
+                type="button"
+                className={`text-button ${styles.manual}`}
+                disabled={
+                  pending ||
+                  Boolean(
+                    attempt &&
+                    ![
+                      "AWAITING_AUTHORIZATION",
+                      "CANCELLED",
+                      "EXPIRED",
+                      "FAILED",
+                    ].includes(attempt.status),
+                  )
+                }
+                onClick={manual}
+              >
+                {t("tenant.metaSignup.manual")}
+              </button>
+            ) : null}
+          </div>
+          {!scopeMismatch && attempt?.status === "SELECTION_REQUIRED" ? (
+            <details className={panel.fold}>
+              <summary>{t("officialNumber.checks")}</summary>
+              <div>{readiness}</div>
+            </details>
           ) : null}
-          {attempt.connectionId && !reconnect ? (
-            <p>
-              {t(
-                addingAccess
-                  ? "tenant.metaSignup.addAccess.next"
-                  : "tenant.metaSignup.workflow",
-              )}
-            </p>
-          ) : null}
-        </>
-      ) : null}
-      <div className={styles.actions}>
-        {!recoveringCredential ? prepareAction : null}
-        {!scopeMismatch &&
-        attempt?.status === "AWAITING_AUTHORIZATION" &&
-        authorizationPrepared ? (
-          <button
-            type="button"
-            className={waitingForMeta ? "button secondary" : "button primary"}
-            aria-disabled={waitingForMeta || undefined}
-            disabled={
-              pending || !sdkReady || uncertain || target?.canContinue === false
-            }
-            onClick={connect}
-          >
-            {t("tenant.metaSignup.connect")}
-          </button>
-        ) : null}
-        {selected ? (
-          <button
-            type="button"
-            className="button primary"
-            disabled={
-              pending || uncertain || !pinValid || target?.canContinue === false
-            }
-            onClick={select}
-          >
-            {t(
-              legacy
-                ? "tenant.metaSignup.legacy.select"
-                : readback
-                  ? "tenant.metaSignup.readback.select"
-                  : reconnect
-                    ? "tenant.metaSignup.reconnect.select"
-                    : addingAccess
-                      ? "tenant.metaSignup.addAccess.select"
-                      : resumingSelection
-                        ? "tenant.metaSignup.resumeSelect"
-                        : "tenant.metaSignup.select",
-            )}
-          </button>
-        ) : null}
-        {!scopeMismatch &&
-        attempt?.connectionId &&
-        ((!reconnect && !addingAccess) ||
-          renewed ||
-          added ||
-          (addingAccess && attempt.status !== "COMPLETED")) ? (
-          <button
-            type="button"
-            className="button primary"
-            disabled={pending}
-            onClick={() => created(attempt.connectionId!)}
-          >
-            {t(
-              legacy
-                ? "tenant.metaSignup.legacy.back"
-                : readback
-                  ? "tenant.metaSignup.readback.back"
-                  : "tenant.metaSignup.view",
-            )}
-          </button>
-        ) : null}
-        {canDiscover ? (
-          <button
-            type="button"
-            className={
-              canRecoverNumbers ? "button primary" : "button secondary"
-            }
-            disabled={pending || uncertain}
-            aria-describedby={
-              canRecoverNumbers ? recoveryGuidanceId : undefined
-            }
-            onClick={() =>
-              void mutate(
-                `attempts/${encodeURIComponent(attempt.attemptId)}/discover`,
-                { expectedRevision: attempt.revision },
-              )
-            }
-          >
-            {t("tenant.metaSignup.discover")}
-          </button>
-        ) : null}
-        {!scopeMismatch && attempt?.canCancel ? (
-          <button
-            type="button"
-            className="button secondary"
-            disabled={pending}
-            onClick={cancel}
-          >
-            {t("tenant.metaSignup.cancel")}
-          </button>
-        ) : null}
-        {!scopeMismatch &&
-        (uncertain ||
-          attempt?.status === "OUTCOME_UNKNOWN" ||
-          ((reconnect || addingAccess) &&
-            attempt?.status === "COMPLETED" &&
-            !(renewed || added))) ? (
-          <button
-            type="button"
-            className={
-              recoveringCredential && !canRecoverNumbers
-                ? "button primary"
-                : "button secondary"
-            }
-            disabled={pending}
-            aria-describedby={
-              recoveringCredential && !canRecoverNumbers
-                ? recoveryGuidanceId
-                : undefined
-            }
-            onClick={() =>
-              void refresh().catch((failure) =>
-                setError(localizedUiError(locale, failure).message),
-              )
-            }
-          >
-            {t("tenant.metaSignup.refresh")}
-          </button>
-        ) : null}
-        {recoveringCredential ? prepareAction : null}
-      </div>
-      <div className={styles.actions}>
-        {!((renewed || added) && attempt?.connectionId && !scopeMismatch) ? (
-          <button
-            type="button"
-            className="button secondary"
-            disabled={pending}
-            onClick={back}
-          >
-            {t(
-              legacy
-                ? "tenant.metaSignup.legacy.back"
-                : readback
-                  ? "tenant.metaSignup.readback.back"
-                  : reconnect
-                    ? "tenant.metaSignup.reconnect.back"
-                    : "tenant.setup.actions.back",
-            )}
-          </button>
-        ) : null}
-        {!reconnect && manual ? (
-          <button
-            type="button"
-            className={`text-button ${styles.manual}`}
-            disabled={
-              pending ||
-              Boolean(
-                attempt &&
-                ![
-                  "AWAITING_AUTHORIZATION",
-                  "CANCELLED",
-                  "EXPIRED",
-                  "FAILED",
-                ].includes(attempt.status),
-              )
-            }
-            onClick={manual}
-          >
-            {t("tenant.metaSignup.manual")}
-          </button>
-        ) : null}
+        </div>
       </div>
     </section>
   );

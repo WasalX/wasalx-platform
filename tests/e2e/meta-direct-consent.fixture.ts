@@ -1,9 +1,12 @@
+import { openNumberSections } from "../helpers/number-sections";
 import { axeOnReady } from "../helpers/browser-readiness.mjs";
 import { expect, type ConsoleMessage, type Page, type Request, type TestInfo } from "@playwright/test";
 import { englishTenantMessages } from "../../lib/i18n/messages/en/tenant.ts";
 import { arabicTenantMessages } from "../../lib/i18n/messages/ar/tenant.ts";
 import { englishCommonMessages } from "../../lib/i18n/messages/en/common.ts";
 import { arabicCommonMessages } from "../../lib/i18n/messages/ar/common.ts";
+import { englishNumberMessages } from "../../lib/i18n/messages/en/number.ts";
+import { arabicNumberMessages } from "../../lib/i18n/messages/ar/number.ts";
 import { captureViewport } from "./viewport-capture";
 
 const expectedDirectSetupFailures = new WeakMap<Page, { url: string; status: number }[]>();
@@ -18,6 +21,7 @@ export function consumeExpectedDirectSetupDenial(page: Page, message: ConsoleMes
 
 /** Portal fixture responses only: this is browser behavior, never live Meta proof. */
 export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", role: string, testInfo: TestInfo) {
+  await openNumberSections(page);
   const messages: Readonly<Record<string, string>> = locale === "ar" ? arabicTenantMessages : englishTenantMessages;
   const t = (key: string) => messages[key]!;
   const common = locale === "ar" ? arabicCommonMessages : englishCommonMessages;
@@ -112,7 +116,6 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   await dialog.getByRole("textbox", { name: t("tenant.setup.meta.phoneId"), exact: true }).fill("123456789");
   await dialog.getByRole("textbox", { name: t("tenant.setup.meta.wabaId"), exact: true }).fill("987654321");
   await dialog.getByLabel(t("tenant.setup.meta.token")).fill("synthetic-browser-token-not-a-credential");
-  await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
   for (const [index, status] of [409, 503].entries()) {
     await dialog.getByRole("button", { name: t("tenant.setup.actions.start"), exact: true }).click();
     const alert = dialog.getByRole("alert");
@@ -136,20 +139,15 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
     expect(successfulCreates).toBe(0);
     await expect(dialog.getByRole("button", { name: t("tenant.setup.actions.view"), exact: true })).toHaveCount(0);
     const startSetup = dialog.getByRole("button", { name: t("tenant.setup.actions.start"), exact: true });
-    if (index === 0) {
-      await dialog.getByRole("button", { name: t("tenant.setup.actions.back"), exact: true }).click();
-    } else {
-      // #1510: Start setup stays enabled after the token is cleared; pressing it returns to the fields, which name the token.
-      await expect(startSetup).toBeEnabled();
-      await startSetup.click();
-      await expect(dialog.getByRole("heading", { level: 2, name: t("tenant.setup.steps.reviewTitle"), exact: true })).toBeVisible();
-    }
+    // #1510: Start setup stays enabled after the token is cleared, on the step that holds the fields.
+    await expect(startSetup).toBeEnabled();
+    await expect(dialog.getByRole("heading", { level: 2, name: t("tenant.setup.steps.reviewTitle"), exact: true })).toBeVisible();
     await expect(dialog.getByRole("textbox", { name: t("tenant.setup.meta.phoneId"), exact: true })).toHaveValue("123456789");
     await expect(dialog.getByRole("textbox", { name: t("tenant.setup.meta.wabaId"), exact: true })).toHaveValue("987654321");
     const token = dialog.getByLabel(t("tenant.setup.meta.token"));
     await expect(token).toHaveValue("");
-    // #1494: Continue names the cleared token and moves focus to it instead of staying silently disabled.
-    if (index === 0) await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
+    // #1494: Start setup names the cleared token and moves focus to it instead of staying silently disabled.
+    await startSetup.click();
     await expect(dialog.locator("#connection-meta-token-error")).toHaveText(t("tenant.setup.fieldErrors.tokenRequired"));
     await expect(token).toHaveAttribute("aria-describedby", "connection-meta-token-error connection-meta-token-help");
     await expect(token).toHaveAttribute("aria-invalid", "true");
@@ -158,7 +156,6 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
     // A blocked press never submits the connection.
     expect(creates).toHaveLength(index + 1);
     await token.fill("synthetic-browser-token-not-a-credential");
-    await dialog.getByRole("button", { name: t("tenant.setup.actions.continue"), exact: true }).click();
   }
   await dialog.getByRole("button", { name: t("tenant.setup.actions.start"), exact: true }).click();
   await dialog.getByRole("button", { name: t("tenant.setup.actions.view"), exact: true }).click();
@@ -205,15 +202,18 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
   await expect(optIn).not.toBeChecked();
   await expect(sync).toBeDisabled();
   expect(syncs).toHaveLength(1);
+  const numberMessages = locale === "ar" ? arabicNumberMessages : englishNumberMessages;
   const latestOperation = details.locator('[aria-labelledby="latest-operation-title"]');
+  await details.getByRole("tab", { name: numberMessages["number.tab.overview"], exact: true }).click();
   await expect(latestOperation.locator(".connection-detail-operation")).toBeVisible();
-  await expect(latestOperation.getByText(t("tenant.connection.latestOperation.emptyTitle"), { exact: true })).toHaveCount(0);
+  await expect(latestOperation.getByText(numberMessages["number.noChanges"], { exact: true })).toHaveCount(0);
 
   // Include disabled actions: coarse-pointer minimum sizing must not shrink
   // their actual text outside the button, card or viewport in either locale.
-  const headerButtons = details.locator(".connection-detail-section-head > .button").filter({ visible: true });
-  expect(await headerButtons.count()).toBeGreaterThanOrEqual(2);
-  for (const button of await headerButtons.all()) {
+  const actionButtons = details.getByRole("region", { name: numberMessages["number.connection"], exact: true })
+    .locator(".button").filter({ visible: true });
+  expect(await actionButtons.count()).toBeGreaterThanOrEqual(2);
+  for (const button of await actionButtons.all()) {
     await button.scrollIntoViewIfNeeded();
     const layout = await button.evaluate(element => {
       const range = document.createRange();
@@ -228,8 +228,8 @@ export async function metaDirectConsentJourney(page: Page, locale: "en" | "ar", 
         coarse: matchMedia("(any-pointer: coarse)").matches,
       };
     });
-    expect(layout.text.length, layout.label ?? "header action text").toBeGreaterThan(0);
-    expect(layout.overflow, layout.label ?? "header action overflow").toBeLessThanOrEqual(1);
+    expect(layout.text.length, layout.label ?? "action text").toBeGreaterThan(0);
+    expect(layout.overflow, layout.label ?? "action overflow").toBeLessThanOrEqual(1);
     for (const text of layout.text) {
       expect(text.left).toBeGreaterThanOrEqual(layout.button.left - 1);
       expect(text.right).toBeLessThanOrEqual(layout.button.right + 1);

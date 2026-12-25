@@ -1,4 +1,8 @@
 import {
+  openPlatformAccount,
+  openPlatformWorkspace,
+} from "../support/platform-console.mjs";
+import {
   axeOnReady,
   pressWhenReady,
   readyBoundingBox,
@@ -256,16 +260,12 @@ async function setup(page: Page) {
   const open = async (navigate = true) => {
     if (navigate)
       await test.step("Navigate to platform tenants", () => page.goto(url!));
-    const row = page
-      .getByRole("main")
-      .locator("#tenants")
-      .getByRole("row")
-      .filter({
-        has: page.getByRole("cell", { name: tenantName, exact: true }),
-      });
-    await test.step("Find tenant row", () => expect(row).toHaveCount(1));
+    if (navigate)
+      await test.step("Open the workspace", () =>
+        openPlatformWorkspace(page, tenantName));
     await test.step("Open transition dialog", async () => {
-      await row
+      await page
+        .getByRole("main")
         .getByRole("button", { name: text("open"), exact: true })
         .click();
       await expect(dialog()).toBeVisible();
@@ -455,6 +455,7 @@ test("operator records three explicit local reviews and independently selected m
     ["dark", "useDarkLabel"],
   ] as const) {
     await test.step(`Read closed arrangement expiry in ${theme} theme`, async () => {
+      await openPlatformAccount(page);
       const toggleTheme = page.getByRole("button", {
         name: t(`platform.theme.${themeLabel}`),
         exact: true,

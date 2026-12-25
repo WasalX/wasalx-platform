@@ -19,8 +19,8 @@
   },
   "tenantProvisioning": {
     "package": {
-      "version": "0.5.100",
-      "sha256": "94ba4a430a219c5869cb00eff184490b9b4a33bf3d58f31d1e369275f9ce163f"
+      "version": "0.5.102",
+      "sha256": "284bcc2718ffa36028bb3062f3b11242ec072ffe3d538e48f16bb35df1dc3063"
 
     },
     "configuratorImageId": "workspace-configurator",

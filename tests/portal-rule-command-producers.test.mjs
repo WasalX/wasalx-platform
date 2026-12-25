@@ -41,7 +41,7 @@ test('ticket UI proof requires exact visible title, article marker and actual op
 function closeFixture(outcome){
  let clicks=0,reads=0;
  const ticket={id:42,number:'1042',title:'Case',state_id:1},closed={id:4},lifecycle={unsettled:false};
- const operator={session:{portalOrigin:'https://portal.invalid'},page:{locator:()=>({selectOption:async value=>assert.equal(value,'4')}),getByRole:()=>({click:async()=>{clicks++;}}),getByText:()=>({waitFor:async()=>{}})},verify:async()=>({role:'agent'})};
+ const operator={session:{portalOrigin:'https://portal.invalid'},page:{getByRole:role=>role==='status'?{filter(){return this;},first(){return this;},waitFor:async()=>{}}:{selectOption:async value=>{assert.equal(role,'combobox');assert.equal(value,'4');clicks++;}}},verify:async()=>({role:'agent'})};
  const helpers={openPortalTicket:async()=>{},privateNativeRead:async()=>{reads++;return{...ticket,state_id:4};}};
  const intent={ticket_id:'42',state_id:'4',operation_id:'10000000-0000-4000-8000-000000000001'};
  const observeAction=async({action,beforeDispatch})=>{beforeDispatch(intent);await action();if(outcome instanceof Error)throw outcome;return outcome??{status:200,intent,value:{state:'APPLIED',operation_id:intent.operation_id,ticket_id:intent.ticket_id}};};
