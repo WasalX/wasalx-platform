@@ -23,7 +23,7 @@
 }
 
 .steps li::before {
-  inset-block-start: 0.3125rem;
+  inset-block-start: var(--wx-space-1);
   inset-inline-start: 0;
   inline-size: 0.625rem;
   block-size: 0.625rem;
@@ -36,10 +36,11 @@
 }
 
 .steps li:not(:last-child)::after {
-  inset-block: 1rem 0;
-  inset-inline-start: 0.28125rem;
-  inline-size: 1px;
-  background: var(--wx-color-border-strong);
+  inset-block: var(--wx-space-4) 0;
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  inline-size: 0.3125rem;
+  border-inline-end: 1px solid var(--wx-color-border-strong);
 }
 
 .form {
