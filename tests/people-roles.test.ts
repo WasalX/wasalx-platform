@@ -12,11 +12,21 @@ test("What each role can do says exactly what the permission check allows", () =
     for (const capability of ROLE_CAPABILITIES) {
       const level = capabilityLevel(role, capability);
       const label = `${role} ${capability.id}`;
-      assert.equal(level === "full", capability.act.every((permission) => can(role, permission)), label);
+      assert.equal(
+        level === "full",
+        capability.act.every((permission) => can(role, permission)),
+        label,
+      );
       if (level === "view")
-        assert.ok(capability.see.every((permission) => can(role, permission)), label);
+        assert.ok(
+          capability.see.every((permission) => can(role, permission)),
+          label,
+        );
       if (level === "none")
-        assert.ok(!capability.see.every((permission) => can(role, permission)), label);
+        assert.ok(
+          !capability.see.every((permission) => can(role, permission)),
+          label,
+        );
     }
   const of = (role: (typeof tenantRoles)[number], id: string) =>
     capabilityLevel(

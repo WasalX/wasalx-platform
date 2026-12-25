@@ -1,43 +1,215 @@
-.screen { display: flex; min-inline-size: 0; flex-direction: column; gap: var(--wx-space-4); }
-.columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 17.5rem); align-items: start; gap: var(--wx-space-4); }
-.main, .side { display: flex; min-inline-size: 0; flex-direction: column; gap: var(--wx-space-4); }
-.main:empty { display: none; }
-
-.head { display: flex; min-block-size: var(--wx-control-height); align-items: center; gap: var(--wx-space-3); }
-.head h2 { min-inline-size: 0; flex: 1; margin: 0; font-size: var(--wx-font-size-4); font-weight: var(--wx-weight-semibold); line-height: var(--wx-line-height-compact); overflow-wrap: anywhere; }
-.zone, .closed, .note { color: var(--muted); font-size: var(--wx-font-size-3); }
-.note { margin: var(--wx-space-3) 0 0; }
-.saved { align-self: center; color: var(--success); font-size: var(--wx-font-size-3); }
-.add { display: inline-flex; align-items: center; gap: var(--wx-space-2); }
-.add svg { inline-size: var(--wx-icon-size-inline); block-size: var(--wx-icon-size-inline); }
-
-.week, .ranges, .list { margin: 0; padding: 0; list-style: none; }
-.week { margin-block-start: var(--wx-space-2); }
-.week > li + li, .list > li + li { border-block-start: 1px solid var(--border); }
-.day { display: flex; min-block-size: 3.375rem; align-items: center; gap: var(--wx-space-3); }
-.dayName { display: inline-flex; min-inline-size: 0; min-block-size: var(--wx-control-height-touch); align-items: center; gap: var(--wx-space-1); border: 0; background: transparent; color: var(--text); padding: 0; font: inherit; font-size: var(--wx-font-size-3); font-weight: var(--wx-weight-medium); text-align: start; }
-.dayName svg { inline-size: 0.875rem; block-size: 0.875rem; flex: none; color: var(--muted); transition: rotate var(--wx-duration-default); }
-.dayName[aria-expanded="true"] svg { rotate: 180deg; }
-.day > .ranges, .closed { margin-inline-start: auto; }
-.ranges { display: flex; flex-direction: column; align-items: flex-end; gap: var(--wx-space-2); padding-block: var(--wx-space-1); }
-.ranges > li { display: flex; align-items: center; gap: var(--wx-space-2); }
-.time { inline-size: 5.25rem; block-size: var(--wx-control-height-touch); border: 1px solid var(--wx-color-border-field); border-radius: var(--wx-radius-control); appearance: none; background: var(--surface); color: var(--text); padding: 0 var(--wx-space-1); font: inherit; font-size: var(--wx-font-size-3); text-align: center; text-align-last: center; }
-.dayNote { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--wx-space-2); padding-block-end: var(--wx-space-3); }
-
-.list { margin-inline: calc(-1 * var(--wx-space-4)); }
-.list > li { padding-inline: 0; }
-.list + button { margin-block-start: var(--wx-space-2); }
-.uses { margin: 0; padding-inline-start: var(--wx-space-6); }
-
-@media (max-width: 1000px) {
-  .columns { grid-template-columns: minmax(0, 1fr); }
+.screen {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-4);
 }
-@media (max-width: 760px) {
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 17.5rem);
+  align-items: start;
+  gap: var(--wx-space-4);
+}
+
+.main,
+.side {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-4);
+}
+
+.main:empty {
+  display: none;
+}
+
+.head {
+  display: flex;
+  min-block-size: var(--wx-control-height);
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+
+.head h2 {
+  min-inline-size: 0;
+  flex: 1;
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+  line-height: var(--wx-line-height-compact);
+  overflow-wrap: anywhere;
+}
+
+.zone,
+.closed,
+.note {
+  color: var(--muted);
+  font-size: var(--wx-font-size-3);
+}
+
+.note {
+  margin: var(--wx-space-3) 0 0;
+}
+
+.saved {
+  align-self: center;
+  color: var(--success);
+  font-size: var(--wx-font-size-3);
+}
+
+.add {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.add svg {
+  inline-size: var(--wx-icon-size-inline);
+  block-size: var(--wx-icon-size-inline);
+}
+
+.week,
+.ranges,
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.week {
+  margin-block-start: var(--wx-space-2);
+}
+
+.week > li + li,
+.list > li + li {
+  border-block-start: 1px solid var(--border);
+}
+
+.day {
+  display: flex;
+  min-block-size: 3.375rem;
+  align-items: center;
+  gap: var(--wx-space-3);
+}
+
+.dayName {
+  display: inline-flex;
+  min-inline-size: 0;
+  min-block-size: var(--wx-control-height-touch);
+  align-items: center;
+  gap: var(--wx-space-1);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 0;
+  font: inherit;
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-medium);
+  text-align: start;
+}
+
+.dayName svg {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  flex: none;
+  color: var(--muted);
+  transition: rotate var(--wx-duration-default);
+}
+
+.dayName[aria-expanded="true"] svg {
+  rotate: 180deg;
+}
+
+.day > .ranges,
+.closed {
+  margin-inline-start: auto;
+}
+
+.ranges {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--wx-space-2);
+  padding-block: var(--wx-space-1);
+}
+
+.ranges > li {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.time {
+  inline-size: 5.25rem;
+  block-size: var(--wx-control-height-touch);
+  border: 1px solid var(--wx-color-border-field);
+  border-radius: var(--wx-radius-control);
+  appearance: none;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 var(--wx-space-1);
+  font: inherit;
+  font-size: var(--wx-font-size-3);
+  text-align: center;
+  text-align-last: center;
+}
+
+.dayNote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--wx-space-2);
+  padding-block-end: var(--wx-space-3);
+}
+
+.list {
+  margin-inline: calc(-1 * var(--wx-space-4));
+}
+
+.list > li {
+  padding-inline: 0;
+}
+
+.list + button {
+  margin-block-start: var(--wx-space-2);
+}
+
+.uses {
+  margin: 0;
+  padding-inline-start: var(--wx-space-6);
+}
+
+@media (width <= 1000px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (width <= 760px) {
   /* Two times and a remove button go under a long day name. */
-  .day { flex-wrap: wrap; gap: 0 var(--wx-space-2); }
-  .dayName { flex: none; }
-  .dayName svg { inline-size: var(--wx-space-3); }
+  .day {
+    flex-wrap: wrap;
+    gap: 0 var(--wx-space-2);
+  }
+
+  .dayName {
+    flex: none;
+  }
+
+  .dayName svg {
+    inline-size: var(--wx-space-3);
+  }
+
   /* A long zone name wraps before the name of the hours does. */
-  .head h2 { max-inline-size: 60%; flex: 1 0 auto; }
-  .zone { min-inline-size: 0; text-align: end; }
+  .head h2 {
+    max-inline-size: 60%;
+    flex: 1 0 auto;
+  }
+
+  .zone {
+    min-inline-size: 0;
+    text-align: end;
+  }
 }

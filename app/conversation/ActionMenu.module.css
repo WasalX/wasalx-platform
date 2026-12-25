@@ -58,7 +58,7 @@
   opacity: 0.6;
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .item {
     min-block-size: 3rem;
     font-size: var(--wx-font-size-4);

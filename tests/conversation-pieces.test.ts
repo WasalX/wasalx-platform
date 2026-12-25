@@ -418,7 +418,11 @@ test("only messages from the other side that came after the last known one are a
     { id: "4", theirs: true },
   ];
   assert.equal(arrivedSince(thread, "4"), 0);
-  assert.equal(arrivedSince(thread, "1"), 2, "the team's own reply is not news");
+  assert.equal(
+    arrivedSince(thread, "1"),
+    2,
+    "the team's own reply is not news",
+  );
   assert.equal(arrivedSince(thread, undefined), 0, "opening is silent");
   assert.equal(
     arrivedSince(thread, "gone"),

@@ -64,7 +64,7 @@ td .whole bdi {
   block-size: 0.875rem;
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .tools :global(.toolbar) {
     align-items: stretch;
     flex-direction: column;

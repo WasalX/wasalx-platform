@@ -427,7 +427,7 @@
   padding-inline: 0 var(--wx-space-6);
 }
 
-@media (max-width: 760px) {
+@media (width <= 760px) {
   .overlay {
     overflow-y: auto;
     background: var(--bg);

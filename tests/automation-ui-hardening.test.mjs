@@ -158,7 +158,7 @@ test("workflow editor isolates tenant text and formats hint numbers for the loca
   // The canvas mirrors in right-to-left: the first branch leaves on the right, and cards read from the right.
   assert.match(canvas, /left: `\$\{data\.rtl \? 100 - share : share\}%`/u);
   assert.match(canvas, /workflowCanvasPosition\(positions\[nodeId\] \?\? layout\[nodeId\]!, direction\)/u);
-  assert.match(editorStyles, /\[dir="rtl"\] \.canvas :is\(\.card, \.path\) \{ direction: rtl; \}/u);
+  assert.match(editorStyles, /\[dir="rtl"\] \.canvas :is\(\.card, \.path\) \{\s*direction: rtl;\s*\}/u);
   // Phones get the readable list of steps; the canvas never zooms past its real size.
   assert.match(bot, /\{phone \? \(\s*<FlowOutline /u);
   assert.match(canvas, /fitViewOptions=\{\{ maxZoom: 1, padding: 0\.12 \}\}/u);
