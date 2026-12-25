@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   capabilityLevel,
   ROLE_CAPABILITIES,
 } from "../app/people/role-capabilities.ts";
 import { arabicMessages, englishMessages } from "../lib/i18n/messages/index.ts";
-import { can, tenantRoles } from "../lib/tenant-permissions.ts";
+import { permissionsByArea } from "../app/people/permission-areas.ts";
+import {
+  can,
+  tenantPermissions,
+  tenantRoles,
+} from "../lib/tenant-permissions.ts";
 
 test("What each role can do says exactly what the permission check allows", () => {
   for (const role of tenantRoles)
@@ -47,4 +53,44 @@ test("every capability has English and Arabic wording", () => {
     assert.ok(arabicMessages[key], key);
     assert.notEqual(englishMessages[key], arabicMessages[key], key);
   }
+});
+
+test("the Roles page lists every permission once, named in English and Arabic", () => {
+  const areas = permissionsByArea();
+  assert.deepEqual(
+    areas.flatMap(({ permissions }) => permissions).sort(),
+    [...tenantPermissions].sort(),
+    "a permission without an area would be missing from the page",
+  );
+  const keys = [
+    ...areas.map(({ area }) => `people.roles.area.${area}`),
+    ...tenantPermissions.map((permission) => `people.roles.may.${permission}`),
+  ] as (keyof typeof englishMessages)[];
+  for (const messages of [englishMessages, arabicMessages]) {
+    const names = keys.map((key) => messages[key]);
+    for (const [index, name] of names.entries())
+      assert.ok(name?.trim(), `${keys[index]} needs a name people understand`);
+    const permissionNames = names.slice(areas.length);
+    assert.equal(
+      new Set(permissionNames).size,
+      permissionNames.length,
+      "each name is its own",
+    );
+  }
+  for (const key of keys)
+    assert.notEqual(englishMessages[key], arabicMessages[key], key);
+});
+
+test("the Roles page takes its answers from the server's own permission list", async () => {
+  const [page, client] = await Promise.all(
+    ["../app/people/RolesTable.tsx", "../lib/tenant-permissions.ts"].map(
+      (path) => readFile(new URL(path, import.meta.url), "utf8"),
+    ),
+  );
+  assert.match(page!, /<Allowed yes=\{can\(role, permission\)\} \/>/u);
+  assert.match(page!, /from "\.\.\/\.\.\/lib\/tenant-permissions\.ts"/u);
+  assert.match(
+    client!,
+    /from "\.\.\/packages\/core\/src\/tenant-permissions\.ts"/u,
+  );
 });

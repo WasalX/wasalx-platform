@@ -7,6 +7,7 @@ import { I18nProvider } from "./I18nProvider";
 /** Carries the messages in a cached script instead of in every page response. */
 export function ArabicProvider(props: {
   renderedAt: number;
+  workspaceTimeZone?: string | null;
   children: ReactNode;
 }) {
   return (

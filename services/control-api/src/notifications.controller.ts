@@ -1,0 +1,209 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Post,
+  Put,
+  Query,
+  Req,
+} from "@nestjs/common";
+import {
+  isNotificationKind,
+  notificationKinds,
+  notificationText,
+  type NotificationKind,
+  type NotificationKindDefinition,
+  type NotificationParams,
+} from "@wasalx/core/notifications";
+import { isUUID } from "class-validator";
+import { appendAudit } from "./audit.js";
+import { DatabaseService } from "./database.service.js";
+import { listCursor, listLimit, takeListPage } from "./list-pagination.js";
+import { defaultChannels } from "./notifications.js";
+import { Requires } from "./permission.guard.js";
+import { can } from "./rbac.js";
+import type { AuthenticatedRequest } from "./types.js";
+
+type NotificationRow = {
+  id: string;
+  kind: NotificationKind;
+  dedupe_key: string;
+  params: NotificationParams;
+  occurrences: number;
+  raised_at: Date;
+  read_at: Date | null;
+  resolved_at: Date | null;
+};
+type PreferenceRow = { kind: string; in_app: boolean; email: boolean };
+
+/** Every query is limited to the signed-in person, on top of the tenant policy. */
+@Controller("v1/notifications")
+@Requires("notification:own")
+export class NotificationsController {
+  constructor(private readonly database: DatabaseService) {}
+
+  @Get()
+  async list(
+    @Req() { principal }: AuthenticatedRequest,
+    @Query() query: { cursor?: unknown; limit?: unknown } = {},
+  ) {
+    const limit = listLimit(query.limit);
+    const cursor = listCursor(query.cursor);
+    // A person whose role changed no longer sees alerts for screens they lost.
+    const kinds = this.allowedKinds(principal.role);
+    return this.database.withTenant(principal.tenantId, async (client) => {
+      const rows = (
+        await client.query<NotificationRow>(
+          `SELECT id,kind,dedupe_key,params,occurrences,raised_at,read_at,resolved_at
+             FROM notifications
+            WHERE tenant_id=$1 AND user_id=$2 AND in_app AND kind=ANY($3::text[])
+              AND ($4::uuid IS NULL OR (raised_at,id)<(
+                SELECT raised_at,id FROM notifications WHERE tenant_id=$1 AND user_id=$2 AND id=$4::uuid))
+            ORDER BY raised_at DESC,id DESC LIMIT $5`,
+          [principal.tenantId, principal.userId, kinds, cursor, limit + 1],
+        )
+      ).rows;
+      const unread = await client.query<{ count: number }>(
+        `SELECT count(*)::integer AS count FROM notifications
+          WHERE tenant_id=$1 AND user_id=$2 AND in_app AND kind=ANY($3::text[])
+            AND read_at IS NULL AND resolved_at IS NULL`,
+        [principal.tenantId, principal.userId, kinds],
+      );
+      const page = takeListPage(rows, limit, (row) => row.id);
+      return {
+        ...page,
+        items: page.items.map(presentNotification),
+        unread: unread.rows[0]!.count,
+      };
+    });
+  }
+
+  /** Marks the given alerts read, or every alert up to and including one that the person saw. */
+  @Post("read")
+  @HttpCode(200)
+  async read(
+    @Req() { principal }: AuthenticatedRequest,
+    @Body() body: { ids?: unknown; throughId?: unknown },
+  ) {
+    const { ids, throughId } = body ?? {};
+    if (
+      throughId !== undefined
+        ? ids !== undefined || !isUUID(throughId)
+        : !isIdList(ids)
+    )
+      throw new BadRequestException("Give either ids or throughId");
+    const updated = await this.database.rows(
+      principal.tenantId,
+      throughId === undefined
+        ? `UPDATE notifications SET read_at=now()
+            WHERE tenant_id=$1 AND user_id=$2 AND read_at IS NULL AND id=ANY($3::uuid[]) RETURNING id`
+        : `UPDATE notifications SET read_at=now()
+            WHERE tenant_id=$1 AND user_id=$2 AND read_at IS NULL AND (raised_at,id)<=(
+              SELECT raised_at,id FROM notifications WHERE tenant_id=$1 AND user_id=$2 AND id=$3::uuid) RETURNING id`,
+      [principal.tenantId, principal.userId, throughId ?? ids],
+    );
+    return { updated: updated.length };
+  }
+
+  @Get("preferences")
+  async preferences(@Req() { principal }: AuthenticatedRequest) {
+    const saved = new Map(
+      (
+        await this.database.rows<PreferenceRow>(
+          principal.tenantId,
+          "SELECT kind,in_app,email FROM notification_preferences WHERE tenant_id=$1 AND user_id=$2",
+          [principal.tenantId, principal.userId],
+        )
+      ).map((row) => [row.kind, { inApp: row.in_app, email: row.email }]),
+    );
+    return this.allowedKinds(principal.role).map((kind) => ({
+      kind,
+      category: notificationKinds[kind].category,
+      label: notificationKinds[kind].label,
+      ...(saved.get(kind) ?? defaultChannels(kind, principal.role)),
+    }));
+  }
+
+  @Put("preferences")
+  async updatePreference(
+    @Req() request: AuthenticatedRequest,
+    @Body() body: { kind?: unknown; inApp?: unknown; email?: unknown },
+  ) {
+    const { principal } = request;
+    const { kind, inApp, email } = body ?? {};
+    if (
+      !isNotificationKind(kind) ||
+      !this.allowedKinds(principal.role).includes(kind) ||
+      typeof inApp !== "boolean" ||
+      typeof email !== "boolean"
+    )
+      throw new BadRequestException("The alert preference is invalid");
+    return this.database.withTenant(principal.tenantId, async (client) => {
+      const previous = (
+        await client.query<PreferenceRow>(
+          "SELECT kind,in_app,email FROM notification_preferences WHERE tenant_id=$1 AND user_id=$2 AND kind=$3",
+          [principal.tenantId, principal.userId, kind],
+        )
+      ).rows[0];
+      const before = previous
+        ? { inApp: previous.in_app, email: previous.email }
+        : defaultChannels(kind, principal.role);
+      if (before.inApp !== inApp || before.email !== email) {
+        await client.query(
+          `INSERT INTO notification_preferences (tenant_id,user_id,kind,in_app,email) VALUES ($1,$2,$3,$4,$5)
+           ON CONFLICT (tenant_id,user_id,kind)
+           DO UPDATE SET in_app=EXCLUDED.in_app,email=EXCLUDED.email,updated_at=now()`,
+          [principal.tenantId, principal.userId, kind, inApp, email],
+        );
+        await appendAudit(client, principal, {
+          action: "notification.preference_updated",
+          targetType: "user",
+          targetId: principal.userId,
+          requestId: String(request.id),
+          previousValue: { kind, ...before },
+          newValue: { kind, inApp, email },
+        });
+      }
+      return { kind, inApp, email };
+    });
+  }
+
+  private allowedKinds(role: AuthenticatedRequest["principal"]["role"]) {
+    return (Object.keys(notificationKinds) as NotificationKind[]).filter(
+      (kind) => can(role, notificationKinds[kind].permission),
+    );
+  }
+}
+
+/** The text comes ready in both languages, so a new kind needs no portal change. */
+function presentNotification({
+  kind,
+  dedupe_key,
+  params,
+  ...row
+}: NotificationRow) {
+  const { category, view, target }: NotificationKindDefinition =
+    notificationKinds[kind];
+  return {
+    ...row,
+    kind,
+    category,
+    view,
+    target: target ? { [target]: dedupe_key } : null,
+    text: {
+      en: notificationText(kind, "en", params, row.occurrences),
+      ar: notificationText(kind, "ar", params, row.occurrences),
+    },
+  };
+}
+
+function isIdList(value: unknown) {
+  return (
+    Array.isArray(value) &&
+    value.length >= 1 &&
+    value.length <= 200 &&
+    value.every((id) => isUUID(id))
+  );
+}

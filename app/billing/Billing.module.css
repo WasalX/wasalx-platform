@@ -1,0 +1,464 @@
+/* Billing, shared by the workspace settings and the operators' console. */
+.page {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--wx-space-4);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--wx-space-4);
+}
+
+.card.card {
+  display: grid;
+  min-inline-size: 0;
+  align-content: start;
+  gap: var(--wx-space-3);
+}
+
+.feedback.feedback {
+  margin: 0;
+}
+
+.muted {
+  margin: 0;
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-3);
+  line-height: var(--wx-line-height-default);
+}
+
+.problem {
+  display: grid;
+  justify-items: start;
+  gap: var(--wx-space-3);
+}
+
+.problem p {
+  margin: 0;
+}
+
+.due {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wx-space-3);
+  border-radius: var(--wx-radius-panel);
+  background: var(--wx-hue-amber-soft);
+  color: var(--wx-hue-amber-text);
+  padding: var(--wx-space-4);
+}
+
+.due[data-overdue] {
+  background: var(--wx-hue-coral-soft);
+  color: var(--wx-hue-coral-text);
+}
+
+.due svg {
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  flex: none;
+}
+
+.due > div {
+  min-inline-size: 0;
+}
+
+.due h2 {
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+  font-weight: var(--wx-weight-semibold);
+  line-height: var(--wx-line-height-compact);
+}
+
+.instructions {
+  margin: var(--wx-space-1) 0 0;
+  font-size: var(--wx-font-size-3);
+  line-height: var(--wx-line-height-default);
+  overflow-wrap: anywhere;
+  text-align: start;
+  white-space: pre-line;
+}
+
+.plan {
+  display: grid;
+  gap: var(--wx-space-1);
+}
+
+.planName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+  margin: 0;
+  font-size: var(--wx-font-size-5);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.price {
+  margin: 0;
+  font-size: var(--wx-font-size-4);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wx-space-2);
+}
+
+.meters {
+  display: grid;
+  gap: var(--wx-space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.meters li {
+  display: grid;
+  gap: var(--wx-space-1);
+  font-size: var(--wx-font-size-3);
+}
+
+.meterLabel {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--wx-space-1) var(--wx-space-3);
+}
+
+.meterLabel b {
+  font-weight: var(--wx-weight-medium);
+}
+
+.bar {
+  overflow: hidden;
+  block-size: var(--wx-space-2);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-hue-gray-soft);
+}
+
+.bar i {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--wx-color-accent-solid);
+}
+
+.meters [data-reached] .bar i {
+  background: var(--wx-hue-coral-solid);
+}
+
+.meters small {
+  color: var(--wx-color-danger);
+  font-size: var(--wx-font-size-2);
+}
+
+.multiline {
+  text-align: start;
+  white-space: pre-line;
+}
+
+.invoices {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.invoices li {
+  position: relative;
+  display: grid;
+  min-block-size: 3rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) 7rem;
+  align-items: center;
+  gap: var(--wx-space-1) var(--wx-space-3);
+  padding-block: var(--wx-space-2);
+  font-size: var(--wx-font-size-3);
+}
+
+.invoices li + li {
+  border-block-start: 1px solid var(--wx-color-border);
+}
+
+.invoices li > b {
+  font-weight: var(--wx-weight-medium);
+}
+
+.invoices li > :last-child {
+  justify-self: end;
+}
+
+.invoices button {
+  border: 0;
+  background: transparent;
+  color: var(--wx-color-text);
+  padding: 0;
+  font-weight: var(--wx-weight-semibold);
+  text-align: start;
+}
+
+/* The number opens the invoice; its hit area is the whole row. */
+.invoices button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.invoices li:hover {
+  background: var(--wx-color-surface-raised);
+}
+
+.invoice {
+  display: grid;
+  gap: var(--wx-space-4);
+  padding: 0 var(--wx-space-4) var(--wx-space-4);
+}
+
+.invoiceState {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wx-space-2);
+}
+
+.parties {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--wx-space-4);
+}
+
+.parties h3 {
+  margin: 0 0 var(--wx-space-1);
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-medium);
+}
+
+.parties address {
+  display: grid;
+  gap: var(--wx-space-1);
+  font-size: var(--wx-font-size-3);
+  font-style: normal;
+  line-height: var(--wx-line-height-default);
+  overflow-wrap: anywhere;
+}
+
+.parties address > * {
+  text-align: start;
+  white-space: pre-line;
+}
+
+.lines {
+  margin: 0;
+}
+
+.lines > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--wx-space-3);
+  border-block-start: 1px solid var(--wx-color-border);
+  padding-block: var(--wx-space-2);
+  font-size: var(--wx-font-size-3);
+}
+
+.lines dt {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.lines dt small {
+  display: block;
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-2);
+}
+
+.lines dd {
+  flex: none;
+  margin: 0;
+}
+
+.download {
+  text-decoration: none;
+}
+
+.wrapping {
+  flex-wrap: wrap;
+}
+
+.total {
+  font-weight: var(--wx-weight-semibold);
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: var(--wx-space-3);
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  padding: var(--wx-space-2) var(--wx-space-4) 0;
+}
+
+.choices label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wx-space-3);
+  border: 1px solid var(--wx-color-border-strong);
+  border-radius: var(--wx-radius-panel);
+  padding: var(--wx-space-4);
+  cursor: pointer;
+}
+
+.choices label[data-current] {
+  background: var(--wx-color-surface-raised);
+  cursor: default;
+}
+
+.choices label:has(input:checked) {
+  border-color: var(--wx-color-accent-solid);
+  box-shadow: inset 0 0 0 1px var(--wx-color-accent-solid);
+}
+
+.choices input {
+  flex: none;
+  margin-block-start: var(--wx-space-1);
+}
+
+.choice {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--wx-space-2);
+  overflow-wrap: anywhere;
+}
+
+.limits {
+  display: grid;
+  gap: var(--wx-space-1);
+  margin: 0;
+  padding: 0;
+  font-size: var(--wx-font-size-3);
+  list-style: none;
+}
+
+.effect,
+.dialogText {
+  margin: 0;
+  padding: var(--wx-space-4) var(--wx-space-4) 0;
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-3);
+  line-height: var(--wx-line-height-default);
+}
+
+.effect:empty {
+  padding: 0;
+}
+
+/* A group of fields inside a form that already has its own padding. */
+.nested.nested {
+  padding: 0;
+}
+
+@media (width <= 760px) {
+  .columns,
+  .parties {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .invoices li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .invoices li > :nth-child(3) {
+    justify-self: end;
+  }
+
+  .invoices li > :nth-child(2) {
+    order: 1;
+  }
+
+  .invoices li > :nth-child(4) {
+    order: 2;
+  }
+}
+
+/* The operators' console. */
+.panelBody {
+  display: grid;
+  gap: var(--wx-space-3);
+  padding: var(--wx-space-3) var(--wx-space-4) var(--wx-space-4);
+}
+
+.panelBody > p {
+  margin: 0;
+}
+
+.catalog {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.catalog > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--wx-space-4);
+  padding-block: var(--wx-space-4);
+}
+
+.catalog > li + li {
+  border-block-start: 1px solid var(--wx-color-border);
+}
+
+.legend {
+  padding: 0;
+  color: var(--wx-color-text);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.checks > label {
+  flex-direction: row;
+  min-block-size: 2rem;
+  align-items: center;
+  color: var(--wx-color-text);
+  font-size: var(--wx-font-size-3);
+}
+
+.checks.checks input {
+  inline-size: auto;
+  min-block-size: 0;
+}
+
+.limitRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--wx-space-3);
+}
+
+.dialogNote {
+  margin: 0;
+  padding: 0 var(--wx-space-4) var(--wx-space-4);
+  color: var(--wx-color-text-muted);
+  font-size: var(--wx-font-size-3);
+  line-height: var(--wx-line-height-default);
+}
+
+@media (width <= 760px) {
+  .catalog > li,
+  .limitRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .catalog > li > button {
+    justify-self: start;
+  }
+}
+
+/* Groups a form's fields so they can all be read-only; it adds no box of its own. */
+.fields {
+  display: contents;
+}

@@ -1,3 +1,4 @@
+import { isWorkspaceSize } from "@wasalx/core/workspace-sizes";
 import { jwtVerify, type JWTPayload } from "jose";
 import { createHash } from "node:crypto";
 import {
@@ -171,7 +172,8 @@ function parseSpec(value: unknown): TenantProvisioningSpec {
   const displayName = boundedText(owner.displayName, 1, 120);
   const region = stringValue(deployment.region);
   if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(region)) invalid();
-  if (!new Set(["small", "medium", "large"]).has(String(deployment.resourceProfile))) invalid();
+  const resourceProfile = deployment.resourceProfile;
+  if (!isWorkspaceSize(resourceProfile)) return invalid();
   const zammadVersion = stringValue(deployment.zammadVersion);
   if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u.test(zammadVersion)) invalid();
   const packageVersion = stringValue(release.packageVersion);
@@ -187,7 +189,7 @@ function parseSpec(value: unknown): TenantProvisioningSpec {
     owner: { oidcSubject, email, displayName },
     deployment: {
       region,
-      resourceProfile: deployment.resourceProfile as "small" | "medium" | "large",
+      resourceProfile,
       zammadVersion,
       release: { packageVersion, packageSha256, images: releaseImages },
     },

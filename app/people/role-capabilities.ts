@@ -6,7 +6,7 @@ import {
 } from "../../lib/tenant-permissions.ts";
 
 /**
- * What the "Who can do what" page lists. A role has the whole capability only with every permission in `act`;
+ * The short summary of a role beside an invitation. A role has the whole capability only with every permission in `act`;
  * otherwise it can only view when it has every permission in `see`. The answers are never written by hand.
  */
 export const ROLE_CAPABILITIES = [
@@ -39,6 +39,7 @@ export const ROLE_CAPABILITIES = [
   },
   { id: "support", act: ["support:approve"], see: ["support:read"] },
   { id: "costs", act: ["billing:export"], see: ["billing:read"] },
+  { id: "billing", act: ["billing:write"], see: ["billing:read"] },
   { id: "audit", act: ["audit:export"], see: ["audit:read"] },
 ] as const satisfies readonly {
   id: string;

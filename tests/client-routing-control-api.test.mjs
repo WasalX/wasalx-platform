@@ -150,18 +150,18 @@ test("historical pinned email decisions retain original provenance even without 
   assert.equal(replay.duplicate,true);assert.equal(replay.routed,true);assert.equal(replay.zammad_group_id,"2");
 });
 
-test("rejects connector secrets outside the tenant routing namespace",()=>{
+test("rejects connector secrets outside the tenant routing namespace",async()=>{
   const service=new BotFlowsService({withTenant:async()=>assert.fail("database must not be reached")},null,null);
   const external={...definition,sources:[...definition.sources,{id:"notion",name:"Notion",kind:"NOTION",syncMode:"WEBHOOK",secretReference:"secret://tenants/another/routing/notion",endpointUrl:"https://api.notion.com/v1/data_sources/d9824bdc-8445-4327-be8b-5b47500af6ce/query",fieldMapping:{}}]};
-  assert.throws(()=>service.createRouting(principal,"routing","request",external),/must belong to this tenant's routing namespace/);
+  await assert.rejects(()=>service.createRouting(principal,"routing","request",external),/must belong to this tenant's routing namespace/);
 });
 
 test("external routing connectors default closed while manual drafts remain available",async()=>{
   const external={...definition,sources:[...definition.sources,{id:"notion",name:"Notion",kind:"NOTION",syncMode:"WEBHOOK",secretReference:`secret://tenants/${tenantId}/routing/notion`,endpointUrl:"https://api.notion.com/v1/data_sources/d9824bdc-8445-4327-be8b-5b47500af6ce/query",fieldMapping:{}}]};
   const disabled=new BotFlowsService({withTenant:async()=>assert.fail("database must not be reached")},null,null);
-  assert.throws(()=>disabled.createRouting(principal,"routing","request",external),/not enabled in this deployment/);
-  assert.deepEqual(disabled.routingCapabilities(),{externalConnectorsEnabled:false,notionOAuthEnabled:false});
-  const enabled=new BotFlowsService({withTenant:async(_tenant,callback)=>callback({query:async sql=>sql.includes("SELECT privileged_reauth_minutes")?{rows:[{privileged_reauth_minutes:15}]}:sql.includes("app.create_client_routing_version")?{rows:[{id:"52000000-0000-4000-8000-000000000001",version:1,state:"DRAFT",revision:1,snapshot_sha256:"a".repeat(64)}]}:sql.includes("app.lock_client_routing_integration_bindings")?{rows:[{secret_reference:`secret://tenants/${tenantId}/routing/notion`,provider:"NOTION",state:"CONNECTED"}]}:{rows:[]}})},null,null,undefined,{externalConnectorsEnabled:true});
+  await assert.rejects(()=>disabled.createRouting(principal,"routing","request",external),/not enabled in this deployment/);
+  assert.deepEqual(await disabled.routingCapabilities({tenantId}),{externalConnectorsEnabled:false,notionOAuthEnabled:false});
+  const enabled=new BotFlowsService({withTenant:async(_tenant,callback)=>callback({query:async sql=>sql.includes("SELECT privileged_reauth_minutes")?{rows:[{privileged_reauth_minutes:15}]}:sql.includes("app.create_client_routing_version")?{rows:[{id:"52000000-0000-4000-8000-000000000001",version:1,state:"DRAFT",revision:1,snapshot_sha256:"a".repeat(64)}]}:sql.includes("app.lock_client_routing_integration_bindings")?{rows:[{secret_reference:`secret://tenants/${tenantId}/routing/notion`,provider:"NOTION",state:"CONNECTED"}]}:{rows:[]}})},null,null,undefined,{externalConnectorsEnabled:async()=>true});
   assert.equal((await enabled.createRouting(principal,"routing","request",external)).state,"DRAFT");
 });
 
@@ -172,7 +172,7 @@ test("rejects cross-provider connection reuse when creating or activating routin
     if(sql.includes("SELECT privileged_reauth_minutes"))return{rows:[{privileged_reauth_minutes:15}]};
     if(sql.includes("app.lock_client_routing_integration_bindings"))return{rows:[{secret_reference:reference,provider:"NOTION",state:"CONNECTED"}]};
     mutations+=1;throw new Error(`Unexpected mutation: ${sql}`);
-  }};const database={rows:async()=>[{definition:external}],withTenant:async(_tenant,operation)=>operation(client)};const catalogs={get:async()=>({groups:[{id:"2",name:"Support",active:true,serviceIdentityCanCreate:true}],owners:[],slas:[],calendars:[]})};const service=new BotFlowsService(database,null,catalogs,undefined,{externalConnectorsEnabled:true});
+  }};const database={rows:async()=>[{definition:external}],withTenant:async(_tenant,operation)=>operation(client)};const catalogs={get:async()=>({groups:[{id:"2",name:"Support",active:true,serviceIdentityCanCreate:true}],owners:[],slas:[],calendars:[]})};const service=new BotFlowsService(database,null,catalogs,undefined,{externalConnectorsEnabled:async()=>true});
   await assert.rejects(()=>service.createRouting(principal,"provider-create","request",external),/connected HTTPS connection/u);
   await assert.rejects(()=>service.activateRouting(principal,"52000000-0000-4000-8000-000000000001","provider-activate","request",{expectedRevision:1,expectedActiveRoutingVersionId:null}),/connected HTTPS connection/u);
   assert.equal(mutations,0);
@@ -190,7 +190,7 @@ test("external routing create and activation require recent MFA before mutation"
   const stale={...principal,authenticatedAt:principal.authenticatedAt-16*60};
   const database={rows:async()=>[{definition:external}],withTenant:async(_tenant,operation)=>operation(client)};
   const catalogs={get:async()=>({groups:[{id:"2",name:"Support",active:true,serviceIdentityCanCreate:true}],owners:[],slas:[],calendars:[]})};
-  const service=new BotFlowsService(database,null,catalogs,undefined,{externalConnectorsEnabled:true,notionOAuthEnabled:true,notionOAuthRedirectUri:"http://localhost:3000/api/client-routing/oauth/notion/callback",notionOAuthClientId:"client"});
+  const service=new BotFlowsService(database,null,catalogs,undefined,{externalConnectorsEnabled:async()=>true,notionOAuthEnabled:async()=>true,notionOAuthRedirectUri:"http://localhost:3000/api/client-routing/oauth/notion/callback",notionOAuthClientId:"client"});
   await assert.rejects(()=>service.createRouting(stale,"stale-create","request",external),error=>error?.getResponse?.().code==="REAUTHENTICATION_REQUIRED");
   await assert.rejects(()=>service.activateRouting(stale,"52000000-0000-4000-8000-000000000001","stale-activate","request",{expectedRevision:1,expectedActiveRoutingVersionId:null}),error=>error?.getResponse?.().code==="REAUTHENTICATION_REQUIRED");
   await assert.rejects(()=>service.startNotionRoutingOAuth(stale,"request"),error=>error?.getResponse?.().code==="REAUTHENTICATION_REQUIRED");
@@ -208,7 +208,7 @@ test("keeps read-only external routing definitions parseable without exposing se
   assert.equal(JSON.stringify(row).includes(tenantId),false);
 });
 
-test("lists connector health without secrets and exposes enabled webhook routes only to administrators",async()=>{const row={source_id:"notion",kind:"NOTION",sync_mode:"HYBRID",state:"ACTIVE",snapshot_revision:"2",secret_reference:`secret://tenants/${tenantId}/routing/notion`};const database={rows:async()=>[row]};const secrets={routingRouteToken:async()=>"r".repeat(43)};const ownerService=new BotFlowsService(database,null,null,secrets,{externalConnectorsEnabled:true});const [owner]=await ownerService.listRoutingSources(principal);assert.equal(owner.secret_reference,undefined);assert.equal(owner.snapshot_revision,2);assert.equal(owner.webhook_path,`/webhooks/routing/${"r".repeat(43)}`);const [auditor]=await ownerService.listRoutingSources({...principal,role:"auditor"});assert.equal(auditor.secret_reference,undefined);assert.equal(auditor.webhook_path,null);const disabled=new BotFlowsService(database,null,null,{routingRouteToken:async()=>assert.fail("route token must remain hidden")});const [closed]=await disabled.listRoutingSources(principal);assert.equal(closed.webhook_path,null)});
+test("lists connector health without secrets and exposes enabled webhook routes only to administrators",async()=>{const row={source_id:"notion",kind:"NOTION",sync_mode:"HYBRID",state:"ACTIVE",snapshot_revision:"2",secret_reference:`secret://tenants/${tenantId}/routing/notion`};const database={rows:async()=>[row]};const secrets={routingRouteToken:async()=>"r".repeat(43)};const ownerService=new BotFlowsService(database,null,null,secrets,{externalConnectorsEnabled:async()=>true});const [owner]=await ownerService.listRoutingSources(principal);assert.equal(owner.secret_reference,undefined);assert.equal(owner.snapshot_revision,2);assert.equal(owner.webhook_path,`/webhooks/routing/${"r".repeat(43)}`);const [auditor]=await ownerService.listRoutingSources({...principal,role:"auditor"});assert.equal(auditor.secret_reference,undefined);assert.equal(auditor.webhook_path,null);const disabled=new BotFlowsService(database,null,null,{routingRouteToken:async()=>assert.fail("route token must remain hidden")});const [closed]=await disabled.listRoutingSources(principal);assert.equal(closed.webhook_path,null)});
 
 test("lists every data-service health state while exposing only usable bindings to administrators",async()=>{
   const secret=(id)=>`secret://tenants/${tenantId}/routing/integrations/${id}`;
@@ -244,7 +244,7 @@ test("provisions a versioned Zoho connection without returning or auditing its w
     throw new Error(`Unexpected query: ${sql}`);
   }};
   const secrets={storeRoutingCredential:async(secretReference,value)=>stored.push({secretReference,value}),deleteSecret:async()=>assert.fail("completed credential must not be deleted")};
-  const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:true},secrets);
+  const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:async()=>true},secrets);
   const result=await service.storeRoutingCredential(principal,"credential-request","request",{provider:"ZOHO",displayName:"Zoho CRM",authScheme:"BEARER",credential,integrationId:null,expectedRevision:null});
   assert.deepEqual({...result,bindingReference:"redacted"},{integrationId,provider:"ZOHO",displayName:"Zoho CRM",authScheme:"BEARER",bindingReference:"redacted",revision:2,duplicate:false});
   assert.equal(stored[0].secretReference,reference);assert.equal(stored[0].value.accessToken,credential);assert.match(stored[0].value.hmacKey,/^[A-Za-z0-9_-]{43}$/u);
@@ -259,7 +259,7 @@ test("provisions generic HTTPS request signing without copying its secret into c
     if(sql.includes("app.lock_client_routing_credential"))return{rows:[{state:"CONNECTING"}]};
     if(sql.includes("complete_client_routing_credential"))return{rows:[{integration_id:integrationId,provider:"HTTP_JSON",display_name:"Shipment directory",auth_scheme:"HMAC",secret_reference:reference,revision:2,changed:true}]};
     if(sql.includes("INSERT INTO audit_events"))return{rows:[]};throw new Error(`Unexpected query: ${sql}`);
-  }};const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:true},{storeRoutingCredential:async(_reference,value)=>{stored=value},deleteSecret:async()=>assert.fail("completed credential must not be deleted")});
+  }};const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:async()=>true},{storeRoutingCredential:async(_reference,value)=>{stored=value},deleteSecret:async()=>assert.fail("completed credential must not be deleted")});
   const result=await service.storeRoutingCredential(principal,"https-credential-request","request",{provider:"HTTP_JSON",displayName:"Shipment directory",authScheme:"HMAC",credential,integrationId:null,expectedRevision:null});
   assert.deepEqual(stored,{hmacKey:credential});assert.equal(JSON.stringify(result).includes(credential),false);assert.equal(result.bindingReference,reference);
 });
@@ -269,7 +269,7 @@ test("requires recent MFA before storing or rotating a routing credential",async
     if(sql.includes("SELECT privileged_reauth_minutes"))return{rows:[{privileged_reauth_minutes:15}]};
     writes+=1;throw new Error(`Unexpected write: ${sql}`);
   }};const secrets={storeRoutingCredential:async()=>{writes+=1}};
-  const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:true},secrets);
+  const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:async()=>true},secrets);
   const request={provider:"ZOHO",displayName:"Zoho CRM",authScheme:"BEARER",credential:"zoho-access-token-value-123",integrationId:null,expectedRevision:null};
   await assert.rejects(
     ()=>service.storeRoutingCredential({...principal,authenticatedAt:Math.floor(Date.now()/1000)-16*60},"credential-step-up-stale","request",request),
@@ -296,7 +296,7 @@ test("credential idempotency fingerprints the write-only credential without pers
       payloads.push(values[7]);return{rows:[{integration_id:integrationId,secret_reference:reference,provider:"ZOHO",display_name:"Zoho CRM",auth_scheme:"BEARER",state:"CONNECTED",revision:2,duplicate:true}]};
     }
     throw new Error(`Unexpected query: ${sql}`);
-  }};const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:true},{storeRoutingCredential:async()=>assert.fail("a completed replay must not store a secret")});
+  }};const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:async()=>true},{storeRoutingCredential:async()=>assert.fail("a completed replay must not store a secret")});
   const base={provider:"ZOHO",displayName:"Zoho CRM",authScheme:"BEARER",integrationId:"87000000-0000-4000-8000-0000000000ab",expectedRevision:1,credential:"zoho-access-token-value-123"};
   await service.storeRoutingCredential(principal,"same-key","request",base);
   await service.storeRoutingCredential(principal,"same-key","request",{...base,integrationId:base.integrationId.toUpperCase()});
@@ -328,7 +328,7 @@ test("a CONNECTING credential replay repairs the durable stage at the same secre
     if(sql.includes("INSERT INTO audit_events"))return{rows:[]};
     throw new Error(`Unexpected query: ${sql}`);
   }};
-  const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:true},{storeRoutingCredential:async()=>{writes+=1}});
+  const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},null,null,undefined,{externalConnectorsEnabled:async()=>true},{storeRoutingCredential:async()=>{writes+=1}});
   const result=await service.storeRoutingCredential(principal,"same-in-flight-key","request",{provider:"ZOHO",displayName:"Zoho CRM",authScheme:"BEARER",credential:"zoho-access-token-value-123",integrationId:null,expectedRevision:null});
   assert.equal(result.integrationId,integrationId);assert.equal(result.bindingReference,reference);assert.equal(result.duplicate,true);assert.equal(writes,1);
 });
@@ -357,7 +357,7 @@ test("rotates a routing credential using the revision returned by the integratio
   const credential = "replacement-signing-key-value";
   const stored = [];
   const secrets = { storeRoutingCredential: async (binding, value) => stored.push({ binding, value }) };
-  const service = new BotFlowsService(database, null, null, undefined, { externalConnectorsEnabled: true }, secrets);
+  const service = new BotFlowsService(database, null, null, undefined, { externalConnectorsEnabled: async()=>true }, secrets);
   const { items: [integration] } = await Response.json(await service.listRoutingIntegrations(operator)).json();
   const rotated = await service.storeRoutingCredential(operator, "rotate-request", "request", {
     integrationId: integration.id,
@@ -383,11 +383,11 @@ test("tests a connected credential only through its revision-fenced active routi
   }};
   const row = { id: integrationId, provider: "HTTP_JSON", state: "CONNECTED", revision: "3", source_id: "crm", snapshot_revision: "4" };
   const database = { rows: async () => [row], withTenant: async (_tenant, operation) => operation(client) };
-  const service=new BotFlowsService(database,{wakeRouting:async()=>{wakeups++}},null,undefined,{externalConnectorsEnabled:true});
+  const service=new BotFlowsService(database,{wakeRouting:async()=>{wakeups++}},null,undefined,{externalConnectorsEnabled:async()=>true});
   const { items: [integration] } = await Response.json(await service.listRoutingIntegrations(principal)).json();
   const result = await service.testRoutingCredential(principal, integration.id, "test-request", "request", { expectedRevision: integration.revision });
   assert.equal(result.integrationId,integrationId);assert.equal(result.sourceId,"crm");assert.equal(result.snapshotRevision,4);assert.equal(wakeups,1);assert.match(JSON.stringify(audits),/client_routing\.sync_requested/u);
-  const unbound=new BotFlowsService({rows:async()=>[{provider:"ZOHO",state:"CONNECTED",revision:2,source_id:null,snapshot_revision:null}]},null,null,undefined,{externalConnectorsEnabled:true});
+  const unbound=new BotFlowsService({rows:async()=>[{provider:"ZOHO",state:"CONNECTED",revision:2,source_id:null,snapshot_revision:null}]},null,null,undefined,{externalConnectorsEnabled:async()=>true});
   await assert.rejects(()=>unbound.testRoutingCredential(principal,integrationId,"test-request","request",{expectedRevision:2}),/active routing version/);
 });
 
@@ -403,7 +403,7 @@ test("qualifies a draft routing source through one revision-fenced non-mutating 
     if(sql.includes("INSERT INTO bot_flow_operations"))return{rows:[]};
     throw new Error(`Unexpected query: ${sql}`);
   }};
-  const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},{wakeRouting:async()=>{wakeups++}},null,undefined,{externalConnectorsEnabled:true});
+  const service=new BotFlowsService({withTenant:async(_tenant,operation)=>operation(client)},{wakeRouting:async()=>{wakeups++}},null,undefined,{externalConnectorsEnabled:async()=>true});
   const result=await service.qualifyRoutingSource(principal,versionId,"crm","qualify-draft","request-qualification",{integrationId,expectedIntegrationRevision:4,expectedRoutingRevision:2});
   assert.deepEqual(result,{jobId:"89000000-0000-4000-8000-000000000041",qualificationId:"89100000-0000-4000-8000-000000000041",routingVersionId:versionId,sourceId:"crm",duplicate:false});
   const qualification=calls.find(call=>call.sql.includes("request_client_routing_source_qualification"));
@@ -472,7 +472,7 @@ function notionCallbackFixture(t, options = {}) {
       if (options.exchangeFailure) throw new Error(reference);
       return "notion-client-secret-value";
     },
-  }, { notionOAuthEnabled: true, notionOAuthRedirectUri: redirectUri, notionOAuthClientId: "client" }, {
+  }, { notionOAuthEnabled: async()=>true, notionOAuthRedirectUri: redirectUri, notionOAuthClientId: "client" }, {
     storeRoutingCredential: async (storedReference) => { assert.equal(storedReference, reference); calls.stores++; },
     deleteSecret: async () => { calls.deletes++; },
   });
@@ -797,14 +797,14 @@ test("deployment configuration keeps external routing connectors explicitly defa
   assert.match(helmValues,/notionOAuthClientId: ""/);assert.match(helmValues,/notionOAuthClientSecretReference: ""/);
 });
 
-test("names the rejected client row when a routing draft is invalid",()=>{
+test("names the rejected client row when a routing draft is invalid",async()=>{
   const service=new BotFlowsService({withTenant:async()=>assert.fail("database must not be reached")},null,null);
   const invalid={...definition,clients:[{...definition.clients[0],id:"synthetic-rejected-client",matchers:[{kind:"EMAIL",sourceId:"manual",value:"invalid-email"}]}]};
-  assert.throws(()=>service.createRouting(principal,"routing","request",invalid),error=>error?.getStatus?.()===400&&/^Client synthetic-rejected-client: Routing email is invalid$/u.test(error.message));
+  await assert.rejects(()=>service.createRouting(principal,"routing","request",invalid),error=>error?.getStatus?.()===400&&/^Client synthetic-rejected-client: Routing email is invalid$/u.test(error.message));
 });
 
-test("names the client row whose match value another client already owns",()=>{
+test("names the client row whose match value another client already owns",async()=>{
   const service=new BotFlowsService({withTenant:async()=>assert.fail("database must not be reached")},null,null);
   const duplicate={...definition,clients:[definition.clients[0],{...definition.clients[0],id:"synthetic-duplicate-client"}]};
-  assert.throws(()=>service.createRouting(principal,"routing","request",duplicate),error=>error?.getStatus?.()===400&&/^Client synthetic-duplicate-client: Routing matcher DOMAIN acme\.example belongs to more than one client$/u.test(error.message));
+  await assert.rejects(()=>service.createRouting(principal,"routing","request",duplicate),error=>error?.getStatus?.()===400&&/^Client synthetic-duplicate-client: Routing matcher DOMAIN acme\.example belongs to more than one client$/u.test(error.message));
 });

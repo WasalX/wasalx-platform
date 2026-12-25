@@ -14,6 +14,28 @@ export type InvitationEmailJob = {
   expires_at?: string;
 };
 
+export type NotificationEmailJob = {
+  id: string;
+  tenant_id: string;
+  attempts: number;
+  fencing_token: string;
+  recipient_email: string;
+  workspace_name: string;
+  kind: string;
+  params: Record<string, string | number>;
+  occurrences: number;
+};
+
+export interface NotificationMailerStore {
+  claimNotifications(workerId: string, batchSize: number): Promise<NotificationEmailJob[]>;
+  completeNotification(job: NotificationEmailJob, workerId: string, providerMessageId: string): Promise<boolean>;
+  failNotification(job: NotificationEmailJob, workerId: string, input: {
+    retryable: boolean;
+    code: string;
+    nextAttemptAt: Date;
+  }): Promise<boolean>;
+}
+
 export interface InvitationMailerStore {
   claim(workerId: string, batchSize: number): Promise<InvitationEmailJob[]>;
   complete(job: InvitationEmailJob, workerId: string, providerMessageId: string): Promise<boolean>;
@@ -27,7 +49,7 @@ export interface InvitationMailerStore {
   close(): Promise<void>;
 }
 
-export class PostgresInvitationMailerStore implements InvitationMailerStore {
+export class PostgresInvitationMailerStore implements InvitationMailerStore, NotificationMailerStore {
   private readonly pool: Pool;
   private readonly tenantId: string | undefined;
 
@@ -45,17 +67,61 @@ export class PostgresInvitationMailerStore implements InvitationMailerStore {
   }
 
   async claim(workerId: string, batchSize: number) {
+    return this.claimAcrossTenants(
+      "SELECT app.pending_invitation_email_tenants($1) AS tenant_id",
+      batchSize,
+      (tenantId, remaining) => this.claimTenant(tenantId, workerId, remaining),
+    );
+  }
+
+  async claimNotifications(workerId: string, batchSize: number) {
+    return this.claimAcrossTenants(
+      "SELECT app.pending_notification_email_tenants($1) AS tenant_id",
+      batchSize,
+      (tenantId, remaining) => this.withTenant(tenantId, async (client) =>
+        (await client.query<NotificationEmailJob>(
+          "SELECT * FROM app.claim_notification_emails($1,$2)",
+          [workerId, remaining],
+        )).rows),
+    );
+  }
+
+  async completeNotification(job: NotificationEmailJob, workerId: string, providerMessageId: string) {
+    this.assertTenant(job.tenant_id);
+    return this.withTenant(job.tenant_id, async (client) =>
+      (await client.query<{ completed: boolean }>(
+        "SELECT app.complete_notification_email($1,$2,$3,$4) AS completed",
+        [job.id, workerId, job.fencing_token, providerMessageId],
+      )).rows[0]?.completed === true);
+  }
+
+  async failNotification(job: NotificationEmailJob, workerId: string, input: {
+    retryable: boolean;
+    code: string;
+    nextAttemptAt: Date;
+  }) {
+    this.assertTenant(job.tenant_id);
+    return this.withTenant(job.tenant_id, async (client) =>
+      (await client.query<{ failed: boolean }>(
+        "SELECT app.fail_notification_email($1,$2,$3,$4,$5,$6) AS failed",
+        [job.id, workerId, job.fencing_token, input.retryable, input.code, input.nextAttemptAt],
+      )).rows[0]?.failed === true);
+  }
+
+  private async claimAcrossTenants<T>(
+    discoverySql: string,
+    batchSize: number,
+    claim: (tenantId: string, remaining: number) => Promise<T[]>,
+  ) {
     const tenantIds = this.tenantId
       ? [this.tenantId]
-      : (await this.pool.query<{ tenant_id: string }>(
-          "SELECT app.pending_invitation_email_tenants($1) AS tenant_id",
-          [batchSize],
-        )).rows.map((row) => row.tenant_id);
-    const jobs: InvitationEmailJob[] = [];
+      : (await this.pool.query<{ tenant_id: string }>(discoverySql, [batchSize]))
+          .rows.map((row) => row.tenant_id);
+    const jobs: T[] = [];
     for (const tenantId of tenantIds) {
       const remaining = batchSize - jobs.length;
       if (remaining < 1) break;
-      jobs.push(...await this.claimTenant(tenantId, workerId, remaining));
+      jobs.push(...await claim(tenantId, remaining));
     }
     return jobs;
   }

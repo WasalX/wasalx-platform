@@ -1,6 +1,8 @@
 import { Injectable, OnModuleDestroy } from "@nestjs/common";
 import { Pool } from "pg";
-import type { PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
+import type { PlatformRole } from "@wasalx/core/platform-permissions";
+import type { PlatformOperatorIdentity, PlatformOperatorPrincipal } from "./tenant-provisioning.types.js";
+import type { ProductReleaseInput } from "@wasalx/core/product-release";
 import type {MetaRoutingOperatorDto,MetaRoutingReviewResult} from '@wasalx/core/meta-routing-contract';
 
 export type PlatformTenantFilter = {
@@ -8,6 +10,27 @@ export type PlatformTenantFilter = {
   query?: string;
   limit: number;
   cursor?: string;
+};
+
+export type PlatformAuditFilter = {
+  tenantId?: string;
+  operator?: string;
+  includeReads: boolean;
+  from?: string;
+  to?: string;
+  /** The database's own timestamp text, so its microseconds survive the round trip. */
+  cursor?: { time: string; id: string };
+  limit: number;
+  exporting: boolean;
+};
+
+export type PlatformAuditPage = {
+  items: Array<{
+    id: string; created_at: string; operator_subject: string; operator_name: string | null; is_self: boolean;
+    action: string; target_type: string; target_id: string; tenant_id: string | null; tenant_name: string | null;
+    details: unknown; request_id: string;
+  }>;
+  next_cursor: { time: string; id: string } | null;
 };
 
 export type PlatformUsageWindow = {
@@ -53,12 +76,10 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     return this.jsonFunction("SELECT app.operator_approve_meta_simulated_arrangement($1,$2,$3) result",[input,operator.subject,requestId]);
   }
   async metaTransitionReviewList(tenantId:string,cursor:string|null,operator:PlatformOperatorPrincipal,requestId:string){
-    void operator;void requestId;
-    return this.jsonFunction("SELECT app.operator_meta_transition_list($1,$2) AS result",[tenantId,cursor]);
+    return this.jsonFunction("SELECT app.operator_meta_transition_list($1,$2,$3,$4) AS result",[tenantId,cursor,operator.subject,requestId]);
   }
   async metaTransitionReview(tenantId:string,id:string,key:string|null,operator:PlatformOperatorPrincipal,requestId:string){
-    void requestId;
-    return this.jsonFunction("SELECT app.operator_meta_transition_review($1,$2,$3,$4) AS result",[tenantId,id,operator.subject,key]);
+    return this.jsonFunction("SELECT app.operator_meta_transition_review($1,$2,$3,$4,$5) AS result",[tenantId,id,operator.subject,key,requestId]);
   }
   async metaTransitionReviewCommand(tenantId:string,id:string,action:string,key:string,body:unknown,resolve:boolean,operator:PlatformOperatorPrincipal,requestId:string){
     return this.jsonFunction("SELECT app.operator_meta_transition_command($1,$2,$3,$4,$5::jsonb,$6,$7,$8) AS result",
@@ -103,11 +124,97 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     return this.jsonFunction("SELECT app.operator_review_meta_deletion_receipt($1,$2,$3,$4,$5,$6,$7,$8,$9) AS result",[input.id,input.expectedVersion,input.state,input.reason,input.evidenceSha256,input.key,input.operator.subject,input.requestId,input.refusalPolicyUrl??null]);
   }
 
+  async resolveOperatorRoles(operator: PlatformOperatorIdentity, namedOwner: boolean, requestId: string) {
+    const result = await this.requiredPool().query<{ roles: string[] }>(
+      "SELECT app.resolve_platform_operator($1,$2,$3,$4,$5) AS roles",
+      [operator.subject, operator.email, operator.displayName, namedOwner, requestId],
+    );
+    return result.rows[0]?.roles ?? [];
+  }
+
+  async operators(cursor: string | undefined, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_list_platform_operators($1,$2,$3) AS result", [
+      operator.subject, requestId, cursor ?? null,
+    ]);
+  }
+
+  async setOperatorRoles(
+    input: { subject: string; expectedVersion: number; roles: PlatformRole[] },
+    operator: PlatformOperatorPrincipal,
+    requestId: string,
+  ) {
+    return this.jsonFunction("SELECT app.operator_set_platform_operator_roles($1,$2,$3,$4,$5) AS result", [
+      input.subject, input.expectedVersion, input.roles, operator.subject, requestId,
+    ]);
+  }
+
+  async workspaceClosure(tenantId: string, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_workspace_closure($1,$2,$3) AS result", [
+      tenantId, operator.subject, requestId,
+    ]);
+  }
+
+  async closeWorkspace(
+    input: { tenantId: string; confirmation: string; graceDays: number; reason: string; idempotencyKey: string },
+    operator: PlatformOperatorPrincipal,
+    requestId: string,
+  ) {
+    return this.jsonFunction("SELECT app.operator_close_workspace($1,$2,$3,$4,$5,$6,$7) AS result", [
+      input.tenantId, input.confirmation, input.graceDays, input.reason, input.idempotencyKey,
+      operator.subject, requestId,
+    ]);
+  }
+
+  async changeWorkspaceClosure(
+    input: { tenantId: string; action: "CANCEL" | "RETRY"; expectedVersion: number },
+    operator: PlatformOperatorPrincipal,
+    requestId: string,
+  ) {
+    return this.jsonFunction("SELECT app.operator_change_workspace_closure($1,$2,$3,$4,$5) AS result", [
+      input.tenantId, input.action, input.expectedVersion, operator.subject, requestId,
+    ]);
+  }
+
+  async advanceWorkspaceClosures() {
+    return this.jsonFunction("SELECT app.advance_workspace_closures() AS result", []);
+  }
+
+  async releases(cursor: string | null, limit: number) {
+    return this.jsonFunction("SELECT app.operator_list_releases($1,$2) AS result", [cursor, limit]);
+  }
+  async workspaceVersions(cursor: string | null, limit: number) {
+    return this.jsonFunction("SELECT app.operator_list_workspace_versions($1,$2) AS result", [cursor, limit]);
+  }
+  async saveRelease(id: string, expectedVersion: number | null, release: ProductReleaseInput, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction(
+      "SELECT app.operator_save_release($1,$2,$3,$4,$5,$6::date,$7,$8,$9::jsonb,$10,$11) AS result",
+      [id, expectedVersion, ...release.number.split(".").map(Number), release.releasedOn,
+        release.title.en, release.title.ar, JSON.stringify(release.notes), operator.subject, requestId],
+    );
+  }
+  async setReleaseState(id: string, expectedVersion: number, state: "DRAFT" | "PUBLISHED", operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_set_release_state($1,$2,$3,$4,$5) AS result",
+      [id, expectedVersion, state, operator.subject, requestId]);
+  }
+  async deleteRelease(id: string, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_delete_release($1,$2,$3,$4) AS result",
+      [id, expectedVersion, operator.subject, requestId]);
+  }
+
   async overview(operator: PlatformOperatorPrincipal, requestId: string) {
     return this.jsonFunction(
       "SELECT app.operator_platform_operations_overview($1,$2) AS result",
       [operator.subject, requestId],
     );
+  }
+
+  async audit(filter: PlatformAuditFilter, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction(
+      "SELECT app.operator_platform_audit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) AS result",
+      [operator.subject, requestId, filter.tenantId ?? null, filter.operator ?? null, filter.includeReads,
+        filter.from ?? null, filter.to ?? null, filter.cursor?.time ?? null, filter.cursor?.id ?? null,
+        filter.limit, filter.exporting],
+    ) as Promise<PlatformAuditPage>;
   }
 
   async tenants(
@@ -206,6 +313,31 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     await this.pool?.end();
   }
 
+  featureRollouts() {
+    return this.jsonFunction("SELECT app.operator_list_feature_rollouts() AS result", []);
+  }
+  featureWorkspaces(key: string, page: { query: string | null; cursor: string | null; limit: number }, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_list_feature_workspaces($1,$2,$3,$4,$5,$6) AS result",
+      [key, page.query, page.cursor, page.limit, operator.subject, requestId]);
+  }
+  featureHistory(key: string, page: { cursor: string | null; limit: number }) {
+    return this.jsonFunction("SELECT app.operator_list_feature_history($1,$2,$3) AS result", [key, page.cursor, page.limit]);
+  }
+  setFeatureMode(key: string, mode: string, expectedVersion: number, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_set_feature_mode($1,$2,$3,$4,$5) AS result", [key, mode, expectedVersion, operator.subject, requestId]);
+  }
+  setTenantFeature(key: string, tenantId: string, enabled: boolean | null, operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_set_tenant_feature($1,$2,$3,$4,$5) AS result", [key, tenantId, enabled, operator.subject, requestId]);
+  }
+  metaWebhookApps() {
+    return this.jsonFunction("SELECT app.operator_list_meta_webhook_apps() AS result", []);
+  }
+  saveMetaWebhookApp(input: { appId: string; secretReference: string; verifyTokenReference: string; enabled: boolean; expectedVersion: number },
+    operator: PlatformOperatorPrincipal, requestId: string) {
+    return this.jsonFunction("SELECT app.operator_save_meta_webhook_app($1,$2,$3,$4,$5,$6,$7) AS result",
+      [input.appId, input.secretReference, input.verifyTokenReference, input.enabled, input.expectedVersion, operator.subject, requestId]);
+  }
+
   async metaRoutingReview(input:{tenantId:string;connectionId:string;operator:PlatformOperatorPrincipal;requestId:string}){
     return await this.jsonFunction("SELECT app.operator_meta_routing_review($1,$2,$3,$4) AS result",[input.tenantId,input.connectionId,input.operator.subject,input.requestId]) as MetaRoutingOperatorDto;
   }
@@ -238,7 +370,7 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     ]);
   }
 
-  private async jsonFunction(sql: string, values: unknown[]) {
+  async jsonFunction(sql: string, values: unknown[]) {
     const result = await this.requiredPool().query<{ result: unknown }>(
       sql,
       values,

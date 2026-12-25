@@ -5,7 +5,7 @@ import { appendAudit } from "./audit.js";
 import { csvCell } from "./audit.controller.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
-import { PlatformOperatorGuard, PlatformOperatorOnly, SkipTenantAuthentication } from "./platform-operator-auth.js";
+import { PlatformOperatorGuard, PlatformOperatorOnly, RequiresPlatform, SkipTenantAuthentication } from "./platform-operator-auth.js";
 import { PlatformOperationsRepository } from "./platform-operations.repository.js";
 import type { PlatformOperatorRequest } from "./tenant-provisioning.types.js";
 import type { AuthenticatedRequest } from "./types.js";
@@ -137,6 +137,7 @@ export class PlatformMetaCostController {
   }
 
   @Post("tenants/:tenantId/tariffs")
+  @RequiresPlatform("costs:manage")
   draft(@Req() request: PlatformOperatorRequest, @Param("tenantId") tenantId: string, @Headers("idempotency-key") key: string | undefined, @Body() body: unknown) {
     const parsed = input(() => {
       const value = object(body, ["definition", "supersedesId"]), definition = parseMetaCostTariff(value.definition);
@@ -147,6 +148,7 @@ export class PlatformMetaCostController {
   }
 
   @Post("tenants/:tenantId/tariffs/:tariffId/activate")
+  @RequiresPlatform("costs:manage")
   activate(@Req() request: PlatformOperatorRequest, @Param("tenantId") tenantId: string, @Param("tariffId") tariffId: string,
     @Headers("idempotency-key") key: string | undefined, @Body() body: unknown) {
     const parsed = input(() => {
@@ -157,6 +159,7 @@ export class PlatformMetaCostController {
   }
 
   @Post("tenants/:tenantId/accounts/:accountId/reassess")
+  @RequiresPlatform("costs:manage")
   reassess(@Req() request: PlatformOperatorRequest, @Param("tenantId") tenantId: string, @Param("accountId") accountId: string,
     @Headers("idempotency-key") key: string | undefined, @Body() body: unknown) {
     const parsed = input(() => {
@@ -194,11 +197,13 @@ export class PlatformMetaCostController {
   }
 
   @Post("tenants/:tenantId/statements")
+  @RequiresPlatform("costs:manage")
   reserveStatement(@Req() request:PlatformOperatorRequest,@Param("tenantId") tenantId:string,@Headers("idempotency-key") key:string|undefined,@Body() body:unknown){
     return this.statementAction(request,"META_STATEMENT_RESERVE",tenantId,null,input(()=>parseMetaCostStatement(body)),key);
   }
 
   @Post("tenants/:tenantId/finance-retention")
+  @RequiresPlatform("costs:manage")
   financeRetention(@Req() request:PlatformOperatorRequest,@Param("tenantId") tenantId:string,@Headers("idempotency-key") key:string|undefined,@Body() body:unknown){
     return this.statementAction(request,"META_FINANCE_RETENTION",tenantId,null,input(()=>parseMetaCostFinanceRetention(body)),key);
   }
@@ -220,6 +225,7 @@ export class PlatformMetaCostController {
   }
 
   @Post("tenants/:tenantId/statements/:statementId/source-access")
+  @RequiresPlatform("costs:manage")
   async sourceAccess(@Req() request:PlatformOperatorRequest,@Param("tenantId") tenantId:string,@Param("statementId") statementId:string,@Body() body:unknown){
     const operation=input(()=>{const value=object(body,["operation"]);if(value.operation!=="READ"&&value.operation!=="UPLOAD")throw new Error("Invalid source operation");return value.operation;});
     const scope=input(()=>({tenantId:metaCostUuid(tenantId),id:metaCostUuid(statementId)}));
@@ -234,6 +240,7 @@ export class PlatformMetaCostController {
   }
 
   @Post("tenants/:tenantId/statements/:statementId/:operation")
+  @RequiresPlatform("costs:manage")
   transitionStatement(@Req() request:PlatformOperatorRequest,@Param("tenantId") tenantId:string,@Param("statementId") statementId:string,
     @Param("operation") operation:string,@Headers("idempotency-key") key:string|undefined,@Body() body:unknown){
     const actions:Record<string,string>={review:"META_STATEMENT_REVIEW",preview:"META_STATEMENT_PREVIEW",publish:"META_STATEMENT_PUBLISH",

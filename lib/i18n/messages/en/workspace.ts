@@ -18,6 +18,7 @@ import { englishChannelsMessages } from "./channels.ts";
 import { englishNumberMessages } from "./number.ts";
 import { englishGroupSetupMessages } from "./group-setup.ts";
 import { englishOfficialNumberMessages } from "./official-number.ts";
+import { englishMessageTemplatesMessages } from "./message-templates.ts";
 import { englishOfficialAdminMessages } from "./official-admin.ts";
 import { englishBotsMessages } from "./bots.ts";
 import { englishBotListMessages } from "./bot-list.ts";
@@ -32,6 +33,8 @@ import { englishConversationSetupMessages } from "./conversation-setup.ts";
 import { englishOperatorToolsMessages } from "./operator-tools.ts";
 import { englishQuickRepliesMessages } from "./quick-replies.ts";
 import { englishAccountMessages } from "./account.ts";
+import { englishReleasesMessages } from "./releases.ts";
+import { englishBillingMessages } from "./billing.ts";
 import { englishDeveloperMessages } from "./developer.ts";
 
 /** Every message /app can show. Areas with their own pages are added in index.ts. */
@@ -56,6 +59,7 @@ export const englishWorkspaceMessages = {
   ...englishNumberMessages,
   ...englishGroupSetupMessages,
   ...englishOfficialNumberMessages,
+  ...englishMessageTemplatesMessages,
   ...englishOfficialAdminMessages,
   ...englishBotsMessages,
   ...englishBotListMessages,
@@ -70,5 +74,7 @@ export const englishWorkspaceMessages = {
   ...englishOperatorToolsMessages,
   ...englishQuickRepliesMessages,
   ...englishAccountMessages,
+  ...englishBillingMessages,
+  ...englishReleasesMessages,
   ...englishDeveloperMessages,
 } as const;

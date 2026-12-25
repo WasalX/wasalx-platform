@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createHash } from "node:crypto";
+import { companySignInWorkspace, emailDomain } from "@wasalx/core/company-sign-in";
 import { DatabaseService } from "./database.service.js";
 import { listCursor } from "./list-pagination.js";
 import { hasAuthoritativeMfa, hasRecentAuthentication } from "./privileged-auth.js";
@@ -19,13 +20,30 @@ type DiscoveryTenant = {
   role: Principal["role"];
   mfaRequiredRoles: string[];
   sessionTimeoutMinutes: number;
+  /** The sign-in this workspace needs instead of the current one. */
+  signIn?: "company" | "own";
 };
 
 @Injectable()
 export class AuthService {
   private readonly issuer:string;private readonly audience:string;private readonly jwks:ReturnType<typeof createRemoteJWKSet>;
   constructor(private readonly database:DatabaseService){this.issuer=required("OIDC_ISSUER");this.audience=required("OIDC_AUDIENCE");this.jwks=createRemoteJWKSet(new URL(process.env.OIDC_JWKS_URI??`${this.issuer.replace(/\/$/,"")}/protocol/openid-connect/certs`))}
-  async authenticate(token:string,tenantId:string):Promise<Principal>{const identity=await this.verify(token);const memberships=await this.database.rows<{user_id:string;email:string;display_name:string;role:Principal["role"];active_mfa_required_roles:string[];active_session_timeout_minutes:number|string}>(tenantId,"SELECT u.id AS user_id,u.email,u.display_name,m.role,settings.active_mfa_required_roles,settings.active_session_timeout_minutes FROM tenant_memberships m JOIN users u ON u.id=m.user_id JOIN tenants t ON t.id=m.tenant_id JOIN tenant_settings settings ON settings.tenant_id=m.tenant_id WHERE u.oidc_subject=$1 AND m.tenant_id=$2 AND m.state='ACTIVE' AND t.state IN ('ACTIVE','PROVISIONING')",[identity.subject,tenantId]);const membership=memberships[0];if(!membership)throw new ForbiddenException("An active tenant membership is required");const sessionMinutes=Number(membership.active_session_timeout_minutes);if(!Number.isSafeInteger(sessionMinutes)||sessionMinutes<15||sessionMinutes>1440||!hasRecentAuthentication(identity,sessionMinutes))throw new UnauthorizedException("Session has expired");if(membership.active_mfa_required_roles.includes(membership.role)&&!hasAuthoritativeMfa(identity))throw new ForbiddenException("Multi-factor authentication is required");return{subject:identity.subject,userId:membership.user_id,tenantId,email:membership.email,displayName:membership.display_name,role:membership.role,authenticatedAt:identity.authenticatedAt,authenticationMethods:identity.authenticationMethods,authenticationContext:identity.authenticationContext}}
+  async authenticate(token:string,tenantId:string):Promise<Principal>{const identity=await this.verify(token);const memberships=await this.database.rows<{user_id:string;email:string;display_name:string;role:Principal["role"];active_mfa_required_roles:string[];active_session_timeout_minutes:number|string;company_sign_in_required:boolean}>(tenantId,"SELECT u.id AS user_id,u.email,u.display_name,m.role,settings.active_mfa_required_roles,settings.active_session_timeout_minutes,m.role<>'tenant_owner' AND EXISTS (SELECT 1 FROM tenant_sign_in_providers provider JOIN tenant_sign_in_domains entry ON entry.tenant_id=provider.tenant_id WHERE provider.tenant_id=m.tenant_id AND provider.required AND entry.verified_at IS NOT NULL AND entry.domain=lower(split_part(u.email,'@',2))) AS company_sign_in_required FROM tenant_memberships m JOIN users u ON u.id=m.user_id JOIN tenants t ON t.id=m.tenant_id JOIN tenant_settings settings ON settings.tenant_id=m.tenant_id WHERE u.oidc_subject=$1 AND m.tenant_id=$2 AND m.state='ACTIVE' AND t.state IN ('ACTIVE','PROVISIONING')",[identity.subject,tenantId]);const membership=memberships[0];if(!membership)throw new ForbiddenException("An active tenant membership is required");const sessionMinutes=Number(membership.active_session_timeout_minutes);if(!Number.isSafeInteger(sessionMinutes)||sessionMinutes<15||sessionMinutes>1440||!hasRecentAuthentication(identity,sessionMinutes))throw new UnauthorizedException("Session has expired");if(membership.active_mfa_required_roles.includes(membership.role)&&!hasAuthoritativeMfa(identity))throw new ForbiddenException("Multi-factor authentication is required");await this.requireAcceptedSignIn(identity.identityProvider,tenantId,membership.email,membership.company_sign_in_required);return{subject:identity.subject,userId:membership.user_id,tenantId,email:membership.email,displayName:membership.display_name,role:membership.role,authenticatedAt:identity.authenticatedAt,authenticationMethods:identity.authenticationMethods,authenticationContext:identity.authenticationContext,identityProvider:identity.identityProvider}}
+  /**
+   * A company controls who its provider says someone is. So its sign-in opens its own
+   * workspace, and another one only for people whose address is at its verified domain.
+   */
+  private async requireAcceptedSignIn(identityProvider: string | undefined, tenantId: string, email: string, companyRequired: boolean) {
+    const company = companySignInWorkspace(identityProvider);
+    if (company === tenantId.toLowerCase()) return;
+    if (companyRequired)
+      throw new ForbiddenException({ code: "COMPANY_SIGN_IN_REQUIRED", message: "This workspace requires company sign-in" });
+    if (company && !await this.companyOwnsAddress(company, email))
+      throw new ForbiddenException({ code: "OWN_SIGN_IN_REQUIRED", message: "Sign in with your own account to open this workspace" });
+  }
+  private async companyOwnsAddress(company: string, email: string) {
+    return await this.database.companySignInWorkspace(emailDomain(email) ?? "") === company;
+  }
   async authenticateApiKey(key: string): Promise<ApiKeyIdentity | null> {
     if (!API_KEY_PATTERN.test(key)) return null;
     const found = await this.database.resolveApiKey(apiKeyDigest(key));
@@ -78,12 +96,18 @@ export class AuthService {
       user: { id: account.user_id, email: account.email, display_name: account.display_name },
     };
     const rows = currentTenant && cursor !== undefined ? memberships.slice(1) : memberships;
+    const company = companySignInWorkspace(identity.identityProvider);
+    const companyRequired = new Set(await this.database.companySignInRequired(
+      identity.subject, rows.flatMap((row) => row.tenant_id ? [row.tenant_id] : []),
+    ));
+    const acceptedEverywhere = !company || await this.companyOwnsAddress(company, account.email);
     let bytes = Buffer.byteLength(JSON.stringify(discovery));
     for (const row of rows.slice(0, discoveryPageSize)) {
       if (!row.tenant_id) break;
       if (!row.mfa_required_roles || row.session_timeout_minutes === null)
         throw new ForbiddenException("Tenant identity policy is unavailable");
-      const tenant = {
+      const otherSignIn = companyRequired.has(row.tenant_id) ? "company" : acceptedEverywhere ? undefined : "own";
+      const tenant: DiscoveryTenant = {
         id: row.tenant_id,
         name: row.tenant_name,
         slug: row.tenant_slug,
@@ -91,6 +115,7 @@ export class AuthService {
         role: row.membership_role,
         mfaRequiredRoles: row.mfa_required_roles,
         sessionTimeoutMinutes: Number(row.session_timeout_minutes),
+        ...(otherSignIn && company !== row.tenant_id ? { signIn: otherSignIn } : {}),
       };
       const tenantBytes = Buffer.byteLength(JSON.stringify(tenant)) + Number(discovery.tenants.length > 0);
       if (bytes + tenantBytes > discoveryMaximumBytes) break;
@@ -108,6 +133,6 @@ export class AuthService {
     return { discovery, nextCursor, validatedWorkspace: currentTenant };
   }
   async authenticateInvitationIdentity(token:string){const identity=await this.verify(token);if(!identity.email||identity.emailVerified!==true)throw new UnauthorizedException("A verified email claim is required to accept an invitation");if(!hasAuthoritativeMfa(identity)||!hasRecentAuthentication(identity,1))throw new UnauthorizedException("Recent multi-factor authentication is required to accept an invitation");return{subject:identity.subject,email:identity.email.toLowerCase(),displayName:identity.displayName??identity.email}}
-  private async verify(token:string){let payload;try{({payload}=await jwtVerify(token,this.jwks,{issuer:this.issuer,audience:this.audience,algorithms:["RS256","ES256"],clockTolerance:5}))}catch{throw new UnauthorizedException("Invalid access token")}if(!payload.sub)throw new UnauthorizedException("Access token subject is missing");const displayName=typeof payload.name==="string"?payload.name:typeof payload.preferred_username==="string"?payload.preferred_username:undefined;const authenticationMethods=Array.isArray(payload.amr)?payload.amr.filter((method:unknown):method is string=>typeof method==="string"):[];return{subject:payload.sub,authenticatedAt:typeof payload.auth_time==="number"?payload.auth_time:undefined,authenticationMethods,authenticationContext:typeof payload.acr==="string"?payload.acr:undefined,email:typeof payload.email==="string"?payload.email:undefined,emailVerified:typeof payload.email_verified==="boolean"?payload.email_verified:undefined,displayName}}
+  private async verify(token:string){let payload;try{({payload}=await jwtVerify(token,this.jwks,{issuer:this.issuer,audience:this.audience,algorithms:["RS256","ES256"],clockTolerance:5}))}catch{throw new UnauthorizedException("Invalid access token")}if(!payload.sub)throw new UnauthorizedException("Access token subject is missing");const displayName=typeof payload.name==="string"?payload.name:typeof payload.preferred_username==="string"?payload.preferred_username:undefined;const authenticationMethods=Array.isArray(payload.amr)?payload.amr.filter((method:unknown):method is string=>typeof method==="string"):[];return{subject:payload.sub,authenticatedAt:typeof payload.auth_time==="number"?payload.auth_time:undefined,authenticationMethods,authenticationContext:typeof payload.acr==="string"?payload.acr:undefined,identityProvider:typeof payload.identity_provider==="string"?payload.identity_provider:undefined,email:typeof payload.email==="string"?payload.email:undefined,emailVerified:typeof payload.email_verified==="boolean"?payload.email_verified:undefined,displayName}}
 }
 function required(name:string){const value=process.env[name];if(!value)throw new Error(`${name} is required`);return value}

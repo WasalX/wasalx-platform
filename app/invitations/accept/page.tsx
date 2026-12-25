@@ -19,6 +19,22 @@ export default async function InvitationAcceptancePage() {
   const translate = createTranslator(getMessages(locale));
   const copy: InvitationAcceptanceCopy = {
     shell: { home: translate("marketing.navigation.homeAria"), language: translate("common.locale.label"), languageError: translate("common.errors.generic") },
+    account: {
+      title: translate("invitation.account.title"),
+      detail: translate("invitation.account.detail"),
+      email: translate("invitation.account.email"),
+      firstName: translate("invitation.account.firstName"),
+      lastName: translate("invitation.account.lastName"),
+      nameError: translate("invitation.account.nameError"),
+      password: translate("invitation.account.password"),
+      passwordHelp: translate("invitation.account.passwordHelp"),
+      passwordError: translate("invitation.account.passwordError"),
+      showPassword: translate("invitation.account.showPassword"),
+      next: translate("invitation.account.next"),
+      submit: translate("invitation.account.submit"),
+      submitting: translate("invitation.account.submitting"),
+      failed: translate("invitation.account.failed"),
+    },
     preparingTitle: translate("invitation.accept.preparing"),
     preparingDetail: translate("invitation.accept.preparingDetail"),
     invalidTitle: translate("invitation.accept.invalid"),

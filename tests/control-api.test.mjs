@@ -335,7 +335,7 @@ test("webhook secret resolution is bounded, redirect-safe, and exposes retryabil
   }
 });
 
-test("routing webhook verifies signed raw JSON and only wakes a replay-fenced full pull",async()=>{const hmacSecret="routing-webhook-test-secret";const body={id:"evt-routing-1",timestamp:new Date().toISOString()};const raw=JSON.stringify(body);const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(hmacSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);const signature=Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(raw))),byte=>byte.toString(16).padStart(2,"0")).join("");const calls=[];const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"notion",kind:"NOTION",secret_reference:`secret://tenants/${tenantId}/routing/notion`};const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>{calls.push("enqueue");return{job_id:"job-1",duplicate:false}}},{resolveHmac:async()=>hmacSecret},{wakeRouting:async tenant=>calls.push(`wake:${tenant}`)},{externalConnectorsEnabled:true});const result=await controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(raw),headers:{"content-type":"application/json","x-notion-signature":`sha256=${signature}`}},body);assert.deepEqual(result,{accepted:true,duplicate:false,event_id:"job-1"});assert.deepEqual(calls,["enqueue",`wake:${tenantId}`])});
+test("routing webhook verifies signed raw JSON and only wakes a replay-fenced full pull",async()=>{const hmacSecret="routing-webhook-test-secret";const body={id:"evt-routing-1",timestamp:new Date().toISOString()};const raw=JSON.stringify(body);const key=await crypto.subtle.importKey("raw",new TextEncoder().encode(hmacSecret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);const signature=Array.from(new Uint8Array(await crypto.subtle.sign("HMAC",key,new TextEncoder().encode(raw))),byte=>byte.toString(16).padStart(2,"0")).join("");const calls=[];const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"notion",kind:"NOTION",secret_reference:`secret://tenants/${tenantId}/routing/notion`};const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>{calls.push("enqueue");return{job_id:"job-1",duplicate:false}}},{resolveHmac:async()=>hmacSecret},{wakeRouting:async tenant=>calls.push(`wake:${tenant}`)},{externalConnectorsEnabled:async()=>true});const result=await controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(raw),headers:{"content-type":"application/json","x-notion-signature":`sha256=${signature}`}},body);assert.deepEqual(result,{accepted:true,duplicate:false,event_id:"job-1"});assert.deepEqual(calls,["enqueue",`wake:${tenantId}`])});
 
 test("Notion webhook verification stores the provider token beside the existing OAuth credential",async()=>{
   const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"notion",kind:"NOTION",secret_reference:`secret://tenants/${tenantId}/routing/notion`};
@@ -344,7 +344,7 @@ test("Notion webhook verification stores the provider token beside the existing 
     {resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("verification must not enqueue")},
     {resolveHmac:async()=>generatedKey,resolveRoutingCredential:async()=>({hmacKey:generatedKey,accessToken:"oauth-access",refreshToken:"oauth-refresh"})},
     {wakeRouting:async()=>assert.fail("verification must not wake")},
-    {externalConnectorsEnabled:true},
+    {externalConnectorsEnabled:async()=>true},
     {storeRoutingCredential:async(reference,value)=>stored.push([reference,value])},
   );
   const body={verification_token:"notion-verification-token"};
@@ -359,7 +359,7 @@ test("an unsigned Notion verification cannot replace a key that Notion already s
     {resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("verification must not enqueue")},
     {resolveHmac:async()=>current,resolveRoutingCredential:async()=>({hmacKey:current,accessToken:"oauth-access"})},
     {wakeRouting:async()=>assert.fail("verification must not wake")},
-    {externalConnectorsEnabled:true},
+    {externalConnectorsEnabled:async()=>true},
     {storeRoutingCredential:async()=>assert.fail("the verified key must not change")},
   );
   const send=verification_token=>{const body={verification_token};return controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(JSON.stringify(body)),headers:{"content-type":"application/json"}},body)};
@@ -376,7 +376,7 @@ test("custom routing ingress deduplicates the signed body when unsigned headers 
   const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"custom",kind:"CUSTOM",secret_reference:`secret://tenants/${tenantId}/routing/custom`};
   const dedupeKeys=[];
   const wakes=[];
-  const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async(_route,keyValue)=>{dedupeKeys.push(keyValue);return{job_id:"job-1",duplicate:dedupeKeys.length>1}}},{resolveHmac:async()=>hmacSecret},{wakeRouting:async tenant=>wakes.push(tenant)},{externalConnectorsEnabled:true});
+  const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async(_route,keyValue)=>{dedupeKeys.push(keyValue);return{job_id:"job-1",duplicate:dedupeKeys.length>1}}},{resolveHmac:async()=>hmacSecret},{wakeRouting:async tenant=>wakes.push(tenant)},{externalConnectorsEnabled:async()=>true});
   const request=(eventId,timestamp)=>({rawBody:new TextEncoder().encode(raw),headers:{"content-type":"application/json","x-wasalx-signature":`sha256=${signature}`,"x-wasalx-event-id":eventId,"x-wasalx-timestamp":timestamp}});
   assert.equal((await controller.routing("a".repeat(43),request("transport-one","1"),body)).duplicate,false);
   assert.equal((await controller.routing("a".repeat(43),request("transport-two",String(Date.now())),body)).duplicate,true);
@@ -384,6 +384,13 @@ test("custom routing ingress deduplicates the signed body when unsigned headers 
   assert.deepEqual(wakes,[tenantId]);
 });
 
-test("routing webhook rejects stale Zoho callbacks before enqueueing",async()=>{const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"zoho",kind:"ZOHO",secret_reference:`secret://tenants/${tenantId}/routing/zoho`};const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("must not enqueue")},{resolveHmac:async()=>"zoho-verification-token"},{wakeRouting:async()=>assert.fail("must not wake")},{externalConnectorsEnabled:true});const body={server_time:1,token:"zoho-verification-token"};await assert.rejects(()=>controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(JSON.stringify(body)),headers:{"content-type":"application/json"}},body),UnauthorizedException)});
+test("routing webhook rejects stale Zoho callbacks before enqueueing",async()=>{const route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"zoho",kind:"ZOHO",secret_reference:`secret://tenants/${tenantId}/routing/zoho`};const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("must not enqueue")},{resolveHmac:async()=>"zoho-verification-token"},{wakeRouting:async()=>assert.fail("must not wake")},{externalConnectorsEnabled:async()=>true});const body={server_time:1,token:"zoho-verification-token"};await assert.rejects(()=>controller.routing("a".repeat(43),{rawBody:new TextEncoder().encode(JSON.stringify(body)),headers:{"content-type":"application/json"}},body),UnauthorizedException)});
 
-test("routing webhook is hidden before lookup when external connectors are disabled",async()=>{const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>assert.fail("route lookup must not run")},{resolveHmac:async()=>assert.fail("secrets must not be resolved")},{wakeRouting:async()=>assert.fail("must not wake")});await assert.rejects(()=>controller.routing("a".repeat(43),{headers:{"content-type":"application/json"}},{}),NotFoundException)});
+test("routing webhook is hidden before its secret is read when external connectors are disabled",async()=>{
+  const asked=[],route={tenant_id:tenantId,source_state_id:"53000000-0000-4000-8000-000000000001",source_id:"crm",kind:"HTTP_JSON",secret_reference:`secret://tenants/${tenantId}/routing/crm`};
+  for(const connectors of [undefined,{externalConnectorsEnabled:async tenant=>{asked.push(tenant);return false}}]){
+    const controller=new WebhookIngressController({resolveClientRoutingWebhookRoute:async()=>route,enqueueClientRoutingWebhook:async()=>assert.fail("must not enqueue")},{resolveHmac:async()=>assert.fail("secrets must not be resolved")},{wakeRouting:async()=>assert.fail("must not wake")},connectors);
+    await assert.rejects(()=>controller.routing("a".repeat(43),{headers:{"content-type":"application/json"},rawBody:Buffer.from("{}")},{}),NotFoundException);
+  }
+  assert.deepEqual(asked,[tenantId]);
+});

@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 import { MediaUploadAdmission, WORKSPACE_INLINE_MEDIA_TYPES } from "@wasalx/core/media";
 import { readWorkspaceUpload, validateWorkspaceUpload, WORKSPACE_UPLOAD_TYPE } from "./workspace-binary.js";
 import { appendAudit, appendOperationAudit } from "./audit.js";
+import { requireFeature } from "./feature.guard.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
@@ -103,6 +104,7 @@ export class PortalWorkspaceController {
       await refuseGroupSetupDeletion(this.database, request.principal.tenantId, body.operation, body.input);
     }
     if (body.operation === "REPORT_SUMMARY" && !REPORT_ROLES.has(request.principal.role)) throw new ForbiddenException("Reports are unavailable");
+    if (body.operation === "REPORT_SUMMARY") await this.database.withTenant(request.principal.tenantId, client => requireFeature(client, "reports"));
     if (["HOURS_LIST", "TARGET_LIST", "RATING_SHOW"].includes(body.operation) && !can(request.principal.role, "settings:read"))
       throw new ForbiddenException("Workspace settings are unavailable");
     const identity = body.operation.startsWith("IDENTITY_");

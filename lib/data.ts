@@ -1,3 +1,4 @@
+import { matchesAuditFilter, type AuditFilter, type AuditPerson } from "./audit-filter.ts";
 import type { TriggerRule } from "./domain";
 import { scopeDashboard, type DashboardScope } from "./dashboard-scope.ts";
 import type { BotConversationPageQuery } from "./bot-conversations";
@@ -476,6 +477,10 @@ export async function commandBotConversation(id:string,input:Record<string,unkno
 export async function getClientRouting(){if(fixtureMode)return(await fixture()).getClientRouting();if(controlPlaneMode)return(await controlPlane()).getClientRouting();throw sitesPrivateDemoError("Client routing")}
 export async function getClientRoutingCatalog(query=""){if(controlPlaneMode)return(await controlPlane()).getClientRoutingCatalog(query);if(fixtureMode){const rows=await(await fixture()).getClientRouting();return{items:rows.map(item=>{const row={...item};delete row.definition;return row}),next_cursor:null}}throw sitesPrivateDemoError("Client routing")}
 export async function getClientRoutingVersion(id:string){if(controlPlaneMode)return(await controlPlane()).getClientRoutingVersion(id);if(fixtureMode){const row=(await(await fixture()).getClientRouting()).find(item=>String(item.id)===id);if(row)return row;throw new Error("Client routing version was not found")}throw sitesPrivateDemoError("Client routing")}
+/** Only the live control API switches features; elsewhere every feature is there. */
+export async function getWorkspaceFeatures(): Promise<{ features: Record<string, boolean> }> {
+  return controlPlaneMode && !fixtureMode ? (await controlPlane()).getWorkspaceFeatures() : { features: {} };
+}
 export async function getClientRoutingCapabilities(){if(fixtureMode)return(await fixture()).getClientRoutingCapabilities();if(controlPlaneMode)return(await controlPlane()).getClientRoutingCapabilities();throw sitesPrivateDemoError("Client routing capabilities")}
 export async function getClientRoutingSources(){if(fixtureMode)return(await fixture()).getClientRoutingSources();if(controlPlaneMode)return(await controlPlane()).getClientRoutingSources();throw sitesPrivateDemoError("Client routing source status")}
 export async function getClientRoutingIntegrations(){if(fixtureMode)return(await fixture()).getClientRoutingIntegrations();if(controlPlaneMode)return(await controlPlane()).getClientRoutingIntegrations();throw sitesPrivateDemoError("Client routing integrations")}
@@ -533,10 +538,80 @@ export async function getWorkspaceSettings(){
   throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
 }
 
+export async function getWorkspaceLogo(){
+  if(fixtureMode)return(await fixture()).getWorkspaceLogo();
+  if(controlPlaneMode)return(await controlPlane()).getWorkspaceLogo();
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
+export async function saveWorkspaceLogo(image:unknown){
+  if(fixtureMode)return(await fixture()).saveWorkspaceLogo(image);
+  if(controlPlaneMode)return(await controlPlane()).saveWorkspaceLogo(image);
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
+export async function removeWorkspaceLogo(){
+  if(fixtureMode)return(await fixture()).removeWorkspaceLogo();
+  if(controlPlaneMode)return(await controlPlane()).removeWorkspaceLogo();
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
 export async function updateWorkspaceSettings(input:Record<string,unknown>,actor:string){
   if(fixtureMode)return(await fixture()).updateWorkspaceSettings(input,actor);
   if(controlPlaneMode)return(await controlPlane()).updateWorkspaceSettings(input);
   throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
+export async function companySignIn(change:import("./company-sign-in").CompanySignInChange){
+  if(fixtureMode)return(await fixture()).companySignIn(change);
+  if(controlPlaneMode)return(await controlPlane()).companySignIn(change);
+  throw Object.assign(new Error("Tenant administration requires the managed service or the preview workspace"),{status:503});
+}
+
+/** Null where alerts are not stored: the preview workspace and the private demo. */
+export async function getNotifications(cursor:string|null){
+  return controlPlaneMode?(await controlPlane()).getNotifications(cursor):null;
+}
+
+export async function markNotificationsRead(input:Record<string,unknown>){
+  if(controlPlaneMode)return(await controlPlane()).markNotificationsRead(input);
+  throw Object.assign(new Error("Stored alerts require the managed service"),{status:503});
+}
+
+export async function getNotificationPreferences(){
+  return controlPlaneMode?(await controlPlane()).getNotificationPreferences():null;
+}
+
+export async function updateNotificationPreference(input:Record<string,unknown>){
+  if(controlPlaneMode)return(await controlPlane()).updateNotificationPreference(input);
+  throw Object.assign(new Error("Stored alerts require the managed service"),{status:503});
+}
+
+export async function getBillingOverview(){
+  if(fixtureMode)return(await import("./fixture-billing.ts")).fixtureBillingOverview();
+  if(controlPlaneMode)return(await controlPlane()).getBillingOverview();
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function getBillingInvoices(query: ListQuery){
+  if(fixtureMode)return fixtureListPage((await import("./fixture-billing.ts")).fixtureBillingInvoices(), query);
+  if(controlPlaneMode)return(await controlPlane()).getBillingInvoices(query);
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function exportBillingInvoices(){
+  if(controlPlaneMode)return(await controlPlane()).exportBillingInvoices();
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function getBillingInvoicePdf(id:string,document:string){
+  if(controlPlaneMode)return(await controlPlane()).getBillingInvoicePdf(id,document);
+  throw sitesPrivateDemoError("Billing");
+}
+
+export async function changeBilling(action:"plan"|"cancellation"|"profile",input:unknown){
+  if(controlPlaneMode)return(await controlPlane()).changeBilling(action,input);
+  throw sitesPrivateDemoError("Billing");
 }
 
 export async function getTeamAccess(){
@@ -554,6 +629,12 @@ export async function workspaceAccess(input:Record<string,unknown>){
 export async function getSupportAccessRequests(query: ListQuery){
   if(fixtureMode)return fixtureListPage(await (await fixture()).getSupportAccessRequests(), { ...query, limit: query.limit ?? "100" });
   if(controlPlaneMode)return(await controlPlane()).getSupportAccessRequests(query);
+  return { items: [], next_cursor: null };
+}
+
+export async function getReleases(query: ListQuery){
+  if(fixtureMode)return fixtureListPage(await (await fixture()).getReleases(), query);
+  if(controlPlaneMode)return(await controlPlane()).getReleases(query);
   return { items: [], next_cursor: null };
 }
 
@@ -583,30 +664,37 @@ function auditTargetFilter(targetId: string | undefined) {
   };
 }
 
-export async function exportAuditCsv(input:{from:string;to:string;limit:number;targetId?:string}){
+export async function exportAuditCsv(input:{from:string;to:string;limit:number;targetId?:string;filter?:AuditFilter}){
   if(controlPlaneMode)return(await controlPlane()).exportAuditCsv(input);
   const target = auditTargetFilter(input.targetId);
   const source=fixtureMode
     ? (await fixture()).getDashboardData().then(data=>data.audit.filter(target.matches))
     : all<Record<string,unknown>>(
-      `SELECT * FROM audit_events WHERE tenant_id = ? AND created_at >= ? AND created_at < ?${target.sql} ORDER BY created_at DESC LIMIT ?`,
-      TENANT_ID,input.from,input.to,...target.values,input.limit,
+      `SELECT * FROM audit_events WHERE tenant_id = ? AND created_at >= ? AND created_at < ?${target.sql} ORDER BY created_at DESC`,
+      TENANT_ID,input.from,input.to,...target.values,
     );
-  const rows=(await source).slice(0,input.limit);
+  const rows=(await source).filter(row=>matchesAuditFilter(row,input.filter??{})).slice(0,input.limit);
   return{body:auditCsv(rows),filename:`wasalx-audit-${input.from.slice(0,10)}-${input.to.slice(0,10)}.csv`};
 }
 
-export async function getAuditEvents(cursor?:{createdAt:string;id:string},routine:"include"|"exclude"="exclude",targetId?:string){
-  if(controlPlaneMode)return(await controlPlane()).getAuditEvents(cursor,routine,targetId);
+export async function getAuditEvents(cursor?:{createdAt:string;id:string},routine:"include"|"exclude"="exclude",targetId?:string,filter:AuditFilter={}){
+  if(controlPlaneMode)return(await controlPlane()).getAuditEvents(cursor,routine,targetId,filter);
   const target = auditTargetFilter(targetId);
   const rows=fixtureMode
     ? (await fixture()).getDashboardData().then(data=>data.audit.filter(target.matches))
     : all<Record<string,unknown>>(
-      `SELECT * FROM audit_events WHERE tenant_id = ? AND (? IS NULL OR (created_at,id) < (?,?))${target.sql} ORDER BY created_at DESC,id DESC LIMIT 100`,
+      `SELECT * FROM audit_events WHERE tenant_id = ? AND (? IS NULL OR (created_at,id) < (?,?))${target.sql} ORDER BY created_at DESC,id DESC`,
       TENANT_ID,cursor?.createdAt??null,cursor?.createdAt??null,cursor?.id??null,...target.values,
     );
   const resolved=await rows;
-  return resolved.filter(row=>!cursor||String(row.created_at)<cursor.createdAt||(String(row.created_at)===cursor.createdAt&&String(row.id)<cursor.id)).slice(0,100);
+  return resolved.filter(row=>matchesAuditFilter(row,filter)).filter(row=>!cursor||String(row.created_at)<cursor.createdAt||(String(row.created_at)===cursor.createdAt&&String(row.id)<cursor.id)).slice(0,100);
+}
+
+export async function getAuditPeople():Promise<AuditPerson[]>{
+  if(controlPlaneMode)return(await controlPlane()).getAuditPeople();
+  const rows:Record<string,unknown>[]=await getAuditEvents(undefined,"include");
+  const people=new Map(rows.filter(row=>row.actor_type==="USER"&&row.actor_id).map(row=>[String(row.actor_id),String(row.actor)]));
+  return[...people].map(([id,display_name])=>({id,display_name}));
 }
 
 export async function inviteTeamMember(input:Record<string,unknown>,actor:string,idempotencyKey:string){

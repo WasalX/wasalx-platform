@@ -11,13 +11,15 @@ import {
   invitationDeliverySecretsReady,
 } from "./provider.js";
 import { InvitationMailerProcessor } from "./processor.js";
+import { NotificationMailerProcessor } from "./notification-processor.js";
 import { PostgresInvitationMailerStore } from "./repository.js";
 import { SidecarMailerSecretResolver } from "./secrets.js";
 
 const config = loadInvitationMailerConfig();
 const store = new PostgresInvitationMailerStore(config.databaseUrl, config.tenantId);
 const secrets = new SidecarMailerSecretResolver(config.secretSidecarUrl, config.secretSidecarToken);
-const provider = ["smtp:", "smtps:"].includes(config.providerUrl.protocol)
+const smtp = ["smtp:", "smtps:"].includes(config.providerUrl.protocol);
+const provider = smtp
   ? new SmtpTransactionalEmailProvider(
     config.providerUrl,
     config.providerSecretReference,
@@ -27,6 +29,10 @@ const provider = ["smtp:", "smtps:"].includes(config.providerUrl.protocol)
   )
   : new HttpsTransactionalEmailProvider(config.providerUrl, config.providerSecretReference, secrets);
 const processor = new InvitationMailerProcessor(config, store, secrets, provider);
+// An HTTPS provider renders its own templates, so alerts wait until it has one for them.
+const notifications = smtp || config.notificationTemplateId
+  ? new NotificationMailerProcessor(config, store, provider)
+  : undefined;
 
 let stopping = false;
 let pollInFlight = false;
@@ -79,7 +85,10 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(config.port, "0.0.0.0", () => {
-  recordStructuredLog("info", "invitation_mailer.listening", { port: config.port });
+  recordStructuredLog("info", "invitation_mailer.listening", {
+    port: config.port,
+    notification_emails: notifications !== undefined,
+  });
 });
 schedule(0);
 
@@ -94,6 +103,10 @@ function schedule(delay: number) {
       recordMetric("wasalx_worker_heartbeat", 1, { component: "invitation_mailer" });
       if (result.claimed > 0) {
         recordStructuredLog("info", "invitation_mailer.batch_finished", result);
+      }
+      const alerts = await notifications?.drainOnce();
+      if (alerts && alerts.claimed > 0) {
+        recordStructuredLog("info", "notification_mailer.batch_finished", alerts);
       }
     } catch (error) {
       recordMetric("wasalx_worker_heartbeat", 0, { component: "invitation_mailer" });

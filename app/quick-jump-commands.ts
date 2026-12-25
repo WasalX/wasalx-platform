@@ -1,5 +1,10 @@
 import type { IconName } from "./MarketingIcon.tsx";
-import { SETTINGS_TABS, canAccessSettingsTab, visibleSettingsGroups, type SettingsTab } from "./places.ts";
+import {
+  SETTINGS_TABS,
+  canAccessSettingsTab,
+  visibleSettingsGroups,
+  type SettingsTab,
+} from "./places.ts";
 import { can, isTenantRole } from "../lib/tenant-permissions.ts";
 import { TENANT_VIEW_TITLES } from "../lib/tenant-view-titles.ts";
 import { canAccessTenantView, type TenantViewId } from "./quick-jump-access.ts";
@@ -29,10 +34,7 @@ export type QuickJumpWorkspaceOption = {
 };
 
 export type QuickJumpCommandGroup =
-  | "views"
-  | "sections"
-  | "triage"
-  | "workspaces";
+  "views" | "sections" | "triage" | "workspaces";
 
 export const SETTINGS_QUICK_JUMP_TABS = SETTINGS_TABS;
 
@@ -55,7 +57,7 @@ export type QuickJumpCommand =
       id: string;
       group: "sections";
       viewId: "settings" | "team";
-      tab: SettingsQuickJumpTab | "teams";
+      tab: SettingsQuickJumpTab | "teams" | "roles";
       label: string;
       description: string;
       keywords: readonly string[];
@@ -64,7 +66,7 @@ export type QuickJumpCommand =
       action: {
         type: "navigate";
         view: "settings" | "team";
-        target: { tab: SettingsQuickJumpTab | "teams" };
+        target: { tab: SettingsQuickJumpTab | "teams" | "roles" };
       };
     }
   | {
@@ -239,21 +241,27 @@ export function buildQuickJumpCommands({
     }
   }
 
-  const hasTeams = visibleSettingsGroups(role, isPrivateDemo).some((group) =>
-    group.sections.some((section) => section.id === "teams"),
+  // Settings sections that live in the team view.
+  const sections = visibleSettingsGroups(role, isPrivateDemo).flatMap(
+    (group) => group.sections,
   );
-  if (seenViews.has("team") && hasTeams) {
-    const label = t("shell.settings.teams");
+  for (const [tab, icon] of [
+    ["roles", "lock"],
+    ["teams", "people"],
+  ] as const) {
+    if (!seenViews.has("team") || !sections.some(({ id }) => id === tab))
+      continue;
+    const label = t(`shell.settings.${tab}`);
     commands.push({
-      id: "team:teams",
+      id: `team:${tab}`,
       group: "sections",
       viewId: "team",
-      tab: "teams",
+      tab,
       label,
       description: "",
       keywords: [t("shell.place.settings"), label],
-      icon: "people",
-      action: { type: "navigate", view: "team", target: { tab: "teams" } },
+      icon,
+      action: { type: "navigate", view: "team", target: { tab } },
     });
   }
 

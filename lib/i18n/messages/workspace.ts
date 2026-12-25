@@ -10,7 +10,10 @@ export const OUTSIDE_WORKSPACE = [
   "invitation",
   "marketing",
   "operator",
+  "operatorAudit",
+  "operatorBilling",
   "platform",
+  "platformSettings",
 ] as const;
 
 /** The text /app loads, one script for each language; other areas stay out. */

@@ -95,4 +95,11 @@ export const englishHomeMessages = {
   "home.notices.numbers": "Numbers",
   "home.notices.messages": "Messages",
   "home.notices.helpDesk": "Help desk",
+  "home.notices.new": "New",
+  "home.notices.earlier": "Earlier",
+  "home.notices.solved": "Solved",
+  "home.notices.readAll": "Mark all as read",
+  "home.notices.loadOlder": "Show older",
+  "home.notices.failed": "That did not work. Try again.",
+  "home.notices.choose": "Choose alerts",
 } as const;

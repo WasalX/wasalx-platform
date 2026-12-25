@@ -8,7 +8,7 @@ export const arabicOfficialAdminMessages = {
   "officialAdmin.templates.search": "ابحث في القوالب",
   "officialAdmin.templates.list": "القوالب المعتمدة",
   "officialAdmin.templates.approved": "معتمد",
-  "officialAdmin.templates.source": "تُكتب القوالب وتُعتمد في Meta.",
+  "officialAdmin.templates.source": "تراجع Meta كل قالب وتعتمده.",
   "officialAdmin.release.confirm": "هل تريد تحرير {name}؟",
   "officialAdmin.costs.month": "الشهر (UTC)",
   "officialAdmin.costs.custom": "اختر التواريخ",

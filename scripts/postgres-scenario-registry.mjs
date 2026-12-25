@@ -6,20 +6,21 @@ import { join } from "node:path";
 export const postgresScenarioGroups = [
   // Keep the shared fixtures and the direct-identity history from before migration 0171 together.
   [ // 88.4 s
-    "migrations", "sharedCore", "metaDirectIdentity", "metaTemplatePreparation", "listPaging",
+    "migrations", "sharedCore", "metaDirectIdentity", "metaTemplatePreparation", "messageTemplates", "listPaging",
     "metaAccountIdentitySuccessor", "metaCostHistoricalRepair", "metaLegacyNullBilling",
     "metaCostFactInterleavings", "metaAccountPolicy", "metaCostProducer", "metaCostTariffAdmissions",
-    "metaPricingObservations", "metaBillingDiagnostics", "nativeRouting",
+    "metaPricingObservations", "metaBillingDiagnostics", "nativeRouting", "tenantIsolation",
   ],
   [ // 88.3 s
     "metaLegacyMigration", "metaManagedSoftware", "metaTransitionOperatorReviews",
     "metaPublicTariffAcceptance", "postgresLoadRecovery", "metaCostRetention", "metaCostCustomerHistory",
-    "metaLifecycle/worker", "qualificationFixtures", "developerAccess",
+    "metaLifecycle/worker", "qualificationFixtures", "notifications", "developerAccess",
   ],
   [ // 88.2 s
     "metaCostStatements", "metaSignup", "metaDeletion", "metaCostAgedExpiry", "metaCostMoney",
     "metaTransitionSuccessors", "metaCostSelectorSemantics", "metaCostPrivacyFences",
-    "currentOperatorLocks", "nativeMembership", "wahaWorkerModeIdempotency",
+    "currentOperatorLocks", "billing", "nativeMembership", "wahaWorkerModeIdempotency",
+    "workspaceClosure", "platformSettings", "productReleases",
   ],
   [ // 88.2 s
     "metaCostFactAndBatchBounds", "metaNumberRelease", "metaCostSnapshotBound",

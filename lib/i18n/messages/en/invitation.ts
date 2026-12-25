@@ -13,6 +13,26 @@ export const englishInvitationMessages = {
     "Your invitation has not been used. Wait a moment, then reopen the link from your email.",
   "invitation.accept.retry": "Try again",
   "invitation.accept.signInInstead": "Sign in instead",
+  "invitation.account.title": "Join {workspace}",
+  "invitation.account.detail":
+    "Create your WasalX sign-in to accept the invitation.",
+  "invitation.account.email": "Email",
+  "invitation.account.firstName": "First name",
+  "invitation.account.lastName": "Last name",
+  "invitation.account.nameError":
+    "Enter a name of up to 60 characters, without symbols.",
+  "invitation.account.password": "Password",
+  "invitation.account.passwordHelp":
+    "At least 12 characters, with upper and lower case letters, a number and a symbol.",
+  "invitation.account.passwordError":
+    "Use at least 12 characters, with upper and lower case letters, a number and a symbol. It can’t be your email.",
+  "invitation.account.showPassword": "Show password",
+  "invitation.account.next":
+    "Next, sign in with this password and set up two-step sign-in. Have an authenticator app ready.",
+  "invitation.account.submit": "Create account",
+  "invitation.account.submitting": "Creating account…",
+  "invitation.account.failed":
+    "We couldn’t create your account. Your invitation is still valid. Try again in a moment.",
   "invitation.result.metadataTitle": "Invitation status",
   "invitation.result.expired.title":
     "This invitation has expired or was already used",
