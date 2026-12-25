@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["environment", "deploymentProfile", "podSecurityContext", "observability", "wahaBaseUrl", "wahaAdminSecretReference", "publicWebhookBaseUrl", "managedWaha", "connectorRetries", "externalRoutingConnectorsEnabled", "media", "portalDataBackend", "controlApiUrl", "portalCookieSecure", "portalPublicOrigin", "oidc", "platformOperatorOidc", "metering", "controlPlaneBackup", "workspaceProvider", "provisioner", "portal", "api", "worker", "invitationMailer", "identityPolicyActivator", "migration", "invitationMailerAllowedEgressCidrs", "identityPolicyAllowedEgressCidrs"],
+  "required": ["environment", "deploymentProfile", "podSecurityContext", "observability", "wahaBaseUrl", "wahaAdminSecretReference", "publicWebhookBaseUrl", "managedWaha", "connectorRetries", "externalRoutingConnectorsEnabled", "media", "portalDataBackend", "controlApiUrl", "portalCookieSecure", "portalPublicOrigin", "oidc", "platformOperatorOidc", "metering", "apiRateLimits", "controlPlaneBackup", "workspaceProvider", "provisioner", "portal", "api", "worker", "invitationMailer", "identityPolicyActivator", "migration", "invitationMailerAllowedEgressCidrs", "identityPolicyAllowedEgressCidrs"],
   "properties": {
     "metaSignupEnabled": { "type": "boolean" },
     "metaSignupCustomerConfigId": { "type": "string", "pattern": "^([0-9]{5,32})?$" },
@@ -232,7 +232,8 @@
         "tokenEndpoint": { "type": "string", "format": "uri", "pattern": "^https://" },
         "clientId": { "type": "string", "minLength": 1, "maxLength": 255 },
         "redirectUri": { "type": "string", "format": "uri", "pattern": "^https://" },
-        "maxAuthAgeSeconds": { "type": "string", "pattern": "^(?:[6-9][0-9]|[1-8][0-9]{2}|900)$" }
+        "maxAuthAgeSeconds": { "type": "string", "pattern": "^(?:[6-9][0-9]|[1-8][0-9]{2}|900)$" },
+        "ownerEmail": { "type": "string", "maxLength": 320, "pattern": "^(?:[^\\s@]+@[^\\s@]+)?$" }
       }
     },
     "metering": {
@@ -242,6 +243,17 @@
       "properties": {
         "catchupPeriodsPerTick": { "type": "string", "pattern": "^(?:[1-9]|1[0-2])$" },
         "reconcileIntervalMs": { "type": "string", "pattern": "^(?:1[0-9]{4}|[2-9][0-9]{4}|[12][0-9]{5}|300000)$" }
+      }
+    },
+    "apiRateLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trustedProxyHops", "memberPerMinute", "invitationsPerHour", "publicFailuresPerMinute"],
+      "properties": {
+        "trustedProxyHops": { "type": "string", "pattern": "^[1-5]$" },
+        "memberPerMinute": { "type": "string", "pattern": "^(?:[6-9][0-9]|[1-9][0-9]{2,4}|100000)$" },
+        "invitationsPerHour": { "type": "string", "pattern": "^(?:[1-9][0-9]{0,3}|10000)$" },
+        "publicFailuresPerMinute": { "type": "string", "pattern": "^(?:[1-9][0-9]{1,3}|10000)$" }
       }
     },
     "controlPlaneBackup": {

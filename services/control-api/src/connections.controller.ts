@@ -733,14 +733,12 @@ export class ConnectionsController {
               ps.onboarding_working_at,wr.state AS webhook_state,wr.admission_opened_at AS webhook_admission_opened_at,
               ${META_PROCESSED_MESSAGE_SQL} AS last_processed_provider_message_at,
               coalesce(meta_readiness.allowed,false) AS meta_routing_configuration_ready,meta_readiness.reason AS meta_routing_reason,
-              count(DISTINCT g.id)::int AS group_count
+              (SELECT count(*)::int FROM whatsapp_groups g WHERE g.tenant_id=$1 AND g.connection_id=c.id) AS group_count
          FROM connections c
-         LEFT JOIN whatsapp_groups g ON g.connection_id=c.id AND g.tenant_id=c.tenant_id
          LEFT JOIN provider_sessions ps ON ps.tenant_id=c.tenant_id AND ps.connection_id=c.id AND ps.ownership_state='ACTIVE'
          LEFT JOIN webhook_routes wr ON wr.tenant_id=c.tenant_id AND wr.connection_id=c.id
          ${META_READINESS_JOIN_SQL.replaceAll("__BINDING__","$2")}
         WHERE c.tenant_id=$1 AND c.id IN (SELECT id FROM page_ids)
-        GROUP BY c.id,ps.id,wr.id,meta_readiness.allowed,meta_readiness.reason
         ORDER BY c.created_at DESC,c.id DESC`,
       [tenantId,metaReadinessBinding(),cursor,limit+1],
     );

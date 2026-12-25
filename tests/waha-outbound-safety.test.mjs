@@ -5,7 +5,7 @@ import test from "node:test";
 import { readTenantPortalSource } from "./helpers/tenant-portal-source.mjs";
 import { BadRequestException } from "../services/control-api/node_modules/@nestjs/common/index.js";
 import { DeliveryProcessor } from "../services/connector-worker/dist/services/connector-worker/src/processor.js";
-import { wahaDeferralExpired } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
+import { OutboxRepository, wahaDeferralExpired } from "../services/connector-worker/dist/services/connector-worker/src/repository.js";
 import { parseControl,parsePolicy } from "../services/control-api/dist/waha-outbound-safety.controller.js";
 import { WahaOutboundSafetyService } from "../services/control-api/dist/waha-outbound-safety.service.js";
 
@@ -167,4 +167,26 @@ test("tenant operators can change only the existing audited group-initiation pol
   }
   assert.match(screen,/reason\.trim\(\)\.length<3/);
   assert.match(screen,/data-unsaved=\{dirty\|\|undefined\}/);
+});
+
+test("the platform stop holds official WhatsApp API replies in the queue",async()=>{
+  for(const enabled of [false,null,true]){
+    const queries=[];
+    const repository=Object.create(OutboxRepository.prototype);
+    repository.tenant=async(_tenantId,work)=>work({query:async(sql,values)=>{
+      queries.push({sql,values});
+      if(sql.startsWith("SELECT state FROM connections"))return{rows:[{state:"WORKING"}],rowCount:1};
+      if(sql.includes("app.platform_sending_enabled()"))return{rows:[{enabled}],rowCount:1};
+      const changesDelivery=sql.includes("SET state='QUEUED'")||sql.includes("SET state='SENDING'");
+      return{rows:[],rowCount:changesDelivery?1:0};
+    }});
+    repository.metaDeliveryContextCurrent=async()=>true;repository.metaBillingCurrent=async()=>true;
+    const allowed=await repository.beginSend({id:"delivery",tenantId:"tenant",connectionId:"connection",attempts:1,provider:"meta"},"lease");
+    assert.equal(allowed,enabled===true);
+    assert.equal(queries.some(({sql})=>sql.includes("SET state='SENDING'")),enabled===true);
+    const held=queries.find(({sql})=>sql.includes("SET state='QUEUED'"));
+    assert.equal(Boolean(held),enabled!==true);
+    if(held)assert.ok(Date.parse(held.values[0])>Date.now(),"A held reply is tried again later");
+    assert.equal(queries.some(({sql})=>sql.startsWith("DELETE FROM delivery_attempts")),enabled!==true);
+  }
 });

@@ -1,6 +1,6 @@
 # Feature flags
 
-Operators switch product features for everyone or for chosen workspaces under **Settings** in the operator console.
+Operators switch product features for everyone or for chosen workspaces under **Settings** in the operator console. This needs the `settings:manage` permission.
 
 - The keys and defaults are in [product-features.ts](../packages/core/src/product-features.ts). Add a feature there, with its names in the operator console messages.
 - `app.feature_enabled(key, default)` is the only check. It answers for the current workspace. Off for everyone wins, then the workspace's own setting, then the platform setting. With nothing stored, the default applies.

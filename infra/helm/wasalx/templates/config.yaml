@@ -138,9 +138,14 @@ data:
   PLATFORM_OPERATOR_OIDC_TOKEN_ENDPOINT: {{ default (printf "%s/protocol/openid-connect/token" (trimSuffix "/" .Values.platformOperatorOidc.issuer)) .Values.platformOperatorOidc.tokenEndpoint | quote }}
   PLATFORM_OPERATOR_OIDC_CLIENT_ID: {{ .Values.platformOperatorOidc.clientId | quote }}
   PLATFORM_OPERATOR_OIDC_REDIRECT_URI: {{ .Values.platformOperatorOidc.redirectUri | quote }}
+  PLATFORM_OWNER_EMAIL: {{ .Values.platformOperatorOidc.ownerEmail | quote }}
   PLATFORM_OPERATOR_MAX_AUTH_AGE_SECONDS: {{ .Values.platformOperatorOidc.maxAuthAgeSeconds | quote }}
   METERING_CATCHUP_PERIODS_PER_TICK: {{ .Values.metering.catchupPeriodsPerTick | quote }}
   METERING_RECONCILE_INTERVAL_MS: {{ .Values.metering.reconcileIntervalMs | quote }}
+  TRUSTED_PROXY_HOPS: {{ .Values.apiRateLimits.trustedProxyHops | quote }}
+  RATE_LIMIT_MEMBER_PER_MINUTE: {{ .Values.apiRateLimits.memberPerMinute | quote }}
+  RATE_LIMIT_INVITATIONS_PER_HOUR: {{ .Values.apiRateLimits.invitationsPerHour | quote }}
+  RATE_LIMIT_PUBLIC_FAILURES_PER_MINUTE: {{ .Values.apiRateLimits.publicFailuresPerMinute | quote }}
 {{- if .Values.provisioner.enabled }}
   PROVISIONING_DRIVER_URL: {{ printf "http://wasalx-tenant-provisioner:%v" .Values.provisioner.port | quote }}
   PROVISIONING_DRIVER_TIMEOUT_MS: {{ .Values.provisioner.driverTimeoutMs | quote }}

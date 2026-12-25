@@ -61,6 +61,7 @@ import {verifyMetaTransitionSuccessors} from "../tests/meta-account-transition-s
 import {verifyMetaAccountIdentitySuccessorPostgres} from "../tests/meta-account-identity-successor-postgres.mjs";
 import {verifyMetaTransitionOperatorReviews} from "../tests/meta-transition-operator-postgres.mjs";
 import {verifyMetaTemplatePreparation} from "../tests/meta-template-preparation-postgres.mjs";
+import { verifyTenantIsolation } from "../tests/tenant-isolation-postgres.mjs";
 import { verifyListPaging } from "../tests/list-paging-postgres.mjs";
 import {verifyMetaLegacyMigration} from "../tests/meta-legacy-migration-postgres.mjs";
 import {verifyMetaTransitionObserverRenewal} from "../tests/meta-account-transition-observer-postgres.mjs";
@@ -75,6 +76,7 @@ import {seedNotionOAuthUpgrade,verifyNotionOAuthUpgrade} from "../tests/notion-o
 import { verifyOperatorUuidReplays } from "../tests/operator-uuid-replay-postgres.mjs";
 import { verifyPlatformSettings } from "../tests/platform-settings-postgres.mjs";
 import { verifyWahaWorkerModeIdempotency } from "../tests/waha-worker-mode-postgres.mjs";
+import { verifyWorkspaceClosure } from "../tests/workspace-closure-postgres.mjs";
 
 const { shard, report } = parsePostgresShardArgs(process.argv.slice(2));
 const executed = [];
@@ -6141,6 +6143,22 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
     console.error("WAHA worker mode PostgreSQL failed", error);
   }
 }
+if (shouldRun("workspaceClosure")) {
+  try {
+    const result = await runRegisteredScenario("workspaceClosure", () =>
+      verifyWorkspaceClosure({
+        adminUrl,
+        platformUrl: platformOperationsUrl.toString(),
+        provisioningUrl: provisioningUrl.toString(),
+        workerUrl: connectorWorkerUrl.toString(),
+      }),
+    );
+    console.log(JSON.stringify({ workspaceClosure: result }));
+  } catch (error) {
+    metaLifecycleFailures.push(error);
+    console.error("Workspace closing PostgreSQL failed", error);
+  }
+}
   // Lifecycle rotation retains append-only audit fixtures until the owned database is removed.
   // Run them after shared scheduler inventory assertions so no fixture changes their expected work set.
   for(const [name,verify] of [
@@ -6201,6 +6219,8 @@ if (shouldRun("wahaWorkerModeIdempotency")) {
     ["listPaging",()=>verifyListPaging({...metaCostOptions,cleanupUrl:cleanupUrl.toString()})],
     ["metaLegacyMigration",()=>verifyMetaLegacyMigration({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:managedRuntimeEvidence})],
     ["metaTransitionOperatorReviews",()=>verifyMetaTransitionOperatorReviews({adminUrl,workerConfig:connectorWorkerConfig,appUrl,cleanupUrl:cleanupUrl.toString(),platformOperationsUrl:platformOperationsUrl.toString(),runtimeEvidence:syntheticMetaManagedRuntimeEvidence()})],
+    // Last, so it sweeps the rows the other scenarios leave behind.
+    ["tenantIsolation",()=>verifyTenantIsolation(metaCostOptions)],
   ]){
     if(!shouldRun(name))continue;
     try{console.log(JSON.stringify({[name]:await runRegisteredScenario(name,verify)}))}catch(error){metaLifecycleFailures.push(error);console.error(`Meta PostgreSQL ${name} failed`,error)}
