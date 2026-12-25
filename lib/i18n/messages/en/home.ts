@@ -7,6 +7,7 @@ export const englishHomeMessages = {
   "home.longest": "Longest wait",
   "home.nobody": "Nobody",
   "home.firstReply": "Usual first reply",
+  "home.withinTarget": "Within target",
   "home.phoneAnswered": "{answered} of {count} answered",
   "home.phoneWaiting": "{count} waiting",
   "home.numbersWorking": "Numbers working",

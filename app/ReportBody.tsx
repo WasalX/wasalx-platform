@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { formatDateTime, formatNumber } from "../lib/i18n/format";
-import type { ReportSummary } from "../lib/reports-contract";
+import { withinTarget, type ReportSummary } from "../lib/reports-contract";
 import { Card, SectionHead } from "./design-system/kit";
 import { Button } from "./design-system/primitives";
 import { useI18n } from "./I18nProvider";
@@ -45,6 +45,14 @@ function Rating({ value }: { value: number | null }) {
   );
 }
 
+function Bar({ share }: { share: number }) {
+  return (
+    <span aria-hidden="true" className={styles.bar}>
+      <i style={{ inlineSize: `${Math.max(2, share * 100)}%` }} />
+    </span>
+  );
+}
+
 function Kpi({
   children,
   detail,
@@ -69,7 +77,8 @@ export function ReportBody({ report }: { report: ReportSummary }) {
   const { locale, t } = useI18n();
   const [asTable, setAsTable] = useState(false);
   const [everyone, setEveryone] = useState(false);
-  const { totals } = report;
+  const { totals, top_tags: tags } = report;
+  const within = withinTarget(totals);
   const number = (value: number) => formatNumber(value, locale);
   const slowest = Math.max(
     ...report.by_team.map((team) => team.first_reply_median_seconds ?? 0),
@@ -91,6 +100,16 @@ export function ReportBody({ report }: { report: ReportSummary }) {
           <Kpi label={t("reports.firstReply")}>
             <Duration seconds={totals.first_reply_median_seconds} />
           </Kpi>
+          {within === null ? null : (
+            <Kpi
+              detail={t("reports.withTarget", {
+                count: number(totals.first_replies_with_target!),
+              })}
+              label={t("reports.withinTarget")}
+            >
+              {formatNumber(within / 100, locale, { style: "percent" })}
+            </Kpi>
+          )}
           <Kpi label={t("reports.closeTime")}>
             <Duration seconds={totals.close_median_seconds} />
           </Kpi>
@@ -178,13 +197,9 @@ export function ReportBody({ report }: { report: ReportSummary }) {
                       <Duration seconds={team.first_reply_median_seconds} />
                       {team.first_reply_median_seconds === null ||
                       report.by_team.length < 2 ? null : (
-                        <span aria-hidden="true" className={styles.bar}>
-                          <i
-                            style={{
-                              inlineSize: `${Math.max(2, (team.first_reply_median_seconds / slowest) * 100)}%`,
-                            }}
-                          />
-                        </span>
+                        <Bar
+                          share={team.first_reply_median_seconds / slowest}
+                        />
                       )}
                     </td>
                     <td data-label={t("reports.closed")}>
@@ -198,6 +213,40 @@ export function ReportBody({ report }: { report: ReportSummary }) {
             <p className={styles.note}>{t("reports.noTeams")}</p>
           )}
         </Card>
+
+        {tags ? (
+          <Card aria-labelledby="reports-top-tags">
+            <SectionHead id="reports-top-tags" title={t("reports.topTags")} />
+            {tags.length ? (
+              <table
+                className={`${styles.table} ${styles.tags}`}
+                data-compact="true"
+              >
+                <thead>
+                  <tr>
+                    <th scope="col">{t("reports.tag")}</th>
+                    <th scope="col">{t("reports.conversations")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tags.map((tag) => (
+                    <tr key={tag.name}>
+                      <th scope="row">
+                        <bdi>{tag.name}</bdi>
+                        <Bar
+                          share={tag.conversations / tags[0].conversations}
+                        />
+                      </th>
+                      <td>{number(tag.conversations)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className={styles.note}>{t("reports.noTags")}</p>
+            )}
+          </Card>
+        ) : null}
 
         <Card aria-labelledby="reports-by-person">
           <SectionHead id="reports-by-person" title={t("reports.byPerson")} />

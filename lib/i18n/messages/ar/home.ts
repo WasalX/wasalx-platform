@@ -7,6 +7,7 @@ export const arabicHomeMessages = {
   "home.longest": "أطول انتظار",
   "home.nobody": "لا أحد",
   "home.firstReply": "أول رد عادةً",
+  "home.withinTarget": "ضمن الهدف",
   "home.phoneAnswered": "تم الرد على {answered} من {count}",
   "home.phoneWaiting": "{count} بالانتظار",
   "home.numbersWorking": "الأرقام العاملة",

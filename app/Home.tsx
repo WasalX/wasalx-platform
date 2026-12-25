@@ -16,9 +16,10 @@ import {
 import { Button } from "./design-system/primitives";
 import { formatInitials, formatNumber } from "../lib/i18n/format.ts";
 import { connectionIsReady } from "../lib/connection-readiness.ts";
-import type {
-  WaitingConversation,
-  WaitingSummary,
+import {
+  withinTarget,
+  type WaitingConversation,
+  type WaitingSummary,
 } from "../lib/reports-contract";
 import {
   attentionItems,
@@ -133,7 +134,7 @@ export function HomeScreen({
         />
       ) : null}
       {quiet ? null : waiting ? (
-        <Figures numbers={numbers} waiting={waiting} />
+        <Figures numbers={numbers} supervisor={supervisor} waiting={waiting} />
       ) : numbers.state === "loading" ? (
         <div className={styles.loading} role="status">
           <span className="sr-only">{t("home.loading")}</span>
@@ -271,9 +272,11 @@ function figure(text: string) {
 
 function Figures({
   numbers: { today, week },
+  supervisor,
   waiting,
 }: {
   numbers: HomeNumbers;
+  supervisor: boolean;
   waiting: WaitingSummary;
 }) {
   const { t, locale } = useI18n();
@@ -287,6 +290,7 @@ function Figures({
   const longest = since ? waitSeconds(since, now) : null;
   const all = today && today.conversations > 0 ? today : null;
   const share = all ? all.answered / all.conversations : undefined;
+  const within = supervisor && today ? withinTarget(today) : null;
   const reply = week?.first_reply_median_seconds;
   const tiles: Tile[] = [
     {
@@ -318,29 +322,38 @@ function Figures({
           : figure(shortWait(longest, locale)),
       late: longest !== null && longest >= LONG_WAIT_SECONDS,
     });
-  if (reply !== null && reply !== undefined)
+  // A supervisor follows the reply target; without one, the usual first reply stays.
+  if (within !== null)
+    tiles.push({
+      id: "within",
+      label: t("home.withinTarget"),
+      value: formatNumber(within / 100, locale, { style: "percent" }),
+    });
+  else if (reply !== null && reply !== undefined)
     tiles.push({
       id: "reply",
       label: t("home.firstReply"),
       value: figure(shortWait(reply, locale)),
     });
+  // The short phone card has no room for the target, so its figures stay as tiles.
+  const short = within === null ? all : null;
   return (
     <>
-      <Tiles hero={all !== null} tiles={tiles} />
-      {all ? (
+      <Tiles hero={short !== null} tiles={tiles} />
+      {short ? (
         <Card as="div" className={styles.phoneOnly}>
           <p>
             <b>
               {t("home.phoneAnswered", {
-                answered: count(all.answered),
-                count: count(all.conversations),
+                answered: count(short.answered),
+                count: count(short.conversations),
               })}
             </b>
             <span>
               {t("home.phoneWaiting", { count: count(waiting.totals.waiting) })}
             </span>
           </p>
-          <Bar share={all.answered / all.conversations} />
+          <Bar share={short.answered / short.conversations} />
         </Card>
       ) : null}
     </>
