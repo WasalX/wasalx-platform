@@ -734,7 +734,9 @@ function TenantWasalXApp({
       const next = visibleViewIds.split(",").includes(requested) ? requested : landing;
       const tabParameter = new URL(window.location.href).searchParams.get("tab");
       const requestedTab = validSectionTab(next, tabParameter, role, isPrivateDemo);
-      const sectionChanged = Boolean(event) && next === view && requestedTab !== sectionTab;
+      // The router can re-render during Back and drop this listener before it hears the event, so the address is compared on every run.
+      const sectionChanged = next === view && requestedTab !== sectionTab &&
+        (Boolean(event) || settingsSectionOf(next, requestedTab, role, isPrivateDemo) !== settingsSectionOf(view, sectionTab, role, isPrivateDemo));
       if ((next !== view || sectionChanged) && !confirmUnsavedNavigation(t("tenant.settings.confirmLeave"))) {
         window.history.pushState({ wasalxView: view }, "", navigationUrl(window.location.href, view, {
           connection: selectedConnectionId ?? undefined,
@@ -752,8 +754,8 @@ function TenantWasalXApp({
         const account = Boolean((event.state as { wasalxAccount?: boolean } | null)?.wasalxAccount);
         setAccountOpen(account);
         if (accountOpen && !account && next === view && !sectionChanged) window.requestAnimationFrame(() => accountTriggerRef.current?.focus({ preventScroll: true }));
-        setSectionTab(requestedTab);
       }
+      setSectionTab(requestedTab);
       const url = new URL(window.location.href);
       setView(next);
       setQuery(next === "groups" ? readUrlQueryParam(url.searchParams, "q") : "");
@@ -766,7 +768,7 @@ function TenantWasalXApp({
       if (requested !== next || invalidTarget || nextUrl.search !== url.search) {
         window.history.replaceState({ wasalxView: next }, "", nextUrl);
       }
-      if (event && (next !== view || sectionChanged)) focusPageHeading();
+      if (sectionChanged || (event && next !== view)) focusPageHeading();
     };
     restore();
     window.addEventListener("popstate", restore);
