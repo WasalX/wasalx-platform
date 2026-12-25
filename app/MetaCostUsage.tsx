@@ -90,8 +90,8 @@ export function MetaCostUsage({
     return Array.from({ length: 12 }, (_, back) => utcMonth(now, back));
   });
   const [window, setWindow] = useState(months[0]!),
-    [customPeriod, setCustomPeriod] = useState(Boolean(platform)),
-    accountChosen = useRef(!connectionName);
+    [customPeriod, setCustomPeriod] = useState(false),
+    accountChosen = useRef(!connectionName && !platform);
   const [loaded, setLoaded] = useState<{
       scope: string;
       value: CostUsage;
@@ -146,9 +146,10 @@ export function MetaCostUsage({
           setAccounts(choices);
           if (!accountChosen.current) {
             accountChosen.current = true;
-            const own = choices.filter((item) =>
-              item.names.includes(connectionName!),
-            );
+            // An operator starts on the first account; a connection on its own one.
+            const own = platform
+              ? choices.slice(0, 1)
+              : choices.filter((item) => item.names.includes(connectionName!));
             if (own.length === 1) setAccount(own[0]!.id);
           }
         }
@@ -318,6 +319,10 @@ export function MetaCostUsage({
       {loading ? <p role="status">{t("cost.loading")}</p> : null}
       {snapshot ? (
         <>
+          {management?.(snapshot, account, {
+            from: `${window.from}:00.000Z`,
+            to: `${window.to}:00.000Z`,
+          })}
           {costSummaries(snapshot).map((group) => (
             <Card
               as="div"
@@ -482,10 +487,6 @@ export function MetaCostUsage({
               canExport={canExport}
             />
           ) : null}
-          {management?.(snapshot, account, {
-            from: `${window.from}:00.000Z`,
-            to: `${window.to}:00.000Z`,
-          })}
         </>
       ) : null}
     </div>

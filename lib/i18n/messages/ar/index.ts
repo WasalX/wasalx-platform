@@ -37,6 +37,7 @@ import { arabicEntryMessages } from "./entry.ts";
 import { arabicEventRulesMessages } from "./event-rules.ts";
 import { arabicConversationSetupMessages } from "./conversation-setup.ts";
 import { arabicOperatorMessages } from "./operator.ts";
+import { arabicOperatorToolsMessages } from "./operator-tools.ts";
 import { arabicQuickRepliesMessages } from "./quick-replies.ts";
 import { arabicAccountMessages } from "./account.ts";
 
@@ -78,6 +79,7 @@ export const arabicMessages = {
   ...arabicEventRulesMessages,
   ...arabicConversationSetupMessages,
   ...arabicOperatorMessages,
+  ...arabicOperatorToolsMessages,
   ...arabicQuickRepliesMessages,
   ...arabicAccountMessages,
 } as const satisfies DictionaryFor<typeof englishMessages>;
