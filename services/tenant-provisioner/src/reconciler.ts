@@ -11,7 +11,7 @@ import {
   type WorkspaceSpec,
 } from "./types.js";
 
-const CONDITION_BY_STEP: Record<ProvisioningStep | "suspend" | "resume_prepare" | "resume", string> = {
+const CONDITION_BY_STEP: Record<ProvisioningStep | "suspend" | "resume_prepare" | "resume" | "remove", string> = {
   identity: "IdentityReady",
   database: "DatabaseReady",
   search: "SearchReady",
@@ -25,6 +25,7 @@ const CONDITION_BY_STEP: Record<ProvisioningStep | "suspend" | "resume_prepare" 
   suspend: "Suspended",
   resume_prepare: "ResumePrepared",
   resume: "Resumed",
+  remove: "Removed",
 };
 
 type ReconcilerRuntime = {
@@ -110,13 +111,7 @@ export function desiredResource(
   resourceVersion?: string,
 ): TenantWorkspace {
   const compact = request.tenantId.replaceAll("-", "");
-  const desiredStep = request.action === "PROVISION"
-    ? request.step
-    : request.action === "SUSPEND"
-      ? "suspend"
-      : request.resumePhase === "PREPARE"
-        ? "resume_prepare"
-        : "resume_publish";
+  const desiredStep = desiredStepOf(request);
   if (!desiredStep) throw new ProvisionerError(400, "STEP_REQUIRED", "A provisioning step is required.");
   const hostname = `${request.spec.tenant.slug}.${config.workspaceBaseDomain}`;
   if (hostname.length > 253) {
@@ -183,7 +178,7 @@ export function desiredResource(
       backupPolicy: "daily-encrypted",
       retentionDays: request.spec.tenant.retentionDays,
     },
-    desiredState: request.action === "SUSPEND" ? "Suspended" : "Active",
+    desiredState: request.action === "SUSPEND" ? "Suspended" : request.action === "REMOVE" ? "Removed" : "Active",
   };
   return {
     apiVersion: "platform.wasalx.io/v1alpha1",
@@ -227,13 +222,7 @@ function validateExisting(
     existing.fencingToken === request.fencingToken &&
     (existing.operationId !== request.operationId ||
       existing.action !== request.action ||
-      existing.desiredStep !== (request.action === "PROVISION"
-        ? request.step
-        : request.action === "SUSPEND"
-          ? "suspend"
-          : request.resumePhase === "PREPARE"
-            ? "resume_prepare"
-            : "resume_publish") ||
+      existing.desiredStep !== desiredStepOf(request) ||
       existing.resumePhase !== request.resumePhase ||
       existing.idempotencyKey !== request.idempotencyKey)
   ) {
@@ -310,7 +299,7 @@ function conditionFor(workspace: TenantWorkspace, type: string) {
 function validateOutputs(
   config: ProvisionerConfig,
   request: TenantProvisioningRequest,
-  step: ProvisioningStep | "suspend" | "resume_prepare" | "resume",
+  step: ProvisioningStep | "suspend" | "resume_prepare" | "resume" | "remove",
   value: unknown,
   now: number,
 ) {
@@ -377,6 +366,12 @@ function validateOutputs(
       isoDate(output.suspended_at);
       recentDate(output.suspended_at, now);
       break;
+    case "remove":
+      exact(output.removed, true);
+      exact(output.volumes_removed, true);
+      isoDate(output.removed_at);
+      recentDate(output.removed_at, now);
+      break;
     case "resume_prepare":
       exact(output.prepared, true);
       exact(output.credentials_enabled, true);
@@ -409,7 +404,7 @@ function recentDate(value: unknown, now: number) {
   if (timestamp < now - 300_000 || timestamp > now + 60_000) invalidOutput();
 }
 
-const OUTPUT_KEYS: Record<ProvisioningStep | "suspend" | "resume_prepare" | "resume", readonly string[]> = {
+const OUTPUT_KEYS: Record<ProvisioningStep | "suspend" | "resume_prepare" | "resume" | "remove", readonly string[]> = {
   identity: ["identity_id", "oidc_client_id", "oidc_secret_reference"],
   database: ["database_reference", "database_role", "database_secret_reference"],
   search: ["search_namespace", "search_secret_reference"],
@@ -423,9 +418,18 @@ const OUTPUT_KEYS: Record<ProvisioningStep | "suspend" | "resume_prepare" | "res
   suspend: ["suspended", "credentials_disabled", "workloads_scaled_to_zero", "ingress_disabled", "suspended_at"],
   resume_prepare: ["prepared", "credentials_enabled", "workloads_ready", "healthy", "isolation_verified", "zammad_base_url", "provider_resumed_at", "checked_at"],
   resume: ["resumed", "ingress_enabled", "healthy", "isolation_verified", "zammad_base_url", "resumed_at", "checked_at"],
+  remove: ["removed", "volumes_removed", "removed_at"],
 };
 
+function desiredStepOf(request: TenantProvisioningRequest) {
+  if (request.action === "PROVISION") return request.step;
+  if (request.action === "SUSPEND") return "suspend" as const;
+  if (request.action === "REMOVE") return "remove" as const;
+  return request.resumePhase === "PREPARE" ? "resume_prepare" as const : "resume_publish" as const;
+}
+
 function requestKey(request: TenantProvisioningRequest) {
+  if (request.action === "REMOVE") return "remove" as const;
   if (request.action === "SUSPEND") return "suspend" as const;
   if (request.action === "RESUME") {
     return request.resumePhase === "PREPARE" ? "resume_prepare" as const : "resume" as const;

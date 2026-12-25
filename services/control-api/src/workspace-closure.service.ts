@@ -33,7 +33,10 @@ export class WorkspaceClosureService
     if (this.running) return;
     this.running = true;
     try {
-      const result = await this.operations.advanceWorkspaceClosures();
+      const result = await this.operations.advanceWorkspaceClosures(
+        // Off until it is proven on a test cluster: what it deletes cannot be restored.
+        process.env.WORKSPACE_STORAGE_REMOVAL_ENABLED === "true",
+      );
       if (Number(result.failed) > 0) {
         recordStructuredLog("error", "workspace_closure.step_failed", {
           error_code: String(result.error_code),

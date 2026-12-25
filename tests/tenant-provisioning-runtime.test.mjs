@@ -553,6 +553,44 @@ test("stale fences cannot complete and suspension remains driver-backed", async 
   ]);
 });
 
+test("removing a closed workspace is driver-backed and needs its own evidence", async () => {
+  const calls = [];
+  await executeProvisioningTask(
+    store({
+      completeSuspension: async () => assert.fail("A removal is not a suspension"),
+      completeRemoval: async (_task, actualLease, outputs) => {
+        calls.push(`complete:${actualLease}:${outputs.removed}`);
+        return true;
+      },
+    }),
+    {
+      isConfigured: () => true,
+      execute: async (request) => {
+        calls.push(`driver:${request.action}:${request.idempotencyKey}`);
+        return { outputs: { removed: true } };
+      },
+    },
+    leaseId,
+    task({ action: "REMOVE", status: "REMOVING" }),
+  );
+  assert.deepEqual(calls, [
+    `driver:REMOVE:remove:${tenantId}:${operationId}`,
+    `complete:${leaseId}:true`,
+  ]);
+  const request = {
+    version: 1, operationId, zammadInstanceId, tenantId,
+    action: "REMOVE", fencingToken: 8, idempotencyKey: `remove:${tenantId}:${operationId}`,
+    spec: persistedSpec, priorResults: {},
+    completedSteps: ["identity", "database", "search", "storage", "secrets", "zammad", "package", "oidc", "defaults", "health"],
+  };
+  assert.equal(parseProvisionerRequest(request).action, "REMOVE");
+  assert.throws(() => parseProvisionerRequest({ ...request, completedSteps: [] }), /completely provisioned/u);
+  assert.throws(
+    () => parseProvisionerRequest({ ...request, idempotencyKey: `suspend:${tenantId}:${operationId}` }),
+    /idempotency/u,
+  );
+});
+
 test("provisioning retries the failed step with the same key and retains completed work through health", async () => {
   const steps = ["identity", "database", "search", "storage", "secrets", "zammad", "package", "oidc", "defaults", "health"];
   const completedSteps = [];

@@ -16,7 +16,7 @@ export const tenantProvisioningSteps = [
 ] as const;
 
 export type TenantProvisioningStep = (typeof tenantProvisioningSteps)[number];
-export type TenantProvisioningAction = "PROVISION" | "SUSPEND" | "RESUME";
+export type TenantProvisioningAction = "PROVISION" | "SUSPEND" | "RESUME" | "REMOVE";
 export type TenantResumePhase = "PREPARE" | "PUBLISH";
 
 export type TenantProvisioningRelease = {

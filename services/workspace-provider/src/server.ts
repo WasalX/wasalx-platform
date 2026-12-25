@@ -18,7 +18,7 @@ export function createWorkspaceProviderHandler(service: WorkspaceProviderService
         return;
       }
       await authenticator.authenticate(header(request.headers.authorization));
-      const route = /^\/internal\/v1\/tenant-workspaces\/([0-9a-f-]{36})\/actions\/([a-z]+)$/u.exec(url.pathname);
+      const route = /^\/internal\/v1\/tenant-workspaces\/([0-9a-f-]{36})\/actions\/([a-z_]+)$/u.exec(url.pathname);
       if (request.method !== "POST" || !route) throw new ProviderError(404, "NOT_FOUND", "Not found.");
       if (request.headers["x-wasalx-tenant-id"] !== undefined || request.headers["x-wasalx-user-id"] !== undefined) {
         throw new ProviderError(400, "TENANT_SESSION_FORBIDDEN", "Tenant-session headers are not accepted.");

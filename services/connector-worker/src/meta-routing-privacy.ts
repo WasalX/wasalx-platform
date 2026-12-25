@@ -1,3 +1,4 @@
+import { exportRows, type ExportRows } from "./privacy-export-parts.js";
 import type { PoolClient } from "pg";
 import type { PrivacyJob } from "./privacy-repository.js";
 
@@ -57,19 +58,19 @@ export async function finalizeMetaRoutingPrivacy(client:PoolClient,job:PrivacyJo
       AND target.job_id=$2 AND target.target_type='META_ROUTING_ACTION' AND target.target_id=action.id::text)`,[job.tenantId,job.id]);
 }
 
-export async function exportMetaRoutingPrivacy(client:PoolClient,tenantId:string,all:boolean,participants:string[]){
-  const events=(await client.query(`SELECT source.id,source.connection_id,source.meta_routing_evidence,source.received_at,
+export async function exportMetaRoutingPrivacy(client:PoolClient,tenantId:string,all:boolean,participants:string[],rows:ExportRows=exportRows(client,undefined,{})){
+  const tooLarge=()=>new Error("Routing export exceeds the supported scope");
+  const events=await rows("metaRouting.events",["id"],`SELECT source.id,source.connection_id,source.meta_routing_evidence,source.received_at,
     (SELECT jsonb_build_object('claim','PRIMARY_DELIVERY','appId',admission.app_id,'runtime',admission.runtime_binding,
       'observedAt',admission.observed_at,'createdAt',admission.created_at)
      FROM meta_primary_delivery_admissions admission WHERE admission.tenant_id=source.tenant_id AND admission.source_event_id=source.id) AS primary_delivery
     FROM event_inbox source
     WHERE source.tenant_id=$1 AND source.meta_routing_evidence IS NOT NULL AND source.meta_routing_evidence->'redacted' IS DISTINCT FROM 'true'::jsonb
       AND($2 OR EXISTS(SELECT 1 FROM unnest($3::text[]) scope(value) WHERE app.meta_direct_participant_matches(source.connection_id,source.meta_routing_evidence#>>'{peer,value}',scope.value)))
-    ORDER BY received_at,id LIMIT 5001`,[tenantId,all,participants])).rows;
-  const actions=(await client.query(`SELECT action.id,action.connection_id,action.action,action.target_role,action.recipient_snapshot,action.state,
+    ORDER BY received_at,id`,[tenantId,all,participants],tooLarge);
+  const actions=await rows("metaRouting.actions",["id"],`SELECT action.id,action.connection_id,action.action,action.target_role,action.recipient_snapshot,action.state,
     action.provider_request_id,action.created_at,action.completed_at FROM meta_thread_control_actions action
     WHERE action.tenant_id=$1 AND action.redacted_at IS NULL AND($2 OR EXISTS(SELECT 1 FROM unnest($3::text[]) scope(value)
-      WHERE app.meta_direct_participant_matches(action.connection_id,action.recipient_snapshot->>'value',scope.value))) ORDER BY created_at,id LIMIT 5001`,[tenantId,all,participants])).rows;
-  if(events.length>5000||actions.length>5000)throw new Error("Routing export exceeds the supported scope");
+      WHERE app.meta_direct_participant_matches(action.connection_id,action.recipient_snapshot->>'value',scope.value))) ORDER BY created_at,id`,[tenantId,all,participants],tooLarge);
   return{events,actions};
 }

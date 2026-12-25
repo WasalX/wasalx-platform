@@ -1817,6 +1817,7 @@ export const arabicTenantMessages = {
   "tenant.privacy.requestDialog.typeToConfirm": "اكتب",
   "tenant.privacy.requests.emptyTitle": "لا توجد طلبات بعد",
   "tenant.privacy.requests.expires": "تنتهي",
+  "tenant.privacy.requests.part": "الملف {number}",
   "tenant.privacy.requests.title": "الطلبات",
   "tenant.privacy.retry.authRequired": "سجّل الدخول مجددًا أولًا",
   "tenant.privacy.retry.authRequiredBody":

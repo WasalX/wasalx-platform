@@ -13,7 +13,7 @@ export const provisioningSteps = [
 ] as const;
 
 export type ProvisioningStep = (typeof provisioningSteps)[number];
-export type ProvisioningAction = "PROVISION" | "SUSPEND" | "RESUME";
+export type ProvisioningAction = "PROVISION" | "SUSPEND" | "RESUME" | "REMOVE";
 export type ResumePhase = "PREPARE" | "PUBLISH";
 
 export type TenantProvisioningSpec = {
@@ -100,7 +100,7 @@ export type TenantWorkspace = {
     lastAppliedIdempotencyKey?: string;
     reconciler?: string;
     conditions?: WorkspaceCondition[];
-    outputs?: Partial<Record<ProvisioningStep | "suspend" | "resume_prepare" | "resume", Record<string, unknown>>>;
+    outputs?: Partial<Record<ProvisioningStep | "suspend" | "resume_prepare" | "resume" | "remove", Record<string, unknown>>>;
   };
 };
 
@@ -119,7 +119,7 @@ export type WorkspaceSpec = {
   request: {
     operationId: string;
     action: ProvisioningAction;
-    desiredStep: ProvisioningStep | "suspend" | "resume_prepare" | "resume_publish";
+    desiredStep: ProvisioningStep | "suspend" | "resume_prepare" | "resume_publish" | "remove";
     resumePhase?: ResumePhase;
     fencingToken: number;
     idempotencyKey: string;
@@ -168,7 +168,7 @@ export type WorkspaceSpec = {
     backupPolicy: "daily-encrypted";
     retentionDays: number;
   };
-  desiredState: "Active" | "Suspended";
+  desiredState: "Active" | "Suspended" | "Removed";
 };
 
 export class ProvisionerError extends Error {

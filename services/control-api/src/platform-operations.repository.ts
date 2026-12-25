@@ -183,8 +183,8 @@ export class PlatformOperationsRepository implements OnModuleDestroy {
     ]);
   }
 
-  async advanceWorkspaceClosures() {
-    return this.jsonFunction("SELECT app.advance_workspace_closures() AS result", []);
+  async advanceWorkspaceClosures(removeStorage: boolean) {
+    return this.jsonFunction("SELECT app.advance_workspace_closures(20,$1) AS result", [removeStorage]);
   }
 
   async releases(cursor: string | null, limit: number) {

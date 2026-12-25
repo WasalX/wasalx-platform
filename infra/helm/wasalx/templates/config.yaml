@@ -149,6 +149,7 @@ data:
 {{- if .Values.provisioner.enabled }}
   PROVISIONING_DRIVER_URL: {{ printf "http://wasalx-tenant-provisioner:%v" .Values.provisioner.port | quote }}
   PROVISIONING_DRIVER_TIMEOUT_MS: {{ .Values.provisioner.driverTimeoutMs | quote }}
+  WORKSPACE_STORAGE_REMOVAL_ENABLED: {{ .Values.provisioner.removeClosedWorkspaceStorage | quote }}
   WASALX_ZAMMAD_PACKAGE_VERSION: {{ .Values.provisioner.packageVersion | quote }}
   WASALX_ZAMMAD_PACKAGE_SHA256: {{ .Values.provisioner.packageSha256 | quote }}
   ZAMMAD_CONFIGURATOR_IMAGE: {{ required "provisioner.controller.configuratorImage is required" .Values.provisioner.controller.configuratorImage | quote }}

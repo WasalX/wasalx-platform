@@ -1,6 +1,6 @@
 import type { ProvisioningStep, TenantWorkspace } from "../types.js";
 
-const OUTPUT_KEYS: Record<ProvisioningStep | "suspend" | "resume_prepare" | "resume", readonly string[]> = {
+const OUTPUT_KEYS: Record<ProvisioningStep | "suspend" | "resume_prepare" | "resume" | "remove", readonly string[]> = {
   identity: ["identity_id", "oidc_client_id", "oidc_secret_reference"],
   database: ["database_reference", "database_role", "database_secret_reference"],
   search: ["search_namespace", "search_secret_reference"],
@@ -14,6 +14,7 @@ const OUTPUT_KEYS: Record<ProvisioningStep | "suspend" | "resume_prepare" | "res
   suspend: ["suspended", "credentials_disabled", "workloads_scaled_to_zero", "ingress_disabled", "suspended_at"],
   resume_prepare: ["prepared", "credentials_enabled", "workloads_ready", "healthy", "isolation_verified", "zammad_base_url", "provider_resumed_at", "checked_at"],
   resume: ["resumed", "ingress_enabled", "healthy", "isolation_verified", "zammad_base_url", "resumed_at", "checked_at"],
+  remove: ["removed", "volumes_removed", "removed_at"],
 };
 
 export class EvidenceContractError extends Error {
@@ -25,7 +26,7 @@ export class EvidenceContractError extends Error {
 
 export function validateEvidence(
   workspace: TenantWorkspace,
-  step: ProvisioningStep | "suspend" | "resume_prepare" | "resume",
+  step: ProvisioningStep | "suspend" | "resume_prepare" | "resume" | "remove",
   value: unknown,
   requireFresh = false,
   now = Date.now(),
@@ -91,6 +92,12 @@ export function validateEvidence(
       exact(output.ingress_disabled, true);
       isoDate(output.suspended_at);
       if (requireFresh) recentDate(output.suspended_at, now);
+      break;
+    case "remove":
+      exact(output.removed, true);
+      exact(output.volumes_removed, true);
+      isoDate(output.removed_at);
+      if (requireFresh) recentDate(output.removed_at, now);
       break;
     case "resume":
       exact(output.resumed, true);

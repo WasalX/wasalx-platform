@@ -73,6 +73,11 @@ export interface TenantProvisioningStore {
     step: TenantProvisioningStep,
     outputs: Record<string, unknown>,
   ): Promise<boolean>;
+  completeRemoval(
+    task: TenantProvisioningTask,
+    leaseId: string,
+    outputs: Record<string, unknown>,
+  ): Promise<boolean>;
   completeSuspension(
     task: TenantProvisioningTask,
     leaseId: string,
@@ -305,6 +310,17 @@ export class TenantProvisioningRepository
     );
   }
 
+  async completeRemoval(
+    task: TenantProvisioningTask,
+    leaseId: string,
+    outputs: Record<string, unknown>,
+  ) {
+    return this.booleanFunction(
+      "SELECT app.complete_tenant_removal($1,$2,$3,$4::jsonb) AS changed",
+      [task.tenantId, leaseId, task.fencingToken, JSON.stringify(outputs)],
+    );
+  }
+
   async completeSuspension(
     task: TenantProvisioningTask,
     leaseId: string,
@@ -395,7 +411,8 @@ function taskFromDatabase(value: unknown): TenantProvisioningTask {
     typeof value.tenantId !== "string" ||
     (value.action !== "PROVISION" &&
       value.action !== "SUSPEND" &&
-      value.action !== "RESUME") ||
+      value.action !== "RESUME" &&
+      value.action !== "REMOVE") ||
     typeof value.status !== "string" ||
     !Array.isArray(value.completedSteps) ||
     !isRecord(value.stepResults) ||

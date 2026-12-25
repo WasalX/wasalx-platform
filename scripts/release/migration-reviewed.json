@@ -246,5 +246,7 @@
   {"file": "0245_api_keys.sql", "sha256": "28e7f49ee8a2393a55cec9afdb18eae1c0fc557f48403b09c4f79b546a91fc83", "destructive": false},
   {"file": "0246_outgoing_webhooks.sql", "sha256": "5a9604e539f214f867433e2210cf787b39f8f06a28c2c7dd6e2ec80cbd3cca36", "destructive": false},
   {"file": "0247_case_timeline_index.sql", "sha256": "eb0ea725b166a7a0bd59fec2b4f0792c5316447172229c200dc44f12eef766af", "destructive": false},
-  {"file": "0248_public_pages.sql", "sha256": "0085b2a3e4a2c402ecc53180c9fc0679d33b938bd7b8942b33e279a89a243d6b", "destructive": false}
+  {"file": "0248_public_pages.sql", "sha256": "0085b2a3e4a2c402ecc53180c9fc0679d33b938bd7b8942b33e279a89a243d6b", "destructive": false},
+  {"file": "0249_workspace_export_parts.sql", "sha256": "2db7a323bca02c777d9e304bc2796b90360556f54c317571e52eee3aaef14457", "destructive": false},
+  {"file": "0250_workspace_storage_removal.sql", "sha256": "7d7eb27074924c3718a9eacc05d36ea4318d16efe5ae2a1198f847acadfd982e", "destructive": false}
 ]

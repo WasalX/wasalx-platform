@@ -345,6 +345,8 @@ type PrivacyRequest = {
   attempts?: number;
   max_attempts?: number;
   summary?: Record<string, unknown>;
+  /** Which file this is, when an export was written as several. */
+  export_part?: number | null;
   artifact_id: string | null;
   artifact_byte_size: number | null;
   artifact_expires_at: string | null;
@@ -1231,6 +1233,14 @@ export function PrivacySettings({
                     detail={
                       <>
                         {kind ? <>{kind} · </> : null}
+                        {request.export_part ? (
+                          <>
+                            {t("tenant.privacy.requests.part", {
+                              number: request.export_part,
+                            })}{" "}
+                            ·{" "}
+                          </>
+                        ) : null}
                         {request.artifact_id ? (
                           <>
                             {formatBytes(request.artifact_byte_size, locale)} ·{" "}

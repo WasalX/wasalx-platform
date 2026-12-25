@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { observeDuration, recordMetric, recordStructuredLog, safeErrorCode } from "@wasalx/observability";
+import { EXPORT_PART_TICKETS } from "./privacy-export-parts.js";
 import { PrivacyLegalHoldError, PrivacyRepositoryError, type PrivacyJob, type PrivacyRepository, type PrivacyTarget } from "./privacy-repository.js";
 import { PrivacyZammadClient, PrivacyZammadError } from "./privacy-zammad.js";
 import { SecretResolutionError, type SecretResolver } from "./secrets.js";
@@ -166,11 +167,16 @@ export class PrivacyProcessor {
     const zammad = await this.zammad(job, leaseId);
     const tickets: Array<Record<string, unknown>> = [];
     let zammadBytes = 0;
+    // A part that is full stops early; the next part continues after its last case.
+    const zammadLimit = job.exportPart ? 25_000_000 : 40_000_000;
+    let lastTicketId: string | undefined;
+    let moreTickets = local.ticketIds.length === EXPORT_PART_TICKETS;
     for (const ticketId of local.ticketIds) {
       await this.repository.renew(job, leaseId);
       const ticket = await observeZammad("privacy_get_ticket", () => zammad.getTicket(ticketId));
       if (!ticket) {
         tickets.push({ id: ticketId, unavailable: true });
+        lastTicketId = ticketId;
         continue;
       }
       await this.repository.renew(job, leaseId);
@@ -179,17 +185,28 @@ export class PrivacyProcessor {
         articles: await observeZammad("privacy_get_articles", () => zammad.getTicketArticles(ticketId)),
       };
       zammadBytes += new TextEncoder().encode(JSON.stringify(value)).byteLength;
-      if (zammadBytes > 40_000_000) {
+      if (zammadBytes > zammadLimit && job.exportPart && tickets.length > 0) {
+        moreTickets = true;
+        break;
+      }
+      if (zammadBytes > zammadLimit && !job.exportPart) {
         throw new PrivacyRepositoryError("EXPORT_SCOPE_TOO_LARGE", "Export is too large; choose a narrower scope", false);
       }
       tickets.push(value);
+      lastTicketId = ticketId;
     }
+    const nextCursors = job.exportPart
+      ? { ...local.nextCursors, tickets: moreTickets && lastTicketId ? lastTicketId : null }
+      : undefined;
     const bundle = {
       schemaVersion: 1,
       tenantId: job.tenantId,
       requestId: job.requestId,
       generatedAt: new Date().toISOString(),
       scope: { type: job.scopeType, value: job.scopeValue },
+      ...(job.exportPart && nextCursors
+        ? { part: { number: job.exportPart.number, last: Object.values(nextCursors).every((cursor) => cursor === null) } }
+        : {}),
       local: {
         messages: local.messages,
         participantIdentities: local.participantIdentities,
@@ -231,7 +248,7 @@ export class PrivacyProcessor {
         privacy_request_id: job.requestId,
         sha256,
       });
-    const artifact = await this.repository.persistArtifact(job, leaseId, { objectKey, sha256, byteSize: bytes.byteLength });
+    const artifact = await this.repository.persistArtifact(job, leaseId, { objectKey, sha256, byteSize: bytes.byteLength, ...(nextCursors ? { nextCursors } : {}) });
     return {
       ...artifact,
       participantIdentities: local.participantIdentities.length,
