@@ -659,11 +659,10 @@ export function registerConnectionRecoveryJourneys(
     const dialog = page.getByRole("dialog", {
       name: t("tenant.connection.detailsLabel"),
     });
-    await expect(
-      dialog.getByRole("heading", {
-        name: t("tenant.connection.guidance.working.title"),
-      }),
-    ).toBeVisible();
+    await expect(dialog.locator("#connection-state-title")).toHaveText(
+      t("tenant.connection.guidance.working.title"),
+    );
+    await expect(dialog.locator("#connection-state-title")).toBeVisible();
     await dialog
       .getByRole("button", {
         name: t("tenant.connection.authorization.scan.finished"),
@@ -728,12 +727,10 @@ export function registerConnectionRecoveryJourneys(
     const dialog = page.getByRole("dialog", {
       name: t("tenant.connection.detailsLabel"),
     });
-    await expect(
-      dialog.getByRole("heading", {
-        name: t("tenant.connection.guidance.working.title"),
-        exact: true,
-      }),
-    ).toBeVisible();
+    await expect(dialog.locator("#connection-state-title")).toHaveText(
+      t("tenant.connection.guidance.working.title"),
+    );
+    await expect(dialog.locator("#connection-state-title")).toBeVisible();
     await expect(
       dialog.getByText(t("tenant.connection.authorization.title")),
     ).toHaveCount(0);

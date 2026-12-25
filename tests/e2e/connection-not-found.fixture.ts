@@ -21,7 +21,7 @@ export function registerConnectionNotFoundJourneys(
   role: string,
   expectFailure: (page: Page, path: string, status: number) => void,
 ) {
-  if (role !== "tenant_admin") return;
+  if (role !== "tenant_admin" && role !== "tenant_owner") return;
   const t = createTranslator(getMessages(locale));
 
   async function openConnectionLink(page: Page, id: string) {
@@ -304,7 +304,8 @@ export function registerConnectionNotFoundJourneys(
     await expectFocusOn(page, rowAction);
   });
 
-  test("a post-action refresh that answers 404 drops unsaved drafts and closes without a discard prompt", async ({
+  // Only a role that may change settings can leave this draft unfinished.
+  if (role === "tenant_owner") test("a post-action refresh that answers 404 drops unsaved drafts and closes without a discard prompt", async ({
     page,
   }) => {
     const connection = await routeRemovableConnection(page);

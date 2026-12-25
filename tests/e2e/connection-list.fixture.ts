@@ -361,7 +361,7 @@ export function registerConnectionListJourneys(
         (await authorization.innerText()).split(instruction).length - 1,
       ).toBe(1);
       await code.scrollIntoViewIfNeeded();
-      await expectInterfaceFont(locale, { eyebrow });
+      await expectInterfaceFont(locale, { title: dialog.locator("#authorization-title") });
       // The pairing code is a value the operator copies, so it stays mono.
       expect(await code.evaluate((element) => getComputedStyle(element).fontFamily)).toMatch(/mono/iu);
       await capture("connection-authorization", code, pairingMethod);
