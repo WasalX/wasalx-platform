@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { InboxArticle, InboxReplyPreview } from "../lib/inbox-contract.ts";
+import {
+  messageBodyLimit,
+  parseInboxDrafts,
+  type InboxArticle,
+  type InboxReplyPreview,
+} from "../lib/inbox-contract.ts";
+import { keepsSavedPassword } from "../lib/mailbox-contract.ts";
 import {
   dayLabel,
   firstUnanswered,
@@ -192,4 +198,32 @@ test("day names and short durations read naturally in both languages", () => {
   assert.equal(shortDuration(20_000, "en"), "1 min");
   assert.equal(shortDuration(119 * 60_000, "en"), "1 hr");
   assert.equal(shortDuration(49 * 3_600_000, "en"), "2 days");
+});
+
+test("only WhatsApp replies keep the WhatsApp text limit", () => {
+  assert.equal(messageBodyLimit("whatsapp", false), 4_096);
+  assert.equal(messageBodyLimit("other", false), 4_096);
+  assert.equal(messageBodyLimit("email", false), 20_000);
+  for (const channel of ["whatsapp", "email", "other"] as const)
+    assert.equal(messageBodyLimit(channel, true), 20_000);
+  // A long draft is restored after a reload, together with the others.
+  const drafts = { "1:note": "a".repeat(20_000), "2:reply": "Synthetic" };
+  assert.deepEqual(parseInboxDrafts(JSON.stringify(drafts)), drafts);
+  assert.throws(() =>
+    parseInboxDrafts(JSON.stringify({ "1:note": "a".repeat(20_001) })),
+  );
+});
+
+test("a saved mailbox password stays with the same user on the same server", () => {
+  const saved = { host: "mail.example.invalid", user: "Support" };
+  assert.ok(keepsSavedPassword(saved, saved));
+  assert.ok(
+    keepsSavedPassword(saved, {
+      host: " MAIL.example.invalid ",
+      user: "Support ",
+    }),
+  );
+  assert.ok(!keepsSavedPassword(saved, { ...saved, host: "other.invalid" }));
+  assert.ok(!keepsSavedPassword(saved, { ...saved, user: "support" }));
+  assert.ok(!keepsSavedPassword(undefined, saved));
 });

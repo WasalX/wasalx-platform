@@ -574,7 +574,8 @@ export async function verifyMetaLegacyNullBilling(adminUrl,workerConfig,appUrl,r
   if(previousAdmin===undefined)delete process.env.DATABASE_ADMIN_URL;else process.env.DATABASE_ADMIN_URL=previousAdmin;
   if(previousApp===undefined)delete process.env.META_APP_ID;else process.env.META_APP_ID=previousApp;
   try{if(pool)await pool.end();if(app)await app.end();if(connected)await inspector.end();}
-  finally{try{if(created){await maintenance.query(`DROP DATABASE "${database}" WITH (FORCE)`);assert.equal((await maintenance.query('SELECT count(*)::integer count FROM pg_database WHERE datname=$1',[database])).rows[0].count,0);}}
+  // Not forced: pool.end() returns while its connections still close, and cutting one ends the run. A plain drop waits for them.
+  finally{try{if(created){await maintenance.query(`DROP DATABASE "${database}"`);assert.equal((await maintenance.query('SELECT count(*)::integer count FROM pg_database WHERE datname=$1',[database])).rows[0].count,0);}}
    finally{try{await maintenance.end();}finally{await rm(directory,{recursive:true,force:true});}}}
  }
 }
