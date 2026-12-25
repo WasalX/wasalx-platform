@@ -62,7 +62,6 @@ function Workspace({
               setTicket(number);
               setMode("tickets");
             }}
-            selectMode={setMode}
             mutationHeaders={headers}
             canWrite={canWrite}
             scope="storybook:group-ui:access-v1"

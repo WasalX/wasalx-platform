@@ -213,10 +213,7 @@ export async function captureTenantDesign(
   const pausedGroupName = "VIP customers";
   const pausedRow = page.getByRole("row").filter({ has: page.getByText(pausedGroupName, { exact: true }) });
   const ready = {
-    inbox: page.getByRole("heading", {
-      name: messages["inbox.empty"],
-      exact: true,
-    }),
+    inbox: page.getByText(messages["inboxList.empty"], { exact: true }),
     cases: page.getByRole("row", { name: /1234567890.*10382/u }),
     settings: page.getByRole("tabpanel", {
       name: messages["tenant.settings.sections.general"],

@@ -656,10 +656,6 @@
   }
 }
 
-.wx-inbox-switch {
-  margin-block-end: var(--wx-space-4);
-}
-
 @media (forced-colors: active) {
   .wx-group-messages > li[data-source-target="true"] {
     outline: 2px solid Highlight;

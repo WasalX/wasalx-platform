@@ -30,6 +30,7 @@ function inboxFailureKey(status: number | undefined, owner: boolean) {
 
 export function Inbox({ mutationHeaders, targetTicketNumber, selectTicket, canWrite, scope, recoveryScope = scope, active = true, selectSource, isOwner = false, signingOut = false, onOpenTeamAccess }: {
   mutationHeaders: Record<string, string>; targetTicketNumber: string | null;
+  ticketId?: string | null;
   selectSource?: (source: import("../lib/inbox-contract").InboxSourceContext) => void;
   selectTicket: (number: string | null) => void; canWrite: boolean; scope: string; recoveryScope?: string; active?: boolean; isOwner?: boolean; signingOut?: boolean;
   onOpenTeamAccess?: () => void;

@@ -1,13 +1,16 @@
 import type { Page } from "@playwright/test";
+import type { ConversationPage } from "../../lib/conversations-contract.ts";
 import type { IdentityStatus } from "../../lib/service-access-contract.ts";
 
 const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === "object" && !Array.isArray(value));
 /** Synthetic sibling-panel reads only. No native authorization or mutation evidence. */
-export function workspaceReadFixture(role: string, method: string, body: unknown): { items: never[]; next_cursor: null } | { allowed: true } | { items: never[]; next_cursor: null; can_create: false; mail_ready: false } | IdentityStatus | null {
+export function workspaceReadFixture(role: string, method: string, body: unknown): { items: never[]; next_cursor: null } | { allowed: true } | ConversationPage | { items: never[]; next_cursor: null; can_create: false; mail_ready: false } | IdentityStatus | null {
   if (method !== "POST" || !record(body) || Object.keys(body).sort().join() !== "input,operation" || !record(body.input)) return null;
   const input = body.input;
   if (["tenant_owner", "tenant_admin", "supervisor", "agent"].includes(role)) {
     if (body.operation === "CHECK" && Object.keys(input).length === 0) return { allowed: true };
+    if (body.operation === "CONVERSATION_LIST" && Object.keys(input).sort().join() === "limit,view" && input.limit === 50 && input.view === "all")
+      return { items: [], next_cursor: null, counts: { waiting: 0, mine: 0, all: 0 } };
     if (body.operation === "LIST" && Object.keys(input).sort().join() === "limit,state" && input.limit === 50 && input.state === "open") return { items: [], next_cursor: null };
   }
   if (body.operation === "TEAM_LIST" && Object.keys(input).join() === "limit" &&
