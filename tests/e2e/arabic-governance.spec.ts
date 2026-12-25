@@ -84,9 +84,8 @@ if (role === "tenant_owner") {
       });
       await open(page, view);
       if (view === "team") {
-        await page
-          .getByRole("tab", { name: arabicMessages["tenant.team.tabs.teams"] })
-          .click();
+        await page.goto("/app?view=team&tab=teams");
+        await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
       }
       if (view === "settings") {
         await page

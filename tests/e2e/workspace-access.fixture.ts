@@ -60,25 +60,28 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
     expect(Number.parseFloat(await skeleton.evaluate((node) => getComputedStyle(node).minHeight))).toBeGreaterThan(0);
   });
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
-  const membersTab = page.getByRole("tab", { name: t("tenant.team.tabs.members") });
-  const accountsTab = page.getByRole("tab", { name: t("tenant.team.tabs.accounts") });
+  const accountsButton = page.getByRole("navigation", { name: t("people.more"), exact: true }).getByRole("button", { name: t("people.accounts") });
+  const back = page.locator(".team-layout").getByRole("button", { name: t("people.back"), exact: true });
+  const people = page.locator(".team-panel");
   const workspace = page.getByRole("region", { name: t("tenant.workspaceAccess.title"), exact: true });
   const member = page.locator(".team-panel tbody tr").filter({ hasText: "amal@northstar.example" });
   const workspaceMember = workspace.locator(".team-invite").filter({ hasText: "amal@northstar.example" });
-  const openMembersTab = async () => {
-    if ((await membersTab.getAttribute("aria-selected")) !== "true") await membersTab.click();
+  const openPeople = async () => {
+    await expect(people.or(workspace)).toBeVisible();
+    if (await back.isVisible()) await back.click();
   };
-  const openAccountsTab = async () => {
-    if ((await accountsTab.getAttribute("aria-selected")) !== "true") await accountsTab.click();
+  const openAccounts = async () => {
+    await expect(people.or(workspace)).toBeVisible();
+    if (await accountsButton.isVisible()) await accountsButton.click();
   };
   const verifyWorkspace = async (state: NativeAccountObservation["state"]) => {
-    await openAccountsTab();
+    await openAccounts();
     await expect(workspaceMember.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", state);
     await expect(workspace.getByRole("button", { name: t("tenant.workspaceAccess.review"), exact: true })).toHaveCount(0);
   };
   const verify = async (state: NativeAccountObservation["state"]) => {
     await verifyWorkspace(state);
-    await openMembersTab();
+    await openPeople();
     await expect(member.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", state);
     await expect(member.locator(".status")).toHaveCount(1);
   };
@@ -89,7 +92,7 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
     await page.reload();
     await verify(state);
     await expect(member.locator(".status")).toHaveText(sourceState);
-    await openAccountsTab();
+    await openAccounts();
     await expect(workspace).toContainText(t("tenant.workspaceAccess.state.READY"));
   }
   observation = undefined;
@@ -98,7 +101,7 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   observation = { state: "VERIFIED", checkedAt: "2026-10-16T10:02:00Z", revision: 7, nativeUserId: "21" };
   await page.reload();
   await verify("VERIFIED");
-  // Opening Ticket accounts remounts the panel and starts its own read. Wait for that read to
+  // Opening Case accounts remounts the panel and starts its own read. Wait for that read to
   // render before holding or failing the next one, so the mocked response targets Reload.
   // The older successful status response must not replace a later drift result.
   await verifyWorkspace("VERIFIED");
@@ -119,16 +122,16 @@ export async function accountObservationJourney(page: Page, testInfo: TestInfo, 
   await reload.click();
   await verify("UNAVAILABLE");
   failWorkspace = false;
-  await openAccountsTab();
+  await openAccounts();
   await reload.click();
   await verify("DRIFT");
   // A new native revision for suspended Source membership must not turn the stale ACTIVE Team row green.
   sourceMemberState = "SUSPENDED";
   observation = { ...observation, state: "VERIFIED", revision: 8 };
-  await openAccountsTab();
+  await openAccounts();
   await reload.click();
   await expect(workspaceMember.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", "VERIFIED");
-  await openMembersTab();
+  await openPeople();
   await expect(member.locator("[data-native-observation]")).toHaveAttribute("data-native-observation", "UNVERIFIED");
   await expect(member.locator(".status")).toHaveText(sourceState);
   await page.reload();
@@ -170,7 +173,7 @@ export async function workspaceAccessJourney(page: Page, testInfo: TestInfo, loc
   });
   await page.goto("/app?view=team");
   await expect(page.locator('[data-application-ready="true"]')).toBeVisible();
-  await page.getByRole("tab", { name: t("tenant.team.tabs.accounts") }).click();
+  await page.getByRole("navigation", { name: t("people.more"), exact: true }).getByRole("button", { name: t("people.accounts") }).click();
   await expect(page).toHaveURL(/[?&]view=team&tab=accounts(?:&|$)/u);
   const section = page.getByRole("region", { name: t("tenant.workspaceAccess.title"), exact: true });
   await expect(section).toContainText(t("tenant.workspaceAccess.onboarding"));

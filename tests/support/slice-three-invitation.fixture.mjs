@@ -131,11 +131,24 @@ export async function assertSignedInvitationBrowserJourneys(
             await expect(dialog).toHaveCount(0);
             const workspace = await waitForTenantView(page, "team");
             const invite = workspace
-              .locator(".team-invitations article")
+              .locator(".team-members-table tbody tr")
               .filter({ hasText: email });
             await expect(
               invite.getByText(email, { exact: true }),
             ).toBeVisible();
+            const panel = page.getByRole("dialog", {
+              name: copy["people.invitation.title"],
+              exact: true,
+            });
+            const openPanel = async () => {
+              await invite
+                .getByRole("button", {
+                  name: copy["tenant.team.actions.manage"],
+                  exact: true,
+                })
+                .click();
+              await panel.waitFor();
+            };
 
             // Team uses the POST status and reloads the list. Match the save to that POST.
             phase("read-created-invitation-id");
@@ -179,9 +192,10 @@ export async function assertSignedInvitationBrowserJourneys(
 
             await saved("PENDING", 1, "created", [["INVITE", "PENDING"]]);
             phase("owner-resend-invitation");
+            await openPanel();
             await post(
               invites + "/" + created.id + "/resend",
-              invite.getByRole("button", {
+              panel.getByRole("button", {
                 name: copy["tenant.team.actions.resend"],
                 exact: true,
               }),
@@ -191,19 +205,23 @@ export async function assertSignedInvitationBrowserJourneys(
               ["RESEND", "PENDING"],
             ]);
             phase("verify-invitation-delivery-label");
-            await invite
+            await expect(panel).toHaveCount(0);
+            await openPanel();
+            await panel
               .locator(".team-delivery")
-              .filter({ hasText: copy["tenant.team.invitations.emailState"] })
+              .filter({ hasText: copy["people.invitation.email"] })
               .waitFor();
             phase("owner-revoke-invitation");
             await post(
               invites + "/" + created.id + "/revoke",
-              invite.getByRole("button", {
+              panel.getByRole("button", {
                 name: copy["tenant.team.actions.revoke"],
                 exact: true,
               }),
             );
             phase("verify-revoked-invitation-in-team");
+            await expect(panel).toHaveCount(0);
+            await workspace.locator("details summary").click();
             await expect(
               invite.getByText(copy["tenant.status.revoked"], { exact: true }),
             ).toBeVisible();

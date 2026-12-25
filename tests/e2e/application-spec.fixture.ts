@@ -21,8 +21,8 @@ import { expect, test, type Page } from "@playwright/test";
 export const role = process.env.WASALX_E2E_ROLE ?? "tenant_owner";
 
 export const personas: Record<string, { name: string; label: string }> = {
-  tenant_owner: { name: "Maya Al-Salem", label: "Tenant owner" },
-  tenant_admin: { name: "Omar Haddad", label: "Tenant administrator" },
+  tenant_owner: { name: "Maya Al-Salem", label: "Owner" },
+  tenant_admin: { name: "Omar Haddad", label: "Administrator" },
   supervisor: { name: "Sara Khan", label: "Supervisor" },
   agent: { name: "Amal Rahman", label: "Agent" },
   auditor: { name: "Faisal Noor", label: "Auditor" },

@@ -1325,7 +1325,7 @@ export const arabicTenantMessages = {
   "tenant.team.actions.sending": "جارٍ الإرسال…",
   "tenant.team.actions.verifiedResend": "تحققت، أعد الإرسال",
   "tenant.team.actions.revoking": "جارٍ الإلغاء…",
-  "tenant.team.actions.revoke": "إلغاء",
+  "tenant.team.actions.revoke": "إلغاء الدعوة",
   "tenant.team.resendConfirmation.title": "تحقق قبل إعادة الإرسال",
   "tenant.team.resendConfirmation.body":
     "قد يكون البريد السابق وصل بالفعل. تحقق أولاً؛ فقد تؤدي إعادة الإرسال إلى دعوة مكررة.",
