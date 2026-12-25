@@ -1,0 +1,498 @@
+.composer {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-2);
+  color: var(--text);
+}
+
+.above {
+  display: flex;
+  min-inline-size: 0;
+  flex-direction: column;
+  gap: var(--wx-space-2);
+}
+
+.box {
+  position: relative;
+  display: grid;
+  grid-template-areas:
+    "field field field field field"
+    "modes tools quick voice send";
+  grid-template-columns: auto auto auto auto 1fr;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--wx-radius-panel);
+  background: var(--surface);
+  padding: var(--wx-space-2);
+}
+
+.box[hidden] {
+  display: none;
+}
+
+/* The shared placeholder rule reads --subtle, which is too weak on amber. */
+.box[data-mode="note"] {
+  --subtle: var(--wx-hue-amber-text);
+  border-color: color-mix(
+    in srgb,
+    var(--wx-hue-amber-solid) 32%,
+    var(--wx-hue-amber-soft)
+  );
+  background: var(--wx-hue-amber-soft);
+}
+
+.box.replacement {
+  display: flex;
+  min-block-size: 5.75rem;
+}
+
+.replacement > * {
+  min-inline-size: 0;
+  flex: 1;
+}
+
+/* The ring stands on the whole box, not on the bare text inside it. */
+.box:has(.grow > :focus-visible) {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+
+/* Phones draw this as the text box; wider screens place its parts in the shared box. */
+.field {
+  display: contents;
+}
+
+/* The hidden copy of the text gives the field its height, so typing never measures the page. */
+.grow {
+  display: grid;
+  min-inline-size: 0;
+  grid-area: field;
+  max-block-size: min(13rem, 40dvh);
+  grid-template-rows: minmax(0, 1fr);
+  font-size: var(--wx-font-size-message);
+  line-height: 1.45;
+}
+
+.grow::after {
+  content: attr(data-value) " ";
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.grow::after,
+.grow > :first-child {
+  min-inline-size: 0;
+  min-block-size: 0;
+  grid-area: 1 / 1;
+  border: 0;
+  padding: var(--wx-space-2);
+  font: inherit;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.grow > :first-child {
+  inline-size: 100%;
+  overflow: auto;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  background: transparent;
+  color: inherit;
+  resize: none;
+  scrollbar-width: thin;
+}
+
+.noteHead,
+.add,
+.tools .phoneOnly {
+  display: none;
+}
+
+.modes {
+  display: inline-flex;
+  grid-area: modes;
+  margin-inline-end: var(--wx-space-2);
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-hue-gray-soft);
+  padding: var(--wx-space-1);
+}
+
+.modes button {
+  min-block-size: 1.75rem;
+  border: 0;
+  border-radius: var(--wx-radius-tag);
+  background: transparent;
+  color: var(--wx-hue-gray-text);
+  padding-inline: var(--wx-space-3);
+  font-size: var(--wx-font-size-2);
+  font-weight: var(--wx-weight-semibold);
+}
+
+.modes button[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.box[data-mode="note"] .modes {
+  background: var(--surface);
+}
+
+.box[data-mode="note"] .modes button[aria-pressed="true"] {
+  background: var(--wx-hue-amber-soft);
+  color: var(--wx-hue-amber-text);
+}
+
+.tools {
+  display: flex;
+  min-inline-size: 0;
+  grid-area: tools;
+  align-items: center;
+}
+
+.quick {
+  display: inline-flex;
+  flex: none;
+  grid-area: quick;
+}
+
+.voice {
+  display: inline-flex;
+  grid-area: voice;
+}
+
+.send {
+  display: inline-flex;
+  grid-area: send;
+  gap: 1px;
+  justify-self: end;
+}
+
+.send button {
+  display: inline-flex;
+  min-block-size: var(--wx-control-height);
+  align-items: center;
+  gap: var(--wx-space-2);
+  border: 0;
+  border-radius: var(--wx-radius-control);
+  background: var(--wx-color-accent-solid);
+  color: var(--wx-color-on-solid);
+  padding-inline: var(--wx-space-3);
+  font-size: var(--wx-font-size-3);
+  font-weight: var(--wx-weight-semibold);
+  white-space: nowrap;
+}
+
+.send button:hover {
+  background: var(--wx-color-accent-solid-hover);
+}
+
+.send button[aria-disabled="true"] {
+  background: var(--wx-hue-gray-soft);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.send button[aria-busy="true"] {
+  cursor: progress;
+}
+
+.send button > :is(svg, i) {
+  flex: none;
+}
+
+.send svg,
+.send i {
+  inline-size: 1rem;
+  block-size: 1rem;
+}
+
+[dir="rtl"] .send button:first-child svg,
+[dir="rtl"] .tools .phoneOnly:last-child svg {
+  scale: -1 1;
+}
+
+.send .caret {
+  padding-inline: var(--wx-space-2);
+}
+
+.foot {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--wx-space-3);
+  padding-inline: var(--wx-space-2);
+  font-size: var(--wx-font-size-2);
+}
+
+.reason {
+  display: flex;
+  align-items: center;
+  gap: var(--wx-space-2);
+  color: var(--warning);
+  font-weight: var(--wx-weight-medium);
+}
+
+.reason:empty,
+.foot:not(:has(> .count, > .reason:not(:empty))) {
+  display: none;
+}
+
+.reason svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+  flex: none;
+}
+
+.reason > span {
+  min-inline-size: 0;
+}
+
+.count {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 760px) {
+  .box {
+    grid-template-areas:
+      "tools tools tools"
+      "add field send";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: end;
+    column-gap: var(--wx-space-1);
+    border: 0;
+    background: transparent;
+    padding: 0;
+  }
+
+  .box[data-mode="note"] {
+    background: transparent;
+  }
+
+  .box.replacement {
+    min-block-size: 3rem;
+    align-items: center;
+  }
+
+  .box:has(.grow > :focus-visible) {
+    outline: none;
+  }
+
+  .field {
+    display: grid;
+    min-inline-size: 0;
+    grid-area: field;
+    grid-template-areas:
+      "head head"
+      "field quick";
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    border: 1px solid var(--border);
+    border-radius: var(--wx-radius-panel);
+    background: var(--surface);
+  }
+
+  .box[data-mode="note"] .field {
+    border-color: color-mix(
+      in srgb,
+      var(--wx-hue-amber-solid) 32%,
+      var(--wx-hue-amber-soft)
+    );
+    background: var(--wx-hue-amber-soft);
+  }
+
+  .field:has(.grow > :focus-visible) {
+    border-color: var(--accent);
+    outline: 1px solid var(--accent);
+  }
+
+  /* 16px text keeps the browser from zooming in when the field gets focus. */
+  .grow {
+    max-block-size: min(9rem, 30dvh);
+    font-size: var(--wx-font-size-4);
+  }
+
+  .grow::after,
+  .grow > :first-child {
+    padding: var(--wx-space-3);
+    padding-inline-end: var(--wx-space-2);
+  }
+
+  .noteHead {
+    display: flex;
+    min-block-size: 2.75rem;
+    grid-area: head;
+    align-items: center;
+    gap: var(--wx-space-2);
+    color: var(--wx-hue-amber-text);
+    padding-inline-start: var(--wx-space-3);
+    font-size: var(--wx-font-size-2);
+    font-weight: var(--wx-weight-semibold);
+  }
+
+  .noteHead span {
+    flex: 1;
+  }
+
+  .noteHead > svg {
+    inline-size: 1rem;
+    block-size: 1rem;
+  }
+
+  .noteHead button {
+    color: inherit;
+  }
+
+  .modes,
+  .send .caret {
+    display: none;
+  }
+
+  .add {
+    display: grid;
+    inline-size: 2.75rem;
+    block-size: 3rem;
+    grid-area: add;
+    place-items: center;
+    border: 0;
+    border-radius: var(--wx-radius-control);
+    background: transparent;
+    color: var(--accent-strong);
+    padding: 0;
+  }
+
+  .add svg {
+    transition: rotate var(--wx-duration-default) var(--wx-ease-enter);
+  }
+
+  .add[aria-expanded="true"] svg {
+    rotate: 45deg;
+  }
+
+  .tools {
+    display: none;
+  }
+
+  .tools[data-open] {
+    display: grid;
+    margin-block-end: var(--wx-space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--wx-radius-panel);
+    background: var(--surface);
+    align-items: start;
+    grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
+    padding: var(--wx-space-3) var(--wx-space-1);
+    row-gap: var(--wx-space-2);
+  }
+
+  .tools > span {
+    display: contents;
+  }
+
+  /* Tools are icon buttons: here the icon gets a circle and its name stands under it. */
+  .tools
+    :is(button[aria-label], .phoneOnly):not(
+      :is([popover], [role="dialog"], [role="menu"], [role="listbox"]) *
+    ) {
+    display: flex;
+    inline-size: 100%;
+    block-size: auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: var(--wx-space-1);
+    background: transparent;
+    color: var(--text);
+    font-size: var(--wx-font-size-2);
+    font-weight: var(--wx-weight-medium);
+    text-align: center;
+  }
+
+  .tools
+    button[aria-label]:not(
+      :is([popover], [role="dialog"], [role="menu"], [role="listbox"]) *
+    )::after {
+    content: attr(aria-label);
+  }
+
+  .tools
+    button[aria-label]:not(
+      :is([popover], [role="dialog"], [role="menu"], [role="listbox"]) *
+    )
+    > svg {
+    box-sizing: content-box;
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+    border-radius: 50%;
+    background: var(--wx-hue-violet-soft);
+    color: var(--wx-hue-violet-text);
+    padding: var(--wx-space-3);
+  }
+
+  .voice {
+    display: none;
+    grid-area: send;
+  }
+
+  .box[data-voice][data-empty] .voice {
+    display: block;
+  }
+
+  .box[data-voice][data-empty] .send {
+    display: none;
+  }
+
+  .send button:first-child,
+  .voice button {
+    display: grid;
+    inline-size: 3rem;
+    block-size: 3rem;
+    place-items: center;
+    border-radius: 50%;
+    padding: 0;
+  }
+
+  .voice button {
+    background: var(--wx-hue-violet-soft);
+    color: var(--wx-hue-violet-text);
+  }
+
+  .send button:first-child > span {
+    display: none;
+  }
+
+  .send button:first-child :is(svg, i),
+  .voice svg {
+    inline-size: 1.25rem;
+    block-size: 1.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .add svg {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .box:has(.grow > :focus-visible) {
+    outline: 2px solid Highlight;
+  }
+
+  .send button,
+  .modes {
+    border: 1px solid ButtonBorder;
+  }
+
+  .send button[aria-disabled="true"] {
+    border-color: GrayText;
+    color: GrayText;
+  }
+
+  .modes button[aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+}
