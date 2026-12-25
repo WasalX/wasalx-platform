@@ -18,6 +18,11 @@ import { computedContrast, tokenColor } from "./control-contrast";
 import { journeyCapturePath } from "./journey-captures.mjs";
 import { captureViewport } from "./viewport-capture";
 import { frameDateFields } from "./native-date-frame";
+import {
+  openPlatformAccount,
+  openPlatformPlace,
+  openPlatformWorkspace,
+} from "../support/platform-console.mjs";
 import { requireSignedOperatorFixture } from "./fixture-prerequisites.mjs";
 
 const locale = process.env.WASALX_E2E_LOCALE === "ar" ? "ar" : "en";
@@ -184,6 +189,10 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
     name: t("platform.form.slug"),
     exact: true,
   });
+  const next = dialog.getByRole("button", {
+    name: t("operator.new.next"),
+    exact: true,
+  });
   const submit = dialog.getByRole("button", {
     name: t("platform.actions.startProvisioning"),
     exact: true,
@@ -205,7 +214,6 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
   };
   for (const rejected of [false, true]) {
     await open.click();
-    await slug.fill(rejected ? "fixture-rejected" : workspace.slug);
     await dialog
       .getByRole("textbox", { name: t("platform.form.ownerName"), exact: true })
       .fill(workspace.owner.displayName);
@@ -215,18 +223,16 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
         exact: true,
       })
       .fill(workspace.owner.email);
-    await dialog
-      .getByRole("textbox", { name: t("platform.form.ownerOidc"), exact: true })
-      .fill(workspace.owner.oidcSubject);
     if (!rejected) {
       await name.pressSequentially("W");
-      await submit.click();
+      await next.click();
       expect(
         await name.evaluate(
           (input: HTMLInputElement) => input.validity.tooShort,
         ),
       ).toBe(true);
-      await expect(dialog).toBeVisible();
+      await expect(name).toBeVisible();
+      await expect(submit).toHaveCount(0);
       expect(writes).toEqual([]);
 
       await name.clear();
@@ -237,6 +243,18 @@ test("workspace creation enforces name limits and distinguishes accepted and rej
       expect(writes).toEqual([]);
     }
     await name.fill(workspace.name);
+    await next.click();
+    // The second step takes focus, and going back keeps what was typed.
+    await expect(slug).toBeFocused();
+    await dialog
+      .getByRole("button", { name: t("operator.new.back"), exact: true })
+      .click();
+    await expect(name).toHaveValue(workspace.name);
+    await next.click();
+    await slug.fill(rejected ? "fixture-rejected" : workspace.slug);
+    await dialog
+      .getByRole("textbox", { name: t("platform.form.ownerOidc"), exact: true })
+      .fill(workspace.owner.oidcSubject);
     await submit.click();
 
     if (!rejected) {
@@ -311,6 +329,7 @@ test(
     });
     const dialog = page.getByRole("dialog");
     const reason = "Fixture worker maintenance";
+    await openPlatformPlace(page, "capacity");
     for (const [action, status] of [
       ["drain", 200],
       ["reactivate", 200],
@@ -390,6 +409,7 @@ test("a support creation conflict directs the operator to review existing access
     return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
   });
 
+  await openPlatformPlace(page, "support");
   await page
     .getByRole("button", {
       name: t("platform.support.newRequest"),
@@ -450,6 +470,7 @@ test("a support cancellation conflict reloads the open request", async ({
   });
 
   await page.clock.runFor(30_100);
+  await openPlatformPlace(page, "support");
   await page
     .getByRole("button", {
       name: t("platform.support.inspectLabel", { tenant: tenantName! }),
@@ -510,6 +531,7 @@ test("a worker conflict followed by a failed reload shows no success notice", as
     return route.fulfill({ status: 409, json: { code: "CONFLICT" } });
   });
 
+  await openPlatformPlace(page, "capacity");
   await page
     .getByRole("button", {
       name: t("platform.workers.drainLabel", { worker }),
@@ -548,17 +570,22 @@ test("a worker conflict followed by a failed reload shows no success notice", as
 // #771: the console layout, ids and sign-out read from computed values, never screenshots.
 async function verifyConsolePolish(page: Page) {
   const main = page.getByRole("main");
-  const topbarGap = await main
-    .locator(":scope > header")
+  const headerGap = await main
+    .locator("header")
+    .first()
     .evaluate((bar) => parseFloat(getComputedStyle(bar).columnGap) || 0);
-  expect(topbarGap, "Top bar items keep a gap").toBeGreaterThan(0);
+  expect(headerGap, "Page header items keep a gap").toBeGreaterThan(0);
 
   const signOut = page.getByRole("button", {
     name: t("platform.actions.signOut"),
     exact: true,
   });
+  await expect(signOut, "Sign-out stays in the account menu").toHaveCount(0);
+  await openPlatformAccount(page);
   await expect(signOut.locator("svg")).toHaveCount(1);
-  await expect(signOut).toHaveText("");
+  await expect(signOut).toHaveText(t("operator.account.signOut"));
+  await page.keyboard.press("Escape");
+  await expect(signOut).toHaveCount(0);
 
   const table = main.locator("#tenants").getByRole("table");
   expect(
@@ -567,35 +594,9 @@ async function verifyConsolePolish(page: Page) {
   ).not.toMatch(
     /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu,
   );
-  const actionsHeader = table.getByRole("columnheader", {
-    name: t("platform.tenants.columns.actions"),
-    exact: true,
-  });
-  expect(
-    await actionsHeader.evaluate((cell) =>
-      [cell, ...cell.querySelectorAll("*")].every(
-        (element) => element.getBoundingClientRect().width > 1,
-      ),
-    ),
-    "The actions column header is visible",
-  ).toBe(true);
-
   const seeded = table.getByRole("row").filter({
     has: page.getByRole("cell", { name: tenantName!, exact: true }),
   });
-  const usage = seeded.getByRole("button", {
-    name: t("platform.navigation.usage"),
-    exact: true,
-  });
-  expect(
-    await usage.evaluate((button) => {
-      const style = getComputedStyle(button);
-      return (
-        style.borderTopStyle !== "none" && parseFloat(style.borderTopWidth) >= 1
-      );
-    }),
-    "Row actions look like buttons",
-  ).toBe(true);
   const time = seeded.locator("time");
   const [updatedAt, whiteSpace] = await time.evaluate(
     (element) =>
@@ -611,6 +612,27 @@ async function verifyConsolePolish(page: Page) {
   ).toBeLessThanOrEqual(await page.evaluate(() => Date.now()));
   // DESIGN.md Content: the platform console shows a worker key only as a labelled mono reference.
   expect(worker, "The hosted fixture names its worker key").not.toBe("");
+  // Every action of a workspace looks like a button on its own page.
+  await openPlatformWorkspace(page, tenantName!);
+  for (const key of [
+    "operator.workspace.askSupport",
+    "platform.navigation.usage",
+    "platform.metaRouting.open",
+    "platform.metaTransition.open",
+  ] as const) {
+    const action = main.getByRole("button", { name: t(key), exact: true });
+    expect(
+      await action.evaluate((button) => {
+        const style = getComputedStyle(button);
+        return (
+          style.borderTopStyle !== "none" &&
+          parseFloat(style.borderTopWidth) >= 1
+        );
+      }),
+      `${key} looks like a button`,
+    ).toBe(true);
+  }
+  await openPlatformPlace(page, "capacity");
   const capacity = main.locator("#capacity");
   const reference = capacity.locator("code", { hasText: worker });
   await expect(reference, "The worker key is one code reference").toHaveCount(
@@ -654,6 +676,7 @@ async function verifyConsolePolish(page: Page) {
   ).toBeLessThanOrEqual(0);
   expect(keyFit.inside, "The whole worker key is inside its line").toBe(true);
 
+  await openPlatformPlace(page, "tenants");
   // #1013: primary actions use the violet primary, with its hover, as tenant screens do (#772).
   const primary = page.getByRole("button", {
     name: t("platform.actions.newWorkspace"),
@@ -678,9 +701,9 @@ async function verifyConsolePolish(page: Page) {
   );
   await page.mouse.move(0, 0);
 
-  // #1013: the hero heading uses the page-heading size; Arabic is never tracked.
+  // #1013: the page heading uses the page-heading size; Arabic is never tracked.
   const heading = page.getByRole("heading", {
-    name: t("platform.hero.title"),
+    name: t("platform.navigation.tenants"),
     exact: true,
   });
   await expect(heading).toHaveCSS(
@@ -694,9 +717,7 @@ async function verifyConsolePolish(page: Page) {
     await expectNoTracking({
       heading,
       metrics: metrics.locator("strong"),
-      "brand badge": page
-        .getByRole("complementary")
-        .getByText(t("platform.brand.badge"), { exact: true }),
+      places: page.locator("#platform-navigation a"),
     });
   }
 }
@@ -773,6 +794,7 @@ async function verifyStaleSuspension(
   theme: "dark" | "light",
 ) {
   if (theme === "light") {
+    await openPlatformAccount(page);
     await page
       .getByRole("button", {
         name: t("platform.theme.useLightLabel"),
@@ -794,9 +816,9 @@ async function verifyStaleSuspension(
   ).toBeVisible();
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await expect(
-    page.getByRole("heading", { name: t("platform.hero.title"), exact: true }),
+    page.getByRole("heading", { name: t("platform.navigation.tenants"), exact: true }),
   ).toBeInViewport();
-  const topbar = main.locator(":scope > header");
+  await openPlatformAccount(page);
   await expectInterfaceFont(locale, {
     "theme button": page.getByRole("button", {
       name: t(
@@ -806,18 +828,18 @@ async function verifyStaleSuspension(
       ),
       exact: true,
     }),
-    "top bar": topbar.or(topbar.locator("*")),
-    "brand chip": sidebar.getByText(t("platform.brand.badge"), { exact: true }),
-    "brand mark": sidebar.getByText("WX", { exact: true }),
-    avatar: sidebar.locator(":scope > div:last-of-type > span:first-child"),
-    eyebrow: main.getByText(t("platform.hero.eyebrow"), { exact: true }),
-    "note mark": main
-      .getByText(t("platform.boundary.title"), { exact: true })
-      .locator("xpath=../../span"),
+    heading: page.getByRole("heading", {
+      name: t("platform.navigation.tenants"),
+      exact: true,
+    }),
+    "brand mark": sidebar.getByText("W", { exact: true }),
+    places: sidebar.locator("#platform-navigation a"),
+    avatar: page.locator('[aria-controls="platform-account"] > span'),
   });
+  await page.keyboard.press("Escape");
   await capture(
     "platform-console",
-    page.getByRole("heading", { name: t("platform.hero.title"), exact: true }),
+    page.getByRole("heading", { name: t("platform.navigation.tenants"), exact: true }),
     sidebar,
   );
   await verifyConsolePolish(page);
@@ -869,14 +891,22 @@ async function verifyStaleSuspension(
   const updated = row.locator("time");
   await expect(updated).toHaveAttribute("datetime", tenant.updated_at);
   // One workspace reads as singular; Arabic uses the count-label form for every count.
-  await expect(section.locator(":scope > div:first-child > span")).toHaveText(
+  await expect(section.getByRole("status")).toHaveText(
     locale === "en"
       ? "1 workspace"
       : t("platform.tenants.count", { count: formatNumber(1, locale) }),
   );
   await expect(row).not.toContainText(tenant.slug);
   await expect(row).not.toContainText(tenant.tenant_id);
-  await row
+  await openPlatformWorkspace(page, tenant.name);
+  const actions = main.getByRole("region", {
+    name: t("platform.tenants.columns.actions"),
+    exact: true,
+  });
+  const pageUpdated = main.locator("time");
+  await expect(main).not.toContainText(tenant.slug);
+  await expect(main).not.toContainText(tenant.tenant_id);
+  await actions
     .getByRole("button", {
       name: t("platform.actions.suspendShort"),
       exact: true,
@@ -913,7 +943,7 @@ async function verifyStaleSuspension(
           message: "A stale suspension reloads the tenant list",
         })
         .toBeGreaterThan(0);
-      await expect(updated).toHaveAttribute("datetime", refreshedAt);
+      await expect(pageUpdated).toHaveAttribute("datetime", refreshedAt);
       await expect(
         page.getByText(t("platform.feedback.accepted"), { exact: true }),
       ).toHaveCount(0);
@@ -934,10 +964,7 @@ async function verifyStaleSuspension(
       await conflict.scrollIntoViewIfNeeded();
       await verifyStaleDialogPolish(dialog, conflict);
       await expectInterfaceFont(locale, {
-        "dialog eyebrow": dialog.getByText(
-          t("platform.dialog.lifecycle.eyebrow"),
-          { exact: true },
-        ),
+        "dialog title": dialog.locator("#platform-dialog-title"),
       });
       if (locale === "ar")
         await expectNoTracking({
@@ -978,7 +1005,7 @@ async function verifyStaleSuspension(
           })
         : route.fallback(),
   );
-  await row
+  await actions
     .getByRole("button", { name: t("platform.metaRouting.open"), exact: true })
     .click();
   const routing = page.getByRole("dialog");

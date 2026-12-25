@@ -34,7 +34,6 @@ export function platformTenantCell(page) {
 }
 
 export function platformTenantNavigation(page) {
-  // The live sidebar stays visible when the phone menu is closed.
   return page
     .getByRole("complementary")
     .locator('#platform-navigation a[href="#tenants"]');
@@ -938,9 +937,7 @@ async function signInPlatform(resources, portalOrigin, context, page) {
   resources.identity.profile = "platform";
   await page.goto(`${portalOrigin}/platform`);
   await page
-    .getByRole("heading", {
-      name: "Operational control, without tenant data exposure.",
-    })
+    .getByRole("heading", { level: 1, name: "Workspaces", exact: true })
     .waitFor();
   await platformTenantCell(page).waitFor();
   const firstPlatform = await storedSession(

@@ -104,14 +104,9 @@ test("Platform locators ignore a retained React streaming segment", async (t) =>
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   await page.setContent(`
-    <style>
-      @media (max-width: 48rem) {
-        aside[data-mobile-navigation-open="false"] nav { display: none; }
-      }
-    </style>
     <div id="platform-shell">
-      <aside data-mobile-navigation-open="false">
-        <span>WX</span>
+      <aside>
+        <span>W</span>
         <nav id="platform-navigation"><a href="#tenants" aria-current="page">Tenants</a></nav>
       </aside>
       <main id="platform-main">
@@ -132,14 +127,14 @@ test("Platform locators ignore a retained React streaming segment", async (t) =>
     await expect(main.locator(":scope > header")).toHaveText("Platform console");
     await expect(main.locator("#capacity code")).toHaveCount(1);
     await expect(
-      page.getByRole("complementary").getByText("WX", { exact: true }),
+      page.getByRole("complementary").getByText("W", { exact: true }),
     ).toBeVisible();
   });
   await t.test("the active navigation link is unique on desktop and phone", async () => {
     const link = platformTenantNavigation(page);
     await expect(link).toHaveAttribute("aria-current", "page");
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(link).toBeHidden();
+    await expect(link).toBeVisible();
     await expect(link).toHaveAttribute("aria-current", "page");
   });
 });

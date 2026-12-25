@@ -8,6 +8,7 @@ import test from "node:test";
 import { assertSignedSupportJourneys } from "./support/slice-three-support.fixture.mjs";
 import { assertSignedAuditDownloads } from "./support/signed-audit-downloads.mjs";
 import { Pool } from "pg";
+import { openPlatformAccount } from "./support/platform-console.mjs";
 import { assertSignedOperatorBoundary, assertSignedOperatorEmptyQueue } from "./support/signed-platform-operator-journeys.mjs";
 import { assertAuthErrorPagesStartNoSignIn } from "./support/signed-auth-error-pages.fixture.mjs";
 import { assertPlatformLoadingFollowsStoredTheme } from "./support/signed-platform-loading-theme.fixture.mjs";
@@ -695,6 +696,7 @@ async function signOutDuringRefresh(resources, portalOrigin, context, page, sess
     await waitForStep("the first focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
     assert.equal(await waitForStep("the held overview response", refreshEntered.promise), 200);
     await waitForStep("the follow-up focus event", page.evaluate(() => window.dispatchEvent(new Event("focus"))));
+    await waitForStep("the account menu to open", openPlatformAccount(page));
     const [logoutResponse] = await Promise.all([
       page.waitForResponse((response) => {
         if (response.url() !== `${portalOrigin}/platform/auth/logout` || response.request().method() !== "POST") return false;

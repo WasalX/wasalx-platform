@@ -255,7 +255,7 @@ export async function assertSignedOperatorBoundary(
           ]);
           await page.goto(portalOrigin + "/platform");
           const consoleTitle = page.getByRole("heading", {
-            name: copy["platform.hero.title"],
+            name: copy["platform.navigation.tenants"],
             exact: true,
           });
           await expect(consoleTitle).toBeVisible();
