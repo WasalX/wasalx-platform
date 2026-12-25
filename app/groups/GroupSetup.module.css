@@ -1,8 +1,15 @@
-/* One group's settings: a panel nearly as large as the page, with tabs, plain steps and one save bar. */
-dialog .setupDrawer.setupDrawer {
-  inline-size: min(76rem, 100%);
-  block-size: min(94dvh, 60rem);
-  max-block-size: 94dvh;
+/* One group's settings: a dialog by behavior that fills the window like a page, with tabs, plain steps and one save bar. */
+dialog[open]:has(> .setupDrawer.setupDrawer) {
+  background: var(--wx-color-page);
+}
+
+dialog .setupDrawer.setupDrawer.setupDrawer {
+  inline-size: min(80rem, 100%);
+  block-size: 100%;
+  max-block-size: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
   background: var(--wx-color-page);
 }
 
@@ -488,7 +495,7 @@ dialog .setupDrawer.setupDrawer {
     min-block-size: var(--wx-control-height-touch);
   }
 
-  dialog .setupDrawer.setupDrawer {
+  dialog .setupDrawer.setupDrawer.setupDrawer {
     block-size: 100%;
     max-block-size: 100%;
   }

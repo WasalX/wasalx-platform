@@ -193,6 +193,18 @@ export function registerMetaCostCaptures(
         usageAmounts,
       );
 
+      // On a phone the open details fill the screen, so the statement's own row proves its amount first.
+      const statementAmount = history.getByText(`USD ${statement.amount}`, {
+        exact: true,
+      });
+      await history
+        .locator("tbody")
+        .getByRole("row")
+        .first()
+        .scrollIntoViewIfNeeded();
+      await expect(statementAmount, "statement amount").toBeInViewport({
+        ratio: 1,
+      });
       await history
         .getByRole("button", { name: t("cost.statement.details"), exact: true })
         .click();
@@ -208,10 +220,9 @@ export function registerMetaCostCaptures(
         "meta-cost-statements",
         detail,
         [difference, adjustment],
-        [
-          history.getByText(`USD ${statement.amount}`, { exact: true }),
-          adjustment,
-        ],
+        testInfo.project.name === "mobile-390"
+          ? [difference, adjustment]
+          : [statementAmount, adjustment],
       );
     });
   }

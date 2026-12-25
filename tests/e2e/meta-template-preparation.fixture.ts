@@ -20,7 +20,7 @@ export function consumeExpectedTemplateDenial(page: Page, message: ConsoleMessag
 
 /** Mock HTTP browser behavior only; no actual Meta, installed stack or migration proof. */
 export async function metaTemplatePreparationJourney(page: Page, locale: 'en' | 'ar', role: string, info: TestInfo) {
-  await openNumberSections(page);
+  await openNumberSections(page, "templates");
   await page.clock.install();
   const messages: Readonly<Record<string, string>> = locale === 'ar' ? arabicTenantMessages : englishTenantMessages;
   const admin: Readonly<Record<string, string>> = locale === 'ar' ? arabicOfficialAdminMessages : englishOfficialAdminMessages;

@@ -31,6 +31,8 @@ export function Groups({
   mutationHeaders,
   onSaved,
   reload,
+  start = null,
+  startClosed,
 }: {
   rows: RecordRow[];
   connections: RecordRow[];
@@ -43,10 +45,13 @@ export function Groups({
   mutationHeaders: Record<string, string>;
   onSaved: () => void;
   reload: () => void;
+  /** Opens one group or "Add a group" right away; closing it returns to where the person came from. */
+  start?: { group?: string; focusTeam?: boolean; add?: boolean } | null;
+  startClosed?: () => void;
 }) {
   const { locale, t } = useI18n();
-  const [setup, setSetup] = useState<{ groupId: string; focusTeam?: boolean } | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [setup, setSetup] = useState<{ groupId: string; focusTeam?: boolean } | null>(() => start?.group ? { groupId: start.group, focusTeam: start.focusTeam } : null);
+  const [adding, setAdding] = useState(Boolean(start?.add));
   const [stateFilter, setStateFilter] = useState<GroupStateFilter>("all");
   const [teamNames, setTeamNames] = useState<ReadonlyMap<string, string>>(new Map());
   // Keep unresolved reset keys across drawer closes within this signed-in workspace.
@@ -379,7 +384,7 @@ export function Groups({
         {remoteFilter&&filterError?<p className="audit-load-error" role="alert">{filterError}</p>:null}
         {olderError?<p className="audit-load-error" role="alert">{olderError}</p>:null}
       </section>
-      {adding ? <AddGroup connectionNames={connectionNames} close={() => setAdding(false)} pick={(groupId) => { setAdding(false); setSetup({ groupId, focusTeam: true }); }} /> : null}
+      {adding ? <AddGroup connectionNames={connectionNames} close={() => { setAdding(false); if (start?.add) startClosed?.(); }} pick={(groupId) => { setAdding(false); setSetup({ groupId, focusTeam: true }); }} /> : null}
       {setup ? (
         <GroupConfigurationDrawer
           key={setup.groupId}
@@ -388,7 +393,7 @@ export function Groups({
           connectionNames={connectionNames}
           canManageInvites={canManageInvites}
           inviteResetIntents={inviteResetIntents}
-          close={() => setSetup(null)}
+          close={() => { setSetup(null); if (start?.group === setup.groupId) startClosed?.(); }}
           canConfigure={canConfigure}
           mutationHeaders={mutationHeaders}
           onSaved={onSaved}

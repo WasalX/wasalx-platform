@@ -1,8 +1,14 @@
 "use client";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useState,
+} from "react";
 import { formatNumber } from "../../lib/i18n/format.ts";
 import { isAbortError } from "../../lib/bot-conversations";
-import { Card, IconTile, Row } from "../design-system/kit";
+import { Card, IconTile, Row, Tag } from "../design-system/kit";
 import { useI18n } from "../I18nProvider";
 import { MarketingIcon } from "../MarketingIcon";
 import {
@@ -11,6 +17,7 @@ import {
   RelativeTime,
   Status,
 } from "../tenant-ui";
+import { activeBots, useBotAssignments } from "./number-sources";
 import styles from "./number.module.css";
 
 const OPEN_KEY = "wasalx:number-open";
@@ -87,6 +94,149 @@ export function Fold({
   );
 }
 
+export const NUMBER_TAB_KEY = "wasalx:number-tab";
+const NUMBER_TABS = ["overview", "templates", "costs", "account"] as const;
+export type NumberTab = (typeof NUMBER_TABS)[number];
+export const isNumberTab = (value: unknown): value is NumberTab =>
+  NUMBER_TABS.some((tab) => tab === value);
+
+/** The sections of an official number. Every panel stays mounted, so drafts and recovery keep running. */
+export function NumberTabs({
+  canReadCosts,
+  onChange,
+  value,
+}: {
+  canReadCosts: boolean;
+  onChange: (tab: NumberTab) => void;
+  value: NumberTab;
+}) {
+  const { t } = useI18n();
+  const tabs = NUMBER_TABS.filter((tab) => tab !== "costs" || canReadCosts);
+  const move = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
+    const step =
+      event.key === "ArrowRight"
+        ? rtl
+          ? -1
+          : 1
+        : event.key === "ArrowLeft"
+          ? rtl
+            ? 1
+            : -1
+          : 0;
+    const next = step
+      ? tabs[(tabs.indexOf(value) + step + tabs.length) % tabs.length]
+      : event.key === "Home"
+        ? tabs[0]
+        : event.key === "End"
+          ? tabs.at(-1)
+          : null;
+    if (!next) return;
+    event.preventDefault();
+    onChange(next);
+    document.getElementById(`number-tab-${next}`)?.focus();
+  };
+  return (
+    <div
+      aria-label={t("number.tabs")}
+      className={`tabs ${styles.tabs}`}
+      role="tablist"
+    >
+      {tabs.map((tab) => (
+        <button
+          aria-controls="number-panel"
+          aria-selected={tab === value}
+          className={tab === value ? "active" : undefined}
+          id={`number-tab-${tab}`}
+          key={tab}
+          onClick={() => onChange(tab)}
+          onKeyDown={move}
+          role="tab"
+          tabIndex={tab === value ? 0 : -1}
+          type="button"
+        >
+          {t(`number.tab.${tab}`)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** What an official number needs before it can answer and send. */
+export function ReadyToUse({
+  access,
+  accessText,
+  openAccount,
+  payment,
+  receiving,
+}: {
+  access: string;
+  accessText: string;
+  openAccount: () => void;
+  payment: "PRESENT" | "NONE" | null;
+  receiving: boolean;
+}) {
+  const { t } = useI18n();
+  const items = [
+    {
+      done: receiving,
+      icon: "message",
+      state: t(receiving ? "number.ready.on" : "number.needsAttention"),
+      title: t("number.official.routing"),
+    },
+    {
+      done: payment === "PRESENT",
+      icon: "money",
+      state: t(
+        payment === "PRESENT"
+          ? "number.ready.added"
+          : payment === "NONE"
+            ? "number.ready.missing"
+            : "number.ready.notChecked",
+      ),
+      title: t("number.ready.payment"),
+      unknown: payment === null,
+    },
+    {
+      done: ["LAST_VERIFIED", "WORKING"].includes(access.toUpperCase()),
+      icon: "key",
+      state: accessText,
+      title: t("number.ready.access"),
+    },
+  ] as const;
+  return (
+    <Card aria-labelledby="number-ready-title" className={styles.list} flush>
+      <h3 id="number-ready-title">{t("number.ready.title")}</h3>
+      {items.map((item) => (
+        <Row
+          end={
+            item.done ? null : (
+              <Tag
+                filled={!("unknown" in item && item.unknown)}
+                hue={"unknown" in item && item.unknown ? "gray" : "amber"}
+                icon={"unknown" in item && item.unknown ? undefined : "alert"}
+              >
+                {item.state}
+              </Tag>
+            )
+          }
+          key={item.title}
+          lead={
+            <IconTile
+              filled={item.done}
+              hue={item.done ? "teal" : "gray"}
+              icon={item.done ? "check" : item.icon}
+            />
+          }
+          detail={item.done ? item.state : undefined}
+          onOpen={openAccount}
+          title={item.title}
+        />
+      ))}
+    </Card>
+  );
+}
+
 /** What this number is for: private chats and groups, each opening its own screen. */
 export function UsedIn({
   canReadBots,
@@ -102,32 +252,10 @@ export function UsedIn({
   openView?: (view: "automation" | "groups") => void;
 }) {
   const { locale, t } = useI18n();
-  const [bots, setBots] = useState<string[] | null>(null);
-  useEffect(() => {
-    if (!canReadBots) return;
-    const controller = new AbortController();
-    void fetch("/api/bot-flows/assignments", {
-      cache: "no-store",
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        if (!response.ok) return;
-        const rows = (await response.json()) as RecordRow[];
-        setBots([
-          ...new Set(
-            rows
-              .filter(
-                (row) =>
-                  row.connection_id === connectionId && row.state === "ACTIVE",
-              )
-              .map((row) => String(row.flow_name ?? "")),
-          ),
-        ]);
-      })
-      // The bot name is extra; the row still opens the bots screen.
-      .catch(() => undefined);
-    return () => controller.abort();
-  }, [canReadBots, connectionId]);
+  const assigned = activeBots(useBotAssignments(canReadBots), connectionId);
+  const bots = assigned && [
+    ...new Set(assigned.map((row) => String(row.flow_name ?? ""))),
+  ];
   const own = groups?.filter((row) => row.connection_id === connectionId) ?? [];
   const withoutTeam =
     own.length >= groupCount
@@ -184,6 +312,15 @@ const CHANGE_LABELS: Record<string, string> = {
   reauth_requested: "number.change.signInAgain",
   meta_credential_rotated: "number.change.token",
   duplicate_identity_rejected: "number.change.duplicate",
+};
+
+const CHANGE_TONES: Record<string, "good" | "bad"> = {
+  created: "good",
+  start_requested: "good",
+  auth_scan_completed: "good",
+  auth_action_failed: "bad",
+  disconnect_requested: "bad",
+  duplicate_identity_rejected: "bad",
 };
 
 /** The latest connection request, then what people changed on this number. */
@@ -257,7 +394,14 @@ export function RecentChanges({
               change.actor_display_name ?? change.actor ?? "",
             ).trim();
             return (
-              <li key={String(change.id)}>
+              <li
+                data-tone={
+                  CHANGE_TONES[
+                    String(change.action).replace(/^connection\./u, "")
+                  ]
+                }
+                key={String(change.id)}
+              >
                 <b>
                   {t(
                     CHANGE_LABELS[
