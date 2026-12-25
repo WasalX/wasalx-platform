@@ -1358,7 +1358,7 @@ export const arabicTenantMessages = {
   "tenant.rules.command.noActions":
     "لا يوجد إجراء يمكن استخدامه هنا بعد. أنشئ واحدًا أولًا.",
   "tenant.rules.command.input": "يُرسل إلى الإجراء",
-  "tenant.rules.command.inputKey": "الاسم",
+  "tenant.rules.command.inputKey": "اسم الحقل",
   "tenant.rules.command.inputValue": "القيمة",
   "tenant.rules.command.inputValueExample": "{{message.argument}}",
   "tenant.rules.command.remove": "إزالة",

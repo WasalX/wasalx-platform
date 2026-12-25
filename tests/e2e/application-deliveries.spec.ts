@@ -46,13 +46,13 @@ installApplicationHooks();
       .filter({ has: page.getByRole("cell", { name: "Ended", exact: true }) });
     await expect(past).toHaveCount(1);
     await expect(
-      page.getByText("Link ended now", { exact: true }),
+      page.getByText("Ended now", { exact: true }),
     ).toBeVisible();
     linked = true;
     await page.reload();
     await expect(past).toHaveCount(1);
     await page
-      .getByRole("group", { name: "Filter by state", exact: true })
+      .getByRole("group", { name: "Filter by status", exact: true })
       .getByRole("button", { name: "Ended", exact: true })
       .click();
     await expect(page.getByRole("status").filter({ hasText: /^1 case$/u })).toBeAttached();

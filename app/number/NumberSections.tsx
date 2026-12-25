@@ -156,6 +156,12 @@ export function NumberTabs({
           type="button"
         >
           {t(`number.tab.${tab}`)}
+          {tab === "account" ? (
+            <span className={styles.tabProblem}>
+              <MarketingIcon name="alert" />
+              <span className="sr-only">{t("number.needsAttention")}</span>
+            </span>
+          ) : null}
         </button>
       ))}
     </div>

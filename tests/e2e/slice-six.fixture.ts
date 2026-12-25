@@ -1004,7 +1004,8 @@ export function registerSliceSixJourneys(
         region.getByText(t("mailboxes.cancelled"), { exact: true }),
       ).toBeVisible();
       page.once("dialog", (confirmation) => void confirmation.accept());
-      await region
+      // The way back stands beside the page title, outside the section.
+      await page
         .getByRole("button", { name: t("mailboxes.title"), exact: true })
         .click();
       await openMailbox.click();

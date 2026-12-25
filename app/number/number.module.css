@@ -57,6 +57,10 @@
 .problem { display: none; align-items: center; gap: var(--wx-space-1); color: var(--wx-hue-amber-text); font-size: var(--wx-font-size-2); }
 .problem svg { inline-size: 1rem; block-size: 1rem; }
 .fold:not([open]):has([role="alert"]) > summary > .problem { display: inline-flex; }
+/* The account tab says so while a problem waits behind it. */
+.tabProblem { display: none; margin-inline-start: var(--wx-space-1); color: var(--wx-hue-amber-text); vertical-align: middle; }
+.tabProblem svg { inline-size: 1rem; block-size: 1rem; }
+:global(dialog):has(:global([data-number-account])[hidden] [role="alert"]) .tabProblem { display: inline-flex; }
 .foldBody { padding-block-end: var(--wx-space-2); border-block-start: 1px solid var(--border); }
 .foldBody > h3 { padding: var(--wx-space-4) var(--wx-space-4) var(--wx-space-1); }
 .foldBody > .quiet { padding: var(--wx-space-2) var(--wx-space-4); }

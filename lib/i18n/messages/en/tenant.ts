@@ -1415,7 +1415,7 @@ export const englishTenantMessages = {
   "tenant.rules.command.noActions":
     "No action can be used here yet. Create one first.",
   "tenant.rules.command.input": "Send to the action",
-  "tenant.rules.command.inputKey": "Name",
+  "tenant.rules.command.inputKey": "Field name",
   "tenant.rules.command.inputValue": "Value",
   "tenant.rules.command.inputValueExample": "{{message.argument}}",
   "tenant.rules.command.remove": "Remove",

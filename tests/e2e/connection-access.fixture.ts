@@ -46,6 +46,18 @@ export function registerConnectionAccessJourneys(
       const summary = fold.locator("> summary");
       await expect(fold).not.toHaveAttribute("open");
       await expect(metaGroups(page)).toBeHidden();
+      // The page opens on its overview, and the tab in front of the problem says so.
+      const account = dialog(page).getByRole("tab", {
+        name: `${t("number.tab.account")} ${t("number.needsAttention")}`,
+        exact: true,
+      });
+      await account.click();
+      await expect(
+        dialog(page).getByRole("tab", {
+          name: t("number.tab.account"),
+          exact: true,
+        }),
+      ).toHaveAttribute("aria-selected", "true");
       // The check already ran inside the closed section, and its failure shows on the title.
       await expect(summary).toContainText(t("number.official.groups"));
       await expect(

@@ -979,7 +979,9 @@ export async function verifyRuleModalLabels(
   ]) {
     // Steps are regions named by their headings, so ask for the field itself.
     await expect(
-      dialog.getByLabel(t(label)).and(dialog.locator("input, select, textarea")),
+      dialog
+        .getByLabel(t(label), { exact: label === "modal.name" })
+        .and(dialog.locator("input, select, textarea")),
     ).toBeVisible();
   }
   const matcher = dialog.getByRole("combobox", {

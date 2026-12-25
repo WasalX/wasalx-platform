@@ -1581,7 +1581,7 @@ export function ConnectionDetail({
                 />
                 </div>
                 {official ? (
-                  <div hidden={tab !== "account"}>
+                  <div data-number-account hidden={tab !== "account"}>
                   <Card aria-labelledby="number-official-title" className={styles.list} flush>
                     <h3 id="number-official-title">{t("number.official.title")}</h3>
                     <Suspense fallback={<SectionLoading />}>

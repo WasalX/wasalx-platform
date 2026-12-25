@@ -720,6 +720,18 @@
     order: 0;
   }
 
+  /* Beside a button there is no room left for the note, so it takes the next line. */
+  .shell[data-settings="section"]:has(:global(#page-actions):not(:empty))
+    .heading:has(> .environment) {
+    flex-wrap: wrap;
+  }
+
+  .shell[data-settings="section"]:has(:global(#page-actions):not(:empty))
+    .environment {
+    flex: 1 0 100%;
+    order: 1;
+  }
+
   .shell[data-settings="section"] .actions {
     flex: none;
     flex-wrap: nowrap;
