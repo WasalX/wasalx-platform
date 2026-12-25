@@ -27,10 +27,9 @@ type AuditRow = {
 };
 
 const AUDIT_SELECT = `SELECT a.id,a.actor_type,a.actor_id,
-  u.display_name AS actor_display_name,a.action,a.target_type,a.target_id,
+  app.audit_actor_display_name(a.actor_id) AS actor_display_name,a.action,a.target_type,a.target_id,
   a.previous_value,a.new_value,a.request_id,a.created_at
-  FROM audit_events a LEFT JOIN users u ON u.id=CASE
-    WHEN a.actor_id ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN a.actor_id::uuid END`;
+  FROM audit_events a`;
 
 const AUDIT_TARGET_FILTER = `AND app.audit_target_hash(a.target_id) = app.audit_target_hash($5)
   AND app.audit_target_key(a.target_id) COLLATE "C" = app.audit_target_key($5)`;
@@ -320,6 +319,8 @@ function isSensitiveAuditKey(key: string) {
     "messagetext",
     "rawbody",
     "objectkey",
+    // Retried privacy requests once recorded the data subject here; the rows are append-only.
+    "scopevalue",
   ].some((sensitive) => normalized.includes(sensitive));
 }
 

@@ -850,6 +850,9 @@ function durableMediaRecord(job: DeliveryJob, descriptor: NonNullable<DeliveryJo
       normalizeMediaMime(descriptor.storedMimeType) !== normalizeMediaMime(descriptor.mimeType)) {
     throw new MediaRuntimeError("Durable outbound media record does not match its descriptor", "MEDIA_RECORD_MISMATCH", false);
   }
+  if (descriptor.objectKey !== `${job.tenantId}/sha256/${descriptor.sha256.slice(0, 2)}/${descriptor.sha256}`) {
+    throw new MediaRuntimeError("Durable outbound media belongs to another workspace", "MEDIA_RECORD_MISMATCH", false);
+  }
   const expiresAt = new Date(descriptor.expiresAt);
   if (!Number.isFinite(expiresAt.getTime())) throw new MediaRuntimeError("Durable outbound media expiry is invalid", "MEDIA_RECORD_INVALID", false);
   return {

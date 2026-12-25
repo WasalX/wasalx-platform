@@ -4,9 +4,10 @@ Where WasalX holds personal data, how long it is kept and how it is deleted. [AG
 
 ## What is held
 
-- **Staff identity** — Users, memberships, invitations, operator requests, and audit actor IDs in the control database. Redis stores staff sessions for the workspace and platform portals until logout or expiry.
+- **Staff identity** — Users, memberships, invitations, operator requests, and audit actor IDs in the control database. Redis stores staff sessions for the workspace and platform portals until logout or expiry. Tenant services can read a staff record only while acting for a workspace that person belongs to. Audit history still shows the name of a person who has left.
 - **Customer contacts** — WhatsApp participant IDs and phone numbers, group participants, coexistence contacts, and WhatsApp marketing preferences in the control database. Marketing preferences stay until tenant or applicable contact deletion so later template delivery can honor stops.
 - **Messages and media references** — Normalized messages, raw webhooks in the event inbox, delivery outbox payloads, media references, bot conversations, and group history in the control database.
+- **Message text in Deliveries** — Owners, admins and supervisors can reveal the text of any outbound message for 60 seconds. Agents can do so only when they can open its case or its WhatsApp group in Inbox. Each reveal is audited without the text.
 - **Privacy records and email routing** — Privacy requests, holds, export records, and email-routing applications in the control database.
 - **WhatsApp data-deletion callback receipts** — The control database stores receipts with a hashed subject identifier. Public status expires after the number of days set by `META_DELETION_RECEIPT_RETENTION_DAYS` (required, 1 to 365 days). After status expiry, cleanup removes the subject and review-evidence digests from refused receipts and purges those receipts after the replay window. Unresolved receipts stay available for review. Held receipts keep their subject digest for as long as they remain held, even after public status expires.
 - **Help desk and identity provider** — Help-desk tickets, articles, attachments, conversation tags and field answers, and customer and agent contact data in help-desk storage. Staff accounts and credentials in the identity provider's database.

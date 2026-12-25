@@ -19,6 +19,7 @@ import {
 import { appendAudit } from "./audit.js";
 import { DatabaseService } from "./database.service.js";
 import { Requires } from "./permission.guard.js";
+import { PortalWorkspaceController } from "./portal-workspace.controller.js";
 import { TenantDrainService } from "./tenant-drain.service.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { requireOperationKey, withOperationReceipt } from "./idempotent-operation.js";
@@ -34,6 +35,7 @@ export class DeliveriesController {
   constructor(
     private readonly database: DatabaseService,
     private readonly drain: TenantDrainService,
+    private readonly workspace: PortalWorkspaceController,
   ) {}
 
   @Get()
@@ -273,6 +275,7 @@ export class DeliveriesController {
     if (body.purpose !== "OPERATIONAL_REVIEW" || body.confirmation !== "REVEAL") {
       throw new BadRequestException("Explicit operational-review confirmation is required");
     }
+    if (request.principal.role === "agent") await this.requireConversationAccess(request, id);
     return this.database.withTenant(request.principal.tenantId, async (client) => {
       const delivery = (
         await client.query<{
@@ -309,6 +312,19 @@ export class DeliveriesController {
         expires_in_seconds: 60,
       };
     });
+  }
+
+  // Agents read a message only when they can open its case or its WhatsApp group.
+  private async requireConversationAccess(request: AuthenticatedRequest, id: string) {
+    const target = (await this.database.rows<{ ticket_id: string | null; group_id: string | null }>(request.principal.tenantId,
+      `SELECT d.zammad_ticket_id::text AS ticket_id,
+              COALESCE(d.group_workspace_group_id,b.whatsapp_group_id) AS group_id
+         FROM delivery_outbox d
+    LEFT JOIN group_bindings b ON b.id=d.group_binding_id AND b.tenant_id=d.tenant_id
+        WHERE d.tenant_id=$1 AND d.id=$2`, [request.principal.tenantId, id]))[0];
+    if (!target) throw new NotFoundException("Delivery was not found");
+    if (!await this.workspace.canOpenConversation(request, { ticketId: target.ticket_id, groupId: target.group_id }))
+      throw new ForbiddenException({ code: "DELIVERY_ACCESS_DENIED", message: "You do not have access to this conversation" });
   }
 
   @Post(":id/stop-retrying")
