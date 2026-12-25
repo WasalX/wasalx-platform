@@ -230,5 +230,6 @@ export const englishAccountMessages = {
   "auditLog.action.workspace.deletion_started": "started deleting the data",
   "auditLog.action.workspace.data_deleted": "finished deleting the data",
   "auditLog.action.workspace.closed": "closed the workspace",
+  "auditLog.action.team.invitation_teams_given": "gave an invited person their teams",
   "auditLog.action.team.invitation_accepted": "accepted an invitation",
 } as const;

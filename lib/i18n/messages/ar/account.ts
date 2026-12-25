@@ -207,5 +207,6 @@ export const arabicAccountMessages = {
   "auditLog.action.workspace.deletion_started": "بدأ حذف البيانات",
   "auditLog.action.workspace.data_deleted": "أنهى حذف البيانات",
   "auditLog.action.workspace.closed": "أغلق مساحة العمل",
+  "auditLog.action.team.invitation_teams_given": "أضاف شخصًا مدعوًا إلى فرقه",
   "auditLog.action.team.invitation_accepted": "قبل دعوة",
 } as const;

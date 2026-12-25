@@ -13,6 +13,7 @@ import {
   useDialogCloseGuard,
 } from "../dialog-close-guard";
 import { useI18n } from "../I18nProvider";
+import { MarketingIcon } from "../MarketingIcon";
 import { InlineConfirmation, ModalDialog } from "../ModalDialog";
 import {
   NativeAccountStatus,
@@ -42,6 +43,7 @@ export function MemberPanel({
   close,
   complete,
   openTeams,
+  addTeam,
   teams,
 }: {
   member: TeamMember;
@@ -53,6 +55,8 @@ export function MemberPanel({
   complete: (message: string) => Promise<void>;
   /** Null when this account cannot manage support teams. */
   openTeams: (() => void) | null;
+  /** Null when this person cannot be given a team. */
+  addTeam: (() => void) | null;
   /** Undefined while reading, null when they cannot be shown. */
   teams: MemberTeams | null | undefined;
 }) {
@@ -204,16 +208,29 @@ export function MemberPanel({
               <h3 id="member-access-heading">
                 {t("tenant.team.columns.access")}
               </h3>
-              {openTeams ? (
-                <Button
-                  disabled={saving}
-                  onClick={() =>
-                    closeGuard.dirty ? closeGuard.requestClose() : openTeams()
-                  }
-                >
-                  {t("people.member.teams")}
-                </Button>
-              ) : null}
+              <div className={styles.sectionActions}>
+                {openTeams ? (
+                  <Button
+                    disabled={saving}
+                    onClick={() =>
+                      closeGuard.dirty ? closeGuard.requestClose() : openTeams()
+                    }
+                  >
+                    {t("people.member.teams")}
+                  </Button>
+                ) : null}
+                {addTeam ? (
+                  <button
+                    className="wx-button"
+                    disabled={saving}
+                    onClick={addTeam}
+                    type="button"
+                  >
+                    <MarketingIcon name="plus" />
+                    <span>{t("people.member.addTeam")}</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
             <label htmlFor="member-role">
               <span>{t("tenant.team.invite.role")}</span>

@@ -19,6 +19,18 @@ export const englishPeopleMessages = {
   "people.invitation.problem": "Invitation email needs a check",
   "people.member.teams": "Open teams",
   "people.member.noTeams": "Not in a team",
+  "people.member.addTeam": "Add a team",
+  "people.member.addTeamTo": "Add {name} to a team",
+  "people.member.teamAdded": "{name} is now in {team}.",
+  "people.member.alreadyInTeam":
+    "This person is already in this team. Open Teams to change their access.",
+  "people.member.noCaseAccount":
+    "This person has no case account yet. Try again once it is linked.",
+  "people.member.inEveryTeam": "This person is already in every team.",
+  "people.invite.noTeam": "No team",
+  "people.invite.anotherTeam": "Add another team",
+  "people.invite.accessIn": "Access in {team}",
+  "people.invite.teamsRejected": "Choose the teams again.",
   "people.access.readAndReply": "Read and reply",
   "people.member.self":
     "Another administrator must change your own role or access.",

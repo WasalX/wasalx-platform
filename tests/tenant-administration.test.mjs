@@ -311,6 +311,43 @@ test("the Team invite form checks the control API's own invitation rule", async 
   assert.match(app, /code\s*===\s*"INVITATION_DISPLAY_NAME_INVALID"\s*\?\s*"name"/u);
 });
 
+test("an invitation takes support teams only for roles that use them and people who manage teams", async () => {
+  const invitation = { id: "30000000-0000-4000-8000-000000000007", email: "next@example.test", state: "PENDING", version: 1 };
+  const saved = [];
+  const database = { withTenant: async (_tenantId, operation) => operation({ query: async (sql, values) => {
+    if (readsReauthenticationPolicy(sql)) return reauthenticationPolicy;
+    if (sql.includes("INSERT INTO tenant_invitations")) { saved.push({ teams: JSON.parse(values[9]), hash: values[8] }); return { rows: [invitation] }; }
+    if (sql.includes("INSERT INTO tenant_invitation_email_outbox")) return { rows: [{ state: "PENDING" }] };
+    if (sql.includes("INSERT INTO audit_events")) { saved.at(-1).audit = values[6].teams; return { rows: [] }; }
+    return { rows: [] };
+  } }) };
+  const tokens = { issue: () => ({ tokenHash: "a".repeat(64), ciphertext: Buffer.alloc(256), keyVersion: "v1" }) };
+  const controller = new TenantAdministrationController(database, tokens, {});
+  const body = { email: "next@example.test", role: "agent", expiresInDays: 7 };
+  const teams = [{ team_id: "3", access: ["change", "read", "create", "overview"] }, { team_id: "4", access: ["full"] }];
+  const stored = [{ team_id: "3", access: ["read", "create", "change", "overview"] }, { team_id: "4", access: ["full"] }];
+  for (const [actor, role] of [["tenant_owner", "agent"], ["tenant_admin", "supervisor"]]) {
+    await controller.invite({ ...ownerRequest, principal: { ...ownerRequest.principal, role: actor } }, `teams-${actor}`, { ...body, role, teams });
+    assert.deepEqual([saved.at(-1).teams, saved.at(-1).audit], [stored, stored]);
+  }
+  // An older portal sends no teams; its request keeps the fingerprint earlier versions stored.
+  await controller.invite(ownerRequest, "teams-none", body);
+  assert.deepEqual([saved.at(-1).teams, saved.at(-1).audit], [[], undefined]);
+  assert.equal(saved.at(-1).hash, createHash("sha256").update(JSON.stringify({ action: "INVITE", email: body.email, displayName: null, role: "agent", expiresInDays: 7 })).digest("hex"));
+  assert.equal(saved.length, 3);
+  for (const role of ["supervisor", "agent", "auditor"])
+    await assert.rejects(() => controller.invite({ ...ownerRequest, principal: { ...ownerRequest.principal, role } }, `teams-${role}`, { ...body, teams }), ForbiddenException);
+  for (const change of [
+    { role: "auditor" }, { role: "tenant_admin" }, { role: "tenant_owner" }, { teams: "3" }, { teams: null }, { teams: [null] },
+    { teams: [{ team_id: 3, access: ["read"] }] }, { teams: [{ team_id: "0", access: ["read"] }] }, { teams: [{ team_id: "3" }] },
+    { teams: [{ team_id: "3", access: [] }] }, { teams: [{ team_id: "3", access: ["admin"] }] }, { teams: [{ team_id: "3", access: ["full", "read"] }] },
+    { teams: [{ team_id: "3", access: ["read", "read"] }] }, { teams: [teams[0], teams[0]] }, { teams: [{ ...teams[0], name: "Support" }] },
+    { teams: Array.from({ length: 21 }, (_, index) => ({ team_id: String(index + 1), access: ["read"] })) },
+  ]) await assert.rejects(() => controller.invite(ownerRequest, "teams-invalid", { ...body, teams, ...change }),
+    (error) => error instanceof BadRequestException && error.getResponse().code === "INVITATION_TEAMS_INVALID", JSON.stringify(change));
+  assert.equal(saved.length, 3);
+});
+
 test("resend and revoke never mutate an invitation while any delivery is sending", async () => {
   let tokenIssues = 0;
   const invitation = {

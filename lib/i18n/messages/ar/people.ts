@@ -19,6 +19,18 @@ export const arabicPeopleMessages = {
   "people.invitation.problem": "رسالة الدعوة تحتاج إلى مراجعة",
   "people.member.teams": "فتح الفرق",
   "people.member.noTeams": "ليس في أي فريق",
+  "people.member.addTeam": "إضافة فريق",
+  "people.member.addTeamTo": "إضافة {name} إلى فريق",
+  "people.member.teamAdded": "أصبح {name} في فريق {team}.",
+  "people.member.alreadyInTeam":
+    "هذا الشخص موجود في هذا الفريق. افتح الفرق لتغيير وصوله.",
+  "people.member.noCaseAccount":
+    "ليس لهذا الشخص حساب حالات بعد. حاول مرة أخرى بعد ربطه.",
+  "people.member.inEveryTeam": "هذا الشخص موجود في كل الفرق.",
+  "people.invite.noTeam": "بدون فريق",
+  "people.invite.anotherTeam": "إضافة فريق آخر",
+  "people.invite.accessIn": "الوصول في {team}",
+  "people.invite.teamsRejected": "اختر الفرق مرة أخرى.",
   "people.access.readAndReply": "قراءة ورد",
   "people.member.self": "يجب أن يغيّر مسؤول آخر دورك أو وصولك.",
   "people.member.account": "الحساب",

@@ -490,6 +490,156 @@ export function registerTeamActionJourneys(
     expect(reads).not.toContain("TEAM_SHOW");
   });
 
+  const REPLY = ["read", "create", "change", "overview"];
+  const teamNames = ["Support fixture", "Billing fixture"];
+  // Two teams; the member is in the first one until a change adds the second.
+  async function helpDeskTeams(page: Page, options: { invitedTeams: boolean }) {
+    const access: string[][] = [REPLY, []];
+    const calls: { operation: string; input: Record<string, unknown> }[] = [];
+    let answer: (route: Route, input: Record<string, unknown>) => Promise<void> | void = (route) =>
+      route.fulfill({ json: { state: "APPLIED" } });
+    await page.route("**/api/inbox", (route) => {
+      const { operation, input } = route.request().postDataJSON() ?? {};
+      const team = (index: number) => ({ id: String(index + 1), name: teamNames[index]!, note: "", active: true, version: "1" });
+      if (operation === "TEAM_LIST") {
+        return route.fulfill({
+          json: { items: teamNames.map((_, index) => team(index)), next_cursor: null, ...(options.invitedTeams ? { invited_teams: true } : {}) },
+        });
+      }
+      if (operation === "TEAM_SHOW") {
+        const index = Number(input.team_id) - 1;
+        const row = { id: member.user_id, name: member.display_name, email: member.email, version: "31", direct_access: access[index], effective_access: access[index], editable: true };
+        return route.fulfill({ json: { ...team(index), can_manage: true, can_grant: true, members_next_cursor: null, members: [row] } });
+      }
+      if (operation === "TEAM_GRANT_SAVE") {
+        calls.push({ operation, input });
+        return answer(route, input);
+      }
+      if (operation === "TEAM_RECEIPT") {
+        calls.push({ operation, input });
+        return route.fulfill({ json: { state: "APPLIED" } });
+      }
+      return route.fallback();
+    });
+    return {
+      access,
+      calls,
+      answerWith: (next: typeof answer) => { answer = next; },
+    };
+  }
+
+  test("An invitation carries its teams, and the People list shows them", async ({ page }) => {
+    await helpDeskTeams(page, { invitedTeams: true });
+    const data = teamData(true);
+    data.capabilities.can_invite_to_teams = true;
+    data.invitations = [];
+    const writes = await openTeam(page, data);
+    await page.route(`**${invitationsPath}`, async (route) => {
+      const { teams } = route.request().postDataJSON();
+      data.invitations = [{ ...invitation, teams }];
+      await route.fulfill({ status: 201, json: data.invitations[0] });
+    });
+    await inviteButton(page).click();
+    const dialog = page.getByRole("dialog", { name: t("tenant.team.invite.title") });
+    await dialog.getByRole("textbox", { name: t("tenant.team.invite.email") }).fill(invitation.email);
+    const field = dialog.getByRole("group", { name: t("teamsAdmin.title") });
+    const teams = field.getByRole("combobox", { name: t("teams.team"), exact: true });
+    const access = (index: number) =>
+      field.getByRole("combobox", { name: t("people.invite.accessIn").replace("{team}", teamNames[index]!), exact: true });
+    await teams.first().selectOption("1");
+    await expect(access(0)).toHaveValue("reply");
+    await field.getByRole("button", { name: t("people.invite.anotherTeam"), exact: true }).click();
+    await expect(teams.nth(1)).toBeFocused();
+    // A team is chosen once.
+    await expect(teams.nth(1).locator('option[value="1"]')).toHaveCount(0);
+    await teams.nth(1).selectOption("2");
+    await access(1).selectOption("read");
+
+    // Administrators manage every team and an auditor has no help desk account.
+    const inviteRole = dialog.getByRole("combobox", { name: t("tenant.team.invite.role") });
+    for (const value of ["auditor", "tenant_admin"]) {
+      await inviteRole.selectOption(value);
+      await expect(field).toHaveCount(0);
+    }
+    await inviteRole.selectOption("agent");
+    await expect(access(1)).toHaveValue("read");
+    await dialog.getByRole("button", { name: t("tenant.team.invite.send") }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.postDataJSON().teams).toEqual([
+      { team_id: "1", access: REPLY },
+      { team_id: "2", access: ["read", "overview"] },
+    ]);
+
+    await expect(invitationRow(page, invitation.email)).toContainText(t("reports.allTeams"));
+    const panel = await openInvitation(page, invitation.email);
+    for (const name of teamNames) await expect(panel.getByText(name, { exact: true })).toBeVisible();
+    await expect(panel).toContainText(t("people.access.readAndReply"));
+  });
+
+  for (const older of ["server", "help desk"] as const) {
+    test(`An older ${older} gets an invitation without the teams field`, async ({ page }) => {
+      await helpDeskTeams(page, { invitedTeams: older === "server" });
+      const data = teamData(true);
+      if (older === "help desk") data.capabilities.can_invite_to_teams = true;
+      const writes = await openTeam(page, data);
+      await page.route(`**${invitationsPath}`, (route) => route.fulfill({ status: 201, json: invitation }));
+      await inviteButton(page).click();
+      const dialog = page.getByRole("dialog", { name: t("tenant.team.invite.title") });
+      await dialog.getByRole("textbox", { name: t("tenant.team.invite.email") }).fill("older@example.test");
+      await expect(dialog.getByRole("group", { name: t("teamsAdmin.title") })).toHaveCount(0);
+      await dialog.getByRole("button", { name: t("tenant.team.invite.send") }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(writes).toHaveLength(1);
+      expect(writes[0]!.postDataJSON()).not.toHaveProperty("teams");
+    });
+  }
+
+  test("A team is added from the person's panel, and an unknown result is checked before anything else", async ({ page }) => {
+    const helpDesk = await helpDeskTeams(page, { invitedTeams: true });
+    await openTeam(page, teamData(true));
+    const panel = await manageMember(page);
+    const add = panel.getByRole("button", { name: t("people.member.addTeam"), exact: true });
+    const dialog = page.getByRole("dialog", {
+      name: t("people.member.addTeamTo").replace("{name}", isolation(member.display_name)),
+      exact: true,
+    });
+    const team = dialog.getByRole("combobox", { name: t("teams.team"), exact: true });
+    const save = dialog.getByRole("button", { name: t("teams.add"), exact: true });
+    const records = () => page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("wasalx:team-operation:")).length);
+    await add.click();
+    await expect(team.locator('option[value="2"]')).toHaveCount(1);
+    await expect(team.locator('option[value="1"]')).toHaveCount(0);
+
+    // Someone changed the person first: nothing was saved and nothing waits.
+    helpDesk.answerWith((route) => fulfillError(page, route, 409, { code: "CONFLICT" }));
+    await team.selectOption("2");
+    await save.click();
+    await expect(dialog.getByRole("alert")).toContainText(t("teamsAdmin.failed"));
+    expect(await records()).toBe(0);
+
+    helpDesk.answerWith((route) => fulfillError(page, route, 503, { code: "WORKSPACE_OUTCOME_UNKNOWN" }));
+    await save.click();
+    await expect(dialog.getByText(t("teamsAdmin.unknown"), { exact: true })).toBeVisible();
+    await expect(save).toBeDisabled();
+    expect(await records()).toBe(1);
+    const sent = helpDesk.calls.at(-1)!;
+    expect(sent.input).toEqual({
+      operation_id: expect.any(String), team_id: "2", member_id: member.user_id, expected_version: "31", access: REPLY,
+    });
+
+    helpDesk.access[1] = REPLY;
+    await dialog.getByRole("button", { name: t("teamsAdmin.check"), exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(helpDesk.calls.at(-1)).toEqual({
+      operation: "TEAM_RECEIPT",
+      input: { operation_id: sent.input.operation_id, kind: "TEAM_GRANT_SAVE", team_id: "2", member_id: member.user_id, cancel_if_missing: false },
+    });
+    expect(helpDesk.calls.filter(({ operation }) => operation === "TEAM_GRANT_SAVE"), "never sent twice by itself").toHaveLength(2);
+    expect(await records()).toBe(0);
+    await expect(panel.locator("dl > div").filter({ hasText: teamNames[1]! })).toContainText(t("people.access.readAndReply"));
+  });
+
   test("a link to the roles opens them as their own section, with a way to People", async ({ page }) => {
     await page.goto("/app?view=team&tab=roles");
     const main = page.locator("#main-content");

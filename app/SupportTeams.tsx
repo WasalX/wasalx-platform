@@ -8,6 +8,7 @@ import { useVisibleRefresh } from "./use-visible-refresh";
 import { PageActions, PageRecord } from "./PageActions";
 import { Button } from "./design-system/primitives";
 import { Card } from "./design-system/kit";
+import { parseTeamRecovery, teamRecoveryKey, type TeamIntent as Intent } from "./teams/recovery";
 import { sameAccess, type Access, type Team, type TeamDetail as Detail, type TeamMember } from "./teams/access";
 import { Field, PendingChange, Switch } from "./teams/AdminParts";
 import { TeamList } from "./teams/TeamList";
@@ -18,25 +19,7 @@ import styles from "./teams/AdminPages.module.css";
 import { ServiceAccess } from "./ServiceAccess";
 import type { IdentityOperation } from "../lib/service-access-contract";
 
-type Intent = { operation_id: string; kind: "TEAM_CREATE" | "TEAM_SAVE" | "TEAM_GRANT_SAVE"; team_id?: string; member_id?: string };
 export type TeamOperation = Intent["kind"] | "TEAM_LIST" | "TEAM_SHOW" | "TEAM_RECEIPT" | IdentityOperation;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-function recoveryIntent(value: unknown): value is Intent {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const row = value as Record<string, unknown>;
-  if (typeof row.operation_id !== "string" || !UUID.test(row.operation_id) || typeof row.kind !== "string" || !["TEAM_CREATE", "TEAM_SAVE", "TEAM_GRANT_SAVE"].includes(row.kind)) return false;
-  const keys = row.kind === "TEAM_CREATE" ? ["kind", "operation_id"] : row.kind === "TEAM_GRANT_SAVE" ? ["kind", "operation_id", "team_id", "member_id"] : ["kind", "operation_id", "team_id"];
-  return Object.keys(row).sort().join(",") === keys.sort().join(",") && (row.kind === "TEAM_CREATE" || typeof row.team_id === "string" && /^[1-9][0-9]{0,15}$/u.test(row.team_id)) && (row.kind !== "TEAM_GRANT_SAVE" || typeof row.member_id === "string" && UUID.test(row.member_id));
-}
-
-export function parseTeamRecovery(raw: string | null): Intent | null {
-  if (raw === null) return null;
-  if (raw.length > 1024) throw new Error("Oversized recovery identifiers");
-  const value: unknown = JSON.parse(raw);
-  if (!recoveryIntent(value)) throw new Error("Invalid recovery identifiers");
-  return value;
-}
-
 export function SupportTeams({ execute, scope, owner = false, onCountChange }: { execute: <T>(operation: TeamOperation, input: Record<string, unknown>, signal?: AbortSignal) => Promise<T>; scope: string; owner?: boolean; onCountChange?: (summary: { count: number; hasMore: boolean } | null) => void }) {
   const { t } = useI18n();
   const [teams, setTeams] = useState<Team[] | null>(null);
@@ -79,7 +62,7 @@ export function SupportTeams({ execute, scope, owner = false, onCountChange }: {
   const { facts, remember } = useTeamFacts({ execute: execute as Parameters<typeof useTeamFacts>[0]["execute"], owner, teams });
   const headingRef = useRef<HTMLHeadingElement>(null);
   const returnTo = useRef<string | null>(null);
-  const storageKey = `wasalx:team-operation:${scope}`;
+  const storageKey = teamRecoveryKey(scope);
   const dirty = selected === "new" ? Boolean(draft.name || draft.note) : Boolean(detail && (draft.name !== detail.name || draft.note !== detail.note || draft.active !== detail.active || Object.keys(grants).length));
   const blocked = busy || Boolean(pending) || recoveryCorrupt || !recoveryReady || denied;
   const listUnavailable = teams === null && !denied && !reauthenticate && !recoveryCorrupt && pending === null;

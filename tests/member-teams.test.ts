@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { accessLabel, readMemberTeams } from "../app/people/member-teams.ts";
+import {
+  findTeamMember,
+  pickedAccess,
+  readTeamChoices,
+} from "../app/people/team-choices.ts";
 import type { Access, Execute, TeamDetail } from "../app/teams/access.ts";
 import { arabicMessages } from "../lib/i18n/messages/ar/index.ts";
 import { englishMessages } from "../lib/i18n/messages/en/index.ts";
@@ -136,4 +141,52 @@ test("access is named by what the person can do, in both languages", () => {
     assert.equal(englishMessages[accessLabel(access)], english);
     assert.equal(arabicMessages[accessLabel(access)], arabic);
   }
+});
+
+test("team choices hold every active team and say whether an invitation may name them", async () => {
+  const { calls, execute } = helpDesk({ 1: {}, 2: {}, 3: {} }, { off: ["2"] });
+  const older = await readTeamChoices(execute);
+  assert.deepEqual(
+    older.teams.map(({ id }) => id),
+    ["1", "3"],
+  );
+  assert.equal(older.invited, false, "an older help desk does not say so");
+  assert.deepEqual(calls, [["TEAM_LIST", { limit: 100 }]]);
+
+  const inputs: Array<Record<string, unknown>> = [];
+  const paged: Execute = async <T>(
+    _operation: string,
+    input: Record<string, unknown>,
+  ) => {
+    inputs.push(input);
+    return {
+      items: [team(input.before ? "9" : "1")],
+      next_cursor: input.before ? null : "1",
+      invited_teams: true,
+    } as T;
+  };
+  const choices = await readTeamChoices(paged);
+  assert.deepEqual([choices.teams.length, choices.invited], [2, true]);
+  assert.deepEqual(inputs, [{ limit: 100 }, { limit: 100, before: "1" }]);
+});
+
+test("a person is found on any page of a team, by their workspace user ID", async () => {
+  const { calls, execute } = helpDesk(
+    { 1: { ana: [], ben: [], cid: ["read"] } },
+    { size: 1 },
+  );
+  assert.equal((await findTeamMember(execute, "1", "cid"))?.member.id, "cid");
+  assert.deepEqual(calls.at(-1), [
+    "TEAM_SHOW",
+    { team_id: "1", members_after: "ben" },
+  ]);
+  assert.equal(await findTeamMember(execute, "1", "dana"), null);
+});
+
+test("the simple choices stand for the access the Teams page gives", () => {
+  const access = (choice: "read" | "reply" | "full") =>
+    pickedAccess({ teamId: "1", access: choice });
+  assert.deepEqual(access("reply"), ["read", "create", "change", "overview"]);
+  assert.deepEqual(access("read"), ["read", "overview"]);
+  assert.deepEqual(access("full"), ["full"]);
 });

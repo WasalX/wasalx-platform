@@ -24,6 +24,10 @@ export class DatabaseService implements OnModuleDestroy {
   async withTenant<T>(tenantId:string,operation:(client:PoolClient)=>Promise<T>){const client=await this.pool.connect();try{await client.query("BEGIN");await setMetaTestPhoneTransaction(client,tenantId);const result=await operation(client);await client.query("COMMIT");return result}catch(error){await client.query("ROLLBACK");throw planLimitError(error)??error}finally{client.release()}}
   async ready(){const result=await this.pool.query<{ok:number}>("SELECT 1 AS ok");return result.rows[0]?.ok===1}
   async pendingNativeMembershipTenants(){return(await this.pool.query<{tenant_id:string}>("SELECT app.pending_native_membership_tenants() AS tenant_id")).rows.map(row=>row.tenant_id)}
+  async pendingInvitationTeamTenants() {
+    const result = await this.pool.query<{ tenant_id: string }>("SELECT app.pending_invitation_team_tenants() AS tenant_id");
+    return result.rows.map((row) => row.tenant_id);
+  }
   async pendingNotificationTenants() {
     const result = await this.pool.query<{ tenant_id: string }>("SELECT app.pending_notification_tenants() AS tenant_id");
     return result.rows.map((row) => row.tenant_id);

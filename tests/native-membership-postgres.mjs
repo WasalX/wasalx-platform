@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { Client } from "pg";
 import { migrate } from "../services/control-api/dist/migrate.js";
 import { NativeMembershipService } from "../services/control-api/dist/native-membership.service.js";
+import { verifyInvitationTeams } from "./invitation-teams-postgres.mjs";
 import { verifyNativeMembershipPaging } from "./native-membership-paging-postgres.mjs";
 
 // Reuse the release gate's migrated isolated database. The CLI is only for a
@@ -145,7 +146,8 @@ export async function verifyNativeMembership(adminUrl) {
     await begin(owner,reverse.tenantId,true);
     await assert.rejects(()=>owner.query("SELECT app.enable_native_membership_sync($1)",[reverse.ownerId]),{code:"42501"});await owner.query("ROLLBACK");
     const paging = await verifyNativeMembershipPaging(admin, owner);
-    return {membership_lifecycle:"passed",enable_concurrency:"passed",immutable_binding:"passed",tenant_isolation:"passed",projection_privileges:"passed",instance_app_admission:"passed",paging};
+    await verifyInvitationTeams(adminUrl);
+    return {invitation_teams:"passed",membership_lifecycle:"passed",enable_concurrency:"passed",immutable_binding:"passed",tenant_isolation:"passed",projection_privileges:"passed",instance_app_admission:"passed",paging};
   } finally {
     await Promise.all(clients.map(async client=>{await client.query("ROLLBACK").catch(()=>{});await client.end();}));
   }

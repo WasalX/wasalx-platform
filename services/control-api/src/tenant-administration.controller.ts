@@ -30,7 +30,7 @@ import { NativeMembershipService } from "./native-membership.service.js";
 import { Requires } from "./permission.guard.js";
 import { requirePrivilegedAuthentication } from "./privileged-auth.js";
 import { LimitsInvitationEmail } from "./rate-limit.js";
-import { isTenantRole, type TenantRole } from "./rbac.js";
+import { can, isTenantRole, type TenantRole } from "./rbac.js";
 import type { AuthenticatedRequest } from "./types.js";
 import { listCursor, listLimit, takeListPage } from "./list-pagination.js";
 import {
@@ -79,6 +79,9 @@ type MemberRow = {
   updated_at: string;
 };
 
+/** A support team an invited person joins, by its help desk ID. */
+type InvitedTeam = { team_id: string; access: string[] };
+
 type InvitationRow = {
   id: string;
   email: string;
@@ -89,6 +92,7 @@ type InvitationRow = {
   version: string | number;
   created_at: string;
   updated_at: string;
+  teams?: InvitedTeam[];
   delivery_state?: string | null;
   delivery_attempts?: number | null;
   delivery_error_code?: string | null;
@@ -263,7 +267,7 @@ export class TenantAdministrationController {
           SELECT invitation.id,invitation.email,invitation.display_name,invitation.role,
                   CASE WHEN invitation.state='PENDING' AND invitation.expires_at<=now()
                     THEN 'EXPIRED' ELSE invitation.state END AS state,
-                  invitation.expires_at,invitation.version,invitation.created_at,invitation.updated_at,
+                  invitation.expires_at,invitation.version,invitation.created_at,invitation.updated_at,invitation.teams,
                   delivery.state AS delivery_state,delivery.attempts AS delivery_attempts,
                   delivery.error_code AS delivery_error_code,delivery.safe_error AS delivery_error,
                   delivery.updated_at AS delivery_updated_at
@@ -300,6 +304,7 @@ export class TenantAdministrationController {
       invitations_next_cursor,
       capabilities: {
         can_invite: canManage,
+        can_invite_to_teams: canManage && can(request.principal.role, "team:write"),
         can_manage_members: canManage,
         can_manage_owners: request.principal.role === "tenant_owner",
       },
@@ -312,12 +317,14 @@ export class TenantAdministrationController {
   async invite(
     @Req() request: AuthenticatedRequest,
     @Headers("idempotency-key") idempotencyHeader: string | undefined,
-    @Body() body: { email?: string; displayName?: string; role?: string; expiresInDays?: number },
+    @Body() body: { email?: string; displayName?: string; role?: string; expiresInDays?: number; teams?: unknown },
   ) {
     const idempotencyKey = requireIdempotencyKey(idempotencyHeader);
-    const input = validateInvite(body);
+    const { teams, ...input } = validateInvite(body);
     assertCanAssignRole(request.principal.role, input.role);
-    const requestHash = canonicalHash({ action: "INVITE", ...input });
+    if (teams.length && !can(request.principal.role, "team:write")) throw new ForbiddenException("Your role cannot manage support teams");
+    // Without teams the hash stays what an earlier version stored, so its replay still matches.
+    const requestHash = canonicalHash({ action: "INVITE", ...input, ...(teams.length ? { teams } : {}) });
     return this.database.withTenant(request.principal.tenantId, async (client) => {
       await lockIdempotency(client, request.principal.tenantId, idempotencyKey);
       const replay = (await client.query<InvitationRow & { request_sha256: string }>(
@@ -373,12 +380,12 @@ export class TenantAdministrationController {
       const invitation = (await client.query<InvitationRow>(
         `INSERT INTO tenant_invitations (
            tenant_id,email,display_name,role,token_hash,expires_at,invited_by,
-           create_idempotency_key,create_request_sha256
-         ) VALUES ($1,$2,$3,$4,$5,now()+make_interval(days=>$6),$7,$8,$9)
+           create_idempotency_key,create_request_sha256,teams
+         ) VALUES ($1,$2,$3,$4,$5,now()+make_interval(days=>$6),$7,$8,$9,$10::jsonb)
          RETURNING id,email,display_name,role,state,expires_at,version,created_at,updated_at`,
         [
           request.principal.tenantId,input.email,input.displayName,input.role,
-          envelope.tokenHash,input.expiresInDays,request.principal.userId,idempotencyKey,requestHash,
+          envelope.tokenHash,input.expiresInDays,request.principal.userId,idempotencyKey,requestHash,JSON.stringify(teams),
         ],
       )).rows[0]!;
       const delivery = (await client.query<{ state: string }>(
@@ -397,7 +404,7 @@ export class TenantAdministrationController {
         targetType: "tenant_invitation",
         targetId: invitation.id,
         requestId: String(request.id),
-        newValue: { email: input.email, role: input.role, state: invitation.state, expires_at: invitation.expires_at, delivery_state: delivery.state },
+        newValue: { email: input.email, role: input.role, state: invitation.state, expires_at: invitation.expires_at, delivery_state: delivery.state, ...(teams.length ? { teams } : {}) },
       });
       return invitationResponse({ ...invitation, delivery_state: delivery.state }, false);
     });
@@ -752,18 +759,38 @@ function changedFields(previous: Record<string, unknown>, updated: Record<string
   return { previousValue: pick(previous), newValue: pick(updated) };
 }
 
-function validateInvite(body: { email?: string; displayName?: string; role?: string; expiresInDays?: number }) {
+function validateInvite(body: { email?: string; displayName?: string; role?: string; expiresInDays?: number; teams?: unknown }) {
   // The Team invite form checks the same shared rule before it sends (DESIGN.md Inputs).
   const email = normalizeInvitationEmail(body.email);
   if (!invitationEmailValid(email)) {
     throw new BadRequestException({ code: "INVITATION_EMAIL_INVALID", message: "A valid invitation email is required" });
   }
+  const role = requireRole(body.role);
   return {
     email,
     displayName: invitationDisplayName(body.displayName),
-    role: requireRole(body.role),
+    role,
     expiresInDays: invitationExpiry(body.expiresInDays),
+    teams: invitedTeams(body.teams, role),
   };
+}
+
+const TEAM_ACCESS = ["read", "create", "change", "overview"];
+
+/** Only roles whose access comes from their teams can be given some. */
+function invitedTeams(value: unknown, role: TenantRole): InvitedTeam[] {
+  const refused = () => new BadRequestException({ code: "INVITATION_TEAMS_INVALID", message: "The support teams for this invitation are invalid" });
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 20 || (value.length > 0 && role !== "supervisor" && role !== "agent")) throw refused();
+  const teams = value.map((team: unknown) => {
+    const { team_id, access, ...rest } = (team ?? {}) as Record<string, unknown>;
+    if (Object.keys(rest).length || typeof team_id !== "string" || !/^[1-9][0-9]{0,15}$/u.test(team_id) || !Array.isArray(access)) throw refused();
+    const known = access.length === 1 && access[0] === "full" ? ["full"] : TEAM_ACCESS.filter((name) => access.includes(name));
+    if (!known.length || known.length !== access.length) throw refused();
+    return { team_id, access: known };
+  });
+  if (new Set(teams.map((team) => team.team_id)).size !== teams.length) throw refused();
+  return teams;
 }
 
 function invitationDisplayName(value: unknown) {

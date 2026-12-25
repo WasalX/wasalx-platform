@@ -195,6 +195,7 @@ export type TeamAccessData = {
   invitations: Row[];
   capabilities: {
     can_invite: boolean;
+    can_invite_to_teams?: boolean;
     can_manage_members: boolean;
     can_manage_owners: boolean;
   };
