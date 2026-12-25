@@ -1089,8 +1089,6 @@ export const arabicTenantMessages = {
   "tenant.health.requireRecovery.one": "يتطلب الاستعادة: {count}",
   "tenant.health.noConnectionIncidents": "لا توجد مشكلات اتصال",
   "tenant.health.noWorkingConnections": "لا يعمل أي اتصال",
-  "tenant.inbox.newTicketAccessRequired":
-    "إنشاء تذكرة جديدة غير متاح حتى يصبح الوصول إلى المحادثات جاهزًا.",
   "tenant.status.working": "يعمل",
   "tenant.status.needsAttention": "يتطلب الانتباه",
   "tenant.status.actionRequired": "الإجراء مطلوب",

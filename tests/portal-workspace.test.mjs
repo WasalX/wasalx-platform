@@ -8,6 +8,7 @@ import ts from "typescript";
 import { PortalWorkspaceController, validateWorkspaceRequest } from "../services/control-api/dist/portal-workspace.controller.js";
 import { ZammadServiceSecretService } from "../services/control-api/dist/zammad-service-secret.service.js";
 import { can } from "../packages/core/dist/tenant-permissions.js";
+import { articleAuthor, articleKind } from "../app/conversation/thread-model.ts";
 
 const tenantId = "10000000-0000-4000-8000-000000000001";
 const userId = "30000000-0000-4000-8000-000000000003";
@@ -345,14 +346,10 @@ test("portal email projection keeps native uncertainty and recipient state read-
 
 
 test("Inbox System articles use WasalX presentation while preserving human authors and content", () => {
-  const inbox = ts.createSourceFile("Inbox.tsx", readFileSync(new URL("../app/Inbox.tsx", import.meta.url), "utf8"),
-    ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const expressions = [];
-  const visit = node => { if (ts.isJsxExpression(node) && node.expression && ts.isJsxElement(node.parent)
-    && ["b", "span"].includes(node.parent.openingElement.tagName.getText(inbox))) expressions.push(node.expression.getText(inbox)); ts.forEachChild(node, visit); };
-  visit(inbox);
-  const find = marker => { const matches = expressions.filter(text => text.includes(marker)); assert.equal(matches.length, 1); return new Function("article", "t", `return (${matches[0]});`); };
-  const author = find("article.author"), label = find('"inbox.customerMessage"');
+  // The thread shows its author and kind only through these two helpers.
+  const thread = readFileSync(new URL("../app/conversation/Thread.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(thread, /article\.author/u);
+  const author = articleAuthor, label = (article, t) => t(articleKind(article));
   for (const [locale, systemLabel, noteLabel, replyLabel, customerLabel] of [
     ["en", "System message", "Internal note", "Team reply", "Customer message"],
     ["ar", "رسالة النظام", "ملاحظة داخلية", "رد الفريق", "رسالة العميل"],

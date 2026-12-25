@@ -1133,8 +1133,6 @@ export const englishTenantMessages = {
   "tenant.health.requireRecovery.one": "{count} requires recovery",
   "tenant.health.noConnectionIncidents": "No connection incidents",
   "tenant.health.noWorkingConnections": "No connection is working",
-  "tenant.inbox.newTicketAccessRequired":
-    "New tickets are unavailable until conversation access is ready.",
   "tenant.status.working": "Working",
   "tenant.status.needsAttention": "Needs attention",
   "tenant.status.actionRequired": "Action required",

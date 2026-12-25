@@ -204,6 +204,7 @@ export const unitFiles = [
   "tests/delivery-ticket-number.test.mjs",
   "tests/operator-ui-behavior.test.ts",
   "tests/conversation-pieces.test.ts",
+  "tests/open-conversation.test.ts",
   "tests/agent-ticket-destination.test.ts",
   "tests/plugin-operator-ui.test.mjs",
   "tests/bounded-catalog-and-delivery-ui.test.mjs",

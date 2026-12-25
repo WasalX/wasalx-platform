@@ -693,7 +693,7 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
   for (const name of ["rule-governance-dialog", "privacy-detail-dialog"]) assert.ok(dialogs.delete(`global:${name}`), `.${name} is no longer a dialog; update DESIGN.md and this list together`);
   // Backdrops are full-screen layers, and drawers are side sheets with their own width rule (DESIGN.md, Drawer), not Dialogs.
   for (const [key, { name }] of dialogs) if (/(?:drawer|backdrop)$/iu.test(name)) dialogs.delete(key);
-  for (const key of ["global:team-dialog", "global:privacy-dialog", "global:privacy-confirm-dialog", "global:wx-ticket-create", "global:wx-group-modal", "app/platform/PlatformConsole.module.css:dialog", "app/CaseLifecycle.module.css:dialog"]) assert.ok(dialogs.has(key), `${key} is checked`);
+  for (const key of ["global:team-dialog", "global:privacy-dialog", "global:privacy-confirm-dialog", "app/conversation/NewConversation.module.css:dialog", "global:wx-group-modal", "app/platform/PlatformConsole.module.css:dialog", "app/CaseLifecycle.module.css:dialog"]) assert.ok(dialogs.has(key), `${key} is checked`);
   for (const { name, files } of dialogs.values()) {
     for (const file of files) {
       // Rules whose subject (last compound selector) carries the class, such as `.x`, `.modal.x` or `.x[open]`.
@@ -736,7 +736,7 @@ test("dialogs stay within 520 px, form fields keep the control height and settin
 test("List-pane filter fields keep the control height in Arabic (issue 1133)", async () => {
   // Every list-pane filter bar's single-line field rule; a new filter bar joins this list.
   const rules = [
-    ["app/Inbox.module.css", ".filters :is(input,select)"],
+    ["app/conversation/ConversationList.module.css", ".search input,.field select"],
     ["app/CaseLifecycle.module.css", ".toolbar input,.toolbar select"],
     ["app/globals.css", ".search"],
     ["app/globals.css", ".filter-select select"],
@@ -748,7 +748,7 @@ test("List-pane filter fields keep the control height in Arabic (issue 1133)", a
     const escaped = selector.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
     const bodies = [...css.matchAll(new RegExp(`(?:^|\\})${escaped}\\{([^}]*)\\}`, "gu"))].map((match) => match[1]);
     assert.ok(bodies.length, `${path} has a ${selector} rule`);
-    assert.ok(bodies.some((body) => /(?:^|;) ?block-size: ?var\(--wx-control-height\)/u.test(body)), `${path} ${selector} has a fixed block size equal to the control height, so Arabic line height cannot grow it`);
+    assert.ok(bodies.some((body) => /(?:^|;) ?block-size: ?var\(--wx-control-height(?:-touch)?\)/u.test(body)), `${path} ${selector} has a fixed block size equal to a control height, so Arabic line height cannot grow it`);
   }
 });
 
@@ -827,7 +827,6 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
     ["app/globals.css", ".privacy-dialog-fields select"],
     ["app/globals.css", ".data-credential-form select"],
     ["app/GroupInbox.css", ".wx-group-modal select"],
-    ["app/TicketInbox.css", ".wx-ticket-create select"],
     ["app/MetaCostUsage.module.css", ".fieldset select"],
     ["app/platform/PlatformConsole.module.css", ".dialog .formGrid select"],
   ];
@@ -837,6 +836,9 @@ test("fixed-height selects zero block padding, circular marks stay non-shrinking
       `${path}: ${selector} must zero padding-block so Arabic text is not clipped`,
     );
   }
+
+  const newConversation = await read("app/conversation/NewConversation.module.css");
+  assert.match(newConversation, /\.field :is\(input, select\) \{\s*block-size: var\(--wx-control-height-touch\);\s*padding-block: 0;/u, "new conversation selects zero padding-block so Arabic text is not clipped");
 
   const circularMarks = [
     ["app/globals.css", ".pulse"],
