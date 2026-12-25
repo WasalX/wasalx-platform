@@ -10,7 +10,8 @@
 .head .name input:hover, .head .name input:focus { border-color: var(--wx-color-border-field); }
 .head .name > span { display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 var(--wx-space-2); }
 .head h2 { color: var(--muted); font-size: var(--wx-font-size-2); font-weight: var(--wx-weight-medium); }
-.head h2::after { content: " ·"; }
+/* Outside the heading, so its name stays clean. */
+.head .name small::before { content: "· "; }
 .headActions { display: flex; flex: none; align-items: center; gap: var(--wx-space-2); }
 .headActions button[aria-pressed="true"] { background: var(--wx-hue-violet-soft); color: var(--wx-hue-violet-text); }
 [dir="rtl"] .back svg, [dir="rtl"] .outlineCard > svg { transform: scaleX(-1); }
@@ -140,7 +141,7 @@
   .head { flex-wrap: wrap; gap: var(--wx-space-2); background: transparent; padding: 0 0 var(--wx-space-3); }
   .headTile { display: none; }
   .head .name { flex: 1 1 8rem; }
-  .head h2::after { display: none; }
+  .head .name small::before { content: none; }
   .problems { border: 0; border-radius: var(--wx-radius-panel); }
   .editor .stage { background: transparent; }
   .stageBar { padding-inline: 0; }

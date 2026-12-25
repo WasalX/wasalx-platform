@@ -181,6 +181,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
     await expect(editor.getByRole("button", { name: t("bots.add.between", { from: entryLabels[0]!, to: handoffLabel }), exact: true })).toHaveCount(1);
     await bot.openStep(entryTargets[0]!);
   } else {
+  await bot.closePanel();
   const canvas = editor.getByRole("region", { name: t("bot.canvas.region"), exact: true });
   const edge = canvas.getByRole("group", { name: t("bot.canvas.edge", { from: entryLabels[0]!, to: handoffLabel, transition: t("bot.canvas.next") }), exact: true });
   await expect(edge).toHaveCount(1);
@@ -192,6 +193,12 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   await expect(canvasNode).toHaveAccessibleDescription(t("bot.canvas.nodeKeyboardHelp"));
   await expect(canvasNode).toHaveAttribute("aria-roledescription", t("bot.canvas.nodeRole"));
   await pressWhenReady(canvasNode, "Enter");
+  await expect(editor.locator(`#bot-node-${entryTargets[0]}`)).toBeVisible();
+  // Closing the sheet of a tablet gives focus back to the chosen step.
+  if (await bot.sheet.count()) {
+    await bot.closePanel();
+    await expect(canvasNode).toBeFocused();
+  }
   await expect(canvasNode).toHaveClass(/selected/u);
   for (let movement = 0; movement < 2; movement++) {
     const originalPosition = await canvasNode.evaluate(element => {
@@ -260,7 +267,7 @@ export async function keepOpenPolicyJourney(page: Page, testInfo: TestInfo, loca
   }
   const customReturnLabel = locale === "ar" ? "العودة للمبيعات" : "Return to sales";
   await returnLabel.fill(customReturnLabel);
-  const handoffDestination = handoff.getByLabel(t("bot.node.handoffDestination"));
+  const handoffDestination = handoff.getByRole("combobox", { name: new RegExp(`^${t("bot.node.handoffDestination")}(?: |$)`, "u") });
   await expect(handoffDestination).toHaveCount(1);
   await handoffDestination.selectOption("CLIENT_ESCALATION");
   await expect(returnLabel).toHaveValue(customReturnLabel);

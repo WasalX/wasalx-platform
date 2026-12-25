@@ -482,6 +482,12 @@ export function WorkflowCanvas({
 
   // Enter chooses a step; Enter on a chosen step goes on into its fields.
   const enterChosenNode = (event: KeyboardEvent) => {
+    // The panel may take focus while the key is down; the key must not also press what it lands on.
+    if (
+      ["Enter", " "].includes(event.key) &&
+      (event.target as Element).matches(".react-flow__node")
+    )
+      event.preventDefault();
     if (event.key !== "Enter" || event.ctrlKey || event.metaKey) return;
     const node = (event.target as Element).closest(
       ".react-flow__node.selected",
@@ -489,7 +495,6 @@ export function WorkflowCanvas({
     if (node !== event.target) return;
     const nodeId = node.getAttribute("data-id");
     if (!nodeId || nodeId === TRIGGER_ID) return;
-    event.preventDefault();
     event.stopPropagation();
     focusNode(nodeId);
   };
